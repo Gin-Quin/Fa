@@ -1119,16 +1119,18 @@ export function faLockSync(mutex, where) {
 	return faWaitSync("Mutex.lock", where);
 }
 
-// @fa-helper faRunAsync deps: FaTask faSched faRunTask faWhenDone faReport faExit faWriteError
+// @fa-helper faRunAsync deps: FaTask faSched faRunTask faWhenDone faReport faExit faWriteError FaStop
 /**
  * Runs an asynchronous program: `main` (an async function taking its task)
  * is the root task; the program exits once it and the detached tasks are
  * done, with its code. When every task waits and nothing can wake them (the
  * event loop is empty), it stops with `deadlock`.
  * @param {(task: FaTask) => Promise<unknown>} main
+ * @param {boolean} [tests] the test runner handles its own stops
  * @returns {void}
  */
-export function faRunAsync(main) {
+export function faRunAsync(main, tests = false) {
+	FaStop.program = tests ? null : faSched;
 	const root = new FaTask(null);
 	/** @type {any} */
 	const host = globalThis;

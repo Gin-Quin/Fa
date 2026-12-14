@@ -755,9 +755,6 @@ pub fn entry_module(
 	} else {
 		"faRun"
 	}];
-	if asynchronous {
-		used.extend(["FaStop", "faSched"]);
-	}
 	if entry.tests {
 		used.push("faRunTests");
 	}
@@ -826,7 +823,7 @@ pub fn entry_module(
 		}
 		let run = if asynchronous_tests {
 			format!(
-				"faRunAsync(async () => await faRunTests([{}], $init, faTestTask, {arguments}));",
+				"faRunAsync(async () => await faRunTests([{}], $init, faTestTask, {arguments}), true);",
 				lists.join(", ")
 			)
 		} else {
@@ -878,9 +875,7 @@ pub fn entry_module(
 			);
 		}
 		if asynchronous {
-			main.push_str(&format!(
-				"\nFaStop.program = faSched;\nfaRunAsync(async ($task) => {{\n{body}}});\n"
-			));
+			main.push_str(&format!("\nfaRunAsync(async ($task) => {{\n{body}}});\n"));
 		} else {
 			main.push_str(&format!("\nfaRun(() => {{\n{body}}});\n"));
 		}

@@ -1,0 +1,4 @@
+use { Channel } = std.concurrency
+export type = {
+	function finish = (self, queue: Channel<Integer>) => queue.close()
+}

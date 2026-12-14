@@ -13,3 +13,5 @@ In [the mutex example](../reviews/repros/alpha-workers/waiter/application/main.f
 Keep the local wait queue functional when the handle is promoted. Only shared storage and the information needed to reconstruct the handle should cross the worker boundary. Check contended acquisition, existing channel senders and receivers, cancellation and repeated sends. Every live waiter must make progress exactly once.
 
 Protecting the message from local callbacks makes the clone succeed. Without preserving local waiters the program then stops after `released` with code 101 on both Bun and Node. Test that the final local acquisition still reads 42 after promotion.
+
+A [sender blocked on a full channel](../reviews/repros/alpha-workers/channel/application/main.fa) must remain pending when a [worker closes the channel](../reviews/repros/alpha-workers/channel/application/Reader.worker.fa). On `1a904fba1` and `75a36c90f`, Bun and Node print `true`, `sent`, `1 2`. Native prints `true`, `closed`, `1 none`. Promotion must not enqueue the second value without room or lose the sender's pending close failure.

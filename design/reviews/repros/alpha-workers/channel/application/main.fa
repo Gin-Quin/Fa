@@ -1,0 +1,18 @@
+use { Channel } = std.concurrency
+
+async function write = (queue: Channel<Integer>): String => {
+	await queue.send(2) catch _ => return "closed"
+	"sent"
+}
+
+export async function = () => {
+	mutable queue = Channel<Integer> { capacity = 1 }
+	mutable reader = Reader {}
+	console.log(queue.trySend(1))
+	let writer = start write(queue)
+	await Task.yield()
+	await reader.finish(queue)
+	console.log(await writer)
+	console.log(queue.tryReceive(), queue.tryReceive())
+	reader.stop()
+}

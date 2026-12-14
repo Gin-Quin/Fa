@@ -1,0 +1,1 @@
+export = { name = "channel", targets = ["bun", "node", "web", "native"] }

@@ -1216,3 +1216,5 @@ The [task notes](tasks/) now supply the queue, the [Obsidian views](tasks.base),
 The [task CLI](../AGENTS.md#task-cli) and [Obsidian views](tasks.base) now include milestones. The consolidated queue at `1a904fba1` contains 147 open alpha tasks, including 126 in the backlog. All 108 dependency links across milestones resolve without cycles. The workspace passed 1,711 tests with 9 ignored, along with the task CLI tests and the site checks and build.
 
 [Global synchronization payloads](tasks/Remap%20global%20Sync%20payloads.md) already survive publication and substitution. The original regressions passed, including the cross-file generic factory on Bun and native.
+
+The task-borrow regressions for [function values](tasks/Track%20task%20facts%20through%20function%20values.md), [captured locals](tasks/Track%20tasks%20borrowing%20captured%20locals.md) and [returned holders](tasks/Track%20tasks%20inside%20returned%20holders.md) also passed on `1a904fba1`. The analyzer rejected all four scope escapes with `CONC018`. Both positive fixtures printed the expected values on Bun and native.

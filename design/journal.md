@@ -1170,3 +1170,31 @@ Validation at `1a23d29fd` passed formatting, clippy, the workspace (1,711 passed
 Paired release medians against `3f7d7f96b`, in milliseconds, were 8.10 → 7.97 for checking, 18.28 → 18.10 for a Bun build and 320.08 → 319.07 for a native build. Joining 50,000 tasks took 8.83 → 8.90 on native and 53.33 → 53.55 on Bun. A separate 41-pair Bun run of 100,000 calls took 61.61 → 63.58 with ordinary inputs and 101.41 → 107.79 with transferred inputs. Capturing inputs directly in the cleanup callback removed two arrays and recovered 1–2% against the first fix in two 81-pair runs. Cancellation still has a cost.
 
 Checking 3,200 derived declarations took 30.81 → 31.45 ms. Compiling 120 mixed observer captures at native `-O0` took 55.95 → 69.61 ms. Those observers now return 12 instead of 3. The plain capture control took 54.97 → 54.35 ms.
+
+## 2026-12-14 — Keep temporary owners through their last borrowed use
+
+[Optional method calls](../packages/cli/tests/programs/optional-evaluated-place.foreign.fa) evaluate their receiver once and update the selected place. [A function value](../packages/cli/tests/programs/optional-union-lending.foreign.fa) borrows an optional argument through the same conversion as a direct call. JavaScript preserves a [reference returned by an awaited optional call](../packages/cli/tests/programs/optional-await-reference.foreign.fa). LLVM still lacks that call form.
+
+A [fresh optional record](../packages/cli/tests/programs/optional-field-move.foreign.fa) transfers its selected field to the new owner and releases its siblings. A resource with its own destructor must stay whole. Parentheses preserve the transfer through a chain.
+
+A [provided reference](../packages/cli/tests/programs/provider-reference-owner.foreign.fa) keeps the temporary array containing its item through the providing block. Ordinary [default arguments](../packages/cli/tests/programs/provider-default-owner.fa) can supply that storage. Pass a unique owner explicitly when borrowing from it through a return value. Omitting it now gets `REF004` because JavaScript releases the default at function exit.
+
+Native calls release a [writable temporary](../packages/cli/tests/programs/temporary-failing-argument.foreign.fa) if evaluating the next argument fails. The writable slot also serves optional receivers. JavaScript releases [borrowed collection temporaries](../packages/cli/tests/programs/borrowed-collection-temporaries.foreign.fa) at statement end.
+
+The cleanup audit compared 524 cited programs. The generic local task in [captures.fa](reviews/repros/js-task-one-path-move/captures.fa) is now cancelled on Bun and Node as on native. The audit also isolated a [generic join](reviews/repros/cleanup-2026-12-14/settled-result.foreign.fa) that loses the destructor of a successful result.
+
+A [common field of a temporary union](../packages/cli/tests/programs/optional-union-field-move.foreign.fa) moves from the active member even if the field offsets differ. [Optional calls on collection lookups](../packages/cli/tests/programs/optional-lookup-place.foreign.fa) borrow the original item and skip the call if the lookup misses.
+JavaScript keeps a [fresh collection](../packages/cli/tests/programs/optional-fresh-lookup.foreign.fa) alive until the call finishes, including when a lookup misses.
+
+[Consecutive optional lookups](../packages/cli/tests/programs/optional-nested-lookup.foreign.fa) preserve the address of the selected element. Mutations reach the collection and a borrowed item is released only with its owner.
+[Moving a unique element out of that lookup](../packages/analyzer/tests/cases/value-semantics/optional-borrowed-lookup.foreign.fa) gets `MEM002`. That rule already applied to a direct lookup. A user method that returns an owned value remains valid.
+
+The checker rejects [conditional write targets](../packages/analyzer/tests/cases/references/conditional-write-errors.fa). [Borrowed aliases of inline fields](../packages/analyzer/tests/cases/references/optional-ownership.fa) stay valid when the enclosing object changes the field in place. Replacing the enclosing optional or removing a borrowed element still invalidates its reference.
+
+[Lazy callbacks](../packages/analyzer/tests/cases/collections/lazy-effects.fa) can invalidate a borrowed value when the iterator runs. A [callback reading a captured array](../packages/cli/tests/programs/lazy-capture-facts.fa) can test its current length before indexing it. An earlier length check may no longer hold when the callback runs.
+
+[Iterator reductions](../packages/cli/tests/programs/reduce-iterator-owners.foreign.fa) release the previous accumulator when a borrowing step replaces it. If reading the next element fails, the reduction releases the pending value. Native [callback adapters](../packages/cli/tests/programs/reduce-generic-projection.foreign.fa) transfer the selected resource out of a returned record, including an optional payload.
+
+[Indirect calls on writable temporaries](../packages/cli/tests/programs/indirect-mutable-temporary.foreign.fa) release the modified value on both return and failure. This uses the same slot as direct calls.
+
+[Generic settled results](../packages/cli/tests/programs/task-settled-generic.foreign.fa) on JavaScript keep the destructor of a successful value. Cancelled and failed inputs skip it. The generated cleanup checks for a no-op destructor before traversing a generic result array. Concrete primitive output stayed byte-identical.

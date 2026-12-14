@@ -8,14 +8,11 @@ Keep each issue with its expected behavior and reproduction. The queue sets prio
 
 The current alpha work covers memory safety, ownership, references, concurrency, cancellation and reactivity. Recheck dated reports against the current compiler. Track new blockers found during review alongside existing failures.
 
-**In progress** — Temporary providers, argument cleanup on errors, optional receivers and transfers of optional fields. Also check lazy callback effects and reject invalid conditional write targets.
-
-1. Keep [temporary providers](#moves-destruction-and-temporary-values) alive and release [argument temporaries](#writable-views-and-variadics) on error.
-2. Transfer [fields of fresh optional records](#moves-destruction-and-temporary-values) and borrow [optional receivers](#flow-checks-and-effect-paths) once.
-3. Keep a single owner for [generic reductions](#calls-callbacks-and-generic-lifetimes) and [generic task outcomes](#detached-calls-and-argument-lifetime).
-4. Check [lazy callback effects](#flow-checks-and-effect-paths) and conditional writes.
-5. Stop [owned tasks and pending observers](#reactive-reads-and-subscriptions) on cancellation.
-6. Propagate [writes through reactive aliases](#reactive-reads-and-subscriptions).
+1. Stop [tasks held in local collections](#task-cleanup-and-conditional-values) and [pending observers](#reactive-reads-and-subscriptions) when their owner is cancelled. Close subscriptions when their scope ends.
+2. Release [generic resource instances](#calls-callbacks-and-generic-lifetimes) and [generic union members](#detached-calls-and-argument-lifetime) once. Preserve cleanup of omitted fields in callback results.
+3. Cancel tasks in [awaited temporary records](#returned-tasks-and-cancellation) and release [earlier arguments](#detached-calls-and-argument-lifetime) when evaluation exits early.
+4. Propagate [writes through reactive aliases](#reactive-reads-and-subscriptions) and check when a captured value is a snapshot.
+5. Check [recursive call effects](#ownership-explicit-copies-set-and-with) and [mutation through callbacks](#flow-checks-and-effect-paths).
 
 **Current scope (owner, 2026-12-13).** Prioritize correctness, robustness and developer productivity. Measure changes to the development loop. Defer unrelated optimizations. Keep diagnostic information in [development and test builds](#5-fa-check-and-the-three-project-shapes).
 
@@ -465,6 +462,10 @@ The following IDs identify earlier task proposals. Verify dated findings against
 - **Bun never destroys a local moved by a statement that then fails.** `return (given, try fail(number))` with `fail` throwing: native destroys `given` once on the error path, Bun never (a leak); the same for a local that is not optional. Program: `design/reviews/repros/native-narrowed-move/review-1/failed-statement-twin.foreign.fa`.
 - **On Bun, a destructured module-level value of a test file is not fresh for the next test.**
   `mutable (left, right) = (announce("left"), announce("right"))` in a test file, the first test changes `left`: Bun doesn't initialize it again before the second test, which fails, against D33; native and wasm initialize it before each test. Program: `design/reviews/repros/native-crash-leftovers/review-1/test-file-values/` (`fatest.sh`).
+- **Preserve the owner of a borrowed optional lookup passed to a function.**
+  In [borrowed-argument.foreign.fa](reviews/repros/safety5-nested/borrowed-argument.foreign.fa), native prints `drop 10` before `end` and again when the array goes out of scope. Bun releases it once after `end`. The argument of `read` borrows the element.
+- **Lower a second lookup in an inline array on native.**
+  In [inline.foreign.fa](reviews/repros/safety5-nested/inline.foreign.fa), Bun prints `read 9` then `drop 9`. Native refuses the inner lookup of an `InlineArray`.
 - **A native optional lookup cannot call a method on a required child field.**
   In `design/reviews/repros/safety5-optional/child.foreign.fa`, Bun runs `items.get(0)?.inside.bump()` and prints `result 1 3 3`. Native refuses the conversion from an optional object to an object. Preserve the required field's type inside the present branch.
 - **Temporaries JavaScript still destroys late, early or never (pre-existing; found by the review of js-temporary-fact, 2026-12-09, programs in `design/reviews/repros/js-temporary-fact/review-1/`).**

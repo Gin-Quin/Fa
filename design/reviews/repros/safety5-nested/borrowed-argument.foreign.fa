@@ -1,0 +1,6 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function read = (item: Resource?): Integer => item?.value ?? 0
+let named = [[Resource { value = 10 }]]
+use row = named.get(0)
+console.log("kept", read(row?.get(0)))
+console.log("end")

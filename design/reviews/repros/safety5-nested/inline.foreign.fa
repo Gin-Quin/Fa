@@ -1,0 +1,11 @@
+type Resource = {
+	value: Integer
+	function bump = (self) mutates self => { self.value += 1 }
+	function read = (self): Integer => self.value
+	function destroy = (self) => console.log("drop", self.value)
+}
+function make = (value: Integer): Array<Resource> => [Resource { value }]
+function block = (value: Integer): Array<Array<Resource>> => [make(value), make(value + 10)]
+mutable values: Array<InlineArray<Resource, 2>> = [[Resource { value = 8 }]]
+values.get(0)?.get(-1)?.bump()
+console.log("read", values.get(0)?.get(0)?.value)

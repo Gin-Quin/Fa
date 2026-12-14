@@ -71,7 +71,7 @@ export const faWorkerKinds = [
 // @fa-helper faShare deps: faWorkerKinds faSharedHandle
 /**
  * Flatten a message so neither our walk nor structured clone recurses.
- * Each entry holds a parent index, slot, kind and shallow payload. The
+ * Each entry holds a kind, shallow payload and pairs of parent and slot. The
  * first entry wraps the root so even a scalar has a slot. Only fresh
  * shells lose their children, never the caller's records or arrays.
  * @param {any} value
@@ -79,9 +79,10 @@ export const faWorkerKinds = [
  */
 export function faShare(value) {
 	/** @type {any[]} */
-	const packet = [[-1, 0, -1, [value]]];
+	const packet = [[-1, [value]]];
+	const handles = new Map();
 	for (let parent = 0; parent < packet.length; parent++) {
-		const payload = packet[parent][3];
+		const payload = packet[parent][1];
 		/** @param {string | number} key */
 		const visit = (key) => {
 			const item = payload[key];
@@ -89,22 +90,25 @@ export function faShare(value) {
 			const prototype = Object.getPrototypeOf(item);
 			const kind = faWorkerKinds.findIndex((type) => type.prototype === prototype);
 			const type = faWorkerKinds[kind];
-			let shell;
 			if (type?.prototype[faSharedHandle]) {
-				type.prototype.share.call(item);
-				shell = { cell: item.cell, bytes: item.bytes, capacity: item.capacity };
+				let entry = handles.get(item);
+				if (!entry) {
+					type.prototype.share.call(item);
+					entry = [kind, { cell: item.cell, bytes: item.bytes, argument: item.workerArgument }];
+					handles.set(item, entry);
+				}
+				entry.push(parent, key);
 			} else if (type) {
 				// Map entries are pairs, so the walk visits both keys and values.
-				shell = Array.from(item);
+				packet.push([kind, Array.from(item), parent, key]);
 			} else if (Array.isArray(item)) {
-				shell = item.slice();
+				packet.push([kind, item.slice(), parent, key]);
 			} else if (prototype === Object.prototype || prototype === null) {
-				shell = { ...item };
+				packet.push([kind, { ...item }, parent, key]);
 			} else {
 				// Native sets of primitives, byte storage and other cloneable leaves.
 				return;
 			}
-			packet.push([parent, key, kind, shell]);
 			payload[key] = undefined;
 		};
 		if (Array.isArray(payload)) {
@@ -113,6 +117,8 @@ export function faShare(value) {
 			for (const key of Object.keys(payload)) visit(key);
 		}
 	}
+	// A handle may occur in multiple shells. Restore it before any of them.
+	for (const entry of handles.values()) packet.push(entry);
 	return packet;
 }
 
@@ -125,19 +131,24 @@ export function faShare(value) {
  */
 export function faRevive(packet) {
 	for (let index = packet.length - 1; index > 0; index--) {
-		const [parent, key, kind, payload] = packet[index];
+		const entry = packet[index];
+		const [kind, payload] = entry;
 		const type = faWorkerKinds[kind];
 		let value = payload;
 		if (type?.prototype[faSharedHandle]) {
-			value = new type(payload.capacity);
+			value = new type(payload.argument);
 			value.cell = payload.cell;
 			if (payload.bytes) value.bytes = payload.bytes;
 		} else if (type) {
 			value = new type(payload);
 		}
-		packet[parent][3][key] = value;
+		for (let slot = 2; slot < entry.length; slot += 2) {
+			const parent = entry[slot];
+			const key = entry[slot + 1];
+			packet[parent][1][key] = value;
+		}
 	}
-	return packet[0][3][0];
+	return packet[0][1][0];
 }
 
 // @fa-helper FaWorker deps: faExit faWriteError faShare faRevive

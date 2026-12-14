@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import { FaHashMap, FaPool, FaSet, FaValuePool } from "./collections.js";
 import { FaAtomic, FaChannel, FaMutex, faSharedHandle } from "./concurrency.js";
+import { faFormat } from "./format.js";
 import { faRevive, faShare } from "./workers.js";
 
 /** @param {any} value */
@@ -77,6 +78,7 @@ test("repeated sends snapshot nested collections and bytes but share atomic effe
 		const [item] = received;
 		assert.deepEqual(item.bytes, new Uint8Array([expected, 4]));
 		item.bytes[1] = 5;
+		assert.equal(item.counter, message.counter);
 		item.counter.increment();
 		assert.equal(message.counter.load(), counter.load());
 	}
@@ -98,4 +100,26 @@ test("a handle transmits shared views without copying local waiters", () => {
 	assert.notEqual(first.channel.senders, second.channel.senders);
 	assert.equal(first.channel.trySend(3), true);
 	assert.equal(second.channel.tryReceive(), 3);
+});
+
+test("shared handle configuration survives one send and forwarding", () => {
+	const ready = new FaAtomic(false);
+	const count = new FaAtomic(0);
+	const channel = new FaChannel(1);
+	const mutex = new FaMutex(2);
+	const first = roundTrip({ ready, count, channel, mutex, again: [ready, count, channel, mutex] });
+	for (const copy of [first, roundTrip(first)]) {
+		assert.equal(faFormat(copy.ready), "<AtomicBoolean>");
+		assert.equal(faFormat(copy.count), "<AtomicInteger>");
+		assert.equal(copy.channel.capacity, 1);
+		assert.equal(copy.mutex.value, undefined);
+		assert.equal(copy.again[0], copy.ready);
+		assert.equal(copy.again[1], copy.count);
+		assert.equal(copy.again[2], copy.channel);
+		assert.equal(copy.again[3], copy.mutex);
+		copy.ready.store(true);
+		copy.count.increment();
+	}
+	assert.equal(ready.load(), true);
+	assert.equal(count.load(), 2);
 });

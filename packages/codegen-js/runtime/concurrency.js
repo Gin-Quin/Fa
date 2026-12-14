@@ -82,6 +82,11 @@ export class FaAtomic {
 		return true;
 	}
 
+	/** The constructor value distinguishes AtomicBoolean from AtomicInteger in a worker. */
+	get workerArgument() {
+		return this.value;
+	}
+
 	/** @param {any} value */
 	constructor(value) {
 		/** @type {any} */
@@ -366,6 +371,11 @@ export class FaChannel {
 	static faHandle = "Channel";
 	get [faSharedHandle]() {
 		return true;
+	}
+
+	/** A worker needs the same capacity when it attaches to the shared queue. */
+	get workerArgument() {
+		return this.capacity;
 	}
 
 	/** @param {number | undefined} capacity */

@@ -55,6 +55,34 @@ pub fn written_positions(
 		.collect()
 }
 
+/// The argument that owns the reference returned by a call.
+pub fn reference_owner_argument(
+	tree: &TypedSyntaxTree,
+	analysis: &Analysis,
+	types: &TypeStore,
+	call: NodeId,
+) -> Option<NodeId> {
+	let View::Call { callee, .. } = syntax::view(tree, call) else {
+		return None;
+	};
+	let TypeKind::Function(sig) = types.kind(analysis.type_of(callee)) else {
+		return None;
+	};
+	let index = match types.path_data(types.sig(sig).reference?).0.root {
+		PathRoot::Param(index) => index as usize,
+		PathRoot::SelfParam => 0,
+		_ => return None,
+	};
+	match analysis.call(call)?.arguments.get(index)? {
+		Argument::Given(value) => Some(*value),
+		Argument::Receiver(access) => match syntax::view(tree, *access) {
+			View::Access { target, .. } => Some(target),
+			_ => None,
+		},
+		_ => None,
+	}
+}
+
 /// A moved name or field that another parameter borrows from. Resolve
 /// the dependent references before the move clears their owner's place.
 /// Only a simple place can wait, never an expression with effects.

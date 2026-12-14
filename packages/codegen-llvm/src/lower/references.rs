@@ -17,7 +17,7 @@
 
 use fa_analyzer::analysis::{Argument, NodeFlags};
 use fa_analyzer::ids::{NodeId, PathId, SymbolId, TypeId};
-use fa_analyzer::lower::copies::whole_result_inputs;
+use fa_analyzer::lower::copies::{provider_owner, whole_result_inputs};
 use fa_analyzer::modules::ResultBorrow;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -597,6 +597,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
+	fn argument_slot(&mut self, node: NodeId) -> Result<Option<Slot<'ctx>>, Error> {
+		if self.is_place(node) {
+			return self.place(node).map(Some);
+		}
+		if self.frame().provider_owner == Some(node) {
+			self.frame_mut().provider_owner = None;
+			return self.provided_slot(node);
+		}
+		Ok(None)
+	}
+
 	/// The pointer given for a parameter passed by pointer: the argument's
 	/// place (`node`, or the receiver of the method call `call`), a view of
 	/// it of the parameter's representation, or a temporary.
@@ -634,8 +645,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		let place = match node {
-			Some(node) if self.is_place(node) => Some(self.place(node)?),
-			Some(_) => None,
+			Some(node) => self.argument_slot(node)?,
 			None => self.receiver_place(call)?,
 		};
 		let Some(place) = place else {
@@ -1135,10 +1145,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		{
 			return Ok(Some(slot));
 		}
-		if !self.is_place(target) {
+		let Some(slot) = self.argument_slot(target)? else {
 			return Ok(None);
-		}
-		let slot = self.place(target)?;
+		};
 		let slot = self.place_members(slot, self.type_of(target), members.iter().take(count))?;
 		Ok(Some(slot))
 	}
@@ -1452,7 +1461,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	fn provided_slot(&mut self, value: NodeId) -> Result<Option<Slot<'ctx>>, Error> {
 		if self.is_place(value) {
-			return self.place(value).map(Some);
+			let owner = provider_owner(self.tree, self.analysis, self.types(), value);
+			let outer = self.frame_mut().provider_owner.replace(owner);
+			let slot = self.place(value);
+			self.frame_mut().provider_owner = outer;
+			return slot.map(Some);
 		}
 		// An item borrows its array. Own the array for the block, before
 		// evaluating the index so that a failed lookup drops it too.

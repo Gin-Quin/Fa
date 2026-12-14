@@ -206,6 +206,8 @@ pub(crate) enum AssignedPlace<'ctx> {
 struct Frame<'ctx> {
 	/// Explicit borrowed result expressions use the address-return ABI.
 	reference_returns: rustc_hash::FxHashSet<NodeId>,
+	/// The expression lending an item through a provided reference.
+	provider_owner: Option<NodeId>,
 	/// A provider branch writes its full owner, drop flag and borrowed view.
 	provider_results: FxHashMap<NodeId, (Slot<'ctx>, PointerValue<'ctx>, Slot<'ctx>)>,
 	reference_buffer: Option<PointerValue<'ctx>>,
@@ -1991,6 +1993,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		let collection_budget = self.collection_budget_for(owner);
 		self.frame = Some(Frame {
 			reference_returns: rustc_hash::FxHashSet::default(),
+			provider_owner: None,
 			provider_results: FxHashMap::default(),
 			reference_buffer: None,
 			return_slot: None,
@@ -2892,6 +2895,11 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		// a read of a reactive place is tracked before it happens
 		self.track_read(node)?;
 		let value = self.expr_inner(node)?;
+		if self.frame().provider_owner == Some(node) && self.unregister(value) {
+			self.cleanups
+				.borrow_mut()
+				.push(ownership::Cleanup::Provider(value));
+		}
 		// a generic function value given where a function type that isn't
 		// generic is expected, or `transform<Integer>`: its instance
 		// (`generic_values.rs`)

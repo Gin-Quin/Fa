@@ -465,8 +465,6 @@ The following IDs identify earlier task proposals. Verify dated findings against
 
 ### Moves, destruction and temporary values
 
-- **Keep the temporary owner of a provided reference alive.** In `design/reviews/repros/safety1-providers/through-direct.foreign.fa`, `provide Record = try head(values())` borrows the first element. Both engines destroy the temporary array before the read. Keep its owner until the providing block ends. Binding `values()` to a local first keeps the owner alive.
-
 - **Transfer a known unique tuple position.** Both named and temporary tuples currently give `MEM002`. Before enabling the [specified move](../documentation/advanced/memory-management.md#partial-field-moves), make the tuple drop its remaining items once and let the destination own the selected one. See the [indexed ownership case](../packages/analyzer/tests/cases/references/temporary-index-unique.foreign.fa).
 
 - **Natively, a field can't be moved out of a narrowed optional local.**

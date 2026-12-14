@@ -15,7 +15,9 @@
 use fa_analyzer::analysis::{Argument, Callee, FnInfo, NodeFlags};
 use fa_analyzer::builtins;
 use fa_analyzer::ids::{NodeId, SymbolId, TypeId};
-use fa_analyzer::lower::calls::{moves_reference_owner, written_positions};
+use fa_analyzer::lower::calls::{
+	moves_reference_owner, reference_owner_argument, written_positions,
+};
 use fa_analyzer::syntax::{NodeList, View};
 use fa_analyzer::types::{TypeFlags, TypeKind};
 
@@ -1125,13 +1127,14 @@ impl Generator<'_> {
 				Slot::Omitted(_) => unreachable!(),
 			})
 			.collect();
+		let owner = reference_owner_argument(self.tree, self.analysis, self.types, call);
 		let (lines, values) = self.capture(|g| {
 			g.in_order(&nodes, |g, node| {
 				if g.reference_parameter(call, node) {
 					g.reference_argument(call, node)
 				} else {
 					let value = g.argument(call, node, detached);
-					if g.is_reference_owner_argument(call, node) {
+					if owner == Some(node) {
 						g.keep_value_part(value)
 					} else {
 						value

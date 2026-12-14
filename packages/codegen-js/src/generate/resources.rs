@@ -36,12 +36,17 @@ impl Generator<'_> {
 		}
 	}
 
+	pub(super) fn provider_binding(&self, node: NodeId) -> Option<&str> {
+		let (target, owner) = self.fcx.provider_owner.as_ref()?;
+		(*target == node).then_some(owner)
+	}
+
 	/// A temporary of its statement holding a resource (a printed value, an
 	/// argument, a `when` subject, the base of `give(1)?.value`): kept in a
 	/// variable that the statement (its guard frame) drops at its end, and
 	/// clears, which a branch that didn't run leaves `undefined`.
 	pub(crate) fn statement_temporary(&mut self, node: NodeId, value: Expr) -> Expr {
-		if self.guard_frames.is_empty() {
+		if self.guard_frames.is_empty() || self.provider_binding(node).is_some() {
 			return value;
 		}
 		let Some(drop) = self.temporary_resource_drop(node) else {
@@ -781,7 +786,11 @@ impl Generator<'_> {
 		receiver: Expr,
 	) -> (Expr, Option<String>) {
 		let target = match self.view(callee) {
-			View::Access { target, members } if members.len() == 1 => self.strip_groups(target),
+			View::Access { target, members }
+				if members.len() == 1 && self.provider_binding(target).is_none() =>
+			{
+				self.strip_groups(target)
+			}
 			_ => return (receiver, None),
 		};
 		// a detached task takes its receiver (`take_argument`)

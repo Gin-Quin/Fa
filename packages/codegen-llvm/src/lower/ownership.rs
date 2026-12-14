@@ -63,6 +63,8 @@ pub(crate) enum Cleanup<'ctx> {
 	DefaultOwner(Slot<'ctx>, PointerValue<'ctx>),
 	/// A temporary, dropped at the end of its statement.
 	Temp(Val<'ctx>),
+	/// A temporary lent through a provided reference, until the block ends.
+	Provider(Val<'ctx>),
 	/// A view of a `GrowingArray` as an array (its items not owned): its
 	/// block and header freed at the end of its statement, with this item size.
 	Shallow(PointerValue<'ctx>, IntValue<'ctx>),
@@ -2277,7 +2279,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// Emits the drop of a cleanup entry.
 	pub(super) fn drop_entry(&self, entry: Cleanup<'ctx>) -> Result<(), Error> {
 		match entry {
-			Cleanup::Temp(value) => self.emit_drop(value),
+			Cleanup::Temp(value) | Cleanup::Provider(value) => self.emit_drop(value),
 			Cleanup::TaskView(record, size) => {
 				self.builder.build_call(
 					self.runtime.free()?,

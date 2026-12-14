@@ -13,3 +13,30 @@ function index = () => {
 }
 run()
 index()
+
+function consume = () => {
+	mutable names = ["first", "second"]
+	let lazy = [1, 2]
+		.values()
+		.map((item) => {
+			names.clear()
+			item
+		})
+	let found = lazy.some((value) => names[0].length > value) -- error: E-ERR-3
+	console.log(found)
+}
+consume()
+
+function readAlias = () => {
+	mutable names = ["first", "second"]
+	let lazy = [1, 2]
+		.values()
+		.map((item) => {
+			names.clear()
+			item
+		})
+	use first = names[0]
+	let found = lazy.every((item) => first.length > item) -- error: REF001
+	console.log(found)
+}
+readAlias()

@@ -317,10 +317,16 @@ impl Walker<'_> {
 		let declared = self.callee_generics(callee, kind);
 		let binding = self.bind_arguments(n, &syntaxes, &params, kind);
 
-		if Self::iterator_adapter(kind)
+		if Self::iterator_method(kind)
 			&& let Some(Argument::Given(value)) = binding.arguments.first()
+			&& params.first().is_some_and(|param| param.sig.callback)
 		{
-			self.lazy_callbacks.insert(self.direct_operand(*value));
+			let source = self
+				.callee_access(callee)
+				.map(|(target, _)| target)
+				.filter(|_| !Self::iterator_adapter(kind));
+			self.iterator_lambdas
+				.insert(self.direct_operand(*value), source);
 		}
 
 		// a generic callee: its free parameters are inferred (generics.rs)

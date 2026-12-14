@@ -8,6 +8,16 @@ function run = () => {
 		})
 	local.clear()
 	console.log(lazy.toArray())
+	mutable names = ["first", "second"]
+	let more = [1, 2]
+		.values()
+		.map((item) => {
+			names.clear()
+			item
+		})
+	let found = more.some((item) => names.length > 0 and names[0].length > item)
+	console.log(found)
 }
 run()
 -- prints: ["constant 0", "constant 1"]
+-- prints: false

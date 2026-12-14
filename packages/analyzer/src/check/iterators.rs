@@ -115,7 +115,21 @@ impl Walker<'_> {
 
 	/// A lazy callback may run after any writable capture has changed.
 	/// Keep only stable facts, including both sides of index bounds.
-	pub(super) fn forget_lazy_facts(&mut self) {
+	pub(super) fn forget_lazy_facts(&mut self, source: Option<NodeId>) {
+		// A consumer runs now. Only earlier callbacks can change its entry
+		// facts. Captured references are checked at the call itself.
+		if let Some(source) = source {
+			let writes: Vec<_> = self
+				.iterator_callbacks(source)
+				.filter_map(|callback| self.closure_effects.get(&callback))
+				.flatten()
+				.map(|entry| entry.place)
+				.collect();
+			for place in writes {
+				self.drop_place_facts(place);
+			}
+			return;
+		}
 		let mut facts = std::mem::take(&mut self.body.flow.facts);
 		facts.retain(|place, id| {
 			let bound = self.facts.fact_value(id).below;

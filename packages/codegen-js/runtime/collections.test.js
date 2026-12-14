@@ -243,6 +243,23 @@ describe("insert, delete, take, deleteWhere", () => {
 		expect(faReduce([5], (accumulator, item, index) => accumulator + item * index, 1)).toBe(1);
 	});
 
+	test("reduce owns the accumulator between calls to a consuming callback", () => {
+		const dropped = [];
+		const drop = (value) => dropped.push(value);
+		function* items() {
+			yield 1;
+			throw new Error("source");
+		}
+		const step = (total, value) => total + value;
+		expect(() => faReduce(items(), step, 40, false, drop, true)).toThrow("source");
+		expect(dropped).toEqual([41]);
+		const fail = () => {
+			throw new Error("step");
+		};
+		expect(() => faReduce(items(), fail, 50, false, drop, true)).toThrow("step");
+		expect(dropped).toEqual([41]);
+	});
+
 	test("an iterator chain destroys the values a map made where it drops them", () => {
 		const events = [];
 		const drop = (value) => events.push(`drop ${value}`);

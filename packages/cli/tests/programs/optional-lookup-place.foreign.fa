@@ -1,0 +1,56 @@
+type Resource = {
+	value: Integer
+	function bump = (self) mutates self => { self.value += 1 }
+	function read = (self): Integer => self.value
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Factory = {
+	value: Integer
+	function get = (self, index: Integer): Resource? => if index == 0 {
+		Resource { value = self.value }
+	} else { none }
+}
+mutable calls = 0
+function next = (value: Integer): Integer mutates calls => {
+	calls += 1
+	value
+}
+function run = () mutates calls => {
+	mutable items: Array<Resource?> = [Resource { value = 42 }, none]
+	console.log("found", items.get(next(0))?.read())
+	items.get(next(0))?.bump()
+	items.get(next(1))?.bump()
+	items.get(next(2))?.bump()
+	console.log("array", items.get(0)?.value, "calls", calls)
+	console.log("missing", items.get(next(2))?.read())
+
+	mutable entries: Map<Integer, Resource> = [(1, Resource { value = 50 })]
+	console.log("found", entries.get(next(1))?.read())
+	entries.get(next(1))?.bump()
+	entries.get(next(2))?.bump()
+	console.log("map", entries.get(1)?.value, "calls", calls)
+	console.log("missing", entries.get(next(2))?.read())
+
+	mutable inline: InlineArray<Resource, 2> = [Resource { value = 70 }]
+	inline.get(next(-1))?.bump()
+	inline.get(next(1))?.bump()
+	console.log("inline", inline.get(0)?.read(), "calls", calls)
+
+	let factory = Factory { value = 60 }
+	factory.get(next(0))?.bump()
+	factory.get(next(1))?.bump()
+	console.log("factory", factory.value, "calls", calls)
+}
+run()
+-- prints: found 42
+-- prints: array 43 calls 4
+-- prints: missing none
+-- prints: found 50
+-- prints: map 51 calls 8
+-- prints: missing none
+-- prints: inline 71 calls 11
+-- prints: drop 61
+-- prints: factory 60 calls 13
+-- prints: drop 71
+-- prints: drop 51
+-- prints: drop 43

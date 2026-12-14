@@ -172,28 +172,17 @@ impl Generator<'_> {
 		})
 	}
 
-	/// The drop function of the accumulators the `reduce` call `n` owns
-	/// (its initial value is consumed, then each result of its callback):
-	/// each one lent to the callback is destroyed once replaced or when the
-	/// callback fails. `None` when the callback owns its accumulator (a
-	/// task: it drops it or returns it); one declared with a type parameter
-	/// borrows it in every instance (`TypeStore::substitute`).
-	pub(crate) fn replaced_accumulator_drop(&mut self, n: NodeId) -> Option<String> {
-		let callback = match self.analysis.call(n)?.arguments.first()? {
-			Argument::Given(callback) => *callback,
-			_ => return None,
-		};
-		let TypeKind::Function(signature) = self.types.kind(self.type_of(callback)) else {
+	/// The accumulator's drop and whether the callback takes it. A lazy
+	/// source can fail between calls even when the callback takes ownership.
+	pub(crate) fn accumulator_drop(&mut self, n: NodeId, iterator: bool) -> Option<(String, bool)> {
+		let Argument::Given(callback) = self.analysis.call(n)?.arguments.first()? else {
 			return None;
 		};
-		let accumulator = self
-			.types
-			.params(self.types.sig(signature).params)
-			.first()?;
-		if self.types.owns(*accumulator) {
+		let given = self.types.owns_parameter(self.type_of(*callback), 0);
+		if given && !iterator {
 			return None;
 		}
-		self.drop_function(self.type_of(n))
+		Some((self.owned_drop(self.type_of(n))?, given))
 	}
 
 	/// The drop function of the values an iterator gives when a `map` of its

@@ -1821,18 +1821,36 @@ impl Generator<'_> {
 			},
 			_ => None,
 		};
+		if matches!(path, "Array#reduce" | "Iterator#reduce") {
+			let iterator = path == "Iterator#reduce";
+			let function = callback(self, 0, if iterator { 2 } else { 3 });
+			let initial = texts.get(1).cloned().unwrap_or_default();
+			let source = match made {
+				Some(drop) => helper(self, "faHeld", vec![drop]).text,
+				None => target,
+			};
+			if let Some((drop, given)) = self.accumulator_drop(n, iterator) {
+				let mut arguments = vec![source, function, initial, "false".into(), drop];
+				if given {
+					arguments.push("true".into());
+				}
+				return js::call(self.helper("faReduce"), &arguments);
+			}
+			return Expr::primary(format!("{source}.reduce({function}, {initial})"));
+		}
 		if let Some(drop) = made {
 			return match path {
 				"Iterator#filter" => helper(self, "faFilterMade", vec![callback(self, 0, 1), drop]),
 				"Iterator#find" => helper(self, "faFindMade", vec![callback(self, 0, 1), drop]),
 				// each value lent to the callback, destroyed at the end of its round
-				"Iterator#map" | "Iterator#some" | "Iterator#every" | "Iterator#reduce" => {
+				"Iterator#map" | "Iterator#some" | "Iterator#every" => {
 					let held = self.helper("faHeld");
 					let name = path.trim_start_matches("Iterator#");
-					let mut rest = vec![callback(self, 0, if name == "reduce" { 2 } else { 1 })];
-					rest.extend(texts.get(1).cloned());
-					let rest = rest.join(", ");
-					Expr::primary(format!("{held}({}, {drop}).{name}({rest})", receiver.text))
+					let function = callback(self, 0, 1);
+					Expr::primary(format!(
+						"{held}({}, {drop}).{name}({function})",
+						receiver.text
+					))
 				}
 				"Iterator#toArray" => helper(self, "faToArray", vec![drop]),
 				// a failing callback: the values made before it are destroyed
@@ -1869,11 +1887,6 @@ impl Generator<'_> {
 				let function = callback(self, 0, 1);
 				method(name, &[function])
 			}
-			"Iterator#reduce" => {
-				let function = callback(self, 0, 2);
-				let initial = texts.get(1).cloned().unwrap_or_default();
-				method("reduce", &[function, initial])
-			}
 			// `firstValues(count = 1)`
 			"Iterator#firstValues" => {
 				let count = texts.first().cloned().unwrap_or_else(|| "1".to_string());
@@ -1891,17 +1904,6 @@ impl Generator<'_> {
 				let mut rest = vec![callback(self, 0, 1)];
 				rest.extend(self.removed_entry_drop(n));
 				helper(self, "faArrayDeleteWhere", rest)
-			}
-			"Array#reduce" => {
-				let function = callback(self, 0, 3);
-				let initial = texts.get(1).cloned().unwrap_or_default();
-				match self.replaced_accumulator_drop(n) {
-					Some(drop) => {
-						let rest = vec![function, initial, "false".into(), drop];
-						helper(self, "faReduce", rest)
-					}
-					None => method("reduce", &[function, initial]),
-				}
 			}
 			"Array#sort" | "Array#sortInPlace"
 				if values.is_empty() && self.natural_sort(callee).is_some() =>

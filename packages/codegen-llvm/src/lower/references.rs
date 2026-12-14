@@ -681,10 +681,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			let slot = self.alloca(repr, "argument")?;
 			self.store(slot, value, node.unwrap_or(call))?;
-			return Ok((
-				slot.pointer,
-				(!borrowed).then_some(WriteBack::Temporary(slot)),
-			));
+			if borrowed {
+				return Ok((slot.pointer, None));
+			}
+			// A later argument can fail before the call takes the slot.
+			self.cleanups
+				.borrow_mut()
+				.push(super::ownership::Cleanup::Local(slot));
+			return Ok((slot.pointer, Some(WriteBack::Temporary(slot))));
 		};
 		self.place_view(call, node, place, repr, borrowed, None)
 	}

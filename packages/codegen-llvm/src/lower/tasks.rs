@@ -2324,11 +2324,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(function.as_global_value().as_pointer_value())
 	}
 
-	/// Once all arguments are evaluated the call takes the records, even
+	/// Once all arguments are evaluated the call takes the temporary slots and views, even
 	/// on its error or cancellation edge.
-	pub(super) fn lend_task_views(&self, write_backs: &[WriteBack<'ctx>]) {
+	pub(super) fn handoff_arguments(&self, write_backs: &[WriteBack<'ctx>]) {
 		for write_back in write_backs {
-			if let WriteBack::TaskView { record, owner, .. } = write_back {
+			if let WriteBack::Temporary(slot) = write_back {
+				self.forget_local(*slot);
+			} else if let WriteBack::TaskView { record, owner, .. } = write_back {
 				if let Some(slot) = owner {
 					self.forget_local(*slot);
 				}

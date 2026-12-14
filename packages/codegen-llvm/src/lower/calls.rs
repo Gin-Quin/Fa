@@ -656,7 +656,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.pass_argument_sources(node, sig, variadic_array, &mut write_backs)?;
 		self.invalidate_named_map_probes(&function, node, info)?;
 		// an awaited or started call: its async instance (tasks.rs)
-		self.lend_task_views(&write_backs);
+		self.handoff_arguments(&write_backs);
 		let raw =
 			match self.task_call(node, &function, &arguments, &owned_arguments, &write_backs)? {
 				Some(super::tasks::TaskCall::Task(task)) => {
@@ -1873,15 +1873,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						Some(_) => {
 							let (pointer, write_back) =
 								self.argument_place(node, Some(value), item, false)?;
-							// A later argument can fail before the call takes the
-							// array. Until then its temporary items still have owners.
-							let destination = match write_back {
-								Some(WriteBack::Temporary(slot)) => {
-									self.cleanups.borrow_mut().push(Cleanup::Local(slot));
-									None
-								}
-								_ => Some(pointer),
-							};
+							let destination =
+								(!matches!(write_back, Some(WriteBack::Temporary(_))))
+									.then_some(pointer);
 							destinations.push(VariadicPlace {
 								pointer: destination,
 								spread: false,

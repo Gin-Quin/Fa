@@ -1,0 +1,16 @@
+-- file: main.foreign.fa
+type Resource = { value: Integer, function destroy = (self) => {} }
+type Owner = {
+	item: Resource
+	function destroy = (self) => console.log(self.item.value)
+}
+type Wrapper = { owner: Owner }
+function make = (): Owner => Owner { item = Resource { value = 1 } }
+function maybe = (): Owner? => make()
+function wrap = (): Wrapper? => Wrapper { owner = make() }
+do {
+	let first = maybe()?.item -- error: MEM002
+	let second = wrap()?.owner.item -- error: MEM002
+	let third = make().item -- error: MEM002
+	console.log(first?.value, second?.value, third.value)
+}

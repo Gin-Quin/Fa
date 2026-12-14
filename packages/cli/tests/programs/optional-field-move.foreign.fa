@@ -1,0 +1,81 @@
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Box = { resource: Resource, other: Resource }
+type Wrapper = { box: Box? }
+function give = (number: Integer): Box? => if number > 0 {
+	Box { resource = Resource { value = number }, other = Resource { value = number + 100 } }
+} else { none }
+function wrap = (number: Integer): Wrapper? => if number < 10 { Wrapper { box = give(number) } } else { none }
+function show = (resource: Resource?): Integer => resource?.value ?? 0
+function select = (number: Integer): Resource? => give(number)?.resource
+
+do {
+	let first = give(1)?.resource
+	console.log("first", first?.value)
+	let second = wrap(2)?.box?.resource
+	console.log("second", second?.value)
+	let missing = give(0)?.resource
+	let empty = wrap(0)?.box?.resource
+	let absent = wrap(10)?.box?.resource
+	console.log("absent", missing?.value, empty?.value, absent?.value)
+	let third = select(3)
+	console.log("third", third?.value)
+	console.log("borrowed", show(give(4)?.resource))
+	console.log("read", give(5)?.resource.value)
+	console.log("end")
+}
+console.log("after")
+
+type Chain = { item: Resource, next: Chain? }
+function chain = (number: Integer): Chain => Chain {
+	item = Resource { value = number }
+	next = Chain { item = Resource { value = number + 1 }, next = none }
+}
+function maybe = (number: Integer): Chain? => if number > 0 { chain(number) } else { none }
+do {
+	let first = chain(10).next?.item
+	let second = maybe(20)?.next?.item
+	console.log("links", first?.value, second?.value)
+	console.log("read", maybe(30)?.item.value)
+	console.log("end")
+}
+
+type Owner = {
+	item: Resource
+	function destroy = (self) => console.log("owner", self.item.value)
+}
+function owner = (): Owner? => Owner { item = Resource { value = 40 } }
+console.log("kept", show(owner()?.item))
+
+-- prints: drop 101
+-- prints: first 1
+-- prints: drop 102
+-- prints: second 2
+-- prints: absent none none none
+-- prints: drop 103
+-- prints: third 3
+-- prints: borrowed 4
+-- prints: drop 4
+-- prints: drop 104
+-- prints: read 5
+-- prints: drop 5
+-- prints: drop 105
+-- prints: end
+-- prints: drop 3
+-- prints: drop 2
+-- prints: drop 1
+-- prints: after
+-- prints: drop 10
+-- prints: drop 20
+-- prints: links 11 21
+-- prints: read 30
+-- prints: drop 31
+-- prints: drop 30
+-- prints: end
+-- prints: drop 21
+-- prints: drop 11
+-- prints: kept 40
+-- prints: owner 40
+-- prints: drop 40

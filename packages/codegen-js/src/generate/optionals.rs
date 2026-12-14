@@ -1,6 +1,7 @@
 //! An optional guard encloses the whole remaining chain, including lifted
 //! arguments and awaited/builtin calls. No runtime wrapper or closure.
 
+use fa_analyzer::analysis::NodeFlags;
 use fa_analyzer::ids::{NodeId, TypeId};
 use fa_analyzer::syntax::{self, View};
 
@@ -74,26 +75,46 @@ impl<'s> Generator<'s> {
 				let optional = matches!(syntax::view(self.tree, node), View::OptionalAccess { .. });
 				let members: Vec<_> = members.iter().collect();
 				self.chain_value(target, raw, &mut |g, value, ty| {
-					// a resource moved out of the base leaves the rest to its owner (design/todo.md)
-					let value = if g.may_hold_resource(g.type_of(node)) {
+					// Only the base owns the chain. An intermediate field stays in
+					// its object even when it contains a resource itself.
+					let mut drop = None;
+					let value = if matches!(
+						g.view(target),
+						View::Access { .. } | View::OptionalAccess { .. }
+					) {
 						value
+					} else if g.guard_frames.is_empty()
+						&& let Some(release) = g.temporary_resource_drop(target)
+					{
+						let base = g.keep_value(value);
+						drop = Some(format!("{release}({})", base.text));
+						base
 					} else {
 						g.statement_temporary(target, value)
 					};
-					g.chain_members(value, ty, &members, optional, &mut |g, value, ty| {
-						let ty = g
-							.analysis
-							.optional_results
-							.get(&node)
-							.copied()
-							.unwrap_or(ty);
-						g.fcx.chain_values.push((node, value.clone(), ty));
-						let value = g.instantiated_function_value(node, value);
-						let value = g.reactive_expr(node, value);
-						let value = g.sink(node, value);
-						g.fcx.chain_values.pop();
-						next(g, value, ty)
-					})
+					let result =
+						g.chain_members(value, ty, &members, optional, &mut |g, value, ty| {
+							let value = if g.has(node, NodeFlags::CONSUMED)
+								&& g.types.owns_unique(g.type_of(node))
+							{
+								g.take_read(value)
+							} else {
+								value
+							};
+							let ty = g
+								.analysis
+								.optional_results
+								.get(&node)
+								.copied()
+								.unwrap_or(ty);
+							g.fcx.chain_values.push((node, value.clone(), ty));
+							let value = g.instantiated_function_value(node, value);
+							let value = g.reactive_expr(node, value);
+							let value = g.sink(node, value);
+							g.fcx.chain_values.pop();
+							next(g, value, ty)
+						});
+					g.after_call_drop(node, result, drop)
 				})
 			}
 			View::Call { callee, .. } => self.chain_call(node, node, callee, raw, next),

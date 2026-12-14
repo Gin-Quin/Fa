@@ -2267,20 +2267,35 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.builder.position_at_end(end);
 			return self.load(result);
 		}
+		// In an owning context each present payload passes its ownership
+		// down the chain. The ordinary field move drops its siblings.
+		let moving = self.flags(node).contains(NodeFlags::CONSUMED)
+			&& self.types().owns_unique(self.type_of(node))
+			&& self.is_temporary(value);
 		let mut current_type = self.type_of(target);
 		for &member in members {
-			value = self.present_or_exit(value, end)?;
+			let mut present = self.present_or_exit(value, end)?;
+			if moving {
+				self.transfer(value, present);
+				if let Repr::Rec(target) = present.repr {
+					let repr = self.repr_of(target, member.index())?;
+					present = self.convert(present, repr, member.index())?;
+				}
+			}
 			current_type = self.without_none(current_type);
-			(value, current_type) = self.apply_member(node, value, current_type, member)?;
+			(value, current_type) = self.apply_member(node, present, current_type, member)?;
 		}
-		if let Repr::None = value.repr {
-			self.builder.build_unconditional_branch(end)?;
-		} else {
+		if value.repr != Repr::None {
+			let value = self.convert(value, repr, node.index())?;
+			if moving {
+				self.unregister(value);
+			}
 			self.store(result, value, node)?;
-			self.builder.build_unconditional_branch(end)?;
 		}
+		self.builder.build_unconditional_branch(end)?;
 		self.builder.position_at_end(end);
-		self.load(result)
+		let value = self.load(result)?;
+		Ok(if moving { self.fresh(value) } else { value })
 	}
 
 	/// `value?.a.method(…)`: `none` when the value (or an optional along the

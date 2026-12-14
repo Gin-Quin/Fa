@@ -1,0 +1,13 @@
+-- The active member gives up item. Drop the other field first, then the new owner.
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Left = { item: Resource, left: Resource }
+type Right = { item: Resource, right: Resource }
+type Union = Left | Right
+function make = (value: Integer): Union? => if value > 0 { Left { item = Resource { value = value }, left = Resource { value = value + 1 } } } else { none }
+do {
+	let result = make(9)?.item
+	console.log("read", result?.value)
+}
+-- prints: drop 10
+-- prints: read 9
+-- prints: drop 9

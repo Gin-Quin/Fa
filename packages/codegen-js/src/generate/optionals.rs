@@ -1,9 +1,10 @@
 //! An optional guard encloses the whole remaining chain, including lifted
 //! arguments and awaited/builtin calls. No runtime wrapper or closure.
 
-use fa_analyzer::analysis::NodeFlags;
+use fa_analyzer::analysis::{Callee, NodeFlags};
 use fa_analyzer::ids::{NodeId, TypeId};
 use fa_analyzer::syntax::{self, View};
+use fa_analyzer::types::TypeKind;
 
 use crate::generate::Generator;
 use crate::js::{self, Expr, Prec};
@@ -101,6 +102,16 @@ impl<'s> Generator<'s> {
 					g.after_call_drop(node, result, drop)
 				})
 			}
+			// Parentheses end an optional chain, but an ordinary call inside
+			// them can still lend its receiver to the next guard.
+			View::Group(inner) | View::Try(inner)
+				if matches!(
+					self.view(inner),
+					View::Call { .. } | View::Group(_) | View::Try(_)
+				) && !self.chain_syntax(inner) =>
+			{
+				self.chain_value(inner, raw, next)
+			}
 			View::Call { callee, .. } => self.chain_call(node, node, callee, raw, next),
 			View::Await(call) if self.chain_syntax(call) => {
 				let call = self.strip_groups(call);
@@ -183,7 +194,19 @@ impl<'s> Generator<'s> {
 			return self.internal_error(call, "an optional call has no member");
 		};
 		self.chain_value(target, raw, &mut |g, value, ty| {
-			let (value, drop) = g.chain_base((!prefix.is_empty()).then_some(target), value);
+			// A built-in lookup lends its item to the rest of the chain.
+			// Keep the collection alive through the guard, including a miss.
+			let collection = matches!(
+				g.analysis.call(call).map(|info| info.callee),
+				Some(Callee::Builtin(_))
+			) && g
+				.types
+				.union_members(&ty)
+				.iter()
+				.any(|&item| matches!(g.types.kind(item), TypeKind::Collection(..)))
+				&& g.provider_binding(target).is_none();
+			let base = (!prefix.is_empty() || collection).then_some(target);
+			let (value, drop) = g.chain_base(base, value);
 			let result = g.chain_members(value, ty, prefix, optional, &mut |g, value, ty| {
 				let mut invoke = |g: &mut Self, receiver, ty| {
 					let binding = g.chain_binding((root, call, callee), Some(member), receiver, ty);

@@ -1,0 +1,77 @@
+type Resource = {
+	value: Integer
+	name: String
+	function destroy = (self) => console.log("drop", self.value)
+}
+function resource = (value: Integer): Resource => Resource { value, name = "item {value}" }
+type Left = { item: Resource, left: Resource }
+type Right = { extra: Resource, count: Integer, item: Resource }
+type Choice = Left | Right
+function make = (value: Integer): Choice? => if value == 0 { none } else if value < 10 {
+	Left { item = resource(value), left = resource(value + 1) }
+} else {
+	Right { extra = resource(value + 1), count = value, item = resource(value) }
+}
+function read = (item: Resource?): String => item?.name ?? "missing"
+function run = (value: Integer) => {
+	let result = make(value)?.item
+	console.log("read", read(result))
+}
+run(9)
+run(20)
+run(0)
+console.log("borrowed", read(make(30)?.item))
+console.log("end")
+-- prints: drop 10
+-- prints: read item 9
+-- prints: drop 9
+-- prints: drop 21
+-- prints: read item 20
+-- prints: drop 20
+-- prints: read missing
+-- prints: borrowed item 30
+-- prints: drop 30
+-- prints: drop 31
+-- prints: end
+
+type Text = { item: String, extra: Resource }
+type Mixed = Left | Text
+function mixed = (value: Integer): Mixed? => if value > 5 {
+	Left { item = resource(value), left = resource(value + 1) }
+} else { Text { item = "hi {value}", extra = resource(value) } }
+do {
+	let first = mixed(40)?.item
+	let second = mixed(3)?.item
+	if first is Resource { console.log("read", first.name) }
+	if second is String { console.log("text", second) }
+}
+-- prints: drop 41
+-- prints: drop 3
+-- prints: read item 40
+-- prints: text hi 3
+-- prints: drop 40
+
+type Owner = {
+	item: Resource
+	left: Resource
+	function destroy = (self) => console.log("owner", self.item.name)
+}
+type Protected = Owner | Right
+function owner = (): Protected? => Owner { item = resource(50), left = resource(51) }
+console.log("kept", owner()?.item.name)
+-- prints: kept item 50
+-- prints: owner item 50
+-- prints: drop 51
+-- prints: drop 50
+
+function display = (value: Resource | String | None) => {
+	if value is Resource { console.log("borrowed", value.name) }
+	if value is String { console.log("text", value) }
+}
+display(mixed(60)?.item)
+display(mixed(2)?.item)
+-- prints: borrowed item 60
+-- prints: drop 61
+-- prints: drop 60
+-- prints: text hi 2
+-- prints: drop 2

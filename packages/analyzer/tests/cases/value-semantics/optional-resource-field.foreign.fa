@@ -14,3 +14,11 @@ do {
 	let third = make().item -- error: MEM002
 	console.log(first?.value, second?.value, third.value)
 }
+type Other = { item: Resource, label: String }
+type Left = { item: Resource, count: Integer, function destroy = (self) => console.log(self.item.value) }
+type Choice = Left | Other
+function choose = (): Choice? => Left { item = Resource { value = 2 }, count = 3 }
+do {
+	let fourth = choose()?.item -- error: MEM002
+	console.log(fourth?.value, choose()?.item.value)
+}

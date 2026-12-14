@@ -1,0 +1,37 @@
+type Resource = {
+	value: Integer
+	function bump = (self) mutates self => { self.value += 1 }
+	function read = (self): Integer => self.value
+	function destroy = (self) => console.log("drop", self.value)
+}
+function make = (value: Integer): Array<Resource> => [Resource { value }]
+function entries = (value: Integer): Map<Integer, Resource> => [(1, Resource { value })]
+function read = (value: Integer): Integer => make(value).get(0)?.read() ?? 0
+
+do {
+	mutable named = make(4)
+	named.get(0)?.bump()
+	make(8).get(0)?.bump()
+	make(10).get(2)?.bump()
+	(make(11).get(0))?.bump()
+	make(12).find((item) => item.value == 12)?.bump()
+	console.log("read", make(14).get(0)?.read())
+	entries(16).get(1)?.bump()
+	entries(18).get(2)?.bump()
+	console.log("expression", read(20))
+	console.log("named", named.get(0)?.value)
+}
+console.log("done")
+-- prints: drop 9
+-- prints: drop 10
+-- prints: drop 12
+-- prints: drop 13
+-- prints: read 14
+-- prints: drop 14
+-- prints: drop 17
+-- prints: drop 18
+-- prints: drop 20
+-- prints: expression 20
+-- prints: named 5
+-- prints: drop 5
+-- prints: done

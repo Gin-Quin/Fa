@@ -18,4 +18,6 @@ async function worker = () => {
 let owner = start worker()
 await ready.receive()
 owner.cancel()
+console.log("after cancel")
 await owner catch _ => {}
+console.log("after await")

@@ -1,0 +1,5 @@
+-- Compare the web runner's observed status before and after minification.
+export async function = (): Integer => {
+	console.log("done")
+	37
+}

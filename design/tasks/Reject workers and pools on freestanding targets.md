@@ -17,7 +17,7 @@ tags:
 
 # Reject workers and pools on freestanding targets
 
-A worker pool can reach a runtime without worker threads and crash (signal 11). The same target check applies to individual workers. Enforce `CONC010` at analysis for both, preserving the [worker target decision](../archive/decisions-2026-12-13.md). This precedes O16a. No lowering changes are needed.
+A worker pool can reach a runtime without worker threads and crash (signal 11). The same target check applies to individual workers. Enforce `CONC010` at analysis for both, preserving the [worker target decision](../archive/decisions-2026-12-13.md). No lowering changes are needed.
 
 On `1a904fba1` extract the multi-file programs and use `fa build --target=native-freestanding`. Both [the copyable-state pool](../../packages/analyzer/tests/cases/modules/worker-pool-state-copyable.fa) and [the async pool](../../packages/codegen-llvm/tests/programs/async-worker-pool.fa) build. So do [individual workers](../../packages/codegen-llvm/tests/programs/async-worker-shared.fa) and [optional calls](../../packages/analyzer/tests/cases/review/optional-worker-calls.fa). All four get `CONC010` for wasm. Keep hosted native and the supported JavaScript targets working.
 

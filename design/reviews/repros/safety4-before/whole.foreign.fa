@@ -1,0 +1,17 @@
+type Ticket = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function make = (value: Integer): Ticket => Ticket { value }
+type Both = { a: Task<Ticket>, b: Task<Ticket>, label: String? }
+function consume = (holder: Both) => {
+	console.log(holder.label)
+}
+async function run = (cancel: Boolean) => {
+	let earlier = start make(3)
+	let later = start make(5)
+	await Task.yield()
+	await Task.yield()
+	let task = start consume(Both { a = earlier, b = later, label = none })
+	if cancel { task.cancel() }
+	await task catch _ => console.log("cancelled")
+}
+await run(true)
+await run(false)

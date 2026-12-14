@@ -1,10 +1,13 @@
 ---
 status: backlog
 priority: Non classée
+milestone: next
 area: Components
 tags:
   - ui
   - components
+depends-on:
+  - "[[Build the first DOM renderer]]"
 ---
 
 # Build component webview hosts

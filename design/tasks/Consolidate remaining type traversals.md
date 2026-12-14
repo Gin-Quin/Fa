@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: next
 area: Analyzer
 tags:
   - types
   - analyzer
 ids:
 - T13
+depends-on:
+  - "[[Share type child traversal]]"
 ---
 
 # Consolidate remaining type traversals

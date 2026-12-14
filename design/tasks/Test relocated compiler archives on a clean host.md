@@ -1,12 +1,16 @@
 ---
 status: todo
 priority: Non classée
+milestone: alpha
 area: Distribution
 tags:
   - tests
   - codegen
   - tooling
   - distribution
+depends-on:
+  - "[[Automate compiler packaging and installation]]"
+  - "[[Resolve bundled tools relative to the installation]]"
 ---
 
 # Test relocated compiler archives on a clean host

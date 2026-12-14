@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: release
 area: Closures
 tags:
   - concurrency

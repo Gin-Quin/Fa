@@ -1,6 +1,7 @@
 ---
 status: todo
 priority: P2
+milestone: alpha
 area: Tasks
 tags:
   - javascript

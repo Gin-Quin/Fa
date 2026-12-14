@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: next
 area: Generics
 tags:
   - tests
@@ -8,6 +9,8 @@ tags:
   - recursion
 ids:
 - WP10
+depends-on:
+  - "[[Enforce GN030 on generic function values]]"
 ---
 
 # Convert the polymorphic recursion guard to an invariant

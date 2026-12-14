@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Ownership
 tags:
   - interpreter
@@ -8,6 +9,8 @@ tags:
   - ownership
 ids:
 - O27
+depends-on:
+  - "[[Resolve hoisted and qualified function aliases]]"
 ---
 
 # Support compile-time instances and factory constants

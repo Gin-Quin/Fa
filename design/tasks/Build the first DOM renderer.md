@@ -1,10 +1,14 @@
 ---
 status: backlog
 priority: Non classée
+milestone: next
 area: Components
 tags:
   - ui
   - components
+depends-on:
+  - "[[Implement dynamic component regions]]"
+  - "[[Resolve platform files for primitives]]"
 ---
 
 # Build the first DOM renderer

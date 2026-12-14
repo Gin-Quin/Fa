@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: next
 area: Ownership
 tags:
   - native
   - javascript
   - ownership
   - recursion
+depends-on:
+  - "[[Decide copy enforcement for path liveness and partial moves]]"
 ---
 
 # Avoid copying recursive list tails on replacement

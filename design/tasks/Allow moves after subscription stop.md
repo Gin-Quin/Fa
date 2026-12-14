@@ -1,10 +1,14 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Ownership
 tags:
   - reactivity
   - ownership
+depends-on:
+  - "[[Define unique guard and subscription lifetimes]]"
+  - "[[Close escaped subscriptions at scope exit]]"
 ---
 
 # Allow moves after subscription stop

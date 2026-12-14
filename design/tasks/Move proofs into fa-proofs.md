@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: next
 area: Analyzer
 tags:
   - ownership
   - analyzer
 ids:
 - T17
+depends-on:
+  - "[[Share type child traversal]]"
 ---
 
 # Move proofs into fa-proofs

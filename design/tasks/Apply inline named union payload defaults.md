@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Ownership
 tags:
   - unions
   - ownership
 ids:
 - O28
+depends-on:
+  - "[[Remap global Sync payloads]]"
 ---
 
 # Apply inline named union payload defaults

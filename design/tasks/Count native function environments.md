@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Ownership
 tags:
   - native
   - ownership
 ids:
 - O11
+depends-on:
+  - "[[Track generic and higher-order copy summaries]]"
 ---
 
 # Count native function environments

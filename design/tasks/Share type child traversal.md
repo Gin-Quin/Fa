@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: next
 area: Analyzer
 tags:
   - types
   - analyzer
 ids:
 - T12
+depends-on:
+  - "[[Expose the analysis dump and compare compiler runs]]"
 ---
 
 # Share type child traversal

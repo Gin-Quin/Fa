@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Ownership
 tags:
   - concurrency
@@ -9,6 +10,9 @@ tags:
   - ownership
 ids:
 - O32c
+depends-on:
+  - "[[Resolve qualified worker constructors]]"
+  - "[[Transport binary Mutex and Channel payloads]]"
 ---
 
 # Transfer worker and pool arguments and results

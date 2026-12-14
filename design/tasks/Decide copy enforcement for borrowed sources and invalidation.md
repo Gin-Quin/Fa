@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Ownership
 tags:
   - references
   - ownership
 ids:
 - WP6
+depends-on:
+  - "[[Enforce MEM004 as an error]]"
 ---
 
 # Decide copy enforcement for borrowed sources and invalidation

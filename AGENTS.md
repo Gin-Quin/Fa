@@ -22,13 +22,16 @@ Use the action as the filename. Keep the expected behavior, reproductions and re
 
 - `status` is `backlog`, `todo`, `blocked`, `done` or `abandoned`. Keep rejected ideas with a brief explanation.
 - `priority` is `P1` (highest) through `P5`, or `Non classée` for unranked work.
+- Set `milestone` to the earliest stage that needs the work. Use `alpha` for essentials to run programs correctly, `beta` for a nearly release-ready compiler, `release` for V1 readiness and `next` for future development. Schedule prerequisites no later than their dependents.
 - Set `area` to the domain. List `tags` in YAML without `#`, main topic first. Include the lowercase domain and relevant tags like `javascript`, `native` or `tests`. Preserve existing `ids` as a list of strings.
+- List direct prerequisites in `depends-on` as quoted Obsidian links, e.g. `depends-on: ["[[Enforce MEM004 as an error]]"]`. Omit the field when there are none. Update incoming links when merging or renaming notes.
 
 ### Task CLI
 
 - `just tasks list --status todo --priority P1` lists matching notes with their paths, highest priority first.
+- `just tasks list --milestone alpha` includes all alpha tasks, even those still in the backlog.
 - `just tasks read --area Reactivity --tag javascript` prints the full Markdown of every match.
-- Both accept any combination of `--status`, `--priority`, `--tag` and `--area`. Repeat a filter for alternatives. Use `--priority "Non classée"` for unranked work.
+- Both accept any combination of `--status`, `--priority`, `--milestone`, `--tag` and `--area`. Repeat a filter for alternatives. Use `--priority "Non classée"` for unranked work.
 
 ## Validation
 

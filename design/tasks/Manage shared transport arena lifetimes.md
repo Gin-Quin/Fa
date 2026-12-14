@@ -1,12 +1,16 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Ownership
 tags:
   - memory
   - ownership
 ids:
 - O32a
+depends-on:
+  - "[[Define unique guard and subscription lifetimes]]"
+  - "[[Generate ahead-of-time data codecs]]"
 ---
 
 # Manage shared transport arena lifetimes

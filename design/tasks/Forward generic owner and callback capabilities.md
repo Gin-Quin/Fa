@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Ownership
 tags:
   - generics
@@ -8,6 +9,8 @@ tags:
   - ownership
 ids:
 - O20
+depends-on:
+  - "[[Unify Bun pointer capabilities]]"
 ---
 
 # Forward generic owner and callback capabilities

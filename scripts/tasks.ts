@@ -2,14 +2,17 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
-const usage = `just tasks [list|read] [--status VALUE] [--priority VALUE] [--tag VALUE] [--area VALUE]
+const milestones = ["alpha", "beta", "release", "next"];
+const usage = `just tasks [list|read] [--status VALUE] [--priority VALUE] [--milestone VALUE] [--tag VALUE] [--area VALUE]
 List matching tasks as TSV or read their full Markdown, ordered by priority then name.
 Filters ignore case. Different filters combine with AND, repeated values with OR.
+Milestones are ${milestones.join(", ")}.
 Use --priority "Non classée" for unranked tasks.`;
 
 type Task = {
 	status: string;
 	priority: string;
+	milestone?: string;
 	area: string;
 	tags: string[];
 	ids?: string[];
@@ -25,6 +28,9 @@ function load(directory: string, name: string) {
 	try {
 		if (!match || match.index !== 0) throw new Error("Missing YAML frontmatter");
 		const data = Bun.YAML.parse(match[1]) as Task;
+		if (data.milestone !== undefined && !milestones.includes(data.milestone)) {
+			throw new Error(`Expected milestone to be one of ${milestones.join(", ")}`);
+		}
 		if (
 			![data.status, data.priority, data.area].every((v) => typeof v === "string") ||
 			!stringList(data.tags) ||
@@ -50,6 +56,7 @@ export function tasks(args: string[], directory = join(import.meta.dir, "../desi
 		options: {
 			status: filter,
 			priority: filter,
+			milestone: filter,
 			tag: filter,
 			area: filter,
 			help: { type: "boolean", short: "h" },
@@ -67,6 +74,7 @@ export function tasks(args: string[], directory = join(import.meta.dir, "../desi
 			(t) =>
 				matches(values.status, [t.status]) &&
 				matches(values.priority, [t.priority]) &&
+				matches(values.milestone, t.milestone ? [t.milestone] : []) &&
 				matches(values.area, [t.area]) &&
 				matches(tags, t.tags),
 		)

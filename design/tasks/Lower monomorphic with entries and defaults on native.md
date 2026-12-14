@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Ownership
 tags:
   - native
@@ -9,6 +10,9 @@ tags:
 ids:
 - O23
 - WP5
+depends-on:
+  - "[[Publish signatures and lower monomorphic with]]"
+  - "[[Handle native resource ownership through projections]]"
 ---
 
 # Lower monomorphic with entries and defaults on native

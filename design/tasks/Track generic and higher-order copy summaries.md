@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Ownership
 tags:
   - generics
@@ -9,6 +10,8 @@ tags:
   - ownership
 ids:
 - O9
+depends-on:
+  - "[[Publish portable callable facts]]"
 ---
 
 # Track generic and higher-order copy summaries

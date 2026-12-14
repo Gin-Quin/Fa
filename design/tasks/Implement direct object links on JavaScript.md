@@ -1,11 +1,14 @@
 ---
 status: backlog
 priority: Non classée
+milestone: next
 area: Links
 tags:
   - javascript
   - collections
   - links
+depends-on:
+  - "[[Check link binding containment and effects]]"
 ---
 
 # Implement direct object links on JavaScript

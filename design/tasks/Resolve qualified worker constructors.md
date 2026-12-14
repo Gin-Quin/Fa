@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Ownership
 tags:
   - concurrency
   - ownership
 ids:
 - O29
+depends-on:
+  - "[[Remap global Sync payloads]]"
 ---
 
 # Resolve qualified worker constructors

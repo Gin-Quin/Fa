@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Generics
 tags:
   - types

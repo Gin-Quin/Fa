@@ -1,10 +1,13 @@
 ---
 status: backlog
 priority: Non classée
+milestone: next
 area: Components
 tags:
   - ui
   - components
+depends-on:
+  - "[[Lower components and test rendered trees]]"
 ---
 
 # Implement dynamic component regions

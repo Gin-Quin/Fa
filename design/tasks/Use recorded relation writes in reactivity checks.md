@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Analyzer
 tags:
   - reactivity
   - analyzer
 ids:
 - T11
+depends-on:
+  - "[[Expose the analysis dump and compare compiler runs]]"
 ---
 
 # Use recorded relation writes in reactivity checks

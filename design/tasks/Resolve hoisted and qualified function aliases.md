@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Ownership
 tags:
   - references
   - ownership
 ids:
 - O26
+depends-on:
+  - "[[Implement concrete function coercions]]"
 ---
 
 # Resolve hoisted and qualified function aliases

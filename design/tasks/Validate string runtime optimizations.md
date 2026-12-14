@@ -1,10 +1,13 @@
 ---
 status: backlog
 priority: Non classée
+milestone: next
 area: Performance
 tags:
   - strings
   - performance
+depends-on:
+  - "[[Verify benchmark tool availability]]"
 ---
 
 # Validate string runtime optimizations

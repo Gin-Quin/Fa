@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Ownership
 tags:
   - native
   - ownership
 ids:
 - O13
+depends-on:
+  - "[[Count native function environments]]"
 ---
 
 # Handle native resource ownership through projections

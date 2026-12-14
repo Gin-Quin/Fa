@@ -1,11 +1,14 @@
 ---
 status: backlog
 priority: Non classée
+milestone: next
 area: Components
 tags:
   - ui
   - javascript
   - components
+depends-on:
+  - "[[Parse component declarations and trees]]"
 ---
 
 # Resolve platform files for primitives

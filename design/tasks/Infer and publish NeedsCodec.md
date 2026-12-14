@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Ownership
 tags:
   - checks
@@ -9,6 +10,8 @@ tags:
   - ownership
 ids:
 - O30
+depends-on:
+  - "[[Forward generic owner and callback capabilities]]"
 ---
 
 # Infer and publish NeedsCodec

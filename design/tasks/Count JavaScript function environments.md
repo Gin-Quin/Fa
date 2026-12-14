@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Ownership
 tags:
   - javascript
   - ownership
 ids:
 - O10
+depends-on:
+  - "[[Track generic and higher-order copy summaries]]"
 ---
 
 # Count JavaScript function environments

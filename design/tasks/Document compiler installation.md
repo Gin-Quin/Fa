@@ -1,11 +1,14 @@
 ---
 status: todo
 priority: Non classée
+milestone: alpha
 area: Distribution
 tags:
   - codegen
   - tooling
   - distribution
+depends-on:
+  - "[[Automate compiler packaging and installation]]"
 ---
 
 # Document compiler installation

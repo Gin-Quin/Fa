@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: next
 area: Diagnostics
 tags:
   - checks

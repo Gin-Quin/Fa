@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Ownership
 tags:
   - memory
   - ownership
 ids:
 - WP6
+depends-on:
+  - "[[Enforce MEM004 as an error]]"
 ---
 
 # Decide copy enforcement for built-in constructions

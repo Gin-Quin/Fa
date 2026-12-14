@@ -1,10 +1,13 @@
 ---
 status: backlog
 priority: Non classée
+milestone: next
 area: Components
 tags:
   - ui
   - components
+depends-on:
+  - "[[Parse component declarations and trees]]"
 ---
 
 # Enable component documentation examples

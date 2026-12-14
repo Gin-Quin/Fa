@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Ownership
 tags:
   - reactivity
@@ -8,6 +9,9 @@ tags:
   - ownership
 ids:
 - O15
+depends-on:
+  - "[[Implement unique JavaScript resource and task ownership]]"
+  - "[[Handle native resource ownership through projections]]"
 ---
 
 # Define unique guard and subscription lifetimes

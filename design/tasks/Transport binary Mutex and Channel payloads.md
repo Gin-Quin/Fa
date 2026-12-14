@@ -1,12 +1,16 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Ownership
 tags:
   - concurrency
   - ownership
 ids:
 - O32b
+depends-on:
+  - "[[Implement owned Mutex stores]]"
+  - "[[Manage shared transport arena lifetimes]]"
 ---
 
 # Transport binary Mutex and Channel payloads

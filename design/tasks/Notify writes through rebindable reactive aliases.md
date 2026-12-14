@@ -1,10 +1,14 @@
 ---
 status: todo
 priority: P4
+milestone: alpha
 area: Reactivity
 tags:
   - references
   - reactivity
+depends-on:
+  - "[[Pass hidden reactive sources on JavaScript]]"
+  - "[[Pass hidden reactive sources on native]]"
 ---
 
 # Notify writes through rebindable reactive aliases

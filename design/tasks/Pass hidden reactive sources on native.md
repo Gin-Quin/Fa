@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Reactivity
 tags:
   - native
   - reactivity
 ids:
 - R3
+depends-on:
+  - "[[Represent reference roots in reactive analysis]]"
 ---
 
 # Pass hidden reactive sources on native

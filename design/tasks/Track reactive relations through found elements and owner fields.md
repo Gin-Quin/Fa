@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Reactivity
 tags:
   - collections
@@ -10,6 +11,9 @@ tags:
 ids:
 - '19'
 - R4
+depends-on:
+  - "[[Pass hidden reactive sources on JavaScript]]"
+  - "[[Pass hidden reactive sources on native]]"
 ---
 
 # Track reactive relations through found elements and owner fields

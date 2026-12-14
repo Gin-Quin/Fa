@@ -1,15 +1,25 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: CLI
 tags:
   - tests
   - tooling
   - cli
+  - native
+  - webassembly
 ids:
 - WP13
+- WP4
 ---
 
 # Test the command and project shape matrix
 
-**Command/shape matrix (WP13).** Standalone, package and workspace: check/build/run/test/develop/preview where supported, on every target. Cover native/wasm workspace package lookup, sibling/Git/remote dependencies on native/wasm/web, per-unit versus whole builds, link settings, standalone tests, watch and whole-workspace development/preview; make intentional target refusals explicit.
+Test `check`, `build`, `run`, `test`, `develop` and `preview` on every target that supports them for standalone files, packages and workspaces. Make intentional target refusals explicit.
+
+- Check native and WebAssembly workspace package lookup by name. Cover sibling, Git and remote dependencies on native, WebAssembly and web.
+- Exercise per-unit packages and whole builds in the native and WebAssembly test harnesses, including `build.link` and `libraryPaths`.
+- Include standalone tests, watch mode and whole-workspace development and preview.
+
+Run the eleven groups of native and WebAssembly combinations in the [tooling audit](../reviews/tooling-2026-11-17.md#native-and-wasm-combinations-a-run-with-llvm-must-verify) with `fa-native`. Cover each finding with a CLI test.

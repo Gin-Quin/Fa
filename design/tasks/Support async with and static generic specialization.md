@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Ownership
 tags:
   - generics
@@ -9,6 +10,9 @@ tags:
 ids:
 - O24
 - WP5
+depends-on:
+  - "[[Generate monomorphic with on JavaScript]]"
+  - "[[Lower monomorphic with entries and defaults on native]]"
 ---
 
 # Support async with and static generic specialization

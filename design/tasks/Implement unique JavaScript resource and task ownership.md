@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Ownership
 tags:
   - javascript
@@ -8,6 +9,8 @@ tags:
   - ownership
 ids:
 - O12
+depends-on:
+  - "[[Count JavaScript function environments]]"
 ---
 
 # Implement unique JavaScript resource and task ownership

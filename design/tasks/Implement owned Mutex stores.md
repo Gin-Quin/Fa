@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Ownership
 tags:
   - concurrency
@@ -8,6 +9,10 @@ tags:
 ids:
 - O16
 - O16b
+depends-on:
+  - "[[Remap global Sync payloads]]"
+  - "[[Implement unique JavaScript resource and task ownership]]"
+  - "[[Handle native resource ownership through projections]]"
 ---
 
 # Implement owned Mutex stores

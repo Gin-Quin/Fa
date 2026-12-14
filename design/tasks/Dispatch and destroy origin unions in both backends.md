@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Ownership
 tags:
   - unions
@@ -8,6 +9,9 @@ tags:
   - ownership
 ids:
 - O34b
+depends-on:
+  - "[[Publish origin alternatives in analyzer interfaces]]"
+  - "[[Implement concrete function coercions]]"
 ---
 
 # Dispatch and destroy origin unions in both backends

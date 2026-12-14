@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Ownership
 tags:
   - closures
@@ -10,6 +11,8 @@ tags:
 ids:
 - O21
 - WP5
+depends-on:
+  - "[[Track generic and higher-order copy summaries]]"
 ---
 
 # Publish signatures and lower monomorphic with

@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Ownership
 tags:
   - diagnostics
@@ -8,6 +9,8 @@ tags:
   - ownership
 ids:
 - O33
+depends-on:
+  - "[[Track generic and higher-order copy summaries]]"
 ---
 
 # Complete deferred key loop effects and copies

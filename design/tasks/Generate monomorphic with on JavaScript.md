@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Ownership
 tags:
   - javascript
@@ -9,6 +10,9 @@ tags:
 ids:
 - O22
 - WP5
+depends-on:
+  - "[[Publish signatures and lower monomorphic with]]"
+  - "[[Forward generic owner and callback capabilities]]"
 ---
 
 # Generate monomorphic with on JavaScript

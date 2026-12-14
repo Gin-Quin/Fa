@@ -1,6 +1,7 @@
 ---
 status: todo
 priority: P2
+milestone: alpha
 area: Ownership
 tags:
   - generics
@@ -10,6 +11,10 @@ tags:
   - native
 ids:
 - O14
+depends-on:
+  - "[[Remap global Sync payloads]]"
+  - "[[Implement unique JavaScript resource and task ownership]]"
+  - "[[Handle native resource ownership through projections]]"
 ---
 
 # Run generic resource finalizers once per instance

@@ -1,12 +1,16 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Generics
 tags:
   - checks
   - unions
   - concurrency
   - generics
+depends-on:
+  - "[[Decide copy enforcement for generic copy conditions]]"
+  - "[[Refresh generic union payloads after declaration changes]]"
 ---
 
 # Check MEM005 through generic instantiation

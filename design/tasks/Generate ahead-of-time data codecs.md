@@ -1,12 +1,15 @@
 ---
 status: backlog
 priority: Non classée
+milestone: beta
 area: Ownership
 tags:
   - codegen
   - ownership
 ids:
 - O31
+depends-on:
+  - "[[Infer and publish NeedsCodec]]"
 ---
 
 # Generate ahead-of-time data codecs

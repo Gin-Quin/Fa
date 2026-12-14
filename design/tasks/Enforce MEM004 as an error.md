@@ -1,6 +1,7 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Ownership
 tags:
   - checks
@@ -8,6 +9,8 @@ tags:
 ids:
 - M12
 - WP6
+depends-on:
+  - "[[Migrate fixtures and benchmarks to explicit copies]]"
 ---
 
 # Enforce MEM004 as an error

@@ -1,12 +1,16 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Reactivity
 tags:
   - ownership
   - reactivity
 ids:
 - R5
+depends-on:
+  - "[[Pass hidden reactive sources on JavaScript]]"
+  - "[[Pass hidden reactive sources on native]]"
 ---
 
 # Return reactive sources with borrowed results

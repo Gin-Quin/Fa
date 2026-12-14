@@ -1,10 +1,13 @@
 ---
 status: backlog
 priority: Non classée
+milestone: next
 area: Benchmarks
 tags:
   - performance
   - benchmarks
+depends-on:
+  - "[[Port recursive benchmarks to growing pool links]]"
 ---
 
 # Isolate aggregate traversal costs

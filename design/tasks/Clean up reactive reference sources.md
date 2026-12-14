@@ -1,12 +1,18 @@
 ---
 status: backlog
 priority: Non classée
+milestone: alpha
 area: Reactivity
 tags:
   - references
   - reactivity
 ids:
 - R6
+depends-on:
+  - "[[Notify writes through collection element aliases]]"
+  - "[[Notify writes through rebindable reactive aliases]]"
+  - "[[Track reactive relations through found elements and owner fields]]"
+  - "[[Return reactive sources with borrowed results]]"
 ---
 
 # Clean up reactive reference sources

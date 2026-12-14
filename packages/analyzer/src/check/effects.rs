@@ -15,9 +15,9 @@
 //!   declare every effect it has (`EFF001`–`EFF004`); a single-expression
 //!   body, a lambda, a test and the top level infer theirs. The function
 //!   type carries the effects (`FnSig::effects`), substituted at each call.
-//! - A lambda's effects on places it captures are effects of the code that
-//!   creates it (it runs during the call it is given to); a local function's
-//!   are applied at each of its calls.
+//! - A lambda's captured writes ordinarily occur in the call it is given
+//!   to. Lazy adapters defer them until consumption. A local function's
+//!   writes are applied at each of its calls.
 
 use std::sync::Arc;
 
@@ -3751,16 +3751,10 @@ impl Walker<'_> {
 						node = callee;
 						continue;
 					}
-					let Some(path) = self
-						.signature_of(self.type_of(callee))
-						.and_then(|sig| sig.reference)
-					else {
+					let Some(index) = self.signature_of(self.type_of(callee)).and_then(|sig| {
+						crate::lower::calls::reference_owner_position(&self.s.types, sig)
+					}) else {
 						break;
-					};
-					let index = match self.s.types.path_data(path).0.root {
-						PathRoot::Param(index) => index as usize,
-						PathRoot::SelfParam => 0,
-						_ => break,
 					};
 					match call.arguments.get(index) {
 						Some(Argument::Given(value)) => *value,

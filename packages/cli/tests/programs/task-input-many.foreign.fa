@@ -1,0 +1,38 @@
+type Ticket = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Failure = Errors { Missing }
+async function make = (value: Integer): Ticket => Ticket { value }
+async function consume = (_first: Task<Ticket>, _second: Task<Ticket>) => console.log("called")
+function fail = (): Task<Ticket> throws Failure => throw Failure.Missing
+
+async function run = (cancel: Boolean) => {
+	let earlier = start make(3)
+	let later = start make(5)
+	await Task.yield()
+	await Task.yield()
+	let task = start consume(earlier, later)
+	if cancel { task.cancel() }
+	await task catch _ => console.log("cancelled")
+}
+
+async function partial = () => {
+	let earlier = start make(7)
+	await Task.yield()
+	await Task.yield()
+	let task = start consume(earlier, fail()) catch _ => {
+		console.log("caught")
+		return
+	}
+	await task catch _ => console.log("unexpected")
+}
+
+await run(true)
+await run(false)
+await partial()
+-- prints: drop 5
+-- prints: drop 3
+-- prints: cancelled
+-- prints: called
+-- prints: drop 5
+-- prints: drop 3
+-- prints: drop 7
+-- prints: caught

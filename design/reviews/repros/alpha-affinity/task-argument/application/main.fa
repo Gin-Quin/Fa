@@ -1,0 +1,8 @@
+use { Mutex } = std.concurrency
+async function work = (): Integer => 7
+export async function = () => {
+	mutable item = Mutex<Task<Integer>> { value = start work() }
+	mutable reader = Reader {}
+	console.log(await reader.read(item))
+	reader.stop()
+}

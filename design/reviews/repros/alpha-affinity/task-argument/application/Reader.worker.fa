@@ -1,0 +1,4 @@
+use { Mutex } = std.concurrency
+export type = {
+	function read = (self, _slot: Mutex<Task<Integer>>): Integer => 1
+}

@@ -1,0 +1,8 @@
+use { Mutex, WorkerPool } = std.concurrency
+async function work = (): Integer => 7
+export async function = () => {
+	mutable item = Mutex<Task<Integer>> { value = start work() }
+	mutable reader = WorkerPool<Reader> { count = 1, state = { slot = item } }
+	let job = await reader.submit((worker) => await worker.read())
+	console.log(await job)
+}

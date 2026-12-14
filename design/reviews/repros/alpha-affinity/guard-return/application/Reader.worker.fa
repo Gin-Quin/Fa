@@ -1,0 +1,4 @@
+use { Mutex } = std.concurrency
+export type = {
+	async function read = (self, lock: Mutex<Integer>) => await lock.lock()
+}

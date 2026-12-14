@@ -1,0 +1,52 @@
+type Resource = {
+	name: String
+	function destroy = (self) => console.log("drop", self.name)
+}
+type Thing = Resource | String
+
+function show = (thing: Thing?) => {
+	when thing is {
+		String => console.log("text")
+		else => console.log("look", thing?.name)
+	}
+}
+
+function maybe = (number: Integer): Thing? => if number > 0 { Resource { name = "resource {number}" } } else { none }
+function check = (number: Integer, action: (Thing?) => Void) => {
+	let local = maybe(number)
+	when local is {
+		String => console.log("other")
+		else => {
+			action(local)
+			show(local)
+		}
+	}
+	console.log("after local", number)
+}
+
+function borrow = (number: Integer, action: (Thing?) => Void) => {
+	let item: Resource? = if number > 0 { Resource { name = "item {number}" } } else { none }
+	action(item)
+	show(item)
+	console.log("after item", number)
+}
+
+check(1, show)
+check(0, show)
+borrow(2, show)
+borrow(0, show)
+
+-- prints: look resource 1
+-- prints: look resource 1
+-- prints: after local 1
+-- prints: drop resource 1
+-- prints: look none
+-- prints: look none
+-- prints: after local 0
+-- prints: look item 2
+-- prints: look item 2
+-- prints: after item 2
+-- prints: drop item 2
+-- prints: look none
+-- prints: look none
+-- prints: after item 0

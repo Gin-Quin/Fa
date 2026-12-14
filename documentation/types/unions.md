@@ -334,7 +334,8 @@ A moved data record transfers those fields, destroys omitted fields in drop
 order and releases only the old box. After a guard selects one object,
 `stored_projection` uses the analyzer's `CONSUMED` flag to distinguish a
 move into storage from a borrowed view of the same member. A borrowed
-optional union uses the same temporary box as a nonoptional union.
+optional union uses the same temporary box as a nonoptional union,
+including when the callee is a function value.
 A resource itself stays whole for `destroy`. The analyzer marks a
 `RESOURCE_PROJECTION` when storage takes only copyable data from it.
 The original owner keeps its lifetime. When another alternative must

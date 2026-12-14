@@ -193,6 +193,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					Scalar::Union,
 					node.index(),
 					member.map(|ty| (self.without_none(ty), lent)),
+					!lent,
 				)
 			}
 			Repr::None | Repr::Optional(_) => Ok(value),

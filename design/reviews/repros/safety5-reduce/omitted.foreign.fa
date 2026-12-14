@@ -1,0 +1,11 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Total = { item: Resource }
+type Pair = { item: Resource, other: Resource }
+function next = (total: Total, value: Integer): Pair => Pair {
+	item = Resource { value = total.item.value + value }
+	other = Resource { value = value + 100 }
+}
+function sum = (step: (Total, Integer) => Total) =>
+	[1, 2].reduce(step, Total { item = Resource { value = 10 } })
+let result = sum(next)
+console.log("result", result.item.value)

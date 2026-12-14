@@ -2478,7 +2478,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return self.take(converted, None);
 		}
 		let owned = self.own(value, node)?;
-		let converted = self.convert(owned, repr, index)?;
+		let converted = self.convert_with_ownership(owned, repr, index, true)?;
 		self.take(converted, None)
 	}
 

@@ -1,0 +1,46 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Failure = Errors { Stop }
+function make = (value: Integer) => Resource { value }
+function read = (item: Integer): Integer throws Failure => {
+	if item == 2 { throw Failure.Stop }
+	item
+}
+function add = (total: Resource, item: Integer) => make(total.value + item)
+function step = (total: Resource, item: Resource): Resource throws Failure =>
+	make(total.value + try read(item.value))
+
+type Pair = { task: Task<Integer>, resource: Resource }
+async function compute = (): Integer => 42
+function pair = (value: Integer) => Pair { task = start compute(), resource = make(value) }
+function replace = (total: Pair, item: Integer) => pair(total.resource.value + item)
+
+let numbers = [1, 2]
+let total = numbers.values().reduce(add, make(20))
+console.log("result", total.value)
+numbers.values().map(make).reduce(step, make(30)) catch _ => console.log("step")
+numbers.values().map(read).reduce(replace, pair(40)) catch _ => console.log("source")
+numbers.values().map(read).reduce(add, make(50)) catch _ => console.log("borrowed")
+let identity = numbers.values().reduce((current, _item) => current, pair(60))
+let empty: Array<Integer> = []
+let kept = empty.values().reduce(add, make(70))
+console.log("kept", identity.resource.value, kept.value)
+console.log("end")
+-- prints: drop 20
+-- prints: drop 21
+-- prints: result 23
+-- prints: drop 30
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 31
+-- prints: step
+-- prints: drop 40
+-- prints: drop 41
+-- prints: source
+-- prints: drop 50
+-- prints: drop 51
+-- prints: borrowed
+-- prints: kept 60 70
+-- prints: end
+-- prints: drop 70
+-- prints: drop 60
+-- prints: drop 23

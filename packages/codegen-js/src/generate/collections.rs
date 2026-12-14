@@ -366,7 +366,7 @@ impl Generator<'_> {
 			"Set#reduce" | "Map#reduce" => {
 				let helper = self.helper("faReduce");
 				let mut all = all(&values);
-				let drop = self.replaced_accumulator_drop(n);
+				let drop = self.accumulator_drop(n, false).map(|(drop, _)| drop);
 				if path.starts_with("Map") || drop.is_some() {
 					all.push(path.starts_with("Map").to_string());
 				}

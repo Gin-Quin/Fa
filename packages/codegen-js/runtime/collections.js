@@ -1209,34 +1209,48 @@ export function faEvery(values, predicate, entries = false) {
 
 // @fa-helper faReduce
 /**
- * `collection.reduce(combine, initial)` on an array (`(accumulator, item,
- * index)`), a set, or a map (`(accumulator, key, value)`). `drop` destroys
- * each accumulator lent to `combine` (the initial value included, which
- * the call consumes) once `combine` replaced it or failed.
+ * `collection.reduce(combine, initial)` on an iterator, an array
+ * (`(accumulator, item, index)`), a set, or a map (`(accumulator, key, value)`).
+ * `drop` destroys each accumulator lent to `combine` once replaced and
+ * any accumulator the reduction still owns on failure.
  * @template A
  * @param {Iterable<any>} values
  * @param {(accumulator: A, ...values: any[]) => A} combine
  * @param {A} initial
  * @param {boolean} [entries] whether the values are `[key, value]` pairs
  * @param {(accumulator: A) => void} [drop]
+ * @param {boolean} [given] whether the callback consumes the accumulator
  * @returns {A}
  */
-export function faReduce(values, combine, initial, entries = false, drop = undefined) {
+export function faReduce(
+	values,
+	combine,
+	initial,
+	entries = false,
+	drop = undefined,
+	given = false,
+) {
 	const indexed = Array.isArray(values);
 	let accumulator = initial;
 	let index = 0;
-	for (const value of values) {
-		const current = accumulator;
-		try {
+	let owned = true;
+	try {
+		for (const value of values) {
+			const current = accumulator;
+			owned = !given;
 			accumulator = entries
 				? combine(current, value[0], value[1])
 				: indexed
 					? combine(current, value, index)
 					: combine(current, value);
-		} finally {
-			drop?.(current);
+			if (owned) drop?.(current);
+			owned = true;
+			index += 1;
 		}
-		index += 1;
+	} catch (error) {
+		// The iterator may fail before the callback takes the accumulator.
+		if (owned) drop?.(accumulator);
+		throw error;
 	}
 	return accumulator;
 }

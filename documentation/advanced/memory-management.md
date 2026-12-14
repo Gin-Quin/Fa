@@ -479,6 +479,8 @@ A move is a JavaScript assignment; source invalidation is checked at compile tim
 
 Copy/read/write/drop operations and binary worker codecs are generated at build time from analyzed types; generic consumers receive the required concrete operations. Execution does not compile functions, interpret Fa schemas, or serialize protected data as JSON. Recursive copies use a worklist rather than the JavaScript call stack.
 
+`faReduce` owns the accumulator between steps, including while it asks a lazy iterator for the next value. If that read fails, it destroys the current accumulator. A borrowing callback leaves the old accumulator for the helper to destroy on replacement or failure. A consuming callback takes ownership when called. Over an empty input the initial value becomes the result.
+
 The values an iterator's `map` makes are owned by the chain (`made_items_drop`, `generate/resources.rs`, read back from the syntax through `filter`, `firstValues` and the locals naming a chain, as the native `iterator_plan`): a `for` loop, a later `map`, `some`, `every` or `reduce` reads them through `faHeld`, which destroys each one when the next is read or the consumer stops; a later `filter` is `faFilterMade`, which destroys those it refuses; `toArray`, and an array's `map` of values holding a resource, are `faToArray`, which destroys what it collected when a callback fails. A `for` loop over a temporary array destroys it in a `finally` after the loop (`temporary_resource_drop`).
 
 ### Integration status

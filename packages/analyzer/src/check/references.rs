@@ -1570,6 +1570,7 @@ impl Walker<'_> {
 			self.view(node),
 			View::Name(_) | View::Access { .. } | View::Index { .. } | View::Call { .. }
 		) || self.derived_root(node).is_some()
+			|| self.conditional_place(node)
 		{
 			return None;
 		}

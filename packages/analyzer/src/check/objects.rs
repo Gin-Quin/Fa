@@ -1777,6 +1777,7 @@ impl Walker<'_> {
 			_ => {
 				let ty = self.check(target, None);
 				PlaceInfo {
+					assignable: !self.conditional_place(target),
 					ty,
 					..PlaceInfo::unknown()
 				}

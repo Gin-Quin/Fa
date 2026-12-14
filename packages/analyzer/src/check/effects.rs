@@ -3707,6 +3707,51 @@ impl Walker<'_> {
 			.collect()
 	}
 
+	/// A projection or a returned reference writes through its owner. Follow
+	/// the result's declared path, even if the owner isn't the first argument.
+	fn storage_root(&self, mut node: NodeId) -> NodeId {
+		loop {
+			node = self.strip_groups(node);
+			node = match self.view(node) {
+				View::Access { target, .. }
+				| View::OptionalAccess { target, .. }
+				| View::Index { target, .. }
+				| View::Try(target) => target,
+				View::Call { callee, .. } if self.reference_results.contains_key(&node) => {
+					let Some(call) = self.a.calls.get(&node) else {
+						break;
+					};
+					if matches!(call.callee, Callee::Builtin(_)) {
+						node = callee;
+						continue;
+					}
+					let Some(path) = self
+						.signature_of(self.type_of(callee))
+						.and_then(|sig| sig.reference)
+					else {
+						break;
+					};
+					let index = match self.s.types.path_data(path).0.root {
+						PathRoot::Param(index) => index as usize,
+						PathRoot::SelfParam => 0,
+						_ => break,
+					};
+					match call.arguments.get(index) {
+						Some(Argument::Given(value)) => *value,
+						Some(Argument::Receiver(receiver)) => *receiver,
+						_ => break,
+					}
+				}
+				_ => break,
+			};
+		}
+		node
+	}
+
+	pub(super) fn conditional_place(&self, node: NodeId) -> bool {
+		crate::lower::copies::is_value_form(&self.tree, &self.a, self.storage_root(node))
+	}
+
 	/// Whether `item` given to a parameter `callee` mutates is a temporary
 	/// (`EF012` reported on each result refused); a literal is judged only
 	/// when `literal` (a literal receiver isn't).
@@ -3715,16 +3760,10 @@ impl Walker<'_> {
 		if let View::Spread(operand) = self.view(argument) {
 			argument = self.strip_groups(operand);
 		}
-		// a member or an item of a conditional is read from its value
-		let mut root = argument;
-		while let View::Access { target, .. } | View::Index { target, .. } | View::Try(target) =
-			self.view(root)
-		{
-			root = self.strip_groups(target);
-		}
+		let root = self.storage_root(argument);
 		let (temporaries, conditional) = match self.value_argument_results(root) {
 			Some(results) => (results, true),
-			None if literal => (vec![argument], false),
+			None if literal => (vec![root], false),
 			None => return false,
 		};
 		let mut lost = false;

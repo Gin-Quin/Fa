@@ -1,0 +1,25 @@
+-- An alias chooses a writable place. A conditional can still supply a value
+-- to read, including through a function returning a reference.
+type Box = { items: Array<String> }
+function pick = (boxes: Array<Box>): Box in boxes throws IndexError => try boxes[0]
+function grow = (list: Array<String>) mutates list => list.push("more")
+function count = (list: Array<String>): Integer => list.length
+
+function run = (flag: Boolean) throws IndexError => {
+	mutable first = [Box { items = ["a"] }]
+	mutable second = [Box { items = ["b"] }]
+	mutable use selected = first
+	if not flag { reuse selected = second }
+	try selected[0] = Box { items = ["c", "d"] }
+	grow((try pick(selected)).items)
+	let chosen = try pick(if flag { first } else { second })
+	let other = count(Box { items = ["a"] }.items)
+	console.log("{count(chosen.items)} {other}")
+	console.log("{first[0].items.length} {second[0].items.length}")
+}
+run(true) catch _ => {}
+run(false) catch _ => {}
+-- prints: 3 1
+-- prints: 3 1
+-- prints: 3 1
+-- prints: 1 3

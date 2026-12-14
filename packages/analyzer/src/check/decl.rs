@@ -740,6 +740,15 @@ impl Walker<'_> {
 		{
 			return;
 		}
+		if place.below && place.symbol.is_none() && self.conditional_place(target) {
+			let diagnostic = self.diagnostic(
+				&E_DECL_3,
+				target,
+				"this assignment targets a temporary value: assign in each branch, or choose a place with `mutable use` and `reuse`",
+			);
+			self.report(diagnostic);
+			return;
+		}
 		if place.below {
 			self.report_immutable_root(target, place);
 			return;

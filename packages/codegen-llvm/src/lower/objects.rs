@@ -2259,7 +2259,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.builder.build_store(result.pointer, raw)?;
 		}
 		let end = self.append_block("end_chain");
-		let mut value = self.expr(target)?;
+		let (mut value, _) = self.optional_target(target, None, end)?;
 		if value.repr == Repr::Never {
 			return Ok(value);
 		}
@@ -2315,24 +2315,46 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	fn optional_target(
 		&mut self,
 		target: NodeId,
-		method: NodeId,
+		method: Option<NodeId>,
+		end: super::BasicBlock<'ctx>,
 	) -> Result<(Val<'ctx>, Option<Slot<'ctx>>), Error> {
 		let inner = self.unwrapped(target);
 		// A collection lookup can designate a slot even though a missing
 		// key makes its result optional. Use the same address as `use`.
-		let lookup = if let View::Call { callee, .. } = self.view(inner)
-			&& matches!(self.view(callee), View::Access { .. })
-			&& matches!(
-				self.analysis.call(inner).map(|call| call.callee),
-				Some(Callee::Builtin(_))
-			) {
-			self.collection_reference(inner)?
-		} else {
-			None
-		};
-		if lookup.is_none() && !self.is_place(inner) {
+		let lookup =
+			if let View::Call { callee, .. } = self.view(inner)
+				&& let Some(Callee::Builtin(id)) = self.analysis.call(inner).map(|call| call.callee)
+			{
+				let path = fa_analyzer::builtins::get(id).path;
+				match self.view(callee) {
+					View::Access { .. } if method.is_some() => self.collection_reference(inner)?,
+					View::OptionalAccess { target, members }
+						if Self::array_lookup(path) || Self::map_lookup(path) =>
+					{
+						// Each successful lookup lends its actual slot to the next
+						// guard. A miss skips the rest of the chain and its arguments.
+						let receiver = self.optional_receiver(inner, target, members, end)?;
+						if receiver.0.repr == Repr::Never {
+							return Ok(receiver);
+						}
+						let mark = self.mark();
+						self.pending_receiver = Some(receiver);
+						let lookup = self.collection_reference(inner)?;
+						self.pending_receiver = None;
+						self.end_statement(mark, None)?;
+						Some(lookup.ok_or_else(|| {
+							self.unsupported(inner.index(), "this optional lookup")
+						})?)
+					}
+					_ => None,
+				}
+			} else {
+				None
+			};
+		if lookup.is_none() && (method.is_none() || !self.is_place(inner)) {
 			let value = self.expr(target)?;
-			if self.is_temporary(value)
+			if let Some(method) = method
+				&& self.is_temporary(value)
 				&& self.changed_parameters(self.type_of(method)).contains(&0)
 			{
 				let slot = self.alloca(value.repr, "receiver")?;
@@ -2368,6 +2390,28 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok((self.narrow_to(value, repr, inner)?, Some(slot)))
 	}
 
+	fn optional_receiver(
+		&mut self,
+		node: NodeId,
+		target: NodeId,
+		members: NodeList<'_>,
+		end: super::BasicBlock<'ctx>,
+	) -> Result<(Val<'ctx>, Option<Slot<'ctx>>), Error> {
+		let (mut value, place) = self.optional_target(target, members.last(), end)?;
+		if value.repr == Repr::Never {
+			return Ok((value, None));
+		}
+		let mut current_type = self.type_of(target);
+		let count = members.len();
+		for member in members.iter().take(count - 1) {
+			value = self.present_or_exit(value, end)?;
+			current_type = self.without_none(current_type);
+			(value, current_type) = self.apply_member(node, value, current_type, member)?;
+		}
+		let receiver = self.present_or_exit(value, end)?;
+		Ok((receiver, place))
+	}
+
 	pub(super) fn optional_invocation(
 		&mut self,
 		node: NodeId,
@@ -2387,20 +2431,12 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		let end = self.append_block("end_chain");
-		let (mut value, place) = self.optional_target(target, members.last().expect("a method"))?;
-		if value.repr == Repr::Never {
-			return Ok(value);
+		let receiver = self.optional_receiver(node, target, members, end)?;
+		if receiver.0.repr == Repr::Never {
+			return Ok(receiver.0);
 		}
-		let mut current_type = self.type_of(target);
-		let count = members.len();
-		for member in members.iter().take(count - 1) {
-			value = self.present_or_exit(value, end)?;
-			current_type = self.without_none(current_type);
-			(value, current_type) = self.apply_member(node, value, current_type, member)?;
-		}
-		let receiver = self.present_or_exit(value, end)?;
 		let called = self.region(result.map(|_| repr), node, |this| {
-			this.pending_receiver = Some((receiver, place));
+			this.pending_receiver = Some(receiver);
 			let called = invoke(this);
 			this.pending_receiver = None;
 			called

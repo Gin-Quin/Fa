@@ -1568,6 +1568,13 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(Val::void())
 	}
 
+	pub(super) fn array_lookup(path: &str) -> bool {
+		matches!(
+			path,
+			"Array#get" | "Array#find" | "OrderedColumnar#get" | "OrderedColumnar#find"
+		)
+	}
+
 	/// Array lookups return the existing slot address, including absent
 	/// optionals. Ordinary value reads keep the existing lookup lowering.
 	fn array_reference(&mut self, node: NodeId) -> Result<Option<(Slot<'ctx>, bool)>, Error> {
@@ -1578,14 +1585,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			return Ok(None);
 		};
 		let path = fa_analyzer::builtins::get(id).path;
-		if !matches!(
-			path,
-			"Array#get"
-				| "Array#find"
-				| "OrderedColumnar#get"
-				| "OrderedColumnar#find"
-				| "OrderedColumnar#add"
-		) {
+		if !Self::array_lookup(path) && path != "OrderedColumnar#add" {
 			return Ok(None);
 		}
 		let array = if let Some(ty) = self.inline_receiver_type(node) {

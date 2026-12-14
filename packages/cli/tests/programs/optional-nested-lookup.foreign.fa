@@ -1,0 +1,60 @@
+type Resource = {
+	value: Integer
+	function bump = (self) mutates self => { self.value += 1 }
+	function read = (self): Integer => self.value
+	function destroy = (self) => console.log("drop", self.value)
+}
+function make = (value: Integer): Array<Resource> => [Resource { value }]
+function block = (value: Integer): Array<Array<Resource>> => [make(value), make(value + 10)]
+mutable calls = 0
+function next = (index: Integer): Integer mutates calls => {
+	calls += 1
+	index
+}
+function run = () mutates calls => {
+	console.log("read", block(1).get(0)?.get(0)?.read())
+	block(2).get(next(1))?.get(next(0))?.bump()
+	mutable named = block(3)
+	named.get(next(0))?.get(next(0))?.bump()
+	console.log("named", named.get(0)?.get(0)?.read(), "calls", calls)
+	named.get(next(2))?.get(next(0))?.bump()
+	named.get(next(1))?.get(next(1))?.bump()
+	console.log(
+		"missing"
+		named.get(9)?.get(0)?.read()
+		named.get(0)?.get(9)?.read()
+		"calls"
+		calls
+	)
+	mutable map: Map<Integer, Array<Resource>> = [(1, make(20))]
+	map.get(1)?.get(-1)?.bump()
+	console.log("map", map.get(1)?.get(0)?.read())
+	mutable groups: Array<Map<Integer, Resource>> = [[(2, Resource { value = 40 })]]
+	groups.get(0)?.get(2)?.bump()
+	console.log("field", groups.get(0)?.get(2)?.value, groups.get(0)?.get(1)?.value)
+	console.log("end")
+}
+run()
+type Maker = {
+	value: Integer
+	function get = (self): Resource? => Resource { value = self.value }
+}
+function factory = (): Maker? => Maker { value = 30 }
+factory()?.get()?.bump()
+console.log("done")
+-- prints: read 1
+-- prints: drop 1
+-- prints: drop 11
+-- prints: drop 2
+-- prints: drop 13
+-- prints: named 4 calls 4
+-- prints: missing none none calls 7
+-- prints: map 21
+-- prints: field 41 none
+-- prints: end
+-- prints: drop 41
+-- prints: drop 21
+-- prints: drop 4
+-- prints: drop 13
+-- prints: drop 31
+-- prints: done

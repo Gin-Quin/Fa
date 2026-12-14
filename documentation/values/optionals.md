@@ -182,7 +182,7 @@ When a unique field of a fresh optional record moves into storage, the analyzer 
 
 ### Native and WebAssembly
 
-An optional method call evaluates the target once. The present branch borrows the same place that supplied the guard, including the slot of an indexed item. Collection lookups use the same nullable address as a `use` binding. A mutable temporary receiver gets a slot whose final value is destroyed at statement end.
+An optional method call evaluates the target once. The present branch borrows the same place that supplied the guard, including the slot of an indexed item. Collection lookups use the same nullable address as a `use` binding. Consecutive array and map lookups pass that address to the next guard. A miss skips the remaining arguments and exits the chain. A mutable temporary receiver gets a slot whose final value is destroyed at statement end.
 
 Each present payload in a move passes ownership to the ordinary field access. Only the selected field reaches the result slot.
 

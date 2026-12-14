@@ -1732,6 +1732,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.entry_slot(entry, table, true)
 	}
 
+	pub(super) fn map_lookup(path: &str) -> bool {
+		matches!(path, "Map#get" | "GrowingMap#get")
+	}
+
 	/// `use value = map.get(key)`: the slot of the value in its entry, a
 	/// null pointer when the key is absent (a nullable reference, read as an
 	/// optional; narrowed, it is the value's place).
@@ -1742,10 +1746,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Callee::Builtin(id) = info.callee else {
 			return Ok(None);
 		};
-		if !matches!(
-			fa_analyzer::builtins::get(id).path,
-			"Map#get" | "GrowingMap#get"
-		) {
+		if !Self::map_lookup(fa_analyzer::builtins::get(id).path) {
 			return Ok(None);
 		}
 		let map = self.receiver(node)?;

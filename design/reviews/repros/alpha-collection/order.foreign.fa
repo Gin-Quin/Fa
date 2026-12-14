@@ -1,0 +1,21 @@
+use { Channel } = std.concurrency
+type Ticket = { id: Integer, function destroy = (self) => console.log("ticket", self.id) }
+type Envelope = {
+    jobs: Array<Task<Ticket>>
+    function destroy = (self) => console.log("envelope", self.jobs.length)
+}
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable forever = Channel<Boolean> { capacity = 0 }
+async function make = (id: Integer): Ticket => Ticket { id }
+async function worker = () => {
+    let _first = [start make(1)]
+    let _second = Envelope { jobs = [start make(2)] }
+    await Task.yield()
+    await Task.yield()
+    ready.trySend(true)
+    await forever.receive()
+}
+let owner = start worker()
+await ready.receive()
+owner.cancel()
+await owner catch _ => {}

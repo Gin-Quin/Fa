@@ -1,0 +1,22 @@
+use { Channel } = std.concurrency
+mutable moved = Channel<Boolean> { capacity = 1 }
+mutable go = Channel<Boolean> { capacity = 0 }
+mutable workers: Array<Task<Void>> = []
+
+async function child = () => {
+    console.log("child started")
+    await go.receive()
+}
+
+async function worker = () => {
+    mutable jobs: Array<Task<Void>> = []
+    if workers.length > 0 { workers[0].cancel() }
+    jobs.push(start child())
+    moved.trySend(true)
+    await jobs.take(0) catch _ => {}
+}
+
+workers.push(start worker())
+await moved.receive()
+console.log("waiting", go.trySend(true))
+await workers.take(0) catch _ => {}

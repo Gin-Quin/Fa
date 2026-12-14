@@ -1,0 +1,20 @@
+use { Channel } = std.concurrency
+type Holder = { jobs: Array<Task<Void>>, name: String }
+mutable ready = Channel<Boolean> { capacity = 2 }
+mutable go = Channel<Boolean> { capacity = 0 }
+mutable forever = Channel<Boolean> { capacity = 0 }
+async function child = () => {
+    ready.trySend(true)
+    await go.receive()
+}
+async function worker = ({ name }: Holder) => {
+    console.log(name)
+    ready.trySend(true)
+    await forever.receive()
+}
+let owner = start worker(Holder { jobs = [start child()], name = "worker" })
+await ready.receive()
+await ready.receive()
+owner.cancel()
+console.log("waiting", go.trySend(true))
+await owner catch _ => {}

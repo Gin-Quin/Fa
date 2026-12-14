@@ -1,0 +1,14 @@
+use { Channel } = std.concurrency
+type Batch = Union { Active = { jobs: Array<Task<Void>> }, Empty }
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable go = Channel<Boolean> { capacity = 0 }
+async function child = () => {
+    ready.trySend(true)
+    await go.receive()
+}
+async function worker = () => {
+    let _root = Batch.Active { jobs = [start child()] }
+    await ready.receive()
+}
+await worker()
+console.log("waiting", go.trySend(true))

@@ -1,0 +1,14 @@
+use { Channel } = std.concurrency
+type Node = { jobs: Array<Task<Void>>, next: Node? }
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable go = Channel<Boolean> { capacity = 0 }
+async function child = () => {
+    ready.trySend(true)
+    await go.receive()
+}
+async function worker = () => {
+    let _root = Node { jobs = [], next = Node { jobs = [start child()], next = none } }
+    await ready.receive()
+}
+await worker()
+console.log("waiting", go.trySend(true))

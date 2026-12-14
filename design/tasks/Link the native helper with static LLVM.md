@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Distribution
@@ -16,4 +16,4 @@ On Linux x86-64 at `1a904fba1`, with LLVM 18 and its system link dependencies av
 
 Verify the [distribution decision](../decisions.md#compiler-distribution) with a static build. Neither binary may load a shared LLVM library. Check a native JIT run, linked native executable and WebAssembly build. Preserve dynamic developer builds and the LLVM-free CLI.
 
-The public executable that Cargo finishes before the helper fails also needs checking. In the static release build at `8405775c7`, `nm -C` on unstripped `fa` finds 4,997 LLVM functions and `readelf -d` lists `libstdc++` and `libtinfo`. Both standalone commands still work. Checking only dynamic LLVM dependencies would miss this failure of the CLI independence requirement.
+[Static archives can still enter the public command](Keep%20LLVM%20out%20of%20the%20public%20command.md) even when the helper links and both commands start. Check that independence separately before packaging.

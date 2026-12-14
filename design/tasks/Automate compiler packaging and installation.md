@@ -7,7 +7,9 @@ tags:
   - codegen
   - tooling
   - distribution
-depends-on: ["[[Link the native helper with static LLVM]]"]
+depends-on:
+  - "[[Link the native helper with static LLVM]]"
+  - "[[Keep LLVM out of the public command]]"
 ---
 
 # Automate compiler packaging and installation

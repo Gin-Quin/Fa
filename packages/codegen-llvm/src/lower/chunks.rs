@@ -91,8 +91,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// One statement of the top level, its temporaries dropped.
-	fn top_level_statement(&mut self, statement: NodeId) -> Result<(), Error> {
+	pub(super) fn top_level_statement(&mut self, statement: NodeId) -> Result<(), Error> {
 		let mark = self.mark();
+		self.frame_mut().module_owners = Some(mark);
 		self.statement(statement)?;
 		self.end_statement(mark, None)
 	}

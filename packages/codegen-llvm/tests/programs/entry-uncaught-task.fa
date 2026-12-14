@@ -1,0 +1,11 @@
+type Failure = Errors { Missing }
+export async function = () throws Failure => {
+	start do {
+		await Task.yield()
+		console.log("detached")
+	}
+	throw Failure.Missing
+}
+-- prints: detached
+-- exit: 1
+-- stderr: error: Failure.Missing

@@ -1,0 +1,13 @@
+type Handle = { name: String, function destroy = (self) => console.log("last", self.name) }
+let handle = Handle { name = "open" }
+export async function = () => {
+	console.log("entry", handle.name)
+	start do {
+		await Task.yield()
+		console.log("detached", handle.name)
+	}
+	assert (false)
+}
+-- prints: entry open
+-- exit: 101
+-- stderr: stop: assertion failed

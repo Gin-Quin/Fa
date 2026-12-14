@@ -1053,12 +1053,43 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 			}
 		} else {
-			// the entry code or a test ends by an error
-			self.flush_watches()?;
-			self.call_noreturn("fa_uncaught", &[error.into()])?;
+			self.uncaught(error)?;
 		}
 		self.continue_unreachable();
 		Ok(())
+	}
+
+	/// Unwind the active statement before flushing watches. Only the
+	/// initialized module owners must wait for detached work.
+	fn uncaught(&mut self, error: PointerValue<'ctx>) -> Result<(), Error> {
+		if let Some(mark) = self.frame().module_owners {
+			let mark = mark.min(self.mark());
+			self.drop_to(mark)?;
+			let locals = self.cleanups.borrow_mut().split_off(mark);
+			self.flush_watches()?;
+			self.drop_top_level()?;
+			self.cleanups.borrow_mut().extend(locals);
+			// A top-level coroutine or a split entry returns to the driver
+			// that finishes the event loop and drops the remaining owners.
+			if self.in_coroutine() || (self.is_split() && self.raw_return_type().is_some()) {
+				let name = crate::runtime::ENTRY_ERROR;
+				let slot = self.module.get_global(name).unwrap_or_else(|| {
+					let slot = self.module.add_global(self.pointer_type(), None, name);
+					slot.set_initializer(&self.pointer_type().const_null());
+					if self.is_split() {
+						self.export_symbol(name.to_string());
+					} else {
+						slot.set_linkage(inkwell::module::Linkage::Internal);
+					}
+					slot
+				});
+				self.builder.build_store(slot.as_pointer_value(), error)?;
+				let code =
+					(!self.in_coroutine()).then(|| self.context.i32_type().const_zero().into());
+				return self.return_raw(code);
+			}
+		}
+		self.call_noreturn("fa_uncaught", &[error.into()])
 	}
 
 	/// Raises `error` when it isn't null.

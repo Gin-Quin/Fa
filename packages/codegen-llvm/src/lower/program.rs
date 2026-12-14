@@ -577,9 +577,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				if !done.insert((file, statement)) {
 					continue;
 				}
-				let mark = self.mark();
-				self.statement(statement)?;
-				self.end_statement(mark, None)?;
+				self.top_level_statement(statement)?;
 			}
 		}
 		self.switch_file(entry);
@@ -621,6 +619,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			return Ok(());
 		};
 		let function = self.functions[&key].clone();
+		self.frame_mut().module_owners = Some(self.mark());
 		let mut arguments = Vec::new();
 		if !function.params.is_empty() {
 			let array = self.runtime.function("fa_arguments")?;

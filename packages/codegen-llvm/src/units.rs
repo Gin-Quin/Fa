@@ -914,7 +914,13 @@ fn entry_object(
 			builder.build_call(init, &[], "")?;
 			initialized.push((module_path.as_str(), *node));
 		}
-		let entry = units.iter().find_map(|unit| unit.symbols.entry.as_ref());
+		let entry_unit = units.iter().find(|unit| unit.symbols.entry.is_some());
+		let entry = entry_unit.and_then(|unit| unit.symbols.entry.as_ref());
+		let name = crate::runtime::ENTRY_ERROR;
+		if entry_unit.is_some_and(|unit| unit.symbols.exports.iter().any(|entry| entry == name)) {
+			let global = module.add_global(pointer, None, name);
+			global.set_visibility(GlobalVisibility::Hidden);
+		}
 		// the module values, dropped in the reverse order when a drop does
 		// more than free memory (or the leaks are counted), then the reactive
 		// values left
@@ -933,7 +939,7 @@ fn entry_object(
 			if units.iter().any(|unit| unit.symbols.reactive) {
 				builder.build_call(runtime.function("fa_reactive_release")?, &[], "")?;
 			}
-			Ok(())
+			runtime.report_entry_error(builder)
 		};
 		if options.asynchronous == Some(true) {
 			// the top level is a coroutine (`lower/units.rs`), run by the event loop

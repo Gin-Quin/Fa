@@ -1520,6 +1520,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		self.call_runtime("fa_run_main", &[root.into(), dev.into()])?;
 		self.release_reactivity()?;
+		self.runtime.report_entry_error(&self.builder)?;
 		self.call_runtime("fa_flush", &[])?;
 		if self.leak_check {
 			self.call_runtime("fa_leak_check", &[])?;
@@ -1557,6 +1558,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let entry = self.context.append_basic_block(finish, "entry");
 		self.builder.position_at_end(entry);
 		self.release_reactivity()?;
+		self.runtime.report_entry_error(&self.builder)?;
 		self.call_runtime("fa_flush", &[])?;
 		if self.leak_check {
 			self.call_runtime("fa_leak_check", &[])?;

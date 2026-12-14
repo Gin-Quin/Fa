@@ -842,7 +842,7 @@ Before evaluating a detached start, including its receiver and arguments, check 
 
 LLVM switched-resume coroutines keep a task header and result in the frame. A direct await can finish without visiting the executor. A started task begins suspended. A detached start through a function value uses the same scheduling and ownership rules as a direct start. When a plain function is given as an async callback, its adapter supplies the suspending entry. A writable view with a different layout stays alive until its last user ends. Apply pending writes before waking waiters. On cancellation, unwind the frame and its children before writing back changes.
 
-The top level waits for detached tasks before dropping module values in reverse order. A detached task can still read or replace a module value by name. When there are no detached tasks, cleanup proceeds immediately, cancelling any remaining kept tasks as their owners are dropped.
+The top level waits for detached tasks before dropping initialized module values in reverse order. A typed error escaping the entry follows the same sequence. Report the error after cleanup, then exit with code 1. A detached task can still read or replace a module value by name. When there are no detached tasks, cleanup proceeds immediately, cancelling any remaining kept tasks as their owners are dropped.
 
 Each thread has an executor. Woken tasks have priority over yielded tasks, with a share reserved for yields. Timers use a four-way heap. Linux uses `epoll` for readiness. Only loops marked `NodeFlags::YIELDS` can yield at a back-edge. An iteration that must retain access to shared module storage also suppresses yields in nested loops.
 

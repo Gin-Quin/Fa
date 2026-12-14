@@ -634,9 +634,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// `fa_reactive_flush()` where the entry code or a test ends, by
-	/// returning or by an error, when the program has `watch` blocks. The
-	/// blocks of the scopes an error leaves are destroyed first (at a normal
-	/// end, those scopes have ended already).
+	/// returning or by an error, when the program has `watch` blocks.
 	pub(crate) fn flush_watches(&mut self) -> Result<(), Error> {
 		let watches = |analysis: &fa_analyzer::analysis::Analysis| !analysis.watches.is_empty();
 		let any = watches(self.analysis)
@@ -646,18 +644,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				.any(|state| watches(state.analysis));
 		if !any || self.terminated_block() {
 			return Ok(());
-		}
-		let cleanups = self.cleanups.borrow().clone();
-		for entry in cleanups.into_iter().rev() {
-			match entry {
-				super::ownership::Cleanup::Dispose(observer) => {
-					self.call_runtime("fa_dispose", &[observer.into()])?;
-				}
-				super::ownership::Cleanup::Release(made, _) => {
-					self.call_runtime("fa_reactive_drop", &[made.into()])?;
-				}
-				_ => {}
-			}
 		}
 		self.call_runtime("fa_reactive_flush", &[])?;
 		Ok(())
@@ -1452,7 +1438,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// the module's drops (by the event loop once the detached tasks ended,
 	/// for an asynchronous program: `fa_run_main`).
 	pub(crate) fn release_reactivity(&mut self) -> Result<(), Error> {
-		if self.program_uses_reactivity() && !self.terminated_block() && !self.in_coroutine() {
+		if !self.in_coroutine() && !self.terminated_block() && self.program_uses_reactivity() {
 			self.call_runtime("fa_reactive_release", &[])?;
 		}
 		Ok(())

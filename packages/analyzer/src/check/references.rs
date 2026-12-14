@@ -2137,7 +2137,9 @@ impl Walker<'_> {
 	pub(crate) fn check_captured_references(&mut self, n: NodeId, function: NodeId) {
 		// Module references are read directly, never captured. A deferred
 		// top-level lambda still needs their validity at consumption.
-		if let Some(reads) = self.module_reference_reads.get(&function).cloned() {
+		if self.lazy_callbacks.contains(&function)
+			&& let Some(reads) = self.module_reference_reads.get(&function).cloned()
+		{
 			for (symbol, _) in reads {
 				self.check_reference_valid(n, symbol, Some(function));
 			}

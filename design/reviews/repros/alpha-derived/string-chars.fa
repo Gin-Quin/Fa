@@ -1,0 +1,15 @@
+-- refused: REF023
+-- a walk over a `state` string's characters, and over a `let` copy of a state
+async function exercise = (): Void => {
+	state text = "ab"
+	for character in text {
+		watch { console.log("character {character}") }
+	}
+	state lists = [[0]]
+	let snapshot = lists
+	for list in snapshot {
+		watch { console.log("snapshot {list.length}") }
+	}
+	await Task.yield()
+}
+await exercise()

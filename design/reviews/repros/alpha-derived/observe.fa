@@ -1,0 +1,9 @@
+type Item = { left: String, right: String }
+function exercise = () => {
+    state rows = [Item { left = "left", right = "right" }]
+    for { left, right } in rows {
+        derived both = "{left} {right}"
+        console.log(both)
+    }
+}
+exercise()

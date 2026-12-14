@@ -3,6 +3,7 @@ status: backlog
 priority: Non classée
 milestone: alpha
 area: Iteration
+depends-on: ["[[Record each borrowed place in destructuring patterns]]"]
 tags:
   - ownership
   - patterns

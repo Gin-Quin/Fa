@@ -1,0 +1,10 @@
+type Item = { left: Integer, right: Integer }
+function exercise = (rows: Array<Item>) mutates rows[..].right => {
+    for row in rows {
+        console.log(row.left)
+        row.right += 1
+    }
+}
+mutable rows = [Item {left = 1, right = 2}]
+exercise(rows)
+console.log(rows[0].right)

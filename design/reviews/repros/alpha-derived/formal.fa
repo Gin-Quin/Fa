@@ -1,0 +1,7 @@
+type Item = { name: String }
+function exercise = (items: Array<Item>, { name }: Item in items) mutates items => {
+    items.clear()
+    console.log(name)
+}
+mutable values = [Item { name = "first" }]
+exercise(values, values[0])

@@ -47,6 +47,7 @@ unsafe extern "C" {
 
 /// The exit status of a stopped program (values brief 2.7).
 pub const STOP_EXIT_CODE: i32 = 101;
+pub(crate) const ENTRY_ERROR: &str = "fa.entry_error";
 
 /// The tier 1 runtime bitcode assembled from `runtime/fa_runtime.*.ll` by `build.rs`.
 const TIER1_64: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fa_runtime.64.bc"));
@@ -304,6 +305,27 @@ impl<'ctx, 'module> Runtime<'ctx, 'module> {
 	pub fn with_leak_check(mut self, enabled: bool) -> Self {
 		self.leak_check = enabled;
 		self
+	}
+
+	/// A top-level error survives until the event loop and module drops
+	/// have finished. Only a throwing entry needs the slot and the check.
+	pub fn report_entry_error(&self, builder: &Builder<'_>) -> Result<(), Error> {
+		let Some(slot) = self.module.get_global(ENTRY_ERROR) else {
+			return Ok(());
+		};
+		let pointer = self.context.ptr_type(AddressSpace::default());
+		let value = builder.build_load(pointer, slot.as_pointer_value(), "")?;
+		let error = value.into_pointer_value();
+		let block = builder.get_insert_block().expect("an exit block");
+		let function = block.get_parent().expect("the entry function");
+		let failed = self.context.append_basic_block(function, "uncaught");
+		let success = self.context.append_basic_block(function, "success");
+		builder.build_conditional_branch(builder.build_is_not_null(error, "")?, failed, success)?;
+		builder.position_at_end(failed);
+		builder.build_call(self.function("fa_uncaught")?, &[error.into()], "")?;
+		builder.build_unreachable()?;
+		builder.position_at_end(success);
+		Ok(())
 	}
 
 	pub fn usize(&self) -> IntType<'ctx> {

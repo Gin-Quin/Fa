@@ -1993,11 +1993,11 @@ impl Generator<'_> {
 		let mut saved = Vec::new();
 		for &symbol in symbols {
 			let kind = self.analysis.symbols.symbol(symbol).kind;
-			if kind == SymbolKind::Derived {
+			let ty = self.analysis.symbols.symbol(symbol).ty;
+			// A watch borrows a unique local, including after reassignment.
+			if kind == SymbolKind::Derived || (observer && self.types.is_unique(ty)) {
 				continue;
 			}
-			let ty = self.analysis.symbols.symbol(symbol).ty;
-			// a unique `mutates` parameter can't be copied: referred to
 			let changes = self.is_mutable_place(symbol)
 				|| self.aliases.contains_key(&symbol)
 				|| kind == SymbolKind::Use

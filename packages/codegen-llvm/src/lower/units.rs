@@ -1618,11 +1618,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		self.end_statement(mark, None)?;
 		self.flush_watches()?;
 		if !self.terminated() {
-			if self.leak_check {
-				self.drop_to(0)?;
-			} else {
-				self.drop_at_exit()?;
-			}
+			self.drop_top_level()?;
 		}
 		if !self.terminated() {
 			let code = match self.exit_code {

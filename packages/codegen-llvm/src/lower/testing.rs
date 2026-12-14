@@ -134,9 +134,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				self.switch_file(entry);
 				continue;
 			};
-			let mark = self.mark();
-			self.statement(body)?;
-			self.end_statement(mark, None)?;
+			self.top_level_statement(body)?;
 			self.flush_watches()?;
 			if !self.terminated() {
 				self.build_return(Val::void(), test)?;

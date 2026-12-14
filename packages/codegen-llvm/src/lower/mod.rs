@@ -241,6 +241,8 @@ struct Frame<'ctx> {
 	/// The handlers of the enclosing `catch`es, innermost last, the slot of
 	/// their error, and the depth of the cleanup stack around them.
 	catches: Vec<(BasicBlock<'ctx>, Option<PointerValue<'ctx>>, usize)>,
+	/// At a top-level statement, the owners that outlive its local scopes.
+	module_owners: Option<usize>,
 	/// Whether the function throws (returns its errors).
 	throws: bool,
 	/// Its requirements (hidden parameters, pointers to what provides
@@ -2012,6 +2014,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			owner,
 			loops: Vec::new(),
 			catches: Vec::new(),
+			module_owners: None,
 			throws: false,
 			requirements: Vec::new(),
 			task: tasks::FrameTask::default(),
@@ -2429,6 +2432,32 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		Ok(())
 	}
 
+	/// End the top level on both return and error. The entry object owns
+	/// the module values and releases reactivity in a split build.
+	fn drop_top_level(&mut self) -> Result<(), Error> {
+		if self.mark() > 0 {
+			if let Some(root) = self.coroutine() {
+				self.wait_for_detached(root.handle)?;
+			}
+			let starts = |file: &program::FileState| !file.analysis.starts.is_empty();
+			if self.is_split()
+				|| !self.analysis.starts.is_empty()
+				|| self.other_files.values().any(starts)
+			{
+				self.call_runtime("fa_begin_module_cleanup", &[])?;
+			}
+		}
+		if !self.leak_check && !self.in_coroutine() {
+			self.drop_at_exit()?;
+		} else {
+			self.drop_to(0)?;
+		}
+		if !self.is_split() {
+			self.release_reactivity()?;
+		}
+		Ok(())
+	}
+
 	/// Returns from the current function with a value converted to its result.
 	fn build_return(&mut self, value: Val<'ctx>, node: NodeId) -> Result<(), Error> {
 		if value.repr == Repr::Never {
@@ -2452,27 +2481,10 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 			};
 		}
 		let top_level = self.frame().owner.is_none() && !self.in_task_body();
-		if top_level && self.mark() > 0 {
-			if let Some(root) = self.coroutine() {
-				self.wait_for_detached(root.handle)?;
-			}
-			if self.is_split()
-				|| !self.analysis.starts.is_empty()
-				|| self
-					.other_files
-					.values()
-					.any(|file| !file.analysis.starts.is_empty())
-			{
-				self.call_runtime("fa_begin_module_cleanup", &[])?;
-			}
-		}
-		if top_level && !self.leak_check && !self.in_coroutine() {
-			self.drop_at_exit()?;
+		if top_level {
+			self.drop_top_level()?;
 		} else {
 			self.drop_to(0)?;
-		}
-		if top_level {
-			self.release_reactivity()?;
 		}
 		if top_level && self.leak_check && !self.in_coroutine() {
 			self.call_runtime("fa_leak_check", &[])?;

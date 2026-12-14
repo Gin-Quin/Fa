@@ -1,0 +1,21 @@
+-- file: package.fa
+export = { name = "entryError" }
+-- file: application/main.fa
+type Failure = Errors { Missing = { name: String } }
+let handle = Handle { name = "open" }
+export async function = () throws Failure => {
+	start do {
+		await Task.yield()
+		console.log("detached", handle.name)
+	}
+	throw Failure.Missing { name = "missing {handle.name}" }
+}
+-- prints: detached open
+-- prints: last open
+-- exit: 1
+-- stderr: error: Failure.Missing { name = "missing open" }
+-- file: application/Handle.foreign.fa
+export type = {
+	name: String
+	function destroy = (self) => console.log("last", self.name)
+}

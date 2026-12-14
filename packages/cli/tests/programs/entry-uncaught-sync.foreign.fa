@@ -1,0 +1,14 @@
+type Failure = Errors { Missing = { name: String } }
+type Handle = { name: String, function destroy = (self) => console.log("last", self.name) }
+let handle = Handle { name = "open" }
+function fail = (name: String) throws Failure => {
+	throw Failure.Missing { name = "missing {name}" }
+}
+export function = () throws Failure => {
+	let local = Handle { name = "local" }
+	try fail(handle.name)
+}
+-- prints: last local
+-- prints: last open
+-- exit: 1
+-- stderr: error: Failure.Missing { name = "missing open" }

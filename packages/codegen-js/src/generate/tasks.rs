@@ -77,9 +77,9 @@ pub(crate) struct TasksCx {
 	/// The detached call whose arguments are being evaluated. Nested calls
 	/// evaluating those arguments retain their ordinary borrowing semantics.
 	pub(crate) detached_call: Option<NodeId>,
-	/// The arguments the detached call took, their destroy and variable, by
+	/// The arguments the started call took, their destroy and variable, by
 	/// the position of their parameter (`None`: the receiver).
-	pub(crate) detached_drops: Vec<(Option<usize>, String, String)>,
+	pub(crate) taken_drops: Vec<(Option<usize>, String, String)>,
 	/// The functions being declared again where copies are read, the
 	/// innermost last (`Analysis::functions_reading`).
 	pub(crate) declared_again: Vec<NodeId>,
@@ -1150,7 +1150,7 @@ impl Generator<'_> {
 		{
 			return self.optional_start(n, call, callee);
 		}
-		let taken = self.tasks.detached_drops.len();
+		let taken = self.tasks.taken_drops.len();
 		// captured: an argument that throws must destroy what was taken
 		let indent = self.out.indentation();
 		let outer = std::mem::replace(&mut self.out, Writer::at(indent));
@@ -1181,24 +1181,21 @@ impl Generator<'_> {
 			}
 		};
 		let lines = std::mem::replace(&mut self.out, outer);
-		// the task destroys what it took when it ends (a blocking start's has
-		// ended: at once), in the reverse order of the parameters (a
-		// variadic's elements in order), the receiver last
-		let mut drops = self.tasks.detached_drops.split_off(taken);
+		// A detached task drops its inputs at the end. A kept task gives
+		// them to its body or drops them on cancellation before it runs.
+		// Reverse parameter order, variadic elements in order, receiver last.
+		let mut drops = self.tasks.taken_drops.split_off(taken);
 		drops.sort_by(|(a, ..), (b, ..)| b.cmp(a));
 		let task = self.destroy_taken_on_error(lines, task, &drops);
 		let (task, owns_result) = self.own_task_result(n, task);
 		let drops: Vec<String> = (drops.iter())
 			.map(|(_, drop, temp)| format!("[{drop}, {temp}]"))
 			.collect();
-		if detached
-			&& (matches!(self.mode(), Mode::Async { .. } | Mode::Dynamic)
-				|| !drops.is_empty()
-				|| owns_result)
-		{
+		if !drops.is_empty() || detached && (self.mode() != Mode::Blocking || owns_result) {
 			let mut arguments = vec![task.text];
 			arguments.extend((!drops.is_empty()).then(|| format!("[{}]", drops.join(", "))));
-			return js::call(self.helper("faDetach"), &arguments);
+			let helper = if detached { "faDetach" } else { "faHoldInputs" };
+			return js::call(self.helper(helper), &arguments);
 		}
 		task
 	}
@@ -1219,7 +1216,7 @@ impl Generator<'_> {
 		}
 	}
 
-	/// The detached call's `lines`: an argument that throws destroys what
+	/// The started call's `lines`: an argument that throws destroys what
 	/// the call took before it (cleared first, for a loop), as natively.
 	fn destroy_taken_on_error(
 		&mut self,

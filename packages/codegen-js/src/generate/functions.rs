@@ -1272,7 +1272,7 @@ impl Generator<'_> {
 				let value = if detached {
 					self.take_argument(Some(node), source, value)
 				} else {
-					value
+					self.passed_argument(call, node, value)
 				};
 				Expr::new(format!("...{}", value.at(Prec::Assign)), Prec::Assign)
 			}
@@ -1315,12 +1315,7 @@ impl Generator<'_> {
 			_ => {
 				let value = self.expr(node);
 				let value = self.conditional_argument(node, value);
-				// (a temporary given to a parameter its callee owns is the callee's)
-				if self.owns_argument(call, node) {
-					value
-				} else {
-					self.statement_temporary(node, value)
-				}
+				self.passed_argument(call, node, value)
 			}
 		}
 	}
@@ -1335,12 +1330,33 @@ impl Generator<'_> {
 		self.copy_into(node, value, false)
 	}
 
-	/// Whether the callee of `call` owns its argument `value` (`CallInfo::owned`).
-	fn owns_argument(&self, call: NodeId, value: NodeId) -> bool {
-		(self.analysis.call(call)).is_some_and(|info| {
-			info.position(value)
-				.is_some_and(|position| info.owns(position))
-		})
+	/// A kept task owns consumed arguments until the body takes them.
+	fn passed_argument(&mut self, call: NodeId, node: NodeId, value: Expr) -> Expr {
+		let position = self
+			.analysis
+			.call(call)
+			.and_then(|info| info.position(node).filter(|&position| info.owns(position)));
+		let source = match self.view(node) {
+			View::Spread(source) => source,
+			_ => node,
+		};
+		if position.is_none() && source == node {
+			return self.statement_temporary(node, value);
+		}
+		if position.is_some()
+			&& self.tasks.pending_start == Some(call)
+			&& self.mode() != Mode::Blocking
+			&& let Some(drop) = self.owned_drop(self.type_of(source))
+		{
+			return self.take_input(position, drop, value);
+		}
+		value
+	}
+
+	fn take_input(&mut self, position: Option<usize>, drop: String, value: Expr) -> Expr {
+		let temp = self.inline_temp();
+		self.tasks.taken_drops.push((position, drop, temp.clone()));
+		Expr::primary(format!("({temp} = {})", value.at(Prec::Assign)))
 	}
 
 	/// A detached call owns its arguments, including projected values and
@@ -1379,15 +1395,12 @@ impl Generator<'_> {
 		let Some(drop) = self.drop_function(ty) else {
 			return value;
 		};
-		let temp = self.inline_temp();
 		if self.may_hold_resource(parameter) {
-			self.tasks
-				.detached_drops
-				.push((position, drop, temp.clone()));
-		} else {
-			let frame = self.guard_frames.last_mut().expect("a call");
-			frame.push(format!("{drop}({temp});"));
+			return self.take_input(position, drop, value);
 		}
+		let temp = self.inline_temp();
+		let frame = self.guard_frames.last_mut().expect("a call");
+		frame.push(format!("{drop}({temp});"));
 		Expr::primary(format!("({temp} = {})", value.at(Prec::Assign)))
 	}
 

@@ -396,6 +396,8 @@ export function faRunTask(task, body, args, withTask) {
 	if (task.state !== 0) {
 		return;
 	}
+	// The body takes the inputs held during the initial wait.
+	task.wake = null;
 	/** @type {(outcome: any, thrown: boolean) => void} */
 	const ended = (outcome, thrown) => {
 		if (!thrown || faIsError(outcome)) {
@@ -418,6 +420,21 @@ export function faRunTask(task, body, args, withTask) {
 	} else {
 		ended(result, false);
 	}
+}
+
+// @fa-helper faHoldInputs
+/**
+ * Cancellation before the first turn releases consumed inputs. A blocking
+ * start has already given them to its body.
+ * @param {FaTask} task
+ * @param {Array<[(value: any) => void, any]>} taken
+ * @returns {FaTask}
+ */
+export function faHoldInputs(task, taken) {
+	if (task.state === 0) {
+		task.wake = () => taken.forEach(([drop, value]) => drop(value));
+	}
+	return task;
 }
 
 // @fa-helper faStart deps: FaTask faRunTask

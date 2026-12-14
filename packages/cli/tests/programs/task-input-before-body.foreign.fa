@@ -1,0 +1,59 @@
+type Ticket = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function make = (value: Integer): Ticket => Ticket { value }
+async function ignore = (task: Task<Ticket>) => {
+	task.cancel()
+	console.log("called")
+}
+async function read = (task: Task<Ticket>) => {
+	let ticket = await task catch _ => Ticket { value = -1 }
+	console.log("read", ticket.value)
+}
+
+async function direct = (value: Integer, cancel: Boolean) => {
+	let earlier = start make(value)
+	await Task.yield()
+	await Task.yield()
+	let task = start ignore(earlier)
+	if cancel {
+		task.cancel()
+		task.cancel()
+	}
+	await task catch _ => console.log("cancelled")
+}
+
+async function through = (
+	callback: async (Task<Ticket>) => Void
+	value: Integer
+	cancel: Boolean
+) => {
+	let earlier = start make(value)
+	await Task.yield()
+	await Task.yield()
+	let task = start callback(earlier)
+	if cancel { task.cancel() }
+	await task catch _ => console.log("cancelled")
+}
+
+function plain = (task: Task<Ticket>) => {
+	console.log("plain")
+	task.cancel()
+}
+
+await direct(3, true)
+await direct(4, false)
+await through(read, 5, true)
+await through(read, 6, false)
+await through(plain, 7, true)
+await through(plain, 8, false)
+-- prints: drop 3
+-- prints: cancelled
+-- prints: drop 4
+-- prints: called
+-- prints: drop 5
+-- prints: cancelled
+-- prints: read 6
+-- prints: drop 6
+-- prints: drop 7
+-- prints: cancelled
+-- prints: plain
+-- prints: drop 8

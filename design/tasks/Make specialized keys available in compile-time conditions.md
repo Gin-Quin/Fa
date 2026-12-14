@@ -3,6 +3,7 @@ status: todo
 priority: P2
 milestone: alpha
 area: Analyzer
+depends-on: ["[[Schedule key specializations only for active applications]]"]
 tags: [analyzer, generics, comptime, checks]
 ---
 

@@ -385,9 +385,9 @@ pub(crate) struct Lowering<'a, 'ctx> {
 		FxHashMap<(SymbolId, Option<inkwell::values::FunctionValue<'ctx>>), Slot<'ctx>>,
 	/// The places of the `provide` statements lowered so far.
 	provided: FxHashMap<NodeId, Slot<'ctx>>,
-	/// The receiver of the method call being lowered when it is already
-	/// evaluated (`value?.method()`).
-	pending_receiver: Option<Val<'ctx>>,
+	/// The evaluated receiver and the place of its target, if any
+	/// (`value?.method()`).
+	pending_receiver: Option<(Val<'ctx>, Option<Slot<'ctx>>)>,
 	/// A narrowed local given to a parameter of its slot's representation:
 	/// read as the slot's value, not as the member boxed again (`name`), or
 	/// passed as the slot's place (a reference parameter, `place`).
@@ -3252,6 +3252,14 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 		}
 	}
 
+	fn nullable_reference(&self, symbol: SymbolId) -> bool {
+		self.nullable_references.contains_key(&symbol)
+			|| matches!(
+				self.analysis.symbols.symbol(symbol).kind,
+				SymbolKind::Use | SymbolKind::MutableUse
+			)
+	}
+
 	/// A name: a local, `arguments`, or a function used as a value (unsupported).
 	fn name(&mut self, node: NodeId) -> Result<Val<'ctx>, Error> {
 		match self.analysis.resolution(node) {
@@ -3276,8 +3284,7 @@ impl<'a, 'ctx> Lowering<'a, 'ctx> {
 				// A mutable alias can start at an optional-valued slot and
 				// later designate an absent lookup. Both layouts read through
 				// the flattened optional loader, regardless of the initializer.
-				if (self.nullable_references.contains_key(&symbol)
-					|| matches!(kind, SymbolKind::Use | SymbolKind::MutableUse))
+				if self.nullable_reference(symbol)
 					&& matches!(self.node_repr(node), Ok(Repr::Optional(_)))
 				{
 					return self.optional_element(slot.pointer, slot.repr, node);

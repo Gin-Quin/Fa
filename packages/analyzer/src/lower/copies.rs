@@ -276,7 +276,12 @@ pub fn is_temporary(
 
 /// Whether a callee's function type returns a reference.
 fn returns_reference(analysis: &Analysis, types: &TypeStore, callee: NodeId) -> bool {
-	matches!(types.kind(analysis.type_of(callee)),
+	let ty = analysis
+		.optional_results
+		.get(&callee)
+		.copied()
+		.unwrap_or_else(|| analysis.type_of(callee));
+	matches!(types.kind(ty),
 		TypeKind::Function(signature) if types.sig(signature).reference.is_some())
 }
 

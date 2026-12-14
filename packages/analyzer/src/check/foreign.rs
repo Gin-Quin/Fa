@@ -1262,14 +1262,7 @@ impl Walker<'_> {
 		// a field moved out
 		let places = self.places_of(value);
 		if let Some(resource) = places.iter().find_map(|&place| self.resource_holder(place)) {
-			let text = tree.text(value.index()).to_string();
-			let name = self.place_text(resource);
-			let message = format!(
-				"`{text}` can't be moved out of `{name}`: its type has `destroy`, which uses every field; move the whole value instead"
-			);
-			let diagnostic =
-				self.diagnostic(&crate::diagnostics::codes::advanced::MEM002, value, message);
-			self.report_flow(diagnostic);
+			self.report_resource_take(value, self.place_text(resource));
 			return;
 		}
 		if !owned {
@@ -1564,8 +1557,39 @@ impl Walker<'_> {
 			|| self.borrowed_item(value)
 		{
 			self.report_designated_take(value, &places);
+		} else if let Some(owner) = self.temporary_resource_holder(value) {
+			self.report_resource_take(value, self.tree.text(owner.index()).to_string());
 		}
 		None
+	}
+
+	/// A fresh object has no place. Its destructor still needs every
+	/// field, including through an optional chain.
+	fn temporary_resource_holder(&self, mut value: NodeId) -> Option<NodeId> {
+		loop {
+			match self.view(value) {
+				View::Access { target, members } | View::OptionalAccess { target, members } => {
+					let path = std::iter::once(target).chain(members.iter());
+					for holder in path.take(members.len()) {
+						let (ty, _) = self.strip_none_type(self.type_of(holder));
+						if self.s.types.is_resource(ty) {
+							return Some(holder);
+						}
+					}
+					value = target;
+				}
+				View::Try(inner) | View::Group(inner) => value = inner,
+				_ => return None,
+			}
+		}
+	}
+
+	fn report_resource_take(&mut self, value: NodeId, name: String) {
+		let text = self.tree.text(value.index());
+		let message = format!(
+			"`{text}` can't be moved out of `{name}`: its type has `destroy`, which uses every field; move the whole value instead"
+		);
+		self.report_flow(self.diagnostic(&MEM002, value, message));
 	}
 
 	/// An item is borrowed even when its temporary owner has no named

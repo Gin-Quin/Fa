@@ -1686,19 +1686,19 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	) -> Result<Val<'ctx>, Error> {
 		let owned = self.types().owns_parameter(ty, position);
 		let lent = !owned && !detached;
-		let argument = if argument.repr.union_source()
-			&& repr.boxed_union()
-			&& let Some(sig) = self.signature(ty)
-		{
-			let target = self.types().params(sig.params)[position].ty;
-			let source = self
-				.callback_input_type(node, position)
-				.unwrap_or_else(|| self.type_of(node));
-			self.project_union(argument, source, target, lent, node)?
-		} else if matches!(repr, Repr::Union | Repr::Optional(Scalar::Union))
-			&& argument.repr != repr
-		{
+		let argument = if repr.boxed_union() {
 			let input = self.callback_input_type(node, position);
+			let argument = if argument.repr.union_source()
+				&& let Some(sig) = self.signature(ty)
+			{
+				let target = self.types().params(sig.params)[position].ty;
+				let source = input.unwrap_or_else(|| self.type_of(node));
+				self.project_union(argument, source, target, lent, node)?
+			} else {
+				argument
+			};
+			// A projected argument can still be an inline optional member.
+			// Lend its payload just as for a direct call.
 			self.box_widened(argument, repr, input, lent, node)?
 		} else {
 			argument

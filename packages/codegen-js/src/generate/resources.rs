@@ -677,12 +677,17 @@ impl Generator<'_> {
 			|| self.is_module_value(symbol) && self.moving_reads().0.contains(&node)
 				&& (self.owns_resource(symbol) || self.contains_task(info.ty))
 		{
-			let temp = self.inline_temp();
-			let text = format!("({temp} = {0}, {0} = undefined, {temp})", read.text);
-			Expr::new(text, Prec::Primary)
+			self.take_read(read)
 		} else {
 			read
 		}
+	}
+
+	/// Move out of a stable place. Its owner's drop skips the empty slot.
+	pub(super) fn take_read(&mut self, read: Expr) -> Expr {
+		let temp = self.inline_temp();
+		let place = read.text;
+		Expr::primary(format!("({temp} = {place}, {place} = undefined, {temp})"))
 	}
 
 	/// A field holding a resource or a task moved out of its local
@@ -708,13 +713,8 @@ impl Generator<'_> {
 		} else {
 			self.access_chain(n, target, before)
 		};
-		let name = Self::property(self.text(last));
-		let temp = self.inline_temp();
-		let container = container.primary_text();
-		Some(Expr::new(
-			format!("({temp} = {container}.{name}, {container}.{name} = undefined, {temp})"),
-			Prec::Primary,
-		))
+		let read = self.apply_member(container, last);
+		Some(self.take_read(read))
 	}
 
 	/// A field read out of a new value holding a resource (`open().handle`,
@@ -796,6 +796,10 @@ impl Generator<'_> {
 		let Some(drop) = self.drop_function(self.type_of(target)) else {
 			return (receiver, None);
 		};
+		self.hold_base(receiver, drop)
+	}
+
+	pub(super) fn hold_base(&mut self, receiver: Expr, drop: String) -> (Expr, Option<String>) {
 		let temp = self.inline_temp();
 		let receiver = Expr::new(
 			format!("({temp} = {})", receiver.at(Prec::Assign)),

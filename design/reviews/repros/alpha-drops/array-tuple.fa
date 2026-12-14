@@ -1,0 +1,5 @@
+async function job = () => {}
+function build = <Item>(_value: Item) => {
+    let _v: Item | Array<Task<Void>> = []
+}
+build((start job(), start job()))

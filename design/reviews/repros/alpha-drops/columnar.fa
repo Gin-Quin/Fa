@@ -1,0 +1,9 @@
+type Jobs = { jobs: Array<Task<Void>> }
+type Other = { jobs: Integer }
+function show = (value: Pool<Jobs> | Columnar<Other>) => {
+    console.log(value is Pool<Jobs>, value is Columnar<Other>)
+}
+let items: Columnar<Other> = [Other { jobs = 1 }]
+let empty: Pool<Jobs> = []
+show(items)
+show(empty)

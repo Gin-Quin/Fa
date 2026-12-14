@@ -1,0 +1,8 @@
+type Plain = { jobs: Array<Task<Void>> }
+type Other = { count: Integer }
+function identity = <Item>(value: Item) => {
+    let first: Item | Plain = value
+    let second: Item | Plain = Plain { jobs = [] }
+    console.log(first is Plain, second is Plain)
+}
+identity(Other { count = 2 })

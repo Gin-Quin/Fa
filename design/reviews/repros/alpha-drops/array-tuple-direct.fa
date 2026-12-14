@@ -1,0 +1,5 @@
+-- refused: TY040
+function build = () => {
+    let _v: (Task<Void>, Task<Void>) | Array<Task<Void>> = []
+}
+build()

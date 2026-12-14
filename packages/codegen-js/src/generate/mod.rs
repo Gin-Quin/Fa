@@ -141,6 +141,7 @@ struct FnCx {
 	callback_error: Option<String>,
 	reference_layout: fa_analyzer::analysis::ReferenceLayout,
 	reference_result: Option<(String, String, String)>,
+	provider_owner: Option<(NodeId, String)>,
 	chain_values: Vec<(NodeId, Expr, TypeId)>,
 	chain_calls: Vec<optionals::ChainCall>,
 	chain_active: Vec<NodeId>,

@@ -1,0 +1,87 @@
+type Resource = {
+	id: Integer
+	function destroy = (self) => console.log("drop", self.id)
+}
+function values = (id: Integer): Array<Resource> => {
+	console.log("make", id)
+	[Resource { id }, Resource { id = id + 1 }]
+}
+function select = (index: Integer, items: Array<Resource>): Resource in items throws IndexError =>
+	try items[index]
+function first = (items: Array<Resource> = values(90)): Resource in items throws IndexError =>
+	try select(0, items)
+function inspect = (): Void requires item: Resource => console.log("seen", item.id)
+function position = (index: Integer): Integer => {
+	console.log("index", index)
+	index
+}
+function run = (index: Integer) throws IndexError => {
+	provide Resource = try select(position(index), values(10))
+	inspect()
+	do {
+		provide Resource = try first(values(20))
+		inspect()
+	}
+	inspect()
+}
+run(1) catch _ => console.log("unexpected")
+run(2) catch _ => console.log("caught")
+function named = (): Void throws IndexError => {
+	let items = values(30)
+	do {
+		provide Resource = try first(items)
+		inspect()
+	}
+	console.log("named", items.length)
+}
+named() catch _ => console.log("unexpected")
+type Wrapper = { child: Resource }
+function wrap = () => [Wrapper { child = Resource { id = 40 } }]
+function grow = (items: Array<Wrapper>): Wrapper in items throws IndexError mutates items => {
+	items.push(Wrapper { child = Resource { id = 41 } })
+	try items[0]
+}
+function projected = (): Void throws IndexError => {
+	provide Resource = (try grow(wrap())).child
+	inspect()
+}
+projected() catch _ => console.log("unexpected")
+type Box = {
+	items: Array<Resource>
+	function head = (self): Resource in self.items throws IndexError => try self.items[0]
+}
+function box = () => Box { items = values(50) }
+function method = (): Void throws IndexError => {
+	provide Resource = try box().head()
+	inspect()
+}
+method() catch _ => console.log("unexpected")
+console.log("end")
+-- prints: index 1
+-- prints: make 10
+-- prints: seen 11
+-- prints: make 20
+-- prints: seen 20
+-- prints: drop 20
+-- prints: drop 21
+-- prints: seen 11
+-- prints: drop 10
+-- prints: drop 11
+-- prints: index 2
+-- prints: make 10
+-- prints: drop 10
+-- prints: drop 11
+-- prints: caught
+-- prints: make 30
+-- prints: seen 30
+-- prints: named 2
+-- prints: drop 30
+-- prints: drop 31
+-- prints: seen 40
+-- prints: drop 40
+-- prints: drop 41
+-- prints: make 50
+-- prints: seen 50
+-- prints: drop 50
+-- prints: drop 51
+-- prints: end

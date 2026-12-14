@@ -27,6 +27,7 @@
 
 use fa_analyzer::analysis::{Argument, Callee, ReactivePlace, ReactiveRoot, ReactiveStep};
 use fa_analyzer::ids::{NodeId, SymbolId};
+use fa_analyzer::lower::copies::provider_owner;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::{self, View};
 use fa_analyzer::types::{CollKind, TypeKind};
@@ -648,11 +649,7 @@ impl Generator<'_> {
 				owner
 			}
 			View::Provide { value, .. } => {
-				let mut target = value;
-				while let View::Index { target: base, .. } = self.view(self.strip_reference(target))
-				{
-					target = base;
-				}
+				let target = provider_owner(self.tree, self.analysis, self.types, value);
 				if target != value
 					&& let Some(drop) = self.temporary_resource_drop(target)
 				{
@@ -668,15 +665,9 @@ impl Generator<'_> {
 						opened = true;
 					}
 					self.guarded(|g| {
-						let array = g.expr(target);
-						g.out.line(format!("{owner} = {};", array.text));
-						g.fcx.chain_values.push((
-							target,
-							Expr::name(owner.clone(), true),
-							g.type_of(target),
-						));
+						let outer = g.fcx.provider_owner.replace((target, owner.clone()));
 						g.statement(n);
-						g.fcx.chain_values.pop();
+						g.fcx.provider_owner = outer;
 					});
 					if module_drops.is_some() {
 						return None;

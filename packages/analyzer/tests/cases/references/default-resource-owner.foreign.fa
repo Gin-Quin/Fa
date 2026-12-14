@@ -1,0 +1,23 @@
+-- file: main.foreign.fa
+type Resource = { id: Integer, function destroy = (self) => {} }
+function values = () => [Resource { id = 1 }]
+function first = (items: Array<Resource> = values()): Resource in items throws IndexError =>
+	try items[0]
+type Holder = {
+	id: Integer
+	function choose = (
+		self
+		items: Array<Resource> = values()
+	): Resource in items throws IndexError => try items[0]
+}
+function show = (): Void requires item: Resource => console.log(item.id)
+function run = (): Void throws IndexError => {
+	provide Resource = try first() -- error: REF004
+	show()
+	console.log((try first()).id) -- error: REF004
+	let holder = Holder { id = 2 }
+	console.log((try holder.choose()).id) -- error: REF004
+	console.log((try holder.choose(values())).id)
+	console.log((try first(values())).id)
+}
+try run()

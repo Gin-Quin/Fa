@@ -115,6 +115,8 @@ A default value runs during call binding, before the body. For `start`, binding 
 
 The parameters and the top-level declarations of the body share one scope: declaring a value with the name of a parameter is an error.
 
+When a function returns a reference into a parameter that owns a resource or task, pass that argument explicitly. Omitting it is `REF004`, even if you read the result immediately.
+
 A default for a reference parameter must itself be a reference into its declared collection. It is checked where the parameter is declared, with the preceding parameters in scope. For example, `value: Integer in owner = owner.add(7)` is valid; a literal `7` or an element of another collection is not (`REF020`).
 
 ### Named arguments
@@ -762,6 +764,8 @@ function readPoint = (point: Point) => {
 ### Default and callable ownership
 
 A callable carries visible names, written parameter origins, method and finalizer capabilities, and the declaration that supplies each default with its generic bindings. Equal structural function types can have different defaults. An anonymous nested annotation without a known owner requires explicit arguments. A started call binds defaults synchronously at creation and releases earlier owned arguments if binding fails.
+
+A default argument that owns a returned reference lives in a caller slot on native and WebAssembly. A provider holds this slot until its block ends. JavaScript destroys a default resource on return, so the checker requires an explicit argument for a unique owner.
 
 The native and WebAssembly entries of a lambda take every parameter in its inferred signature. Unnamed trailing arguments still follow the signature’s ownership rules. The suspending entry takes its mode after those arguments.
 

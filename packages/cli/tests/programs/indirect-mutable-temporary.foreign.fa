@@ -1,0 +1,57 @@
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Holder = { resource: Resource, values: Array<Integer> }
+type Failure = Errors { Failed }
+
+function make = (value: Integer): Holder => {
+	console.log("make", value)
+	Holder { resource = Resource { value }, values = [] }
+}
+function change = (holder: Holder, fail: Boolean) throws Failure mutates holder => {
+	holder.values.push(3)
+	holder.resource.value += 1
+	if fail { throw Failure.Failed }
+}
+async function later = (holder: Holder, fail: Boolean) throws Failure mutates holder => {
+	await Task.yield()
+	try change(holder, fail)
+}
+function failing = (): Boolean throws Failure => throw Failure.Failed
+function run = () throws Failure => {
+	let mutate = change
+	try mutate(make(60), try failing())
+}
+
+change(make(10), true) catch _ => console.log("caught")
+let mutate = change
+mutate(make(20), true) catch _ => console.log("caught again")
+try mutate(make(30), false)
+let deferred = later
+await deferred(make(40), true) catch _ => console.log("caught later")
+try await deferred(make(50), false)
+run() catch _ => console.log("before call")
+do {
+	mutable named = make(70)
+	try mutate(named, false)
+	console.log("named", named.resource.value, named.values.length)
+}
+console.log("done")
+-- prints: make 10
+-- prints: drop 11
+-- prints: caught
+-- prints: make 20
+-- prints: drop 21
+-- prints: caught again
+-- prints: make 30
+-- prints: drop 31
+-- prints: make 40
+-- prints: drop 41
+-- prints: caught later
+-- prints: make 50
+-- prints: drop 51
+-- prints: make 60
+-- prints: drop 60
+-- prints: before call
+-- prints: make 70
+-- prints: named 71 1
+-- prints: drop 71
+-- prints: done

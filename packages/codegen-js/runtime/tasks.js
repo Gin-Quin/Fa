@@ -32,12 +32,12 @@ import { FaGuard } from "./concurrency.js";
 import { FaError } from "./errors.js";
 import { faExit, faIsError, faReport, faWriteError } from "./main.js";
 import { faReactive } from "./reactive.js";
-import { faStop } from "./stops.js";
+import { FaStop, faStop } from "./stops.js";
 
 // @fa-helper faSched
 /**
  * The state of the scheduler of the thread.
- * @type {{ n: number, resolutions: number, turn: number, depth: number, closing: boolean, live: number, idle: (() => void) | null }}
+ * @type {{ n: number, resolutions: number, turn: number, depth: number, stop: FaStop | null, closing: boolean, live: number, idle: (() => void) | null }}
  */
 export const faSched = {
 	/** the loop iterations of async instances until the next clock check */
@@ -48,6 +48,8 @@ export const faSched = {
 	turn: -1,
 	/** above zero: inside a blocking call, `start` runs the task at once */
 	depth: 0,
+	/** A fatal stop blocks queued work before the entry promise rejects. */
+	stop: null,
 	/** module values have begun to drop */
 	closing: false,
 	/** the detached tasks not done */
@@ -124,14 +126,14 @@ export function faReady() {
 	return faMacrotask();
 }
 
-// @fa-helper faAlive deps: faCancelSignal
+// @fa-helper faAlive deps: faCancelSignal faSched
 /**
  * After a wait: throws `faCancelSignal` when the task was cancelled meanwhile.
  * @param {FaTask} task
  * @returns {void}
  */
 export function faAlive(task) {
-	if (task.state === 2) {
+	if (task.state === 2 || faSched.stop) {
 		throw faCancelSignal;
 	}
 }
@@ -376,7 +378,7 @@ export function faSettle(task, outcome, thrown) {
 	faEnd(task);
 }
 
-// @fa-helper faRunTask deps: faSettle faReactive faIsError faCancel
+// @fa-helper faRunTask deps: faSettle faReactive faIsError faCancel faSched
 /**
  * Runs the body of a task, unless it was cancelled before its first turn,
  * or its owner was (a task started by a task already cancelled, which owns
@@ -393,7 +395,7 @@ export function faRunTask(task, body, args, withTask) {
 	if (task.parent?.state === 2) {
 		faCancel(task);
 	}
-	if (task.state !== 0) {
+	if (task.state !== 0 || faSched.stop) {
 		return;
 	}
 	// The body takes the inputs held during the initial wait.
@@ -694,7 +696,7 @@ export function faResult(task) {
 	return task.value;
 }
 
-// @fa-helper faJoin deps: faWhenDone faReady faDrop faCancelSignal faResult
+// @fa-helper faJoin deps: faWhenDone faReady faDrop faAlive faResult
 /**
  * `await task` in an async instance.
  * @param {FaTask} self the task awaiting
@@ -714,8 +716,8 @@ export async function faJoin(self, task) {
 	}
 	if (self.state === 2) {
 		faDrop(task);
-		throw faCancelSignal;
 	}
+	faAlive(self);
 	return faResult(task);
 }
 
@@ -1132,24 +1134,19 @@ export function faRunAsync(main) {
 	const host = globalThis;
 	const process = host.process;
 	let ended = false;
-	/** @param {number} code */
-	const end = (code) => {
+	const end = () => {
 		if (!ended) {
 			ended = true;
-			faExit(code);
+			const value = root.value;
+			const code = typeof value === "number" || typeof value === "bigint" ? Number(value) : 0;
+			faExit(root.failed ? faReport(root.error) : code);
 		}
 	};
 	faWhenDone(root, () => {
-		if (root.failed) {
-			end(faReport(root.error));
-			return;
-		}
-		const value = root.value;
-		const code = typeof value === "number" || typeof value === "bigint" ? Number(value) : 0;
 		if (faSched.live === 0) {
-			end(code);
+			end();
 		} else {
-			faSched.idle = () => end(code);
+			faSched.idle = end;
 		}
 	});
 	if (typeof process?.on === "function") {
@@ -1172,6 +1169,9 @@ export function faRunAsync(main) {
  * @returns {boolean} whether module values can now be destroyed
  */
 export function faBeginModuleCleanup() {
+	if (faSched.stop) {
+		throw faSched.stop;
+	}
 	if (!faSched.closing) {
 		faReactive.flush?.();
 		faSched.closing = faSched.live === 0;

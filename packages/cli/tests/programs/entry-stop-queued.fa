@@ -1,0 +1,9 @@
+async function work = (value: String) => console.log(value)
+export async function = () => {
+	start work("detached")
+	let pending = start work("kept")
+	assert (false)
+	await pending
+}
+-- exit: 101
+-- stderr: stop: assertion failed

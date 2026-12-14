@@ -755,6 +755,9 @@ pub fn entry_module(
 	} else {
 		"faRun"
 	}];
+	if asynchronous {
+		used.extend(["FaStop", "faSched"]);
+	}
 	if entry.tests {
 		used.push("faRunTests");
 	}
@@ -768,7 +771,7 @@ pub fn entry_module(
 		used.push("faHotListen");
 	}
 	let cleanup = (!entry.tests && helpers.contains("faModuleDrops")).then(|| {
-		used.push("faModuleDrops");
+		used.extend(["faModuleDrops", "faIsError"]);
 		module_cleanup(asynchronous, |name| used.push(name))
 	});
 	helpers.extend(used.iter().copied());
@@ -866,12 +869,18 @@ pub fn entry_module(
 			}
 		}
 		if let Some(cleanup) = cleanup {
+			// A stop exits immediately. Only returns and Fa errors wait for
+			// detached work and destroy the initialized module values.
 			body = format!(
-				"\ttry {{\n{body}\t}} finally {{ {cleanup} while (faModuleDrops.length) faModuleDrops.pop()(); }}\n"
+				"\tlet $cleanup = true;\n\ttry {{\n{body}\t}} catch ($error) {{\n\
+				 \t\t$cleanup = faIsError($error);\n\t\tthrow $error;\n\
+				 \t}} finally {{\n\t\tif ($cleanup) {{ {cleanup} while (faModuleDrops.length) faModuleDrops.pop()(); }}\n\t}}\n"
 			);
 		}
 		if asynchronous {
-			main.push_str(&format!("\nfaRunAsync(async ($task) => {{\n{body}}});\n"));
+			main.push_str(&format!(
+				"\nFaStop.program = faSched;\nfaRunAsync(async ($task) => {{\n{body}}});\n"
+			));
 		} else {
 			main.push_str(&format!("\nfaRun(() => {{\n{body}}});\n"));
 		}

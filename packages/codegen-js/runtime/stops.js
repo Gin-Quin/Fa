@@ -13,6 +13,11 @@
  * on the web is reported with a stack trace by the browser console.
  */
 export class FaStop extends Error {
+	/** Only an asynchronous program registers its scheduler. Tests keep running.
+	 * @type {{ stop: FaStop | null } | null}
+	 */
+	static program = null;
+
 	/**
 	 * @param {string} reason what failed, like `integer overflow: 128 doesn't fit in Int8`
 	 * @param {string | undefined} location `file:line:column` of the check
@@ -35,7 +40,11 @@ export class FaStop extends Error {
  * @returns {never}
  */
 export function faStop(reason, location) {
-	throw new FaStop(reason, location);
+	const stop = new FaStop(reason, location);
+	if (FaStop.program) {
+		FaStop.program.stop = stop;
+	}
+	throw stop;
 }
 
 // @fa-helper faOverflow deps: faStop

@@ -1262,7 +1262,7 @@ impl Walker<'_> {
 		// a field moved out
 		let places = self.places_of(value);
 		if let Some(resource) = places.iter().find_map(|&place| self.resource_holder(place)) {
-			self.report_resource_take(value, &self.place_text(resource));
+			self.report_resource_take(value, self.place_text(resource));
 			return;
 		}
 		if !owned {
@@ -1558,7 +1558,7 @@ impl Walker<'_> {
 		{
 			self.report_designated_take(value, &places);
 		} else if let Some(owner) = self.temporary_resource_holder(value) {
-			self.report_resource_take(value, &self.tree.text(owner.index()).to_string());
+			self.report_resource_take(value, self.tree.text(owner.index()).to_string());
 		}
 		None
 	}
@@ -1569,10 +1569,8 @@ impl Walker<'_> {
 		loop {
 			match self.view(value) {
 				View::Access { target, members } | View::OptionalAccess { target, members } => {
-					for holder in std::iter::once(target)
-						.chain(members.iter())
-						.take(members.len())
-					{
+					let path = std::iter::once(target).chain(members.iter());
+					for holder in path.take(members.len()) {
 						let (ty, _) = self.strip_none_type(self.type_of(holder));
 						if self.s.types.is_resource(ty) {
 							return Some(holder);
@@ -1586,7 +1584,7 @@ impl Walker<'_> {
 		}
 	}
 
-	fn report_resource_take(&mut self, value: NodeId, name: &str) {
+	fn report_resource_take(&mut self, value: NodeId, name: String) {
 		let text = self.tree.text(value.index());
 		let message = format!(
 			"`{text}` can't be moved out of `{name}`: its type has `destroy`, which uses every field; move the whole value instead"

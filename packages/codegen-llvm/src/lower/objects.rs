@@ -1978,14 +1978,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 
 		// `value?.a.b`: the members after an optional access continue its chain
-		if let View::OptionalAccess {
-			target: inner,
-			members: before,
-		} = self.view(target)
+		if matches!(self.view(target), View::OptionalAccess { .. })
 			&& matches!(self.node_repr(node)?, Repr::Optional(_))
 		{
-			let chain: Vec<NodeId> = before.iter().chain(members.iter()).collect();
-			return self.optional_chain(node, inner, &chain);
+			return self.optional_access(node, target, members);
 		}
 		// `Color.red`, `E.Boom`: a member of a nominal type; after types
 		// declared inside types (`Database.OpenError.Failed`,
@@ -2236,20 +2232,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	pub(crate) fn optional_access(
 		&mut self,
 		node: NodeId,
-		target: NodeId,
+		mut target: NodeId,
 		members: NodeList<'_>,
 	) -> Result<Val<'ctx>, Error> {
-		let members: Vec<NodeId> = members.iter().collect();
-		self.optional_chain(node, target, &members)
-	}
-
-	/// The members of an optional chain applied to its target.
-	fn optional_chain(
-		&mut self,
-		node: NodeId,
-		target: NodeId,
-		members: &[NodeId],
-	) -> Result<Val<'ctx>, Error> {
+		// An outer optional access tests the same absence even across
+		// parentheses. Walk back to the owner before moving a field.
+		let mut chain: Vec<_> = members.iter().rev().collect();
+		while let View::OptionalAccess {
+			target: base,
+			members,
+		} = self.view(self.ungrouped(target))
+		{
+			chain.extend(members.iter().rev());
+			target = base;
+		}
 		let repr = self.node_repr(node)?;
 		let result = self.alloca(repr, "chain")?;
 		let none = self.convert(Val::none(), repr, node.index())?;
@@ -2273,7 +2269,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			&& self.types().owns_unique(self.type_of(node))
 			&& self.is_temporary(value);
 		let mut current_type = self.type_of(target);
-		for &member in members {
+		for member in chain.into_iter().rev() {
 			let mut present = self.present_or_exit(value, end)?;
 			if moving {
 				self.transfer(value, present);

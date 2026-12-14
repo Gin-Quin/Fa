@@ -75,23 +75,7 @@ impl<'s> Generator<'s> {
 				let optional = matches!(syntax::view(self.tree, node), View::OptionalAccess { .. });
 				let members: Vec<_> = members.iter().collect();
 				self.chain_value(target, raw, &mut |g, value, ty| {
-					// Only the base owns the chain. An intermediate field stays in
-					// its object even when it contains a resource itself.
-					let mut drop = None;
-					let value = if matches!(
-						g.view(target),
-						View::Access { .. } | View::OptionalAccess { .. }
-					) {
-						value
-					} else if g.guard_frames.is_empty()
-						&& let Some(release) = g.temporary_resource_drop(target)
-					{
-						let base = g.keep_value(value);
-						drop = Some(format!("{release}({})", base.text));
-						base
-					} else {
-						g.statement_temporary(target, value)
-					};
+					let (value, drop) = g.chain_base(Some(target), value);
 					let result =
 						g.chain_members(value, ty, &members, optional, &mut |g, value, ty| {
 							let value = if g.has(node, NodeFlags::CONSUMED)
@@ -142,6 +126,18 @@ impl<'s> Generator<'s> {
 		}
 	}
 
+	/// An intermediate field stays in the chain's original owner.
+	fn chain_base(&mut self, target: Option<NodeId>, value: Expr) -> (Expr, Option<String>) {
+		let drop = target.and_then(|node| match self.view(node) {
+			View::Access { .. } | View::OptionalAccess { .. } => None,
+			_ => self.temporary_resource_drop(node),
+		});
+		match drop {
+			Some(drop) => self.hold_base(value, drop),
+			None => (value, None),
+		}
+	}
+
 	fn chain_members(
 		&mut self,
 		value: Expr,
@@ -187,7 +183,8 @@ impl<'s> Generator<'s> {
 			return self.internal_error(call, "an optional call has no member");
 		};
 		self.chain_value(target, raw, &mut |g, value, ty| {
-			g.chain_members(value, ty, prefix, optional, &mut |g, value, ty| {
+			let (value, drop) = g.chain_base((!prefix.is_empty()).then_some(target), value);
+			let result = g.chain_members(value, ty, prefix, optional, &mut |g, value, ty| {
 				let mut invoke = |g: &mut Self, receiver, ty| {
 					let binding = g.chain_binding((root, call, callee), Some(member), receiver, ty);
 					g.chain_invoke(binding, raw, next)
@@ -197,7 +194,8 @@ impl<'s> Generator<'s> {
 				} else {
 					invoke(g, value, ty)
 				}
-			})
+			});
+			g.after_call_drop(root, result, drop)
 		})
 	}
 

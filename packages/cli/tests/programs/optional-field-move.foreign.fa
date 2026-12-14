@@ -1,5 +1,6 @@
 type Resource = {
 	value: Integer
+	function bump = (self) mutates self => { self.value += 1 }
 	function destroy = (self) => console.log("drop", self.value)
 }
 type Box = { resource: Resource, other: Resource }
@@ -16,6 +17,8 @@ do {
 	console.log("first", first?.value)
 	let second = wrap(2)?.box?.resource
 	console.log("second", second?.value)
+	let grouped = (wrap(6)?.box)?.resource
+	console.log("grouped", grouped?.value)
 	let missing = give(0)?.resource
 	let empty = wrap(0)?.box?.resource
 	let absent = wrap(10)?.box?.resource
@@ -49,10 +52,20 @@ type Owner = {
 function owner = (): Owner? => Owner { item = Resource { value = 40 } }
 console.log("kept", show(owner()?.item))
 
+type Pair = { child: Resource?, other: Resource }
+function pair = (number: Integer): Pair? => if number > 0 {
+	Pair { child = Resource { value = number }, other = Resource { value = number + 10 } }
+} else { none }
+pair(50)?.child?.bump()
+pair(0)?.child?.bump()
+console.log("done")
+
 -- prints: drop 101
 -- prints: first 1
 -- prints: drop 102
 -- prints: second 2
+-- prints: drop 106
+-- prints: grouped 6
 -- prints: absent none none none
 -- prints: drop 103
 -- prints: third 3
@@ -64,6 +77,7 @@ console.log("kept", show(owner()?.item))
 -- prints: drop 105
 -- prints: end
 -- prints: drop 3
+-- prints: drop 6
 -- prints: drop 2
 -- prints: drop 1
 -- prints: after
@@ -79,3 +93,6 @@ console.log("kept", show(owner()?.item))
 -- prints: kept 40
 -- prints: owner 40
 -- prints: drop 40
+-- prints: drop 60
+-- prints: drop 51
+-- prints: done

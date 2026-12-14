@@ -686,10 +686,8 @@ impl Generator<'_> {
 	/// Move out of a stable place. Its owner's drop skips the empty slot.
 	pub(super) fn take_read(&mut self, read: Expr) -> Expr {
 		let temp = self.inline_temp();
-		Expr::primary(format!(
-			"({temp} = {0}, {0} = undefined, {temp})",
-			read.text
-		))
+		let place = read.text;
+		Expr::primary(format!("({temp} = {place}, {place} = undefined, {temp})"))
 	}
 
 	/// A field holding a resource or a task moved out of its local
@@ -798,6 +796,10 @@ impl Generator<'_> {
 		let Some(drop) = self.drop_function(self.type_of(target)) else {
 			return (receiver, None);
 		};
+		self.hold_base(receiver, drop)
+	}
+
+	pub(super) fn hold_base(&mut self, receiver: Expr, drop: String) -> (Expr, Option<String>) {
 		let temp = self.inline_temp();
 		let receiver = Expr::new(
 			format!("({temp} = {})", receiver.at(Prec::Assign)),

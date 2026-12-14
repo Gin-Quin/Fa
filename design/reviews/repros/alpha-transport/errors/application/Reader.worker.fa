@@ -1,0 +1,4 @@
+export type = {
+	function test = (self, value: Error): String => value.toString()
+	function give = (self): Error => Problem.Bad { data = 1 }
+}

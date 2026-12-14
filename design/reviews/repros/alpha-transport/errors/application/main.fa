@@ -1,0 +1,9 @@
+export async function = () => {
+	mutable reader = Reader {}
+	let local: Error = Problem.Bad { data = 1 }
+	console.log(local.toString())
+	console.log(await reader.test(local))
+	let remote = await reader.give()
+	console.log(remote.toString())
+	reader.stop()
+}

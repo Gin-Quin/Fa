@@ -1,0 +1,9 @@
+function single = <T>(item: T): Set<T> => [item]
+function make = <Key>(key: Key): Map<Key, Integer> => [(key, 7)]
+type Count = { size: Integer }
+function test = (first: Set<Integer> | Count, second: Map<String, Integer> | Count) => {
+	console.log(first is Set<Integer>, first is Count, second is Map<String, Integer>, second is Count)
+}
+test(single(1), make("one"))
+test([1], [("one", 1)])
+test(Count { size = 1 }, Count { size = 2 })

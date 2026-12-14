@@ -1,0 +1,6 @@
+type Model = { constructor: Integer, __proto__: Integer, toString: Integer }
+static object = Model { constructor = 1, __proto__ = 2, toString = 3 }
+function show = (value: Model) => console.log(value.constructor, value.__proto__, value.toString)
+show(object)
+show(copy object)
+show(Model { constructor = 4, __proto__ = 5, toString = 6 })

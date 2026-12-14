@@ -366,8 +366,6 @@ The following IDs identify earlier task proposals. Verify dated findings against
 
 ### Calls, callbacks and generic lifetimes
 
-- **A native call through a function value drops a writable temporary’s original contents.**
-  In `design/reviews/repros/safety5-owners/after-change.foreign.fa` and `design/reviews/repros/safety5-owners/async.foreign.fa`, the direct call drops 11. The indirect calls drop 20 and 30 on native, where Bun drops the expected 21 and 31. Give the function value the same writable slot that the statement drops, including on failure and across a wait.
 - **`copy` of a local union holding a task also reports a wrong `MEM002`.** `let held: Task<Integer> | Integer = start compute(6)`, `let other = copy held`: `MEM003` as it should, plus `MEM002` "`copy held` reaches `held` through a conditional or an optional chain", though `held` is a plain local. `design/reviews/repros/native-union-task/copy-union.fa`.
 - **On JavaScript, a value moved into an argument whose later argument throws is never dropped.**
   `let task = start count(2, 100)` then `both(task, try fail(flag))` with `fail(true)` throwing: Bun and Node print `computed 2` after `failed`, native cancels the task. The read that moves a local clears its drop flag (`moving_read`, `generate/resources.rs`) when the argument is evaluated, before the call that takes it, so a throw in between leaves the value to nobody; the same for a resource. Direction: clear the flag at the call (the arguments evaluated into temporaries first), or drop the argument's temporary on a throw, as native's cleanup does. `design/reviews/repros/js-task-one-path-move/started.fa` (`failing`).

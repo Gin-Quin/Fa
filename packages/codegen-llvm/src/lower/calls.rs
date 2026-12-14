@@ -200,10 +200,16 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						));
 						continue;
 					}
-					if !detached && changed.contains(&position) && self.is_place(*argument) {
+					if !detached && changed.contains(&position) {
 						let repr = self.value_signature(ty, node)?.0[position];
 						let boxed = matches!(repr, Repr::Union | Repr::Optional(Scalar::Union));
-						if boxed || self.signature_borrows(ty, position, repr) {
+						// A temporary passed by address must be dropped from the
+						// slot the call changes. A started task keeps its own copy.
+						let temporary =
+							!boxed && !info.owns(position) && !self.is_started_call(node);
+						if (boxed || self.signature_borrows(ty, position, repr))
+							&& (temporary || self.is_place(*argument))
+						{
 							// The box itself is passed by value, an aggregate by address.
 							let (pointer, write_back) =
 								self.argument_place(node, Some(*argument), repr, false)?;

@@ -146,8 +146,9 @@ describe("thread-safe values given to a worker", () => {
 		const flag = new FaAtomic(false);
 		const total = new FaMutex({ count: 1, label: "a", none: undefined, big: 2n });
 		const message = [hits, flag, { total }];
-		faShare(message);
-		const [otherHits, otherFlag, { total: otherTotal }] = faRevive(structuredClone(message));
+		const [otherHits, otherFlag, { total: otherTotal }] = faRevive(
+			structuredClone(faShare(message)),
+		);
 		expect(otherHits).toBeInstanceOf(FaAtomic);
 		otherHits.add(10);
 		expect(hits.load()).toBe(15);
@@ -170,8 +171,7 @@ describe("thread-safe values given to a worker", () => {
 	test("a channel shares its queue through a structured clone", () => {
 		const channel = new FaChannel(2);
 		channel.trySend(1n);
-		faShare([channel]);
-		const [other] = faRevive(structuredClone([channel]));
+		const [other] = faRevive(structuredClone(faShare([channel])));
 		expect(other).toBeInstanceOf(FaChannel);
 		expect(other.trySend(undefined)).toBe(true);
 		expect(channel.trySend(3)).toBe(false);
@@ -220,8 +220,7 @@ test("shared mutexes and channels preserve Bytes as Uint8Array", () => {
 	const mutex = new FaMutex({ bytes });
 	const channel = new FaChannel(1);
 	channel.trySend(bytes);
-	faShare([mutex, channel]);
-	const [otherMutex, otherChannel] = faRevive(structuredClone([mutex, channel]));
+	const [otherMutex, otherChannel] = faRevive(structuredClone(faShare([mutex, channel])));
 	const guard = otherMutex.tryLock();
 	expect(guard.value.bytes).toEqual(bytes);
 	guard.value.bytes[0] = 42;

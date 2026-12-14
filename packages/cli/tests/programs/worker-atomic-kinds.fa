@@ -1,0 +1,46 @@
+-- skip-target: wasm native-freestanding (workers need threads)
+-- file: Pair.fa
+use { AtomicBoolean, AtomicInteger } = std.concurrency
+
+export type = { ready: AtomicBoolean, count: AtomicInteger }
+-- file: Failure.fa
+export type = Errors { Bad = { data: Pair } }
+-- file: Reader.worker.fa
+export type = {
+	data: Pair
+
+	function display = (self): String => "{self.data}"
+
+	function echo = (self, item: Pair): Pair => {
+		item.ready.store(true)
+		item.count.add(1)
+		item
+	}
+
+	function fail = (self): Integer throws Failure => throw Failure.Bad { data = self.data }
+}
+-- file: main.fa
+use { AtomicBoolean, AtomicInteger } = std.concurrency
+
+mutable pair = Pair {
+	ready = AtomicBoolean { value = false }
+	count = AtomicInteger { value = 0 }
+}
+console.log(pair)
+mutable reader = Reader { data = pair }
+console.log(await reader.display())
+let response = start reader.echo(pair)
+console.log(await response)
+console.log(pair.ready.load(), pair.count.load())
+let result = await reader.fail() catch error => {
+	console.log(error)
+	0
+}
+console.log(result)
+reader.stop()
+-- prints: { ready = <AtomicBoolean>, count = <AtomicInteger> }
+-- prints: { ready = <AtomicBoolean>, count = <AtomicInteger> }
+-- prints: { ready = <AtomicBoolean>, count = <AtomicInteger> }
+-- prints: true 1
+-- prints: Failure.Bad { data = { ready = <AtomicBoolean>, count = <AtomicInteger> } }
+-- prints: 0

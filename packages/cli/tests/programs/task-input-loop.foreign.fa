@@ -1,0 +1,30 @@
+type Ticket = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function make = (value: Integer): Ticket => {
+	console.log("made", value)
+	Ticket { value }
+}
+async function skip = (_input: Task<Ticket>) => console.log("called")
+async function run = () => {
+	mutable pending: Array<Task<Void>> = []
+	for index in 0..3 {
+		pending.push(start skip(start make(index)))
+	}
+	for _ in 0..3 {
+		let task = pending.take(0)
+		task.cancel()
+	}
+	console.log("cancelled")
+	await Task.yield()
+}
+await run()
+async function show = (ticket: Ticket) => console.log("read", ticket.value)
+for index in 0..3 {
+	start show(Ticket { value = index })
+}
+-- prints: cancelled
+-- prints: read 0
+-- prints: drop 0
+-- prints: read 1
+-- prints: drop 1
+-- prints: read 2
+-- prints: drop 2

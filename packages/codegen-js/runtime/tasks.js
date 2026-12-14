@@ -429,12 +429,12 @@ export function faRunTask(task, body, args, withTask) {
  * Cancellation before the first turn releases consumed inputs. A blocking
  * start has already given them to its body.
  * @param {FaTask} task
- * @param {Array<[(value: any) => void, any]>} taken
+ * @param {() => void} drop
  * @returns {FaTask}
  */
-export function faHoldInputs(task, taken) {
+export function faHoldInputs(task, drop) {
 	if (task.state === 0) {
-		task.wake = () => taken.forEach(([drop, value]) => drop(value));
+		task.wake = drop;
 	}
 	return task;
 }
@@ -637,17 +637,16 @@ export function faCheckDetachedStart(location) {
  * A detached task (a `start` statement): no scope owns it, and the program
  * waits for it before exiting. It destroys what it took when it ends.
  * @param {FaTask} task
- * @param {Array<[(value: any) => void, any]>} [taken] each destroy and its value
+ * @param {(() => void) | null} [drop] cleanup of the arguments
  * @returns {void}
  */
-export function faDetach(task, taken) {
+export function faDetach(task, drop = null) {
 	task.parent?.children?.delete(task);
 	task.parent = null;
 	if (task.state === 0 && !task.detached) {
 		task.detached = true;
 		faSched.live += 1;
 	}
-	const drop = taken ? () => taken.forEach(([destroy, value]) => destroy(value)) : null;
 	if (task.state === 0) {
 		task.drop = drop;
 	} else {

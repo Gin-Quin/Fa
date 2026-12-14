@@ -1336,7 +1336,7 @@ impl Generator<'_> {
 	}
 
 	fn take_input(&mut self, position: Option<usize>, drop: String, value: Expr) -> Expr {
-		let temp = self.inline_temp();
+		let temp = self.temp();
 		self.tasks.taken_drops.push((position, drop, temp.clone()));
 		Expr::primary(format!("({temp} = {})", value.at(Prec::Assign)))
 	}

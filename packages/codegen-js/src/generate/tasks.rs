@@ -1186,14 +1186,11 @@ impl Generator<'_> {
 		// Reverse parameter order, variadic elements in order, receiver last.
 		let mut drops = self.tasks.taken_drops.split_off(taken);
 		drops.sort_by(|(a, ..), (b, ..)| b.cmp(a));
-		let task = self.destroy_taken_on_error(lines, task, &drops);
+		let (task, drop) = self.destroy_taken_on_error(lines, task, &drops);
 		let (task, owns_result) = self.own_task_result(n, task);
-		let drops: Vec<String> = (drops.iter())
-			.map(|(_, drop, temp)| format!("[{drop}, {temp}]"))
-			.collect();
-		if !drops.is_empty() || detached && (self.mode() != Mode::Blocking || owns_result) {
+		if drop.is_some() || detached && (self.mode() != Mode::Blocking || owns_result) {
 			let mut arguments = vec![task.text];
-			arguments.extend((!drops.is_empty()).then(|| format!("[{}]", drops.join(", "))));
+			arguments.extend(drop);
 			let helper = if detached { "faDetach" } else { "faHoldInputs" };
 			return js::call(self.helper(helper), &arguments);
 		}
@@ -1217,19 +1214,19 @@ impl Generator<'_> {
 	}
 
 	/// The started call's `lines`: an argument that throws destroys what
-	/// the call took before it (cleared first, for a loop), as natively.
+	/// the call took before it. Each loop iteration captures fresh slots.
 	fn destroy_taken_on_error(
 		&mut self,
 		lines: Writer,
 		task: Expr,
 		drops: &[(Option<usize>, String, String)],
-	) -> Expr {
+	) -> (Expr, Option<String>) {
 		if drops.is_empty() {
 			self.out.append(lines);
-			return task;
+			return (task, None);
 		}
 		let temps: Vec<&str> = drops.iter().map(|(_, _, temp)| temp.as_str()).collect();
-		self.out.line(format!("{} = undefined;", temps.join(" = ")));
+		self.out.line(format!("let {};", temps.join(", ")));
 		let (result, error) = (self.inline_temp(), self.temp());
 		self.out.open("try");
 		self.out.append(indent_by_one(lines));
@@ -1240,7 +1237,8 @@ impl Generator<'_> {
 			.collect();
 		self.out.line(format!("{destroy}throw {error};"));
 		self.out.close("");
-		Expr::name(result, false)
+		let drop = format!("() => {{ {destroy}}}");
+		(Expr::name(result, false), Some(drop))
 	}
 
 	/// `start f(…)`: the task of a call.

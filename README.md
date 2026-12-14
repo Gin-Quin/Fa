@@ -19,7 +19,7 @@ function loadScore = (): Integer throws ApiError requires session: Session => {
 
 Fa already checks, compiles and runs programs on Bun, Node.js, the web, native code and WebAssembly. The toolchain includes a test runner, formatter, language server, packages, workspaces and hot reloading.
 
-Fa is still experimental: expect bugs and breaking changes. Some combinations of references, tasks and reactivity still have correctness and memory-safety bugs; compilation is not yet a guarantee of correct execution. UI components and their renderers are specified but not implemented. See the [open work](design/todo.md) for known limitations.
+Fa is still experimental: expect bugs and breaking changes. Some combinations of references, tasks and reactivity still have correctness and memory-safety bugs; compilation is not yet a guarantee of correct execution. UI components and their renderers are specified but not implemented. See the [task notes](design/tasks/) for known limitations.
 
 ## Built for AI agents
 
@@ -174,6 +174,12 @@ node build/node/main.js
 `fa run` uses Bun by default. The Node.js command needs Node.js installed. For a larger project, `fa new package hello` creates a package; inside it, use `fa test` for tests and `fa develop` for hot reloading.
 
 See [installation](documentation/getting-started/installation.md) for native and WebAssembly setup, editor support and the command list.
+
+## Browsing tasks
+
+Run `just tasks list` to see the [task notes](design/tasks/) in priority order. See [the CLI examples](AGENTS.md#task-cli) for filters and full text.
+
+In Obsidian, open the repository root as a vault and open [tasks.base](design/tasks.base). **Table** shows all tasks. **Next** shows open tasks ranked P1 through P5. **By tag** groups by the first tag. Filter the **Tags** column in **Table** to match any tag. **Board** uses the optional [Kanban Base](https://community.obsidian.md/plugins/kanban-base) plugin. Dragging a card between columns updates its `status`.
 
 ## Testing the compiler
 

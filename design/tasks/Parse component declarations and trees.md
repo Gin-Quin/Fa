@@ -11,4 +11,4 @@ tags:
 
 **Parser**: `component`, `property` and `mutable property`, `mount`, `render`, the `- item` and `- ...list` of a tree, and the warning for a doubled dash.
 
-[Components (decided 2026-12-03, not started)](../todo.md#Components%20%28decided%202026-12-03,%20not%20started%29) · [Component design](../components.md)
+[Component design](../components.md) · Step 3 of 14 · Next [Enable component documentation examples](Enable%20component%20documentation%20examples.md)

@@ -295,7 +295,7 @@ impl Walker<'_> {
 			}
 			View::Integer(_) | View::String(_) | View::Boolean(_) | View::None | View::Float(_) => {
 				// not through a union: the engines build a pattern's constant
-				// from its text (`design/todo.md`)
+				// from its text (`design/tasks/Adapt numeric literal patterns to union members.md`)
 				let union = matches!(self.s.types.kind(subject), TypeKind::Union(_));
 				let literal = self.check(pattern, (!union).then_some(subject));
 				self.pattern_overlap(pattern, literal, subject);

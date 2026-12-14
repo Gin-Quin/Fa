@@ -540,7 +540,8 @@ const NOT_VALUES: &[&str] = &[
 	"Requires",
 	"Effect",
 ];
-/// Kinds with two operands of function type and no row yet (`design/todo.md`).
+/// Kinds with two operands of function type and no row yet
+/// (`design/tasks/Cover composition and partial application in held operands.md`).
 const WITHOUT_ROW: &[&str] = &["Compose", "PartialApplication"];
 
 #[test]

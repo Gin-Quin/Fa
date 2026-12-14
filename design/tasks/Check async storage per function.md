@@ -13,4 +13,4 @@ tags:
 
 Check async storage per function before proving suspension-free intervals.
 
-[Benchmark protocol](../todo.md#Benchmark%20follow-ups)
+[Benchmark protocol and baseline](../../benchmarks/README.md#native-performance-audit)

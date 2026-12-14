@@ -12,5 +12,3 @@ ids:
 # Recheck pending configuration and dependency cases
 
 Account for every pending configuration and dependency case by rule.
-
-[3. Completeness](../todo.md#3.%20Completeness)

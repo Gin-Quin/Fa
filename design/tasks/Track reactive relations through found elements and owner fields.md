@@ -20,5 +20,3 @@ A `watch` or `derived` that reaches an element through `town.people.find(…)` i
 R4 — references typed `in` a collection (`packages/cli/tests/packages/reactiveRelations` reads its pool elements with a `for` in each `watch` block since reactive-refusals refused a reference made outside the block; a `find` in the block is not tracked: its acceptance, the three blocks of that fixture written with `use bao = town.people.find(…)` inside them, printing the same lines; the original program, now refused, is `design/reviews/repros/reactive-refusals/reactiveRelations-r4-acceptance/`).
 
 Reactivity gaps — one design, decided by Fable on 2026-12-09 ([original reactivity questions](../archive/decisions-2026-12-13.md#the-reactivity-gaps-three-decisions-and-three-questions-architect-wave-k-2026-12-09); report and programs `fa-lead/reports/architect-reactivity-gaps.md`, `design/reviews/repros/architect-reactivity-gaps/`).
-
-[3. Completeness](../todo.md#3.%20Completeness)

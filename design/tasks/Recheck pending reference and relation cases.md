@@ -12,5 +12,3 @@ ids:
 # Recheck pending reference and relation cases
 
 Account for every pending reference and relation case by rule.
-
-[3. Completeness](../todo.md#3.%20Completeness)

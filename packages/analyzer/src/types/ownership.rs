@@ -89,7 +89,7 @@ impl TypeStore {
 	/// registration of its declaration. Not for a list this view set for a
 	/// global nominal: it may be a placeholder for, or hide, the published
 	/// one. The query answers `Unresolved` rather than read them
-	/// (`design/todo.md`).
+	/// (`design/tasks/Refresh generic union payloads after declaration changes.md`).
 	fn has_current_payloads(&self, nominal: NominalId) -> bool {
 		let info = self.nominal(nominal);
 		let declaration = self.list_items(info.args).is_empty()

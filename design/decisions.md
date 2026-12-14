@@ -2,7 +2,7 @@
 
 Keep a decision here when a future contributor could reasonably choose differently without knowing **why** we chose this rule. Use a heading that states the choice under the relevant topic. Explain the reason briefly. Include the date and who decided when known. Revise an existing entry in place when the choice changes, preserving links to it.
 
-[Language documentation](../documentation/README.md) defines the language. Link to it or to the [compiler architecture](compiler-architecture.md) and component designs for details. The [journal](journal.md) records landings. Keep measurements and review history in the relevant report and pending work in [todo](todo.md).
+[Language documentation](../documentation/README.md) defines the language. Link to it or to the [compiler architecture](compiler-architecture.md) and component designs for details. The [journal](journal.md) records landings. Keep measurements and review history in the relevant report and pending work in [task notes](tasks/).
 
 For older task names, code comments and superseded choices, search the [historical record through 2026-12-13](archive/decisions-2026-12-13.md). Its entries describe different stages of the compiler.
 
@@ -76,7 +76,7 @@ Lead, 2026-11-16. Fable, 2026-12-11.
 
 A declared object enumerates fields in declaration order. An anonymous type uses field names in UTF-16 order. This lets a projection control what its consumer sees even when two declarations share storage layout. An alias that supplies no fields inherits the original order.
 
-Keep declared order in the type store and carry it through substitution and module interfaces. Printing, key operations and JSON must agree even across files. Changing an exported order invalidates readers. The runtime union tag identifies a representation and cannot recover a declaration. See [remaining cases in O34c](todo.md#o34c-static-type-field-enumeration).
+Keep declared order in the type store and carry it through substitution and module interfaces. Printing, key operations and JSON must agree even across files. Changing an exported order invalidates readers. The runtime union tag identifies a representation and cannot recover a declaration. See [remaining cases in O34c](tasks/Complete%20static%20type%20field%20enumeration.md).
 
 ### Field sets share the representation of key sets
 
@@ -314,7 +314,7 @@ Reject a derived value that depends on a noncopyable ordinary mutable local. Rea
 
 ### Components separate elements from mounted instances
 
-Owner and lead, 2026-12-02 and 2026-12-03. [Planned feature](todo.md#components-decided-2026-12-03-not-started).
+Owner and lead, 2026-12-02 and 2026-12-03. [Planned feature](tasks/Specify%20application%20startup.md).
 
 An element describes what to create. Placing it twice creates two scopes, each with its own lifetime. A component reads live properties, can receive a mutable place from its parent and renders one root. A separate mount step allows creation during a build without running host effects. Collection identity determines which child instances survive an edit.
 
@@ -324,7 +324,7 @@ Choose the renderer by target at build time. Typed primitives have host implemen
 
 ### Replace the analyzer one responsibility at a time
 
-Lead, 2026-11-25. Adopted direction, with progress tracked in the [work queue](todo.md).
+Lead, 2026-11-25. Adopted direction, with progress tracked in the [task notes](tasks/).
 
 Keep published facts stable while replacing their producers. The [analyzer audit](reviews/analyzer-size-2026-11-25.md) found that a complete rewrite would reproduce thousands of dependencies for little additional reduction. Remove the old implementation in the same series. Compare published results before and after each replacement.
 
@@ -454,7 +454,7 @@ Compare [benchmark ports](../benchmarks/README.md) with the same data structure,
 
 ### Compiler distribution
 
-Owner decision, 2026-12-13. Adopted for the first public alpha. [Packaging is pending](todo.md#compiler-distribution).
+Owner decision, 2026-12-13. Adopted for the first public alpha. [Packaging is pending](tasks/Automate%20compiler%20packaging%20and%20installation.md).
 
 - **One public command.** Keep the existing split. `fa` invokes the private `fa-native` helper only when an operation needs the LLVM backend for `native`, `native-freestanding` or `wasm`. The native JIT and test isolation stay in `fa-native`.
 - **LLVM 18.** Official builds link LLVM statically into `fa-native` (`FA_LLVM_LINK=static`). `fa` stays independent of LLVM so commands such as `version` and `check` avoid its startup cost. Contributors can still build without LLVM for JavaScript work.

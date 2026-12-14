@@ -12,4 +12,4 @@ tags:
 
 Evaluate the first frame at compile time as proposed in [the design](../components.md) §7.
 
-[Components (decided 2026-12-03, not started)](../todo.md#Components%20%28decided%202026-12-03,%20not%20started%29) · [Component design](../components.md)
+[Component design](../components.md) · Step 13 of 14 · Next [Decide runtime renderer selection](Decide%20runtime%20renderer%20selection.md)

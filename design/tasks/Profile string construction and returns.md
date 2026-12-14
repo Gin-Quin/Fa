@@ -12,4 +12,4 @@ tags:
 
 **Strings.** Profile construction, returning into a destination and comparisons on `string-building`, `respond`, `sort-objects` and `strlist`.
 
-[Benchmark protocol](../todo.md#Benchmark%20follow-ups)
+[Benchmark protocol and baseline](../../benchmarks/README.md#native-performance-audit)

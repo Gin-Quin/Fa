@@ -1,5 +1,5 @@
 -- `value is A | B` on a union of more members tests each alternative
--- (design/todo.md, "Natively, `value is Integer | String` on a union of
+-- (reported as "Natively, `value is Integer | String` on a union of
 -- three members is always false"): a plain and a `derived` subject, `is not`,
 -- a union of four members against two and three, an optional union, and a
 -- `when` arm of alternatives; each branch reads the narrowed value.

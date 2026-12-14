@@ -1,6 +1,6 @@
 -- A `mutates self` method called through `?.` applies its effects as through
 -- `.`: an immutable receiver is refused (`EFF007`), and the references into
--- the receiver are invalidated (design/todo.md, "A method called through
+-- the receiver are invalidated (reported as "A method called through
 -- `?.` applies no effect"). The valid twin is `optional-call-changed-valid.fa`,
 -- the multi-file twin `optional-call-changed-other-file.fa`.
 type Lists = { text: Array<Integer>, other: Array<Integer> }

@@ -12,4 +12,4 @@ tags:
 
 Evaluate the test driver idea from Exact in [the design](../components.md) §7.
 
-[Components (decided 2026-12-03, not started)](../todo.md#Components%20%28decided%202026-12-03,%20not%20started%29) · [Component design](../components.md)
+[Component design](../components.md) · Step 12 of 14 · Next [Evaluate compiling the first frame](Evaluate%20compiling%20the%20first%20frame.md)

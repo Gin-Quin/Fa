@@ -367,7 +367,7 @@ fn a_consumed_parameter_moves_at_its_last_use() {
 		[true, true]
 	);
 	// awaited, given to a call, never used: no store (the operand of an
-	// operation that consumes it is not one yet, `design/todo.md`)
+	// operation that consumes it is not one yet)
 	let given = "function same = (task: Task<Integer>): Task<Integer> => task\nfunction twice = (task: Task<Integer>): Task<Integer> => same(same(task))\n";
 	assert_eq!(moves_of(&format!("{header}{given}"), "task"), [true, false]);
 	let awaited =

@@ -15,5 +15,3 @@ main comparator with a 1.10-times-Goose goal (Int32 counters are delivered).
 `key: String in text` slot field. Define owner-scoped stored slice lifetimes
 and representation before an explicit table can match Goose; do not substitute
 owning keys or hand-encoded ranges. Its intended Rust row is words_open.rs.
-
-[4. Performance](../todo.md#4.%20Performance)

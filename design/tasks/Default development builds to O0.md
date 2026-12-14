@@ -16,4 +16,4 @@ ids:
 
 WP4 — Confirm whether native run should keep O3. ORC, fork isolation and O0 tests are integrated.
 
-[Benchmark protocol](../todo.md#Native%20compilation%20performance%20audit)
+[Native compilation audit and reproduction command](../../benchmarks/HISTORY.md#native-compilation-audit-of-2026-12-13)

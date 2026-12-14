@@ -13,4 +13,4 @@ ids:
 
 Reuse read indexes for escape analysis. Follow the [O35 measurement plan](Measure%20analyzer%20pass%20reduction.md).
 
-[Ownership plan and sources](../todo.md#Ownership%20and%20callable%20implementation%20work)
+[Implementation order and acceptance criteria](../reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices) · [Ownership snapshots](../archive/README.md#ownership-snapshots)

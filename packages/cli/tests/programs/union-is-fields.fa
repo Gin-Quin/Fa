@@ -1,4 +1,4 @@
--- `is` of a `Fields` member of an anonymous union (design/todo.md,
+-- `is` of a `Fields` member of an anonymous union (reported as
 -- "Natively, a `Fields` value in an anonymous union is not recognized by
 -- `is`"): a `Fields` value is boxed with the id of its integer storage, which
 -- the test compares; each branch reads the narrowed value.

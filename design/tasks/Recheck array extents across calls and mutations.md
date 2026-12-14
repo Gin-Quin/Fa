@@ -13,4 +13,4 @@ tags:
 
 **Arrays.** Recheck fixed extents across calls and mutations in `nbody`, bulk operations and reversal. Keep the per-unit exclusions and compare against the original controls.
 
-[Benchmark protocol](../todo.md#Benchmark%20follow-ups)
+[Benchmark protocol and baseline](../../benchmarks/README.md#native-performance-audit)

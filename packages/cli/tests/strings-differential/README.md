@@ -72,7 +72,7 @@ analysis can take several seconds, and every program must finish within the
 shared runner's 20-second budget (on an idle machine; it grows with the load).
 
 The lead explicitly defers static-type field enumeration to
-[O34c](../../../../design/todo.md#o34c-static-type-field-enumeration).
+[O34c](../../../../design/tasks/Complete%20static%20type%20field%20enumeration.md).
 `DEFERRED_CASE_CLASSES` in `../programs/string_differential.rs` is the named list:
 `field-order-` and `field-enumeration-`. They are generated and each exclusion is
 reported with its to-do link, but neither belongs to the required quick/full set.

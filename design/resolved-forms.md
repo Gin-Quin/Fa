@@ -97,6 +97,6 @@ Use a hand-written expected dump and an executable regression. Explain any chang
 
 ### 7.3 First batches
 
-F1–F4 introduced the boundary, list, oracle and renderer. F7–F9 migrated comparison chains together. See the [queue](todo.md#0-next-in-order) for F5, F6 and F10–F12.
+F1–F4 introduced the boundary, list, oracle and renderer. F7–F9 migrated comparison chains together. See [F5](tasks/Expose%20the%20analysis%20dump%20and%20compare%20compiler%20runs.md), [F6](tasks/Generate%20the%20built-in%20identity%20enum.md) and [F10–F12](tasks/Evaluate%20direct%20calls%20in%20written%20order.md).
 
 The first call batch covers synchronous direct calls with given arguments and an optional receiver. The [named-argument case](reviews/repros/design-resolved-forms/named-argument-order.test.fa) must produce 21. Check the dump, the compile-time result and both generated targets. Keep value callees, defaults, references, variadics and `start` on their existing paths until their own cases are covered.

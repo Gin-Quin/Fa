@@ -1206,3 +1206,7 @@ Paired release medians against `662f06065`, in milliseconds, were 8.10 → 7.97 
 ## 2026-12-14 — Organize open work as Obsidian notes
 
 The [task index](todo.md) links to one note per action. [Obsidian Bases](tasks.base) reads status, area, queue rank and earlier identifiers from those notes. The [reproduction test](../packages/cli/tests/cited_reproductions.rs) reads the index and the notes together. It checked the same 433 programs before and after the migration.
+
+## 2026-12-14 — Retire the manual task index
+
+The [task notes](tasks/) now supply the queue, the [Obsidian views](tasks.base), the [task CLI](../AGENTS.md#task-cli) and the [reproduction test](../packages/cli/tests/cited_reproductions.rs). Earlier journal entries refer to the [last manual index](https://github.com/Gin-Quin/Fa/blob/bea1ca31864e81642583f9dec28d55d6fd7c67f3/design/todo.md).

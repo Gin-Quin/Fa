@@ -1,4 +1,4 @@
--- The twins of variadic-module-effects-errors.fa that run: what a borrowed lambda's effects can't reach stays valid (the runs that change a value through a variadic parameter are in the errors file: natively they crash, design/todo.md)
+-- The twins of variadic-module-effects-errors.fa that run: what a borrowed lambda's effects can't reach stays valid (the runs that change a value through a variadic parameter are in the errors file: natively they crash)
 type Lists = { text: Array<Integer>, other: Array<Integer> }
 type Plain = (lists: Lists) => Void
 type Unrelated = { names: Array<String> }

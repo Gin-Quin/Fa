@@ -1,4 +1,4 @@
--- note: a generic function that builds a generic union held by another type (`[Outcome.Done(item)]` as an `Array<Outcome<Item, String>>`): the result is substituted (audit T2); the native backend does not lower a generic union built in generic code yet (design/todo.md)
+-- note: a generic function that builds a generic union held by another type (`[Outcome.Done(item)]` as an `Array<Outcome<Item, String>>`): the result is substituted (audit T2); the native backend does not lower a generic union built in generic code yet (design/tasks/Construct native generic unions in generic code.md)
 type Outcome<Value, Failure> = Union {
 	Done = Value
 	Failed = Failure

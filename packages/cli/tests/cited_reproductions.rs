@@ -1,4 +1,4 @@
-//! Every program the task index or a task note cites under `design/reviews/repros/` exists
+//! Every program a task note cites under `design/reviews/repros/` exists
 //! and passes `fa check`, unless its first line says `-- refused: <code>`:
 //! then `fa check` reports that code. A cited folder is checked as a package
 //! when it has `package.fa`, through its `main.fa`, else file by file and
@@ -12,11 +12,12 @@ use std::process::Command;
 
 const PREFIX: &str = "design/reviews/repros/";
 
-/// The paths `todo` cites under `PREFIX`, without the sentence's punctuation.
-fn cited(todo: &str) -> BTreeSet<&str> {
-	todo.match_indices(PREFIX)
+/// The paths cited in `notes` under `PREFIX`, without the sentence's punctuation.
+fn cited(notes: &str) -> BTreeSet<&str> {
+	notes
+		.match_indices(PREFIX)
 		.map(|(start, _)| {
-			let rest = &todo[start..];
+			let rest = &notes[start..];
 			let end = rest
 				.find(['`', ' ', ')', ',', ';', '\n'])
 				.unwrap_or(rest.len());
@@ -87,15 +88,15 @@ fn failure(program: &Path) -> Option<String> {
 #[test]
 fn every_cited_reproduction_checks() {
 	let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-	let mut todo = fs::read_to_string(root.join("design/todo.md")).unwrap();
+	let mut notes = String::new();
 	for entry in fs::read_dir(root.join("design/tasks")).unwrap() {
 		let path = entry.unwrap().path();
 		if path.extension().is_some_and(|ext| ext == "md") {
-			todo.push('\n');
-			todo.push_str(&fs::read_to_string(path).unwrap());
+			notes.push('\n');
+			notes.push_str(&fs::read_to_string(path).unwrap());
 		}
 	}
-	let paths = cited(&todo);
+	let paths = cited(&notes);
 	assert!(!paths.is_empty(), "no cited reproductions found");
 	let mut failures = Vec::new();
 	let mut count = 0;

@@ -13,4 +13,4 @@ tags:
 
 Test a relocated archive on a clean host with the documented system prerequisites and no installed Bun or LLVM. Exercise default run, test and develop, native JIT, native linking and WebAssembly builds. Check the dependencies of the bundled tools as well as `fa`.
 
-[Compiler distribution](../todo.md#Compiler%20distribution) · [Decision](../decisions.md#compiler-distribution)
+[Distribution decision for the first public alpha](../decisions.md#compiler-distribution)

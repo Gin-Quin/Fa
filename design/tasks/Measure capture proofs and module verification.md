@@ -12,4 +12,4 @@ tags:
 
 Measure the two costs independently using the compiler benchmark protocol.
 
-[Benchmark protocol](../todo.md#Benchmark%20follow-ups)
+[Benchmark protocol and baseline](../../benchmarks/README.md#native-performance-audit)

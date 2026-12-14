@@ -190,10 +190,11 @@ fn known_unique_generic_payloads_are_rejected_and_dependent_ones_are_deferred() 
 	assert!(codes("type Failure<Item> = Errors { Bad = { item: Item } }\n").is_empty());
 }
 
-/// Known limits, pinned so that closing them shows here (`design/todo.md`,
-/// "MEM005 at instantiation"): a payload whose category depends on a type
-/// parameter is not checked where the type is instantiated, and a payload
-/// owning an instance of a generic union is `Unresolved` for the query.
+/// Known limits, pinned so that closing them shows here
+/// (`design/tasks/Check MEM005 through generic instantiation.md`).
+/// A payload whose category depends on a type parameter is not checked
+/// where the type is instantiated, and a payload owning an instance of a
+/// generic union is `Unresolved` for the query.
 #[test]
 fn instantiated_and_unresolved_payloads_are_not_refused_yet() {
 	analyzed(

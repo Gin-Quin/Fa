@@ -1,6 +1,6 @@
 -- At compile time, `is` tells a pool, a columnar and a `Fields` value from the
--- other members of an anonymous union, as the engines do (design/todo.md, the
--- entries closed by comptime-is-kinds): each line prints the run, then the
+-- other members of an anonymous union, as the engines do (issues
+-- closed by comptime-is-kinds): each line prints the run, then the
 -- same tests evaluated by a `static`.
 type Point = { x: Integer }
 type Permissions = Fields { read, write }

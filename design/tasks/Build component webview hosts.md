@@ -11,4 +11,4 @@ tags:
 
 Follow the DOM renderer with webview hosts in the order of [the design](../components.md) §6.
 
-[Components (decided 2026-12-03, not started)](../todo.md#Components%20%28decided%202026-12-03,%20not%20started%29) · [Component design](../components.md)
+[Component design](../components.md) · Step 10 of 14 · Next [Build the drawn component renderer](Build%20the%20drawn%20component%20renderer.md)

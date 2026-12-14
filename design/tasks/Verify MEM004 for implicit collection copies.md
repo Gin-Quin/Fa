@@ -21,5 +21,3 @@ ids:
 Both are acceptance cases of the [ownership plan](../reviews/ownership-branch-verdict-2026-11-25.md#5-the-plan-i-recommend) (M8 `MEM004`). When `MEM004` is reported for them, remove the note about copies in section 6 of `packages/website/articles/what-makes-a-good-programming-language-when-ai-is-coding.md`, and show the real diagnostic there.
 
 The diagnostics audit assigns the implicit copy case to the ownership work. The separate `Set.from(…, key = …)` case belongs to its own branch. See [diagnostics audit F7](../reviews/diagnostics-2026-11-17.md#4-findings-ranked-by-how-much-they-hurt-a-user).
-
-[Ownership, explicit copies, Set and with](../todo.md#Ownership,%20explicit%20copies,%20Set%20and%20with)

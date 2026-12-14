@@ -28,6 +28,6 @@ export function = () => {
 	console.log(apply(same, make()).value)
 }
 -- the function given for a generic function type may copy, even one that
--- only reads (E3g: a known refusal, `design/todo.md`)
+-- only reads (E3g: a known refusal)
 function measure = <Item: { value: Integer }>(item: Item): Integer => item.value + 1
 function measureWith = (measureIt: <Value: { value: Integer }>(value: Value) => Integer, resource: Resource): Integer => measureIt(resource) -- error: MEM003

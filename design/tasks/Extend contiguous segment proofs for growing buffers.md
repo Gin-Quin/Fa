@@ -11,4 +11,4 @@ tags:
 
 **Growing buffers.** Extend the contiguous segment proof to parameter appends and other loop forms. Measure `appendInteger`, the main loop and mark indexing separately.
 
-[Benchmark protocol](../todo.md#Benchmark%20follow-ups)
+[Benchmark protocol and baseline](../../benchmarks/README.md#native-performance-audit)

@@ -12,4 +12,4 @@ tags:
 
 **Bun.** Recheck the 512 MiB failures in `push`, `records`, `sexp`, `strlist` and `sum`. Make both byte builders portable without disabling `E-NUM-19`.
 
-[Benchmark protocol](../todo.md#Benchmark%20follow-ups)
+[Benchmark protocol and baseline](../../benchmarks/README.md#native-performance-audit)

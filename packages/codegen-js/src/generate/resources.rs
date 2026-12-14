@@ -134,7 +134,7 @@ impl Generator<'_> {
 			.map_or("drop$value".to_string(), |name| format!("drop${name}"));
 		let name = self.scopes.declare_global(&wanted);
 		self.drops.insert(ty, name.clone());
-		// a part this backend can't walk is not destroyed (design/todo.md)
+		// a part this backend can't walk is not destroyed
 		let lines = self.drop_body(ty).unwrap_or_default();
 		self.constants.push((
 			name.clone(),

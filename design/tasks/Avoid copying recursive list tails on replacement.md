@@ -15,5 +15,3 @@ tags:
 
 **Shared recursive move proof.**
 JS now consumes a single replaced optional root without calls, repeated reads, closures, suspension or resources. Move the proof into shared analysis and detach native selected children before destruction with alias/arena safety. Native prepend already moves; cursor = cursor.tail remains quadratic (20k: 2.77 s; 200k: 329.43 s). See "Waiting-branch integration" and the integration report.
-
-[Ownership, explicit copies, Set and with](../todo.md#Ownership,%20explicit%20copies,%20Set%20and%20with)

@@ -1,6 +1,6 @@
 # Compiling Fa with LLVM
 
-[fa-codegen-llvm](../packages/codegen-llvm/src/lib.rs) emits hosted native programs, freestanding programs and WebAssembly. The public `fa` command delegates operations that require LLVM to the private `fa-native` helper. See the [crate map](compiler-architecture.md#crates), [distribution decision](decisions.md#compiler-distribution) and [remaining packaging work](todo.md#compiler-distribution).
+[fa-codegen-llvm](../packages/codegen-llvm/src/lib.rs) emits hosted native programs, freestanding programs and WebAssembly. The public `fa` command delegates operations that require LLVM to the private `fa-native` helper. See the [crate map](compiler-architecture.md#crates), [distribution decision](decisions.md#compiler-distribution) and [remaining packaging work](tasks/Automate%20compiler%20packaging%20and%20installation.md).
 
 Build against LLVM 18 using the [compiler setup](../README.md#testing-the-compiler). `LLVM_SYS_181_PREFIX` selects the installation at build time. A build without it still supports checking and JavaScript. The [original strategy](archive/2026-12-13/compilation-with-llvm.md) records the proposed interfaces, alternatives and milestones.
 

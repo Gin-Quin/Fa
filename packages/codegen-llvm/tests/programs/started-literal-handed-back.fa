@@ -1,7 +1,7 @@
 -- A started task given a literal hands back a started block reading its
 -- parameter: the block reads the literal, which lives in the program, after
--- its starter returned (native-static-arguments; Bun cancels the block,
--- design/todo.md §1)
+-- its starter returned (native-static-arguments).
+-- Bun cancels the block.
 async function pass = (label: String): Task<Integer> => {
 	await Task.yield()
 	console.log("pass {label}")

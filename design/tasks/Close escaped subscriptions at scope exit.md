@@ -16,5 +16,3 @@ tags:
 
 **A `watch` held by a module-level value lives on JavaScript, and ends with its scope natively.**
 Natively every `watch` that is not a module-level statement gets a `Cleanup::Dispose` of the scope that declares it (`lower/reactivity.rs`), even when its subscription moves into a module-level value; JavaScript disposes only the scoped statements (`scoped_watch`). `design/reviews/repros/watch-batching-engines/entry-held.fa` (`kept.push(watch { … })` in the entry function, then two writes): Bun and Node print `held 2` when the entry code ends, native and wasm don't. Apply the decided scope lifetime (`documentation/advanced/reactivity.md`, "Lifetime"): the block ends with the scope that declared it even when its subscription is stored elsewhere. Fix JavaScript disposal and reject an escaping subscription, as described above. See also [test module state](Expose%20test%20module%20state%20on%20JavaScript.md).
-
-[Reactive reads and subscriptions](../todo.md#Reactive%20reads%20and%20subscriptions)

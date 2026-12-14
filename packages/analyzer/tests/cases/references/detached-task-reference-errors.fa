@@ -18,7 +18,7 @@ function looped = (values: Array<Item>) => {
 		}
 	}
 }
--- a started local function copies no reference, not even a loaded one: JavaScript copies its captures where it is declared, not at the `start` (review round 4, `todo.md`)
+-- a started local function copies no reference, not even a loaded one: JavaScript copies its captures where it is declared, not at the `start` (review round 4)
 function namedUse = () => {
 	mutable values = [10]
 	use value = values[0]

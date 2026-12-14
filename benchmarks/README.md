@@ -133,6 +133,10 @@ CPU, paired ratios/quartiles, a same-binary control, Rust, Callgrind/cache profi
 RSS, executable sizes and secondary-target timings. Use it for acceptance claims;
 the `run.ts` runner above is a quick wall-time smoke check.
 
+Keep the [original samples](#trunk-baseline--2026-11-16) and report runtime,
+instruction counts, memory and sizes separately. The [earlier investigation](../design/archive/2026-12-13/todo.md#4-performance)
+records the ranking, input sizes and outstanding controls.
+
 `string-building/bytes.fa` uses `Array<Byte>` buffers, split ranges and hand-written
 integer formatting, like the Goose port. `string-building/growing.fa` uses
 `GrowingArray<Byte>` buffers with stable item addresses. Both print the reference
@@ -336,8 +340,9 @@ The [2026-11-17 audit](results/2026-11-17-check-speed.md) and its
 [raw samples/profile](results/2026-11-17-check-speed.json) retain the first
 interleaved series. **Every timing verdict is provisional**: one-minute load was
 well above six on the shared six-core host. The 67.16-billion-instruction profile,
-matched inputs, memory results and [ranked follow-ups](../design/todo.md#5-fa-check-and-the-three-project-shapes)
-are ready; a fresh-report quiet rerun is documented in the compiler guide.
+matched inputs and memory results are ready for a
+[quiet rerun](../design/tasks/Rerun%20checker%20acceptance%20on%20a%20quiet%20machine.md)
+using the compiler guide.
 
 The [compiler measurements](HISTORY.md#compiler-measurements) track the pipeline changes, per-unit builds and LTO.
 

@@ -1,7 +1,7 @@
 -- A generic callee's change is read with the call's type arguments: below
 -- `.value` of a `Cell<Lists?>` lies an optional, of a `Cell<Lists>` an
 -- array, and the references below them don't survive `replace` or `set`
--- (design/todo.md, "A reference below a field typed by a type parameter
+-- (reported as "A reference below a field typed by a type parameter
 -- survives a generic callee's change"). The valid twins are in
 -- `narrowed-optional-owner-changed-generic-valid.fa`.
 type Lists = { text: Array<Integer>, other: Array<Integer> }

@@ -1896,7 +1896,8 @@ impl Pass {
 	/// `state` fields are reactive roots (their sources belong to their
 	/// objects, which the engines reach again from this value). Not when the
 	/// value starts at a `mutable use`: evaluated again, it may designate
-	/// another object since (`design/todo.md`, item 5).
+	/// another object since
+	/// (`design/tasks/Notify writes through rebindable reactive aliases.md`).
 	fn declared_chain(
 		&mut self,
 		w: &mut Walker<'_>,

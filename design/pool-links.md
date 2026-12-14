@@ -2,7 +2,7 @@
 
 [Option A](decisions.md#relations-and-one-way-links-have-different-owners) was adopted on 2026-11-16. The language pages define [links](../documentation/advanced/relations.md#links-without-a-reverse-side), [growing collections](../documentation/collections/growing-collections.md), [owner paths](../documentation/advanced/owned-references.md#owner-paths-through-methods) and [inline arrays](../documentation/collections/inline-arrays.md).
 
-**Implementation status.** Owner paths, reference results, ordinary reference storage checks and inline arrays of owned values are integrated. The [remaining work](todo.md#contained-links-adopted-2026-11-16) starts with the stored-link contract. Examples marked for acceptance describe the goal. The [original study](archive/2026-12-13/pool-links.md) keeps the alternatives, diagnostics, complete programs and benchmark comparisons.
+**Implementation status.** Owner paths, reference results, ordinary reference storage checks and inline arrays of owned values are integrated. The [remaining work](tasks/Check%20link%20binding%20containment%20and%20effects.md) starts with the stored-link contract. Examples marked for acceptance describe the goal. The [original study](archive/2026-12-13/pool-links.md) keeps the alternatives, diagnostics, complete programs and benchmark comparisons.
 
 ## Ownership boundary
 
@@ -24,7 +24,7 @@ JavaScript stores object targets directly and primitive targets by slot in the n
 
 ## Implementation and evidence
 
-The [original slice plan](archive/2026-12-13/pool-links.md#implementation-plan-for-a) gives the full test matrix.
+The [original slice plan](archive/2026-12-13/pool-links.md#implementation-plan-for-a) gives the full test matrix. Run the [analyzer acceptance programs](../packages/analyzer/tests/cases/references/) named `links-acceptance-{model,tree,scene,chain-index-copy,containment-errors,target-errors}.fa`.
 
 | Slice | What to establish |
 | --- | --- |
@@ -35,4 +35,4 @@ The [original slice plan](archive/2026-12-13/pool-links.md#implementation-plan-f
 | 7. Boundaries | Transfer only complete owners. Validate incoming ordinals before publication. Omit links from printing, equality and hashing. Reject implicit JSON conversion. Track changes to an edge separately from changes to its target. |
 | 8. Ports | Preserve construction order, visits, integer widths and checksums. Compare layout, instructions, CPU and peak memory using the [benchmark protocol](../benchmarks/README.md#native-performance-audit). |
 
-Keep recursive implementations as separate variants. The [scene and tree examples](archive/2026-12-13/pool-links.md#complete-scene-and-tree-designs) show where traversal order matters. `lru` retains its map and reusable slots.
+Keep the current [Goose ports](../benchmarks/audit/ports/README.md) until growing pools support one-way links, compact widths and bounded inline link lists. Avoid approximations with integer links in `CArray`. Update the Rust pairings together with the Fa ports. Keep recursive implementations as separate variants. The [scene and tree examples](archive/2026-12-13/pool-links.md#complete-scene-and-tree-designs) show where traversal order matters. `lru` retains its map and reusable slots.

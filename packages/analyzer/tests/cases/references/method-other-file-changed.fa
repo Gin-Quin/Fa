@@ -1,7 +1,7 @@
 -- A method of a type declared in another file is called through its type,
 -- which leaves `self` out: its `mutates self` is read with the receiver's
 -- type, as in one file, and invalidates the references into the receiver
--- (design/todo.md, "A `mutates self` method of a type declared in another
+-- (reported as "A `mutates self` method of a type declared in another
 -- file invalidates nothing"). The valid twin is
 -- `method-other-file-changed-valid.fa`.
 -- file: main.fa

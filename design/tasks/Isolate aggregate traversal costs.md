@@ -11,4 +11,4 @@ tags:
 
 **Aggregates.** Separate traversal differences in `scene` from cache and layout costs in `sexp`, `interp` and `records`. Compare like structures after the pool ports.
 
-[Benchmark protocol](../todo.md#Benchmark%20follow-ups)
+[Benchmark protocol and baseline](../../benchmarks/README.md#native-performance-audit)

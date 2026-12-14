@@ -1,4 +1,4 @@
--- design/todo.md, js-detached-leftovers: an argument of a detached start
+-- js-detached-leftovers: an argument of a detached start
 -- that throws destroys what the call took before it (the receiver, an
 -- earlier argument), as the error leaves, and nothing taken by an earlier
 -- start of a loop

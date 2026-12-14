@@ -520,7 +520,7 @@ fn generated_call_matrix() {
 	}
 	if full && std::env::var_os("FA_UPDATE_CALL_MATRIX").is_some() {
 		let mut text = String::from(
-			"# The rows of the call matrix that fail today: row, engine, the entry of design/todo.md.\n# Regenerate with FA_CALL_MATRIX_FULL=1 FA_UPDATE_CALL_MATRIX=1 (keeps the entries); review the diff.\n",
+			"# The rows of the call matrix that fail today: row, engine, task note.\n# Regenerate with FA_CALL_MATRIX_FULL=1 FA_UPDATE_CALL_MATRIX=1 (keeps the entries); review the diff.\n",
 		);
 		for key in &failures {
 			let entry = listed.get(key).map_or("unclassified", String::as_str);

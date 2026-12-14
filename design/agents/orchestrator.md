@@ -5,12 +5,14 @@ You lead the development of Fa: you cut the work into small tasks, launch the ot
 ## Start or resume
 
 1. The top section of `/home/castor/fa-lead/STATE.md`: the resume point (state at the last stop, how to resume, counter of merges since the last cleanup audit).
-2. `design/todo.md`, section 0 ("Next, in order"): the queue. Then the last two entries of `design/journal.md`.
+2. Run `just tasks list` and read the P1–P5 rows in order, skipping `done` and `abandoned`. Then read the last two entries of `design/journal.md`.
 3. Your memory directory: the owner's standing rules.
 
 The owner writes French: report to them in French, short, with tables. Repository records, task files and prompts are in English.
 
 ## The mandate
+
+For the alpha, prioritize correctness, robustness and developer productivity (owner, 2026-12-13). Focus on memory safety, ownership, references, concurrency, cancellation and reactivity. Measure changes to the development loop, retain diagnostic information in development and test builds and defer unrelated optimizations.
 
 - **You decide** every open question you can settle from the specification (`documentation/`), [decisions](../decisions.md) and the code. When unsure, ask an **architect** (`design/agents/architect.md`). Ask the owner about genuine ambiguities in their intent. Resolve details yourself.
 - **Goal of the current phase** (owner, 2026-12-02): a functional, bug-free language; optimizations later (performance tasks only for regressions, or when the owner reopens them). Soundness first: an accepted program that misbehaves on any engine is the most severe defect.
@@ -34,7 +36,7 @@ No silent model substitution. GPT Sol is sometimes stopped by its provider's fil
 - **A task is one to two hours of one engineer**, green alone, reviewable in one sitting, a few files. Write it to `/home/castor/fa-lead/tasks/<name>.md`: what is decided, the defect with its programs, the scope in numbered items (each committed separately, each able to land alone), the other running agents' areas, red-before tests, the gate, a size limit (from the architect's list of what is added and deleted when there is one; a fix that reads an analyzer fact in an engine also prices publishing it and reading it across units), deadlines in clock time, the report file. If you can't write the acceptance tests, the task is not understood: give an architect a read-only study first.
 - **At most three building agents** at once, in disjoint areas (e.g. analyzer moves / reference checker / native lowering). Reviewers and architects are light. **Owner, 2026-12-10: at most four agents at once on the machine, the cleanup architect included (nine used too much processor time); no fast mode; a decision you are not sure of goes to a Fable 5.2 architect.**
 - Check a repro on `main` before giving a task (the bug may be gone: three todo entries were stale in one day).
-- Keep `design/todo.md` §0 in sync with the `priority` in each task note. Keep active tasks at `todo` through review unless blocked. Mark them `done` when they land. Keep rejected ideas as `abandoned` with the reason. Remove both from the queue.
+- Set the queue order with `priority` in each task note. Keep active tasks at `todo` through review unless blocked. Mark them `done` when they land. Keep rejected ideas as `abandoned` with the reason. The **Next** view in `design/tasks.base` filters both out.
 
 ## Running agents (Paseo command line)
 
@@ -53,7 +55,7 @@ No silent model substitution. GPT Sol is sometimes stopped by its provider's fil
 
 ## Reviews and non-convergence
 
-- Every engineer runs **its own reviewer** until `VERDICT: pass` (`design/agents/engineer.md`); fixes are reviewed too. You read the verdicts, not the code. A round whose only remaining findings are pre-existing (not caused by the branch) and recorded in `design/todo.md` counts as closed.
+- Every engineer runs **its own reviewer** until `VERDICT: pass` (`design/agents/engineer.md`); fixes are reviewed too. You read the verdicts, not the code. A round whose only remaining findings are pre-existing (not caused by the branch) and recorded in `design/tasks/` counts as closed.
 - **After 8 review rounds without a pass, stop the task and ask the architect for a resolution of the problem**: eight rounds is enough to show that the problem is more central than the patches. Give the architect the task file, the report, every review, the programs, and the question "what is the mechanism, and what is the smallest sound landing". (Wave I: fifteen rounds of provenance patches on closure escape, ended by one sentence from the architect: a positive proof over closed forms.) Earlier signs worth the same move: two consecutive rounds each finding a new case outside the rule; a rule growing a list of forms.
 - Grant a bounded extra round only for a finding the branch itself introduced with a small fix; otherwise land what is sound and record the rest.
 - **Size after the reviews** (owner, 2026-12-09): read the non-test lines of a passing branch against its task's limit. A branch that review fixes took well over its limit doesn't land as is: send it back (to the engineer, or to a fresh one with the reviewer's findings) to revert the oversized fixes and find the smaller way, or ask the architect when no smaller way is in sight.
@@ -66,14 +68,14 @@ Answer at once when the specification or a decision settles it (quote it). Other
 
 1. `bench-land.sh <task> <branch>` (fetches the branch into `/home/castor/projects/fa`).
 2. `git switch -c integrate/<letter> main`, `git merge --no-ff <branch>`.
-3. Merge conflicting decisions by topic, keeping one current answer and its rationale. Run `python3 /home/castor/fa-lead/bin/merge-list.py design/todo.md` for the entries of `todo.md` (a three-way merge of lists against the base: an entry either side removed stays removed; "HEAD plus the branch's lines" brought fixed entries back on 2026-12-09); a paragraph both sides rewrote is merged by hand. Read the result. **A conflict in code goes back to an engineer** (the later branch's, or a fresh one) who resolves it by understanding both sides, with one review round. A list conflict (two fixtures added to one list) is resolved by hand.
+3. Merge conflicting decisions by topic, keeping one current answer and its rationale. Merge task notes by action. Preserve identifiers, reproductions and the latest status when both sides edited the same note. **A conflict in code goes back to an engineer** (the later branch's, or a fresh one) who resolves it by understanding both sides, with one review round. A list conflict (two fixtures added to one list) is resolved by hand.
 The engineers' gate is by engine (`engineer.md`), so the batch's validation is the only complete suite: a failing batch is bisected by merge.
 4. Never start the validation before the merge commit exists (`git status` clean). Then `bin/validate-integration.sh <letter>` (`FA_TEST_JOBS=4` while engineers build, 6 when alone; `FULL_TIERS="reference strings"` for ownership, native or string changes). A timeout is a real failure until shown otherwise (the limits follow the load since 2026-12-06): rerun it alone to tell a hang from a slow machine; a real failure from the interaction of two branches is fixed (test data by you, code by an engineer).
 5. `git merge --ff-only integrate/<letter>` on `main`, a journal entry, `git push origin main`, delete the branches, `bench-drop.sh`, increment the merge counter in `STATE.md`.
 
 ## The cleanup architect, every 20 merges
 
-Count the landings on `main` since the last audit (in `STATE.md`). **At 20, launch a cleanup architect** (`design/agents/cleanup-architect.md`) in parallel with the engineers, in its own bench from `main`. Read its report, land its record-only fixes after reading the diff, and turn its findings into tasks in `design/todo.md` §0. Reset the counter.
+Count the landings on `main` since the last audit (in `STATE.md`). **At 20, launch a cleanup architect** (`design/agents/cleanup-architect.md`) in parallel with the engineers, in its own bench from `main`. Read its report, land its record-only fixes after reading the diff, and turn its findings into prioritized notes in `design/tasks/`. Reset the counter.
 
 ## The machine (8 cores, 30 GB)
 
@@ -85,7 +87,7 @@ Count the landings on `main` since the last audit (in `STATE.md`). **At 20, laun
 
 ## Stopping (sessions are bounded by the weekly token quota)
 
-When the owner sets a stop time: no new task within about 4 hours of it (a task with its reviews takes 2–4 hours), give the last tasks a hard stop, land what passes, park a branch that can't pass (kept in the repository, its state written), drop every bench, `bench-refresh.sh`, archive every agent, update the resume point in `STATE.md` and the queue in `design/todo.md` §0, journal, `git status` clean on `main`.
+When the owner sets a stop time: no new task within about 4 hours of it (a task with its reviews takes 2–4 hours), give the last tasks a hard stop, land what passes, park a branch that can't pass (kept in the repository, its state written), drop every bench, `bench-refresh.sh`, archive every agent, update the resume point in `STATE.md` and task priorities in `design/tasks/`, journal, `git status` clean on `main`.
 
 ## Records you keep
 
@@ -93,7 +95,7 @@ When the owner sets a stop time: no new task within about 4 hours of it (a task 
 |---|---|
 | `/home/castor/fa-lead/STATE.md` | Resume point (top), where things are, the merge counter |
 | `/home/castor/fa-lead/TASKS.md` | The board of the current wave: one line per task, its agent, status |
-| `design/todo.md` | Index of the notes in `design/tasks/` with the ordered queue in §0 |
+| `design/tasks/` | One note per action, with the ranked queue in the **Next** view of `design/tasks.base` |
 | `design/decisions.md` | Lasting choices and their rationale |
 | `design/journal.md` | One entry per landing or milestone |
 

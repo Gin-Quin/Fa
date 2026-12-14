@@ -12,4 +12,4 @@ tags:
 
 **Maps.** Separate the 64-bit borrow-initializer proof from short string keys in `word-count`. Preserve key widths and stable GrowingMap slots. Compare `lru` and `words` independently.
 
-[Benchmark protocol](../todo.md#Benchmark%20follow-ups)
+[Benchmark protocol and baseline](../../benchmarks/README.md#native-performance-audit)

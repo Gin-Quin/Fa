@@ -1,4 +1,4 @@
--- design/todo.md, js-detached-leftovers: a `start` inside an argument of a
+-- js-detached-leftovers: a `start` inside an argument of a
 -- detached start (directly, or in a lambda argument's body) starts its own
 -- task, and the outer call still starts one
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }

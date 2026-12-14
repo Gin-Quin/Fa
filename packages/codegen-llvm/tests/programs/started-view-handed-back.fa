@@ -1,6 +1,6 @@
 -- A started task lent a view that hands back a started block reading its
 -- parameter: the block reads the starter's view, alive (native-started-view;
--- Bun cancels the block, design/todo.md §1)
+-- Bun cancels the block)
 async function launch = (text: String?): Task<String> => {
 	await Task.yield()
 	start do {

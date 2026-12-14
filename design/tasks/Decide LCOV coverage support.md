@@ -13,5 +13,3 @@ ids:
 # Decide LCOV coverage support
 
 Implement the advertised coverage behavior or revise the documentation.
-
-[3. Completeness](../todo.md#3.%20Completeness)

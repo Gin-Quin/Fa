@@ -13,8 +13,16 @@ If assigned a role, first read `design/agents/<role>.md` (orchestrator, architec
 Link to records instead of copying them. Treat `design/reviews/` and `design/archive/` as historical.
 
 - `documentation/` defines the language. Read the relevant `:::implementation` notes before coding.
-- In `design/`, keep `compiler-architecture.md` and component designs current. Record only lasting choices that need a rationale in [decisions.md](design/decisions.md), one note per action in `tasks/` indexed by `todo.md` (queue in §0) and landings in `journal.md` (append only).
+- In `design/`, keep `compiler-architecture.md` and component designs current. Record only lasting choices that need a rationale in [decisions.md](design/decisions.md), one note per action in [tasks/](design/tasks/) and landings in `journal.md` (append only).
 - Follow the [example formatting rules](documentation/README.md#formatting-code-examples) and [register new pages and articles](packages/website/README.md#how-it-works).
+
+### Task notes
+
+Use the action as the filename. Keep the expected behavior, reproductions and related reports together. Set these frontmatter properties for the [Obsidian views](design/tasks.base) and CLI.
+
+- `status` is `backlog`, `todo`, `blocked`, `done` or `abandoned`. Keep rejected ideas with a brief explanation.
+- `priority` is `P1` (highest) through `P5`, or `Non classée` for unranked work.
+- Set `area` to the domain. List `tags` in YAML without `#`, main topic first. Include the lowercase domain and relevant tags like `javascript`, `native` or `tests`. Preserve existing `ids` as a list of strings.
 
 ### Task CLI
 

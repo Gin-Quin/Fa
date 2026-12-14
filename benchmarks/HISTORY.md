@@ -180,3 +180,7 @@ Measured on 2026-11-04 (load average 9 to 13), `fa build --target=native` choosi
 | 1,000 files | 3 min 31 s, 185 s, 374 MB, 3.78 MB | 1 min 28 s, 239 s, 204 MB, 6.13 MB | 362 MB |
 
 Full LTO gives the smallest executables (29 to 67% smaller) and less CPU, and its link is one thread: the 1,000-file build takes 2.4 times the wall time of ThinLTO's, within the memory budget. The executables print the same; they are byte-identical with 1 and 6 threads.
+
+### Native compilation audit of 2026-12-13
+
+On a checkout that includes the native [compiler benchmark](README.md#compiler) suite, run `just bench-compiler --suite native --files 100 --lines 500 --seed 1` to reproduce the 50,781-line case. Check the findings on representative applications before generalizing.

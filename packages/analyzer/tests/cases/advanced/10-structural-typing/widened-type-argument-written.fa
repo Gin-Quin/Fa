@@ -1,6 +1,6 @@
 -- A generic callee's write is checked with the call's type arguments, not
 -- the argument's: `replace<Point?>` writes a `Point?` into a `Cell<Point>`,
--- as the non-generic `clear` does (design/todo.md, "A widened type argument
+-- as the non-generic `clear` does (reported as "A widened type argument
 -- writes `none` into a `Cell<Point>`"). The valid twin is
 -- `widened-type-argument-written-valid.fa`.
 type Point = { x: Integer, y: Integer }

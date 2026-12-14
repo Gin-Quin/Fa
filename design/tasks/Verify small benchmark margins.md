@@ -11,4 +11,4 @@ tags:
 
 **Small margins.** Verify scheduling, alignment and induction variables in `mandelbrot` and `particles` before attributing the difference to code generation.
 
-[Benchmark protocol](../todo.md#Benchmark%20follow-ups)
+[Benchmark protocol and baseline](../../benchmarks/README.md#native-performance-audit)

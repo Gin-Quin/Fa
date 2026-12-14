@@ -976,7 +976,7 @@ impl Walker<'_> {
 	/// through a local function declared outside it (`through_functions`),
 	/// which reads it where it is; a started local function copies its
 	/// captures where it is declared on JavaScript, so all of its captures
-	/// are reached that way (`todo.md`).
+	/// are reached that way.
 	fn check_detached_captures(
 		&mut self,
 		n: NodeId,

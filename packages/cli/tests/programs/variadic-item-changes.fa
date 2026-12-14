@@ -1,7 +1,7 @@
 -- design/decisions.md, "native-moves-leftovers": through a `mutates`
 -- variadic parameter the items' contents change, each item designating the
 -- caller's argument (given, spread, or a temporary); native refuses the call
--- until it writes the items back (design/todo.md)
+-- until it writes the items back
 type Lists = { text: Array<Integer>, other: Array<Integer> }
 function changeAll = (...all: Lists) mutates all => {
 	for lists in all {

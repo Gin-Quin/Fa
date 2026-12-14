@@ -1,6 +1,6 @@
 -- a started local function lends the copies it took where it was declared to the
 -- local functions it calls (design/decisions.md, "js-escaping-copies"); natively it
--- leaks its environment (design/todo.md, "a detached local function leaks")
+-- leaks its environment
 use { sleep } = std.time
 -- a started local function calling a local function
 async function started = () => {

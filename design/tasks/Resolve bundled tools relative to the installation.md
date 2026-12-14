@@ -12,4 +12,4 @@ tags:
 
 Resolve bundled tools relative to the installation. Keep the existing helper lookup for development builds. Test that `fa version` and `fa check` work without the helper and that LLVM targets find the packaged `fa-native` outside the `PATH`.
 
-[Compiler distribution](../todo.md#Compiler%20distribution) · [Decision](../decisions.md#compiler-distribution)
+[Distribution decision for the first public alpha](../decisions.md#compiler-distribution)

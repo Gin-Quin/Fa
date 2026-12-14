@@ -58,7 +58,8 @@ impl Walker<'_> {
 	/// Run once declarations resolve, since a payload can name a resource
 	/// through a recursive or forward reference. A payload whose category
 	/// depends on a type parameter, or that the query leaves unresolved, is
-	/// not refused here (`design/todo.md`). The answer for each payload type
+	/// not refused here (see `design/tasks/Check MEM005 through generic instantiation.md`).
+	/// The answer for each payload type
 	/// is kept for this pass: members often share one payload type, and the
 	/// declarations are complete, so it can't change.
 	pub(super) fn finish_error_payloads(&mut self) {

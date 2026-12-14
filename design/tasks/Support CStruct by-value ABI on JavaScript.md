@@ -12,5 +12,3 @@ ids:
 # Support CStruct by-value ABI on JavaScript
 
 Resolve the JavaScript refusal for CStruct by-value ABI. See the js-gaps report.
-
-[3. Completeness](../todo.md#3.%20Completeness)

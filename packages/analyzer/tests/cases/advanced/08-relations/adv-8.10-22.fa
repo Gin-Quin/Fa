@@ -6,7 +6,7 @@
 -- reference into the pool (`REF023`), and deleting Cleo must not leave one.
 -- Each step waits, so that the blocks run per step; a reference into the
 -- pool doesn't live across a wait, so a step finds its elements.
--- pending: a `watch` or `derived` does not subscribe to an element it reaches through a `find` (or an owner field of `town`): it doesn't run again when that element's reverse side changes (design/todo.md, "Reactivity through a found element")
+-- pending: a `watch` or `derived` does not subscribe to an element it reaches through a `find` (or an owner field of `town`): it doesn't run again when that element's reverse side changes (design/tasks/Track reactive relations through found elements and owner fields.md)
 state town: Town = {}
 type Town = {
 	people: Pool<Person> = []

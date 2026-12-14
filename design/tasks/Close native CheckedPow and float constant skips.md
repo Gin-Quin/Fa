@@ -12,5 +12,3 @@ ids:
 # Close native CheckedPow and float constant skips
 
 Reduce the native expected skips for CheckedPow and float constants. Verify the native and WebAssembly ratchets.
-
-[3. Completeness](../todo.md#3.%20Completeness)

@@ -16,5 +16,3 @@ The unchanged `division-boundaries-bigint.fa` and `division-boundaries-int128.fa
 
 **Boundary corpus compilation time.**
 The default Rust debug compiler takes 34.58 s wall / 9.26 s user CPU to build `division-boundaries-bigint.fa` on the loaded shared host, above the historical 20 s program-harness deadline (now scaled by host load); the emitted Bun program takes 0.11 s wall. Profile its compile-time evaluation or shard the independent boundary checks while preserving every input and oracle. Use the current load-scaled harness when reproducing; the old timeout alone is not a current failing acceptance test.
-
-[Test harness and performance](../todo.md#Test%20harness%20and%20performance)

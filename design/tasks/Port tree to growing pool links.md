@@ -10,6 +10,4 @@ tags:
 
 # Port tree to growing pool links
 
-Port `tree` following the [pool port requirements](../todo.md#Deferred%20Goose%20pool%20ports) and [implementation plan](../pool-links.md#implementation-and-evidence), slice 8. Update the Rust pairing and keep the recursive variant.
-
-[4. Performance](../todo.md#4.%20Performance)
+Port `tree` following the [port audit](../../benchmarks/audit/ports/README.md) and [implementation plan](../pool-links.md#implementation-and-evidence), slice 8. Update the Rust pairing and keep the recursive variant.

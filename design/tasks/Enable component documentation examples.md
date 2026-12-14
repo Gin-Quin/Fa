@@ -11,4 +11,4 @@ tags:
 
 After parser support lands, change the planned Fa code blocks in component documentation to executable examples.
 
-[Components (decided 2026-12-03, not started)](../todo.md#Components%20%28decided%202026-12-03,%20not%20started%29) · [Component design](../components.md)
+[Component design](../components.md) · Step 4 of 14 · Next [Highlight component keywords on the website](Highlight%20component%20keywords%20on%20the%20website.md)

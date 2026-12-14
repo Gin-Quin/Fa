@@ -11,4 +11,4 @@ tags:
 
 After parser support lands, color the four keywords in the website grammar.
 
-[Components (decided 2026-12-03, not started)](../todo.md#Components%20%28decided%202026-12-03,%20not%20started%29) · [Component design](../components.md)
+[Component design](../components.md) · Step 5 of 14 · Next [Lower components and test rendered trees](Lower%20components%20and%20test%20rendered%20trees.md)

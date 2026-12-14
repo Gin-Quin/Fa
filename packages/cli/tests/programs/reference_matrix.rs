@@ -73,7 +73,7 @@ impl Row {
 		let invalidates = matches!(self.0[3], 2 | 4 | 5 | 6 | 7 | 8)
 			|| (matches!(self.0[3], 3 | 7) && unstable_growth);
 		// a call of an escaping local function still checks the reference it
-		// copied (`todo.md`, a false refusal): only the `let` snapshot is exempt
+		// copied (a false refusal): only the `let` snapshot is exempt
 		if invalidates && (self.0[2] != 1 || self.0[5] == 1) {
 			codes.extend(["REF001", "REF002"]);
 		}

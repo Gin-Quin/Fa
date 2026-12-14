@@ -1,4 +1,4 @@
--- design/todo.md, js-detached-leftovers: a detached method start on a field
+-- js-detached-leftovers: a detached method start on a field
 -- receiver takes a copy of the field (of its own type), and leaves the
 -- holder whole for later uses
 type Person = {

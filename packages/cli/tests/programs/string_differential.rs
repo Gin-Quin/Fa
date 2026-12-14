@@ -6,11 +6,11 @@ use super::*;
 const DEFERRED_CASE_CLASSES: &[(&str, &str)] = &[
 	(
 		"field-enumeration-",
-		"design/todo.md#o34c-static-type-field-enumeration",
+		"design/tasks/Complete static type field enumeration.md",
 	),
 	(
 		"field-order-",
-		"design/todo.md#o34c-static-type-field-enumeration",
+		"design/tasks/Complete static type field enumeration.md",
 	),
 ];
 

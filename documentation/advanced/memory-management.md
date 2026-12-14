@@ -453,6 +453,8 @@ Local references name their owner and are checked statically. Stored references 
 
 A move transfers headers/pointers or inline fields and clears the source's ownership/drop state; it never walks or duplicates a collection's payload. Returned fresh aggregates build into their final destination under the existing return ABI. A mutable or escaping collection starts in suitable storage: never construct in a frame and add a hidden deep copy to rescue its escape. Scope, replacement, error and cancellation cleanup agree on which path owns each value.
 
+When an owned result is converted to a narrower record, move the selected fields of the temporary and destroy only the omitted ones. This includes a callback adapter’s result, even if the conversion has no written expression, and the present value of an optional. A record with its own destructor stays whole.
+
 `copy` invokes the existing type-specialized copy operation: flat data copies inline; collection headers receive independent storage and every owned item is copied recursively. Shared handles retain their state; unique values have no copy operation. Copies preserve contents rather than spare capacity. Recursive copy and destruction must handle arbitrary finite depth without growing the native call stack; this is a backend obligation of the recursive ownership slices. Linked collections copied as one owner remap links to their copied targets; detached element copies lose links under the relation rules. An explicit copy of an arena-backed view must materialize independent storage before the ancestor arena dies.
 
 ### Strings

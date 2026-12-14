@@ -849,6 +849,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		scalar: Scalar,
 		node: usize,
 		member: Option<(TypeId, bool)>,
+		owned: bool,
 	) -> Result<Val<'ctx>, Error> {
 		let to = Repr::Optional(scalar);
 		let (present, inner) = self.split_optional(&self.builder, value)?;
@@ -870,7 +871,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		} else {
 			inner
 		};
-		let converted = self.convert(boxed, scalar.repr(), node)?;
+		let converted = self.convert_with_ownership(boxed, scalar.repr(), node, owned)?;
 		// whether the conversion took the value (and the optional gives it up)
 		let inner_moved = moved && !self.is_temporary(inner);
 		if moved && !inner_moved {
@@ -1028,6 +1029,18 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		to: Repr,
 		node: usize,
 	) -> Result<Val<'ctx>, Error> {
+		self.convert_with_ownership(value, to, node, false)
+	}
+
+	/// An owned result can require a structural conversion without a
+	/// written coercion, for example when a callback adapter returns it.
+	pub(super) fn convert_with_ownership(
+		&self,
+		value: Val<'ctx>,
+		to: Repr,
+		node: usize,
+		owned: bool,
+	) -> Result<Val<'ctx>, Error> {
 		if value.repr == to || !to.has_value() || value.repr == Repr::Never {
 			return Ok(Val {
 				destination: value.destination.filter(|_| to.has_value()),
@@ -1101,7 +1114,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 					(present != ty).then_some((present, false))
 				})
 				.flatten();
-			return self.convert_optional(value, from, scalar, node, member);
+			return self.convert_optional(value, from, scalar, node, member, owned);
 		}
 		if let Repr::Optional(scalar) = to {
 			// `none`, or a value injected into an optional
@@ -1109,7 +1122,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			if value.repr == Repr::None {
 				return Ok(Val::new(to, super::zero_of(ty)));
 			}
-			let inner = self.convert(value, scalar.repr(), node)?;
+			let inner = self.convert_with_ownership(value, scalar.repr(), node, owned)?;
 			let present = self.context.bool_type().const_int(1, false);
 			let pair = self.pack_optional(
 				&self.builder,
@@ -1267,7 +1280,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			(Repr::Object(from_type), Repr::Object(to_type)) => {
 				let original = value;
 				let at = NodeId::new(node);
-				let moved = stored_projection(self.tree, self.analysis, at)
+				let moved = (owned || stored_projection(self.tree, self.analysis, at))
 					&& self.is_temporary(original)
 					&& !self.flags(at).contains(NodeFlags::RESOURCE_PROJECTION)
 					&& self.types().is_unique(from_type)

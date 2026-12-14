@@ -14,3 +14,7 @@ tags:
 Resolve bundled tools relative to the installation. Keep the existing helper lookup for development builds. Test that `fa version` and `fa check` work without the helper and that LLVM targets find the packaged `fa-native` outside the `PATH`.
 
 [Distribution decision for the first public alpha](../decisions.md#compiler-distribution)
+
+On Linux x86-64 at `1a904fba1` with only the installation's `bin` on the user path, commands that need the bundled Bun fail with `CLI005` and native compilation cannot find `libexec/fa-native` (`CLI009`). With a statically linked helper alongside `fa` as a control, the JIT runs. Native linking, freestanding linking and WebAssembly still use the build machine's LLVM prefix. Placing the same tools under that prefix in an isolated host makes all three builds pass.
+
+Exercise the archive after moving it. Keep the public command usable alone. Cover helper lookup and the toolchain used by development, minification, tests, native libraries and executables.

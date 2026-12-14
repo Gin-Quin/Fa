@@ -1,0 +1,24 @@
+type Ticket = {
+    value: Integer
+    function destroy = (self) => console.log("drop", self.value)
+}
+type Holder = { last: Ticket, first: Array<Ticket>, middle: Ticket }
+function run = () => {
+    let _holder = Holder {
+        first = [Ticket {value = 7}, Ticket {value = 9}]
+        middle = Ticket {value = 5}
+        last = Ticket {value = 3}
+    }
+    console.log("end")
+}
+run()
+type Bag = { first: Array<Ticket>, middle: Ticket, last: Ticket }
+function finish = () => {
+    let _holder = Bag {
+        first = [Ticket {value = 7}, Ticket {value = 9}]
+        middle = Ticket {value = 5}
+        last = Ticket {value = 3}
+    }
+    console.log("end")
+}
+finish()

@@ -12,7 +12,7 @@
 //!   it succeeded. A raised error goes to the innermost `catch` of the
 //!   function, else to the caller, else (top level) ends the program.
 
-use fa_analyzer::analysis::{FieldValue, NodeFlags};
+use fa_analyzer::analysis::{Callee, FieldValue, NodeFlags};
 use fa_analyzer::builtins::errors::{ERRORS, PRELUDE_MODULE};
 use fa_analyzer::ids::{NodeId, NominalId, TypeId};
 use fa_analyzer::symbols::Resolution;
@@ -2316,7 +2316,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		target: NodeId,
 		method: NodeId,
 	) -> Result<(Val<'ctx>, Option<Slot<'ctx>>), Error> {
-		if !self.is_place(target) {
+		let inner = self.unwrapped(target);
+		// A collection lookup can designate a slot even though a missing
+		// key makes its result optional. Use the same address as `use`.
+		let lookup = if let View::Call { callee, .. } = self.view(inner)
+			&& matches!(self.view(callee), View::Access { .. })
+			&& matches!(
+				self.analysis.call(inner).map(|call| call.callee),
+				Some(Callee::Builtin(_))
+			) {
+			self.collection_reference(inner)?
+		} else {
+			None
+		};
+		if lookup.is_none() && !self.is_place(inner) {
 			let value = self.expr(target)?;
 			if self.is_temporary(value)
 				&& self.changed_parameters(self.type_of(method)).contains(&0)
@@ -2331,12 +2344,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			return Ok((value, None));
 		}
-		let mut inner = target;
-		while let View::Try(value) | View::Group(value) = self.view(inner) {
-			inner = value;
-		}
 		self.track_read(inner)?;
-		let slot = self.place(inner)?;
+		let slot = match lookup {
+			Some((slot, _)) => slot,
+			None => self.place(inner)?,
+		};
 		let nullable = match self.view(inner) {
 			View::Call { .. } => {
 				self.notify_call(inner)?;

@@ -1578,7 +1578,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		) {
 			return Ok(None);
 		}
-		let array = self.receiver(node)?;
+		let array = if let Some(ty) = self.inline_receiver_type(node) {
+			let Some(slot) = self.receiver_place(node)? else {
+				return Ok(None);
+			};
+			self.inline_view_at(slot, ty)?
+		} else {
+			self.receiver(node)?
+		};
 		let (Repr::Array(item_type) | Repr::Growing(item_type)) = array.repr else {
 			return Ok(None);
 		};
@@ -1677,11 +1684,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// The element a reference to a collection's element designates, and
 	/// whether it may be null: `pool.add(…)`, `pool.find(…)` (pools.rs),
 	/// `map.get(key)` (tables.rs).
-	fn collection_reference(&mut self, value: NodeId) -> Result<Option<(Slot<'ctx>, bool)>, Error> {
-		let mut node = value;
-		while let View::Group(inner) | View::Try(inner) = self.view(node) {
-			node = inner;
-		}
+	pub(super) fn collection_reference(
+		&mut self,
+		value: NodeId,
+	) -> Result<Option<(Slot<'ctx>, bool)>, Error> {
+		let node = self.unwrapped(value);
 		if let Some((element, optional)) = self.user_reference_result(node) {
 			let raw = self.call_present(node)?;
 			let pointer = raw

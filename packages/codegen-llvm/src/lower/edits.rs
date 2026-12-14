@@ -237,7 +237,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	}
 
 	/// The node inside `try` and groups.
-	fn unwrapped(&self, mut node: NodeId) -> NodeId {
+	pub(super) fn unwrapped(&self, mut node: NodeId) -> NodeId {
 		while let View::Try(inner) | View::Group(inner) = self.view(node) {
 			node = inner;
 		}

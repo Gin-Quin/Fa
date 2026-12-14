@@ -1,0 +1,8 @@
+type Child = {
+	value: Integer
+	function bump = (self) mutates self => { self.value += 1 }
+}
+type Item = { before: Integer, inside: Child, after: Integer }
+mutable items = [Item { before = 1, inside = Child { value = 2 }, after = 3 }]
+items.get(0)?.inside.bump()
+console.log("result", items[0].before, items[0].inside.value, items[0].after)

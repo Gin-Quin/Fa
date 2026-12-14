@@ -8,6 +8,8 @@ Keep each issue with its expected behavior and reproduction. The queue sets prio
 
 The current alpha work covers memory safety, ownership, references, concurrency, cancellation and reactivity. Recheck dated reports against the current compiler. Track new blockers found during review alongside existing failures.
 
+**In progress** — Temporary providers, argument cleanup on errors, optional receivers and transfers of optional fields. The periodic cleanup audit runs alongside these fixes.
+
 1. Keep [temporary providers](#moves-destruction-and-temporary-values) alive and release [argument temporaries](#writable-views-and-variadics) on error.
 2. Transfer [fields of fresh optional records](#moves-destruction-and-temporary-values) and borrow [optional receivers](#flow-checks-and-effect-paths) once.
 3. Check [lazy callback effects](#flow-checks-and-effect-paths) and [ownership through generics](#calls-callbacks-and-generic-lifetimes).

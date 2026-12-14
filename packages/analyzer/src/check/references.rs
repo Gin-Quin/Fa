@@ -1400,7 +1400,7 @@ impl Walker<'_> {
 					}
 					summary.extend(self.external_reference_summary(key)?);
 				}
-				CallableOrigin::Parameter(_) => return None,
+				CallableOrigin::Parameter(_) | CallableOrigin::Deferred(_) => return None,
 			}
 		}
 		summary.sort_unstable();
@@ -2135,6 +2135,13 @@ impl Walker<'_> {
 	/// The captured references a local function reads are read at its calls
 	/// (and where it is given to a callee): each must still be valid there.
 	pub(crate) fn check_captured_references(&mut self, n: NodeId, function: NodeId) {
+		// Module references are read directly, never captured. A deferred
+		// top-level lambda still needs their validity at consumption.
+		if let Some(reads) = self.module_reference_reads.get(&function).cloned() {
+			for (symbol, _) in reads {
+				self.check_reference_valid(n, symbol, Some(function));
+			}
+		}
 		let Some(captures) = self
 			.a
 			.functions

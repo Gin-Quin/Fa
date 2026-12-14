@@ -1,0 +1,7 @@
+function run = () => {
+	mutable local = ["first", "second"]
+	let lazy = [0, 1].values().map((_item) => local[0])
+	local.clear()
+	console.log(lazy.toArray())
+}
+run()

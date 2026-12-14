@@ -317,6 +317,12 @@ impl Walker<'_> {
 		let declared = self.callee_generics(callee, kind);
 		let binding = self.bind_arguments(n, &syntaxes, &params, kind);
 
+		if Self::iterator_adapter(kind)
+			&& let Some(Argument::Given(value)) = binding.arguments.first()
+		{
+			self.lazy_callbacks.insert(self.direct_operand(*value));
+		}
+
 		// a generic callee: its free parameters are inferred (generics.rs)
 		let mut free = self.free_params(callee_ty);
 		// a value of a generic function type: each call instantiates its own parameters

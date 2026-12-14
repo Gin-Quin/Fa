@@ -1,0 +1,112 @@
+mutable names = ["first", "second"]
+
+function collect = () mutates names => {
+	let lazy = [1, 2]
+		.values()
+		.map((item) => {
+			names.clear()
+			item
+		})
+	if names.length < 2 { return }
+	use first = names[0]
+	let next = lazy.filter((item) => item > 0).firstValues()
+	let all = next.toArray()
+	console.log("{first.length} {all.length}") -- error: REF001
+}
+
+state labels = ["first", "second"]
+function install = () mutates labels => {
+	watch { labels.clear() }
+}
+function watchLater = () mutates labels => {
+	let lazy = [1, 2]
+		.values()
+		.filter((item) => {
+			install()
+			item > 0
+		})
+	if labels.length < 2 { return }
+	use first = labels[0]
+	let next = lazy
+	for item in next { console.log(item) }
+	console.log(first.length) -- error: REF001
+}
+
+function named = () => {
+	mutable local = ["first", "second"]
+	function transform = (item: Integer): Integer => {
+		local.clear()
+		item
+	}
+	let lazy = [1, 2].values().map(transform)
+	if local.length < 2 { return }
+	use first = local[0]
+	for item in lazy {
+		console.log("{first.length} {item}") -- error: REF001
+	}
+}
+
+function reassigned = () => {
+	mutable local = ["first", "second"]
+	mutable lazy = [0].values()
+	lazy = [1, 2]
+		.values()
+		.map((item) => {
+			local.clear()
+			item
+		})
+	if local.length < 2 { return }
+	use first = local[0]
+	let found = lazy.some((item) => item > 0)
+	console.log("{first.length} {found}") -- error: REF001
+}
+
+function laterRead = () => {
+	mutable local = ["first", "second"]
+	use first = local[0]
+	let lazy = [0, 1].values().map((item) => item + first.length)
+	local.clear()
+	let result = lazy.toArray() -- error: REF001
+	console.log(result.length)
+}
+
+collect()
+watchLater()
+named()
+reassigned()
+laterRead()
+
+function conflict = () => {
+	mutable items = [1, 2]
+	let result = items
+		.values()
+		.map((item) => {
+			items.clear()
+			item
+		})
+		.toArray()
+	-- error: REF012
+	console.log(result.length)
+}
+
+function multiple = () => {
+	mutable local = ["first", "second"]
+	use first = local[0]
+	let lazy = [1, 2]
+		.values()
+		.map((item) => {
+			local.clear()
+			item
+		})
+		.filter((item) => item > first.length)
+	let result = lazy.toArray() -- error: REF001
+	console.log(result.length)
+}
+conflict()
+multiple()
+
+mutable people = ["first", "second"]
+use person = people[0]
+let saved = [1, 2].values().map((item) => item + person.length)
+people.clear()
+console.log(saved.toArray()) -- error: REF001

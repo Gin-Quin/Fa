@@ -144,7 +144,7 @@ impl Walker<'_> {
 
 	/// The closure an argument designates, through the wrappers of a direct
 	/// position ([`Self::is_direct_use`]).
-	fn direct_operand(&self, mut n: NodeId) -> NodeId {
+	pub(super) fn direct_operand(&self, mut n: NodeId) -> NodeId {
 		loop {
 			n = match self.view(n) {
 				View::Group(inner) | View::Try(inner) => inner,

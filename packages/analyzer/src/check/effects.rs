@@ -1910,7 +1910,12 @@ impl Walker<'_> {
 		let name = self.callee_name(callee);
 		// the local functions it calls or is given: the references they
 		// capture are read here
-		let closures = self.called_closures(callee, &info);
+		let adapter = Self::iterator_adapter(info.callee);
+		let closures = if adapter {
+			Vec::new()
+		} else {
+			self.called_closures(callee, &info)
+		};
 		// a built-in consumes what it owns (`builtins::effects::owns_argument`)
 		// before its callback runs: `reduce`'s initial value too
 		if let Callee::Builtin(_) = info.callee {
@@ -2364,9 +2369,22 @@ impl Walker<'_> {
 		}
 		self.kept_narrowings.clear();
 		self.effect_types.clear();
-		// a local function called or given: its effects on captured places
-		for declaration in closures {
+		// Consuming the chain runs its callbacks while iterating the source.
+		let consumer = !adapter && Self::iterator_method(info.callee);
+		let depth = self.body.flow.iterating.len();
+		if consumer && let Some((source, _)) = receiver.and_then(|node| self.iterator_source(node))
+		{
+			self.body.flow.iterating.extend(source);
+		}
+		for &declaration in &closures {
 			self.apply_closure_effects(declaration, n);
+		}
+		if consumer {
+			self.body.flow.iterating.truncate(depth);
+			// A callback may read its captures after any other callback ran.
+			for declaration in closures {
+				self.check_captured_references(n, declaration);
+			}
 		}
 	}
 
@@ -2552,12 +2570,17 @@ impl Walker<'_> {
 		info: &crate::analysis::CallInfo,
 	) -> Vec<NodeId> {
 		let mut closures = Vec::new();
+		let iterator = Self::iterator_method(info.callee);
+		if iterator && let Some((receiver, _)) = self.callee_access(callee) {
+			closures.extend(self.iterator_callbacks(receiver));
+		}
 		if let Callee::Function(declaration) = info.callee {
 			closures.push(declaration);
 		}
 		let given = info.arguments.iter().filter_map(|argument| match argument {
 			Argument::Given(value)
-				if !matches!(self.view(self.strip_groups(*value)), View::Lambda { .. }) =>
+				if iterator
+					|| !matches!(self.view(self.strip_groups(*value)), View::Lambda { .. }) =>
 			{
 				Some(*value)
 			}
@@ -2568,7 +2591,10 @@ impl Walker<'_> {
 				self.evaluated_origins(value)
 					.closures
 					.iter()
-					.filter_map(|origin| origin.callable.local())
+					.filter_map(|origin| match origin.callable {
+						crate::flow::values::CallableOrigin::Deferred(callback) => Some(callback),
+						other => other.local(),
+					})
 					.map(|lambda| {
 						self.a
 							.functions

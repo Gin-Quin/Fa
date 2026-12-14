@@ -567,6 +567,13 @@ impl Walker<'_> {
 		for &symbol in &captures {
 			self.watch_reads_outer_reference(n, symbol);
 		}
+		// An iterator adapter only borrows the closure. Its consumer
+		// checks the captures and applies the saved effects at each read.
+		if self.lazy_callbacks.contains(&n) {
+			self.lambda_entry_writes = entry_writes;
+			self.hold_captured_tasks(n);
+			return ty;
+		}
 		// its writes of captured places happen where it is created: the facts
 		// of the written places go (effects.rs), the tasks it cancels may be
 		// cancelled (tasks.rs)

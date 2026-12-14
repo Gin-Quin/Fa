@@ -572,6 +572,8 @@ pub struct Walker<'s> {
 	/// The collection each local iterator reads, and whether its items are
 	/// the collection's elements (`iterators.rs`).
 	pub(crate) iterator_locals: FxHashMap<SymbolId, (Vec<PlaceId>, bool)>,
+	/// Lambdas whose effects happen when an iterator is consumed.
+	pub(crate) lazy_callbacks: rustc_hash::FxHashSet<NodeId>,
 	/// The relation fields and their uses (`relations.rs`).
 	pub(crate) relations: relations::RelationState,
 	/// The places of relation pools iterated by a loop: their loop
@@ -924,6 +926,7 @@ pub fn analyze(session: &mut Session, file: FileId) {
 		borrowing_read_later: FxHashMap::default(),
 		reader_places: FxHashMap::default(),
 		parallel: Vec::new(),
+		lazy_callbacks: rustc_hash::FxHashSet::default(),
 		parallel_callbacks: rustc_hash::FxHashSet::default(),
 		parallel_views: Vec::new(),
 		tasks: tasks::TaskState::default(),

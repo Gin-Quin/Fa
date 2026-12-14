@@ -957,8 +957,15 @@ impl Walker<'_> {
 			self.body.flow.bind_reference_alias(variable, None);
 		}
 
+		let callbacks: Vec<_> = self.iterator_callbacks(iterable).collect();
 		self.enter_loop(n, LoopKind::For, None, false);
 		let exit = self.run_loop(|w| {
+			for &callback in &callbacks {
+				w.check_captured_references(iterable, callback);
+				w.apply_closure_effects(callback, iterable);
+			}
+			// A filter can run even when the body is never entered.
+			let exhausted = (!callbacks.is_empty()).then(|| w.body.flow.fork());
 			// a position is below a length, at most 2^48 (decision
 			// "Collection lengths are at most 2^48")
 			if let Some(symbol) = index_symbol {
@@ -976,7 +983,7 @@ impl Walker<'_> {
 				let place = w.symbol_place(symbol);
 				w.body.flow.remove_fact(place);
 			}
-			None
+			exhausted
 		});
 		self.leave_loop(exit);
 		for collection in collections {

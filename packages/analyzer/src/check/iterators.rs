@@ -16,10 +16,12 @@
 
 use std::sync::Arc;
 
+use crate::analysis::Callee;
 use crate::check::Walker;
 use crate::check::copied_params::note_params;
 use crate::check::objects::MemberKind;
 use crate::diagnostics::codes::types::CL030;
+use crate::flow::values::CallableOrigin;
 use crate::ids::{NodeId, PlaceId, SymbolId, TypeId};
 use crate::symbols::Resolution;
 use crate::syntax::{self, View};
@@ -109,6 +111,26 @@ impl Walker<'_> {
 	pub(super) fn values_method(&mut self, item: TypeId) -> TypeId {
 		let iterator = self.s.types.iterator(item);
 		self.method(&[], iterator)
+	}
+
+	pub(super) fn iterator_adapter(kind: Callee) -> bool {
+		matches!(kind, Callee::Builtin(id) if matches!(
+			crate::builtins::get(id).path, "Iterator#map" | "Iterator#filter" | "Iterator#firstValues"
+		))
+	}
+
+	pub(super) fn iterator_method(kind: Callee) -> bool {
+		matches!(kind, Callee::Builtin(id) if crate::builtins::get(id).path.starts_with("Iterator#"))
+	}
+
+	pub(super) fn iterator_callbacks(&self, value: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+		self.evaluated_origins(value)
+			.closures
+			.iter()
+			.filter_map(|origin| match origin.callable {
+				CallableOrigin::Deferred(callback) => Some(callback),
+				_ => None,
+			})
 	}
 
 	/// The collection an iterator expression reads, and whether its items

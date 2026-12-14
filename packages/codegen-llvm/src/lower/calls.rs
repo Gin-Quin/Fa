@@ -551,12 +551,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 						self.builder
 							.build_store(flag, self.context.bool_type().const_zero())?;
 						if self.needs_drop(repr) {
-							self.cleanups.borrow_mut().push(
-								super::ownership::Cleanup::DefaultOwner(
-									Slot { pointer, repr },
-									flag,
-								),
-							);
+							let slot = Slot { pointer, repr };
+							let cleanup = if self
+								.frame()
+								.provider_owner
+								.is_some_and(|owner| self.unwrapped(owner) == node)
+							{
+								Cleanup::Flagged(slot, flag)
+							} else {
+								Cleanup::DefaultOwner(slot, flag)
+							};
+							self.cleanups.borrow_mut().push(cleanup);
 						}
 						pointer
 					} else {

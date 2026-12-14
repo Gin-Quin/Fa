@@ -10,7 +10,7 @@ use fa_parser::TypedSyntaxTree;
 use crate::analysis::{Analysis, Argument};
 use crate::ids::NodeId;
 use crate::syntax::{self, NodeList, View};
-use crate::types::{PathRoot, TypeKind, TypeStore};
+use crate::types::{FnSig, PathRoot, TypeKind, TypeStore};
 
 /// The value nodes of a call's arguments (`Argument::Given`, and every
 /// value of an `Argument::Variadic`), each with the index of its parameter,
@@ -55,6 +55,15 @@ pub fn written_positions(
 		.collect()
 }
 
+/// The parameter that owns the returned reference, including a receiver.
+pub fn reference_owner_position(types: &TypeStore, signature: FnSig) -> Option<usize> {
+	match types.path_data(signature.reference?).0.root {
+		PathRoot::Param(index) => Some(index as usize),
+		PathRoot::SelfParam => Some(0),
+		_ => None,
+	}
+}
+
 /// The argument that owns the reference returned by a call.
 pub fn reference_owner_argument(
 	tree: &TypedSyntaxTree,
@@ -68,11 +77,7 @@ pub fn reference_owner_argument(
 	let TypeKind::Function(sig) = types.kind(analysis.type_of(callee)) else {
 		return None;
 	};
-	let index = match types.path_data(types.sig(sig).reference?).0.root {
-		PathRoot::Param(index) => index as usize,
-		PathRoot::SelfParam => 0,
-		_ => return None,
-	};
+	let index = reference_owner_position(types, types.sig(sig))?;
 	match analysis.call(call)?.arguments.get(index)? {
 		Argument::Given(value) => Some(*value),
 		Argument::Receiver(access) => match syntax::view(tree, *access) {

@@ -8,7 +8,7 @@ function values = (id: Integer): Array<Resource> => {
 }
 function select = (index: Integer, items: Array<Resource>): Resource in items throws IndexError =>
 	try items[index]
-function first = (items: Array<Resource>): Resource in items throws IndexError =>
+function first = (items: Array<Resource> = values(90)): Resource in items throws IndexError =>
 	try select(0, items)
 function inspect = (): Void requires item: Resource => console.log("seen", item.id)
 function position = (index: Integer): Integer => {

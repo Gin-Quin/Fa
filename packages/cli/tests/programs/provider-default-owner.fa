@@ -1,0 +1,17 @@
+type Entry = { id: Integer }
+function entries = () => [Entry { id = 10 }, Entry { id = 11 }]
+function select = (
+	index: Integer
+	items: Array<Entry> = entries()
+): Entry in items throws IndexError => try items[index]
+function show = (): Void requires item: Entry => console.log("seen", item.id)
+function provideEntry = (index: Integer) throws IndexError => {
+	provide Entry = try select(index)
+	show()
+}
+provideEntry(1) catch _ => console.log("unexpected")
+provideEntry(2) catch _ => console.log("missing")
+console.log("direct", (try select(0)).id)
+-- prints: seen 11
+-- prints: missing
+-- prints: direct 10

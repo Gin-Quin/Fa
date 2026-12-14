@@ -13,7 +13,7 @@ use crate::analysis::{Argument, CallInfo, Callee, NodeFlags};
 use crate::builtins::{self, BuiltinKind};
 use crate::check::Walker;
 use crate::diagnostics::Code;
-use crate::diagnostics::codes::advanced::MEM003;
+use crate::diagnostics::codes::advanced::{MEM003, REF004};
 use crate::diagnostics::codes::types::{
 	FN021, FN022, FN023, FN024, FN025, FN026, FN027, FN029, TY052, TY054,
 };
@@ -600,6 +600,21 @@ impl Walker<'_> {
 			}
 			// who owns each argument: the parameter it fills, or the built-in
 			let receiver = matches!(binding.arguments.first(), Some(Argument::Receiver(_)));
+			// A resource in an omitted owner is destroyed by the callee on
+			// JavaScript, before even an immediate read of the reference.
+			if let Some(position) = crate::lower::calls::reference_owner_position(&w.s.types, sig)
+				&& matches!(binding.arguments.get(position), Some(Argument::Default))
+				&& let Some(param) = params.get(position - usize::from(receiver))
+			{
+				let owner = substitute(w, param.sig.ty);
+				if w.s.types.owns_unique(owner) {
+					let diagnostic = w.diagnostic(&REF004, n, format!(
+						"the returned reference outlives the default argument of type `{}`: pass its owner explicitly",
+						w.display(owner)
+					));
+					w.report(diagnostic);
+				}
+			}
 			let owned = (receiver.then_some(false).into_iter())
 				.chain(params.iter().enumerate().map(|(position, param)| match kind {
 					Callee::Builtin(builtin) => {

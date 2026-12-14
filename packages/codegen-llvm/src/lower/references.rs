@@ -73,12 +73,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// When a result borrows a default, the caller provides the owner's
 	/// storage. A supplied argument still denotes its ordinary place.
 	pub(super) fn result_owner(&self, sig: fa_analyzer::types::FnSig, position: usize) -> bool {
-		sig.reference
-			.is_some_and(|path| match self.types().path_data(path).0.root {
-				PathRoot::Param(index) => index as usize == position,
-				PathRoot::SelfParam => position == 0,
-				_ => false,
-			})
+		fa_analyzer::lower::calls::reference_owner_position(self.types(), sig) == Some(position)
 	}
 
 	/// The omitted argument points at the first field. The callee sets

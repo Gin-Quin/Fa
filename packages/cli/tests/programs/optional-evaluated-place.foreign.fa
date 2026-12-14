@@ -1,0 +1,41 @@
+type Resource = {
+	value: Integer
+	function bump = (self) mutates self => { self.value += 1 }
+	function read = (self): Integer => self.value
+	function destroy = (self) => console.log("drop", self.value)
+}
+
+mutable calls = 0
+function next = (index: Integer): Integer mutates calls => {
+	calls += 1
+	index
+}
+
+function fresh = (number: Integer): Resource? => if number > 0 { Resource { value = number } } else { none }
+
+function run = () throws IndexError mutates calls => {
+	console.log("temporary", fresh(5)?.read(), fresh(0)?.read())
+	fresh(6)?.bump()
+	mutable items: Array<Resource?> = [Resource { value = 1 }, none]
+	(try items[next(0)])?.bump()
+	console.log("value", items[0]?.value, "calls", calls)
+	let read = (try items[next(0)])?.read()
+	console.log("read", read, "calls", calls)
+	(try items[next(1)])?.bump()
+	let absent = (try items[next(1)])?.read()
+	console.log("absent", absent, "calls", calls)
+	use missing = items.get(2)
+	console.log("missing", missing?.read())
+	(try items[next(2)])?.bump()
+}
+do { run() catch _error => console.log("error", calls) }
+
+-- prints: temporary 5 none
+-- prints: drop 5
+-- prints: drop 7
+-- prints: value 2 calls 1
+-- prints: read 2 calls 2
+-- prints: absent none calls 4
+-- prints: missing none
+-- prints: drop 2
+-- prints: error 5

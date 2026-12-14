@@ -1,0 +1,33 @@
+-- skip-target: native wasm native-freestanding (calling an optional async function field is unsupported)
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy", self.name)
+}
+
+type Picker = {
+	pick: async (holders: Array<Holder>) => Holder in holders throws IndexError
+	make: async () => Holder
+}
+
+function first = (holders: Array<Holder>): Holder in holders throws IndexError => try holders[0]
+function create = (): Holder => Holder { name = "fresh" }
+
+async function optional = (maybe: Picker?, holders: Array<Holder>) throws IndexError => {
+	console.log("optional", (try await maybe?.pick(holders))?.name ?? "none")
+	let name = (await maybe?.make())?.name
+	console.log("owned", name ?? "none")
+}
+
+let holders = [Holder { name = "kept" }]
+let picker = Picker { pick = first, make = create }
+try await optional(picker, holders)
+try await optional(none, holders)
+console.log("still", holders[0].name)
+
+-- prints: optional kept
+-- prints: destroy fresh
+-- prints: owned fresh
+-- prints: optional none
+-- prints: owned none
+-- prints: still kept
+-- prints: destroy kept

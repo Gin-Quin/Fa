@@ -1978,14 +1978,10 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 
 		// `value?.a.b`: the members after an optional access continue its chain
-		if let View::OptionalAccess {
-			target: inner,
-			members: before,
-		} = self.view(target)
+		if matches!(self.view(target), View::OptionalAccess { .. })
 			&& matches!(self.node_repr(node)?, Repr::Optional(_))
 		{
-			let chain: Vec<NodeId> = before.iter().chain(members.iter()).collect();
-			return self.optional_chain(node, inner, &chain);
+			return self.optional_access(node, target, members);
 		}
 		// `Color.red`, `E.Boom`: a member of a nominal type; after types
 		// declared inside types (`Database.OpenError.Failed`,
@@ -2236,20 +2232,20 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	pub(crate) fn optional_access(
 		&mut self,
 		node: NodeId,
-		target: NodeId,
+		mut target: NodeId,
 		members: NodeList<'_>,
 	) -> Result<Val<'ctx>, Error> {
-		let members: Vec<NodeId> = members.iter().collect();
-		self.optional_chain(node, target, &members)
-	}
-
-	/// The members of an optional chain applied to its target.
-	fn optional_chain(
-		&mut self,
-		node: NodeId,
-		target: NodeId,
-		members: &[NodeId],
-	) -> Result<Val<'ctx>, Error> {
+		// An outer optional access tests the same absence even across
+		// parentheses. Walk back to the owner before moving a field.
+		let mut chain: Vec<_> = members.iter().rev().collect();
+		while let View::OptionalAccess {
+			target: base,
+			members,
+		} = self.view(self.ungrouped(target))
+		{
+			chain.extend(members.iter().rev());
+			target = base;
+		}
 		let repr = self.node_repr(node)?;
 		let result = self.alloca(repr, "chain")?;
 		let none = self.convert(Val::none(), repr, node.index())?;
@@ -2267,20 +2263,35 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			self.builder.position_at_end(end);
 			return self.load(result);
 		}
+		// In an owning context each present payload passes its ownership
+		// down the chain. The ordinary field move drops its siblings.
+		let moving = self.flags(node).contains(NodeFlags::CONSUMED)
+			&& self.types().owns_unique(self.type_of(node))
+			&& self.is_temporary(value);
 		let mut current_type = self.type_of(target);
-		for &member in members {
-			value = self.present_or_exit(value, end)?;
+		for member in chain.into_iter().rev() {
+			let mut present = self.present_or_exit(value, end)?;
+			if moving {
+				self.transfer(value, present);
+				if let Repr::Rec(target) = present.repr {
+					let repr = self.repr_of(target, member.index())?;
+					present = self.convert(present, repr, member.index())?;
+				}
+			}
 			current_type = self.without_none(current_type);
-			(value, current_type) = self.apply_member(node, value, current_type, member)?;
+			(value, current_type) = self.apply_member(node, present, current_type, member)?;
 		}
-		if let Repr::None = value.repr {
-			self.builder.build_unconditional_branch(end)?;
-		} else {
+		if value.repr != Repr::None {
+			let value = self.convert(value, repr, node.index())?;
+			if moving {
+				self.unregister(value);
+			}
 			self.store(result, value, node)?;
-			self.builder.build_unconditional_branch(end)?;
 		}
+		self.builder.build_unconditional_branch(end)?;
 		self.builder.position_at_end(end);
-		self.load(result)
+		let value = self.load(result)?;
+		Ok(if moving { self.fresh(value) } else { value })
 	}
 
 	/// `value?.a.method(…)`: `none` when the value (or an optional along the
@@ -2292,6 +2303,53 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		members: NodeList<'_>,
 	) -> Result<Val<'ctx>, Error> {
 		self.optional_invocation(node, target, members, |this| this.call_present(node))
+	}
+
+	/// The guard and the method share the same lookup, including its
+	/// effects. A fresh receiver needs a place too if the method can
+	/// change what the statement will drop.
+	fn optional_target(
+		&mut self,
+		target: NodeId,
+		method: NodeId,
+	) -> Result<(Val<'ctx>, Option<Slot<'ctx>>), Error> {
+		if !self.is_place(target) {
+			let value = self.expr(target)?;
+			if self.is_temporary(value)
+				&& self.changed_parameters(self.type_of(method)).contains(&0)
+			{
+				let slot = self.alloca(value.repr, "receiver")?;
+				self.store(slot, value, target)?;
+				self.unregister(value);
+				self.cleanups
+					.borrow_mut()
+					.push(super::ownership::Cleanup::TemporarySlot(slot));
+				return Ok((value, Some(slot)));
+			}
+			return Ok((value, None));
+		}
+		let mut inner = target;
+		while let View::Try(value) | View::Group(value) = self.view(inner) {
+			inner = value;
+		}
+		self.track_read(inner)?;
+		let slot = self.place(inner)?;
+		let nullable = match self.view(inner) {
+			View::Call { .. } => {
+				self.notify_call(inner)?;
+				true
+			}
+			View::Name(_) => matches!(self.analysis.resolution(inner),
+				Resolution::Local(symbol) if self.nullable_reference(symbol)),
+			_ => false,
+		};
+		let repr = self.node_repr(inner)?;
+		let value = if nullable && matches!(repr, Repr::Optional(_)) {
+			self.optional_element(slot.pointer, slot.repr, inner)?
+		} else {
+			self.load(slot)?
+		};
+		Ok((self.narrow_to(value, repr, inner)?, Some(slot)))
 	}
 
 	pub(super) fn optional_invocation(
@@ -2313,7 +2371,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		let end = self.append_block("end_chain");
-		let mut value = self.expr(target)?;
+		let (mut value, place) = self.optional_target(target, members.last().expect("a method"))?;
 		if value.repr == Repr::Never {
 			return Ok(value);
 		}
@@ -2326,7 +2384,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		let receiver = self.present_or_exit(value, end)?;
 		let called = self.region(result.map(|_| repr), node, |this| {
-			this.pending_receiver = Some(receiver);
+			this.pending_receiver = Some((receiver, place));
 			let called = invoke(this);
 			this.pending_receiver = None;
 			called
@@ -2412,7 +2470,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The receiver of a method call `a.b.method(…)`: `a.b`.
 	pub(crate) fn receiver(&mut self, call: NodeId) -> Result<Val<'ctx>, Error> {
-		if let Some(value) = self.pending_receiver.take() {
+		if let Some((value, _)) = self.pending_receiver.take() {
 			return Ok(value);
 		}
 		let View::Call { mut callee, .. } = self.view(call) else {

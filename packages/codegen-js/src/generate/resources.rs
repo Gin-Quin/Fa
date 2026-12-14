@@ -36,12 +36,17 @@ impl Generator<'_> {
 		}
 	}
 
+	pub(super) fn provider_binding(&self, node: NodeId) -> Option<&str> {
+		let (target, owner) = self.fcx.provider_owner.as_ref()?;
+		(*target == node).then_some(owner)
+	}
+
 	/// A temporary of its statement holding a resource (a printed value, an
 	/// argument, a `when` subject, the base of `give(1)?.value`): kept in a
 	/// variable that the statement (its guard frame) drops at its end, and
 	/// clears, which a branch that didn't run leaves `undefined`.
 	pub(crate) fn statement_temporary(&mut self, node: NodeId, value: Expr) -> Expr {
-		if self.guard_frames.is_empty() {
+		if self.guard_frames.is_empty() || self.provider_binding(node).is_some() {
 			return value;
 		}
 		let Some(drop) = self.temporary_resource_drop(node) else {
@@ -677,12 +682,17 @@ impl Generator<'_> {
 			|| self.is_module_value(symbol) && self.moving_reads().0.contains(&node)
 				&& (self.owns_resource(symbol) || self.contains_task(info.ty))
 		{
-			let temp = self.inline_temp();
-			let text = format!("({temp} = {0}, {0} = undefined, {temp})", read.text);
-			Expr::new(text, Prec::Primary)
+			self.take_read(read)
 		} else {
 			read
 		}
+	}
+
+	/// Move out of a stable place. Its owner's drop skips the empty slot.
+	pub(super) fn take_read(&mut self, read: Expr) -> Expr {
+		let temp = self.inline_temp();
+		let place = read.text;
+		Expr::primary(format!("({temp} = {place}, {place} = undefined, {temp})"))
 	}
 
 	/// A field holding a resource or a task moved out of its local
@@ -708,13 +718,8 @@ impl Generator<'_> {
 		} else {
 			self.access_chain(n, target, before)
 		};
-		let name = Self::property(self.text(last));
-		let temp = self.inline_temp();
-		let container = container.primary_text();
-		Some(Expr::new(
-			format!("({temp} = {container}.{name}, {container}.{name} = undefined, {temp})"),
-			Prec::Primary,
-		))
+		let read = self.apply_member(container, last);
+		Some(self.take_read(read))
 	}
 
 	/// A field read out of a new value holding a resource (`open().handle`,
@@ -781,7 +786,11 @@ impl Generator<'_> {
 		receiver: Expr,
 	) -> (Expr, Option<String>) {
 		let target = match self.view(callee) {
-			View::Access { target, members } if members.len() == 1 => self.strip_groups(target),
+			View::Access { target, members }
+				if members.len() == 1 && self.provider_binding(target).is_none() =>
+			{
+				self.strip_groups(target)
+			}
 			_ => return (receiver, None),
 		};
 		// a detached task takes its receiver (`take_argument`)
@@ -796,6 +805,10 @@ impl Generator<'_> {
 		let Some(drop) = self.drop_function(self.type_of(target)) else {
 			return (receiver, None);
 		};
+		self.hold_base(receiver, drop)
+	}
+
+	pub(super) fn hold_base(&mut self, receiver: Expr, drop: String) -> (Expr, Option<String>) {
 		let temp = self.inline_temp();
 		let receiver = Expr::new(
 			format!("({temp} = {})", receiver.at(Prec::Assign)),

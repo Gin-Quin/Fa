@@ -1020,7 +1020,14 @@ impl Generator<'_> {
 		if let Some(slice) = self.slice(target, index) {
 			return slice;
 		}
-		let values = self.in_order(&[target, index], |g, node| g.expr(node));
+		let values = self.in_order(&[target, index], |g, node| {
+			let value = g.expr(node);
+			if node == target && matches!(g.types.kind(g.type_of(node)), TypeKind::Collection(..)) {
+				g.statement_temporary(node, value)
+			} else {
+				value
+			}
+		});
 		let (container, position) = (&values[0], &values[1]);
 		if let TypeKind::Collection(CollKind::Map | CollKind::GrowingMap, _, key) =
 			self.types.kind(self.type_of(target))

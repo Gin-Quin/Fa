@@ -2294,6 +2294,53 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.optional_invocation(node, target, members, |this| this.call_present(node))
 	}
 
+	/// The guard and the method share the same lookup, including its
+	/// effects. A fresh receiver needs a place too if the method can
+	/// change what the statement will drop.
+	fn optional_target(
+		&mut self,
+		target: NodeId,
+		method: NodeId,
+	) -> Result<(Val<'ctx>, Option<Slot<'ctx>>), Error> {
+		if !self.is_place(target) {
+			let value = self.expr(target)?;
+			if self.is_temporary(value)
+				&& self.changed_parameters(self.type_of(method)).contains(&0)
+			{
+				let slot = self.alloca(value.repr, "receiver")?;
+				self.store(slot, value, target)?;
+				self.unregister(value);
+				self.cleanups
+					.borrow_mut()
+					.push(super::ownership::Cleanup::TemporarySlot(slot));
+				return Ok((value, Some(slot)));
+			}
+			return Ok((value, None));
+		}
+		let mut inner = target;
+		while let View::Try(value) | View::Group(value) = self.view(inner) {
+			inner = value;
+		}
+		self.track_read(inner)?;
+		let slot = self.place(inner)?;
+		let nullable = match self.view(inner) {
+			View::Call { .. } => {
+				self.notify_call(inner)?;
+				true
+			}
+			View::Name(_) => matches!(self.analysis.resolution(inner),
+				Resolution::Local(symbol) if self.nullable_reference(symbol)),
+			_ => false,
+		};
+		let repr = self.node_repr(inner)?;
+		let value = if nullable && matches!(repr, Repr::Optional(_)) {
+			self.optional_element(slot.pointer, slot.repr, inner)?
+		} else {
+			self.load(slot)?
+		};
+		Ok((self.narrow_to(value, repr, inner)?, Some(slot)))
+	}
+
 	pub(super) fn optional_invocation(
 		&mut self,
 		node: NodeId,
@@ -2313,7 +2360,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		let end = self.append_block("end_chain");
-		let mut value = self.expr(target)?;
+		let (mut value, place) = self.optional_target(target, members.last().expect("a method"))?;
 		if value.repr == Repr::Never {
 			return Ok(value);
 		}
@@ -2326,7 +2373,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 		let receiver = self.present_or_exit(value, end)?;
 		let called = self.region(result.map(|_| repr), node, |this| {
-			this.pending_receiver = Some(receiver);
+			this.pending_receiver = Some((receiver, place));
 			let called = invoke(this);
 			this.pending_receiver = None;
 			called
@@ -2412,7 +2459,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// The receiver of a method call `a.b.method(…)`: `a.b`.
 	pub(crate) fn receiver(&mut self, call: NodeId) -> Result<Val<'ctx>, Error> {
-		if let Some(value) = self.pending_receiver.take() {
+		if let Some((value, _)) = self.pending_receiver.take() {
 			return Ok(value);
 		}
 		let View::Call { mut callee, .. } = self.view(call) else {

@@ -178,6 +178,10 @@ Many collection operations come in both forms: `items[index]` throws `IndexError
 :::implementation
 ## Implementation details
 
+### Native and WebAssembly
+
+An optional method call evaluates the target once. The present branch borrows the same place that supplied the guard, including the slot of an indexed item. A mutable temporary receiver gets a slot whose final value is destroyed at statement end.
+
 ### JavaScript
 
 - `none` is `undefined`. Since `T??` is `T?`, there is a single absence and no optional is ever boxed. `??` uses the JavaScript operator. An absent optional field is written explicitly as `undefined` to keep the shape of the object stable. No other Fa value is `null` or `undefined`.

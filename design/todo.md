@@ -507,9 +507,6 @@ The following IDs identify earlier task proposals. Verify dated findings against
 - **The receiver of a `?.` call is checked as if it may not run (minor, false refusal; found by the review of task-false-refusals, 2026-12-06).**
   `stopAndFind(task)?.run(0)`, where `stopAndFind` only cancels its task: the receiver always runs, but `BodyCx::optional_arguments` is raised around the whole `check_runtime_call` (callee included), so the task isn't ended and the next write gets `REF013` (the base refuses it too). Raise it only around the arguments. Program: `design/reviews/repros/task-false-refusals/review-2b/optional-receiver.fa`.
 
-- **Natively, a mutating method called through `?.` on a target that is not pure changes a copy, destroyed as well.**
-  `(try items[next()])?.bump()` (`next` has an effect): Bun `value 2 calls 1`, one `drop 2`; native `drop 2` (the copy), `value 1 calls 1`, `drop 1`. `receiver_place` (`lower/references.rs`) evaluates the target again, so it answers only a pure one (`pure`, `lower/edits.rs`); this needs the target's place from `optional_invocation` itself. Evaluating the target again also costs a second lookup for a read-only method on an indexed target (`(try table[key])?.sum()`: two hash lookups at -O0, `review-1/e1-read-only-twice.fa`); the same fix removes it. Program: `design/reviews/repros/native-optional-union-arguments/impure-target.foreign.fa`.
-
 - **Borrow a member through an optional union.**
   Native and wasm destroy the borrowed resource with the box and again with its owner. The resource must remain live until its owner is dropped, also through a function value. See `design/reviews/repros/native-optional-union-arguments/review-1/c1-function-value.foreign.fa` and `design/reviews/repros/native-optional-union-arguments/review-1/c2-member-to-optional-union.foreign.fa`.
 

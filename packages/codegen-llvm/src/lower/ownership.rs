@@ -63,6 +63,8 @@ pub(crate) enum Cleanup<'ctx> {
 	DefaultOwner(Slot<'ctx>, PointerValue<'ctx>),
 	/// A temporary, dropped at the end of its statement.
 	Temp(Val<'ctx>),
+	/// A statement temporary that a method can change in place.
+	TemporarySlot(Slot<'ctx>),
 	/// A view of a `GrowingArray` as an array (its items not owned): its
 	/// block and header freed at the end of its statement, with this item size.
 	Shallow(PointerValue<'ctx>, IntValue<'ctx>),
@@ -2298,7 +2300,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				)?;
 				Ok(())
 			}
-			Cleanup::Local(slot) => {
+			Cleanup::Local(slot) | Cleanup::TemporarySlot(slot) => {
 				if matches!(slot.repr, Repr::Row(_)) {
 					self.emit_drop(self.load_for_drop(slot)?)
 				} else {
@@ -2390,6 +2392,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				}
 				Cleanup::Shallow(..)
 				| Cleanup::Release(_, true)
+				| Cleanup::TemporarySlot(..)
 				| Cleanup::DefaultOwner(..)
 				| Cleanup::TaskView(..) => {
 					if !self.terminated() {

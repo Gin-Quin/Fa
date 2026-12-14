@@ -28,7 +28,11 @@ impl Generator<'_> {
 		} else {
 			self.expr_raw(n)
 		};
-		self.sink(n, value)
+		let value = self.sink(n, value);
+		if let Some(owner) = self.provider_binding(n) {
+			return Expr::primary(format!("({owner} = {})", value.at(Prec::Assign)));
+		}
+		value
 	}
 
 	/// The JavaScript of an expression, without the conversion at its sink.

@@ -63,7 +63,9 @@ pub(crate) enum Cleanup<'ctx> {
 	DefaultOwner(Slot<'ctx>, PointerValue<'ctx>),
 	/// A temporary, dropped at the end of its statement.
 	Temp(Val<'ctx>),
-	/// A statement temporary that a method can change in place.
+	/// A temporary lent through a provided reference, until the block ends.
+	Provider(Val<'ctx>),
+	/// A statement temporary that a call can change in place.
 	TemporarySlot(Slot<'ctx>),
 	/// A view of a `GrowingArray` as an array (its items not owned): its
 	/// block and header freed at the end of its statement, with this item size.
@@ -2138,13 +2140,14 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
-	/// Stops dropping a slot registered with `Cleanup::Local` (a value built
-	/// by a loop whose callbacks may throw, owned by its result now).
+	/// Stop dropping a slot when its value has moved to another owner.
 	pub(crate) fn forget_local(&self, slot: Slot<'ctx>) {
 		let mut cleanups = self.cleanups.borrow_mut();
-		if let Some(position) = cleanups.iter().rposition(
-			|cleanup| matches!(cleanup, Cleanup::Local(local) | Cleanup::Flagged(local, _) if local.pointer == slot.pointer),
-		) {
+		if let Some(position) = cleanups.iter().rposition(|cleanup| {
+			matches!(cleanup,
+				Cleanup::Local(local) | Cleanup::Flagged(local, _) | Cleanup::TemporarySlot(local)
+					if local.pointer == slot.pointer)
+		}) {
 			cleanups.remove(position);
 		}
 	}
@@ -2279,7 +2282,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// Emits the drop of a cleanup entry.
 	pub(super) fn drop_entry(&self, entry: Cleanup<'ctx>) -> Result<(), Error> {
 		match entry {
-			Cleanup::Temp(value) => self.emit_drop(value),
+			Cleanup::Temp(value) | Cleanup::Provider(value) => self.emit_drop(value),
 			Cleanup::TaskView(record, size) => {
 				self.builder.build_call(
 					self.runtime.free()?,

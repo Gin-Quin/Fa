@@ -114,7 +114,7 @@ codes! {
 	REF001 = "REF001", Error, ["E-DECL-16", "EF032"], "use of a reference that is definitely invalidated";
 	REF002 = "REF002", Error, [], "use of a reference that is maybe invalidated (after a branch or a loop)";
 	REF003 = "REF003", Error, [], "use x again while the existing x is valid";
-	REF004 = "REF004", Error, ["E-DECL-7", "REF017"], "use / reuse on something that is neither a place nor a reference-returning call";
+	REF004 = "REF004", Error, ["E-DECL-7", "REF017"], "a reference needs a place or an explicit unique owner";
 	REF005 = "REF005", Error, ["E-DECL-18"], "reuse on a name that is not a mutable use";
 	REF006 = "REF006", Error, ["E-DECL-17"], "reuse (or an annotated use) with a different type or owner";
 	REF007 = "REF007", Error, ["E-DECL-12"], "use x again while x is a mutable use";

@@ -355,24 +355,6 @@ impl Generator<'_> {
 		Some((Expr::primary(value), map))
 	}
 
-	pub(super) fn is_reference_owner_argument(&self, call: NodeId, value: NodeId) -> bool {
-		let View::Call { callee, .. } = self.view(call) else {
-			return false;
-		};
-		let TypeKind::Function(sig) = self.types.kind(self.type_of(callee)) else {
-			return false;
-		};
-		let Some(path) = self.types.sig(sig).reference else {
-			return false;
-		};
-		let index = match self.types.path_data(path).0.root {
-			PathRoot::Param(index) => index as usize,
-			PathRoot::SelfParam => 0,
-			_ => return false,
-		};
-		matches!(self.analysis.call(call).and_then(|info| info.arguments.get(index)), Some(Argument::Given(node)) if *node == value)
-	}
-
 	pub(super) fn reference_pair_slot(
 		&self,
 		call: NodeId,

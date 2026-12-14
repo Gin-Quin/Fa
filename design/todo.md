@@ -158,11 +158,6 @@ The following IDs identify earlier task proposals. Verify dated findings against
   `growBox(try pick(if flag { boxes } else { others }))` with `pick` returning `Box in boxes` and `growBox` declaring `mutates box`: no `EF012`; Bun and native agree (`1 1`), the push went into the conditional's copy. `lost_temporary`'s walk to the root stops at the call; following `reference_argument` from a reference call to its argument would judge it. `design/reviews/repros/conditional-remaining-forms/reference-call-of-conditional.fa`.
 - **A member or an item of a literal given to a mutated parameter is accepted, while the same of a conditional of literals is `EF012`.**
   `grow(Box { items = [] }.items)`, `grow([["l"]][0])`; `defining-functions.md` says a literal is a temporary whatever it builds. One word in `lost_temporary` (`None if literal => (vec![root], false)`), with a count of the newly refused files. `design/reviews/repros/conditional-remaining-forms/literal-member.fa`.
-- **On Bun, the item read from a fresh array and a fresh conditional `?.` target are never destroyed.**
-  `[make("i1")][0].name`, `(try (if flag { [make("i2")] } else { [make("i3")] })[0]).name` and `(if flag { make("o1") } else { none })?.name`: Bun prints no `destroy`, native destroys each once (`destroy o1` before the line prints: the name was copied, so nothing destroyed is read). A `?.` target returned by a call (`maybe(flag)?.name`) is destroyed on Bun. Program: `design/reviews/repros/conditional-remaining-forms/fresh-index-optional.foreign.fa`.
-- **On Bun, a fresh unique value given to a built-in's parameter that borrows is never destroyed.**
-  `holders.includes(make("i1"))` on a type with `destroy`: natively `destroy i1` runs once after the call, on Bun never (`design/reviews/repros/conditional-value-everywhere/builtin-fresh.foreign.fa`). JavaScript leaves the temporary of a built-in's borrowed argument to no owner; it should end it after the call as it does for a declared function's (`unique-conditional-fresh.foreign.fa`).
-
 ### Unions and patterns
 
 - **Natively, a collection of wider objects is not converted to the collection of the narrower ones.**
@@ -369,8 +364,6 @@ The following IDs identify earlier task proposals. Verify dated findings against
 - **A `mutable` declared in a module-level loop or block is module-level for `proved_local` (unknown-code-is-everything, 2026-12-10).** `is_module_level` looks for a function scope only, so the fix "change a copy, then assign it back" works only inside a function (`unknown-code-changed-accepted.fa`); a block's value can't be named by a function declared outside it.
 - **At compile time, a result borrowed from a variadic `mutates` parameter itself stops the evaluation.**
   `firstOf = (...values: Counter): Counter in values throws IndexError mutates values`, which bumps each item and returns `try values[0]`, then `let chosen = try firstOf(first)`: Bun and native print `2 2`. The static stops with `META005` ("`none` can't be indexed"): `chosen` designates the caller's temporary array, which the write-back empties (`changed_items`, `comptime/lower.rs`). On the base it gave `2 1` silently. An exact fix needs the array's items to designate their places; at least the message should say what is unsupported. `design/reviews/repros/variadic-mutates-leftovers/review-2/result-in-values.fa`. The form that fixes it (cleanup audit 2026-12-10c, question 1, confirmed by the audits of 2026-12-11): the write-back done by the machine where the callee's frame is popped (an `Arg` whose items are evaluated as places), which removes `changed_items` and `written_back` of `comptime/lower.rs` (about +60 −100, read from the machine's code, not written): take it with this entry, with a net negative limit. Not items borrowed in the array: a `Reference` is never an owned value (`interpreter/src/references.rs`), and every reader of an array's items would have to follow it.
-- **Natively, a temporary given to a parameter passed by pointer is never destroyed when a later argument fails.**
-  `change(make(70), try failing())`: Bun prints `drop 70`, native nothing, `--leak-check` reports 3 blocks (`WriteBack::Temporary`'s slot owns the value until the write-back, `lower/references.rs`). `design/reviews/repros/variadic-items-only/review-1/temporary-then-failing-argument.foreign.fa`.
 - **Check a writable field at function conversion.**
   A wider parameter permits an incompatible write to `inner` through an adapter. Report `STR004` at conversion as for the direct call. Both Bun and native still print `changed big 0` for `design/reviews/repros/native-value-conversions/review-1/nested-change.fa`. Compare `design/reviews/repros/native-value-conversions/review-1/nested-value-call.fa`.
 - **Spreads into variadic parameters.**
@@ -378,6 +371,8 @@ The following IDs identify earlier task proposals. Verify dated findings against
 
 ### Calls, callbacks and generic lifetimes
 
+- **A native call through a function value drops a writable temporary’s original contents.**
+  In `design/reviews/repros/safety5-owners/after-change.foreign.fa` and `design/reviews/repros/safety5-owners/async.foreign.fa`, the direct call drops 11. The indirect calls drop 20 and 30 on native, where Bun drops the expected 21 and 31. Give the function value the same writable slot that the statement drops, including on failure and across a wait.
 - **JavaScript drops nothing when an iterator fails between `reduce` calls.**
   `[1, 2, 3].values().map(item).reduce(step, pair(40))` where `item(2)` throws and `Pair` holds a task and a resource: Bun and Node print `drop 40`, `caught`, never `drop 41` (every LLVM target prints both): the generated code delegates to the host iterator's `reduce`, with no cleanup of the accumulator it holds (`codegen-js` `generate/functions.rs:1660`). Program: `design/reviews/repros/native-started-union-and-reduce/review-1/iterator-error.foreign.fa`.
 - **`copy` of a local union holding a task also reports a wrong `MEM002`.** `let held: Task<Integer> | Integer = start compute(6)`, `let other = copy held`: `MEM003` as it should, plus `MEM002` "`copy held` reaches `held` through a conditional or an optional chain", though `held` is a plain local. `design/reviews/repros/native-union-task/copy-union.fa`.
@@ -469,8 +464,6 @@ The following IDs identify earlier task proposals. Verify dated findings against
 - **`REF013` names the whole callee for a receiver of several members (held-references, 2026-11-25).** `table[0].cells.push(advance(table))` says `table[0].cells.push` is held: the receiver has no node of its own in a flattened member chain; the message wants `table[0].cells`.
 
 ### Moves, destruction and temporary values
-
-- **Keep the temporary owner of a provided reference alive.** In `design/reviews/repros/safety1-providers/through-direct.foreign.fa`, `provide Record = try head(values())` borrows the first element. Both engines destroy the temporary array before the read. Keep its owner until the providing block ends. Binding `values()` to a local first keeps the owner alive.
 
 - **Transfer a known unique tuple position.** Both named and temporary tuples currently give `MEM002`. Before enabling the [specified move](../documentation/advanced/memory-management.md#partial-field-moves), make the tuple drop its remaining items once and let the destination own the selected one. See the [indexed ownership case](../packages/analyzer/tests/cases/references/temporary-index-unique.foreign.fa).
 

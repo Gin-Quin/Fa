@@ -17,7 +17,7 @@
 
 use fa_analyzer::analysis::{Argument, NodeFlags};
 use fa_analyzer::ids::{NodeId, PathId, SymbolId, TypeId};
-use fa_analyzer::lower::copies::whole_result_inputs;
+use fa_analyzer::lower::copies::{provider_owner, whole_result_inputs};
 use fa_analyzer::modules::ResultBorrow;
 use fa_analyzer::symbols::{Resolution, SymbolKind};
 use fa_analyzer::syntax::View;
@@ -51,8 +51,8 @@ pub(crate) enum WriteBack<'ctx> {
 		owner: Option<Slot<'ctx>>,
 		publish: Option<(Slot<'ctx>, Slot<'ctx>, ViewMember)>,
 	},
-	/// The argument wasn't a place: the changed value is a temporary of the
-	/// statement.
+	/// A writable statement temporary. A variadic call takes its contents
+	/// into the array instead of writing them back to the slot.
 	Temporary(Slot<'ctx>),
 	/// Copy each item back before projecting any converted arguments.
 	Items {
@@ -73,12 +73,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	/// When a result borrows a default, the caller provides the owner's
 	/// storage. A supplied argument still denotes its ordinary place.
 	pub(super) fn result_owner(&self, sig: fa_analyzer::types::FnSig, position: usize) -> bool {
-		sig.reference
-			.is_some_and(|path| match self.types().path_data(path).0.root {
-				PathRoot::Param(index) => index as usize == position,
-				PathRoot::SelfParam => position == 0,
-				_ => false,
-			})
+		fa_analyzer::lower::calls::reference_owner_position(self.types(), sig) == Some(position)
 	}
 
 	/// The omitted argument points at the first field. The callee sets
@@ -597,6 +592,17 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		}
 	}
 
+	fn argument_slot(&mut self, node: NodeId) -> Result<Option<Slot<'ctx>>, Error> {
+		if self.is_place(node) {
+			return self.place(node).map(Some);
+		}
+		if self.frame().provider_owner == Some(node) {
+			self.frame_mut().provider_owner = None;
+			return self.provided_slot(node);
+		}
+		Ok(None)
+	}
+
 	/// The pointer given for a parameter passed by pointer: the argument's
 	/// place (`node`, or the receiver of the method call `call`), a view of
 	/// it of the parameter's representation, or a temporary.
@@ -634,8 +640,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 		}
 		let place = match node {
-			Some(node) if self.is_place(node) => Some(self.place(node)?),
-			Some(_) => None,
+			Some(node) => self.argument_slot(node)?,
 			None => self.receiver_place(call)?,
 		};
 		let Some(place) = place else {
@@ -681,10 +686,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 			}
 			let slot = self.alloca(repr, "argument")?;
 			self.store(slot, value, node.unwrap_or(call))?;
-			return Ok((
-				slot.pointer,
-				(!borrowed).then_some(WriteBack::Temporary(slot)),
-			));
+			if borrowed {
+				return Ok((slot.pointer, None));
+			}
+			// Own the slot before a later argument can fail. The call
+			// changes what it holds, and the statement drops the final value.
+			self.cleanups
+				.borrow_mut()
+				.push(super::ownership::Cleanup::TemporarySlot(slot));
+			return Ok((slot.pointer, Some(WriteBack::Temporary(slot))));
 		};
 		self.place_view(call, node, place, repr, borrowed, None)
 	}
@@ -958,10 +968,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 	pub(crate) fn write_back(&mut self, write_back: &WriteBack<'ctx>) -> Result<(), Error> {
 		match *write_back {
 			WriteBack::TaskView { .. } => unreachable!("a task writes its view at its end"),
-			WriteBack::Temporary(slot) => {
-				let value = self.load(slot)?;
-				self.fresh(value);
-			}
+			WriteBack::Temporary(_) => {}
 			WriteBack::Items {
 				array,
 				item,
@@ -1127,10 +1134,9 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		{
 			return Ok(Some(slot));
 		}
-		if !self.is_place(target) {
+		let Some(slot) = self.argument_slot(target)? else {
 			return Ok(None);
-		}
-		let slot = self.place(target)?;
+		};
 		let slot = self.place_members(slot, self.type_of(target), members.iter().take(count))?;
 		Ok(Some(slot))
 	}
@@ -1444,7 +1450,11 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	fn provided_slot(&mut self, value: NodeId) -> Result<Option<Slot<'ctx>>, Error> {
 		if self.is_place(value) {
-			return self.place(value).map(Some);
+			let owner = provider_owner(self.tree, self.analysis, self.types(), value);
+			let outer = self.frame_mut().provider_owner.replace(owner);
+			let slot = self.place(value);
+			self.frame_mut().provider_owner = outer;
+			return slot.map(Some);
 		}
 		// An item borrows its array. Own the array for the block, before
 		// evaluating the index so that a failed lookup drops it too.

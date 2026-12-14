@@ -131,6 +131,28 @@ fn unwrap_value(tree: &TypedSyntaxTree, mut node: NodeId) -> NodeId {
 	node
 }
 
+/// Follow a provided item back through lookups and reference returns.
+/// A temporary at this root belongs to the providing block.
+pub fn provider_owner(
+	tree: &TypedSyntaxTree,
+	analysis: &Analysis,
+	types: &TypeStore,
+	mut value: NodeId,
+) -> NodeId {
+	loop {
+		let node = unwrap_value(tree, value);
+		let target = match syntax::view(tree, node) {
+			View::Index { target, .. } => Some(target),
+			View::Access { target, .. } if !is_temporary(tree, analysis, types, node) => {
+				Some(target)
+			}
+			_ => super::calls::reference_owner_argument(tree, analysis, types, node),
+		};
+		let Some(target) = target else { return value };
+		value = target;
+	}
+}
+
 /// Whether a value, its groups and `try` stripped (a `try` of a place is
 /// the place), is a conditional, a block, a loop or `do`: a value of its
 /// own, never a place a call is lent.

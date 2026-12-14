@@ -1,0 +1,7 @@
+namespace store = {
+    mutable numbers: Array<Integer> = [1, 2, 3]
+}
+function read = (): Integer => store.numbers.length
+console.log(read())
+store.numbers.clear()
+console.log(read())

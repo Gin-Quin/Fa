@@ -1,0 +1,5 @@
+namespace store = {
+    mutable numbers: Array<Integer> = [1, 2, 3]
+    let saved = numbers.length
+}
+console.log(store.saved)

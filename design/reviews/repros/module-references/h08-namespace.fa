@@ -1,3 +1,4 @@
+-- refused: REF023
 namespace store = {
 	mutable numbers: Array<Integer> = [1, 2, 3]
 	use first = numbers.get(0)

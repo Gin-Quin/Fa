@@ -1,0 +1,5 @@
+namespace store = {
+	mutable source = 1
+	use copyOf = source
+}
+console.log(store.copyOf)

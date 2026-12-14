@@ -4,6 +4,7 @@ priority: P1
 milestone: alpha
 area: Ownership
 depends-on:
+  - "[[Analyze local functions in specialized key loops]]"
   - "[[Combine edits and target changes during incremental analysis]]"
   - "[[Preserve target diagnostics through quiet analysis]]"
 tags:
@@ -24,4 +25,4 @@ The LLVM harness already passes the freestanding variant. [The session](../../pa
 
 [Implementation order and acceptance criteria](../reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices) · [Ownership snapshots](../archive/README.md#ownership-snapshots)
 
-Recheck both prerequisite cases with worker and pool creation on wasm and native-freestanding. Switching targets must discard stale results, including cached compile-time evaluations and interfaces, without scanning every cache once for each source file. Repeating the current target must preserve valid work.
+Recheck the prerequisite cases with worker and pool creation on wasm and native-freestanding. Switching targets must discard stale results, including cached compile-time evaluations and interfaces, without scanning every cache once for each source file. Repeating the current target must preserve valid work.

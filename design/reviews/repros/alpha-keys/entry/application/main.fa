@@ -1,0 +1,7 @@
+function logKeys = <Value, keys: Keys<Value>>(value: Value) => {
+	@for key in keys {
+		console.log(value[key])
+	}
+}
+type Data = { count: Integer }
+export function = (count: Integer) => logKeys<Data, { count }>(Data { count })

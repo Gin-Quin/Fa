@@ -4,6 +4,7 @@ priority: P1
 milestone: alpha
 area: JavaScript
 tags: [javascript, unions, runtime, ownership]
+depends-on: ["[[Preserve Range across JavaScript worker messages]]"]
 ---
 
 # Distinguish records from other JavaScript union members

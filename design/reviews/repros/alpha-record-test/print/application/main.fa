@@ -1,0 +1,11 @@
+export async function = () => {
+	mutable reader = Reader {}
+	console.log(1..5)
+	let base: Range | { start: Integer } = 1..5
+	console.log(base)
+	console.log(await reader.text(1..5))
+	console.log(await reader.make())
+	console.log(await reader.both(1..5))
+	console.log(await reader.both({ start = 1 }))
+	reader.stop()
+}

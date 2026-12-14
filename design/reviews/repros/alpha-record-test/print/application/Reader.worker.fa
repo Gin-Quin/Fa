@@ -1,0 +1,5 @@
+export type = {
+	function text = (self, value: Range): String => "{value}"
+	function make = (self): Range | { start: Integer } => 1..5
+	function both = (self, value: Range | { start: Integer }): String => "{value}"
+}

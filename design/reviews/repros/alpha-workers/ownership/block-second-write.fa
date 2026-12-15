@@ -1,3 +1,4 @@
+-- refused: REF013
 use { WorkerPool } = std.concurrency
 
 async function submit = (pool: WorkerPool<Member>) => {

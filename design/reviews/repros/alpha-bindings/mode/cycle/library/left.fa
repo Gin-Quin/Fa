@@ -1,0 +1,9 @@
+export namespace = {
+	async function step1 = (): Integer => await right.step2()
+	async function step3 = (): Integer => await right.step4()
+	async function step5 = (): Integer => await right.step6()
+	async function step7 = (): Integer => {
+		await std.time.sleep(1)
+		42
+	}
+}

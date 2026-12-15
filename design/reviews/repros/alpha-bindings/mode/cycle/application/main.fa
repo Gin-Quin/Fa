@@ -1,0 +1,3 @@
+export async function = () => {
+	console.log(library.right.step0())
+}

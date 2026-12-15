@@ -1,0 +1,8 @@
+async function load = (): Integer => {
+	await std.time.sleep(1)
+	42
+}
+function launch = () => { start load() }
+export async function = () => {
+	launch()
+}

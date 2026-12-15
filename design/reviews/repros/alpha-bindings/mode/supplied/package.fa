@@ -1,0 +1,2 @@
+-- refused: CONC010
+export = { name = "mode", targets = ["bun", "web", "wasm", "native"] }

@@ -1,0 +1,1 @@
+export = { name = "mode", targets = ["bun", "web", "wasm", "native"] }

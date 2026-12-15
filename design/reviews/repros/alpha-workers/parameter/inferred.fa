@@ -1,0 +1,9 @@
+use { Channel } = std.concurrency
+mutable sample = Burst {}
+async function useWorker = (worker: Type<sample>) => {
+	mutable values = Channel<Integer> { capacity = 4 }
+	await worker.send(values)
+	console.log(values.tryReceive())
+}
+await useWorker(sample)
+sample.stop()

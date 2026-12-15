@@ -1,0 +1,9 @@
+use { Channel } = std.concurrency
+export type = {
+	function send = (self, values: Channel<Integer>) => {
+		values.trySend(11)
+		values.trySend(12)
+		values.trySend(13)
+		values.close()
+	}
+}

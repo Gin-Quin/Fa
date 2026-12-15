@@ -1,0 +1,5 @@
+-- refused: E-TYPE-1
+function borrow = (_worker: Burst) => console.log(1)
+mutable worker = Burst {}
+borrow(worker)
+worker.stop()

@@ -1,0 +1,9 @@
+type Ticket = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Node = { ticket: Ticket, next: Node? }
+let _node = Node {
+	ticket = Ticket { value = 1 }
+	next = Node {
+		ticket = Ticket { value = 2 }
+		next = Node { ticket = Ticket { value = 3 } }
+	}
+}

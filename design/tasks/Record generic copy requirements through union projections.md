@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Ownership
@@ -33,3 +33,5 @@ For a map entry, follow the conversion from the actual pair to the map's key and
 Check the inner copy of the stored tuple on line 7 before introducing field or index reads. This copy alone can require the error on line 12. Keep lines 13 and 14 valid when following the outer projections.
 
 A later read of just the integer sibling still requires that earlier whole copy. A direct read of the integer alone does not. Repeat with a record. If the inner conversion itself discards the parameter, it contributes no copy requirement. Attribute each requirement to the copy that retained it, once.
+
+Before proceeding, check paths through optional fallback, erasure of a local error into `Error` and typed collection items. Require the exact retained data at every conversion. A compatible shape alone cannot decide which alternative was selected.

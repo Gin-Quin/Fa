@@ -26,3 +26,5 @@ The LLVM harness already passes the freestanding variant. [The session](../../pa
 [Implementation order and acceptance criteria](../reviews/ownership-wip-2026-11-15.md#34-ordered-focused-slices) · [Ownership snapshots](../archive/README.md#ownership-snapshots)
 
 Recheck the prerequisite cases with worker and pool creation on wasm and native-freestanding. Switching targets must discard stale results, including cached compile-time evaluations and interfaces, without scanning every cache once for each source file. Repeating the current target must preserve valid work.
+
+At `100928d0d`, extract the files of [submission order](../../packages/codegen-llvm/tests/programs/async-worker-submit-order.fa) and [available room](../../packages/codegen-llvm/tests/programs/async-worker-submit-room.fa). In each directory, `fa build main.fa --target=native-freestanding -O0` succeeds. The first executable terminates with signal 11 before printing anything. The second stops with status 101 waiting on an empty channel. Both require the same `CONC010` as on wasm. Preserve their hosted execution tests.

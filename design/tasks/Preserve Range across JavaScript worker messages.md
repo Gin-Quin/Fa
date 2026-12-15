@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: JavaScript
@@ -14,3 +14,5 @@ In [the predicate example](../reviews/repros/alpha-record-test/worker/applicatio
 On unmodified `1a904fba1` the [printing example](../reviews/repros/alpha-record-test/print/application/main.fa) prints `1..5` locally. In both directions a range stored in a union prints as a record with `start`, `end` and `includesEnd` on Bun and as `1..5` on native. An ordinary record must continue to print as a record.
 
 Preserve the runtime kind of a range through worker transport in both directions. Check both union alternatives, including nested values and a record with the same keys as a range.
+
+Check replacement of an existing range in worker state with a record that has exactly the same fields. Reading the stored field must give the record, equal to the input. Preserving the initial range exposes an assignment that keeps the old kind. Resolve replacement before changing transport.

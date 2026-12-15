@@ -1,0 +1,19 @@
+use { WorkerPool } = std.concurrency
+use { monotonic } = std.time
+
+async function main = () => {
+	mutable pool = WorkerPool<Member> { count = 1, state = Member { count = 0 }, timeout = 200 }
+	let warm = await pool.submit((member) => await member.number())
+	console.log(await warm catch _ => -1)
+	let result = await pool.submit((_member) => {
+		let end = monotonic() + 400 * 1000000
+		while monotonic() < end {}
+		42
+	})
+	console.log(await result catch _ => -1)
+	let count = await pool.submit((member) => await member.number())
+	console.log(await count catch _ => -1)
+	pool.shutdown()
+}
+
+await main()

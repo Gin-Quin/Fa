@@ -1,3 +1,4 @@
+-- refused: CONC001
 function run = (scale: Integer): Integer => {
 	mutable total = 0
 	let values = [1, 2, 3]

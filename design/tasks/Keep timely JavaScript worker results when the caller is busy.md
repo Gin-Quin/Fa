@@ -16,3 +16,5 @@ Apply the [timeout rule](../../documentation/advanced/concurrency.md#3-worker-po
 [Run a synchronous body](../reviews/repros/alpha-workers/drain/compute.fa) in a warmed pool with a 200 ms timeout. It computes for 400 ms and never invokes a method. On `1a904fba1` and `5fff5e1ba`, Bun and Node print 1, 42 and 2, accepting the late job and keeping the old state. Native prints 1, −1 and 1 at both levels, handling `WorkerTimeout` and using fresh state. At 20 ms all four runs print 1, 42 and 2. A deadline must cover the whole submitted function, including work before, between and after worker calls.
 
 For the synchronous body, check [native JIT termination](Keep%20native%20JIT%20code%20alive%20through%20the%20last%20worker%20exit.md) separately. The correct native lines alone do not establish a successful exit.
+
+Verify cancellation of the executing callback as well as the reported timeout. Suspend a submitted function on a receive from an empty local buffered channel. Expire it, then send 7. On `c823d22e8` the expired callback consumes the value and continues. The next live reader must receive 7 instead.

@@ -1,8 +1,9 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Tasks
+depends-on: ["[[End started JavaScript worker calls on a cancelled answer]]"]
 tags: [tasks, javascript, workers, cancellation, ownership, concurrency]
 ---
 

@@ -3,6 +3,7 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Tasks
+depends-on: ["[[Pass available JavaScript pool capacity to the next live submitter]]", "[[Drain queued jobs when a JavaScript worker pool shuts down]]", "[[Release shared guards when a JavaScript pool job expires]]"]
 tags: [tasks, javascript, concurrency, workers, cancellation]
 ---
 
@@ -15,3 +16,5 @@ On `1a904fba1` and `5fff5e1ba`, Bun and Node print 1 before the gate opens. The 
 A submitted function needs a [free worker](../../documentation/advanced/concurrency.md#3-worker-pools). Cancelling the caller's wait does not free a worker that is still executing a method. Release each worker exactly once after the operation finishes. Test both orders of cancellation and return, failure, a cancelled job still waiting in the queue, a second free worker and a replacement after a timeout. Preserve timely progress for unrelated jobs.
 
 Hold a reply that has been produced but has yet to reach the pool. With one worker and space for one queued job, the second submission must wait and the third must find a full queue. Distinguish cancellation while loading a method from cancellation after dispatch. An outstanding reply still occupies its worker even after its caller stops listening. A retired worker's late reply must leave its replacement and any new owner untouched.
+
+Before combining cancellation with an outstanding reply, verify that a waiting submitter can withdraw, shutdown drains the admitted queue and an expired worker releases its own guards. The last two must also hold when cancellation happens after method entry but before expiry.

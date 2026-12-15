@@ -1,0 +1,11 @@
+-- refused: MEM002
+let sample = Member {}
+type Choice = Union { Running = { worker: Type<sample> }, Idle = { count: Integer } }
+function show = (choice: Choice) => {
+	if choice is Choice.Idle {
+		let other = copy choice
+		console.log(other.count)
+	}
+}
+show(Choice.Idle { count = 42 })
+sample.stop()

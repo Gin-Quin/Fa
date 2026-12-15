@@ -1,0 +1,8 @@
+-- refused: MEM003
+type Choice = Union { Running = { worker: Task<Integer> }, Idle = { count: Integer } }
+function demo = (choice: Choice) => {
+	if choice is Choice.Idle {
+		console.log((copy choice).count)
+	}
+}
+demo(Choice.Idle { count = 42 })

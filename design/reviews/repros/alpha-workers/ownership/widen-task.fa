@@ -1,0 +1,4 @@
+-- refused: MEM003
+let count = 42
+let other: Task<Integer> | Integer = copy count
+console.log(other is Integer)

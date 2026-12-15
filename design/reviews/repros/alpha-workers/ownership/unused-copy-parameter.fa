@@ -1,0 +1,3 @@
+-- refused: MEM003
+function duplicate = <Item>(item: Item): Item | Integer => copy 42
+let _v = duplicate(Member {})

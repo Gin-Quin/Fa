@@ -1,0 +1,8 @@
+use { WorkerPool } = std.concurrency
+type Pool = WorkerPool<Member>
+type Row<Item> = { n: Integer, extra: Item | Pool }
+function project = <Item>(src: { row: Row<Item> }) => {
+	let out: { row: { n: Integer } } = { ...src }
+	console.log(out.row.n)
+}
+project<Task<Integer>>({ row = { n = 42, extra = start do { 1 } } })

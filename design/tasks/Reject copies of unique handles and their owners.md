@@ -3,7 +3,9 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Ownership
-depends-on: ["[[Record generic copy requirements through union projections]]"]
+depends-on:
+  - "[[Check generic copies of retained spread fields and items]]"
+  - "[[Check generic copies in destructuring patterns]]"
 tags: [ownership, checks, workers, concurrency, reactivity, tests]
 ---
 
@@ -17,4 +19,4 @@ Use the type of the data actually copied. Check a [plain integer stored in a wid
 
 Check two more positive cases. After [excluding the only worker member](../reviews/repros/alpha-workers/ownership/generic-mask.fa), both remaining members are empty. In [a record with an unrelated generic field](../reviews/repros/alpha-workers/ownership/generic-unrelated-field.fa), the other field is already known to be idle. Both print `true` on Bun, Node and native O0 and O3 with `a2895d6a0`. Both package analysis paths at `1d5becfb3` incorrectly add `MEM003`. Keep the selected members even when ownership of another part is unresolved. A [remaining worker possibility](../reviews/repros/alpha-workers/ownership/generic-possible-worker.fa) still needs a refusal.
 
-Check the [whole copies](Record%20every%20owned%20parameter%20in%20a%20whole%20copy.md) at the definition as well as at instantiation. An opaque field of type `Item | WorkerPool<Member>` can hold a pool even when `Item` is an integer. In contrast, a conversion of just the integer into that wider destination copies no pool. Require proof from the selected data. Keep current refusals while [generic union payloads](Refresh%20generic%20union%20payloads%20after%20declaration%20changes.md) remain unavailable.
+Check the [collection copies](Check%20generic%20item%20copies%20in%20collection%20operations.md), [spreads](Check%20generic%20copies%20of%20retained%20spread%20fields%20and%20items.md) and [patterns](Check%20generic%20copies%20in%20destructuring%20patterns.md) at the definition as well as at instantiation. An opaque field of type `Item | WorkerPool<Member>` can hold a pool even when `Item` is an integer. In contrast, a conversion of just the integer into that wider destination copies no pool. Require proof from the selected data. Keep current refusals while [generic union payloads](Refresh%20generic%20union%20payloads%20after%20declaration%20changes.md) remain unavailable.

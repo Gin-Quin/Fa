@@ -4,7 +4,10 @@ priority: P1
 milestone: alpha
 area: Ownership
 tags: [ownership, generics, unions, modules, checks, tests]
-depends-on: ["[[Check implicit generic copies through union projections]]"]
+depends-on:
+  - "[[Check implicit generic copies through union projections]]"
+  - "[[Check generic copies of retained spread fields and items]]"
+  - "[[Check generic copies in destructuring patterns]]"
 ---
 
 # Distinguish selected generic copies from legacy requirements

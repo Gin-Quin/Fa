@@ -1,0 +1,8 @@
+use { WorkerPool } = std.concurrency
+type Pool = WorkerPool<Member>
+type Row<Item> = { n: Integer | Item | Pool }
+function filter = <Item>() => {
+	let rows = [Row<Item> { n = 42 }].filter((_row) => true)
+	console.log(rows.length)
+}
+filter<Task<Integer>>()

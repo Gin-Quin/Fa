@@ -1,0 +1,7 @@
+use { WorkerPool } = std.concurrency
+type Pool = WorkerPool<Member>
+function keep = <Item>(source: Array<Item | Pool>): Integer => {
+	let result = GrowingArray<Item | Pool>.from(source)
+	result.length
+}
+console.log(keep<Task<Integer>>([start do { 42 }]))

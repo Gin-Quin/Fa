@@ -1,0 +1,7 @@
+use { WorkerPool } = std.concurrency
+type Pool = WorkerPool<Member>
+function widen = <Item>(source: Array<Integer>): Integer => {
+	let result = GrowingArray<Integer | Item | Pool>.from(source)
+	result.length
+}
+console.log(widen<Task<Integer>>([42]))

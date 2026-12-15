@@ -1,10 +1,9 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Ownership
 tags: [ownership, generics, unions, checks, tests]
-depends-on: ["[[Record every owned parameter in a whole copy]]"]
 ---
 
 # Record generic copy requirements through union projections
@@ -20,3 +19,5 @@ Cover nested products, a forwarded generic call, shared handles and recursive ty
 An [object built from a factory result](../reviews/repros/alpha-workers/ownership/generic-factory.fa) can copy a worker even when there is no named source binding. Require `MEM003` at the call. Its [integer factory](../reviews/repros/alpha-workers/ownership/generic-integer-factory.fa) must remain valid. Both pass on `a2895d6a0`.
 
 A [second copy](../reviews/repros/alpha-workers/ownership/generic-twice.fa) of a copied integer, including [a choice between copied integers](../reviews/repros/alpha-workers/ownership/generic-twice-conditional.fa), does not copy an unrelated worker. Both must still pass even when the expected type mentions the worker. [One arm copying the worker](../reviews/repros/alpha-workers/ownership/generic-twice-item.fa) requires exactly one call error. Use each result's selected data before combining choices with the same contextual type.
+
+For each reachable result, follow the conversion into every retained slot before collecting the type parameters of unchanged owned parts. A unique owner in another slot may settle the ownership category early. It cannot end this collection. Respect selected members and ownership boundaries. Visit shared and recursive structures once per query. Check two distinct parameters, repeated parameters, an unresolved sibling and a selection beyond the first 64 members. Keep existing category queries and their early exits.

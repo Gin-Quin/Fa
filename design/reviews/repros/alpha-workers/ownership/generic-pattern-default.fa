@@ -1,0 +1,8 @@
+use { WorkerPool } = std.concurrency
+type Pool = WorkerPool<Member>
+type Row<Item> = { n: Integer, extra: (Integer | Item | Pool)? }
+function choose = <Item>() => {
+	let { extra as value = 42 } = Row<Item> { n = 1 }
+	console.log(value is Integer)
+}
+choose<Task<Integer>>()

@@ -1,0 +1,14 @@
+type Failure = Errors { Failed }
+function bind = (): Integer throws Failure => throw Failure.Failed
+async function body = (label: Integer = try bind()) throws Failure => {
+	if label < 0 { throw Failure.Failed }
+	console.log(label)
+	await Task.yield()
+}
+async function run = () => {
+	let child = start body()
+	await child catch _ => console.log("body failed")
+}
+export async function = () => {
+	await run()
+}

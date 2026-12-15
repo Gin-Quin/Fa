@@ -3,7 +3,7 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Tasks
-depends-on: ["[[Evaluate omitted defaults at start time on JavaScript]]", "[[Handle failing defaults before scheduling a task]]"]
+depends-on: ["[[Evaluate omitted defaults at start time on JavaScript]]", "[[Handle failing defaults before scheduling a task]]", "[[Schedule starts through plain native function values]]"]
 tags: [tasks, concurrency, javascript, native, cancellation]
 ---
 

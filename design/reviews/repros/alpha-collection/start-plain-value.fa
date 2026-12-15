@@ -1,0 +1,14 @@
+function simple = () => console.log("body")
+async function other = () => console.log("other")
+async function run = (func: () => Void) => {
+	let earlier = start other()
+	console.log("entry")
+	let held = start func()
+	console.log("bound")
+	held.cancel()
+	await held catch _ => console.log("cancelled")
+	await earlier
+}
+export async function = () => {
+	await run(simple)
+}

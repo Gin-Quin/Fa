@@ -3,6 +3,7 @@ status: todo
 priority: P1
 milestone: alpha
 area: Tasks
+depends-on: ["[[Type errors from binding a started call]]"]
 tags:
   - javascript
   - concurrency

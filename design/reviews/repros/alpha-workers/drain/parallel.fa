@@ -1,0 +1,13 @@
+function run = (scale: Integer): Integer => {
+	mutable total = 0
+	let values = [1, 2, 3]
+	let doubled = values.parallel().map((value) => {
+		let local = scale * value
+		local
+	})
+	for value in doubled {
+		total += value
+	}
+	total
+}
+console.log(run(7))

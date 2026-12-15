@@ -16,3 +16,22 @@ Keep the logical declaration and argument identities stable. The old and new ana
 Change only `library/Input.fa` in a two-module package. Start with `export type = Union { Part = { slot: { x: Integer } }, Other = { slot: { x: Integer } } }`. Define `A` as a record with just `x: Integer` in the consumer. Pass the whole imported union in a loop to a parameter of type `{ slot: A | B }?`, with `B` containing only `y: Integer`. Change `Part.slot` to `{ z: Integer }`, undo and repeat. On `a14ae3d95` both fresh checks give `E-TYPE-1` on the changed input. A reused session and the package pipeline with a prior analysis miss that diagnostic. Check the reverse order too.
 
 After [record choice validation](Reject%20ambiguous%20union%20choices%20inside%20record%20fields.md), changing the payload to `{ x: Integer, y: Integer }` must instead produce `TY041`. Require the same diagnostic and location as a fresh check for every edit, undo and replay with one or several threads. Keep an ordinary structural record provider as a control.
+
+## A member reused in a changed file
+
+Check this single file on `a14ae3d95`. Keep the old analysis alive while editing the same file. Remove `, y: Integer` from `Both` and change the type of `slot` in `take` to `{ p: B }` in the same edit. A fresh check accepts the initial file and reports one `E-TYPE-1` on `item` in the edited call. A reused session can miss that error even when it checks the file again.
+
+```fa
+type A = { x: Integer }
+type B = { y: Integer }
+type C = { p: B, z: Integer }
+type Named = Union { Both = { x: Integer, y: Integer } }
+type Extra = Union { One = { x: Integer, p: Named.Both } }
+function take = (a: { slot: A | C }) => console.log(a)
+function probe = (item: { slot: Extra.One }) => take(item)
+export function = () => {}
+```
+
+For the opposite result, omit `C` and `Extra`, use `Named.Both` in place of `Extra.One`, and set the target slot to `B`. Start with just `x` in `Both` and add `y`. A reused check can keep the error on a valid call. Check both signs of the member relation directly and in both edit orders. Retain the previous answers for the previous analysis.
+
+When checking [every record alternative](Reject%20ambiguous%20union%20choices%20inside%20record%20fields.md), repeat the first pair with `zz` instead of `z`. In the second pair start with `A | B` as the slot and switch to `B` while adding `y`. Both files in that pair are legal. Keeping `A | B` instead requires `TY041` only when both fields are present. Check undo and replay with one and three analysis threads.

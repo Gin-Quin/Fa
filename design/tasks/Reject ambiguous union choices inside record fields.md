@@ -3,6 +3,7 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Types
+depends-on: ["[[Preserve union declaration versions across edits]]"]
 tags: [types, unions, references, records, checks]
 ---
 
@@ -19,3 +20,5 @@ Include a retained field whose destination also permits absence. A present value
 Check an explicit parameter `<Value: Box<AB>>` and an implicit parameter introduced by returning `Type<item>` from a function that takes `item: Box<AB>`. Passing either to the same optional parameter must diagnose the known field, including under another box. A field that is itself an open parameter must remain undecided. On `a14ae3d95` both checker paths miss all four kinds of ambiguity. Preserve the existing outer conversion facts when inspecting nested fields, including a narrowed recursive child passed to an optional parameter. See also [collection items](Reject%20ambiguous%20union%20choices%20inside%20collection%20items.md).
 
 Inspect each present alternative against the destination after normalization. A preserved identity takes precedence over structural matches. Keep the two existing facts for a direct projection into the sole record alternative. Unfolding a recursive child for comparison must not introduce a new outer conversion or a copy. Measure the first compatibility checks as well as repeated ones, including distinct losing alternatives that would otherwise each scan the same wide source.
+
+Compare the [single-file and imported edits](Preserve%20union%20declaration%20versions%20across%20edits.md) in both directions. Inspecting all candidates can query a member relation even when another candidate already fits. Neither success nor failure on the old payload may determine a later check. Repeat each edit and undo with a fresh session, a reused session and an incremental package report. Preserve the selected member and the conversion facts as well as the diagnostic and its location.

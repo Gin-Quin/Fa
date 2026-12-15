@@ -1,0 +1,15 @@
+type Detail = { before: Integer, public: Integer, tail: Integer }
+type Summary = { public: Integer }
+type Wide = { first: Integer, slot: Detail? }
+type Small = { slot: Summary? }
+function probe = (value: Detail, flag: Boolean) => {
+	mutable box = value
+	mutable other = Summary { public = 5 }
+	mutable use x: Summary = box
+	use old = x
+	if flag { reuse x = other }
+	console.log(x, old, x.public)
+}
+export function = () => {
+	probe(Detail { before = 9, public = 3, tail = 17 }, true)
+}

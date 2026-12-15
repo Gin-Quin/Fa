@@ -1,0 +1,21 @@
+type Detail = { before: Integer, public: Integer, tail: Integer }
+type Summary = { public: Integer }
+type Wide = { first: Integer, slot: Detail? }
+type Small = { slot: Summary? }
+function probe = (left: Wide, right: Wide) => {
+	use a: Small = left
+	use b: Small = right
+	if a.slot is not none and b.slot is not none {
+		use x = a.slot
+		use y = b.slot
+		console.log(x, x == y, x.public)
+	} else { console.log(7) }
+}
+let full = Wide { first = 27, slot = Detail { before = 9, public = 3, tail = 17 } }
+let second = Wide { first = 27, slot = Detail { before = 99, public = 3, tail = 1 } }
+let empty = Wide { first = 27, slot = none }
+export function = () => {
+	probe(full, second)
+	probe(full, empty)
+	probe(empty, second)
+}

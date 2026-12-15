@@ -1,8 +1,9 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Native
+depends-on: ["[[Check writes through narrower structural references]]"]
 tags: [native, references, records, optionals, effects]
 ---
 

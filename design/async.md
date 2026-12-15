@@ -78,6 +78,10 @@ See the [starvation](../packages/codegen-llvm/tests/programs/async-starvation.fa
 
 WebAssembly uses the native coroutine representation. The host drives `fa_run` when tasks are ready or a requested timer fires. JavaScript uses async functions, schedules starts in microtasks and yields to the host for timers and I/O. Cancellation ends the active wait and runs scope cleanup through `finally`. See the [JavaScript implementation notes](../documentation/advanced/concurrency.md#javascript).
 
+JavaScript worker pools count both queued jobs and places granted to submitters against the queue limit.
+Before starting a queued job, reserve its place for the oldest waiting submitter. Cancellation removes
+a waiter or queued job immediately and passes any released place to the next waiter, even before resumption.
+
 ## 5. Waiting for I/O
 
 On Linux the executor uses `epoll` for readiness and `eventfd` for remote wakes. Retry an operation after readiness and register another wait if it would block again. Unregister waits before freeing their storage. An offloaded blocking operation may finish after cancellation, so it must retain its own inputs and release its result.

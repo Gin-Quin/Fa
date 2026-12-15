@@ -1,0 +1,6 @@
+type Row = { n: Integer, kept: Integer }
+type One = { kept: Integer }
+type Two = { other: String }
+function list = (rows: InlineArray<Row, 1>): InlineArray<One, 1> => copy rows
+let copied = list([{ n = 1, kept = 42 }])
+console.log(copied)

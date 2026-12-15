@@ -1,0 +1,1 @@
+export function = (x: Integer, _value: None, y: Integer): Integer => x - y

@@ -1,0 +1,5 @@
+function mark = (): None => {
+	console.log(5)
+	none
+}
+export function = () => console.log(library.probe(10, mark(), 3))

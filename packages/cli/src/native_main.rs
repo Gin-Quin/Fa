@@ -3,10 +3,14 @@
 //! `native`, `native-freestanding` and `wasm` targets (`src/native.rs`).
 //! It is the only binary that links `libLLVM`.
 
+use std::ffi::OsString;
 use std::path::Path;
 
-use fa::native::{Backend, Input};
+use fa::native::{Backend, Input, PackageOptions};
 use fa_analyzer::Session;
+use fa_analyzer::ids::{FileId, NodeId};
+use fa_analyzer::modules::Program;
+use fa_native_api::PackageOutcome;
 
 /// Counts the heap in use, like `fa` (`fa_interpreter::memory`).
 #[global_allocator]
@@ -17,6 +21,27 @@ static ALLOCATOR: fa_interpreter::memory::CountingAllocator<mimalloc::MiMalloc> 
 struct Llvm;
 
 impl Backend for Llvm {
+	fn llvm_available(&self) -> bool {
+		fa_codegen_llvm::llvm_available()
+	}
+
+	fn jit_available(
+		&self,
+		target: fa_codegen_llvm::Target,
+		options: &fa_codegen_llvm::Options,
+		libraries: &fa_codegen_llvm::Libraries,
+	) -> bool {
+		fa_codegen_llvm::jit_available(target, options, libraries)
+	}
+
+	fn javascript_runtime(&self) -> Result<OsString, String> {
+		fa_codegen_llvm::javascript_runtime().map_err(|error| error.to_string())
+	}
+
+	fn program_tests(&self, session: &Session, program: &Program) -> Vec<(FileId, NodeId)> {
+		fa_codegen_llvm::program_tests(session, program)
+	}
+
 	fn compile(
 		&self,
 		session: &Session,
@@ -65,17 +90,37 @@ impl Backend for Llvm {
 		run: &fa_analyzer::pipeline::Options,
 		target: fa_codegen_llvm::Target,
 		options: &fa_codegen_llvm::Options,
-		split: &fa_codegen_llvm::SplitOptions,
+		package: PackageOptions,
 		objects: &Path,
 		output: &Path,
 		libraries: &fa_codegen_llvm::Libraries,
-	) -> (
-		fa_analyzer::pipeline::Report,
-		fa_codegen_llvm::PackageOutcome,
-	) {
-		fa_codegen_llvm::compile_package(
-			root, run, target, options, split, objects, output, libraries,
-		)
+	) -> (fa_analyzer::pipeline::Report, PackageOutcome<String>) {
+		let PackageOptions {
+			cache,
+			development,
+			verbose,
+			jit,
+		} = package;
+		let split = fa_codegen_llvm::SplitOptions {
+			lto: !development && options.optimized(),
+			full_lto: !development && std::env::var("FA_LTO").is_ok_and(|value| value == "full"),
+			verbose,
+			cache: development.then(|| cache.join("objects")),
+			runtime_cache: Some(cache.join("runtime")),
+			in_memory: jit && self.jit_available(target, options, libraries),
+			..Default::default()
+		};
+		let (report, outcome) = fa_codegen_llvm::compile_package(
+			root, run, target, options, &split, objects, output, libraries,
+		);
+		let outcome = match outcome {
+			PackageOutcome::Built(artifact) => PackageOutcome::Built(artifact),
+			PackageOutcome::Loaded(program) => PackageOutcome::Loaded(program),
+			PackageOutcome::Errors => PackageOutcome::Errors,
+			PackageOutcome::Unsupported(reason) => PackageOutcome::Unsupported(reason),
+			PackageOutcome::Failed(error) => PackageOutcome::Failed(error.to_string()),
+		};
+		(report, outcome)
 	}
 }
 

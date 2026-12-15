@@ -6,7 +6,7 @@ use super::*;
 /// `fa run [--target=…] <file.fa> [--] [arguments...]`.
 pub(crate) fn run(arguments: &[OsString]) -> i32 {
 	let all = arguments;
-	let mut native = fa_codegen_llvm::Options::default();
+	let mut native = fa_native_api::Options::default();
 	let mut arguments = arguments;
 	let mut native_target = None;
 	let mut asynchronous = None;
@@ -25,7 +25,7 @@ pub(crate) fn run(arguments: &[OsString]) -> i32 {
 			arguments = rest;
 		} else if let Some(value) = text.strip_prefix("--target=") {
 			if value != "bun" {
-				match fa_codegen_llvm::Target::from_name(value) {
+				match fa_native_api::Target::from_name(value) {
 					Some(target) => native_target = Some(target),
 					None => {
 						eprintln!(
@@ -206,8 +206,8 @@ fn remove_stale_programs(parent: &Path) {
 pub(crate) fn run_native(
 	backend: &dyn crate::native::Backend,
 	arguments: &[OsString],
-	target: fa_codegen_llvm::Target,
-	options: &fa_codegen_llvm::Options,
+	target: fa_native_api::Target,
+	options: &fa_native_api::Options,
 	mode: Mode,
 ) -> i32 {
 	let Some((file, rest)) = arguments.split_first() else {
@@ -220,7 +220,7 @@ pub(crate) fn run_native(
 	};
 	let path = PathBuf::from(file);
 	let directory = run_directory(&path);
-	let built = if target == fa_codegen_llvm::Target::Native {
+	let built = if target == fa_native_api::Target::Native {
 		crate::build::load_native(backend, &path, target, options, mode, &directory)
 	} else {
 		build_native(
@@ -251,7 +251,7 @@ pub(crate) fn run_native(
 		}
 	};
 	let mut command = match &artifact.loader {
-		Some(loader) => match fa_codegen_llvm::javascript_runtime() {
+		Some(loader) => match backend.javascript_runtime() {
 			Ok(runtime) => {
 				let mut command = Command::new(runtime);
 				command.arg(loader);

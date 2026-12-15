@@ -34,7 +34,7 @@ pub(crate) struct BuildOptions {
 	/// The options of the LLVM backend, and `--overflow-checks` for every
 	/// target: a release build doesn't check overflows (they wrap, like
 	/// Rust's; design/decisions.md, "Overflow checks").
-	native: fa_codegen_llvm::Options,
+	native: fa_native_api::Options,
 	/// `--asynchronous=true|false`; `None`: `build.asynchronous`, else detected.
 	asynchronous: Option<bool>,
 	/// `-v`: say why the program is asynchronous or not.
@@ -54,9 +54,9 @@ pub(crate) fn build_options(arguments: &[OsString]) -> Result<BuildOptions, i32>
 		output: None,
 		declarations: false,
 		minify: None,
-		native: fa_codegen_llvm::Options {
+		native: fa_native_api::Options {
 			overflow_checks: false,
-			..fa_codegen_llvm::Options::default()
+			..fa_native_api::Options::default()
 		},
 		asynchronous: None,
 		verbose: false,
@@ -201,7 +201,7 @@ pub(crate) fn default_targets(foreign: bool) -> Vec<String> {
 
 /// `fa build` of one file or package for `options.target`.
 fn build_target(options: &BuildOptions) -> i32 {
-	if let Some(native_target) = fa_codegen_llvm::Target::from_name(&options.target) {
+	if let Some(native_target) = fa_native_api::Target::from_name(&options.target) {
 		return build_native_target(options, native_target);
 	}
 	let Some(target) = Target::from_name(&options.target) else {
@@ -270,13 +270,13 @@ pub(crate) fn configuration_for(
 pub(crate) fn c_library_of(
 	configuration: Option<&fa_analyzer::configuration::PackageConfiguration>,
 	base: &Path,
-) -> Result<Option<fa_codegen_llvm::CLibrary>, String> {
+) -> Result<Option<fa_native_api::CLibrary>, String> {
 	let Some(options) =
 		configuration.and_then(|configuration| configuration.build.c_library.as_ref())
 	else {
 		return Ok(None);
 	};
-	let library = fa_codegen_llvm::CLibrary {
+	let library = fa_native_api::CLibrary {
 		header: options.header.clone(),
 		prefix: options.prefix.clone(),
 		api: options.api.clone(),
@@ -312,7 +312,7 @@ pub(crate) fn c_library_of(
 
 /// `fa build` for `native`, `native-freestanding` or `wasm`: on `fa-native`
 /// (`native.rs`).
-pub(crate) fn build_native_target(options: &BuildOptions, target: fa_codegen_llvm::Target) -> i32 {
+pub(crate) fn build_native_target(options: &BuildOptions, target: fa_native_api::Target) -> i32 {
 	let Some(backend) = native::backend() else {
 		let mut arguments = vec![OsString::from(format!("--target={}", target.name()))];
 		arguments.extend(options.forwarded.iter().cloned());
@@ -669,12 +669,12 @@ pub(crate) fn write_build(
 pub(crate) fn build_native(
 	backend: &dyn native::Backend,
 	path: &Path,
-	target: fa_codegen_llvm::Target,
-	options: &fa_codegen_llvm::Options,
+	target: fa_native_api::Target,
+	options: &fa_native_api::Options,
 	mode: Mode,
 	output: Option<&Path>,
 	development: bool,
-) -> Result<fa_codegen_llvm::Artifact, String> {
+) -> Result<fa_native_api::Artifact, String> {
 	let built = build_native_artifact(
 		backend,
 		path,
@@ -712,20 +712,20 @@ pub(crate) fn build_native(
 /// A native program ready to run: an executable, or the program loaded in
 /// this process by the JIT.
 pub(crate) enum NativeProgram {
-	Linked(fa_codegen_llvm::Artifact),
-	Loaded(Box<dyn fa_codegen_llvm::LoadedProgram>),
+	Linked(fa_native_api::Artifact),
+	Loaded(Box<dyn fa_native_api::LoadedProgram>),
 }
 
 /// `fa run --target=native`: the program loaded in this process by the JIT
 /// (design/decisions.md, "Interpreter scope and JIT for native tests"), or
 /// an executable in `output` when the JIT doesn't apply
-/// (`fa_codegen_llvm::jit_available`) or can't load it. A package compiled
+/// (`Backend::jit_available`) or can't load it. A package compiled
 /// per unit keeps its cached objects: the JIT loads them.
 pub(crate) fn load_native(
 	backend: &dyn native::Backend,
 	path: &Path,
-	target: fa_codegen_llvm::Target,
-	options: &fa_codegen_llvm::Options,
+	target: fa_native_api::Target,
+	options: &fa_native_api::Options,
 	mode: Mode,
 	output: &Path,
 ) -> Result<NativeProgram, String> {
@@ -745,14 +745,14 @@ pub(crate) fn load_native(
 fn build_native_artifact(
 	backend: &dyn native::Backend,
 	path: &Path,
-	target: fa_codegen_llvm::Target,
-	options: &fa_codegen_llvm::Options,
+	target: fa_native_api::Target,
+	options: &fa_native_api::Options,
 	mode: Mode,
 	output: Option<&Path>,
 	development: bool,
 	jit: bool,
 ) -> Result<NativeProgram, String> {
-	if !fa_codegen_llvm::llvm_available() {
+	if !backend.llvm_available() {
 		return Err(format!(
 			"fa: the `{}` target needs the LLVM backend, and this `fa` was built without LLVM: run scripts/setup-llvm.sh, export LLVM_SYS_181_PREFIX and rebuild\n",
 			target.name()
@@ -782,7 +782,7 @@ fn build_native_artifact(
 		// asynchronous mode off by choice: checked on the whole program (CONC010)
 		&& (library || configured != Some(false))
 	{
-		let options = &fa_codegen_llvm::Options {
+		let options = &fa_native_api::Options {
 			asynchronous: configured,
 			..*options
 		};
@@ -849,7 +849,7 @@ fn build_native_artifact(
 	}
 	crate::color::eprint_diagnostics(&rendered);
 	// the mode resolved above (design/async.md A5–A7)
-	let options = &fa_codegen_llvm::Options {
+	let options = &fa_native_api::Options {
 		asynchronous: Some(loaded.program.asynchronous),
 		..*options
 	};
@@ -875,7 +875,7 @@ fn build_native_artifact(
 	let libraries = loaded
 		.configuration
 		.as_ref()
-		.map(|configuration| fa_codegen_llvm::Libraries {
+		.map(|configuration| fa_native_api::Libraries {
 			c_library: c_library.clone(),
 			link: configuration.build.link.clone(),
 			paths: configuration
@@ -897,7 +897,7 @@ fn build_native_artifact(
 		None => native::Input::Program(&loaded.program),
 	};
 	// the program in this process, without an object nor a link
-	if jit && fa_codegen_llvm::jit_available(target, options, &libraries) {
+	if jit && backend.jit_available(target, options, &libraries) {
 		let program = timings::phase("llvm", || backend.load(&loaded.session, input, options))?;
 		if let Some(program) = program {
 			return Ok(NativeProgram::Loaded(program));

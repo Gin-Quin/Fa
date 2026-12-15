@@ -676,8 +676,8 @@ impl Developed {
 		let artifact = match crate::build_native(
 			backend,
 			&path,
-			fa_codegen_llvm::Target::Native,
-			&fa_codegen_llvm::Options::default(),
+			fa_native_api::Target::Native,
+			&fa_native_api::Options::default(),
 			mode,
 			Some(&directory),
 			true,
@@ -976,7 +976,7 @@ fn merge(mut first: Changes, second: Changes) -> Changes {
 /// `fa test --watch`: runs the tests, then again after each change.
 pub(crate) fn watch_tests(
 	selection: Selection,
-	target: Option<fa_codegen_llvm::Target>,
+	target: Option<fa_native_api::Target>,
 	asynchronous: Option<bool>,
 ) -> i32 {
 	let target_name = target.map_or("bun", |target| target.analysis_target());

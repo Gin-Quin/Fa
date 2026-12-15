@@ -27,8 +27,8 @@ pub(crate) fn test(arguments: &[OsString]) -> i32 {
 		} else if let Some(value) = text.strip_prefix("--target=") {
 			match value {
 				"bun" => llvm_target = None,
-				"native" => llvm_target = Some(fa_codegen_llvm::Target::Native),
-				"wasm" => llvm_target = Some(fa_codegen_llvm::Target::Wasm),
+				"native" => llvm_target = Some(fa_native_api::Target::Native),
+				"wasm" => llvm_target = Some(fa_native_api::Target::Wasm),
 				_ => {
 					eprintln!("fa test: the tests run on `bun`, `native` or `wasm`");
 					return USAGE;
@@ -503,16 +503,16 @@ fn print_test_file(
 }
 
 /// `fa test --target=native`: the tests compiled by the LLVM backend into
-/// one executable (`fa_codegen_llvm::compile_tests_linking`), run once per
+/// one executable, run once per
 /// test (its index as the argument: fresh module-level values, a stop ends
 /// only its test), and reported like the Bun runner (`faRunTests`).
 pub(crate) fn run_native_tests(
 	backend: &dyn crate::native::Backend,
 	path: Option<&Path>,
 	asynchronous: Option<bool>,
-	target: fa_codegen_llvm::Target,
+	target: fa_native_api::Target,
 ) -> i32 {
-	if !fa_codegen_llvm::llvm_available() {
+	if !backend.llvm_available() {
 		eprintln!(
 			"fa: the `native` target needs the LLVM backend, and this `fa` was built without LLVM: run scripts/setup-llvm.sh, export LLVM_SYS_181_PREFIX and rebuild"
 		);
@@ -533,7 +533,7 @@ pub(crate) fn run_native_tests(
 pub(crate) fn run_llvm_tests(
 	backend: &dyn crate::native::Backend,
 	loaded: &Loaded,
-	target: fa_codegen_llvm::Target,
+	target: fa_native_api::Target,
 ) -> i32 {
 	use fa_analyzer::syntax::{TestModifier, View};
 	crate::color::eprint_diagnostics(&loaded.rendered());
@@ -542,7 +542,7 @@ pub(crate) fn run_llvm_tests(
 	}
 	let session = &loaded.session;
 	let program = &loaded.program;
-	let tests = fa_codegen_llvm::program_tests(session, program);
+	let tests = backend.program_tests(session, program);
 	if tests.is_empty() {
 		eprintln!("fa test: no test file (`*.test.fa`) in this package");
 		return 0;
@@ -584,19 +584,19 @@ pub(crate) fn run_llvm_tests(
 		);
 		return 1;
 	}
-	let mut options = fa_codegen_llvm::Options {
+	let mut options = fa_native_api::Options {
 		asynchronous: Some(program.asynchronous),
-		..fa_codegen_llvm::Options::default()
+		..fa_native_api::Options::default()
 	};
-	if target == fa_codegen_llvm::Target::Native {
+	if target == fa_native_api::Target::Native {
 		// the dev profile (design/decisions.md, "Interpreter scope and JIT
 		// for native tests")
-		options.opt_level = fa_codegen_llvm::OptLevel::O0;
+		options.opt_level = fa_native_api::OptLevel::O0;
 	}
-	let libraries = fa_codegen_llvm::Libraries::default();
+	let libraries = fa_native_api::Libraries::default();
 	// `native`: the tests loaded in this process by the JIT, each run in a
 	// forked child; else (and when the JIT can't load them) an executable
-	let loaded = if fa_codegen_llvm::jit_available(target, &options, &libraries) {
+	let loaded = if backend.jit_available(target, &options, &libraries) {
 		match backend.load(session, crate::native::Input::Tests(program), &options) {
 			Ok(loaded) => loaded,
 			Err(message) => {
@@ -653,7 +653,7 @@ pub(crate) fn run_llvm_tests(
 				.map_err(|error| format!("fa test: can't run the test in a child: {error}")),
 			(None, Some(artifact)) => {
 				let mut command = if let Some(loader) = &artifact.loader {
-					let runtime = match fa_codegen_llvm::javascript_runtime() {
+					let runtime = match backend.javascript_runtime() {
 						Ok(runtime) => runtime,
 						Err(error) => {
 							eprintln!("fa test: {error}");

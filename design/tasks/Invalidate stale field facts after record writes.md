@@ -6,7 +6,7 @@ area: Types
 tags: [types, checks, flow, effects, optionals]
 ---
 
-# Invalidate changed field facts after a batch update
+# Invalidate stale field facts after record writes
 
 [Prove a field present, then replace it with an absent value](../reviews/repros/alpha-projections/batch-field.fa) using `box .= { slot = replacement }`. Both checker paths at `70d392588` still assume presence. The concrete program prints `NaN` on Bun and Node, 42 on native O0 and O3. With the optional field and both parameters supplied by an open binder it prints `NaN` and 1 respectively. Assigning the field directly or replacing the whole record correctly produces `E-OPT-1` on `n` at line 9.
 
@@ -15,3 +15,7 @@ Keep the test of the new value reachable. Repeat for two fields in one update an
 The valid early return distinguishes the targets without relying on the invalid addition. For the concrete version, Bun and Node print 7 but native O0 and O3 print 42. A generic version instantiated with `Integer?` prints 7 everywhere. Require 7 on all targets for the one-field and two-field updates.
 
 Read the field immediately after the update with absence and 5 as the two successive replacements. Also try `box.slot = 3` in place of the first assignment and assertion. Both variants incorrectly reject `box.slot ?? 7` with `E-OPT-6`. Printing the absent field gives `undefined` on Bun and Node, 0 on native. Without the prior proof, or with a direct or whole-record replacement, the fallback yields 7 and 5, and printing the absent field gives `none`. Preserve the same results for the batch.
+
+[Replace the whole record through an alias](../reviews/repros/alpha-projections/alias-field.fa) after proving a field present on the original. Require 7 then 42. On `70d392588` and the initial flow trial, Bun and Node produce those results, while native O0 and O3 print 42 twice. The same divergence occurs if the alias itself supplied the guard. Reversing the direction of the assignment works. Direct field writes and writes through a reference to the field also work.
+
+Use the actual place written when clearing earlier proofs. A whole-record replacement must clear all its child facts even if the spelling on the left is an alias. A batch or field write must preserve unrelated siblings. Apply the same invalidation to ordinary typing, branch decisions, guarded arithmetic and reads through the original or another alias.

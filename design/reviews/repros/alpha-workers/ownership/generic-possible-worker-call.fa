@@ -1,0 +1,9 @@
+let sample = Member {}
+type Choice<Item> = Union { Running = { worker: Item }, Idle, Ready }
+function duplicate = <Thing>(value: Thing): Thing => copy value
+function show = (choice: Choice<Type<sample>>) => {
+	if choice is Choice<Type<sample>>.Ready { return }
+	console.log(duplicate(choice) is Choice<Type<sample>>.Idle)
+}
+show(Choice<Type<sample>>.Idle)
+sample.stop()

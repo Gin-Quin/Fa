@@ -1,0 +1,9 @@
+let sample = Member {}
+type Choice = Union { Running = { worker: Type<sample> }, Idle, Ready }
+type Wrapper<Item> = Union { Some = Item, Empty }
+type Data = { choice: Choice.Idle, other: Wrapper<Integer> }
+function show = (data: Data) => {
+	console.log((copy data).other is Wrapper<Integer>.Empty)
+}
+show({ choice = Choice.Idle, other = Wrapper<Integer>.Empty })
+sample.stop()

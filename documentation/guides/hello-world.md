@@ -2,7 +2,7 @@
 
 ## A standalone file
 
-The shortest Fa program is one line. Put it in `hello.fa`:
+After [installing Fa](/getting-started/installation), try a one-line program. Put it in `hello.fa`:
 
 ```fa
 console.log("Hello, World!")

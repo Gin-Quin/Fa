@@ -143,11 +143,11 @@ The full documentation lives in [`documentation/`](documentation) and is publish
 
 ## Getting started
 
-### Prerequisites
+On Linux x86-64, follow [installation](documentation/getting-started/installation.md) to use a locally built archive with Bun and LLVM included, then skip to [Hello world](#hello-world). See [packaging](scripts/packaging.md) to produce the archive.
+
+### Building from source
 
 Install [Rust](https://rustup.rs) to build the compiler and [Bun](https://bun.sh) to run programs with the default target, run tests and use development mode. LLVM is optional for JavaScript targets.
-
-### Build the compiler
 
 From a checkout of this repository:
 

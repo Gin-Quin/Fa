@@ -1,8 +1,36 @@
 # Installation
 
 :::caution
-Fa is experimental and built from source. The compiler and command-line tools work today, but expect bugs and breaking changes. Known bugs include incorrect execution and memory-safety issues in some combinations of references, tasks and reactivity. UI [components](/advanced/components) and their renderers are not implemented yet.
+Fa is experimental. The compiler and command-line tools work today, but expect bugs and breaking changes. Known bugs include incorrect execution and memory-safety issues in some combinations of references, tasks and reactivity. UI [components](/advanced/components) and their renderers are not implemented yet.
 :::
+
+## Installing the Linux x86-64 archive
+
+The locally built archive includes Bun 1.4.5, `fa-native` and the LLVM 18 tools. You need no separate Rust, Bun or LLVM installation. Node.js is optional and only needed to run Node.js output.
+
+The bundled Bun requires AVX2. We tested the archive on Ubuntu 26.04 x86-64 with these prerequisites.
+
+- The installer uses Bash, GNU coreutils, find, tar, gzip and glibc’s `ldd -v`.
+- Fa and its private tools use `libc6`, `libgcc-s1`, `libstdc++6`, `zlib1g`, `libzstd1`, `libtinfo6`, `libffi8`, `libedit2`, `libbsd0`, `libmd0` and `libxml2-16`.
+- Linking hosted native executables requires GCC as `cc`, binutils and the glibc development files.
+
+Use a trusted archive and `scripts/package.sh` from the same revision. From the repository root, install into a **new directory** under an existing parent. The installer checks the files and shared library versions before placing Fa there.
+
+```bash
+scripts/package.sh install target/dist/fa-0.1.0-linux-x86_64.tar.gz \
+  "$HOME/Fa alpha"
+"$HOME/Fa alpha/bin/fa" version
+```
+
+Keep `bin`, `libexec`, `lib` and `licenses` together. To try a different location, move the whole directory to an unused path. Add only its `bin` to the current shell’s `PATH`.
+
+```bash
+mv "$HOME/Fa alpha" "$HOME/Fa moved"
+export PATH="$HOME/Fa moved/bin:$PATH"
+fa version
+```
+
+Both version checks should print `fa 0.1.0`. If you skip the move, use `$HOME/Fa alpha/bin` instead. Continue with [your first file](#your-first-file).
 
 ## Building from source
 
@@ -29,7 +57,7 @@ fa check hello.fa
 fa run hello.fa
 ```
 
-`fa run` compiles the file to JavaScript and runs it with Bun, which a source build finds on the `PATH` or in `~/.bun/bin`. In a bundled installation, keep `bin` and `libexec` together when moving Fa. Only `bin` belongs on the `PATH`. Fa uses the Bun, `fa-native` and LLVM tools in `libexec`. Arguments after the file go to the program: `fa run hello.fa Ada`.
+`fa run` compiles the file to JavaScript and runs it with Bun, which a source build finds on the `PATH` or in `~/.bun/bin`. The archive uses its own Bun. You should see `Hello, World!`. To verify the archive’s native tools too, [check the targets](#checking-the-targets). Arguments after the file go to the program: `fa run hello.fa Ada`.
 
 To build JavaScript for Node.js or the browser:
 
@@ -45,22 +73,30 @@ See [hello world](/guides/hello-world) for functions, arguments, packages and te
 
 ## Native and WebAssembly targets
 
-These targets require LLVM 18 and lld. On Debian or Ubuntu, the repository's setup script downloads and extracts them into `~/.local/llvm18`, without root access (the LLVM 18 packages must be available from your configured apt repositories):
+If you installed the archive, skip to [checking the targets](#checking-the-targets).
+
+**Source builds** require LLVM 18 and lld for these targets. On Debian or Ubuntu, the repository's setup script downloads and extracts them into `~/.local/llvm18`, without root access (the LLVM 18 packages must be available from your configured apt repositories):
 
 ```bash
 scripts/setup-llvm.sh
 export LLVM_SYS_181_PREFIX="$HOME/.local/llvm18/usr/lib/llvm-18"
-export LD_LIBRARY_PATH="$HOME/.local/llvm18/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$HOME/.local/llvm18/usr/lib/x86_64-linux-gnu"\
+"${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 cargo build -p fa --release
 ```
 
 The library path above is for the script's Linux x86-64 installation. For another installation, point `LLVM_SYS_181_PREFIX` at its LLVM 18 prefix and ensure its shared libraries are discoverable. The build also needs a C++ compiler and `ar`; linking native executables uses a C compiler (`cc` by default).
 
-Set `LLVM_SYS_181_PREFIX` **before building**; installing LLVM after a build does not enable its backend until you rebuild. Keep the environment settings in your shell profile for later builds and runs.
+Set `LLVM_SYS_181_PREFIX` **before building**; installing LLVM after a build does not enable its backend until you rebuild. Use the same environment settings for later builds and runs.
+
+### Checking the targets
+
+Use the same `hello.fa` to check native execution, link a standalone executable and build WebAssembly. Both the native run and the executable should print `Hello, World!`.
 
 ```bash
 fa run --target=native hello.fa
 fa build hello.fa --target=native
+./build/native/main
 fa build hello.fa --target=wasm
 ```
 
@@ -68,7 +104,7 @@ Native builds write `build/native/main` on Linux. WebAssembly builds write `buil
 
 ## Editor support
 
-The language server provides syntax and type diagnostics, hover information, go-to-definition, completion, document symbols, folding, semantic highlighting, selection ranges and formatting. Build it with:
+The language server provides syntax and type diagnostics, hover information, go-to-definition, completion, document symbols, folding, semantic highlighting, selection ranges and formatting. The archive omits the language server. Build it from the repository root with Rust:
 
 ```bash
 cargo build -p fa-language-server --release

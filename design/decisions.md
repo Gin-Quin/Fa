@@ -454,7 +454,7 @@ Compare [benchmark ports](../benchmarks/README.md) with the same data structure,
 
 ### Compiler distribution
 
-Owner decision, 2026-12-13. Adopted for the first public alpha. [Packaging is pending](tasks/Automate%20compiler%20packaging%20and%20installation.md).
+Owner decision, 2026-12-13. Adopted for the first public alpha. [Linux x86-64 packaging](../scripts/packaging.md) and [installation](../documentation/getting-started/installation.md).
 
 - **One public command.** Keep the existing split. `fa` invokes the private `fa-native` helper only when an operation needs the LLVM backend for `native`, `native-freestanding` or `wasm`. The native JIT and test isolation stay in `fa-native`.
 - **LLVM 18.** Official builds link LLVM statically into `fa-native` (`FA_LLVM_LINK=static`). `fa` stays independent of LLVM so commands such as `version` and `check` avoid its startup cost. Contributors can still build without LLVM for JavaScript work.

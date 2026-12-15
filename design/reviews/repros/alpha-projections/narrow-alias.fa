@@ -1,0 +1,11 @@
+type Big = { a: Integer, m: Integer }
+type Part = { m: Integer }
+function probe = (value: Big) => {
+	mutable box = value
+	use alias: Part = box
+	box.m = 14
+	console.log(alias.m)
+	alias.m = 12
+	console.log(box.m, box.a)
+}
+export function = () => probe(Big { a = 9, m = 3 })

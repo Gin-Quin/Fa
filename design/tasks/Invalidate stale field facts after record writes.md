@@ -3,7 +3,7 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Types
-depends-on: ["[[Keep field refinements within the declared view]]"]
+depends-on: ["[[Keep narrower JavaScript references attached to their owner]]"]
 tags: [types, checks, flow, effects, optionals]
 ---
 
@@ -50,3 +50,5 @@ A [negative index](../reviews/repros/alpha-projections/binding-private-map.fa) a
 A [reference parameter](../reviews/repros/alpha-projections/formal-field.fa) can denote an element of its owner or [a field within that element](../reviews/repros/alpha-projections/formal-inner-field.fa). Both checks at `8cf0cddbc` accept an addition after replacing the possible referent with `none`. Require `E-OPT-1` on the read. Keep disjoint siblings usable. A payload store keeps an existing presence proof even through a possibly equal alias. A whole optional replacement can remove it.
 
 For one write over many live bindings, compare the cost with and without that write. The first private revision examined 16,640 entries for 128 bindings. Require work linear in the affected bindings and facts at fixed depth. Check multiple facts per alias, joined origins and many invalidations. Share the rules for grouped expressions and collection methods. A key test expires even when the changed key differs. Preserve [declared views](Keep%20field%20refinements%20within%20the%20declared%20view.md) on both sides of an optional receiver.
+
+Check both directions through [a narrower reference](Keep%20narrower%20JavaScript%20references%20attached%20to%20their%20owner.md) on the same program in both engines. The proof of a shared place must agree with the behavior of the alias.

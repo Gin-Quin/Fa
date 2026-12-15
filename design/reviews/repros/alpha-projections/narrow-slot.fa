@@ -1,0 +1,12 @@
+type Big = { a: Integer, m: Integer }
+type Part = { m: Integer }
+type Wide = { slot: Big? }
+function probe = (value: Wide): Integer => {
+	mutable box = value
+	assert box.slot is not none
+	use alias: Part? = box.slot
+	box.slot = none
+	if alias is none { return 7 }
+	alias.m
+}
+export function = () => console.log(probe(Wide { slot = Big { a = 9, m = 3 } }))

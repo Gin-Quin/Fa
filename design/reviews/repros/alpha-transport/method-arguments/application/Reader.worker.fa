@@ -1,0 +1,3 @@
+export type = {
+	function echo = <T>(self, value: T, tail: Integer): T => copy value
+}

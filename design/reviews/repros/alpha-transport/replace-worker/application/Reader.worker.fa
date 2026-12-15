@@ -1,0 +1,7 @@
+export type = {
+	value: Value
+	function replace = (self, input: Value): Boolean mutates self => {
+		self.value = input
+		self.value == input
+	}
+}

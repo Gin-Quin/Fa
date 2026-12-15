@@ -1,0 +1,11 @@
+type Value = Range
+type Reader = {
+	value: Value
+	function change = (self, input: Value): Value mutates self => {
+		let old = self.value
+		self.value = input
+		old
+	}
+}
+mutable reader = Reader { value = 1..2 }
+console.log(reader.change(3..=4))

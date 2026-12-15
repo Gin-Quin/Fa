@@ -1,0 +1,5 @@
+export async function = () => {
+	mutable reader = Reader {}
+	console.log(await reader.echo("hello", 42))
+	reader.stop()
+}

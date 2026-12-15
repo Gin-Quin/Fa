@@ -1,0 +1,5 @@
+export async function = () => {
+	mutable reader = Reader { value = 1..2 }
+	console.log(await reader.replace({ start = 3, end = 5, includesEnd = true }))
+	reader.stop()
+}

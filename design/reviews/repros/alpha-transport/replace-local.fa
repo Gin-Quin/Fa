@@ -1,0 +1,10 @@
+type Value = Range | { start: Integer?, end: Integer?, includesEnd: Boolean }
+type Reader = {
+	value: Value
+	function replace = (self, input: Value): Boolean mutates self => {
+		self.value = input
+		self.value == input
+	}
+}
+mutable reader = Reader { value = 1..2 }
+console.log(reader.replace({ start = 3, end = 5, includesEnd = true }))

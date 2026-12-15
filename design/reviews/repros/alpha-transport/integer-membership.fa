@@ -1,0 +1,2 @@
+let keys: Set<Integer | String> = [2, "a"]
+console.log(keys.size, 2 is in keys)

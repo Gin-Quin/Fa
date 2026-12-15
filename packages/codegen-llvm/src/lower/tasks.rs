@@ -749,28 +749,36 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		Ok(())
 	}
 
-	/// Drops a raw result: its value and its error.
+	/// Drops only the active outcome. A failed result has no value to destroy.
 	fn drop_raw(&self, raw: BasicValueEnum<'ctx>, ret: Repr, throws: bool) -> Result<(), Error> {
-		let (value, error) = match (ret.has_value(), throws) {
-			(true, true) => {
-				let pair = raw.into_struct_value();
-				(
-					Some(self.builder.build_extract_value(pair, 0, "")?),
-					Some(self.builder.build_extract_value(pair, 1, "")?),
-				)
-			}
-			(true, false) => (Some(raw), None),
-			(false, true) => (None, Some(raw)),
-			(false, false) => (None, None),
-		};
-		if let Some(value) = value
-			&& self.needs_drop(ret)
-		{
-			self.emit_drop(Val::new(ret, value))?;
+		if !throws {
+			return self.emit_drop(Val::new(ret, raw));
 		}
-		if let Some(error) = error {
-			self.emit_drop(Val::new(Repr::Union, error))?;
+		if !ret.has_value() {
+			return self.emit_drop(Val::new(Repr::Union, raw));
 		}
+		let pair = raw.into_struct_value();
+		let error = self
+			.builder
+			.build_extract_value(pair, 1, "")?
+			.into_pointer_value();
+		if !self.needs_drop(ret) {
+			return self.emit_drop(Val::new(Repr::Union, error));
+		}
+		let failed = self.builder.build_is_not_null(error, "")?;
+		let fail = self.append_block("drop_error");
+		let succeed = self.append_block("drop_value");
+		let after = self.append_block("dropped_outcome");
+		self.builder
+			.build_conditional_branch(failed, fail, succeed)?;
+		self.builder.position_at_end(fail);
+		self.emit_drop(Val::new(Repr::Union, error))?;
+		self.builder.build_unconditional_branch(after)?;
+		self.builder.position_at_end(succeed);
+		let value = self.builder.build_extract_value(pair, 0, "")?;
+		self.emit_drop(Val::new(ret, value))?;
+		self.builder.build_unconditional_branch(after)?;
+		self.builder.position_at_end(after);
 		Ok(())
 	}
 

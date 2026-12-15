@@ -1,0 +1,8 @@
+use { WorkerPool } = std.concurrency
+type Choice<Item> = Union { Some = { item: Item }, Empty }
+function wrap = <Item>(make: () => Item) => Choice<Item>.Some { item = make() }
+async function main = () => {
+	let value = wrap(() => WorkerPool<Member> { count = 1 })
+	let other = copy value
+}
+await main()

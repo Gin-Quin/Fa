@@ -1,8 +1,9 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Ownership
+depends-on: ["[[Retain the declaration that supplies nested type names]]"]
 tags: [ownership, generics, modules, checks]
 ---
 

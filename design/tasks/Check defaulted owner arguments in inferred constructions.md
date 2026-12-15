@@ -4,7 +4,6 @@ priority: P1
 milestone: alpha
 area: Ownership
 tags: [ownership, generics, inference, checks, modules]
-depends-on: ["[[Retain generic owner parameters in imported copy checks]]"]
 ---
 
 # Check defaulted owner arguments in inferred constructions
@@ -14,3 +13,5 @@ depends-on: ["[[Retain generic owner parameters in imported copy checks]]"]
 Both checker paths accept the inferred version at `70d392588` and `ed4fae1fc`, even with the declaration in the caller's file. The local forms `Dummy<Integer>` and `Dummy<Integer, Task<Integer>>` both produce the refusal. The [imported witness](Retain%20generic%20owner%20parameters%20in%20imported%20copy%20checks.md) alone repairs only the explicit applications.
 
 Use the [inference order](../../documentation/types/generics.md#inference) for the full declaration, including defaults for parameters absent from the fields. Check the same case with only a defaulted parameter, expected types, forwarding, and edits to the defaults or method. A move at the last use or `T = Integer` must pass.
+
+After publication along direct declaration paths, all four local and imported cases with no explicit arguments still pass incorrectly. They require no nested lookup. Recheck alias paths when [nested name selection](Retain%20the%20declaration%20that%20supplies%20nested%20type%20names.md) and the remaining imported owner checks are complete.

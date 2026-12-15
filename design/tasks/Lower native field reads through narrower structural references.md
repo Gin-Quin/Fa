@@ -15,4 +15,4 @@ Keep the [structural reference](../../documentation/advanced/structural-typing.m
 
 After a positive type test, binding the payload to a second name must preserve [the fields visible at that use](Observe%20borrowed%20native%20records%20through%20their%20checked%20type.md). A first change made six previously unbuildable examples run with incorrect whole-record output. Verify the selected layout and the visible value separately.
 
-When a scalar read enables [an observation of the enclosing record](Observe%20union%20fields%20through%20the%20selected%20native%20member.md), require the selected member to control printing and equality. Check the same program with a separate guard on the scalar.
+When a scalar read enables [an observation of the enclosing record](Observe%20union%20fields%20through%20the%20selected%20native%20member.md), require the selected member to control printing and equality. Repeat after checking both optional inputs for presence before binding the aliases.

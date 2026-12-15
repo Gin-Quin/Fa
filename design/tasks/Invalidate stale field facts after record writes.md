@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Types
@@ -23,3 +23,5 @@ Use the actual place written when clearing earlier proofs. A whole-record replac
 Project each actual write onto the evaluated receiver. Keep the receiver's tag and unaffected field evidence. A write to a parent replaces its descendants. Check inferred and declared mutation paths, capture through calls, map entries, the empty update and a write whose receiver is narrowed. Preserve valid reads after staged self-updates and known-value stores. [Generic assignments](Keep%20possible%20absence%20when%20assigning%20a%20generic%20value.md) also need the selected type and presence of the value at evaluation.
 
 For `P = Integer?` the [direct generic assignment](Keep%20possible%20absence%20when%20assigning%20a%20generic%20value.md) also loses `E-OPT-1` on the base, unlike a whole-record replacement. The first generic flow trial restores the direct refusal. Both versions still miss the batch update.
+
+[Bind a typed alias after proving the optional receiver present](../reviews/repros/alpha-projections/alias-payload-field.fa). Both checker paths at `f12a7697e` accept the addition after the other spelling writes the field. Reversing the original and the alias on lines 6–8 also passes. Require `E-OPT-1` on the field at line 8, as when guard, write and read use one spelling. Preserve the tag and the reference while the record remains in place. Check replacement of the containing optional separately. A [false alias invalidation below an optional](Preserve%20field%20aliases%20below%20narrowed%20optionals.md) is already recorded separately.

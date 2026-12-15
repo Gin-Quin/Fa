@@ -1,0 +1,10 @@
+type Box = { slot: Integer? }
+function probe = (value: Box?, replacement: Integer?): Integer => {
+	mutable box: Box? = value
+	assert box is not none
+	use alias: Box = box
+	assert box.slot is not none
+	alias.slot = replacement
+	box.slot + 1
+}
+export function = () => console.log(probe(Box { slot = 3 }, none))

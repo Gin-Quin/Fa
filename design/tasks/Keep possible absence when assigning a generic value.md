@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Types
@@ -17,3 +17,7 @@ Keep the selected type for uses that still require `P`. An earlier proof of pres
 [Coalesce the declared optional after the assignment](../reviews/repros/alpha-projections/generic-coalesce.fa). Both paths at `70d392588` incorrectly give `E-OPT-6` at line 5. Initializing the slot from the value or assigning an explicitly optional source is accepted and prints 7. A real guard that returns on absence must still rule out `??` on the continuation. In the unguarded example, replace the coalescing line with `assert slot is none`. It succeeds on every target, despite `W-BOOL-1`. Also check [a negative test on a bare generic parameter](Preserve%20absence%20in%20negative%20tests%20on%20generic%20parameters.md).
 
 Compare the same program with a concrete optional. Start with a present optional integer `n`. Return if the slot is present, then set `n` to `none` if the slot is absent. The addition `n + 1` is invalid. The initial trial changes the concrete diagnostic from `E-OPT-1` on the name to `E-NUM-18` on the addition. Resolve the meaning of the second test and check existing diagnostic ranges and reachability before landing.
+
+Require `E-NUM-18` on the addition when every surviving path proves `None`. Require `E-OPT-1` on the name if a present value can still reach it. In each version, setting `n` to 6 instead is valid. Retain the current [integer literal diagnostic](Narrow%20optional%20integers%20in%20literal%20patterns.md).
+
+A [test against alternatives](../reviews/repros/alpha-projections/generic-alternative.fa) must keep both present and absent matches of an open parameter. On `70d392588` and the first trial both orders of `none | Integer` print 42 followed by `NaN` on Bun and Node or 1 on native O0 and O3. Require `E-OPT-1` on `n`. Replacing the inner assignment with `return 7` must print 42 then 7. Check the same control with concrete `Integer?` and retain the declared type for a later use of the parameter. Measure the cost of type bounds, branches and loop retries against the same live paths.

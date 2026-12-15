@@ -1,0 +1,14 @@
+function probe = <P>(value: P): Integer => {
+	mutable slot: P? = none
+	slot = value
+	mutable n: Integer? = none
+	n = 41
+	if slot is none | Integer {
+		if slot is not none { n = none }
+	}
+	n + 1
+}
+export function = () => {
+	console.log(probe<Integer?>(none))
+	console.log(probe<Integer>(3))
+}

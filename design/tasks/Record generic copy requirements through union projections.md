@@ -3,7 +3,7 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Ownership
-depends-on: ["[[Keep possible absence when assigning a generic value]]"]
+depends-on: ["[[Keep possible absence when assigning a generic value]]", "[[Preserve absence in negative tests on generic parameters]]"]
 tags: [ownership, generics, unions, checks, tests]
 ---
 

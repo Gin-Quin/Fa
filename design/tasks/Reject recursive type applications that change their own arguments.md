@@ -31,3 +31,22 @@ Check both declaration orders, changes on either edge, aliases, defaults, fixed 
 Include a reference through a type without parameters. In the first example, change the payload of `Next` to `Other` and add `type Other = Grow<Integer>`. This still changes the argument. Also preserve earlier diagnostics. `Grow<Item, Item>` with only one declared parameter requires `GN007`. An unknown argument requires its own diagnostic. Check both orders of a mutual record pair forwarding its parameters unchanged.
 
 Forwarding parameters under different local names can make method bodies newly reachable. Keep the [recursive ownership checks](Check%20member%20bodies%20against%20complete%20recursive%20types.md) independent of declaration order, including a method taking a concrete application.
+
+A changed argument can also occur on a cycle inside a larger group. On `9a7b301f4`, checking this example overflows the stack. Use all six declaration orders.
+
+```fa
+type A<T> = Union { X = B<T>, Y = C<T> }
+type B<U> = Union { X = C<U>, Y = A<U> }
+type C<V> = Union { Y = B<Array<V>> }
+```
+
+Check the argument mapping along every path back to a declaration. Two inverse switches preserve the original binding. One switch, duplication or loss of a parameter does not. Cover nested declarations capturing an outer parameter, an unused nested declaration and exported records. For the two-type example above, also put the types in `library/Left.fa` and `library/Right.fa` as `export type <Item> = …` and `export type <Value> = …`. The current package check accepts the change. Verify the diagnostic in the defining file, then correct and undo it in the same session.
+
+A selected default can introduce the edge. Both package paths on `9a7b301f4` accept this change.
+
+```fa
+type A<T> = Union { X = B<T> }
+type B<U, V = A<Array<U>>> = V
+```
+
+Replacing the default with `A<U>` or explicitly supplying `B<T, T>` is legal. Keep `GN010` for `type Grow<T: Integer> = Union { Next = Grow<String> }`. Check aliases across imports as well. Before exposing any new acceptance, verify [early recursive applications](Complete%20recursive%20applications%20requested%20before%20their%20target.md) and [union payloads](Complete%20pending%20union%20payloads%20before%20publishing%20types.md) together.

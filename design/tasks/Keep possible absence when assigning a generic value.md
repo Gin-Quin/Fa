@@ -3,6 +3,7 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Types
+depends-on: ["[[Invalidate stale field facts after record writes]]"]
 tags: [types, generics, optionals, checks, ownership]
 ---
 
@@ -23,3 +24,5 @@ Require `E-NUM-18` on the addition when every surviving path proves `None`. Requ
 A [test against alternatives](../reviews/repros/alpha-projections/generic-alternative.fa) must keep both present and absent matches of an open parameter. On `70d392588` and the first trial both orders of `none | Integer` print 42 followed by `NaN` on Bun and Node or 1 on native O0 and O3. Require `E-OPT-1` on `n`. Replacing the inner assignment with `return 7` must print 42 then 7. Check the same control with concrete `Integer?` and retain the declared type for a later use of the parameter. Measure the cost of type bounds, branches and loop retries against the same live paths.
 
 Verify [batch replacement of a previously guarded field](Invalidate%20stale%20field%20facts%20after%20record%20writes.md). An update that writes a different optional value can restore the absent path. A change to an unrelated sibling must not erase the existing proof.
+
+After invalidating the old proof, transfer each checked right-hand side to the exact field it replaces. Save what was known at evaluation, before later operands can change a source. Check a swap, a self-write, an update where a later operand changes an earlier source and a write through a newly bound alias. Keep both outcomes for an unconstrained parameter that might be optional.

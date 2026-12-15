@@ -1,0 +1,10 @@
+type A = { x: Integer }
+type B = { y: Integer }
+type AB = { x: Integer, y: Integer }
+type Box<Item> = { slot: Item }
+type Named = Union { Part = { slot: AB } }
+function accept = (item: Box<A | String>?) => console.log(item)
+function probe = (item: Named.Part) => {
+	accept(item)
+}
+export function = () => { probe(Named.Part { slot = AB { x = 1, y = 2 } }) }

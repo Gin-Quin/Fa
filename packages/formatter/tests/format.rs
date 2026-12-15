@@ -115,6 +115,77 @@ fn keeps_objects_and_lists_written_over_several_lines() {
 }
 
 #[test]
+fn keeps_the_arrow_break_when_a_conditional_block_wraps() {
+	let condition =
+		"if number > 10 { none } else if number > 5 { Choice.Empty } else if number > 0";
+	let result = "Choice.Number { value = Int32(number) }";
+	let fallback = r#"else { Choice.Text { text = "text {number}" } }"#;
+	for (prefix, indent, suffix) in [
+		("function choose = (number: Integer): Choice? =>", "\t", ""),
+		("let result = load() catch error =>", "\t", ""),
+		(
+			"let result = when value is {\n\tChoice.Number as { number } =>",
+			"\t\t",
+			"\n\telse => none\n}",
+		),
+	] {
+		let source = format!("{prefix} {condition} {{ {result} }} {fallback}{suffix}\n");
+		let expected = format!(
+			"{prefix}\n{indent}{condition} {{\n{indent}\t{result}\n{indent}}} {fallback}{suffix}\n"
+		);
+		assert_formats(&source, &expected);
+		assert_eq!(assert_keeps_comments(&source), expected);
+	}
+}
+
+#[test]
+fn keeps_the_arrow_break_when_a_nested_argument_wraps() {
+	let first = "Wide { hidden = 42, slot = Detail { before = 9, public = 3 } }";
+	let second = "slot = Detail { before = 8, public = 3 }";
+	let source =
+		format!("export function = () => show({first}, Wide {{ hidden = 41, {second} }})\n");
+	let expected = format!(
+		"export function = () =>\n\tshow({first}, Wide {{\n\t\thidden = 41\n\t\t{second}\n\t}})\n"
+	);
+	assert_formats(&source, &expected);
+	assert_eq!(assert_keeps_comments(&source), expected);
+}
+
+#[test]
+fn measures_the_arrow_and_the_body_at_their_respective_columns() {
+	let prefix = "function show = () =>";
+	for width in [99, 100, 101, 117, 118, 119] {
+		let empty = format!("{prefix} show(Item {{ value = \"\" }})");
+		let value = "x".repeat(width - empty.len());
+		let source = format!("{prefix} show(Item {{ value = \"{value}\" }})\n");
+		let formatted = assert_keeps_comments(&source);
+		assert_eq!(formatted.starts_with(&format!("{prefix}\n")), width > 100);
+		assert_eq!(
+			formatted.contains("Item {\n"),
+			width > 100 + prefix.len() + 1 - 4
+		);
+		assert_formats(&source, &formatted);
+	}
+}
+
+#[test]
+fn respects_explicit_multiline_bodies_and_arrow_comments() {
+	for separator in [" ", "\n\t", " -- keep\n\t"] {
+		let source = format!("function call = () =>{separator}if ok {{\n\tyes\n}} else {{ no }}\n");
+		let indent = if separator == " " { "" } else { "\t" };
+		let expected = format!(
+			"function call = () =>{separator}if ok {{\n{indent}\tyes\n{indent}}} else {{ no }}\n"
+		);
+		assert_formats(&source, &expected);
+		assert_eq!(assert_keeps_comments(&source), expected);
+	}
+	assert_formats(
+		"function call = () =>\n\tfetch()\n",
+		"function call = () => fetch()\n",
+	);
+}
+
+#[test]
 fn breaks_a_long_object() {
 	assert_formats(
 		"let settings = Settings { host = \"localhost\", port = 8080, secure = false, timeout = 30, retries = 5 }\n",

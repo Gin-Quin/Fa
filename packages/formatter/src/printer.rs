@@ -1583,12 +1583,21 @@ impl<'a> Printer<'a> {
 				Document::indent(concat![comments.build(), HardLine, document]),
 			];
 		}
-		if opens_a_block || document.is_broken() {
+		// Once the body wraps inside a group, measuring it again stops at that break.
+		// Keep a break after the arrow in that case, even if the first line now fits.
+		let keep_break = self.source[..self.start(body)]
+			.trim_end_matches([' ', '\t'])
+			.ends_with('\n')
+			&& document.has_broken_group();
+		if opens_a_block || (!keep_break && document.is_broken()) {
 			concat![" => ", document]
 		} else {
 			concat![
 				" =>",
-				Document::group(Document::indent_if_break(concat![Line, document])),
+				Document::group_breaking(
+					Document::indent_if_break(concat![Line, document]),
+					keep_break,
+				),
 			]
 		}
 	}

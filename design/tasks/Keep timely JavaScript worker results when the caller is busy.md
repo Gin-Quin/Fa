@@ -17,4 +17,4 @@ Apply the [timeout rule](../../documentation/advanced/concurrency.md#3-worker-po
 
 For the synchronous body, check [native JIT termination](Keep%20native%20JIT%20code%20alive%20through%20the%20last%20worker%20exit.md) separately. The correct native lines alone do not establish a successful exit.
 
-Verify cancellation of the executing callback as well as the reported timeout. Suspend a submitted function on a receive from an empty local buffered channel. Expire it, then send 7. On `c823d22e8` the expired callback consumes the value and continues. The next live reader must receive 7 instead.
+Check [cancellation of the executing callback](Cancel%20the%20executing%20JavaScript%20pool%20callback%20on%20expiry.md) independently of the reported timeout.

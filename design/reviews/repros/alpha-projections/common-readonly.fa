@@ -1,0 +1,12 @@
+type A = { a: Integer, m: Integer }
+type B = { b: Integer, m: Integer }
+type C = { b: Integer, readonly m: Integer }
+function probe = (input: A | C) => {
+	mutable box = input
+	box.m = 3
+	console.log(box.m)
+}
+export function = () => {
+	probe(A { a = 0, m = 1 })
+	probe(C { b = 0, m = 2 })
+}

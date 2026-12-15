@@ -1,0 +1,8 @@
+function probe = (flag: Integer?) => {
+	mutable rows: Array<Integer> = [3]
+	use x = rows.get(0)
+	assert x is not none
+	x = none
+	console.log(rows[0], flag)
+}
+export function = () => probe(1)

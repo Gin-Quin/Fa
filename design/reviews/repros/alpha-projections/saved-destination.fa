@@ -1,0 +1,19 @@
+type A = { a: Integer, m: Integer }
+type B = { b: Integer, m: Integer }
+type C = { b: Integer, m: Integer<min = 0, max = 10> }
+function probe = (input: A | C) => {
+	mutable box = input
+	mutable use alias: A | B = box
+	mutable other = A { a = 1, m = 2 }
+	use second: A | B = other
+	if alias is B {
+		use x: Integer = alias.m
+		reuse alias = second
+		x = 3
+	}
+	console.log(box.m)
+}
+export function = () => {
+	probe(A { a = 0, m = 1 })
+	probe(C { b = 0, m = 2 })
+}

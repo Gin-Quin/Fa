@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Ownership
@@ -43,3 +43,5 @@ On `3078dd1d2`, the checker also accepts these copies in single files and in pac
 Check these rules in combination before moving on to constructed values. In `copy ((copy p) ?? rows)`, use rows of tuples with a retained error field and a second alternative whose field would require a numeric conversion. Require the item to be copyable precisely when the fallback is reachable and the retained error can contain it. Change presence, the selected row and the error mask independently. Compare with the corresponding explicit intermediate conversion, including on an edit and its undo. Preserve diagnostics on earlier copies.
 
 Repeatedly wrap an optional input in `(copy previous) ?? p` and use the result as the prefix of a final fallback to the item. The number of reachable results grows linearly with depth. Avoid revisiting the same prefix at every enclosing copy. Inferring absence from a widened result alone would incorrectly reach the fallback for a known present input.
+
+At depths 8, 16 and 32 the trial examined 200, 716 and 2,708 results. Check each whole copy once per visit and reuse its answer about a possible absent result. An input skipped by the generic check has no such answer. Keep inner copy requirements at the inner operand. Check narrowed and forwarded parameters, reachable handlers, loop exits and selected compile-time branches, including after an edit and its undo. A whole copy cannot establish which field a later projection retains.

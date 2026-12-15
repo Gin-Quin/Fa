@@ -1,0 +1,13 @@
+type Point = { number: Integer }
+type Box = { value: Point }
+function first = (items: Array<Box>): Box in items throws IndexError => try items[0]
+function borrowed = (items: Array<Box>) throws IndexError mutates items => {
+	let stored = (try first(items)).value
+	assert items.length > 0
+	items[0].value.number = 5
+	console.log(stored.number, items[0].value.number)
+}
+export function = () throws IndexError => {
+	mutable items = [Box { value = Point { number = 3 } }]
+	try borrowed(items)
+}

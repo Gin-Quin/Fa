@@ -1,0 +1,12 @@
+type Point = { number: Integer }
+function test = () requires point: Point mutates point.number => {
+	let saved = point
+	let duplicate = copy point
+	point.number = 5
+	console.log(saved.number, duplicate.number, point.number)
+}
+export function = () => {
+	mutable point = Point { number = 3 }
+	provide Point = point
+	test()
+}

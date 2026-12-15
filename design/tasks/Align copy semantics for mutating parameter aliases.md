@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Reactivity
@@ -28,3 +28,9 @@ Keep the [stored value](../../documentation/advanced/structural-typing.md#copyin
 [Save an element named by a dependent parameter](../reviews/repros/alpha-projections/snapshot-dependent.fa) before a write covered by the owner. Reverse the direction by [saving the indexed element](../reviews/repros/alpha-projections/snapshot-owner-index.fa) and declaring the write on the dependent parameter. Both checks accept these at `8cf0cddbc`. Bun, Node and web give `5 3 5`, native O0 and O3 give the required `3 3 5`. Keep the same result with a lookup, a grouped read or a declaration covering the whole array. Retain the distinct [write permission checks](Check%20dependent%20writes%20covered%20by%20the%20owner.md).
 
 [Name an iterator before finding an element or collecting its values](../reviews/repros/alpha-projections/snapshot-iterator.fa). At `8cf0cddbc` all six JavaScript builds give `5 5 5 5`. Both native levels give the required `3 3 3 5`. Test with and without naming the iterator, keeping a live reference distinct from an ordinary stored result. [Awaited reference signatures](Reject%20reference%20results%20in%20async%20function%20types.md) require a separate refusal.
+
+[Save a required value before mutating it](../reviews/repros/alpha-projections/snapshot-requirement.fa). At `8cf0cddbc` Bun, Node and web give `5 3 5`, native O0 and O3 give the required `3 3 5`. Preserve the explicit copy and the live write.
+
+[Store a projected field returned by a borrowed call](../reviews/repros/alpha-projections/snapshot-call.fa). JavaScript gives `5 5` and native gives the required `3 5`. [The generic version with a unique field](../reviews/repros/alpha-projections/snapshot-call.foreign.fa) is also accepted and runs the destructor twice on JavaScript. Require `MEM003` and keep an explicit reference valid with one destruction.
+
+The candidate repeats a parameter search for each store. Check equal numbers of parameters and stores reading the first or the last parameter. Require linear additional work when doubling both. Recheck all mutation sources before enabling the change.

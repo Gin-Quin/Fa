@@ -1258,3 +1258,7 @@ The [installation guide](../documentation/getting-started/installation.md) cover
 JavaScript tasks [check cancellation before registering a wait](tasks/Check%20cancellation%20before%20registering%20JavaScript%20waits.md). A cancelled waiter releases a consumed child once. Ready operations still complete, including a receive that becomes ready during a reactive flush.
 
 Validation of `0d4542476` passed 1,727 workspace tests with nine ignored, full reference and string suites, analyzer boundary checks, 372 JavaScript runtime tests and the website checks. The check without LLVM passed with two unused dependency warnings. The two admission programs matched their expected output under native leak checks and Valgrind at O0 and O3. The public executable had no LLVM code symbols. The fresh Linux archive passed the clean host test, 56 relocated command checks, eight C client runs and four path checks. No release was published.
+
+## 2026-12-13 — Compare compiler performance across languages
+
+The [compiler benchmark](../benchmarks/README.md#cross-language-compilation) now runs Hello world and generated projects through five native toolchains and compares the Fa and TypeScript web workflows on Bun. The original Fa suite remains the default.

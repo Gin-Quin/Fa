@@ -124,6 +124,8 @@ The [generated string/Bytes differential test](../packages/cli/tests/strings-dif
 
 `benchmarks/` holds the same programs in Fa and in Rust (and TypeScript where useful), and a runner that builds them, checks they print the same output, and reports run time and binary size: Fa native vs Rust `-O`, Fa wasm, Fa JavaScript on Bun.
 
+The [compiler benchmark](../benchmarks/README.md#cross-language-compilation) compares native builds with Rust, C, Go and Zig. The web suite measures checking, JavaScript generation and execution against TypeScript with Bun.
+
 ## Scope of the first version
 
 Everything the documentation describes, except `async`/`await`/`start` and tasks. Implemented in this order:

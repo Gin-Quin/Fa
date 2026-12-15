@@ -292,11 +292,11 @@ Wasm and Bun timings use the size shown, including process startup; errors are r
 How fast the compiler itself is, and how much memory it takes, on big projects (design/parallel-pipeline.md, step 0). `compiler/generate.ts` writes a Fa package of N files of about L lines, and `compiler/run.ts` measures `fa check`, `fa build --target=bun` and `fa build --target=native` on packages of 100, 1,000 and 2,000 files of 500 lines.
 
 ```bash
-cargo build --release --bin fa
+cargo build --release -p fa
 just bench-compiler                                   # 100, 1,000 and 2,000 files
 just bench-compiler --files 100 --commands check      # one size, one command
 
-bun benchmarks/compiler/run.ts [--files <n,n,…>] [--lines <n>] [--seed <n>]
+bun benchmarks/compiler/run.ts [--suite fa|native|web|all] [--files <hello,n,…>] [--lines <n>] [--seed <n>]
                                [--commands <check,bun,native>] [--memory-cap <MB>] [--target-share <0..1>]
                                [--compare <file.json>]
 bun benchmarks/compiler/generate.ts [--files <n>] [--lines <n>] [--seed <n>] [--target-share <0..1>]
@@ -324,6 +324,54 @@ Each command runs once under `/usr/bin/time -v`, with `--timings`. The runner re
 - the number of types in the type store,
 - the nodes of the trees and the bytes they hold (nodes, spans and sources), and the bytes of the per-node side tables of the analyses (types, resolutions, flags; the maps keyed by node are not counted),
 - the peak RSS of the process.
+
+### Cross-language compilation
+
+Use [the LLVM setup](../README.md#testing-the-compiler) to build `fa` and `fa-native`.
+The runner uses Bun and GNU time on Linux. Native comparisons also need
+`rustc` (edition 2024), GCC, Go and Zig on the PATH. Tested with Bun 1.4.5,
+Rust 1.100, GCC 15.2, Go 1.27.5 and Zig 0.17.1.
+
+```bash
+just bench-compiler --suite all --files hello,4,20,100 --lines 100
+just bench-compiler --suite native --files hello
+just bench-compiler --suite web
+bun test benchmarks/compiler
+```
+
+The default `--suite fa` keeps the original benchmark. The other suites default
+to Hello world and 100, 1,000 and 2,000 files of about 500 Fa lines. Explicit
+`--files` replaces that list. Start small for native builds. Large builds can
+take minutes and exceed the virtual memory cap. Use `--memory-cap` to adjust it.
+`--commands` and `--target-share` apply only to the original suite.
+
+Each language gets the same seeded constants, dependencies, cycles and number
+of computation blocks. Every module's entry calls every block so lazy compilation
+and tree shaking see the work. Target-specific branches are disabled. The line
+budget refers to Fa. Other languages use their own type and error representations.
+The runner checks stdout against Hello world or the first computed checksum
+and exits unsuccessfully on a failed command or disagreement.
+
+- **Native** measures a build through linking, then runs the binary outside the timer.
+  Fa, Rust and GCC use optimization level 3, Zig uses `ReleaseFast` and Go uses
+  `go build`. GCC compiles one translation unit per module in one driver invocation.
+  Go uses one package so the cycle is legal. The runner warms Go's standard
+  library with `go build fmt` and varies a comment to invalidate the main package
+  cache. Other toolchain caches persist between runs.
+- **Web** measures `fa check` and `bun check`, then `fa build --target=web --minify=false`
+  and `bun build --target=browser --no-bundle`. Both produce unminified ES modules.
+  The Fa build includes checking. Bun's build transpiles without a type check.
+  Above 256 modules the TypeScript entry sums groups of up to 256 calls in order
+  to stay within the checker's control-flow analysis limit (TS2563).
+  Each JavaScript timing is the median of five fresh Bun processes, alternating
+  the two outputs. The timer covers loading and evaluating the emitted modules,
+  excluding process startup. This measures the generated programs on Bun, without a DOM.
+
+The comparison suites time each check and build once with a high-resolution
+clock around the launcher, including Bash and GNU time. CPU time from GNU time
+has 10 ms resolution. Reports in `benchmarks/results/compiler-<suite>-<date>.json`
+include tool versions, checksums and individual JavaScript samples. Hello world
+uses `files: 0`. Keep a copy before rerunning a suite on the same day.
 
 ### Checker against TypeScript
 

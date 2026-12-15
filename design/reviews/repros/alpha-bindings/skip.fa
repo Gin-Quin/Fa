@@ -1,0 +1,4 @@
+type Failure = Errors { Failed }
+function fail = (): Integer throws Failure => throw Failure.Failed
+function run = (first: Integer = do { return 1 }, second: Integer = fail()): Integer => first + second
+export function = () => console.log(run(1))

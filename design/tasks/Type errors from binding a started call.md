@@ -3,6 +3,7 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Tasks
+depends-on: ["[[Join paths that skip parameter defaults]]", "[[Keep the caller reachable after starting a Never body]]", "[[Recheck calls through unchanged forwarders after a method edit]]", "[[Settle inferred errors on recursive calls]]"]
 tags: [tasks, errors, checks, incremental, concurrency]
 ---
 

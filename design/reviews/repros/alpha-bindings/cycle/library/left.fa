@@ -1,0 +1,1 @@
+export function = (x: Integer, amount: Integer = 0): Integer => if x == 0 { right() } else { amount }

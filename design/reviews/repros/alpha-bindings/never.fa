@@ -1,0 +1,11 @@
+type Failure = Errors { Failed }
+function fail = (): Integer throws Failure => throw Failure.Failed
+function run = (x: Integer = 0): Never throws Failure => {
+	console.log(x)
+	throw Failure.Failed
+}
+export function = () => {
+	let t = start run()
+	console.log(fail())
+	t.cancel()
+}

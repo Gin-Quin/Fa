@@ -1,0 +1,2 @@
+function useIt = (x: Integer?, first: Integer = if x == none { return 0 } else { 0 }): Integer => x + first
+export function = () => console.log(useIt(none, 1))

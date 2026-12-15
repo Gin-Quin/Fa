@@ -1,0 +1,4 @@
+export type = {
+ count: Integer
+ function work = (self, value: Integer = 0): Integer => self.count + value
+}

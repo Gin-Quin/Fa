@@ -43,6 +43,7 @@ import {
 	faCallValue,
 	faCancelSignal,
 	faEnd,
+	faRemove,
 	faRunTask,
 	faSettle,
 	FaTask,
@@ -558,6 +559,8 @@ export class FaWorkerPool {
 		this.queue = [];
 		/** @type {Array<() => void>} the submitters waiting for room */
 		this.waiting = [];
+		/** Places reserved for submitters that have not resumed yet. */
+		this.granted = 0;
 		/** @type {boolean} */
 		this.closed = false;
 		for (let index = 0; index < count; index++) {
@@ -566,9 +569,16 @@ export class FaWorkerPool {
 			this.free.push(worker);
 		}
 	}
+
+	/** Reserve one available place before a job can submit more work. */
+	grantRoom() {
+		if (!this.closed && this.queue.length + this.granted < this.maxQueueSize) {
+			this.waiting.shift()?.();
+		}
+	}
 }
 
-// @fa-helper faPoolSubmit deps: FaWorker FaTask WorkerTimeout faAlive faCallValue faRunTask faWhenDone faEnd
+// @fa-helper faPoolSubmit deps: FaWorker FaTask WorkerTimeout faAlive faCallValue faRunTask faWhenDone faEnd faRemove
 /**
  * `await pool.submit(work)`: waits while the queue is full, then gives the
  * task of the work, which runs once a worker is free.
@@ -578,24 +588,43 @@ export class FaWorkerPool {
  * @returns {Promise<FaTask>}
  */
 export async function faPoolSubmit(task, pool, work) {
-	while (pool.queue.length >= pool.maxQueueSize) {
+	// Even with spare room, enter behind earlier grants in resumption order.
+	if (pool.granted > 0 || pool.queue.length >= pool.maxQueueSize) {
+		faAlive(task);
 		await new Promise((resolve) => {
-			pool.waiting.push(() => resolve(undefined));
-			task.wake = () => resolve(undefined);
+			let granted = false;
+			const grant = () => {
+				granted = true;
+				pool.granted++;
+				resolve(undefined);
+			};
+			task.wake = () => {
+				if (granted) {
+					pool.granted--;
+					pool.grantRoom();
+				} else {
+					faRemove(pool.waiting, grant);
+					resolve(undefined);
+				}
+			};
 			task.where = "WorkerPool.submit";
+			pool.waiting.push(grant);
+			pool.grantRoom();
 		});
 		task.wake = null;
 		faAlive(task);
+		pool.granted--;
 	}
 	const job = new FaTask(task);
 	const dispatch = () => {
 		while (pool.free.length > 0 && pool.queue.length > 0) {
 			const next = /** @type {() => void} */ (pool.queue.shift());
+			pool.grantRoom();
 			next();
-			pool.waiting.shift()?.();
 		}
 	};
-	pool.queue.push(() => {
+	const start = () => {
+		job.wake = null;
 		const worker = /** @type {FaWorker} */ (pool.free.pop());
 		/** @type {ReturnType<typeof setTimeout> | undefined} */
 		let timer;
@@ -633,7 +662,14 @@ export async function faPoolSubmit(task, pool, work) {
 		}
 		faWhenDone(job, release);
 		faRunTask(job, (/** @type {FaTask} */ self) => faCallValue(self, work, worker), [], true);
-	});
+	};
+	pool.queue.push(start);
+	if (pool.free.length === 0) {
+		job.wake = () => {
+			faRemove(pool.queue, start);
+			pool.grantRoom();
+		};
+	}
 	dispatch();
 	return job;
 }

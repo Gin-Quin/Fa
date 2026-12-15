@@ -874,8 +874,15 @@ export async function faLock(task, mutex, where) {
 		return taken;
 	};
 
-	// shared with a worker: the shared lock, tried again when its word changes
-	if (mutex.cell != null) {
+	// At the budget limit the quick path skipped its attempt. Otherwise
+	// a shared lock already missed and must wait for the word to change.
+	if (faSched.resolutions >= 127 || (mutex.cell == null && !mutex.locked)) {
+		guard = mutex.tryLock();
+	}
+	if (guard) {
+		task.wake = withdraw;
+		await faReady();
+	} else if (mutex.cell != null) {
 		for (let attempt = 0; ; attempt += 1) {
 			await faWaitShared(task, mutex.cell, 0, 1, `Mutex.lock at ${where}`, attempt);
 			faAlive(task);
@@ -884,11 +891,6 @@ export async function faLock(task, mutex, where) {
 		}
 		guard = new FaGuard(mutex);
 		task.wake = withdraw;
-	} else if (!mutex.locked) {
-		mutex.locked = true;
-		guard = new FaGuard(mutex);
-		task.wake = withdraw;
-		await faReady();
 	} else {
 		await new Promise((resolve) => {
 			const waiter = {
@@ -1329,7 +1331,7 @@ export function faSendNow(channel, value) {
 	return true;
 }
 
-// @fa-helper faLockNow deps: faSched faWaiting FaGuard
+// @fa-helper faLockNow deps: faSched faWaiting
 /**
  * `await mutex.lock()` when it is free: the guard, or `faWaiting` (`faLock`
  * then).
@@ -1337,13 +1339,9 @@ export function faSendNow(channel, value) {
  * @returns {any}
  */
 export function faLockNow(mutex) {
-	if (mutex.cell != null) {
-		return mutex.tryLock() ?? faWaiting;
-	}
-	if (faSched.resolutions >= 127 || mutex.locked) {
-		return faWaiting;
-	}
+	if (faSched.resolutions >= 127) return faWaiting;
+	const guard = mutex.tryLock();
+	if (!guard) return faWaiting;
 	faSched.resolutions += 1;
-	mutex.locked = true;
-	return new FaGuard(mutex);
+	return guard;
 }

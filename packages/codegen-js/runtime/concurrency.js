@@ -342,17 +342,15 @@ export function faUnlock(guard) {
 	if (guard != null && guard.mutex !== null) {
 		const mutex = /** @type {any} */ (guard.mutex);
 		guard.mutex = null;
-		// shared with a worker: the shared lock
-		if (mutex.cell != null) {
-			mutex.release();
-			return;
-		}
+		// Sharing can leave a local queue. Keep the shared word held
+		// through every handoff so no other thread can take its place.
 		const waiter = mutex.waiters?.shift();
-		if (waiter === undefined) {
-			mutex.locked = false;
-		} else {
-			// handed over: the mutex stays locked
+		if (waiter !== undefined) {
 			waiter.resolve(new FaGuard(mutex));
+		} else if (mutex.cell != null) {
+			mutex.release();
+		} else {
+			mutex.locked = false;
 		}
 	}
 }

@@ -38,6 +38,7 @@ import {
 	faWaitShared,
 	faYield,
 } from "./tasks.js";
+import { faRevive, faShare } from "./workers.js";
 
 /** A root task, for the code of a test. */
 function root() {
@@ -503,34 +504,92 @@ describe("lock delivery", () => {
 		}
 	});
 
-	test("the budget yield protects a ready acquisition even after self-cancellation", async () => {
-		const { resolutions } = faSched;
-		try {
-			for (const when of ["before", "during", "keep"]) {
-				const task = root();
-				const mutex = new FaMutex(42);
-				if (when === "before") faCancel(task);
-				faSched.resolutions = 126;
-				const ready = faLockNow(mutex);
-				expect(ready.value).toBe(42);
-				faUnlock(ready);
-				expect(faLockNow(mutex)).toBe(faWaiting);
-				const waiting = faLock(task, mutex, "here");
-				if (when === "during") faCancel(task);
-				if (when === "keep") {
-					expect(mutex.locked).toBe(true);
-					faUnlock((await waiting).take());
-				} else {
-					const locked = mutex.locked;
-					await expect(waiting.then((wait) => wait.take())).rejects.toBe(faCancelSignal);
-					expect(locked).toBe(false);
-				}
-				expect(mutex.locked).toBe(false);
+	for (const when of ["held", "queued", "granted", "resolved", "cancelled", "last"]) {
+		test(`sharing a lock preserves local grants and writes (${when})`, async () => {
+			const mutex = new FaMutex(42);
+			const held = mutex.tryLock();
+			const first = root();
+			const waiting = faLock(first, mutex, "first");
+			const next = when === "last" ? null : faLock(root(), mutex, "second");
+			if (when === "cancelled") faCancel(first);
+			if (when !== "granted" && when !== "resolved") mutex.share();
+			if (when === "queued") faCancel(first);
+			held.value += 1;
+			faUnlock(held);
+			if (when === "resolved") await waiting;
+			const remote = faRevive(structuredClone(faShare(mutex)));
+			const forwarded = faRevive(structuredClone(faShare(remote)));
+			expect(forwarded.tryLock()).toBeUndefined();
+			if (when === "held") {
+				const guard = (await waiting).take();
+				expect(guard.value).toBe(43);
+				guard.value += 1;
+				faUnlock(guard);
+			} else {
+				faCancel(first);
+				faCancel(first);
+				await expect(waiting.then((wait) => wait.take())).rejects.toBe(faCancelSignal);
 			}
-		} finally {
-			faSched.resolutions = resolutions;
-		}
-	});
+			if (next) {
+				expect(mutex.tryLock()).toBeUndefined();
+				expect(remote.tryLock()).toBeUndefined();
+				const guard = (await next).take();
+				expect(guard.value).toBe(when === "held" ? 44 : 43);
+				guard.value = 45;
+				faUnlock(guard);
+			}
+			const writer = forwarded.tryLock();
+			expect(writer.value).toBe(next ? 45 : 43);
+			writer.value = 46;
+			faUnlock(writer);
+			const final = mutex.tryLock();
+			expect(final?.value).toBe(46);
+			faUnlock(final);
+		});
+	}
+
+	for (const shared of [false, true]) {
+		test(`budget yield and self-cancellation (shared: ${shared})`, async () => {
+			const { resolutions } = faSched;
+			try {
+				for (const when of ["before", "during", "keep"]) {
+					const task = root();
+					const mutex = new FaMutex(42);
+					if (shared) mutex.share();
+					if (when === "before") faCancel(task);
+					faSched.resolutions = 126;
+					const ready = faLockNow(mutex);
+					expect(ready.value).toBe(42);
+					faUnlock(ready);
+					expect(faSched.resolutions).toBe(127);
+					expect(faLockNow(mutex)).toBe(faWaiting);
+					let yielded = false;
+					setImmediate(() => (yielded = true));
+					const waiting = faLock(task, mutex, "here");
+					if (when !== "before") {
+						expect(faSched.resolutions).toBe(0);
+						expect(mutex.tryLock()).toBeUndefined();
+						mutex.share();
+					}
+					if (when === "during") faCancel(task);
+					if (when === "keep") {
+						faUnlock((await waiting).take());
+						expect(yielded).toBe(true);
+					} else {
+						const available = mutex.tryLock();
+						await expect(waiting.then((wait) => wait.take())).rejects.toBe(faCancelSignal);
+						expect(available?.value).toBe(42);
+						faUnlock(available);
+					}
+					const free = mutex.tryLock();
+					expect(free?.value).toBe(42);
+					faUnlock(free);
+				}
+			} finally {
+				faSched.resolutions = resolutions;
+			}
+		});
+	}
 });
 
 describe("the coop budget", () => {

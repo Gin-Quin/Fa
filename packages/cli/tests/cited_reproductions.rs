@@ -15,20 +15,46 @@ const PREFIX: &str = "design/reviews/repros/";
 /// Repository paths and links relative to design/tasks name the same files.
 fn cited(notes: &str) -> BTreeSet<PathBuf> {
 	notes
-		.split(|character: char| character.is_whitespace() || "`*[]()<>\"',;".contains(character))
-		.filter_map(|word| {
-			let word = word.trim_start_matches("./");
-			let mut path = if word.starts_with("../") {
+		.match_indices("reviews/repros/")
+		.filter_map(|(start, _)| {
+			let before =
+				notes[..start].trim_end_matches(|c: char| c.is_alphanumeric() || "/.-".contains(c));
+			let context = before
+				.rsplit(|c: char| c.is_whitespace() || "`[]()<>|".contains(c))
+				.next()?;
+			if context.contains("://") {
+				return None;
+			}
+			let rest = notes[before.len()..].trim_start_matches("./");
+			let mut path = if rest.starts_with("../") {
 				PathBuf::from("design/tasks")
-			} else if word.starts_with(PREFIX) {
+			} else if rest.starts_with(PREFIX) {
 				PathBuf::new()
 			} else {
 				return None;
 			};
-			let name = word
-				.split(['#', '?'])
+			// A closing parenthesis ends a link only outside group folders.
+			let mut depth = 0;
+			let target = if before.ends_with('<') {
+				rest.split_once('>')?.0
+			} else {
+				rest.split(|c: char| {
+					match c {
+						'(' => depth += 1,
+						')' => depth -= 1,
+						_ => {}
+					}
+					depth < 0
+						|| c.is_whitespace()
+						|| (!before.ends_with("](") && "`*[]<>\"',;|".contains(c))
+				})
 				.next()?
-				.trim_end_matches(['.', ':', '!']);
+				.trim_end_matches(['.', ':', '!'])
+			};
+			let name = target
+				.trim_end_matches(|c| c == '_' && before.ends_with(c))
+				.split(['#', '?'])
+				.next()?;
 			// Resolve decoded components without walking above the repository.
 			for part in Path::new(&unescape(name)).components() {
 				match part {
@@ -64,21 +90,22 @@ fn unescape(name: &str) -> String {
 
 /// The programs to check for one cited path (relative to the repository).
 fn programs(path: &Path) -> Vec<PathBuf> {
-	if !path.is_dir() && path.extension().is_none_or(|extension| extension != "fa") {
-		return Vec::new();
-	}
-	if let Some(package) = path
-		.ancestors()
-		.take_while(|folder| !folder.ends_with(PREFIX))
-		.find(|folder| folder.join("package.fa").is_file())
-	{
-		return vec![package.to_path_buf()];
-	}
 	if !path.is_dir() {
+		if path.extension().is_none_or(|extension| extension != "fa") {
+			return Vec::new();
+		}
+		if let Some(package) = fa_codebase_parser::discover(path.parent().unwrap()).package
+			&& fa_codebase_parser::is_package_source(path.strip_prefix(&package).unwrap())
+		{
+			return vec![package];
+		}
+		return vec![path.to_path_buf()];
+	}
+	if path.join("package.fa").exists() {
 		return vec![path.to_path_buf()];
 	}
 	if path.join("main.fa").exists() {
-		return vec![path.join("main.fa")];
+		return programs(&path.join("main.fa"));
 	}
 	let mut entries: Vec<PathBuf> = fs::read_dir(path)
 		.unwrap()
@@ -176,6 +203,7 @@ fn local_citations_ignore_prose_and_unrelated_links() {
 		../reviews/repros/three.fa: [folder](../reviews/repros/examples/) \
 		[via root](../../design/reviews/repros/four.fa) **design/reviews/repros/five.fa**! \
 		[script](../reviews/repros/make.py) [note](../other.md) \
+		[query](https://example.org/?file=design/reviews/repros/other.fa) \
 		[external](https://example.org/design/reviews/repros/other.fa) \
 		[elsewhere](../reviews/repros/%2e%2e/outside.fa)";
 	assert_eq!(
@@ -231,4 +259,74 @@ fn citing_a_folder_with_main_keeps_explicit_sibling_checks() {
 	let notes = "design/reviews/repros/case/ design/reviews/repros/case/main.fa \
 		`design/reviews/repros/case/other.fa` [same](../reviews/repros/case/other.fa)";
 	assert_eq!(check(repository.path(), notes), (2, Vec::new()));
+}
+
+#[test]
+fn markup_preserves_the_complete_local_target() {
+	for citation in [
+		"`file=design/reviews/repros/a_b.fa`",
+		"|design/reviews/repros/a_b.fa|",
+		"_design/reviews/repros/a_b.fa_",
+		"[case](../reviews/repros/a_b.fa)",
+	] {
+		assert_eq!(
+			cited(citation),
+			[Path::new(PREFIX).join("a_b.fa")].into(),
+			"{citation}"
+		);
+	}
+	for citation in [
+		"[case](<../reviews/repros/a case.fa>)",
+		"[case](../reviews/repros/a%20case.fa#L3)",
+	] {
+		assert_eq!(
+			cited(citation),
+			[Path::new(PREFIX).join("a case.fa")].into()
+		);
+	}
+}
+
+#[test]
+fn expand_folders_before_selecting_package_sources() {
+	let repository = tempfile::tempdir().unwrap();
+	let root = repository.path();
+	let package = root.join(PREFIX).join("sample");
+	let group = package.join("library/(utils)");
+	let examples = package.join("examples");
+	fs::create_dir_all(&group).unwrap();
+	fs::create_dir_all(&examples).unwrap();
+	fs::write(package.join("package.fa"), "export = { name = \"sample\" }").unwrap();
+	fs::write(group.join("main.fa"), "export = 1").unwrap();
+	fs::write(examples.join("broken.fa"), "let n: Integer = \"x\"").unwrap();
+
+	for citation in [
+		"design/reviews/repros/sample/examples/broken.fa",
+		"[file](../reviews/repros/sample/examples/broken.fa)",
+		"[folder](../reviews/repros/sample/examples/)",
+	] {
+		let (count, failures) = check(root, &format!("design/reviews/repros/sample/ {citation}"));
+		assert_eq!(count, 2, "{citation}");
+		assert_eq!(failures.len(), 1);
+		assert!(failures[0].contains("broken.fa") && failures[0].contains("[E-TYPE-1]"));
+	}
+	assert_eq!(programs(&group), std::slice::from_ref(&package));
+	assert_eq!(programs(&group.join("main.fa")), [package]);
+}
+
+#[test]
+fn group_members_must_exist_even_when_their_parent_is_cited() {
+	for folder in ["(utils)", "%28utils%29"] {
+		let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+		let notes = format!(
+			"design/reviews/repros/alpha-workers/keys-import/ \
+			[file](../reviews/repros/alpha-workers/keys-import/library/{folder}/missing.fa)"
+		);
+		let (_, failures) = check(&root, &notes);
+		assert_eq!(
+			failures,
+			[
+				"design/reviews/repros/alpha-workers/keys-import/library/(utils)/missing.fa doesn't exist"
+			]
+		);
+	}
 }

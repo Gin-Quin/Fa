@@ -3,6 +3,7 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Collections
+depends-on: ["[[Update native tags when widening union storage]]"]
 tags: [collections, native, unions, ownership, tests]
 ---
 
@@ -17,3 +18,5 @@ Read the converted element. With [a named source](../reviews/repros/alpha-collec
 Check other destinations on `699e69655` too. A [pool from an array](../reviews/repros/alpha-collection-conversions/Pool-stored-wide.fa) and [an array from a set](../reviews/repros/alpha-collection-conversions/Array-Set-wide.fa) should print 1 and 42. A [map widening its keys](../reviews/repros/alpha-collection-conversions/Map-key-stored-wide.fa) or [its values](../reviews/repros/alpha-collection-conversions/Map-value-stored-wide.fa) should print 1 and `7 42`. Repeat with [a map source](../reviews/repros/alpha-collection-conversions/Map-Map-key.fa) and the growing variants of maps, sets and pools. Bun and Node give these results. Both package analysis paths accept the examples. Native O0 and O3 reject union storage. Direct array literals work for the same pool and map constructors. The [missing source traversal](Build%20growing%20arrays%20from%20sets%20on%20native.md) for a growing array also affects plain integers.
 
 Use the actual item types at each write. Check keys and values separately, including replacement and destruction. Preserve an existing union's selected member when possible and [update the stored tag](Update%20native%20tags%20when%20widening%20union%20storage.md) when the selected representation changes.
+
+Apply the same value conversion used by ordinary [union storage](Update%20native%20tags%20when%20widening%20union%20storage.md) to each loaded item that needs it. Keep the source representation until the active member has been read. Convert keys before hashing. Confirm the array paths first, then sets, maps and pools, including both keys and values of map entries. Keep this task open until every supported traversal converts its elements correctly.

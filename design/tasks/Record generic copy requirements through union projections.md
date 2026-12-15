@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Ownership
@@ -39,3 +39,5 @@ On `3078dd1d2`, the checker also accepts these copies in single files and in pac
 - In [a fallback chain](../reviews/repros/alpha-projections/generic-fallback.foreign.fa) the inner copy accounts for the optional integer alone. The fallback can still select the item. Bun and Node destroy one token twice. Native O0 and O3 destroy it three times. Preserve a definitely present first operand and check a returned optional as well as a stored one.
 - [A typed row](../reviews/repros/alpha-projections/generic-row-view.foreign.fa) fits the first record as a view. Converting its integer field to `Int64` is unavailable in that view. Preserve the checked conversion at each nested slot. Bun and Node each destroy one token twice. Keep the ambiguity diagnostic when a standalone row allows both conversions.
 - [Widening a local error to Error](../reviews/repros/alpha-projections/generic-widen-error.foreign.fa) keeps the payload. Apply the same rule to a single member and a set of possible members. Keep a narrowed alternative without the item valid.
+
+Check these rules in combination before moving on to constructed values. In `copy ((copy p) ?? rows)`, use rows of tuples with a retained error field and a second alternative whose field would require a numeric conversion. Require the item to be copyable precisely when the fallback is reachable and the retained error can contain it. Change presence, the selected row and the error mask independently. Compare with the corresponding explicit intermediate conversion, including on an edit and its undo. Preserve diagnostics on earlier copies.

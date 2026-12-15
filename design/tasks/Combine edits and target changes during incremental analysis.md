@@ -3,6 +3,7 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Analyzer
+depends-on: ["[[Refresh compile-time calls when their inputs change]]"]
 tags: [analyzer, checks, concurrency, tests]
 ---
 
@@ -13,3 +14,5 @@ With both an edited entry and a change of target, the incremental pipeline can r
 On `1a904fba1`, analyze a native package with an imported factory for a worker and a pool. Edit only the entry by appending a comment, change to wasm, and give [the pipeline](../../packages/analyzer/src/pipeline.rs) both the edited module and a retarget request. The factory reads the target but is skipped. Clean analysis reports the two errors. The same issue occurs in reverse.
 
 Reuse a unit only if its source, target inputs and dependency interfaces are all current, including when a caller changes the target without a separate flag. Retain reuse for independent units and scans. Compare diagnostics, locations and interfaces with clean analysis for edits, retargeting and both together, including native versus native-freestanding for target-sensitive primitives.
+
+[Indirect compile-time guards](Refresh%20compile-time%20calls%20when%20their%20inputs%20change.md) must be current when a module reads the execution target directly as well. Rechecking just the worker creation against a stale guard can reject a valid target switch or lose a required refusal. Compare the edited and unedited cases, including empty dirty sets, shared type stores and retained reports.

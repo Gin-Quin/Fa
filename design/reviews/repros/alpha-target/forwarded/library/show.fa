@@ -1,0 +1,7 @@
+export function = (): String => {
+	@if relay.value is "wasm" {
+		mutable worker = Thing {}
+		worker.stop()
+	}
+	relay.value
+}

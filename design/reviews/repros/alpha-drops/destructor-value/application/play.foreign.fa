@@ -1,0 +1,10 @@
+function read = (): Integer => {
+	console.log("initialize")
+	37
+}
+let offset = read()
+type Token = { code: Integer, function destroy = (self) => console.log("drop", self.code, offset) }
+export function = () => {
+	let data = Token { code = 42 }
+	console.log(data)
+}

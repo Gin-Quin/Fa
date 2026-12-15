@@ -1,0 +1,4 @@
+use { Mutex } = std.concurrency
+export type = {
+	function ping = (self, _lock: Mutex<Integer>): Integer => 7
+}

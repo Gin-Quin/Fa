@@ -1,0 +1,15 @@
+use { Mutex } = std.concurrency
+mutable lock = Mutex<Integer> { value = 42 }
+
+async function count = (remaining: Integer): Integer => {
+	if remaining == 0 { return 0 }
+	await lock.lock()
+	1 + await count(remaining - 1)
+}
+
+export async function = () => {
+	mutable reader = Reader {}
+	console.log(await reader.ping(lock))
+	reader.stop()
+	console.log(await count(30000))
+}

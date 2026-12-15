@@ -133,7 +133,7 @@ When the configuration doesn't list any target, the application is compiled for 
 
 ### Cross-compilation
 
-Like Zig, Fa **cross-compiles out of the box**: from any machine, you can build native binaries for Windows, Linux and macOS. There is no extra toolchain, SDK or Docker image to install: the `fa` tool bundles everything it needs.
+Like Zig, Fa **cross-compiles out of the box**: from any machine, you can build native binaries for Windows, Linux and macOS. For hosted native builds on Linux x86-64, see the [host toolchain requirements](/getting-started/installation).
 
 A native target is named `native-<os>`, optionally followed by a CPU architecture, `x64` (the default) or `arm64`:
 

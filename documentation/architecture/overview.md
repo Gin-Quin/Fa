@@ -23,7 +23,7 @@ fa run myFile.fa  # <-- don't forget the .fa extension
 fa build myFile.fa --target=native  # <-- compile the file
 ```
 
-`fa run` compiles the file for the `bun` target and runs it with [Bun](https://bun.sh), which the toolchain needs (see [installation](/getting-started/installation)).
+`fa run` compiles the file for the `bun` target and runs it with [Bun](https://bun.sh), included in the [Linux x86-64 archive](/getting-started/installation).
 
 In a standalone file, the folder of the file acts as its root: sibling files and sibling folders are implicitly available, like in a package (see [modules](/architecture/modules)).
 

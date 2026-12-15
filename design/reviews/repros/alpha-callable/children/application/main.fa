@@ -1,0 +1,4 @@
+export function = () => {
+	let bucket = library.Outer.Bucket { x = 42 }
+	console.log(bucket.x)
+}

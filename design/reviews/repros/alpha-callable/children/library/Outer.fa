@@ -1,0 +1,9 @@
+type ShelfA = {
+	y: Integer
+	type Bucket = { x: Integer }
+}
+type ShelfB = {
+	y: Integer
+	type Bucket = { z: Integer }
+}
+export type = ShelfB

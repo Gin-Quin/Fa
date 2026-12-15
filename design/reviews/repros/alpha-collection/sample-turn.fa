@@ -1,0 +1,21 @@
+mutable workers: Array<Task<Void>> = []
+async function owner = () => {
+	console.log("entry")
+	mutable count = 0
+	for i in 0..129 {
+		count += 1
+	}
+	console.log("count", count)
+	await Task.yield()
+	console.log("end")
+}
+async function competitor = () => {
+	console.log("other")
+	if workers.length > 0 { workers[0].cancel() }
+}
+export async function = () => {
+	workers.push(start owner())
+	let second = start competitor()
+	await second
+	await workers.take(0) catch _ => console.log("cancelled")
+}

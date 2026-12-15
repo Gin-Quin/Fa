@@ -11,7 +11,7 @@ fn tool(path: &Path, message: &str) {
 	fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-fn run(command: &mut Command, arguments: &[&str], code: i32, expected: &str) {
+fn run(command: &mut Command, arguments: &[&str], code: i32, expected: &str) -> String {
 	let output = command.args(arguments).output().unwrap();
 	let text = format!(
 		"{}{}",
@@ -20,6 +20,7 @@ fn run(command: &mut Command, arguments: &[&str], code: i32, expected: &str) {
 	);
 	assert_eq!(output.status.code(), Some(code), "{arguments:?}: {text}");
 	assert!(text.contains(expected), "{arguments:?}: {text}");
+	text
 }
 
 #[test]
@@ -52,6 +53,13 @@ fn moved_installation_uses_its_private_tools_through_a_symlink() {
 	tool(&project.join("node"), "path node");
 	tool(&project.join("fa-native"), "path helper");
 	tool(&moved.join("bin/fa-native"), "sibling");
+	tool(&private.join("unrelated"), "unrelated");
+	run(&mut command(), &native, 0, "sibling");
+	run(&mut command(), &bun, 0, "path bun");
+	symlink("missing", private.join("bun")).unwrap();
+	run(&mut command(), &native, 1, "CLI009");
+	run(&mut command(), &bun, 1, "CLI005");
+	fs::remove_file(private.join("bun")).unwrap();
 	tool(&private.join("bun"), "private bun");
 	run(&mut command(), &native, 1, "CLI009");
 	tool(&private.join("fa-native"), "private helper");
@@ -80,7 +88,27 @@ fn moved_installation_uses_its_private_tools_through_a_symlink() {
 	);
 	fs::remove_file(private.join("bun")).unwrap();
 	run(&mut command(), &bun, 1, "CLI005");
-	run(&mut command(), &wasm, 1, "CLI006");
+	let missing = run(&mut command(), &wasm, 1, "CLI006");
+	assert!(missing.contains("libexec/bun") && missing.contains("FA_JS_RUNTIME"));
+	assert!(!missing.contains("build it first"));
+	run(
+		command().env("FA_JS_RUNTIME", "node"),
+		&wasm,
+		0,
+		"path node",
+	);
+	run(
+		command().env("FA_JS_RUNTIME", "missing"),
+		&wasm,
+		1,
+		"can't start",
+	);
+	fs::remove_file(loader.join("main.mjs")).unwrap();
+	for command in [&mut command(), command().env("FA_JS_RUNTIME", "node")] {
+		let absent = run(command, &wasm, 1, "CLI006");
+		assert!(absent.contains("build it first") && !absent.contains("FA_JS_RUNTIME"));
+	}
+	fs::write(loader.join("main.mjs"), "").unwrap();
 
 	// The same binary without an installation retains developer lookup.
 	fs::remove_dir_all(private).unwrap();
@@ -101,14 +129,18 @@ fn packaged_backend_cannot_link_with_build_machine_tools() {
 	}
 	let temporary = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
 	let project = temporary.path();
-	let private = project.join("libexec");
+	let private = project.join("real tools");
+	symlink("real tools", project.join("libexec")).unwrap();
+	fs::create_dir(project.join("bin")).unwrap();
+	fs::hard_link(env!("CARGO_BIN_EXE_fa"), project.join("bin/fa")).unwrap();
+	symlink("bin/fa", project.join("alias")).unwrap();
 	fs::create_dir(&private).unwrap();
 	let helper = private.join("fa-native");
 	fs::hard_link(env!("CARGO_BIN_EXE_fa-native"), &helper).unwrap();
 	fs::write(project.join("hello.fa"), "console.log(42)").unwrap();
 	let build = |target: &str, tool: &str| {
 		run(
-			Command::new(&helper)
+			Command::new(project.join("alias"))
 				.current_dir(project)
 				.env("FA_CACHE", project.join("cache")),
 			&["build", &format!("--target={target}"), "hello.fa"],

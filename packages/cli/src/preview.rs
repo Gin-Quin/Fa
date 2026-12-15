@@ -40,7 +40,12 @@ pub(crate) fn preview(arguments: &[OsString]) -> i32 {
 }
 
 /// The runtime that runs the output of a target here, if any.
-pub(crate) fn preview_command(target: &str, directory: &Path, port: u16) -> Option<Command> {
+fn preview_command(
+	target: &str,
+	directory: &Path,
+	port: u16,
+	runtime_error: &mut Option<&'static str>,
+) -> Option<Command> {
 	let on_path = |name: &str| -> Option<PathBuf> {
 		let path = std::env::var_os("PATH")?;
 		std::env::split_paths(&path)
@@ -54,12 +59,15 @@ pub(crate) fn preview_command(target: &str, directory: &Path, port: u16) -> Opti
 		}
 		"wasm" => {
 			let loader = directory.join("main.mjs");
-			let runtime = fa_native_api::javascript_runtime()?;
-			loader.is_file().then(|| {
-				let mut command = Command::new(runtime);
-				command.arg(loader);
-				command
-			})
+			if !loader.is_file() {
+				return None;
+			}
+			let runtime = fa_native_api::javascript_runtime()
+				.inspect_err(|message| *runtime_error = Some(message))
+				.ok()??;
+			let mut command = Command::new(runtime);
+			command.arg(loader);
+			Some(command)
 		}
 		"bun" | "node" => {
 			let main = directory.join("main.js");
@@ -122,12 +130,14 @@ pub(crate) fn preview_one(path: Option<&Path>, target: Option<&str>) -> i32 {
 				.collect()
 		}
 	};
+	let mut runtime_error = None;
 	let mut looked = Vec::new();
 	for target in &candidates {
 		let configuration = configuration_for(target);
 		let directory = project.base.join(&configuration.build.output).join(target);
 		looked.push(dependencies::shown_path(&directory));
-		let Some(mut command) = preview_command(target, &directory, configuration.develop.port)
+		let port = configuration.develop.port;
+		let Some(mut command) = preview_command(target, &directory, port, &mut runtime_error)
 		else {
 			continue;
 		};
@@ -140,6 +150,10 @@ pub(crate) fn preview_one(path: Option<&Path>, target: Option<&str>) -> i32 {
 				1
 			}
 		};
+	}
+	if let Some(message) = runtime_error {
+		eprintln!("error[CLI006]: {message}");
+		return 1;
 	}
 	eprintln!(
 		"error[CLI006]: nothing to preview: no build that runs here in {}\n  help: build it first with `fa build{}`",

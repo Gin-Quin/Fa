@@ -3,29 +3,47 @@
 use std::env;
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 /// Installed `bin/fa` and `libexec/fa-native` share a private tool directory.
 /// Select the directory before looking for a particular file so a partial
 /// installation never mixes bundled tools with those of the developer.
 pub fn bundled_tools() -> Option<PathBuf> {
-	let executable = env::current_exe().ok()?;
-	let directory = executable.parent()?;
-	if directory.ends_with("libexec") {
-		return Some(directory.to_owned());
-	}
-	let tools = directory.parent()?.join("libexec");
-	(directory.ends_with("bin") && tools.is_dir()).then_some(tools)
+	static TOOLS: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+		let executable = env::current_exe().ok()?;
+		let directory = executable.parent()?;
+		let tools = directory.parent()?.join("libexec");
+		let tools = tools.canonicalize().unwrap_or(tools);
+		if executable == tools.join("fa-native") {
+			return Some(tools);
+		}
+		// A shared prefix can have unrelated tools. A broken or inaccessible
+		// entry still identifies the installation and must not enable PATH.
+		let present = |name| match tools.join(name).symlink_metadata() {
+			Ok(entry) => entry.is_file() || entry.is_symlink(),
+			Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+		};
+		(executable.ends_with("bin/fa") && (present("fa-native") || present("bun")))
+			.then_some(tools)
+	});
+	TOOLS.clone()
 }
 
 /// The JavaScript runtime used to run wasm programs.
-pub fn javascript_runtime() -> Option<OsString> {
+pub fn javascript_runtime() -> Result<Option<OsString>, &'static str> {
 	if let Some(runtime) = env::var_os("FA_JS_RUNTIME") {
-		return Some(runtime);
+		return Ok(Some(runtime));
 	}
 	if let Some(tools) = bundled_tools() {
 		let bun = tools.join("bun");
-		return bun.is_file().then(|| bun.into_os_string());
+		return bun.is_file().then(|| Some(bun.into_os_string())).ok_or(
+			"Bundled Bun is missing. Restore `libexec/bun` or set `FA_JS_RUNTIME` to a Node or Bun executable.",
+		);
 	}
+	Ok(development_runtime())
+}
+
+fn development_runtime() -> Option<OsString> {
 	let path = env::var_os("PATH").unwrap_or_default();
 	for name in ["node", "bun"] {
 		if env::split_paths(&path).any(|directory| directory.join(name).is_file()) {

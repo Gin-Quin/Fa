@@ -1,0 +1,16 @@
+-- refused: E-OPT-1
+type Big = { a: Integer, m: Integer, function secret = (self): Integer => self.a }
+type Part = { m: Integer, function visible = (self): Integer => self.m }
+type Wide = { other: Integer, slot: Big? }
+type Small = { slot: Part? }
+function zap = (b: Wide) mutates b.slot => { b.slot = none }
+function bump = (p: Part) mutates p.m => { p.m = 6 }
+function probe = (value: Wide) => {
+	mutable box = value
+	use small = box
+	assert small.slot is not none
+	use one = (small.slot)
+	function read = (): Integer => one.m
+	console.log(read())
+}
+export function = () => probe(Wide { other = 1, slot = Big { a = 9, m = 3 } })

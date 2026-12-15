@@ -1,6 +1,6 @@
 ---
 status: blocked
-depends-on: ["[[Preserve optional fields when inferring a narrower reference]]", "[[Check local assignments against physical storage]]"]
+depends-on: ["[[Check local assignments against physical storage]]"]
 priority: P1
 milestone: alpha
 area: Native
@@ -18,3 +18,5 @@ A [comparison after clearing the slot](../reviews/repros/alpha-projections/remov
 [Look up an optional element and bind a second reference](../reviews/repros/alpha-projections/lookup-optional-slot.fa). At `8cf0cddbc` Bun and Node give `3 7`. Both native levels fail to build. With required elements, Bun, Node, both web builds and both native builds give `3 7`. Preserve the difference between a missing element and an optional stored element.
 
 Check [inferred views](Preserve%20optional%20fields%20when%20inferring%20a%20narrower%20reference.md) and [assignment compatibility](Check%20local%20assignments%20against%20physical%20storage.md) before enabling accesses. Exercise removal, replacement and a field write through captured and module aliases. Require 7, 5 and 14 respectively. Verify the complete program through [nested union observations](Observe%20union%20fields%20through%20the%20selected%20native%20member.md), including exact layouts and reseating.
+
+Exercise the explicitly optional bindings first. Repeat every [inferred binding](Preserve%20optional%20fields%20when%20inferring%20a%20narrower%20reference.md) on the combined change before landing. Require the current declaration and representation at the final slot even when the value is known present at binding.

@@ -1,0 +1,7 @@
+type Detail = { before: Integer, public: Integer }
+type Summary = { public: Integer }
+function show = (value: Detail) => {
+	use alias: Summary = value
+	console.log(value == alias, alias == value)
+}
+export function = () => show(Detail { before = 9, public = 3 })

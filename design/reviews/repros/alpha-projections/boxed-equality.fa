@@ -1,0 +1,15 @@
+type Big = { a: Integer, m: Integer }
+type Part = { m: Integer }
+type Wide = { inner: { slot: Big | String | None } }
+type Small = { inner: { slot: Part | String | None } }
+function probe = (value: Wide): Integer => {
+	mutable box = value
+	use alias: Small = box
+	if alias.inner.slot is none { return 7 }
+	if alias.inner.slot is String { return 11 }
+	let big = Big { a = 19, m = 3 }
+	use other: Part = big
+	if other == alias.inner.slot { return 3 }
+	9
+}
+export function = () => console.log(probe(Wide { inner = { slot = Big { a = 9, m = 3 } } }))

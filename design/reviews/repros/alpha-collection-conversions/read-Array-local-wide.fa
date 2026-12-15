@@ -1,0 +1,3 @@
+let source = [42]
+let out = Array<Integer | String>.from(source)
+console.log(out[0] catch _ => -1)

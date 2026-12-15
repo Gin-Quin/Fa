@@ -1,0 +1,2 @@
+let out = Array<Integer?>.from([42])
+console.log((out[0] catch _ => none) ?? -1)

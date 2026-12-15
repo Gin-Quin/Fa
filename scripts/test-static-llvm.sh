@@ -7,7 +7,7 @@ set -euo pipefail
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/static-llvm}"
 # Pin the runnable target so Cargo's configured default cannot change the output path.
 host=$(rustc --print host-tuple)
-FA_LLVM_LINK=static cargo build -p fa --release --target "$host"
+FA_LLVM_LINK=static cargo build --locked -p fa --release --target "$host"
 
 fail() {
 	echo "$1" >&2

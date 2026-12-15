@@ -9,12 +9,15 @@ tags:
   - ownership
 ids:
 - '22'
+depends-on:
+  - "[[Preserve union declaration versions across edits]]"
+  - "[[Distinguish selected generic copies from legacy requirements]]"
+  - "[[Reject copies of unique handles and their owners]]"
 ---
 
 # Refresh generic union payloads after declaration changes
 
-**Payloads of generic union instances are built once.**
-`nominal_instance` builds an instance's payload list once and keeps it: from `UNSET` payloads when the generic declaration has no data yet (a list that looks final), and from the data of an earlier revision when a reused session (`Session::set_source`, the language server) defines the declaration again under the same instance identity. A view that sets a placeholder list for a global nominal before its global list is published keeps it in front of the published one (`set_payloads` returns early). Readers affected: `payload`/`has_payloads`/`note_payloads` and so the relation and `assign_cache` (a cached answer from a placeholder), the checker's diagnostics in reused sessions (`E-TYPE-1` missed), the merger (publishes the stale list) and both engines (`UNSET` selects the bare-member representation: `codegen-llvm/src/lower/objects.rs`, `codegen-js/src/generate/objects.rs`). A fix needs a pending state distinct from a complete list, never caching relations that read a pending list, and a revision of the declaration carried by its instances, without erasing lists that retained analyses and published interfaces still use, and without a scan of the payload table per declaration (M5's attempt took 9,000 generic unions from 115 to 215 ms). Repros: `design/reviews/repros/ownership-categories/` (the reviewer's four probes that must keep passing, the failing diagnostic probe, M5's three cases). Until then `TypeStore::ownership` answers `Unresolved` for an instance of a generic union and for a nominal whose local list hides a published one.
+[Complete pending data](Complete%20pending%20union%20payloads%20before%20publishing%20types.md) and [preserve each revision](Preserve%20union%20declaration%20versions%20across%20edits.md) first. Use the matching, complete payload for every selected union member in the ownership graph. The current restriction returns `Unresolved` for all instances of generic unions and for a nominal whose local list hides a published one. Retain the distinction between incomplete data and an actual bare member. Check the [original reader and ownership probes](../reviews/repros/ownership-categories/README.md), error payloads, relations, both engines and imported and local copies after edits and undo. Compare 9,000 declarations to the earlier 115 ms baseline and the rejected 215 ms attempt.
 
 The stale or incomplete payload problem also affects the ownership proof. In [a generic factory returning a union](../reviews/repros/alpha-workers/generic-pool/main.fa), both checkers accept copying a `Choice<WorkerPool<Member>>` on `5fff5e1ba` and `1d5becfb3`. Expect one `MEM003`. On the latter revision [the direct pool copy](Reject%20copies%20of%20unique%20handles%20and%20their%20owners.md) and the same factory returning a worker already produce that error. Returning an integer must still permit copying. Check these twins again after changing the declaration in a reused session. Use the complete, current payloads for all ownership queries.
 

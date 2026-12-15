@@ -12,47 +12,79 @@ use std::process::Command;
 
 const PREFIX: &str = "design/reviews/repros/";
 
-/// Read each destination in full before deciding whether it is local.
+/// Only closed angle destinations can contain spaces. Keep punctuation inside URIs.
 fn cited(notes: &str) -> BTreeSet<(PathBuf, bool)> {
 	let mut paths = BTreeSet::new();
 	let mut chars = notes.chars().peekable();
-	let delimiter = |c: char| c.is_whitespace() || "`*[]>\"',;|".contains(c);
-	let skip = |&c: &char| delimiter(c) || "()".contains(c);
+	let outer = "`>\"|";
+	let punctuation = "*',;[";
+	let boundary = |c: char| {
+		c.is_whitespace() || outer.contains(c) || punctuation.contains(c) || "()".contains(c)
+	};
+	let after_angle = |&c: &char| boundary(c) || "]<>.:!?".contains(c);
 	while chars.peek().is_some() {
-		let link = chars.next_if_eq(&']').is_some() && chars.next_if_eq(&'(').is_some();
-		if link {
+		let link = chars
+			.next_if_eq(&']')
+			.and_then(|_| chars.next_if(|&c| "(:".contains(c)));
+		if link.is_some() {
 			while chars.next_if(|c| c.is_whitespace()).is_some() {}
-		} else if chars.next_if(skip).is_some() {
+		} else if chars.next_if(|&c| boundary(c) || c == '=').is_some() {
 			continue;
 		}
 		let angle = chars.next_if_eq(&'<').is_some();
-		let mut depth = 0;
+		// Commit the lookahead only for a closed angle destination.
+		let after_opener = chars.clone();
+		let bare = link.is_none();
+		let prose = bare && !angle;
+		let (mut parentheses, mut brackets) = (0, 0);
+		// Before a path or URI marker, an assignment or call introduces its operand.
+		let mut in_prefix = true;
+		let mut uri = false;
 		let mut word = String::new();
 		while let Some(&c) = chars.peek() {
+			let separator = punctuation.contains(c) || in_prefix && "=(".contains(c);
 			match c {
-				'>' | '\n' if angle => break,
-				')' if !angle && depth == 0 => break,
-				_ if !angle && (c.is_whitespace() || (!link && delimiter(c))) => break,
+				'<' | '>' | '\n' if angle => break,
+				_ if bare && outer.contains(c) => break,
+				_ if angle && (!bare || !in_prefix) => {}
+				'<' if prose => {
+					chars.next();
+					break;
+				}
+				_ if c.is_whitespace() => break,
+				')' if !angle && link != Some(':') && !uri && parentheses == 0 => break,
+				']' if prose && brackets == 0 => break,
+				_ if bare && !uri && parentheses == 0 && separator => break,
 				_ => {}
 			}
 			chars.next();
-			if (link || angle)
+			if !prose
 				&& c == '\\'
 				&& let Some(data) = chars.next_if(char::is_ascii_punctuation)
 			{
 				word.push_str(&format!("%{:02X}", data as u8));
 				continue;
 			}
-			depth += i32::from(c == '(') - i32::from(c == ')');
+			uri |= prose
+				&& (matches!(c, '?' | '#')
+					|| c == ':' && in_prefix
+					|| word.is_empty() && "/\\".contains(c));
+			in_prefix &= !"/\\%?#:".contains(c);
+			parentheses += i32::from(c == '(') - i32::from(c == ')');
+			brackets += i32::from(c == '[') - i32::from(c == ']');
 			word.push(c);
 		}
-		let mut name = word.as_str();
-		if !link && !angle {
-			if let Some((key, value)) = name.split_once('=')
-				&& key.chars().all(char::is_alphanumeric)
-			{
-				name = value;
+		if angle {
+			let closed = chars.next_if_eq(&'>').is_some();
+			let separate =
+				!word.ends_with(char::is_whitespace) && chars.peek().is_none_or(after_angle);
+			if !closed || bare && !separate {
+				chars = after_opener;
+				continue;
 			}
+		}
+		let mut name = word.as_str();
+		if prose {
 			name = name.trim_end_matches([':', '!']);
 			if !name.ends_with("/..") && !name.ends_with("/.") {
 				name = name.trim_end_matches('.');
@@ -412,5 +444,75 @@ fn a_file_cannot_satisfy_a_directory_citation() {
 				"{notes}"
 			);
 		}
+	}
+}
+
+#[test]
+fn comparisons_and_assignments_keep_the_following_citation() {
+	let repository = tempfile::tempdir().unwrap();
+	let root = repository.path();
+	let folder = root.join(PREFIX);
+	fs::create_dir_all(folder.join("sample/library/(utils)")).unwrap();
+	fs::write(folder.join("ok.fa"), "console.log(1)").unwrap();
+	fs::write(folder.join("bad.fa"), "let n: Integer = \"x\"").unwrap();
+	fs::write(
+		folder.join("sample/package.fa"),
+		"export = { name = \"sample\" }",
+	)
+	.unwrap();
+	for target in [
+		"bad.fa",
+		"sample/library/(utils)/missing.fa",
+		"sample/missing.py",
+	] {
+		let path = format!("{PREFIX}{target}");
+		let relative = format!("../reviews/repros/{target}");
+		let control = "design/reviews/repros/ok.fa";
+		let expected = check(root, &format!("{control} {path}"));
+		assert_eq!(expected.1.len(), 1);
+		if target == "bad.fa" {
+			assert!(expected.1[0].contains("[E-TYPE-1]"));
+		} else {
+			assert_eq!(expected.1[0], format!("{path} doesn't exist"));
+		}
+		for note in [
+			format!("`i < n` see `{path}`"),
+			format!("i <n/2, see {path} then j > 0"),
+			format!("i <= n, see [case](<{relative}>)"),
+			format!("x<y;[case]({relative})"),
+			format!("[case](<unclosed then `{path}`"),
+			format!("--input={control};test_file={path}"),
+			format!("{control},{path}"),
+			format!("[{path}](note.md)"),
+			format!("[ref]: {relative}"),
+			format!("https://example.org/?q=a,{path} `--input={path}`"),
+		] {
+			assert_eq!(
+				check(root, &format!("{control} {note}")),
+				expected,
+				"{note}"
+			);
+		}
+	}
+}
+
+#[test]
+fn uri_punctuation_does_not_start_a_new_citation() {
+	let file = "design/reviews/repros/ok.fa";
+	let other = "design/reviews/repros/bad.fa";
+	for field in [
+		format!("https://[::1]/?files[]=x,{other}"),
+		format!("[ref]: note.md?names=x;file={other}"),
+		format!("--input=https://example.org/a;test_file={other}"),
+		format!("[case](note.md?list=x,{other})"),
+		format!("{file}?files=x,{other}"),
+		format!("{file}#items=x;{other}"),
+		format!("outside/(a,{other})"),
+	] {
+		assert_eq!(
+			cited(&format!("{field} {file}")),
+			[(PathBuf::from(file), false)].into(),
+			"{field}"
+		);
 	}
 }

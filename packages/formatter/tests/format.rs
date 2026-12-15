@@ -334,6 +334,107 @@ fn an_attached_multiline_body_still_breaks_its_enclosing_call() {
 }
 
 #[test]
+fn splits_calls_before_a_sibling_would_wrap() {
+	fn assert_split(statement: &str, length: usize, opening: &str) -> String {
+		let source = statement.replace('@', &"x".repeat(length)) + "\n";
+		let formatted = assert_keeps_comments(&source);
+		assert!(formatted.contains(opening), "{formatted}");
+		assert_formats(&source, &formatted);
+		formatted
+	}
+
+	let lambdas = "let result = run(() => { 1 }, () => f(\"@\", [2]))";
+	let tail = "let result = combine(count([\n 1\n ]) + add(\"@\", 1, 2), [2])";
+	let arrow = "function transform = (ok: Boolean) => join(count([\n 1\n ]), if ok { \"@\" } else { \"\" }, [2])";
+	let leading = "let result = run((x) => { x }, if ok { \"@\" } else { \"\" })";
+	let chain = "let result = \"a\".repeat(count([\n 1\n])).repeat(call((a) => { a }, if ready { \"@\" } else { \"\" })).trim()";
+	let nested = "let result = combine(run((x) => { x }, count([\n 1\n ])), [2])";
+	let vertical = "let result = combine(count([\n if ok { \"@\".length } else { 0 }\n]), [2])";
+
+	assert_split(lambdas, 86, "run(\n");
+	let formatted = assert_split(tail, 80, "combine(\n");
+	assert!(formatted.contains("])\n\t\t+ add("), "{formatted}");
+	assert_split(arrow, 72, "join(\n");
+	assert_split(leading, 75, "run(\n");
+	assert_split(chain, 63, "call(\n");
+	assert_split(nested, 0, "combine(\n");
+	assert_split(vertical, 76, "combine(\n");
+}
+
+#[test]
+fn measures_a_resumed_line_inside_a_chain_or_an_outer_call() {
+	let join = |size| format!("join(count([\n 1\n ]), \"{}\", [2])", "x".repeat(size));
+	assert_formats(
+		&format!("let result = \"a\".repeat({}).trim()\n", join(84)),
+		&format!(
+			"let result = \"a\"\n\t.repeat(\n\t\tjoin(\n\t\t\tcount([\n\t\t\t\t1\n\t\t\t])\n\t\t\t\"{}\"\n\t\t\t[2]\n\t\t)\n\t)\n\t.trim()\n",
+			"x".repeat(84)
+		),
+	);
+	assert_formats(
+		&format!("let result = combine(\n {}, [2])\n", join(88)),
+		&format!(
+			"let result = combine(\n\tjoin(\n\t\tcount([\n\t\t\t1\n\t\t])\n\t\t\"{}\"\n\t\t[2]\n\t)\n\t[2]\n)\n",
+			"x".repeat(88)
+		),
+	);
+}
+
+#[test]
+fn measures_resumed_lines_through_the_call_suffix() {
+	for extra in 0..3 {
+		for (prefix, length, suffix) in [
+			("join(count([\n 1\n ]), \"", 90, "\", [2])"),
+			("run((x) => { x }, \"", 82, "\").toString()"),
+			("run((x) => { x }, if ok { \"", 71, "\" } else { \"\" })"),
+		] {
+			let source = format!(
+				"let result = {prefix}{}{suffix}\n",
+				"x".repeat(length + extra)
+			);
+			let formatted = assert_keeps_comments(&source);
+			assert_eq!(
+				formatted.starts_with("let result = run(\n")
+					|| formatted.starts_with("let result = join(\n"),
+				extra == 2,
+				"{formatted}"
+			);
+			assert_formats(&source, &formatted);
+		}
+	}
+}
+
+#[test]
+fn measures_each_joined_line_at_the_call_indentation() {
+	for depth in [1, 2] {
+		for width in [99, 100, 101] {
+			let fixed = "]), .other, \"\", [".len() + depth * 4;
+			let text = "x".repeat(width - fixed);
+			let mut source = format!(
+				"join(count([\n1\n2\n]), .other, \"{text}\", [\n3 -- keep\n]).toString()\n"
+			);
+			for _ in 0..depth {
+				source = format!("do {{\n{source}}}\n");
+			}
+			let formatted = assert_keeps_comments(&source);
+			assert_eq!(formatted.contains("join(\n"), width > 100, "{formatted}");
+			assert!(formatted.contains("]),"), "{formatted}");
+			assert!(formatted.contains(").toString()"), "{formatted}");
+			assert_formats(&source, &formatted);
+		}
+	}
+}
+
+#[test]
+fn the_selected_body_can_wrap_independently() {
+	let name = "x".repeat(48);
+	let source = format!("run((x) => {{ add({name}, {name}) }}, 30)\n");
+	let expected = format!("run((x) => {{\n\tadd(\n\t\t{name}\n\t\t{name}\n\t)\n}}, 30)\n");
+	assert_formats(&source, &expected);
+	assert_eq!(assert_keeps_comments(&source), expected);
+}
+
+#[test]
 fn breaks_a_long_object() {
 	assert_formats(
 		"let settings = Settings { host = \"localhost\", port = 8080, secure = false, timeout = 30, retries = 5 }\n",

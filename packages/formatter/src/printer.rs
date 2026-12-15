@@ -2047,6 +2047,7 @@ impl<'a> Printer<'a> {
 		Document::Choice {
 			standard: Box::new(standard),
 			hugged: Box::new(hugged.build()),
+			sibling: Default::default(),
 		}
 	}
 
@@ -2126,7 +2127,9 @@ fn flat(document: Document) -> Document {
 		| Document::IndentIfBreak(contents)
 		| Document::BreakLast(contents) => flat(*contents),
 		Document::IfBreak { flat: contents, .. } => flat(*contents),
-		Document::Choice { standard, hugged } => {
+		Document::Choice {
+			standard, hugged, ..
+		} => {
 			// the hugged layout shares the arguments: without it, they are no longer shared
 			drop(hugged);
 			flat(*standard)

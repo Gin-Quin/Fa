@@ -1971,10 +1971,13 @@ impl<'a> Printer<'a> {
 		};
 		let mut arguments: Vec<Document<'a>> =
 			parameters.iter().map(|item| self.node(*item)).collect();
-		let others_break = arguments
-			.iter()
-			.enumerate()
-			.any(|(position, argument)| position != hugged_position && argument.is_broken());
+		// A wrapped argument can shorten the fit test enough to rejoin a split call.
+		// Keep an inline nested hug unless the call itself was split at the opening.
+		let split = self.has_newline(open + 1, self.start(parameters[0]));
+		let others_break = arguments.iter().enumerate().any(|(position, argument)| {
+			position != hugged_position
+				&& (argument.is_broken() || (split && argument.has_broken_group()))
+		});
 		if !others_break {
 			// the arguments are in both layouts: shared, never copied, else the document of
 			// nested calls (`f({ a = g({ … }) })`) would double at each level
@@ -2000,12 +2003,15 @@ impl<'a> Printer<'a> {
 				));
 			}
 		}
-		let standard = Document::group(concat![
-			"(",
-			Document::indent(concat![SoftLine, standard.build()]),
-			SoftLine,
-			")",
-		]);
+		let standard = Document::group_breaking(
+			concat![
+				"(",
+				Document::indent(concat![SoftLine, standard.build()]),
+				SoftLine,
+				")",
+			],
+			others_break,
+		);
 		if others_break {
 			return standard;
 		}

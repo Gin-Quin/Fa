@@ -186,6 +186,33 @@ fn respects_explicit_multiline_bodies_and_arrow_comments() {
 }
 
 #[test]
+fn keeps_arguments_separate_around_a_wrapped_record() {
+	let text = "a".repeat(81);
+	for (open, close) in [("", ""), ("read(", ")")] {
+		let source =
+			format!("outer({open}Item {{ text = \"{text}\", other = yes }}{close}, [2])\n");
+		let expected = format!(
+			"outer(\n\t{open}Item {{\n\t\ttext = \"{text}\"\n\t\tother = yes\n\t}}{close}\n\t[2]\n)\n"
+		);
+		assert_formats(&source, &expected);
+		assert_eq!(assert_keeps_comments(&source), expected);
+	}
+}
+
+#[test]
+fn keeps_arguments_separate_around_a_wrapped_lambda_body() {
+	let message = "x".repeat(81);
+	let expected = format!(
+		"let result = process(\n\t() =>\n\t\tshow(\"{message}\", [\n\t\t\t1\n\t\t])\n\t[2]\n)\n"
+	);
+	for list in ["[1]", "[\n\t1\n]"] {
+		let source = format!("let result = process(() => show(\"{message}\", {list}), [2])\n");
+		assert_formats(&source, &expected);
+		assert_eq!(assert_keeps_comments(&source), expected);
+	}
+}
+
+#[test]
 fn breaks_a_long_object() {
 	assert_formats(
 		"let settings = Settings { host = \"localhost\", port = 8080, secure = false, timeout = 30, retries = 5 }\n",

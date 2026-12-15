@@ -1,0 +1,6 @@
+export namespace = {
+	async function show = (value: Integer) => {
+		await Task.yield()
+		console.log(value)
+	}
+}

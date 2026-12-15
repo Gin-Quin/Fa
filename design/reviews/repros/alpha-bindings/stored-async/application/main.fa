@@ -1,0 +1,7 @@
+use { show as again } = library.options
+export async function = () => {
+	let display = again
+	await display(1)
+	display(2)
+	console.log("done")
+}

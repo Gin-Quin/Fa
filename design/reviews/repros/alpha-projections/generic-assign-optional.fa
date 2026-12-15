@@ -1,0 +1,8 @@
+function probe = <P>(value: P): Integer => {
+	mutable slot: P? = none
+	slot = value
+	if slot is none { return 7 }
+	42
+}
+console.log(probe<Integer?>(none))
+console.log(probe<Integer>(3))

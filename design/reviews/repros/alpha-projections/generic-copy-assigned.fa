@@ -1,0 +1,8 @@
+use { WorkerPool } = std.concurrency
+type Wide<Item> = Integer | Item | WorkerPool<Member>
+function probe = <P, Item>(value: P, item: Item): Wide<Item> => {
+	mutable slot: P? = none
+	slot = value
+	copy (if slot is none { item } else { 42 })
+}
+let _answer = probe<Integer?, Task<Integer>>(none, start do { 42 })

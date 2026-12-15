@@ -1,8 +1,9 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Ownership
+depends-on: ["[[Keep possible absence when assigning a generic value]]"]
 tags: [ownership, generics, unions, checks, tests]
 ---
 
@@ -53,3 +54,5 @@ An [unconstrained parameter](../reviews/repros/alpha-projections/generic-optiona
 Check whether an expression can run separately from whether its value can reach the result. A copy evaluated before an exit can still require a copyable argument. A discarded flow visit or an unreachable handler must not add a new requirement. Retain the checked exclusion of `none` at each read. A later assignment can invalidate it. Test joins, both guard polarities, nested arguments, loop retries and selected compile-time branches.
 
 Keep [selected and earlier requirements distinct](Distinguish%20selected%20generic%20copies%20from%20legacy%20requirements.md) from their first publication. In [a call with two affected parameters](../reviews/repros/alpha-projections/generic-preserve-site.fa) the existing `MEM003` names `Old` and cites line 4. The trial at `b68d190ed` replaces that explanation with `New`. Preserve the original diagnostic. Passing an integer for `Old` must expose the error for `New`. Check the reverse declaration and argument order, a direct import and a forwarding function.
+
+After [assigning a generic value](Keep%20possible%20absence%20when%20assigning%20a%20generic%20value.md), preserve [the copy in the absent branch](../reviews/repros/alpha-projections/generic-copy-assigned.fa). In both package paths at `c6a826c10` and in the trial at `9d8a1ca30` the checker accepts the task. Require one `MEM003` at line 8 citing line 6. Preserve the integer control.

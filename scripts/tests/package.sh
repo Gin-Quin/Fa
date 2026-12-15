@@ -7,10 +7,19 @@ mkdir -p target
 scratch=$(mktemp -d "$PWD/target/package test.XXXXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 package=$PWD/scripts/package.sh
+chmod g+s "$scratch"
 archive=$("$package" build "$scratch")
-root="$scratch/first install"
+[[ $(stat -c %a "$archive") == 644 ]]
+tar -tvf "$archive" | awk '
+	/^d/ { expected = "drwxr-xr-x" }
+	/^-/ { expected = $6 ~ /\/(bin|libexec)\// ? "-rwxr-xr-x" : "-rw-r--r--" }
+	$1 != expected { print "Unexpected archive mode:", $0; exit 1 }
+'
+mkdir "$scratch/tools: not found"
+root="$scratch/tools: not found/first install"
 umask 077
 "$package" install "$archive" "$root"
+[[ -g $scratch && -g "$scratch/tools: not found" ]]
 reject() {
 	if "$@" > "$scratch/diagnostic" 2>&1; then
 		echo "Unexpected success: $*" >&2
@@ -31,7 +40,7 @@ for tool in fa-native bun node ld.lld wasm-ld llvm-ar llvm-objcopy; do
 done
 export PATH="$scratch/competing:$PATH"
 echo 'console.log("42")' > main.fa
-for place in "$root" "$scratch/moved: with spaces"; do
+for place in "$root" "$scratch/moved: not foundry"; do
 	if [[ $place != "$root" ]]; then mv "$root" "$place"; fi
 	ln -sf "$place/bin/fa" competing/fa
 	version=$(fa version)
@@ -61,7 +70,7 @@ cd "$place"
 [[ $(libexec/bun --revision) == 1.4.5+a7733435c ]]
 for file in bin/* libexec/* lib/*; do
 	dependencies=$(ldd "$file")
-	[[ $dependencies != *'not found'* ]]
+	[[ $dependencies$'\n' != *$' => not found\n'* ]]
 	case $file in
 		bin/fa|libexec/fa-native|libexec/bun|lib/*) [[ $dependencies != *'libLLVM-'* ]] ;;
 		*) [[ $dependencies == *'libLLVM-18.so.18.1 => '*'libexec/../lib/libLLVM-18.so.18.1 '* ]] ;;
@@ -69,13 +78,17 @@ for file in bin/* libexec/* lib/*; do
 done
 
 # Supply incomplete archives and a different Bun, even with working tools on PATH.
-for file in libexec/wasm-ld lib/libLLVM-18.so.18.1 libexec/bun; do
+for file in libexec/wasm-ld lib/libLLVM-18.so.18.1 libexec/bun libexec/fa-native; do
 	mv "$file" "$scratch/saved"
 	expected="$file"
 	if [[ $file == libexec/bun ]]; then
 		printf '#!/bin/sh\necho 1.4.4\n' > "$file"
 		chmod +x "$file"
 		expected="Expected bun 1.4.5"
+	elif [[ $file == libexec/fa-native ]]; then
+		cc -shared -Wl,-soname,libmissing-fa-test.so -x c /dev/null -o "$scratch/empty.so"
+		cc -shared -Wl,--no-as-needed "$scratch/empty.so" -o "$file"
+		expected="libmissing-fa-test.so => not found"
 	fi
 	tar -cf "$scratch/bad.tar" .
 	mv "$scratch/saved" "$file"

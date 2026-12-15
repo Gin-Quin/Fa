@@ -25,7 +25,7 @@ check_tree() (
 	for file in bin/fa libexec/{fa-native,bun} "${tools[@]/#/libexec/}"; do
 		[[ -f $file && -x $file ]] || fail "Missing executable $file"
 		dependencies=$(ldd "$file") || fail "Cannot inspect $file"
-		[[ $dependencies != *'not found'* ]] || fail "Missing dependencies of $file: $dependencies"
+		[[ $dependencies$'\n' != *$' => not found\n'* ]] || fail "Missing dependencies of $file: $dependencies"
 		case $file in
 			bin/fa|libexec/fa-native|libexec/bun)
 				[[ $dependencies != *libLLVM* ]] || fail "$file requires shared LLVM" ;;
@@ -34,6 +34,8 @@ check_tree() (
 					fail "$file must load the bundled $library" ;;
 		esac
 	done
+	# A parent can pass on setgid or default permissions despite the umask.
+	chmod -R u=rwX,go=rX,g-s .
 )
 
 stage() {
@@ -72,6 +74,7 @@ case ${1:-} in
 		done
 		check_tree "$root"
 		tar --force-local --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "$scratch/$name.tar.gz" -C "$scratch" "$name"
+		chmod 644 "$scratch/$name.tar.gz"
 		mv -T -- "$scratch/$name.tar.gz" "$2/$name.tar.gz"
 		echo "$2/$name.tar.gz"
 		;;

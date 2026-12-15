@@ -23,7 +23,7 @@ pub enum Document<'a> {
 	Concat(Vec<Document<'a>>),
 	Group {
 		contents: Box<Document<'a>>,
-		// printed broken: a hard line inside, or broken on purpose (written over several lines)
+		// locally forced to break (a continuation can leave its separator undecided)
 		breaks: bool,
 		// a hard line inside, which breaks the groups around too
 		hard: bool,
@@ -93,6 +93,24 @@ impl<'a> Document<'a> {
 		}
 	}
 
+	/// Measure the separator up to the first break of a multiline child. Keep hard
+	/// breaks visible to enclosing groups, but let the child lay out its own lines
+	/// independently even when the separator fits.
+	pub fn continuation(prefix: Self, child: Self, breaks: bool) -> Self {
+		let child = if child.has_broken_group() {
+			Self::group_breaking(child, true)
+		} else {
+			child
+		};
+		let contents = Self::indent_if_break(crate::concat![prefix, child]);
+		Self::Group {
+			hard: contents.breaks(),
+			broken_inside: breaks || contents.has_broken_group(),
+			contents: Box::new(contents),
+			breaks,
+		}
+	}
+
 	pub fn indent(contents: Document<'a>) -> Self {
 		Document::Indent(Box::new(contents))
 	}
@@ -136,11 +154,11 @@ impl<'a> Document<'a> {
 		}
 	}
 
-	/// True if the document is printed broken whatever the width: a hard line, or a group broken
+	/// True if the document must span lines: a hard line, or a group broken
 	/// on purpose.
 	pub fn is_broken(&self) -> bool {
 		match self {
-			Document::Group { breaks, .. } => *breaks,
+			Document::Group { breaks, hard, .. } => *breaks || *hard,
 			Document::Indent(contents) | Document::IndentIfBreak(contents) => contents.is_broken(),
 			Document::Concat(parts) => parts.iter().any(Document::is_broken),
 			Document::Choice { standard, .. } => standard.is_broken(),

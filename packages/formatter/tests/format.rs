@@ -213,6 +213,57 @@ fn keeps_arguments_separate_around_a_wrapped_lambda_body() {
 }
 
 #[test]
+fn keeps_operator_breaks_when_the_last_operand_wraps() {
+	let text = "b".repeat(77);
+	assert_formats(
+		&format!("let total = \"a\" + if x {{ \"{text}\" }} else {{ \"c\" }}\n"),
+		&format!("let total = \"a\"\n\t+ if x {{\n\t\t\"{text}\"\n\t}} else {{ \"c\" }}\n"),
+	);
+	let fields = ["a", "b", "c", "d", "e", "f"].map(|name| format!("{name} = 123456789"));
+	assert_formats(
+		&format!("let total = 1 + value(Item {{ {} }})\n", fields.join(", ")),
+		&format!(
+			"let total = 1\n\t+ value(Item {{\n\t\t{}\n\t}})\n",
+			fields.join("\n\t\t")
+		),
+	);
+}
+
+#[test]
+fn measures_operators_on_the_lines_where_they_print() {
+	for length in [95, 96, 97] {
+		let name = "x".repeat(length);
+		let separator = if length > 96 { "\n\t" } else { " " };
+		assert_formats(
+			&format!("let value = do {{\n\ta\n}} + {name}\n"),
+			&format!("let value = do {{\n\ta\n}}{separator}+ {name}\n"),
+		);
+	}
+	assert_formats(
+		"let value = a + do {\n\tb\n} + c\n",
+		"let value = a\n\t+ do {\n\t\tb\n\t}\n\t+ c\n",
+	);
+	for source in [
+		"let value = a + do {\n\tb\n}\n",
+		"let value = a -- keep\n\t+ do {\n\t\tb\n\t}\n",
+		"let value = do {\n\tb\n} < 3\n",
+		"let value = read([\n\tb\n]) == expected\n",
+	] {
+		assert_eq!(assert_keeps_comments(source), source);
+		assert_formats(source, source);
+	}
+}
+
+#[test]
+fn measures_lines_inside_an_attached_multiline_operand() {
+	let name = "a".repeat(48);
+	assert_formats(
+		&format!("let total = a + do {{\n\tadd({name}, {name})\n}}\n"),
+		&format!("let total = a + do {{\n\tadd(\n\t\t{name}\n\t\t{name}\n\t)\n}}\n"),
+	);
+}
+
+#[test]
 fn breaks_a_long_object() {
 	assert_formats(
 		"let settings = Settings { host = \"localhost\", port = 8080, secure = false, timeout = 30, retries = 5 }\n",

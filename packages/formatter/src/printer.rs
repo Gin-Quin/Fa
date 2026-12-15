@@ -1714,25 +1714,36 @@ impl<'a> Printer<'a> {
 		};
 		let first = self.node(*first);
 		let mut tail = Parts::new();
-		let mut has_comments = false;
-		let mut operands_break = first.breaks();
+		let mut written_break = false;
+		let mut force_break = false;
 		for (position, operand) in rest.iter().enumerate() {
+			written_break |= self.has_newline(self.end(operands[position]), self.start(*operand));
 			let mut comments = Parts::new();
 			self.comments_before_break(&mut comments, self.start(*operand));
-			has_comments |= !comments.is_empty();
+			force_break |= !comments.is_empty();
 			tail.push(comments.build());
 			tail.push(Line);
 			tail.text(operator(position));
 			tail.text(" ");
 			let operand = self.node(*operand);
-			operands_break |= operand.breaks();
+			// Measure the tail where the first operand ends. A break inside the last
+			// operand can shorten the measurement, so keep a written operator break.
+			if position + 1 == rest.len()
+				&& (first.has_broken_group() || operand.has_broken_group())
+			{
+				return concat![
+					first,
+					Document::continuation(tail.build(), operand, force_break || written_break)
+				];
+			}
+			// A break in the middle hides the remaining operators from the fit test.
+			force_break |= operand.has_broken_group();
 			tail.push(operand);
 		}
-		if operands_break && !has_comments {
-			// an operand with a block, like `a + do {`: the operators stay on their lines
-			return concat![first, flatten_lines(tail.build())];
-		}
-		Document::group(concat![first, Document::indent_if_break(tail.build())])
+		Document::group_breaking(
+			concat![first, Document::indent_if_break(tail.build())],
+			force_break,
+		)
 	}
 
 	/// The operands of an operation on one line: `a - b`.
@@ -2117,15 +2128,6 @@ fn flat(document: Document) -> Document {
 			flat(*standard)
 		}
 		Document::Shared(contents) => flat(Rc::unwrap_or_clone(contents)),
-		document => document,
-	}
-}
-
-/// The document with its `Line`s (outside of groups) written as spaces.
-fn flatten_lines(document: Document) -> Document {
-	match document {
-		Line => Document::text(" "),
-		Document::Concat(parts) => Document::Concat(parts.into_iter().map(flatten_lines).collect()),
 		document => document,
 	}
 }

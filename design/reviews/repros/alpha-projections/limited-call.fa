@@ -1,0 +1,10 @@
+type Big = { a: Integer, m: Integer<min = 0, max = 10> }
+type Part = { m: Integer }
+function touch = (item: Part) mutates item.m => { item.m = 12 }
+function probe = (value: Big) => {
+	mutable box = value
+	use alias: Part = box
+	touch(alias)
+	console.log(box.m, box.a)
+}
+export function = () => probe(Big { a = 9, m = 3 })

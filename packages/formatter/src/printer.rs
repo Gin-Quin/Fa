@@ -1900,7 +1900,10 @@ impl<'a> Printer<'a> {
 			tail.push(link);
 		}
 		parts.push(Document::indent_if_break(tail.build()));
-		Document::group_breaking(parts.build(), written_broken)
+		// A multiline receiver or link hides later dots from the first-line fit test.
+		let chain = parts.build();
+		let split = written_broken || chain.has_broken_group();
+		Document::group_breaking(chain, split)
 	}
 
 	/// The position of the `.` or `?.` before the name of a member.

@@ -264,6 +264,33 @@ fn measures_lines_inside_an_attached_multiline_operand() {
 }
 
 #[test]
+fn breaks_a_chain_around_a_multiline_link_on_the_first_pass() {
+	let condition = "if one { first } else if two { second } else if three { third } else if four";
+	let source = format!(
+		"let values = data.map(first\n.map({condition} {{ fourth }} else {{ last }})\n.filter(check)).filter(check).count()\n"
+	);
+	let expected = format!(
+		"let values = data\n\t.map(\n\t\tfirst\n\t\t\t.map(\n\t\t\t\t{condition} {{\n\t\t\t\t\tfourth\n\t\t\t\t}} else {{ last }}\n\t\t\t)\n\t\t\t.filter(check)\n\t)\n\t.filter(check)\n\t.count()\n"
+	);
+	assert_formats(&source, &expected);
+	assert_eq!(assert_keeps_comments(&source), expected);
+}
+
+#[test]
+fn keeps_short_chain_and_single_access_rules() {
+	assert_formats(
+		"data.map([\n\t1\n]).filter(check)\n",
+		"data\n\t.map([\n\t\t1\n\t])\n\t.filter(check)\n",
+	);
+	for source in [
+		"data.map([1]).filter(check)\n",
+		"data.map([\n\t1\n]).length\n",
+	] {
+		assert_formats(source, source);
+	}
+}
+
+#[test]
 fn breaks_a_long_object() {
 	assert_formats(
 		"let settings = Settings { host = \"localhost\", port = 8080, secure = false, timeout = 30, retries = 5 }\n",

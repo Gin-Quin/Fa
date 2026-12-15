@@ -1,0 +1,15 @@
+use { AtomicInteger } = std.concurrency
+
+export type = {
+	count: Integer
+	async function hold = (self, gate: AtomicInteger): Integer mutates self => {
+		self.count += 1
+		gate.add(1)
+		while gate.load() < 2 { await Task.yield() }
+		self.count
+	}
+	function number = (self): Integer mutates self => {
+		self.count += 1
+		self.count
+	}
+}

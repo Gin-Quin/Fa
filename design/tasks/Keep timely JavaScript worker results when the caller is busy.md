@@ -3,6 +3,7 @@ status: todo
 priority: P1
 milestone: alpha
 area: JavaScript
+depends-on: ["[[Wait for a cancelled JavaScript pool call to release its worker]]", "[[Drain queued jobs when a JavaScript worker pool shuts down]]", "[[Run JavaScript pool submissions on the assigned worker]]", "[[Release shared guards when a JavaScript pool job expires]]"]
 tags: [javascript, workers, concurrency, tasks, cancellation]
 ---
 

@@ -1,0 +1,21 @@
+use { WorkerPool, AtomicInteger } = std.concurrency
+use { monotonic } = std.time
+
+function body = (gate: AtomicInteger): Integer => {
+	gate.add(1)
+	let end = monotonic() + 1500 * 1000000
+	while gate.load() < 2 and monotonic() < end {}
+	gate.load()
+}
+
+async function main = () => {
+	mutable pool = WorkerPool<Member> { count = 1, state = Member { count = 0 } }
+	mutable gate = AtomicInteger { value = 0 }
+	let result = await pool.submit((_member) => body(gate))
+	while gate.load() == 0 { await Task.yield() }
+	gate.add(1)
+	console.log(await result)
+	pool.shutdown()
+}
+
+await main()

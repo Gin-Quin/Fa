@@ -1,0 +1,14 @@
+use { Channel, Mutex } = std.concurrency
+use { sleep } = std.time
+
+export type = {
+	id: Integer
+	function ready = (self): Integer => self.id
+	async function hold = (self, lock: Mutex<Integer>, acquired: Channel<Integer>) => {
+		mutable guard = await lock.lock()
+		guard.value = 42
+		await acquired.send(1) catch _error => return
+		await sleep(500)
+		guard.value += 1
+	}
+}

@@ -1,3 +1,4 @@
+-- refused: E-ERR-3
 type Row = { slots: Map<String, Integer> }
 function probe = (choose: Boolean) => {
 	mutable rows = [Row { slots = [("a", 3)] }, Row { slots = [("a", 5)] }]

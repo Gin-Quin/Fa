@@ -1,1 +1,2 @@
+-- refused: FN024
 export = { name = "binding" }

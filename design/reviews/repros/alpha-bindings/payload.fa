@@ -1,3 +1,4 @@
+-- refused: AN001
 type Failure = Errors { Failed = { count: Integer } }
 function fail = (): Integer throws Failure => throw Failure.Failed { count = 1 }
 function rec = (n: Integer): Integer => if n == 0 { try fail() } else { rec(n - 1) catch e => e.count }

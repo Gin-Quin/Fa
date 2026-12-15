@@ -1,0 +1,18 @@
+use { Channel } = std.concurrency
+mutable gate = Channel<Integer> { capacity = 1 }
+async function read = (): Integer => (await gate.receive()) ?? 0
+async function take = (out: Channel<Task<Integer>>) => {
+	let job = (await out.receive()) ?? return
+	console.log(await job catch _ => -1)
+}
+async function main = () => {
+	mutable out = Channel<Task<Integer>> { capacity = 1 }
+	let child = start read()
+	let reader = start take(out)
+	await Task.yield()
+	console.log(out.trySend(child))
+	reader.cancel()
+	await gate.send(42) catch _ => return
+	console.log(gate.tryReceive())
+}
+await main()

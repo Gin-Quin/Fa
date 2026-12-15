@@ -1,0 +1,11 @@
+type Point = { number: Integer }
+function change = (points: Array<Point>, item: Point in points) mutates points[..].number => {
+	let saved = item
+	let duplicate = copy item
+	item.number = 5
+	console.log(saved.number, duplicate.number, item.number)
+}
+export function = () => {
+	mutable points = [Point { number = 3 }]
+	change(points, points[0])
+}

@@ -1,0 +1,13 @@
+type Point = { number: Integer }
+type Pick = async (rows: Array<Point>) => Point in rows throws IndexError
+function first = (rows: Array<Point>): Point in rows throws IndexError => try rows[0]
+async function test = (pick: Pick, rows: Array<Point>) throws IndexError mutates rows => {
+	let saved = try await pick(rows)
+	assert rows.length > 0
+	rows[0].number = 5
+	console.log(saved.number, rows[0].number)
+}
+export async function = () throws IndexError => {
+	mutable rows = [Point { number = 3 }]
+	try await test(first, rows)
+}

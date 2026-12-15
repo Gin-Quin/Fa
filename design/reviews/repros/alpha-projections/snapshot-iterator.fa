@@ -1,0 +1,15 @@
+type Point = { number: Integer }
+function test = (points: Array<Point>) mutates points => {
+	let items = points.values()
+	let first = items.find((_item) => true)
+	let direct = points.values().find((_item) => true)
+	let more = points.values()
+	let stored = more.toArray()
+	assert points.length > 0
+	points[0].number = 5
+	console.log(first?.number, direct?.number, stored.get(0)?.number, points[0].number)
+}
+export function = () => {
+	mutable points = [Point { number = 3 }]
+	test(points)
+}

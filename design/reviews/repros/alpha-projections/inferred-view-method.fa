@@ -1,0 +1,15 @@
+-- refused: E-OBJ-5
+type Big = { a: Integer, m: Integer, function secret = (self): Integer => self.a }
+type Part = { m: Integer, function visible = (self): Integer => self.m }
+type Wide = { other: Integer, slot: Big | String | None }
+type Small = { slot: Part | String | None }
+function probe = (value: Wide) => {
+	mutable box = value
+	use small: Small = box
+	assert small.slot is String
+	use old = small.slot
+	use one = (old)
+	box.slot = Big { a = 8, m = 5 }
+	if one is not none and one is not String { console.log(one.visible()) }
+}
+export function = () => probe(Wide { other = 1, slot = "x" })

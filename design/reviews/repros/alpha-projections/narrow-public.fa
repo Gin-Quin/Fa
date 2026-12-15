@@ -1,0 +1,9 @@
+type Wide = { slot: { public: Integer, hidden: Integer }? }
+type Small = { slot: { public: Integer }? }
+function probe = (value: Wide): Integer => {
+	mutable box = value
+	use alias: Small = box
+	assert alias.slot is not none
+	alias.slot.public
+}
+export function = () => console.log(probe(Wide { slot = { public = 3, hidden = 9 } }))

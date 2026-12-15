@@ -11,6 +11,7 @@ tags:
 ids:
 - O9
 depends-on:
+  - "[[Check defaulted owner arguments in inferred constructions]]"
   - "[[Decide copy enforcement for generic copy conditions]]"
   - "[[Refresh generic union payloads after declaration changes]]"
   - "[[Publish portable callable facts]]"

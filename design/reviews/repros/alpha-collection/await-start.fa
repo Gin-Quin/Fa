@@ -1,0 +1,15 @@
+mutable workers: Array<Task<Void>> = []
+async function maybe = (waits: Boolean) => {
+	if waits { await Task.yield() }
+	console.log("call")
+}
+async function worker = () => {
+	if workers.length > 0 { workers[0].cancel() }
+	await start maybe(false)
+	console.log("continued")
+	await start maybe(true)
+	console.log("late")
+}
+workers.push(start worker())
+await Task.yield()
+await workers.take(0) catch _ => console.log("cancelled")

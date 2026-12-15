@@ -3,13 +3,12 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Types
+depends-on: ["[[Check declared writes against physical storage]]", "[[Prevent replacement of ordinary parameters through aliases]]", "[[Recheck alias writability on flow retries]]", "[[Close loop reference origins before accepting writes]]"]
 tags: [types, references, effects, records, checks]
 ---
 
 # Check writes through narrower structural references
 
-[Call a mutating function through an alias of a bounded field](../reviews/repros/alpha-projections/limited-call.fa). At `8cf0cddbc` both checker paths accept the call. Native O0 and O3 store 12 in a field limited to 0 through 10. A direct call on `box` gets `STR004`. [The readonly variant](../reviews/repros/alpha-projections/readonly-call.fa) also passes through the alias while the direct call gets `STR007`. Bun and Node print the old value 3 because of [a detached alias](Keep%20narrower%20JavaScript%20references%20attached%20to%20their%20owner.md).
+[Pass a readonly field through a second alias](../reviews/repros/alpha-projections/middle-initial.fa). Both checkers accept this at `8cf0cddbc` and native O0 and O3 modify the original field to 12. Passing `limited.slot` directly gives the expected `STR007`. The [physical storage](Check%20declared%20writes%20against%20physical%20storage.md) is writable in both cases.
 
-Apply [write compatibility](../../documentation/advanced/structural-typing.md#mutating-through-a-narrower-type) to each possible destination, respecting restrictions along the path. Check ordinary, compound and batch assignment, parameters, methods, reference chains, captures and reseating. Check the declared effect even where the current body only touches a leaf. A replaceable optional or union field must have the exact writable type. Check this through its parent and a direct alias, including on an error path.
-
-Keep legal reads. A declared write to an exact leaf through a required record remains valid. Check a proven payload and disjoint writable siblings separately. A wrapper with a matching effect does not authorize an incompatible destination. Preserve existing reference and effect diagnostics, including incompatible reseating and insufficient coverage.
+Keep every [restriction on a reference](../../documentation/advanced/structural-typing.md#mutating-through-a-narrower-type) as long as it designates the value through that view. Preserve these restrictions across fields, indexed access, closures, sibling updates, both orders of a join and subsequent loop iterations. Rebinding the alias directly to `box.slot` unconditionally permits the write and prints `12 true`. Conditional rebinding does not. A saved alias retains the restriction in either case. Preserve the reference's identity and the independent storage of a real copy.

@@ -1,0 +1,12 @@
+type Part = { m: Integer }
+type Holder = { slot: Part }
+type Restricted = { slot: { readonly m: Integer } }
+function touch = (item: Part) mutates item.m => { item.m = 12 }
+function probe = (value: Holder, flag: Boolean) => {
+	mutable box = value
+	use limited: Restricted = box
+	mutable use alias: Part = limited.slot
+	touch(alias)
+	console.log(box.slot.m, flag)
+}
+export function = () => probe(Holder { slot = Part { m = 3 } }, true)

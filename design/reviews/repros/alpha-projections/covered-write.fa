@@ -1,0 +1,16 @@
+type Part = { m: Integer }
+type Read = { readonly m: Integer }
+type Limit = { m: Integer<min = 0, max = 10> }
+function touch = (item: Part) mutates item.m => { item.m = 12 }
+function first = (xs: Array<Part>): Part in xs => {
+ assert xs.length > 0
+ xs[0]
+}
+function apply = (rows: Array<Part>, ref: Part in rows) mutates rows => { touch(ref) }
+export function = () => {
+ mutable rows: Array<Part> = [Part { m = 3 }]
+ use middle: Read = rows[0]
+ use alias: Part = middle
+ apply(rows, alias)
+ console.log(rows.length)
+}

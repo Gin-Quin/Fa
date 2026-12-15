@@ -4,7 +4,7 @@ priority: P1
 milestone: alpha
 area: JavaScript
 tags: [javascript, references, records, types]
-depends-on: ["[[Keep field refinements within the declared view]]", "[[Check writes through narrower structural references]]", "[[Align copy semantics for mutating parameter aliases]]"]
+depends-on: ["[[Keep field refinements within the declared view]]", "[[Check writes through callback reference results]]", "[[Check writes through constrained type parameters]]", "[[Align copy semantics for mutating parameter aliases]]"]
 ---
 
 # Keep narrower JavaScript references attached to their owner

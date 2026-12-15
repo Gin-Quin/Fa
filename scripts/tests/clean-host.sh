@@ -38,7 +38,7 @@ done
 # Follow the public command through a symlink with no private tools beside it.
 ln -s "$root/bin/fa" "$scratch/commands/fa"
 export PATH="$scratch/commands:/usr/bin:/bin"
-FA_JIT=1 FA_JIT_TRACE=1 greet fa run --target=native . 2> jit || { cat jit >&2; exit 1; }
+(FA_JIT=1 FA_JIT_TRACE=1 greet fa run --target=native .) 2> jit || { cat jit >&2; exit 1; }
 [[ $(<jit) == *'jit: loaded '* ]] || fail "Expected a JIT load: $(<jit)"
 
 # glibc records each executable and the library loaded by GCC's linker alias.
@@ -51,10 +51,21 @@ used() {
 	[[ $trace == *"transferring control: $root/libexec/$1"$'\n'* ]] ||
 		fail "Expected $1 from $root/libexec during build"
 }
-build . --target=native -O3
+hosted_build() {
+	local file process
+	build "$@" --target=native
+	# The static library tools load LLVM too. Require both rows in GCC's linker process.
+	for file in "$scratch"/loader.*; do
+		process=$(<"$file")
+		if [[ $process =~ "transferring control: $TMPDIR/"[^/]+/(real-ld|ld\.lld)$'\n' &&
+			$process == *"calling init: $root/libexec/../lib/libLLVM-"* ]]; then
+			return 0
+		fi
+	done
+	fail "Expected GCC's linker alias to load the relocated LLVM library for $*"
+}
+hosted_build . -O3
 used fa-native
-[[ $trace == *"calling init: $root/libexec/../lib/libLLVM-"* ]] ||
-	fail "Hosted link did not load the relocated LLVM library"
 greet ./build/native/main
 build . --target=native-freestanding
 used ld.lld
@@ -86,7 +97,8 @@ FA_DEVELOP_RUNS=2 timeout 30 fa develop . |
 cd "$scratch/c-library"
 for level in -O0 -O3; do
 	output=${level#-}
-	build farm --target=native "$level" --output="$output"
+	hosted_build farm "$level" --output="$output"
+	used ld.lld
 	used llvm-ar
 	used llvm-objcopy
 	for library in "$output"/native/libfarm.{a,so}; do

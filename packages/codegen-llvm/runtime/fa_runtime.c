@@ -9708,7 +9708,7 @@ FA_EXPORT void *fa_atomic_new(int64_t value) {
 //   *turn* resumes a task, then the tasks its end wakes (the trampoline of
 //   `next_frame`, no stack growth). A *tick* runs at most 61 turns, then
 //   fires the expired timers (a 4-ary min-heap), takes the wakes of the
-//   other threads (a Vyukov MPSC queue plus an `eventfd`) and polls epoll:
+//   other threads (an atomic inbox plus an `eventfd`) and polls epoll:
 //   timers and other threads can't be starved by ready tasks.
 // - **The coop budget** (`fa_coop_budget`, 128 per turn): an `await` of a
 //   primitive that is ready takes one unit, and at 0 the task goes to the
@@ -9736,9 +9736,10 @@ typedef struct FaTask {
 	/// The frame awaiting it, its tagged join node, or null. A task with
 	/// writable views keeps this link in the tail record (`task_parent`).
 	void *parent;
-	/// The links of the ready queue, of the remote queue (`next` only), of
-	/// the finished tasks of a join node (`next` only).
-	struct FaTask *next;
+	union {
+		struct FaTask *next; // ready queue or finished tasks of a join
+		uintptr_t remote_next; // inbox, before transfer to the ready queue
+	};
 	union {
 		struct FaTask *prev;
 		/// While suspended, the next frame or line in the chain of waits.
@@ -9872,14 +9873,10 @@ typedef struct FaExecutor {
 	int64_t sources;
 	/// The tasks waiting for a file descriptor (`fa_io_wait`).
 	int64_t io_waiting;
-	/// The other threads inside `fa_remote_source_end` (atomic): the
-	/// executor is freed once none is.
+	/// Notifications still using the executor after publishing or ending a source.
 	int64_t ending;
-	/// The remote queue: other threads push at `remote_tail`, this thread
-	/// pops at `remote_head` (Vyukov's intrusive MPSC queue).
-	FaTask *remote_head;
-	FaTask *remote_tail;
-	FaTask remote_stub;
+	/// Producers prepend complete wakes. Only the owner detaches them.
+	uintptr_t inbox;
 	/// Set while the thread waits in epoll (atomic): a remote wake writes
 	/// to `event` then.
 	int32_t parked;
@@ -9976,8 +9973,6 @@ static FaExecutor *executor(void) {
 	}
 	e = fa_alloc(sizeof(FaExecutor), 16);
 	__builtin_memset(e, 0, sizeof(FaExecutor));
-	e->remote_head = &e->remote_stub;
-	e->remote_tail = &e->remote_stub;
 	e->epoll = -1;
 	e->event = -1;
 #if !defined(__wasm__)
@@ -10056,6 +10051,7 @@ static void ready_unlink(FaExecutor *e, FaTask *task) {
 		e->woken -= 1;
 	}
 	e->ready -= 1;
+	set_task_state(task, TASK_WAITING);
 }
 
 /// The next task of a tick: a woken one while `woken_turns` is under
@@ -10084,18 +10080,33 @@ static int64_t tick_turns(FaExecutor *e, int64_t *woken_limit) {
 
 // ── the remote queue
 
-/// Wakes a task of another thread's executor.
-static void remote_push(FaExecutor *e, FaTask *task) {
-	set_task_state(task, TASK_REMOTE);
-	__atomic_store_n(&task->next, (FaTask *)0, __ATOMIC_RELAXED);
-	FaTask *previous = __atomic_exchange_n(&e->remote_tail, task, __ATOMIC_ACQ_REL);
-	__atomic_store_n(&previous->next, task, __ATOMIC_RELEASE);
+static void notify_executor(FaExecutor *e) {
 #if !defined(__wasm__)
 	if (__atomic_exchange_n(&e->parked, 0, __ATOMIC_SEQ_CST) != 0 && e->event >= 0) {
 		uint64_t one = 1;
 		write(e->event, &one, sizeof one);
 	}
+#else
+	(void)e;
 #endif
+}
+
+/// A delayed producer retains only address bits, never a link to write
+/// through. After publication even this task may already have been freed.
+static void remote_push(FaExecutor *e, FaTask *task) {
+	set_task_state(task, TASK_REMOTE);
+	uintptr_t head = __atomic_load_n(&e->inbox, __ATOMIC_RELAXED);
+	do {
+		task->remote_next = head;
+#ifdef FA_PUBLICATION_POINT
+		FA_PUBLICATION_POINT(0);
+#endif
+	} while (!__atomic_compare_exchange_n(&e->inbox, &head, (uintptr_t)task, 0,
+	                                      __ATOMIC_RELEASE, __ATOMIC_RELAXED));
+#ifdef FA_PUBLICATION_POINT
+	FA_PUBLICATION_POINT(1);
+#endif
+	notify_executor(e);
 }
 
 /// Another thread will wake a task of `e` (a job of the blocking pool).
@@ -10109,51 +10120,23 @@ FA_EXPORT void fa_remote_source_end(FaExecutor *e) {
 	// until this thread is done with it
 	__atomic_fetch_add(&e->ending, 1, __ATOMIC_SEQ_CST);
 	__atomic_fetch_sub(&e->sources, 1, __ATOMIC_SEQ_CST);
-#if !defined(__wasm__)
-	if (__atomic_exchange_n(&e->parked, 0, __ATOMIC_SEQ_CST) != 0 && e->event >= 0) {
-		uint64_t one = 1;
-		write(e->event, &one, sizeof one);
-	}
-#endif
+	notify_executor(e);
 	__atomic_fetch_sub(&e->ending, 1, __ATOMIC_SEQ_CST);
 }
 
-/// The next task of the remote queue (this thread's), or null (none, or
-/// one being pushed: it is seen at the next look).
-static FaTask *remote_pop(FaExecutor *e) {
-	FaTask *head = e->remote_head;
-	FaTask *next = __atomic_load_n(&head->next, __ATOMIC_ACQUIRE);
-	if (head == &e->remote_stub) {
-		if (next == 0) {
-			return 0;
-		}
-		e->remote_head = next;
-		head = next;
-		next = __atomic_load_n(&next->next, __ATOMIC_ACQUIRE);
-	}
-	if (next != 0) {
-		e->remote_head = next;
-		return head;
-	}
-	if (__atomic_load_n(&e->remote_tail, __ATOMIC_ACQUIRE) != head) {
-		return 0;
-	}
-	FaTask *stub = &e->remote_stub;
-	__atomic_store_n(&stub->next, (FaTask *)0, __ATOMIC_RELAXED);
-	FaTask *previous = __atomic_exchange_n(&e->remote_tail, stub, __ATOMIC_ACQ_REL);
-	__atomic_store_n(&previous->next, stub, __ATOMIC_RELEASE);
-	next = __atomic_load_n(&head->next, __ATOMIC_ACQUIRE);
-	if (next != 0) {
-		e->remote_head = next;
-		return head;
-	}
-	return 0;
-}
-
-/// Moves the tasks woken by other threads to the ready queue.
+/// Reverse the detached batch to append in publication order.
 static void drain_remote(FaExecutor *e) {
-	FaTask *task;
-	while ((task = remote_pop(e)) != 0) {
+	FaTask *task = (FaTask *)__atomic_exchange_n(&e->inbox, 0, __ATOMIC_ACQUIRE);
+	FaTask *first = 0;
+	while (task != 0) {
+		FaTask *next = (FaTask *)task->remote_next;
+		task->next = first;
+		first = task;
+		task = next;
+	}
+	while (first != 0) {
+		task = first;
+		first = task->next;
 		ready_push(e, task);
 	}
 }
@@ -10167,20 +10150,31 @@ static void wake(FaWait *wait) {
 		return;
 	}
 	wait->remote = 1;
+	// The wait lock protects the destination until publication. Its task
+	// can resume and end the executor before the notification finishes.
+	__atomic_fetch_add(&e->ending, 1, __ATOMIC_SEQ_CST);
 	remote_push(e, task);
+	__atomic_fetch_sub(&e->ending, 1, __ATOMIC_SEQ_CST);
 }
 
-/// After a wait handed over by another thread was cancelled: its task is
-/// in the remote queue, or in the ready queue (taken out of both).
-static void forget_remote_wake(FaWait *wait) {
-	if (!wait->remote) {
+/// Only the owner consumes membership. Repeat after excluding the
+/// publisher: TASK_REMOTE alone does not mean publication has finished.
+static void withdraw_wake(FaTask *task) {
+	FaExecutor *e = current_executor;
+	if (e == 0) {
 		return;
 	}
-	FaExecutor *e = current_executor;
-	drain_remote(e);
-	FaTask *task = task_of(wait->frame);
+	if (task_state(task) == TASK_REMOTE) {
+		drain_remote(e);
+	}
 	if (task_state(task) == TASK_QUEUED) {
 		ready_unlink(e, task);
+	}
+}
+
+static void forget_remote_wake(FaWait *wait) {
+	if (wait->remote) {
+		withdraw_wake(task_of(wait->frame));
 	}
 }
 
@@ -10488,15 +10482,7 @@ FA_EXPORT void fa_task_drop(void *frame) {
 		return;
 	}
 	release(task);
-	FaExecutor *e = current_executor;
-	if (e != 0) {
-		if (task_state(task) == TASK_REMOTE) {
-			drain_remote(e);
-		}
-		if (task_state(task) == TASK_QUEUED) {
-			ready_unlink(e, task);
-		}
-	}
+	withdraw_wake(task);
 	// Cancellation runs the frame's cleanups (including its children)
 	// before publishing the last changes to the caller.
 	FaWriteBack *views = take_write_backs(task);
@@ -10875,8 +10861,7 @@ static void poll_events(FaExecutor *e, int64_t timeout) {
 		int milliseconds = timeout < 0 ? -1 : (int)((timeout + 999999) / 1000000);
 		if (timeout != 0) {
 			__atomic_store_n(&e->parked, 1, __ATOMIC_SEQ_CST);
-			if (__atomic_load_n(&e->remote_head->next, __ATOMIC_ACQUIRE) != 0 ||
-			    __atomic_load_n(&e->remote_tail, __ATOMIC_ACQUIRE) != e->remote_head) {
+			if (__atomic_load_n(&e->inbox, __ATOMIC_ACQUIRE) != 0) {
 				milliseconds = 0;
 			}
 			// the last source ended before `parked` was set (it wrote no
@@ -13778,7 +13763,6 @@ static FaCall *call_of(void *frame) {
 /// The end of a call on the worker's thread (its lock held): wakes its caller.
 static void call_ended(FaCall *call) {
 	FaTask *task = task_of((uint8_t *)call + WORKER_FRAME);
-	task->flags |= TASK_RESULT;
 	call->state = CALL_DONE;
 	if (call->owner != 0) {
 		FaExecutor *owner = call->owner;
@@ -14019,6 +14003,7 @@ FA_EXPORT void fa_worker_call(FaWorker *worker, void *frame,
 		while (call->state != CALL_DONE) {
 			pthread_cond_wait(&worker->changed, &worker->lock);
 		}
+		task->flags |= TASK_RESULT;
 		*(void **)frame = 0;
 		set_task_state(task, TASK_DONE);
 	}
@@ -14031,6 +14016,16 @@ FA_EXPORT void fa_call_resume(void *frame) {
 	*(void **)frame = 0;
 	fa_task_finish(frame);
 	// `fa_task_finish` counts a detached task's end on this executor
+}
+
+/// After synchronizing with completion, the owner marks an unresumed
+/// result for disposal. A resumed result may already have been taken.
+static void withdraw_result(void *frame) {
+	if (!frame_done(frame)) {
+		FaTask *task = task_of(frame);
+		withdraw_wake(task);
+		task->flags |= TASK_RESULT;
+	}
 }
 
 /// The destroy of a call's frame (its task dropped, or awaited and its
@@ -14077,16 +14072,7 @@ FA_EXPORT void fa_call_destroy(void *frame) {
 		return;
 	}
 	system_unlock(&worker->lock);
-	// done: its wake may still be in the remote queue (`fa_task_drop`
-	// took it out of the ready queue already)
-	FaExecutor *e = current_executor;
-	FaTask *task = task_of(frame);
-	if (e != 0 && call->owner == e && task_state(task) == TASK_REMOTE) {
-		drain_remote(e);
-		if (task_state(task) == TASK_QUEUED) {
-			ready_unlink(e, task);
-		}
-	}
+	withdraw_result(frame);
 	call->dispose(frame);
 	fa_shared_release(worker);
 }
@@ -14242,6 +14228,7 @@ FA_EXPORT void fa_workers_unreserve(FaWorkerPool *pool, FaWait *wait) {
 		line_remove(&pool->room, wait);
 	}
 	system_unlock(&pool->lock);
+	forget_remote_wake(wait);
 }
 
 static void *job_frame(FaCall *job) {
@@ -14294,7 +14281,6 @@ static void *pool_worker_thread(void *argument) {
 		void *frame = job_frame(job);
 		copy_bytes((uint8_t *)frame + TASK_AT + sizeof(FaTask), job->scratch,
 		           (size_t)job->raw_size);
-		task_of(frame)->flags |= TASK_RESULT;
 		job->state = CALL_DONE;
 		FaExecutor *owner = job->owner;
 		remote_push(owner, task_of(frame));
@@ -14509,19 +14495,10 @@ FA_EXPORT void fa_job_destroy(void *frame) {
 		system_unlock(&pool->lock);
 		fa_remote_source_end(job->owner);
 		break;
-	default: {
-		// done (its wake may still be in the remote queue), or timed out
+	default:
 		system_unlock(&pool->lock);
-		FaExecutor *e = current_executor;
-		FaTask *task = task_of(frame);
-		if (e != 0 && job->owner == e && task_state(task) == TASK_REMOTE) {
-			drain_remote(e);
-			if (task_state(task) == TASK_QUEUED) {
-				ready_unlink(e, task);
-			}
-		}
+		withdraw_result(frame);
 		break;
-	}
 	}
 	job_release(job);
 	fa_shared_release(pool);

@@ -54,6 +54,10 @@ Dropping a queued task unlinks it. Dropping a suspended task cancels its wait an
 
 Each thread owns its executor. New tasks, completions, timers, I/O and remote wakes enter the woken queue. Voluntary and budget yields enter the yielded queue. Prefer wakes while guaranteeing progress for yielded tasks. Check timers during busy ticks. The timer heap orders by deadline and sequence.
 
+A remote producer prepares the result and link under the wait’s lock, then publishes the whole entry with one release compare-and-swap. It retains only the address bits of a sampled inbox head and never accesses the task through the queue after publication. The owner detaches a batch with an acquire exchange and reverses it into FIFO order. Only the owner removes queue membership, clearing the queued state as it unlinks. Cancellation checks once at drop and again after excluding the producer under the wait’s lock, before reclaiming storage. The owner marks remote results for cleanup on completion or when destroying a completed call before it resumes.
+
+Sample registered sources before draining. After parking, recheck the inbox and the last source before sleeping. Shared waits pin the executor before publishing through the end of notification. Shutdown waits for these pins and final source notifications before closing the event descriptor.
+
 Before module cleanup the root suspends if the executor has detached tasks. Completing or cancelling the last one queues the root. The root checks the count again when resumed, since another task can start detached work before that turn. This uses the existing cleanup stack and the same wait on native and WebAssembly.
 
 ### 3.4 Workers and parallel loops

@@ -7,6 +7,8 @@
 //
 //   packages/codegen-llvm/runtime/test/run.sh
 
+static void publication_point(int published);
+#define FA_PUBLICATION_POINT publication_point
 static void after_remote_drain(void);
 #define FA_AFTER_REMOTE_DRAIN after_remote_drain
 #define sched_yield executor_test_yield
@@ -298,12 +300,36 @@ static void test_timers(void) {
 	CHECK(__builtin_strcmp(trace, "52431") == 0);
 }
 
+// Only the selected producer pauses, once, on the chosen side of publication.
+int sched_yield(void);
+static FA_THREAD_LOCAL int pause_at;
+static int paused;
+
+static void publication_point(int published) {
+	if (pause_at != 1 + published) return;
+	pause_at = 0;
+	__atomic_store_n(&paused, 1, __ATOMIC_RELEASE);
+	while (__atomic_load_n(&paused, __ATOMIC_ACQUIRE)) sched_yield();
+}
+
+static void wait_for_publisher(void) {
+	while (!__atomic_load_n(&paused, __ATOMIC_ACQUIRE)) sched_yield();
+}
+
+static void release_publisher(void) {
+	__atomic_store_n(&paused, 0, __ATOMIC_RELEASE);
+}
+
 // Model a source paused between decrementing sources and writing the
 // event. Complete its notification when shutdown yields to it.
 static FaExecutor *notifying;
-int sched_yield(void);
+static FA_THREAD_LOCAL int release_at_shutdown;
 
 int executor_test_yield(void) {
+	if (release_at_shutdown) {
+		release_at_shutdown = 0;
+		release_publisher();
+	}
 	if (notifying != 0 && notifying == current_executor) {
 		uint64_t one = 1;
 		CHECK(write(notifying->event, &one, sizeof one) == sizeof one);
@@ -682,6 +708,149 @@ static void destroy_pool_task(Frame *frame) {
 		fa_blocking_cancel(frame->child);
 	}
 	free_frame(frame);
+}
+
+// A wake can arrive before cancellation, already drained, or between
+// fa_task_drop's first check and the destroy edge taking the wait lock.
+enum { RECEIVE, SEND, CLOSE_RECEIVER, CLOSE_SENDER, LOCK, ROOM, BLOCKING };
+
+static void *deliver(void *argument) {
+	Frame *frame = argument;
+	int64_t value = 42;
+	switch (frame->id) {
+	case RECEIVE:
+		CHECK(fa_channel_send(frame->channel, &value, 0) == 1);
+		break;
+	case SEND:
+		CHECK(fa_channel_receive(frame->channel, &value, 0) == 1 && value == 7);
+		break;
+	case LOCK:
+		fa_mutex_unlock(frame->channel);
+		break;
+	case ROOM: {
+		FaWorkerPool *pool = frame->channel;
+		system_lock(&pool->lock);
+		workers_room(pool);
+		system_unlock(&pool->lock);
+		break;
+	}
+	default:
+		fa_channel_close(frame->channel);
+	}
+	return 0;
+}
+
+static void blocking_delivery(FaJob *job) {
+	// Hold the job until cancellation enters the destroy edge.
+	while (!__atomic_load_n(&((SquareJob *)job)->input, __ATOMIC_ACQUIRE)) sched_yield();
+}
+
+static void complete_wait(Frame *frame) {
+	if (frame->id == BLOCKING) {
+		__atomic_store_n(&((SquareJob *)frame->child)->input, 1, __ATOMIC_RELEASE);
+		while (__atomic_load_n(&current_executor->sources, __ATOMIC_ACQUIRE)) sched_yield();
+	} else {
+		unsigned long thread;
+		CHECK(pthread_create(&thread, 0, deliver, frame) == 0);
+		pthread_join(thread, 0);
+	}
+	CHECK(task_state(&frame->task) == TASK_REMOTE);
+}
+
+static void cancel_wait(Frame *frame) {
+	if (frame->rounds == 2) complete_wait(frame);
+	switch (frame->id) {
+	case LOCK:
+		fa_mutex_cancel(frame->channel, &frame->wait);
+		break;
+	case ROOM:
+		fa_workers_unreserve(frame->channel, &frame->wait);
+		break;
+	case BLOCKING:
+		fa_blocking_cancel(frame->child);
+		break;
+	default:
+		CHECK(fa_channel_cancel(&frame->wait) ==
+		      (frame->id == SEND || frame->id == RECEIVE ? WAIT_DONE : WAIT_CLOSED));
+		if (frame->id == RECEIVE) CHECK(frame->value == 42);
+	}
+	free_frame(frame);
+}
+
+static void test_cancel_delivery(void) {
+	FaExecutor *e = executor();
+	for (int kind = RECEIVE; kind <= BLOCKING; kind += 1) {
+		for (int phase = 0; phase <= 2; phase += 1) {
+			Frame *waiting = new_frame(finish, kind);
+			waiting->destroy = cancel_wait;
+			waiting->rounds = phase;
+			Frame *first = new_frame(finish, 0);
+			Frame *last = new_frame(finish, 0);
+			Frame *yielded = new_frame(finish, 0);
+			remote_push(e, &first->task);
+			yield_push(e, &yielded->task);
+			FaWorkerPool pool = {.queued = 1, .max_queue = 1};
+			Frame *second = 0;
+			void *handle = 0;
+			if (kind == ROOM) {
+				waiting->channel = &pool;
+				second = new_frame(finish, 0);
+				CHECK(fa_workers_reserve(&pool, &waiting->wait, waiting) == AWAIT_SUSPEND);
+				CHECK(fa_workers_reserve(&pool, &second->wait, second) == AWAIT_SUSPEND);
+			} else if (kind == LOCK) {
+				handle = waiting->channel = fa_mutex_new(8, 0);
+				CHECK(fa_mutex_try_lock(handle) == handle);
+				CHECK(fa_mutex_lock_async(handle, &waiting->wait, waiting, "lock") == AWAIT_SUSPEND);
+			} else if (kind == BLOCKING) {
+				SquareJob *square = new_square(0);
+				square->job.run = blocking_delivery;
+				waiting->child = square;
+				CHECK(fa_blocking_submit(&square->job, &waiting->wait, waiting) == AWAIT_SUSPEND);
+			} else {
+				handle = waiting->channel = fa_channel_new(1, sizeof(int64_t), 0);
+				if (kind == RECEIVE || kind == CLOSE_RECEIVER) {
+					receiver(waiting);
+				} else {
+					int64_t value = 7;
+					CHECK(fa_channel_send(handle, &value, 0) == 1);
+					waiting->value = 9;
+					CHECK(fa_channel_send_async(handle, &waiting->value, &waiting->wait,
+					                            waiting, "send") == AWAIT_SUSPEND);
+				}
+			}
+			if (phase != 2) complete_wait(waiting);
+			if (phase == 1) drain_remote(e);
+			remote_push(e, &last->task);
+			fa_task_drop(waiting);
+			drain_remote(e);
+			if (kind == ROOM) {
+				CHECK(pool.queued == 1 && pool.room == 0 && second->wait.status == WAIT_DONE);
+				CHECK(task_state(&second->task) == TASK_QUEUED);
+				fa_workers_unreserve(&pool, &second->wait);
+				fa_task_drop(second);
+				CHECK(pool.queued == 0);
+			} else if (kind == LOCK) {
+				CHECK(fa_mutex_try_lock(handle) == handle);
+				fa_mutex_unlock(handle);
+			} else if (kind == SEND) {
+				int64_t value;
+				CHECK(fa_channel_receive(handle, &value, 0) == 1 && value == 9);
+			}
+			if (handle) fa_shared_release(handle);
+			CHECK(e->ready == 3 && e->woken == 2);
+			int64_t turns = 0;
+			CHECK(ready_pop(e, &turns, 1) == &first->task);
+			CHECK(ready_pop(e, &turns, 1) == &yielded->task);
+			CHECK(ready_pop(e, &turns, 1) == &last->task);
+			fa_task_drop(first);
+			fa_task_drop(yielded);
+			fa_task_drop(last);
+			CHECK(e->ready == 0 && e->woken == 0);
+		}
+	}
+	Frame *root = new_frame(finish, 0);
+	finish(root);
+	fa_run_main(root, 0);
 }
 
 static void pool_root(Frame *frame) {
@@ -2817,6 +2986,136 @@ static void post(FaWorker *worker, int64_t value, int32_t mode, void **frame) {
 	fa_worker_call(worker, *frame, call_run, arguments, call_drop_arguments, call_dispose, mode);
 }
 
+static void *delayed_send(void *argument) {
+	Frame *frame = argument;
+	pause_at = frame->rounds;
+	return deliver(frame);
+}
+
+static FaWorker *spawn_worker(void *pool) {
+	FaWorker *worker = fa_worker_new(0, 0);
+	fa_worker_start_in_pool(worker, pool);
+	return worker;
+}
+
+static void delayed_call(void *state, void *arguments, void *frame) {
+	pause_at = 1;
+	call_run(state, arguments, frame);
+}
+
+static void pool_result(void *worker, void *closure, void *result) {
+	if (closure) pause_at = 1;
+	*(int64_t *)result = 6;
+}
+
+// Drop has already checked TASK_REMOTE. Let publication finish under
+// the worker or pool lock before the destroy edge takes the same lock.
+static void finish_publication(void *frame) {
+	CHECK(task_state(task_of(frame)) == TASK_REMOTE);
+	release_publisher();
+	if (call_of(frame)->pool) {
+		fa_job_destroy(frame);
+	} else {
+		fa_call_destroy(frame);
+	}
+}
+
+static int disposed_results;
+
+static void dispose_result(void *frame) {
+	CHECK(*(int64_t *)((uint8_t *)frame + TASK_AT + sizeof(FaTask)) == 6);
+	if (task_of(frame)->flags & TASK_RESULT) disposed_results += 1;
+	fa_call_free(frame);
+}
+
+// A paused sender must not hide a second producer's completed call.
+// In the second round the sampled head itself is freed before the retry.
+static void test_publication(int pooled) {
+	FaExecutor *e = executor();
+	FaWorkerPool *pool = fa_workers_new(1, 0, 1, 0, 0, spawn_worker);
+	fa_workers_fill(pool);
+	FaWorker *worker = fa_worker_new(sizeof(int64_t), 0);
+	*(int64_t *)((uint8_t *)worker + WORKER_STATE) = 0;
+	fa_worker_start(worker);
+	disposed_results = 0;
+	for (int round = 0; round < 4; round += 1) {
+		int crossing = round == 3;
+		Frame *receiver_frame = new_frame(receiver, RECEIVE);
+		void *channel = receiver_frame->channel = fa_channel_new(1, sizeof(int64_t), 0);
+		receiver(receiver_frame);
+		receiver_frame->rounds = 1;
+		unsigned long thread;
+		if (round == 0) {
+			CHECK(pthread_create(&thread, 0, delayed_send, receiver_frame) == 0);
+			wait_for_publisher();
+		}
+		void *frame;
+		if (pooled) {
+			fa_workers_reserve_now(pool);
+			frame = fa_job_new(TASK_AT + sizeof(FaTask) + 16, sizeof(int64_t));
+			((void **)frame)[0] = (void *)fa_job_resume;
+			((void **)frame)[1] = (void *)fa_job_destroy;
+			fa_workers_enqueue(pool, frame, pool_result, crossing ? pool : 0, 0, dispose_result, 0, 0);
+		} else {
+			void *arguments;
+			frame = new_call(3, &arguments);
+			fa_worker_call(worker, frame, crossing ? delayed_call : call_run, arguments,
+			               call_drop_arguments, dispose_result, 1);
+		}
+		if (crossing) {
+			wait_for_publisher();
+			((void **)frame)[1] = (void *)finish_publication;
+			fa_task_drop(frame);
+			CHECK(disposed_results == 3 && e->ready == 0);
+			fa_task_drop(receiver_frame);
+			fa_shared_release(channel);
+			continue;
+		}
+		while (__atomic_load_n(&e->sources, __ATOMIC_ACQUIRE)) sched_yield();
+		CHECK(!(task_of(frame)->flags & TASK_RESULT));
+		if (round != 0) {
+			CHECK(pthread_create(&thread, 0, delayed_send, receiver_frame) == 0);
+			wait_for_publisher();
+		}
+		if (round == 2) {
+			drain_remote(e);
+			int64_t turns = 0;
+			CHECK(ready_pop(e, &turns, 1) == task_of(frame));
+			turn(e, frame);
+			CHECK(task_of(frame)->flags & TASK_RESULT);
+			task_of(frame)->flags &= ~(uint32_t)TASK_RESULT; // taken
+		}
+		fa_task_drop(frame);
+		CHECK(disposed_results == (round == 0 ? 1 : 2));
+		release_publisher();
+		pthread_join(thread, 0);
+		drain_remote(e);
+		CHECK(e->ready == 1 && e->head == &receiver_frame->task);
+		fa_task_drop(receiver_frame);
+		fa_shared_release(channel);
+	}
+	fa_shared_release(pool);
+	fa_shared_release(worker);
+
+	// Resume and reclaim the frame before the sender signals the executor.
+	Frame *root = new_frame(receiver, RECEIVE);
+	void *channel = root->channel = fa_channel_new(1, sizeof(int64_t), 0);
+	receiver(root);
+	root->rounds = 2;
+	unsigned long thread;
+	CHECK(pthread_create(&thread, 0, delayed_send, root) == 0);
+	wait_for_publisher();
+	drain_remote(e);
+	CHECK(e->ready == 1 && e->head == &root->task);
+	CHECK(__atomic_load_n(&e->ending, __ATOMIC_SEQ_CST) == 1);
+	__atomic_store_n(&e->parked, 1, __ATOMIC_SEQ_CST);
+	release_at_shutdown = 1;
+	fa_run_main(root, 0);
+	CHECK(!release_at_shutdown);
+	pthread_join(thread, 0);
+	fa_shared_release(channel);
+}
+
 static FaWorker *test_worker;
 static void *kept[300];
 static uint64_t random_state = 12345;
@@ -2851,6 +3150,7 @@ static void test_workers(void) {
 	for (int index = 0; index < 100; index += 1) {
 		void *frame;
 		post(test_worker, index, 0, &frame);
+		CHECK(task_of(frame)->flags & TASK_RESULT);
 		worker_results += *(int64_t *)((uint8_t *)frame + TASK_AT + sizeof(FaTask));
 		fa_destroy(frame);
 	}
@@ -3339,10 +3639,13 @@ int main(void) {
 	test_join();
 	printf("test_pool\n");
 	test_pool();
+	test_cancel_delivery();
 	printf("test_io\n");
 	test_io();
 	printf("test_workers\n");
 	test_workers();
+	test_publication(0);
+	test_publication(1);
 	printf("test_queues\n");
 	test_queues();
 	fa_release_builder();

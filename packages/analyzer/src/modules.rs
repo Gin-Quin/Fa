@@ -848,6 +848,67 @@ impl Interface {
 			})
 	}
 
+	/// A method may copy an owner's parameter even when its signature and
+	/// fields omit it. Only public declaration paths add such binders. Keep
+	/// all signature roots below, including methods of returned private types.
+	pub(crate) fn parameter_roots<'a>(
+		&'a self,
+		types: &'a TypeStore,
+	) -> impl Iterator<Item = TypeId> + 'a {
+		let mut members: FxHashMap<_, Vec<_>> = FxHashMap::default();
+		if self.export.is_some_and(|export| export.members.is_some()) {
+			for (&(block, name), member) in &self.members {
+				if !types.syms.resolve(name).starts_with('#') {
+					members.entry(block).or_default().push(member);
+				}
+			}
+		}
+		let mut lists = Vec::new();
+		let mut pending = Vec::new();
+		let mut seen = FxHashSet::default();
+		let child = |item: &Exported| {
+			item.members
+				.or((item.kind == SymbolKind::Type).then_some(item.decl))
+		};
+		if let Some(export) = &self.export {
+			lists.push(export.generics);
+			pending.extend(child(export));
+		}
+		while let Some(owner) = pending.pop() {
+			if !seen.insert(owner) {
+				continue;
+			}
+			for member in members.remove(&owner).into_iter().flatten() {
+				lists.push(member.generics);
+				pending.extend(child(member));
+			}
+			for nested in self.nested_types.get(&owner).into_iter().flatten() {
+				if !types.syms.resolve(nested.name).starts_with('#') {
+					lists.extend(self.type_parameters.get(&nested.decl).copied());
+					pending.push(nested.decl);
+				}
+			}
+		}
+		self.members
+			.values()
+			.chain(&self.export)
+			.map(|export| export.ty)
+			.chain(
+				self.type_functions
+					.values()
+					.flatten()
+					.map(|function| function.ty),
+			)
+			.chain(self.nested_types.values().flatten().map(|nested| nested.ty))
+			.chain(
+				self.generic_functions
+					.values()
+					.map(|function| function.generics)
+					.chain(lists)
+					.flat_map(|list| types.list_items(list).iter().copied()),
+			)
+	}
+
 	/// A hash of what other files read of the interface, for the
 	/// incremental analysis: it changes when a declaration other files can
 	/// see changes its kind or its type, or the value of a `static`. Built
@@ -1051,24 +1112,12 @@ impl Interface {
 		// constraint and default. They are nevertheless facts every caller
 		// reads, including binders of a returned generic function value.
 		let roots = self
-			.members
-			.values()
-			.chain(&self.export)
-			.flat_map(|exported| {
-				std::iter::once(exported.ty)
-					.chain(types.list_items(exported.generics).iter().copied())
-			})
+			.parameter_roots(types)
+			// Preserve the bounds previously hashed for all namespace members.
 			.chain(
-				self.type_functions
+				self.members
 					.values()
-					.flatten()
-					.map(|function| function.ty),
-			)
-			.chain(self.nested_types.values().flatten().map(|nested| nested.ty))
-			.chain(
-				self.generic_functions
-					.values()
-					.flat_map(|function| types.list_items(function.generics).iter().copied()),
+					.flat_map(|member| types.list_items(member.generics).iter().copied()),
 			)
 			.filter(|&ty| types.flags(ty).contains(crate::types::TypeFlags::HAS_PARAM));
 		for param in reachable_params(types, roots) {

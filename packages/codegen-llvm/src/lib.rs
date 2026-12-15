@@ -23,7 +23,9 @@ pub const fn llvm_available() -> bool {
 /// The message printed by the tests and examples when LLVM is not available.
 pub const LLVM_MISSING: &str = "skipped: fa-codegen-llvm was built without LLVM; run scripts/setup-llvm.sh, export LLVM_SYS_181_PREFIX and rebuild";
 
-mod artifact;
+pub use fa_native_api::{ChildOutput, LoadedProgram};
+use fa_native_api::{artifact, options};
+
 #[cfg(fa_llvm)]
 mod compile;
 mod error;
@@ -40,7 +42,6 @@ mod lower;
 mod map_facts;
 #[cfg(fa_llvm)]
 mod optimize;
-mod options;
 #[cfg(fa_llvm)]
 pub mod runtime;
 mod split;
@@ -60,7 +61,7 @@ pub use header::c_header;
 pub use host::javascript_runtime;
 #[cfg(all(fa_llvm, unix))]
 pub use jit::load;
-pub use options::{CLibrary, Libraries, OptLevel, Options, Target, jit_available};
+pub use options::{CLibrary, Libraries, OptLevel, Options, Target};
 pub use split::{
 	EntryInputs, GenericEntryRequest, GenericInstance, GenericProducer, GenericTables,
 	GenericValueNeeds, PackageOutcome, SplitOptions, UnitOutput, UnitSymbols,
@@ -139,35 +140,20 @@ pub enum Source<'a> {
 	Tests(&'a fa_analyzer::modules::Program),
 }
 
-/// How a program run in a child ended ([`JitProgram::run_in_child`]).
-#[derive(Clone, Debug)]
-pub struct ChildOutput {
-	/// The exit code (128 + the signal when a signal ended it).
-	pub code: i32,
-	/// What it wrote on the standard error.
-	pub stderr: Vec<u8>,
-}
-
-/// A program loaded in this process by the JIT (`jit.rs`): its `main`. A
-/// trait object, so that the `fa` command, which only passes it on to
-/// `fa-native`, references no code of LLVM and doesn't load `libLLVM`.
-pub trait LoadedProgram: std::fmt::Debug {
-	/// Runs `main` in this process, with the signals of a new program
-	/// (`SIGPIPE` ends it, where the compiler ignores it). Returns its exit
-	/// code, when `main` returns: a program that stops or exits ends the
-	/// process itself.
-	fn run(&self, name: &str, arguments: &[&std::ffi::OsStr]) -> i32;
-
-	/// Runs `main` in a child of this process (a copy made by `fork`: the
-	/// program is not compiled again), its standard input closed, and
-	/// returns its exit code and what it wrote on the standard error.
-	/// `None` when it didn't end before `timeout`, and was killed.
-	fn run_in_child(
-		&self,
-		name: &str,
-		arguments: &[&std::ffi::OsStr],
-		timeout: std::time::Duration,
-	) -> std::io::Result<Option<ChildOutput>>;
+/// Whether `fa run` and `fa test` load a program in memory with the JIT
+/// (`jit.rs`) rather than link it: this build has LLVM and `fork`, the
+/// target is the `native` one of this machine, there is no C library to
+/// link and no file to write (`--emit-ir`, `--size`), and `FA_JIT` is not
+/// set to `0`.
+pub fn jit_available(target: Target, options: &Options, libraries: &Libraries) -> bool {
+	cfg!(all(fa_llvm, unix))
+		&& target == Target::Native
+		&& !options.emit_ir
+		&& !options.size
+		&& libraries.link.is_empty()
+		&& libraries.c_library.is_none()
+		&& std::env::var_os("FA_NATIVE_TRIPLE").is_none_or(|triple| triple.is_empty())
+		&& std::env::var_os("FA_JIT").is_none_or(|value| value != "0")
 }
 
 /// Without the JIT (no LLVM, or no `fork`): always [`Error::Unavailable`].

@@ -609,7 +609,7 @@ fn asynchronous_option(text: &str) -> Option<Result<bool, ()>> {
 /// The options of the LLVM backend: `-O0` to `-O3`, `--size`, `--emit-ir`
 /// (the optimized IR next to the output, `main.ll`),
 /// `--overflow-checks=true|false`.
-fn native_option(text: &str, options: &mut fa_codegen_llvm::Options) -> bool {
+fn native_option(text: &str, options: &mut fa_native_api::Options) -> bool {
 	match text {
 		"--overflow-checks=false" => {
 			options.overflow_checks = false;
@@ -622,10 +622,10 @@ fn native_option(text: &str, options: &mut fa_codegen_llvm::Options) -> bool {
 		_ => {}
 	}
 	options.opt_level = match text {
-		"-O0" => fa_codegen_llvm::OptLevel::O0,
-		"-O1" => fa_codegen_llvm::OptLevel::O1,
-		"-O2" => fa_codegen_llvm::OptLevel::O2,
-		"-O3" => fa_codegen_llvm::OptLevel::O3,
+		"-O0" => fa_native_api::OptLevel::O0,
+		"-O1" => fa_native_api::OptLevel::O1,
+		"-O2" => fa_native_api::OptLevel::O2,
+		"-O3" => fa_native_api::OptLevel::O3,
 		"--size" => {
 			options.size = true;
 			return true;

@@ -781,9 +781,9 @@ pub(crate) fn locate(path: Option<&Path>) -> Option<Project> {
 /// The outcome of [`build_native`].
 pub(crate) enum NativeBuilt {
 	/// The program, linked.
-	Built(fa_codegen_llvm::Artifact),
+	Built(fa_native_api::Artifact),
 	/// The program, loaded in this process by the JIT (`fa run`).
-	Loaded(Box<dyn fa_codegen_llvm::LoadedProgram>),
+	Loaded(Box<dyn fa_native_api::LoadedProgram>),
 	/// Errors: the messages to print.
 	Failed(String),
 	/// The program can't be compiled per unit (an asynchronous program, a
@@ -801,8 +801,8 @@ pub(crate) enum NativeBuilt {
 pub(crate) fn build_native(
 	backend: &dyn crate::native::Backend,
 	project: Project,
-	target: fa_codegen_llvm::Target,
-	options: &fa_codegen_llvm::Options,
+	target: fa_native_api::Target,
+	options: &fa_native_api::Options,
 	development: bool,
 	output: Option<&Path>,
 	verbose: bool,
@@ -827,23 +827,6 @@ pub(crate) fn build_native(
 		name.push(format!(".{}.objects", std::process::id()));
 		PathBuf::from(name)
 	};
-	let cache = crate::dependencies::cache_root().join("native");
-	let split = fa_codegen_llvm::SplitOptions {
-		lto: !development && options.optimized(),
-		// `FA_LTO=full`: units written for full LTO from the start
-		full_lto: !development && std::env::var("FA_LTO").is_ok_and(|value| value == "full"),
-		verbose,
-		cache: development.then(|| cache.join("objects")),
-		runtime_cache: Some(cache.join("runtime")),
-		jobs: 0,
-		// merged from the units by `compile_package`
-		facts: None,
-		// set by `compile_package` from the libraries
-		c_library: None,
-		// set below, once the libraries are known
-		in_memory: false,
-		cache_version: None,
-	};
 	// a C library (`build.cLibrary`, `fa build` only): the API file is the entry
 	let configuration = prepared.configuration.as_ref().filter(|_| !development);
 	let c_library = match crate::build::c_library_of(configuration, &prepared.project.base) {
@@ -853,7 +836,7 @@ pub(crate) fn build_native(
 	let entry = c_library
 		.as_ref()
 		.map_or_else(|| prepared.entry.clone(), |library| library.api_module());
-	let libraries = fa_codegen_llvm::Libraries {
+	let libraries = fa_native_api::Libraries {
 		c_library,
 		link: prepared
 			.configuration
@@ -873,11 +856,6 @@ pub(crate) fn build_native(
 			})
 			.unwrap_or_default(),
 	};
-	// `fa run`: loaded in this process by the JIT, without a link
-	let split = fa_codegen_llvm::SplitOptions {
-		in_memory: jit && fa_codegen_llvm::jit_available(target, options, &libraries),
-		..split
-	};
 	let run = run_options(&entry);
 	let (report, outcome) = timings::phase("pipeline", || {
 		backend.compile_package(
@@ -885,7 +863,12 @@ pub(crate) fn build_native(
 			&run,
 			target,
 			options,
-			&split,
+			crate::native::PackageOptions {
+				cache: crate::dependencies::cache_root().join("native"),
+				development,
+				verbose,
+				jit,
+			},
 			&objects,
 			&directory.join("main"),
 			&libraries,
@@ -897,17 +880,17 @@ pub(crate) fn build_native(
 		return NativeBuilt::Failed(rendered);
 	}
 	match outcome {
-		fa_codegen_llvm::PackageOutcome::Built(artifact) => {
+		fa_native_api::PackageOutcome::Built(artifact) => {
 			crate::color::eprint_diagnostics(&rendered);
 			NativeBuilt::Built(artifact)
 		}
-		fa_codegen_llvm::PackageOutcome::Loaded(program) => {
+		fa_native_api::PackageOutcome::Loaded(program) => {
 			crate::color::eprint_diagnostics(&rendered);
 			NativeBuilt::Loaded(program)
 		}
-		fa_codegen_llvm::PackageOutcome::Errors => NativeBuilt::Failed(rendered),
-		fa_codegen_llvm::PackageOutcome::Unsupported(reason) => NativeBuilt::Fallback(reason),
-		fa_codegen_llvm::PackageOutcome::Failed(error) => {
+		fa_native_api::PackageOutcome::Errors => NativeBuilt::Failed(rendered),
+		fa_native_api::PackageOutcome::Unsupported(reason) => NativeBuilt::Fallback(reason),
+		fa_native_api::PackageOutcome::Failed(error) => {
 			NativeBuilt::Failed(format!("{rendered}{error}\n"))
 		}
 	}

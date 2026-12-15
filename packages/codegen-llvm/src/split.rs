@@ -273,21 +273,8 @@ pub struct SplitOptions {
 	pub cache_version: Option<&'static str>,
 }
 
-/// What [`crate::compile_package`] gives besides the analysis' report.
-#[derive(Debug)]
-pub enum PackageOutcome {
-	/// The program, linked.
-	Built(crate::Artifact),
-	/// The program, loaded in this process ([`SplitOptions::in_memory`]).
-	Loaded(Box<dyn crate::LoadedProgram>),
-	/// The analysis found errors (in the report): nothing is linked.
-	Errors,
-	/// The program can't be compiled per unit (an asynchronous program, a
-	/// construct the units don't compile yet): compile it as one module.
-	Unsupported(String),
-	/// The backend failed.
-	Failed(crate::Error),
-}
+/// The outcome of [`crate::compile_package`] with the backend's error type.
+pub type PackageOutcome = fa_native_api::PackageOutcome<crate::Error>;
 
 /// The module values to initialize in order and the entry of a program
 /// compiled per unit: what its entry object is made of.

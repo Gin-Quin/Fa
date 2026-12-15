@@ -1,4 +1,4 @@
-//! What [`compile`](crate::compile) produces.
+//! What native compilation produces.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -13,7 +13,7 @@ pub struct CLibraryArtifacts {
 	pub header: PathBuf,
 }
 
-/// The time of each phase of [`compile`].
+/// The time of each phase of compilation.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Timings {
 	/// Lowering the analyzed tree to IR, with the runtime.

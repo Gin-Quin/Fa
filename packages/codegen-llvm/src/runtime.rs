@@ -35,7 +35,7 @@ use inkwell::values::{FunctionValue, PointerValue};
 use inkwell::{AddressSpace, IntPredicate};
 
 use crate::error::Error;
-use crate::target::Target;
+use crate::target::{Target, TargetMachineExt};
 
 unsafe extern "C" {
 	/// `shim/thin_bitcode.cpp`: LLVM has no C API for Function::deleteBody.

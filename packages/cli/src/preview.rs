@@ -54,7 +54,7 @@ pub(crate) fn preview_command(target: &str, directory: &Path, port: u16) -> Opti
 		}
 		"wasm" => {
 			let loader = directory.join("main.mjs");
-			let runtime = fa_codegen_llvm::javascript_runtime().ok()?;
+			let runtime = fa_native_api::javascript_runtime()?;
 			loader.is_file().then(|| {
 				let mut command = Command::new(runtime);
 				command.arg(loader);

@@ -24,7 +24,7 @@ use crate::link;
 use crate::lower::Lowering;
 use crate::options::Libraries;
 use crate::split::SplitOptions;
-use crate::target::{Options, Target};
+use crate::target::{Options, Target, TargetMachineExt};
 use crate::units::{EMISSION_VERSION, StableHasher, options_key};
 
 /// The number of instructions above which a function is not optimized: the

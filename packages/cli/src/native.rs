@@ -13,7 +13,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use fa_analyzer::Session;
-use fa_analyzer::ids::FileId;
+use fa_analyzer::ids::{FileId, NodeId};
 use fa_analyzer::modules::Program;
 
 /// What the backend compiles: one file, or a program of several files.
@@ -28,48 +28,65 @@ pub enum Input<'a> {
 	Tests(&'a Program),
 }
 
+/// How the driver wants a package built. The backend chooses the unit options.
+pub struct PackageOptions {
+	pub cache: PathBuf,
+	pub development: bool,
+	pub verbose: bool,
+	pub jit: bool,
+}
+
 /// The LLVM backend, registered by `fa-native`.
 pub trait Backend: Sync {
+	fn llvm_available(&self) -> bool;
+	fn jit_available(
+		&self,
+		target: fa_native_api::Target,
+		options: &fa_native_api::Options,
+		libraries: &fa_native_api::Libraries,
+	) -> bool;
+	fn javascript_runtime(&self) -> Result<OsString, String>;
+	fn program_tests(&self, session: &Session, program: &Program) -> Vec<(FileId, NodeId)>;
+
 	/// Compiles and links an analyzed program into `output` (`main`, or
 	/// `main.wasm` and its loader `main.mjs`); on failure, the message.
 	fn compile(
 		&self,
 		session: &Session,
 		input: Input<'_>,
-		target: fa_codegen_llvm::Target,
-		options: &fa_codegen_llvm::Options,
+		target: fa_native_api::Target,
+		options: &fa_native_api::Options,
 		output: &Path,
-		libraries: &fa_codegen_llvm::Libraries,
-	) -> Result<fa_codegen_llvm::Artifact, String>;
+		libraries: &fa_native_api::Libraries,
+	) -> Result<fa_native_api::Artifact, String>;
 
 	/// Compiles an analyzed program and loads it in this process (the JIT
-	/// of `fa run` and `fa test` on `native`, `fa_codegen_llvm::load`):
+	/// of `fa run` and `fa test` on `native`):
 	/// `Ok(None)` when the JIT can't load it, and the caller links it.
 	fn load(
 		&self,
 		session: &Session,
 		input: Input<'_>,
-		options: &fa_codegen_llvm::Options,
-	) -> Result<Option<Box<dyn fa_codegen_llvm::LoadedProgram>>, String>;
+		options: &fa_native_api::Options,
+	) -> Result<Option<Box<dyn fa_native_api::LoadedProgram>>, String>;
 
 	/// Analyzes a package on the pipeline and compiles each unit into an
 	/// object of its own (design/parallel-pipeline.md §3.3), on the thread
-	/// that analyzed it, then links the program
-	/// (`fa_codegen_llvm::compile_package`).
+	/// that analyzed it, then links the program.
 	#[allow(clippy::too_many_arguments)]
 	fn compile_package(
 		&self,
 		root: &mut Session,
 		run: &fa_analyzer::pipeline::Options,
-		target: fa_codegen_llvm::Target,
-		options: &fa_codegen_llvm::Options,
-		split: &fa_codegen_llvm::SplitOptions,
+		target: fa_native_api::Target,
+		options: &fa_native_api::Options,
+		package: PackageOptions,
 		objects: &Path,
 		output: &Path,
-		libraries: &fa_codegen_llvm::Libraries,
+		libraries: &fa_native_api::Libraries,
 	) -> (
 		fa_analyzer::pipeline::Report,
-		fa_codegen_llvm::PackageOutcome,
+		fa_native_api::PackageOutcome<String>,
 	);
 }
 

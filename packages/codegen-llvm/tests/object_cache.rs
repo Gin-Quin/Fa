@@ -666,6 +666,14 @@ fn only_an_edit_of_the_emission_changes_whole_module_keys() {
 	let (optimized, edited_emission) = fingerprints();
 	assert_ne!(optimized, lowered);
 	assert_ne!(edited_emission, emission);
+	append("../native-api/src/options.rs");
+	let (options, options_emission) = fingerprints();
+	assert_ne!(options, optimized);
+	assert_ne!(options_emission, edited_emission);
+	append("../native-api/src/artifact.rs");
+	let (artifact, artifact_emission) = fingerprints();
+	assert_ne!(artifact, options);
+	assert_eq!(artifact_emission, options_emission);
 	std::fs::remove_dir_all(root.join("../..")).unwrap();
 }
 

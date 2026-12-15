@@ -37,8 +37,13 @@ pub(crate) fn use_unique_sections(machine: &TargetMachine) {
 
 pub use crate::options::{OptLevel, Options, Target};
 
-impl Target {
-	pub fn triple(self) -> TargetTriple {
+pub(crate) trait TargetMachineExt {
+	fn triple(self) -> TargetTriple;
+	fn machine(self, options: &Options) -> Result<TargetMachine, Error>;
+}
+
+impl TargetMachineExt for Target {
+	fn triple(self) -> TargetTriple {
 		match self {
 			// Tests can cross-compile with a matching CC and FA_NATIVE_TRIPLE.
 			Target::Native | Target::NativeFreestanding => {
@@ -54,7 +59,7 @@ impl Target {
 	/// Creates the target machine. No option targets the host CPU: the
 	/// native baseline is the architecture's generic CPU, and wasm enables
 	/// only the features every current browser and runtime supports.
-	pub fn machine(self, options: &Options) -> Result<TargetMachine, Error> {
+	fn machine(self, options: &Options) -> Result<TargetMachine, Error> {
 		initialize_targets();
 		let triple = self.triple();
 		let name = triple.as_str().to_string_lossy();

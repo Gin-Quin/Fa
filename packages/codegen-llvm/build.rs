@@ -88,7 +88,7 @@ fn main() {
 /// (the code that turns a module into an object), which keys the cache of
 /// whole modules (`fingerprint.rs`).
 fn backend_fingerprint() {
-	for folder in ["src", "shim", "runtime", "../../Cargo.lock"] {
+	for folder in fingerprint::BACKEND.split_whitespace() {
 		println!("cargo::rerun-if-changed={folder}");
 	}
 	let root = Path::new(".");

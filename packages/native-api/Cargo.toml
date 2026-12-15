@@ -1,0 +1,6 @@
+[package]
+name = "fa-native-api"
+version = "0.1.0"
+authors = ["Matthieu Gindre 'Gin Quin' <gin.the.quin@gmail.com>"]
+edition = "2024"
+description = "Shared types for the Fa command and its native backend"

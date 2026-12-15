@@ -1,0 +1,12 @@
+use { Channel } = std.concurrency
+mutable current = Channel<Integer> { capacity = 1 }
+async function write = () => {
+	console.log("writing")
+	await current.send(2) catch _ => {}
+}
+console.log(current.trySend(1))
+let task = start write()
+await Task.yield()
+current = Channel<Integer> { capacity = 1 }
+task.cancel()
+console.log(current.trySend(1))

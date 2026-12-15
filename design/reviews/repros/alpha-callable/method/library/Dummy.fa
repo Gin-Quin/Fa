@@ -1,0 +1,5 @@
+type B = {
+	n: Integer
+	function id = (self): Integer => self.n
+}
+export type<A, T: { id: (self) => Integer } = B> = { x: A }

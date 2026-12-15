@@ -1,0 +1,4 @@
+function get = (a: library.Dummy) => a.x
+export function = () => {
+	console.log(1)
+}

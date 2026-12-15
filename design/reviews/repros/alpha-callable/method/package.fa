@@ -1,0 +1,2 @@
+-- refused: GN018
+export = { name = "probe" }

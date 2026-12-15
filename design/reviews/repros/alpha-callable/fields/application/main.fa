@@ -1,0 +1,7 @@
+type A = { x: Integer = 1 }
+type B = { x: Integer }
+
+export function = () => {
+	let a = B {}
+	console.log(a.x)
+}

@@ -1,0 +1,13 @@
+type Dummy<A, T = T> = {
+	x: A
+	function count = (self): Integer => {
+		let a: Array<T> = []
+		let b = copy a
+		b.length
+	}
+}
+
+export function = () => {
+	let a = Dummy<Integer> { x = 1 }
+	console.log(a.x)
+}

@@ -1,0 +1,7 @@
+type Dummy<T> = { x: Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<T>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> }
+
+export function = () => {
+	let x: Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Array<Integer>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> = []
+	let a = Dummy { x }
+	console.log(a.x.length)
+}

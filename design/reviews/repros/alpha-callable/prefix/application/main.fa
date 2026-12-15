@@ -1,0 +1,14 @@
+type Dummy<A: { x: Integer } | String, T = A> = {
+	x: Integer
+	function count = (self): Integer => {
+		let a: Array<T> = []
+		let b = copy a
+		b.length
+	}
+}
+type Plain = { x: Integer }
+type Rich = { x: Integer, y: Task<Integer> }
+export function = () => {
+	let a = Dummy<Rich> { x = 1 }
+	console.log(a.x)
+}

@@ -1,0 +1,2 @@
+-- refused: MEM003
+export = { name = "probe" }

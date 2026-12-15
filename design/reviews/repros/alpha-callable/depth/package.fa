@@ -1,0 +1,2 @@
+-- refused: E-TYPE-1
+export = { name = "probe" }

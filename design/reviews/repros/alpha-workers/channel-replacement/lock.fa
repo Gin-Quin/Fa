@@ -1,0 +1,19 @@
+use { Mutex } = std.concurrency
+mutable current = Mutex<Integer> { value = 42 }
+state change = false
+watch {
+	if change {
+		console.log("replace")
+		current = Mutex<Integer> { value = 7 }
+	}
+}
+async function run = () mutates change => {
+	change = true
+	do {
+		let guard = await current.lock()
+		console.log(guard.value)
+	}
+	let next = await current.lock()
+	console.log(next.value)
+}
+await run()

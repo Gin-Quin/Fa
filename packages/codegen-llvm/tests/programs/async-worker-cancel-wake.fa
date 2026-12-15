@@ -1,0 +1,41 @@
+-- skip-target: wasm native-freestanding
+-- A blocking worker call delivers to the suspended receiver before cancellation.
+-- file: Producer.worker.fa
+use { Channel } = std.concurrency
+
+export type = {
+	id: Integer
+	async function publish = (self, values: Channel<Integer>) => {
+		await values.send(self.id) catch _error => return
+	}
+}
+-- file: main.fa
+use { Channel } = std.concurrency
+
+async function consumer = (values: Channel<Integer>) => {
+	console.log(await values.receive())
+}
+
+async function main = () => {
+	mutable values = Channel<Integer> { capacity = 1 }
+	mutable worker = Producer { id = 42 }
+	let receiver = start consumer(values)
+	await Task.yield()
+	@if std.build.target is "native" {
+		worker.publish(values)
+		receiver.cancel()
+	} @else {
+		-- JavaScript cannot block the caller while the worker sends.
+		let publication = start worker.publish(values)
+		receiver.cancel()
+		await publication
+	}
+	console.log("before")
+	await Task.yield()
+	console.log("after")
+	worker.stop()
+}
+
+await main()
+-- prints: before
+-- prints: after

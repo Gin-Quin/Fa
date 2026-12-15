@@ -1,0 +1,8 @@
+use { Mutex } = std.concurrency
+mutable current: Mutex<Integer>? = Mutex<Integer> { value = 42 }
+async function run = () => {
+	let guard = await current?.lock()
+	console.log(guard?.value ?? 0)
+}
+await run()
+-- prints: 42

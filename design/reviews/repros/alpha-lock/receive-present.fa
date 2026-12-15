@@ -1,0 +1,7 @@
+use { Channel } = std.concurrency
+mutable current: Channel<Integer>? = Channel<Integer> { capacity = 1 }
+async function run = () => {
+	console.log(current?.trySend(42) ?? false)
+	console.log((await current?.receive()) ?? 0)
+}
+await run()

@@ -1,0 +1,18 @@
+state change = false
+mutable latest = 42
+watch {
+	if change {
+		console.log("replace")
+		latest = 7
+	}
+}
+type Reader = {
+	id: Integer
+	function destroy = (self) => console.log("reader", self.id, latest)
+}
+let reader = Reader { id = 1 }
+change = true
+console.log("old", latest)
+-- prints: old 42
+-- prints: replace
+-- prints: reader 1 7

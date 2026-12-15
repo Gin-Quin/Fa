@@ -1,0 +1,38 @@
+use { Mutex } = std.concurrency
+type Payload = {
+	number: Integer
+	function destroy = (self) => console.log("drop", self.number)
+}
+mutable current = Mutex<Payload> { value = Payload { number = 42 } }
+state change = false
+watch {
+	if change {
+		console.log("replace")
+		current = Mutex<Payload> { value = Payload { number = 7 } }
+	}
+}
+type Selected = {
+	mutex: Mutex<Payload>
+	function destroy = (self) => console.log("dispose", self.mutex.tryLock() == none)
+}
+function select = (): Selected => {
+	console.log("selected")
+	Selected { mutex = current }
+}
+async function run = () mutates change => {
+	change = true
+	do {
+		let guard = await select().mutex.lock()
+		await Task.yield()
+		console.log("value", guard.value.number)
+	}
+	console.log("done")
+}
+await run()
+-- prints: selected
+-- prints: replace
+-- prints: dispose true
+-- prints: value 42
+-- prints: drop 42
+-- prints: done
+-- prints: drop 7

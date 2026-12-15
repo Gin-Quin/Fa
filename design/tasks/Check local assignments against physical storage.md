@@ -1,5 +1,6 @@
 ---
-status: todo
+status: blocked
+depends-on: ["[[Reject ambiguous union choices inside record fields]]"]
 priority: P1
 milestone: alpha
 area: Types
@@ -17,3 +18,5 @@ tags: [types, references, records, effects, unions, checks]
 Apply [write compatibility](../../documentation/advanced/structural-typing.md#mutating-through-a-narrower-type) to each reachable destination for plain, compound and batch assignment. Preserve a whole replaceable slot under a guard. Only check fields actually supplied in a batch. Keep legal reads, exact payload writes, sibling updates and diagnostics for invalidated references. Check the destination as selected before evaluating the right side.
 
 [Replace a guarded optional slot through a narrower reference](../reviews/repros/alpha-projections/replace-slot.fa). Both checks accept a replacement that loses a required field. Bun and Node print `undefined`, and both native builds fail. Reject this assignment and [clearing through the same view](../reviews/repros/alpha-projections/clear-slot.fa) with `E-DECL-3`. Replacing the complete slot requires compatibility in both directions even when the particular value fits. Keep legal assignments to its common field and whole replacements under the exact declared type.
+
+Resolve the [visible member](Reject%20ambiguous%20union%20choices%20inside%20record%20fields.md) before comparing a selected field with its storage. Preserve every physical alternative that maps to that member. A prior unambiguous choice through a narrower declaration remains valid.

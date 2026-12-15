@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Tasks
@@ -14,3 +14,5 @@ In [a direct worker](../reviews/repros/alpha-workers/locker/cancel.fa), [a pool]
 The lifetime of a possible wake is distinct from the lifetime of the returned result. Retain the former until the worker can no longer wake a shared waiter. Preserve timeout behavior, shutdown of detached work, genuine deadlock detection and progress with idle workers.
 
 On timeout, retire the worker under the pool lock before making a slot available to its replacement. Check cancellation while blocked, activity on unrelated shared objects, final cleanup after a silent worker and prompt exit when only abandoned work remains. An abandoned worker blocked on a condition cannot by itself keep a deadlocked program alive.
+
+Nested workers can still affect the caller after cancellation. Let a parent submit to a child pool, then wait on a gate. The child signals that it started, prints no output itself, sends 43 on the caller's channel and opens the gate. The caller cancels its task after the signal and must still receive 43. At both native optimization levels the executor can report 101 while the child can still send. Conversely, if the only child is itself waiting on a permanently empty channel and the cancelled parent waits for that child, preserve the genuine deadlock diagnostic at the caller's receive. Cover both directions before changing activity accounting.

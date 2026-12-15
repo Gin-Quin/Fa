@@ -1,0 +1,1 @@
+export = { name = "probe", targets = ["bun", "native"] }

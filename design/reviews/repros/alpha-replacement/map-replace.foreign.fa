@@ -1,0 +1,9 @@
+type Token = { code: Integer, function destroy = (self) => console.log("drop", self.code) }
+function run = () => {
+	mutable target: Map<Integer, Token> = [(1, Token { code = 40 })]
+	use alias = target
+	let source: Map<Integer, Token> = [(1, Token { code = 42 })]
+	alias = source
+	console.log(target)
+}
+run()

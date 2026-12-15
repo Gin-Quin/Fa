@@ -1,0 +1,6 @@
+type Token = { code: Integer, function destroy = (self) => console.log("drop", self.code) }
+type Entry = Token | Integer
+export function = () => {
+	let data: Entry = Token { code = 42 }
+	console.log(data)
+}

@@ -1,0 +1,8 @@
+function first = (items: Pool<Integer>): (Integer in items)? => {
+	for entry in items { return entry }
+	none
+}
+mutable numbers: Pool<Integer> = [2, 4]
+use item = first(numbers)
+if item is not none { item += 1 }
+console.log(numbers)

@@ -1,0 +1,18 @@
+type Point = { number: Integer }
+type Pair = { left: Point, right: Point }
+function select = (point: Pair, localFirst: Boolean): Point => {
+	mutable local = Pair { left = { number = 4 }, right = { number = 6 } }
+	(if localFirst { local } else { point }).left
+}
+function reverse = (point: Pair, localLast: Boolean): Point => {
+	mutable local = Pair { left = { number = 4 }, right = { number = 6 } }
+	(if localLast { point } else { local }).left
+}
+export function = () => {
+	mutable original = Pair { left = { number = 3 }, right = { number = 6 } }
+	mutable first = select(original, false)
+	mutable second = reverse(original, true)
+	first.number = 8
+	second.number = 9
+	console.log(original.left.number, first.number, second.number)
+}

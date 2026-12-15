@@ -10,6 +10,8 @@ tags:
 ids:
 - O15
 depends-on:
+  - "[[Reject copies of unique handles and their owners]]"
+  - "[[Check moves of unique handles against pending task borrows]]"
   - "[[Close escaped subscriptions at scope exit]]"
   - "[[Implement unique JavaScript resource and task ownership]]"
   - "[[Handle native resource ownership through projections]]"

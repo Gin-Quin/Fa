@@ -1,0 +1,16 @@
+use { WorkerPool } = std.concurrency
+
+async function submit = (pool: WorkerPool<Member>) => {
+	let job = await pool.submit((member) => await member.number())
+	console.log(await job catch _error => -1)
+}
+
+function finish = (p: WorkerPool<Member>) => p.shutdown()
+
+async function main = () => {
+	mutable pool = WorkerPool<Member> { count = 1 }
+	let waiting = start submit(pool)
+	finish(pool)
+	await waiting
+}
+await main()

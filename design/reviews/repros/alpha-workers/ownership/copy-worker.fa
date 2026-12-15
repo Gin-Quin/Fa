@@ -1,0 +1,8 @@
+async function main = () => {
+	mutable owner = Member {}
+	mutable other = copy owner
+	owner.stop()
+	console.log(await other.number())
+	other.stop()
+}
+await main()

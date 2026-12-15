@@ -1,0 +1,11 @@
+use { WorkerPool } = std.concurrency
+
+async function main = () => {
+	mutable owner = WorkerPool<Member> { count = 1 }
+	mutable other = copy owner
+	owner.shutdown()
+	let next = await other.submit((m) => await m.number())
+	console.log(await next catch _ => -1)
+	other.shutdown()
+}
+await main()

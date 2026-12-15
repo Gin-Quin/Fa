@@ -1,0 +1,10 @@
+use { Mutex } = std.concurrency
+
+async function main = () => {
+	mutable mutex = Mutex<Integer> { value = 7 }
+	mutable owner = await mutex.lock()
+	mutable other = copy owner
+	other.value = 42
+	console.log(owner.value, other.value)
+}
+await main()

@@ -3,6 +3,7 @@ status: todo
 priority: P1
 milestone: alpha
 area: Tasks
+depends-on: ["[[Check moves of unique handles against pending task borrows]]", "[[Keep the receiver borrowed by a started call]]", "[[Keep disjoint field borrows in started blocks]]"]
 tags: [tasks, concurrency, workers, native, ownership]
 ---
 

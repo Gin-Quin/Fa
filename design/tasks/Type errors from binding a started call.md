@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Tasks
@@ -20,4 +20,4 @@ Classify the errors that can escape each selected binding independently of when 
 
 [A callback used by an omitted default](../reviews/repros/alpha-collection/start-default-callback.fa) can throw even if its formal type has no errors. Both paths at `6206fdd73` accept creation without a handler. A handler for the join alone prints 0 on Bun, Node and native O0 and O3. Check supplying 42 and calling the same callback only in the body. In those controls keep the redundant creation-handler warning.
 
-[A function parameter can hide a destructured field fallback](../reviews/repros/alpha-collection/start-pattern-indirect.fa). Calling the declaration directly, through a typed local or through a parameter all pass with only the task error handled. Account for the selected fallback even when the argument itself was supplied. Preserve the difference between binding and executing the body.
+For a declared parameter pattern, check each possible fallback in binding order. A supplied object can still contain an absent field. Track both the concrete errors that can escape and which callback arguments the selected fallback can invoke. An error in the body alone remains a join error. Compare imports and edits that swap the callback used without changing the signature. [Function values with parameter patterns](Check%20pattern%20binding%20errors%20through%20function%20values.md) need the same declaration facts.

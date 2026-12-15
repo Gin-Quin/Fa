@@ -3,7 +3,7 @@ status: todo
 priority: P1
 milestone: alpha
 area: Tasks
-depends-on: ["[[Type errors from binding a started call]]"]
+depends-on: ["[[Check pattern binding errors through function values]]"]
 tags: [tasks, concurrency, native, javascript, errors]
 ---
 

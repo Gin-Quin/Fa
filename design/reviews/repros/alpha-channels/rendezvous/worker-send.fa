@@ -1,0 +1,12 @@
+use { Channel } = std.concurrency
+async function main = () => {
+	mutable first = Member {}
+	mutable second = Member {}
+	mutable values = Channel<Integer> { capacity = 0 }
+	let give = start second.give(values)
+	let take = start first.take(values)
+	console.log(await take, await give)
+	first.stop()
+	second.stop()
+}
+await main()

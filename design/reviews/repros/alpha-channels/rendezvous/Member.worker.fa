@@ -1,0 +1,8 @@
+use { Channel } = std.concurrency
+export type = {
+	async function give = (self, values: Channel<Integer>): Boolean => {
+		await values.send(42) catch _ => return false
+		true
+	}
+	async function take = (self, values: Channel<Integer>): Integer => (await values.receive()) ?? -1
+}

@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Types
@@ -33,3 +33,5 @@ Check storage identity before the batch effects. A field reached through a typed
 With both spellings set to the alias, a batch on one field currently loses proof of its sibling, and writing a known 5 can lose proof of the updated field. Preserve both proofs as well as a staged self-assignment. Verify direct writes and batches together before relying on the result for generic transfer.
 
 The first storage trial corrected direct reads but introduced a refusal on `box.slot + 1` after `alias .= { slot = alias.slot }` with the field proved present. The same trial rejects the unchanged sibling and the known replacement through the original. Check the [value at evaluation](Keep%20possible%20absence%20when%20assigning%20a%20generic%20value.md) with precise writes before landing either change. Never preserve the old destination fact merely because the same field occurs on the right.
+
+A stable loop binding can use its own test even without a known collection index. Other bindings and repeated lookups at unknown indices cannot inherit that proof. A possible write through another name can invalidate it. Clear it on the next iteration or reseat. Keep the existing protection of a held map entry against replacement through an unknown key. Check both the valid [field interval](../../packages/analyzer/tests/cases/flow/text-and-field-narrowing.fa) and the [held map refusal](../../packages/analyzer/tests/cases/values/05-declarations-and-assignment/assignment-held-map-parameter.fa). Check field identity and exact effects before transferring the value. Land together after the assignment checks pass.

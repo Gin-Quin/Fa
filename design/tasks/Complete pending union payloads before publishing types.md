@@ -30,7 +30,12 @@ Also check a request through a [recursive record](Complete%20recursive%20applica
 ```fa
 type Left<T> = Union { Data = T, Next = Middle<T> }
 type Middle<U> = { next: Right<U>? }
-type Right<V> = { x: V, l: Left<V>?, m: Middle<V>?, type Concrete = Right<Integer> }
+type Right<V> = {
+	x: V
+	l: Left<V>?
+	m: Middle<V>?
+	type Concrete = Right<Integer>
+}
 let b: Left<Integer> = Left<Integer>.Data(1)
 ```
 

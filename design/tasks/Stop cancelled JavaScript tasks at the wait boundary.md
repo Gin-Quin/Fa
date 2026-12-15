@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Tasks
@@ -33,3 +33,5 @@ Check [a direct `await start` after self-cancellation](../reviews/repros/alpha-c
 Check [first dispatch of immediately awaited starts](Preserve%20ready%20order%20for%20immediately%20awaited%20starts.md) separately. In the seven start cases above only case 1 may reach `continued`. Keep the body from running in cases 2 through 7. A plain call can finish in its caller. If a sibling cancels the caller while it is suspended between return and resumption, no caller code may run after that cancellation.
 
 Preserve [local waiters during promotion](Keep%20local%20waiters%20when%20a%20JavaScript%20handle%20becomes%20shared.md), including a guard handed to a waiter before the mutex becomes shared. After a [worker receives a mutex](../reviews/repros/alpha-collection/lock-ready/application/main.fa), 30,000 ready acquisitions in recursive async calls must still print 7 then 30000 and exit normally. At `3fdd2a9fe` Bun, Node and native at O0 and O3 pass. The trial at `37275d574` loses the scheduling break and exhausts the JavaScript stack.
+
+Count successful ready acquisitions against the same yield budget on either backing. At a forced yield the existing wait keeps any acquired guard until the caller takes it or cancellation releases it. A failed attempt must not consume the budget. Check 126 and 127 prior operations under contention, with a pending stop and on immediate success. Preserve local handoff on every release. Keep this action open through the other wait boundaries.

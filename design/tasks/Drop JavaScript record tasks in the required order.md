@@ -27,3 +27,5 @@ Paused for [generic selection](Select%20generic%20union%20members%20on%20JavaScr
 The same missing test affects `Item | Integer`. In `design/reviews/repros/safety5-settled/union.foreign.fa`, Bun omits `drop 1` between `held false` and `done`.
 
 The same missing dispatch affects [an unconstrained parameter beside a task](../reviews/repros/alpha-drops/generic.fa). On `1a904fba1` the untyped task walk happens to stop the child, printing `waiting false`. With only the existing typed cleanup the child is still waiting. Preserve the former result without looking inside unrelated objects or shared handles.
+
+[Ordinary fields](../reviews/repros/alpha-drops/owner-fields.foreign.fa) also require 5, 7, 9, 3 after `end`. At `70d392588`, varying the declaration over its six permutations leaves Bun and Node printing 5, 3, 7, 9 each time. With [completed tasks](../reviews/repros/alpha-drops/fields.foreign.fa) both print in declaration order instead of reverse declaration order. Preserve the forward traversal of the array and cover cancellation as well as return. See the [native case](Drop%20native%20record%20fields%20in%20reverse%20declaration%20order.md).

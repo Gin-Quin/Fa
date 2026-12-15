@@ -1,0 +1,7 @@
+async function compute = (): Integer => 42
+function first = (values: Array<Task<Integer>>): Task<Integer> in values throws IndexError => try values[0]
+export async function = () => {
+	let values: Array<Task<Integer>> = [start compute()]
+	let task = start first(values)
+	task.cancel()
+}

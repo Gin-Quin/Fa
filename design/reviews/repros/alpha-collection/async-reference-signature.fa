@@ -1,0 +1,7 @@
+function first = (values: Array<Integer>): Integer in values throws IndexError => try values[0]
+export async function = () => {
+	let read: async (values: Array<Integer>) => Integer in values throws IndexError = first
+	let values = [42]
+	let task = start read(values)
+	console.log(await task catch _ => 7)
+}

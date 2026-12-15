@@ -3,6 +3,7 @@ status: todo
 priority: P1
 milestone: alpha
 area: Tasks
+depends-on: ["[[Reject reference results in async function types]]", "[[Reject moves from borrowed results of started calls]]"]
 tags: [tasks, native, references, ownership, concurrency]
 ---
 

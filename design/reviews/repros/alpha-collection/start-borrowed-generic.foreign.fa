@@ -1,0 +1,9 @@
+type Ticket = {
+	value: Integer
+	function destroy = (self) => {}
+}
+function first = <T>(values: Array<T?>): T? in values throws IndexError => try values[0]
+export async function = () => {
+	let values: Array<Ticket?> = [Ticket { value = 42 }]
+	let _item = await start first(values) catch _ => do { return }
+}

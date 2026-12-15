@@ -1,0 +1,5 @@
+function pick = (owner: GrowingPool<Integer>, value: Integer in owner = owner.add(7), next: Integer? = 41, later: Integer = 9) mutates owner.size => console.log(value, next, later)
+export function = () => {
+	mutable owner: GrowingPool<Integer> = []
+	pick(owner, later = 8)
+}

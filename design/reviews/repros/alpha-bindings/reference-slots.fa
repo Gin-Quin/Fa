@@ -1,0 +1,9 @@
+type Box = {
+	number: Integer
+	function read = (self, owner: GrowingPool<Integer>, next: Integer? = none, value: (Integer in owner)?, more: Integer? = none, later: Integer? = self.number) => console.log(next, value, more, later)
+}
+export function = () => {
+	let box = Box { number = 42 }
+	mutable owner: GrowingPool<Integer> = []
+	box.read(owner, value = none, later = none)
+}

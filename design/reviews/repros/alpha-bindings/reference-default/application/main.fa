@@ -1,0 +1,7 @@
+use { Node, pick } = library.options
+export function = () => {
+	mutable owner: GrowingPool<Node> = []
+	use item = pick(owner)
+	item.number = 5
+	for node in owner { console.log(node.number) }
+}

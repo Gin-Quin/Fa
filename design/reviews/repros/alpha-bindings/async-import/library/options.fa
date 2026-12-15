@@ -1,0 +1,6 @@
+export namespace = {
+	async function read = <Item>(seed: Item, value: Item, later: Integer) => {
+		await Task.yield()
+		console.log(value, later)
+	}
+}

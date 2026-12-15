@@ -1,0 +1,7 @@
+use { read as again } = library.options
+export async function = () => {
+	await again<Integer>(3, 3, 8)
+	await again<Integer>(3, 5, 8)
+	again<Integer>(3, 3, 7)
+	console.log("done")
+}

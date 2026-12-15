@@ -3463,6 +3463,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		let Some((block, _)) = self.sync_receiver(call)? else {
 			return Ok(Val::never());
 		};
+		// A watch can replace the last handle before the lock takes its own reference.
+		self.call_runtime("fa_shared_retain", &[block.into()])?;
 		self.call_runtime("fa_reactive_flush", &[])?;
 		let handle = self.coroutine().expect("a coroutine").handle;
 		let wait = self.words(WAIT_WORDS, "wait")?;
@@ -3474,6 +3476,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 				&[block.into(), wait.into(), handle.into(), site.into()],
 			)?
 			.into_int_value();
+		self.call_runtime("fa_shared_release", &[block.into()])?;
 		let (done, closed) = self.await_wait(node, result, wait, |this| {
 			this.call_runtime("fa_mutex_cancel", &[block.into(), wait.into()])
 		})?;

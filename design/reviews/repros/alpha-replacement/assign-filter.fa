@@ -1,0 +1,8 @@
+type Point = { code: Integer }
+type Entry = Point | Integer
+mutable items: Pool<Entry> = [{ code = 42 }]
+mutable other: Pool<Entry> = []
+use current = other
+current = items.filter((_item) => true)
+for entry in current { if entry is Point { entry.code += 1 } }
+console.log(items, current)

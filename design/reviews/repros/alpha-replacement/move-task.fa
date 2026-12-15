@@ -1,0 +1,16 @@
+async function answer = (): Integer => {
+	await Task.yield()
+	42
+}
+async function run = () => {
+	mutable target: Pool<Task<Integer>> = []
+	use alias = target
+	let source: Pool<Task<Integer>> = [start answer()]
+	alias = source
+	use first = target.find((_item) => true)
+	if first is not none {
+		let task = target.take(first)
+		console.log(await task catch _ => -1)
+	}
+}
+await run()

@@ -1,0 +1,7 @@
+type Point = { code: Integer }
+type Entry = Integer | Point
+mutable one: Pool<Entry> = []
+mutable two: Pool<Entry> = []
+two.add(one.add({ code = 42 }))
+for entry in one { if entry is Point { entry.code = 7 } }
+console.log(one, two)

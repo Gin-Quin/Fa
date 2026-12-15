@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Formatting
@@ -31,3 +31,5 @@ let result = outer(when check(count([
 ```
 
 On `c823d22e8` a related case already changes on the second pass. Use a single list of two strings in the subject, the first with 84 lowercase a characters and the second with the word `text`. A lambda with its parameter type written as a record of ten integer fields also changes on pass two. Test each both directly and inside another call. After splitting around an argument, a line break in its subject or signature must not cause the enclosing call to rejoin on the next pass. Preserve intentional short inline forms, comments and required separators.
+
+Preserve a written opening break when the subject or signature itself needs a line break. Repeat with three nested subjects and comments. A break confined to a block body can still allow a short call to rejoin. Check both written and inline forms at 99, 100 and 101 columns.

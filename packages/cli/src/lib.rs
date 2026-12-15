@@ -16,8 +16,8 @@
 //!   imports kept external) unless `--minify=false` or the package's
 //!   `build.minify` says otherwise; without Bun, it stays readable.
 //! - `fa run [--target=<target>] <file.fa> [--] [arguments...]` (`run.rs`): compiles a
-//!   file for Bun into a cache directory and runs it with Bun (found on
-//!   `PATH` or in `~/.bun/bin`), forwarding the arguments and the exit code;
+//!   file for Bun into a cache directory and runs it with Bun (bundled,
+//!   on the `PATH` or in `~/.bun/bin`), forwarding the arguments and the exit code;
 //!   with `--target=native`, `native-freestanding` or `wasm`, compiles it
 //!   with the LLVM backend and runs the executable (Node or Bun for wasm).
 //! - `fa format [<file.fa> | <folder>...] [--check]`: formats the source

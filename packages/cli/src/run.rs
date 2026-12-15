@@ -137,7 +137,7 @@ pub(crate) fn run(arguments: &[OsString]) -> i32 {
 }
 
 /// The message of `CLI005`, when Bun can't be found.
-pub(crate) const BUN_MISSING: &str = "error[CLI005]: Bun is needed to run Fa code on the bun target, and it is neither on the PATH nor in ~/.bun/bin: install it from https://bun.sh";
+pub(crate) const BUN_MISSING: &str = "error[CLI005]: Bun is needed to run Fa code on the bun target, but it was not found: restore it in `libexec` or, for a source build, install it from https://bun.sh on the PATH or in ~/.bun/bin";
 
 /// Runs a compiled program (or the compiled tests) with Bun, forwarding
 /// the arguments and the exit code.
@@ -341,9 +341,13 @@ pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
 	hash
 }
 
-/// The `bun` executable: on the `PATH`, or in `~/.bun/bin`.
+/// The `bun` executable: bundled, on the `PATH`, or in `~/.bun/bin`.
 pub fn find_bun() -> Option<PathBuf> {
 	let name = if cfg!(windows) { "bun.exe" } else { "bun" };
+	if let Some(tools) = fa_native_api::bundled_tools() {
+		let bun = tools.join(name);
+		return bun.is_file().then_some(bun);
+	}
 	if let Some(path) = std::env::var_os("PATH") {
 		for directory in std::env::split_paths(&path) {
 			let candidate = directory.join(name);

@@ -1,0 +1,128 @@
+//! Exercise tool selection from the real executable, with no inherited tools.
+#![cfg(unix)]
+
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use std::process::Command;
+
+fn tool(path: &Path, message: &str) {
+	fs::write(path, format!("#!/bin/sh\necho '{message}'\n")).unwrap();
+	fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn run(command: &mut Command, arguments: &[&str], code: i32, expected: &str) {
+	let output = command.args(arguments).output().unwrap();
+	let text = format!(
+		"{}{}",
+		String::from_utf8_lossy(&output.stdout),
+		String::from_utf8_lossy(&output.stderr)
+	);
+	assert_eq!(output.status.code(), Some(code), "{arguments:?}: {text}");
+	assert!(text.contains(expected), "{arguments:?}: {text}");
+}
+
+#[test]
+fn moved_installation_uses_its_private_tools_through_a_symlink() {
+	let temporary = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+	let project = temporary.path();
+	let original = project.join("original");
+	let moved = project.join("new location");
+	fs::create_dir_all(original.join("bin")).unwrap();
+	fs::hard_link(env!("CARGO_BIN_EXE_fa"), original.join("bin/fa")).unwrap();
+	fs::create_dir(original.join("libexec")).unwrap();
+	fs::rename(original, &moved).unwrap();
+	symlink(moved.join("bin/fa"), project.join("fa")).unwrap();
+	fs::write(project.join("hello.fa"), "console.log(42)").unwrap();
+	let command = || {
+		let mut command = Command::new(project.join("fa"));
+		command
+			.current_dir(project)
+			.env("HOME", project)
+			.env("PATH", project)
+			.env_remove("FA_JS_RUNTIME");
+		command
+	};
+	let private = moved.join("libexec");
+	let bun = ["run", "hello.fa"];
+	let native = ["run", "--target=native", "hello.fa"];
+	run(&mut command(), &["version"], 0, "fa ");
+	run(&mut command(), &["check", "hello.fa"], 0, "");
+	tool(&project.join("bun"), "path bun");
+	tool(&project.join("node"), "path node");
+	tool(&project.join("fa-native"), "path helper");
+	tool(&moved.join("bin/fa-native"), "sibling");
+	tool(&private.join("bun"), "private bun");
+	run(&mut command(), &native, 1, "CLI009");
+	tool(&private.join("fa-native"), "private helper");
+	run(&mut command(), &native, 0, "private helper");
+	run(&mut command(), &bun, 0, "private bun");
+	run(&mut command(), &["new", "package", "sample"], 0, "");
+	let loader = project.join("sample/build/wasm");
+	fs::create_dir_all(&loader).unwrap();
+	fs::write(loader.join("main.mjs"), "").unwrap();
+	let node = project.join("sample/build/node");
+	fs::create_dir_all(&node).unwrap();
+	fs::write(node.join("main.js"), "").unwrap();
+	run(
+		&mut command(),
+		&["preview", "sample", "--target=node"],
+		0,
+		"path node",
+	);
+	let wasm = ["preview", "sample", "--target=wasm"];
+	run(&mut command(), &wasm, 0, "private bun");
+	run(
+		command().env("FA_JS_RUNTIME", "node"),
+		&wasm,
+		0,
+		"path node",
+	);
+	fs::remove_file(private.join("bun")).unwrap();
+	run(&mut command(), &bun, 1, "CLI005");
+	run(&mut command(), &wasm, 1, "CLI006");
+
+	// The same binary without an installation retains developer lookup.
+	fs::remove_dir_all(private).unwrap();
+	run(&mut command(), &native, 0, "sibling");
+	fs::remove_file(moved.join("bin/fa-native")).unwrap();
+	run(&mut command(), &native, 0, "path helper");
+	run(&mut command(), &wasm, 0, "path node");
+	run(&mut command(), &bun, 0, "path bun");
+	fs::create_dir_all(project.join(".bun/bin")).unwrap();
+	fs::rename(project.join("bun"), project.join(".bun/bin/bun")).unwrap();
+	run(&mut command(), &bun, 0, "path bun");
+}
+
+#[test]
+fn packaged_backend_cannot_link_with_build_machine_tools() {
+	if !fa_codegen_llvm::llvm_available() {
+		return;
+	}
+	let temporary = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+	let project = temporary.path();
+	let private = project.join("libexec");
+	fs::create_dir(&private).unwrap();
+	let helper = private.join("fa-native");
+	fs::hard_link(env!("CARGO_BIN_EXE_fa-native"), &helper).unwrap();
+	fs::write(project.join("hello.fa"), "console.log(42)").unwrap();
+	let build = |target: &str, tool: &str| {
+		run(
+			Command::new(&helper)
+				.current_dir(project)
+				.env("FA_CACHE", project.join("cache")),
+			&["build", &format!("--target={target}"), "hello.fa"],
+			1,
+			&private.join(tool).display().to_string(),
+		);
+	};
+	for (target, tool) in [
+		("native", "ld.lld"),
+		("native-freestanding", "ld.lld"),
+		("wasm", "wasm-ld"),
+	] {
+		build(target, tool);
+	}
+	fs::write(private.join("ld.lld"), "").unwrap();
+	build("native", "ld.lld");
+}

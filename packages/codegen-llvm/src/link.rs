@@ -13,9 +13,48 @@ use crate::target::{Options, Target};
 /// the name of the `.wasm` file.
 const LOADER: &str = include_str!("../host/loader.mjs");
 
-/// The LLVM install the crate was built with (`LLVM_SYS_181_PREFIX`).
-pub fn llvm_prefix() -> PathBuf {
-	PathBuf::from(env!("FA_LLVM_PREFIX"))
+fn development_tools() -> PathBuf {
+	Path::new(env!("FA_LLVM_PREFIX")).join("bin")
+}
+
+fn llvm_tool(name: &str) -> Command {
+	let tools = fa_native_api::bundled_tools().unwrap_or_else(development_tools);
+	Command::new(tools.join(name))
+}
+
+/// The driver supplies startup objects and libc. Its `-B` search can silently
+/// fall back to another linker if the private one is missing or not executable.
+fn compiler_driver() -> Result<Command, Error> {
+	let tools = fa_native_api::bundled_tools();
+	if let Some(directory) = &tools {
+		let linker = directory.join("ld.lld");
+		if !executable(&linker) {
+			return Err(Error::Tool {
+				command: linker.display().to_string(),
+				message: "restore the bundled linker and its execute permission".into(),
+			});
+		}
+	}
+	let mut command = Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()));
+	let mut search = OsString::from("-B");
+	search.push(tools.unwrap_or_else(development_tools));
+	command.arg("-fuse-ld=lld").arg(search);
+	Ok(command)
+}
+
+fn executable(path: &Path) -> bool {
+	#[cfg(unix)]
+	{
+		use std::os::unix::ffi::OsStrExt;
+
+		let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+			return false;
+		};
+		// SAFETY: name is a live, nul-terminated path throughout the call.
+		path.is_file() && unsafe { libc::access(name.as_ptr(), libc::X_OK) == 0 }
+	}
+	#[cfg(not(unix))]
+	path.is_file()
 }
 
 /// Links an object into an executable (`cc`, or `$CC`; `ld.lld` when
@@ -29,13 +68,8 @@ pub fn link(
 ) -> Result<(), Error> {
 	let mut command = match target {
 		Target::Native => {
-			let mut command = Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()));
+			let mut command = compiler_driver()?;
 			command.arg(object).arg("-o").arg(output);
-			// The compiler driver knows the startup objects and the libc;
-			// `ld.lld` links (smaller and faster than GNU ld).
-			let mut lld_directory = OsString::from("-B");
-			lld_directory.push(llvm_prefix().join("bin"));
-			command.arg("-fuse-ld=lld").arg(lld_directory);
 			// `pow` and `floor` of the floats
 			command.arg("-lm");
 			// the threads of `for parallel` (`fa_parallel_for`)
@@ -51,7 +85,7 @@ pub fn link(
 			command
 		}
 		Target::NativeFreestanding => {
-			let mut command = Command::new(llvm_prefix().join("bin/ld.lld"));
+			let mut command = llvm_tool("ld.lld");
 			command.arg(object).arg("-o").arg(output);
 			command.args(["-static", "-z", "noexecstack"]);
 			if options.optimized() {
@@ -72,7 +106,7 @@ pub fn link(
 			command
 		}
 		Target::Wasm => {
-			let mut command = Command::new(llvm_prefix().join("bin/wasm-ld"));
+			let mut command = llvm_tool("wasm-ld");
 			command.arg(object).arg("-o").arg(output);
 			// A 1 MiB stack, as Rust's wasm32 targets; the memory grows as
 			// the allocator needs.
@@ -143,11 +177,8 @@ pub fn link_objects(
 	};
 	let mut command = match target {
 		Target::Native => {
-			let mut command = Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()));
+			let mut command = compiler_driver()?;
 			command.args(objects).arg("-o").arg(output);
-			let mut lld_directory = OsString::from("-B");
-			lld_directory.push(llvm_prefix().join("bin"));
-			command.arg("-fuse-ld=lld").arg(lld_directory);
 			command.arg("-lm").arg("-pthread");
 			command.arg("-Wl,--gc-sections");
 			if split.lto {
@@ -164,7 +195,7 @@ pub fn link_objects(
 			command
 		}
 		Target::NativeFreestanding => {
-			let mut command = Command::new(llvm_prefix().join("bin/ld.lld"));
+			let mut command = llvm_tool("ld.lld");
 			command.args(objects).arg("-o").arg(output);
 			command.args(["-static", "-z", "noexecstack", "--gc-sections"]);
 			if split.lto {
@@ -185,7 +216,7 @@ pub fn link_objects(
 			command
 		}
 		Target::Wasm => {
-			let mut command = Command::new(llvm_prefix().join("bin/wasm-ld"));
+			let mut command = llvm_tool("wasm-ld");
 			command.args(objects).arg("-o").arg(output);
 			command.args(["-z", "stack-size=1048576", "--gc-sections"]);
 			// the event loop of an asynchronous program, which the loader runs
@@ -242,7 +273,7 @@ pub fn link_c_library(
 	libraries: &Libraries,
 ) -> Result<(), Error> {
 	if target == Target::Wasm {
-		let mut command = Command::new(llvm_prefix().join("bin/wasm-ld"));
+		let mut command = llvm_tool("wasm-ld");
 		command.args(objects).arg("-o").arg(shared);
 		command.args(["--no-entry", "--export-memory", "-z", "stack-size=1048576"]);
 		for name in exports {
@@ -307,12 +338,9 @@ pub fn link_c_library(
 		text.push_str(&format!("    {name};\n"));
 	}
 	text.push_str("  local: *;\n};\n");
+	let mut command = compiler_driver()?;
 	std::fs::write(&script, text)?;
-	let mut command = Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()));
 	command.arg("-shared").args(objects).arg("-o").arg(shared);
-	let mut lld_directory = OsString::from("-B");
-	lld_directory.push(llvm_prefix().join("bin"));
-	command.arg("-fuse-ld=lld").arg(lld_directory);
 	command.arg("-lm").arg("-pthread");
 	let mut version = OsString::from("-Wl,--version-script=");
 	version.push(&script);
@@ -354,7 +382,7 @@ pub fn link_c_library(
 	// the static library: one relocatable object, the API its only globals
 	// (`libfarm.o`: the name of the archive's member)
 	let merged = archive.with_extension("o");
-	let mut command = Command::new(llvm_prefix().join("bin/ld.lld"));
+	let mut command = llvm_tool("ld.lld");
 	command.arg("-r").args(objects).arg("-o").arg(&merged);
 	if lto {
 		command.arg(format!("--thinlto-jobs={jobs}"));
@@ -363,7 +391,7 @@ pub fn link_c_library(
 	}
 	let result = (|| {
 		checked(&mut command)?;
-		let mut command = Command::new(llvm_prefix().join("bin/llvm-objcopy"));
+		let mut command = llvm_tool("llvm-objcopy");
 		for name in exports {
 			command.arg(format!("--keep-global-symbol={name}"));
 		}
@@ -373,7 +401,7 @@ pub fn link_c_library(
 		command.arg(&merged);
 		checked(&mut command)?;
 		let _ = std::fs::remove_file(archive);
-		let mut command = Command::new(llvm_prefix().join("bin/llvm-ar"));
+		let mut command = llvm_tool("llvm-ar");
 		// `D`: no timestamps, the archive is reproducible
 		command.arg("rcsD").arg(archive).arg(&merged);
 		checked(&mut command)?;

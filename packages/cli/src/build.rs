@@ -525,7 +525,7 @@ pub(crate) fn finish_build(
 
 /// Why a module couldn't be minified.
 pub(crate) enum MinifyError {
-	/// Bun is neither on the `PATH` nor in `~/.bun/bin`.
+	/// Bun was not found.
 	NoBun,
 	/// Bun failed: the message.
 	Failed(String),
@@ -536,7 +536,7 @@ impl std::fmt::Display for MinifyError {
 		match self {
 			MinifyError::NoBun => write!(
 				f,
-				"--minify=true needs Bun, which is neither on the PATH nor in ~/.bun/bin: install it from https://bun.sh, or build with --minify=false"
+				"--minify=true needs Bun: restore it in `libexec`, install it from https://bun.sh for a source build, or build with --minify=false"
 			),
 			MinifyError::Failed(message) => f.write_str(message),
 		}

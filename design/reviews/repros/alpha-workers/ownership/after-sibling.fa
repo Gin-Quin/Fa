@@ -1,0 +1,11 @@
+-- refused: MEM002
+use { WorkerPool } = std.concurrency
+
+async function main = () => {
+	mutable held = { first = WorkerPool<Member> { count = 1 }, second = WorkerPool<Member> { count = 1 } }
+	held.first.shutdown()
+	let later = await held.second.submit((member) => await member.number())
+	console.log(await later catch _error => -1)
+}
+
+await main()

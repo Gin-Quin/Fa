@@ -1,0 +1,7 @@
+mutable held = Member {}
+
+let waiting = start do {
+	console.log(await held.number())
+}
+held.stop()
+await waiting

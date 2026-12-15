@@ -10,21 +10,20 @@ use std::sync::LazyLock;
 /// installation never mixes bundled tools with those of the developer.
 pub fn bundled_tools() -> Option<PathBuf> {
 	static TOOLS: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
-		let executable = env::current_exe().ok()?;
-		let directory = executable.parent()?;
-		let tools = directory.parent()?.join("libexec");
-		let tools = tools.canonicalize().unwrap_or(tools);
-		if directory == tools {
-			return Some(tools);
-		}
+		let resolve = |path: PathBuf| path.canonicalize().unwrap_or(path);
+		let executable = resolve(env::current_exe().ok()?);
+		let root = executable.parent()?.parent()?;
+		let running = |name| resolve(root.join(name)) == executable;
 		// A shared prefix can have unrelated tools. A broken or inaccessible
 		// entry still identifies the installation and must not enable PATH.
-		let present = |name| match tools.join(name).symlink_metadata() {
+		let present = |name| match root.join(name).symlink_metadata() {
 			Ok(entry) => entry.is_file() || entry.is_symlink(),
 			Err(error) => error.kind() != std::io::ErrorKind::NotFound,
 		};
-		(executable.ends_with("bin/fa") && (present("fa-native") || present("bun")))
-			.then_some(tools)
+		(present("bin/fa")
+			&& (present("libexec/fa-native") || present("libexec/bun"))
+			&& (running("bin/fa") || running("libexec/fa-native")))
+		.then(|| resolve(root.join("libexec")))
 	});
 	TOOLS.clone()
 }

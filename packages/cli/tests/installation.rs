@@ -86,6 +86,13 @@ fn moved_installation_uses_its_private_tools_through_a_symlink() {
 	);
 	let wasm = ["preview", "sample", "--target=wasm"];
 	run(&mut command(), &wasm, 0, "private bun");
+	fs::rename(moved.join("bin/fa"), moved.join("bin/fa-1")).unwrap();
+	symlink("fa-1", moved.join("bin/fa")).unwrap();
+	run(&mut command(), &wasm, 0, "private bun");
+	fs::rename(moved.join("bin"), moved.join("commands")).unwrap();
+	symlink("commands", moved.join("bin")).unwrap();
+	run(&mut command(), &wasm, 0, "private bun");
+	run(&mut command(), &native, 0, "private helper");
 	run(
 		command().env("FA_JS_RUNTIME", "node"),
 		&wasm,
@@ -120,12 +127,70 @@ fn moved_installation_uses_its_private_tools_through_a_symlink() {
 	fs::remove_dir_all(private).unwrap();
 	run(&mut command(), &native, 0, "sibling");
 	fs::remove_file(moved.join("bin/fa-native")).unwrap();
+	symlink("bin", moved.join("libexec")).unwrap();
+	tool(&moved.join("bin/ld.lld"), "unrelated linker");
 	run(&mut command(), &native, 0, "path helper");
 	run(&mut command(), &wasm, 0, "path node");
 	run(&mut command(), &bun, 0, "path bun");
+	fs::remove_file(project.join("node")).unwrap();
+	run(&mut command(), &wasm, 0, "path bun");
 	fs::create_dir_all(project.join(".bun/bin")).unwrap();
 	fs::rename(project.join("bun"), project.join(".bun/bin/bun")).unwrap();
 	run(&mut command(), &bun, 0, "path bun");
+	run(&mut command(), &wasm, 0, "path bun");
+}
+
+#[test]
+fn both_commands_require_the_same_installation_entries() {
+	let temporary = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+	let project = temporary.path();
+	let commands = project.join("debug");
+	fs::create_dir(&commands).unwrap();
+	fs::hard_link(env!("CARGO_BIN_EXE_fa"), commands.join("fa")).unwrap();
+	fs::hard_link(env!("CARGO_BIN_EXE_fa-native"), commands.join("fa-native")).unwrap();
+	symlink("debug", project.join("libexec")).unwrap();
+	tool(&project.join("node"), "path node");
+	run(
+		Command::new(commands.join("fa")).current_dir(project),
+		&["new", "package", "sample"],
+		0,
+		"",
+	);
+	let loader = project.join("sample/build/wasm");
+	fs::create_dir_all(&loader).unwrap();
+	fs::write(loader.join("main.mjs"), "").unwrap();
+	let preview = |name: &str, code, message: &str| {
+		run(
+			Command::new(commands.join(name))
+				.current_dir(project)
+				.env("PATH", project)
+				.env_remove("FA_JS_RUNTIME"),
+			&["preview", "sample", "--target=wasm"],
+			code,
+			message,
+		);
+	};
+	for name in ["fa", "fa-native"] {
+		preview(name, 0, "path node");
+	}
+	tool(&commands.join("bun"), "private bun");
+	symlink("debug", project.join("bin")).unwrap();
+	for name in ["fa", "fa-native"] {
+		preview(name, 0, "private bun");
+		fs::rename(commands.join(name), commands.join(format!("{name}-1"))).unwrap();
+		symlink(format!("{name}-1"), commands.join(name)).unwrap();
+		preview(name, 0, "private bun");
+	}
+	fs::hard_link(env!("CARGO_BIN_EXE_fa"), commands.join("other")).unwrap();
+	preview("other", 0, "path node");
+	fs::remove_file(commands.join("bun")).unwrap();
+	preview("fa", 1, "libexec/bun");
+	preview("fa-native", 1, "libexec/bun");
+	fs::remove_file(commands.join("fa-native")).unwrap();
+	preview("fa", 0, "path node");
+	tool(&commands.join("bun"), "private bun");
+	preview("fa", 0, "private bun");
+	preview("fa-native-1", 0, "path node");
 }
 
 #[test]

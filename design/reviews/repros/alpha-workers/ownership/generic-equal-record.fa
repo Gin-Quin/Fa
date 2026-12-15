@@ -1,0 +1,6 @@
+use { WorkerPool } = std.concurrency
+type Pool = WorkerPool<Member>
+type Busy = { busy: Pool }
+type Data<Item> = { value: Item | Pool }
+function project = <Item>(source: Data<Item>): Data<Item> | Busy => copy source
+let result = project<Task<Integer>>({ value = start do { 42 } })

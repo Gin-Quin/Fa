@@ -24,6 +24,8 @@ scripts/package.sh install target/dist/fa-0.1.0-linux-x86_64.tar.gz \
 
 Keep `bin`, `libexec`, `lib` and `licenses` together. To try a different location, move the whole directory to an unused path. Add only its `bin` to the current shell’s `PATH`.
 
+If the installation path contains a colon (`:`), skip the `export` below. Colons separate directories in `PATH` even inside quotes. Create a symbolic link named `fa` in a writable directory already on `PATH`. Point it to `$HOME/Fa alpha/bin/fa` at the original location or `$HOME/Fa moved/bin/fa` after the move.
+
 ```bash
 mv "$HOME/Fa alpha" "$HOME/Fa moved"
 export PATH="$HOME/Fa moved/bin:$PATH"

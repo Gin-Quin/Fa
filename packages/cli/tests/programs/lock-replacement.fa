@@ -1,0 +1,72 @@
+-- Each lock selects its receiver before pending watches run. Only the
+-- following lock sees the replacement.
+use { Mutex } = std.concurrency
+
+mutable current = Mutex<Integer> { value = 42 }
+mutable stored = { locked = Mutex<Integer> { value = 42 } }
+state change = 0
+watch {
+	if change > 0 {
+		console.log("replace")
+		current = Mutex<Integer> { value = 7 }
+		stored.locked = Mutex<Integer> { value = 7 }
+	}
+}
+
+function selected = (): Mutex<Integer> => {
+	console.log("selected")
+	current
+}
+
+async function run = () mutates change, current, stored => {
+	console.log((await current.lock()).value) -- prints: 42
+	console.log((await current.lock()).value) -- prints: 42
+
+	change = 1
+	do {
+		let guard = await current.lock()
+		await Task.yield()
+		console.log(guard.value)
+	}
+	console.log((await current.lock()).value)
+	-- prints: replace
+	-- prints: 42
+	-- prints: 7
+
+	stored.locked = Mutex<Integer> { value = 42 }
+	change = 2
+	console.log((await stored.locked.lock()).value)
+	console.log((await stored.locked.lock()).value)
+	-- prints: replace
+	-- prints: 42
+	-- prints: 7
+
+	current = Mutex<Integer> { value = 42 }
+	change = 3
+	console.log((await (current).lock()).value)
+	console.log((await current.lock()).value)
+	-- prints: replace
+	-- prints: 42
+	-- prints: 7
+
+	current = Mutex<Integer> { value = 42 }
+	change = 4
+	console.log((await selected().lock()).value)
+	console.log((await current.lock()).value)
+	-- prints: selected
+	-- prints: replace
+	-- prints: 42
+	-- prints: 7
+
+	current = Mutex<Integer> { value = 42 }
+	let original = current
+	change = 5
+	console.log((await current.lock()).value)
+	console.log((await current.lock()).value)
+	console.log((await original.lock()).value)
+	-- prints: replace
+	-- prints: 42
+	-- prints: 7
+	-- prints: 42
+}
+await run()

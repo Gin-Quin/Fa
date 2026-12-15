@@ -1,0 +1,52 @@
+-- The original guard gates three waiters. The last waiter triggers
+-- replacement, leaving only the guard and queued acquisitions.
+use { Mutex } = std.concurrency
+
+type Payload = {
+	number: Integer
+	function destroy = (self) => console.log("drop", self.number)
+}
+
+mutable current = Mutex<Payload | none> { value = Payload { number = 42 } }
+state change = false
+watch {
+	if change {
+		console.log("replace")
+		current = Mutex<Payload | none> { value = none }
+	}
+}
+
+async function acquire = (name: String) => {
+	console.log("waiting", name)
+	let guard = await current.lock()
+	await Task.yield()
+	console.log(name, guard.value?.number ?? 0)
+}
+
+async function replace = () mutates change => {
+	change = true
+	await acquire("third")
+}
+
+let line = do {
+	let original = await current.lock()
+	let waiting = start acquire("first")
+	let granted = start acquire("second")
+	let successor = start replace()
+	await Task.yield()
+	waiting.cancel()
+	console.log("release", original.value?.number ?? 0)
+	{ granted, successor }
+}
+-- Cancel after the guard handed off the lock, before the second task resumes.
+line.granted.cancel()
+await line.successor catch _ => console.log("cancelled")
+console.log("done")
+-- prints: waiting first
+-- prints: waiting second
+-- prints: waiting third
+-- prints: replace
+-- prints: release 42
+-- prints: third 42
+-- prints: drop 42
+-- prints: done

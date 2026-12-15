@@ -4,6 +4,7 @@ priority: P1
 milestone: alpha
 area: Tasks
 tags: [tasks, concurrency, calls, native, javascript, channels, workers]
+depends-on: ["[[Return JavaScript pool jobs from started tasks]]"]
 ---
 
 # Schedule suspending primitives invoked with start

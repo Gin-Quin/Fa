@@ -4,6 +4,7 @@ priority: P1
 milestone: alpha
 area: Ownership
 tags: [ownership, tasks, concurrency, javascript, native, workers]
+depends-on: ["[[Check loans leaving started blocks]]"]
 ---
 
 # Transfer named task results out of started blocks

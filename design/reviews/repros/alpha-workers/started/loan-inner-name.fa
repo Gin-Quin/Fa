@@ -1,0 +1,14 @@
+async function read = (xs: Array<Integer>): Integer => {
+	await Task.yield()
+	xs.length
+}
+async function main = () => {
+	let next = start do {
+		mutable xs = [42]
+		let child = start read(xs)
+		child
+	}
+	let job = await next
+	console.log(await job catch _ => -1)
+}
+await main()

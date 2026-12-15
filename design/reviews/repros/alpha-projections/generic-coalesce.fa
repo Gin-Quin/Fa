@@ -1,3 +1,4 @@
+-- refused: E-OPT-6
 function probe = <P>(value: P): Integer => {
 	mutable slot: P? = none
 	slot = value

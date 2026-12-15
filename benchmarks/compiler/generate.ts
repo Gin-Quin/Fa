@@ -44,7 +44,7 @@ export type GenerateSummary = {
 };
 
 const levelCount = 20;
-const ringNames = ["ringA", "ringB", "ringC"] as const;
+export const ringNames = ["ringA", "ringB", "ringC"] as const;
 const defaultOutput = (options: Pick<GenerateOptions, "files" | "lines" | "seed">) =>
 	join(
 		dirname(import.meta.dir),
@@ -87,6 +87,25 @@ type FileModel = {
 	blocks: number;
 	/** Where to inject an error (block index), if any. */
 	error?: { block: number; kind: number };
+};
+
+/** Draw once for all renderers. The Fa line budget determines the block count. */
+type ComputeBlock = {
+	a: number;
+	b: number;
+	calls: { name: string; rank: number; modulus: number }[];
+	modulus: number;
+};
+
+export type GeneratedModule = {
+	name: string;
+	index: number;
+	fields: number;
+	factor: number;
+	base?: number;
+	weight: number;
+	ring?: string;
+	blocks: ComputeBlock[];
 };
 
 function moduleName(index: number, files: number): string {
@@ -139,8 +158,8 @@ function plan(options: GenerateOptions, rng: Random): FileModel[] {
 }
 
 /** The lines of the header of a file: its types, statics and constructor. */
-function header(file: FileModel, rng: Random): string[] {
-	const fields = rng.integer(0, 3);
+function header(file: GeneratedModule): string[] {
+	const { fields, factor, base, weight } = file;
 	const lines = [
 		"export namespace = {",
 		"\ttype Item = {",
@@ -148,7 +167,7 @@ function header(file: FileModel, rng: Random): string[] {
 		"\t\tweight: Integer",
 		"\t\tlabel: String",
 		...Array.from({ length: fields }, (_, field) => `\t\textra${field}: Integer`),
-		`\t\tfunction score = (self): Integer => self.id * ${rng.integer(2, 9)} + self.weight`,
+		`\t\tfunction score = (self): Integer => self.id * ${factor} + self.weight`,
 		"\t}",
 		"\ttype Shape = Union {",
 		"\t\tCircle = { radius: Integer }",
@@ -158,9 +177,9 @@ function header(file: FileModel, rng: Random): string[] {
 		"\ttype Level = Enum { low, middle, high }",
 		"\ttype Failure = Errors { Missing = { key: String }, Invalid }",
 	];
-	if (file.hasStatics) {
+	if (base !== undefined) {
 		lines.push(
-			`\tstatic base = ${rng.integer(2, 9)}`,
+			`\tstatic base = ${base}`,
 			"\tfunction square = (x: Integer): Integer => x * x",
 			"\tstatic table = @square(base)",
 		);
@@ -169,15 +188,28 @@ function header(file: FileModel, rng: Random): string[] {
 		"",
 	);
 	lines.push(
-		`\tfunction make = (seed: Integer): Item => Item { id = seed, weight = seed %% ${rng.integer(7, 31)}, label = "${file.name}-{seed}"${extras} }`,
+		`\tfunction make = (seed: Integer): Item => Item { id = seed, weight = seed %% ${weight}, label = "${file.name}-{seed}"${extras} }`,
 	);
 	return lines;
 }
 
 /** The `k`th block of functions of a file: about 40 lines. */
-function block(file: FileModel, k: number, files: FileModel[], rng: Random): string[] {
+function drawBlock(file: FileModel, files: FileModel[], rng: Random): ComputeBlock {
 	const a = rng.integer(2, 9);
 	const b = rng.integer(3, 17);
+	const callees = file.uses.length === 0 ? [] : [rng.pick(file.uses), rng.pick(file.uses)];
+	const calls = [...new Set(callees)].map((index) => {
+		const other = files[index]!;
+		return {
+			name: other.name,
+			rank: rng.integer(0, other.blocks - 1),
+			modulus: rng.integer(50, 500),
+		};
+	});
+	return { a, b, calls, modulus: rng.integer(10_000, 100_000) };
+}
+
+function block(file: FileModel, k: number, { a, b, calls, modulus }: ComputeBlock): string[] {
 	const lines = [
 		`\tfunction area${k} = (shape: Shape): Integer => when shape is {`,
 		`\t\tShape.Circle as { radius } => radius * radius * ${a}`,
@@ -208,13 +240,10 @@ function block(file: FileModel, k: number, files: FileModel[], rng: Random): str
 		`\t\tmutable result = total${k}(items) + area${k}(shape) + safe${k}("${file.name}-{x}", items) + firstOr${k}([x], 0)`,
 	];
 	// calls to the files it uses: a function of the same rank, and their types through `make`
-	const callees = file.uses.length === 0 ? [] : [rng.pick(file.uses), rng.pick(file.uses)];
-	for (const callee of new Set(callees)) {
-		const other = files[callee]!;
-		const rank = rng.integer(0, Math.max(0, other.blocks - 1));
+	for (const call of calls) {
 		lines.push(
-			`\t\tresult += ${other.name}.compute${rank}(x %% ${rng.integer(50, 500)}) %% 1000`,
-			`\t\tresult += ${other.name}.make(x).score() %% 100`,
+			`\t\tresult += ${call.name}.compute${call.rank}(x %% ${call.modulus}) %% 1000`,
+			`\t\tresult += ${call.name}.make(x).score() %% 100`,
 		);
 	}
 	if (file.hasStatics) lines.push("\t\tresult += table");
@@ -236,7 +265,7 @@ function block(file: FileModel, k: number, files: FileModel[], rng: Random): str
 	}
 	if (file.ring !== undefined && k === 0) lines.push(`\t\tresult += ${file.ring}.call(x %% 5)`);
 	if (file.error?.block === k) lines.push(...injectedError(file.error.kind, k));
-	lines.push(`\t\tresult %% ${rng.integer(10_000, 100_000)}`, "\t}");
+	lines.push(`\t\tresult %% ${modulus}`, "\t}");
 	return lines;
 }
 
@@ -258,7 +287,10 @@ function injectedError(kind: number, k: number): string[] {
 }
 
 /** Generates the package and returns what it wrote. */
-export function generate(options: GenerateOptions): GenerateSummary {
+export function generate(
+	options: GenerateOptions,
+	comparison?: GeneratedModule[],
+): GenerateSummary {
 	const rng = random(options.seed);
 	const files = plan(options, rng);
 	rmSync(options.output, { recursive: true, force: true });
@@ -281,15 +313,33 @@ export function generate(options: GenerateOptions): GenerateSummary {
 	};
 	write(
 		"package.fa",
-		'export = {\n\tname = "generated"\n\tversion = "0.1.0"\n\ttargets = ["bun", "native"]\n}\n',
+		`export = {\n\tname = "generated"\n\tversion = "0.1.0"\n\ttargets = ["${comparison ? "web" : "bun"}", "native"]\n}\n`,
 	);
 	// blocks are added up to the line count; a file calls only earlier files, whose count is known
 	for (const file of files) {
-		const lines = header(file, rng);
+		const module: GeneratedModule = {
+			name: file.name,
+			index: file.index,
+			fields: rng.integer(0, 3),
+			factor: rng.integer(2, 9),
+			base: file.hasStatics ? rng.integer(2, 9) : undefined,
+			weight: rng.integer(7, 31),
+			ring: file.ring,
+			blocks: [],
+		};
+		const lines = header(module);
 		do {
-			lines.push(...block(file, file.blocks, files, rng));
+			const spec = drawBlock(file, files, rng);
+			module.blocks.push(spec);
+			lines.push(...block(file, file.blocks, spec));
 			file.blocks++;
 		} while (lines.length + 20 < options.lines);
+		if (comparison) {
+			// Keep every block reachable, including with lazy analysis or tree shaking.
+			comparison.push(module);
+			const sum = module.blocks.map((_, k) => `compute${k}(x)`).join(" + ");
+			lines.push(`\tfunction run = (x: Integer): Integer => ${sum}`);
+		}
 		lines.push("}");
 		write(`library/${file.name}.fa`, `${lines.join("\n")}\n`);
 	}
@@ -318,14 +368,17 @@ export function generate(options: GenerateOptions): GenerateSummary {
 		]);
 		write(`application/tests/t${String(test + 1).padStart(4, "0")}.test.fa`, lines.join("\n"));
 	}
-	// the application calls the files of the last level
-	const last = files.filter((file) => file.level === summary.levels - 1);
+	// Only the cross-language comparison calls every file.
+	const entries = comparison ?? files.filter((file) => file.level === summary.levels - 1);
 	write(
 		"application/main.fa",
 		[
 			"export function = (_arguments: Array<String>): Integer => {",
 			"\tmutable total = 0",
-			...last.map((file) => `\ttotal += library.${file.name}.compute0(${file.index}) %% 1000`),
+			...entries.map(
+				(file) =>
+					`\ttotal += library.${file.name}.${comparison ? "run" : "compute0"}(${file.index}) %% 1000`,
+			),
 			"\tconsole.log(total)",
 			"\t0",
 			"}",

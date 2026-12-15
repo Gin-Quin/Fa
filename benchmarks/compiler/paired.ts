@@ -156,29 +156,57 @@ export function paired(output: string, files: number, lines = 500, seed = 1) {
 		tests: 0,
 		output: fa,
 	});
+	renderTypeScript(fa, ts, single);
+	if (single) writeFileSync(join(fa, "single.fa"), readFileSync(join(fa, "library/m0001.fa")));
+	return { ...summary, single, faInput: single ? join(fa, "single.fa") : fa, tsInput: ts };
+}
+
+/** For unbundled browser output imports must name the emitted .js modules. */
+export function renderTypeScript(fa: string, ts: string, single: boolean, executable = false) {
+	const write = (path: string, source: string) =>
+		writeFileSync(path, executable ? source.replaceAll('.ts";', '.js";') : source);
 	rmSync(ts, { recursive: true, force: true });
 	mkdirSync(join(ts, "library"), { recursive: true });
 	for (const name of readdirSync(join(fa, "library"))) {
-		writeFileSync(
+		write(
 			join(ts, "library", name.replace(".fa", ".ts")),
 			typescriptModule(readFileSync(join(fa, "library", name), "utf8")),
 		);
 	}
 	const main = readFileSync(join(fa, "application/main.fa"), "utf8");
 	const names = [...new Set([...main.matchAll(/library\.(m\d+)\./g)].map((match) => match[1]!))];
-	writeFileSync(
+	const additions = main
+		.split("\n")
+		.filter((line) => line.includes("total +="))
+		.map((line) => line.replaceAll("library.", "").replaceAll("%%", "%") + ";");
+	// TS2563 limits control-flow analysis in a single function at 2,000 modules.
+	// Keep every call and its order, including a final partial group.
+	const helpers: string[] = [];
+	const totals: string[] = [];
+	if (executable && additions.length > 256) {
+		for (let i = 0; i < additions.length; i += 256) {
+			helpers.push(
+				`function subtotal${i}(): number {`,
+				"let total = 0;",
+				...additions.slice(i, i + 256),
+				"return total;",
+				"}",
+			);
+			totals.push(`total += subtotal${i}();`);
+		}
+	}
+	write(
 		join(ts, "main.ts"),
 		[
 			...names.map((name) => `import * as ${name} from "./library/${name}.ts";`),
+			...helpers,
 			"export const main = (_arguments: string[]): number => {",
 			"let total = 0;",
-			...main
-				.split("\n")
-				.filter((line) => line.includes("total +="))
-				.map((line) => line.replaceAll("library.", "").replaceAll("%%", "%") + ";"),
+			...(helpers.length ? totals : additions),
 			"console.log(total);",
 			"return 0;",
 			"};",
+			...(executable ? ["main([]);"] : []),
 			"",
 		].join("\n"),
 	);
@@ -205,8 +233,6 @@ export function paired(output: string, files: number, lines = 500, seed = 1) {
 		) + "\n",
 	);
 	writeFileSync(join(ts, "package.json"), '{"private":true,"type":"module"}\n');
-	if (single) writeFileSync(join(fa, "single.fa"), readFileSync(join(fa, "library/m0001.fa")));
-	return { ...summary, single, faInput: single ? join(fa, "single.fa") : fa, tsInput: ts };
 }
 
 if (import.meta.main) {

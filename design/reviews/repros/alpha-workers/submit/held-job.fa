@@ -21,6 +21,7 @@ async function main = () => {
 	await ready.receive()
 	owner.cancel()
 	console.log(gate.trySend(1))
+	gate.close()
 	pool.shutdown()
 }
 await main()

@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Tasks
@@ -14,3 +14,5 @@ After a send or receive registers a wait, the waiter can still need the old queu
 Keep the storage available until each registered waiter has finished with it. Protect cleanup itself until the last ordinary owner's destruction finishes, including recursive cancellation of [a writer in its own queue](../reviews/repros/alpha-workers/channel-replacement/owns-writer.foreign.fa) or [a pair of crossed writers](../reviews/repros/alpha-workers/channel-replacement/pair-replace.foreign.fa). The wait must not prevent destruction of those owners. Preserve order and exactly one drop per item. A remote notification still in progress must not prevent a receiver from resuming.
 
 Test matched and still queued cancellation, close, early unlink before destruction, another owner, draining, release on module exit and both orders of the crossed case. Verify the same behavior on ordinary and budgeted resumes. Require clean native leak and Valgrind checks at both levels, with no change to publication or deadlock detection. Cover the [earlier selection boundary](Keep%20native%20channels%20alive%20while%20an%20operation%20waits.md) separately.
+
+At `70d392588` the waiting reader and writer and the crossed writers still print the expected lines but fail Valgrind at both native optimization levels. The same holds with the release order reversed or both channels closed just before replacement. Draining the two tasks first or resuming after closure passes both levels. Recheck the sole owner, outstanding temporary and second-handle controls along with the ordinary waits.

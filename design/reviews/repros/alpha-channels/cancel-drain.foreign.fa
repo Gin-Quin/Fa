@@ -1,0 +1,22 @@
+use { Channel } = std.concurrency
+
+type Item = {
+	name: String
+	function destroy = (self) => console.log("drop {self.name}")
+}
+
+mutable channel = Channel<Item> { capacity = 1 }
+function readOne = (source: Channel<Item>) => {
+	let item = source.tryReceive() ?? return
+	console.log("read {item.name}")
+}
+async function write = () => {
+	await channel.send(Item { name = "pending" }) catch _ => console.log("closed")
+}
+console.log(channel.trySend(Item { name = "buffered" }))
+let writer = start write()
+await Task.yield()
+writer.cancel()
+console.log("cancel")
+readOne(channel)
+console.log("done")

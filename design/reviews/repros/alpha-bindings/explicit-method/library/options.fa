@@ -1,0 +1,6 @@
+export namespace = {
+	type Box = {
+		number: Integer
+		function read = <Item>(self, seed: Item, value: Integer? = self.number, later: Integer = 9) => console.log(seed, value, later)
+	}
+}

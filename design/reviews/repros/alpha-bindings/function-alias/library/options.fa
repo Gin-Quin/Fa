@@ -1,0 +1,3 @@
+export namespace = {
+	function read = (seed: Integer, value: Integer? = 42, later: Integer = 9) => console.log(seed, value, later)
+}

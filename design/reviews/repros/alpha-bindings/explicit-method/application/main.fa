@@ -1,0 +1,5 @@
+use { Box } = library.options
+export function = () => {
+	let box = Box { number = 42 }
+	box.read<Integer>(3, 5, 8)
+}

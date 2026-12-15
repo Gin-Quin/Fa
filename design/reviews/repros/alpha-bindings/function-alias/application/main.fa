@@ -1,0 +1,5 @@
+use { read } = library.options
+function other = read
+export function = () => {
+	other(3, 5, 8)
+}

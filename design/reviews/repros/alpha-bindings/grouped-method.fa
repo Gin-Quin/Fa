@@ -1,0 +1,8 @@
+type Box = {
+	number: Integer
+	function read = (self, seed: Integer, value: Integer? = self.number, later: Integer = 9) => console.log(seed, value, later)
+}
+export function = () => {
+	let box = Box { number = 42 }
+	(box.read)(3, 5, 8)
+}

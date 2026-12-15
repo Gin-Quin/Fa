@@ -1,0 +1,16 @@
+use { Channel } = std.concurrency
+type Marker = {
+	name: String
+	function destroy = (self) => console.log("drop {self.name}")
+}
+mutable jobs = Channel<Task<Void>> { capacity = 1 }
+async function noop = () => {}
+async function write = () => {
+	let _marker = Marker { name = "writer" }
+	console.log("writing")
+	await jobs.send(start noop()) catch _ => console.log("closed")
+}
+console.log(jobs.trySend(start write()))
+await Task.yield()
+jobs = Channel<Task<Void>> { capacity = 1 }
+console.log("done")

@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Tasks
@@ -13,3 +13,5 @@ A [reader waiting on an empty channel](../reviews/repros/alpha-workers/channel-r
 On `1a904fba1` the output agrees with Bun, but the native memory checks fail during cancellation at both optimization levels. Keeping another handle or leaving the binding alone passes. This case needs neither a worker nor a queued notification. The reader also fails at `800260f04`.
 
 Retain the selected channel through the entire pending operation. Release it once after completion or withdrawal. Exercise immediate and delayed operations, closure, reassignment, cancellation before and after delivery, and the lifetime of an owned item. Require clean native leak and Valgrind checks at both optimization levels and unchanged behavior of the replacement.
+
+[Let a full channel own its waiting writer](../reviews/repros/alpha-workers/channel-replacement/owns-writer.foreign.fa). On `5f094ab1e`, replacing the last handle cancels the writer and prints `drop writer`. Treating the pending operation as another ordinary handle loses that destruction and leaks five blocks at both optimization levels. Preserve cleanup of buffered tasks and their pending operations even when they refer to their own channel. Check last release at reassignment and exit, a second owner, closure and draining. Distinguish the lifetime of the selected operation from ownership of the buffer.

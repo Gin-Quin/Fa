@@ -852,6 +852,14 @@ Each thread has an executor. Woken tasks have priority over yielded tasks, with 
 
 The async entry takes its task first. The blocking entry is a plain function. Exports also expose a Promise API. Bun and Node use synchronous host APIs where available. Ready locks and channels can avoid waiting.
 
+Try a shared lock synchronously before waiting for its word to change. Check
+cancellation before each retry. A lock wait owns its guard from handoff or
+acquisition, including across a budget yield. Resolving the helper only
+notifies the caller. The caller checks that the wait still belongs to the
+live task and takes the guard synchronously before storing the temporary.
+Withdrawal unlinks a queued waiter or releases its grant immediately through
+the ordinary unlock path. A stale continuation leaves a newer wait intact.
+
 - `faStart` schedules the bound body in a microtask. The task tracks its outcome, current wait and owned children. It holds consumed inputs until the body takes them. Cancellation before the first turn releases those inputs. A moved task follows its new owner. A lambda also drops consumed task arguments it leaves unnamed. A successful result needing cleanup stays owned until an await or join takes it. Cancellation, discarding the task and detached completion release an unclaimed result. Cancellation ends the wait and propagates an internal signal through `finally`. Ordinary Fa errors remain values.
 - In a generic `Task.settled` outcome, the result type parameter is the only alternative that can own a resource or task. The generated cleanup uses `faIsError` to skip thrown errors and cancellation. When the result needs no cleanup, the caller supplies `faDropNone` and the array cleanup skips the traversal.
 - Before dropping module values, flush pending watches and wait while detached tasks remain. Recheck after each wake. When the count is zero, begin cleanup without yielding. Module initializers, including the top level before an exported entry, register their drops in initialization order. The entry runs them in reverse after it returns or throws.

@@ -28,7 +28,7 @@
 // Each helper starts at a `// @fa-helper <name> deps: <names>` line and ends at
 // the next one: `fa-codegen-js` extracts only the helpers a program uses.
 
-import { FaGuard } from "./concurrency.js";
+import { FaGuard, faUnlock } from "./concurrency.js";
 import { FaError } from "./errors.js";
 import { faExit, faIsError, faReport, faWriteError } from "./main.js";
 import { faReactive } from "./reactive.js";
@@ -840,54 +840,75 @@ export function faRemove(line, waiter) {
 	}
 }
 
-// @fa-helper faLock deps: FaGuard faReady faAlive faRemove faCancelSignal faWaitShared
+// @fa-helper faLock deps: FaGuard faReady faAlive faRemove faCancelSignal faWaitShared faUnlock faSched
 /**
  * `await mutex.lock()`: the guard, when every task that asked before has
- * released it.
+ * released it. The wait owns the grant until the caller takes it, even
+ * after this helper resolves.
  * @param {FaTask} task
  * @param {any} mutex
  * @param {string} where
- * @returns {Promise<FaGuard>}
+ * @returns {Promise<{ take: () => FaGuard }>}
  */
 export async function faLock(task, mutex, where) {
-	// shared with a worker: the shared lock, tried again when its word changes
-	if (mutex.cell != null) {
-		for (let attempt = 0; !mutex.acquire(); attempt += 1) {
-			await faWaitShared(task, mutex.cell, 0, 1, `Mutex.lock at ${where}`, attempt);
-		}
-		return new FaGuard(mutex);
-	}
-	if (!mutex.locked) {
-		mutex.locked = true;
-		await faReady();
-		faAlive(task);
-		return new FaGuard(mutex);
-	}
 	faAlive(task);
 	/** @type {FaGuard | undefined} */
-	const guard = await new Promise((resolve) => {
-		const waiter = { resolve };
-		mutex.waiters.push(waiter);
-		task.wake = () => {
-			faRemove(mutex.waiters, waiter);
-			resolve(undefined);
-		};
-		task.where = `Mutex.lock at ${where}`;
-	});
-	task.wake = null;
-	if (task.state === 2) {
-		if (guard !== undefined) {
-			// handed over to a cancelled task: to the next one
-			const next = mutex.waiters.shift();
-			if (next === undefined) {
-				mutex.locked = false;
-			} else {
-				next.resolve(new FaGuard(mutex));
-			}
+	let guard;
+	/** @type {(() => void) | undefined} */
+	let unlink;
+	const withdraw = () => {
+		if (task.wake === withdraw) task.wake = null;
+		unlink?.();
+		unlink = undefined;
+		faUnlock(guard);
+		guard = undefined;
+	};
+	const take = () => {
+		if (task.wake !== withdraw || task.state !== 0 || faSched.stop || !guard) {
+			withdraw();
+			throw faCancelSignal;
 		}
-		throw faCancelSignal;
+		task.wake = null;
+		const taken = guard;
+		guard = undefined;
+		return taken;
+	};
+
+	// shared with a worker: the shared lock, tried again when its word changes
+	if (mutex.cell != null) {
+		for (let attempt = 0; ; attempt += 1) {
+			await faWaitShared(task, mutex.cell, 0, 1, `Mutex.lock at ${where}`, attempt);
+			faAlive(task);
+			if (task.state !== 0 || task.wake !== null) throw faCancelSignal;
+			if (mutex.acquire()) break;
+		}
+		guard = new FaGuard(mutex);
+		task.wake = withdraw;
+	} else if (!mutex.locked) {
+		mutex.locked = true;
+		guard = new FaGuard(mutex);
+		task.wake = withdraw;
+		await faReady();
+	} else {
+		await new Promise((resolve) => {
+			const waiter = {
+				/** @param {FaGuard} grant */
+				resolve(grant) {
+					unlink = undefined;
+					guard = grant;
+					resolve(undefined);
+				},
+			};
+			mutex.waiters.push(waiter);
+			unlink = () => {
+				faRemove(mutex.waiters, waiter);
+				resolve(undefined);
+			};
+			task.wake = withdraw;
+			task.where = `Mutex.lock at ${where}`;
+		});
 	}
-	return /** @type {FaGuard} */ (guard);
+	return { take };
 }
 
 // @fa-helper faSend deps: ChannelClosed faReady faAlive faRemove faWaitShared
@@ -1003,7 +1024,7 @@ export async function faWaitShared(task, cell, index, value, where, attempt) {
 	faAlive(task);
 	/** @type {any} */
 	const atomics = Atomics;
-	await new Promise((resolve) => {
+	const waiting = new Promise((resolve) => {
 		task.where = where;
 		if (typeof atomics.waitAsync === "function") {
 			const result = atomics.waitAsync(cell, index, value, 1000);
@@ -1028,7 +1049,9 @@ export async function faWaitShared(task, cell, index, value, where, attempt) {
 			resolve(undefined);
 		};
 	});
-	task.wake = null;
+	const wake = task.wake;
+	await waiting;
+	if (task.wake === wake) task.wake = null;
 	faAlive(task);
 }
 
@@ -1315,7 +1338,7 @@ export function faSendNow(channel, value) {
  */
 export function faLockNow(mutex) {
 	if (mutex.cell != null) {
-		return faWaiting;
+		return mutex.tryLock() ?? faWaiting;
 	}
 	if (faSched.resolutions >= 127 || mutex.locked) {
 		return faWaiting;

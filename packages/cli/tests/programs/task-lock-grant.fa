@@ -1,0 +1,45 @@
+-- A grant belongs to the suspended wait until the caller takes it.
+use { Mutex, Channel } = std.concurrency
+
+mutable lock = Mutex<Integer> { value = 42 }
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable jobs: Array<Task<Void>> = []
+state stop = false
+
+async function acquire = () => {
+	ready.trySend(true)
+	let held = await lock.lock()
+	console.log("taken", held.value)
+}
+async function worker = () => await acquire()
+
+watch {
+	if stop and jobs.length > 0 {
+		jobs[0].cancel()
+		console.log("watch", lock.tryLock()?.value ?? -1)
+	}
+}
+
+do {
+	let _first = await lock.lock()
+	jobs.push(start worker())
+	await ready.receive()
+}
+if jobs.length > 0 { jobs[0].cancel() }
+console.log("now", lock.tryLock()?.value ?? -1)
+await jobs.take(0) catch _ => console.log("cancelled")
+do {
+	let _first = await lock.lock()
+	jobs.push(start worker())
+	await ready.receive()
+}
+stop = true
+console.log("after flush", (await lock.lock()).value)
+await jobs.take(0) catch _ => console.log("cancelled")
+console.log("later", lock.tryLock()?.value ?? -1)
+-- prints: now 42
+-- prints: cancelled
+-- prints: watch 42
+-- prints: after flush 42
+-- prints: cancelled
+-- prints: later 42

@@ -230,7 +230,8 @@ describe("cancellation before a wait", () => {
 		await expect(faSend(self, channel, 1, "here")).rejects.toBeInstanceOf(ChannelClosed);
 		const mutex = new FaMutex(42);
 		mutex.share();
-		const guard = await faLock(self, mutex, "here");
+		const guard = faLockNow(mutex);
+		expect(guard.value).toBe(42);
 		const locking = faLock(self, mutex, "here");
 		expect(self.wake).toBeNull();
 		await expect(locking).rejects.toBe(faCancelSignal);
@@ -401,7 +402,7 @@ describe("channels and mutexes", () => {
 		const mutex = new FaMutex({ order: "" });
 		/** @param {FaTask} task @param {string} name */
 		const visit = async (task, name) => {
-			const guard = await faLock(task, mutex, "here");
+			const guard = (await faLock(task, mutex, "here")).take();
 			try {
 				guard.value.order += name;
 				await faYield(task);
@@ -413,6 +414,122 @@ describe("channels and mutexes", () => {
 		await faJoin(self, faCombine(self, tasks, 0));
 		expect(mutex.value.order).toBe("abc");
 		expect(mutex.locked).toBe(false);
+	});
+});
+
+describe("lock delivery", () => {
+	for (const when of ["queued", "granted", "resolved", "taken"]) {
+		test(`withdrawal when ${when} preserves the next grant`, async () => {
+			const mutex = new FaMutex(42);
+			const held = mutex.tryLock();
+			const owner = root();
+			const first = new FaTask(owner);
+			const waiting = faLock(first, mutex, "first");
+			const successor = faLock(root(), mutex, "second");
+			if (when === "queued") faCancel(first);
+			faUnlock(held);
+			if (when === "resolved") await waiting;
+			const taken = when === "taken" ? (await waiting).take() : undefined;
+			faCancel(owner);
+			faCancel(first);
+			if (taken) {
+				expect(taken.value).toBe(42);
+				expect(mutex.waiters).toHaveLength(1);
+				faUnlock(taken);
+			} else {
+				expect(mutex.waiters).toHaveLength(0);
+				await expect(waiting.then((wait) => wait.take())).rejects.toBe(faCancelSignal);
+			}
+			expect(mutex.tryLock()).toBeUndefined();
+			const guard = (await successor).take();
+			expect(guard.value).toBe(42);
+			faUnlock(guard);
+			expect(mutex.locked).toBe(false);
+		});
+	}
+
+	for (const failed of [false, true]) {
+		test(`a stale delivery releases only its own grant (failed: ${failed})`, async () => {
+			const mutex = new FaMutex(42);
+			const held = mutex.tryLock();
+			const task = root();
+			const waiting = faLock(task, mutex, "here");
+			faUnlock(held);
+			const next = failed ? null : () => {};
+			task.wake = next;
+			task.failed = failed;
+			task.state = failed ? 1 : 0;
+			await expect(waiting.then((wait) => wait.take())).rejects.toBe(faCancelSignal);
+			expect(task.wake).toBe(next);
+			expect(mutex.locked).toBe(false);
+		});
+	}
+
+	test("shared retries check cancellation before acquiring and protect delivery", async () => {
+		const mutex = new FaMutex(42);
+		mutex.share();
+		/** @type {any} */
+		const atomics = Atomics;
+		const waitAsync = atomics.waitAsync;
+		try {
+			for (const when of ["retry", "replaced", "grant", "fallback"]) {
+				const task = root();
+				const held = mutex.tryLock();
+				expect(faLockNow(mutex)).toBe(faWaiting);
+				faUnlock(held); // word changed between the quick attempt and waitAsync
+				if (when === "fallback") delete atomics.waitAsync;
+				const waiting = faLock(task, mutex, "here");
+				if (when === "retry" || when === "replaced") {
+					const next = () => {};
+					if (when === "replaced") task.wake = next;
+					else {
+						await Promise.resolve();
+						faCancel(task);
+					}
+					await expect(waiting).rejects.toBe(faCancelSignal);
+					if (when === "replaced") expect(task.wake).toBe(next);
+				} else {
+					const delivery = await waiting;
+					expect(mutex.tryLock()).toBeUndefined();
+					faCancel(task);
+					await expect(Promise.resolve().then(delivery.take)).rejects.toBe(faCancelSignal);
+				}
+				const next = mutex.tryLock();
+				expect(next?.value).toBe(42);
+				faUnlock(next);
+			}
+		} finally {
+			atomics.waitAsync = waitAsync;
+		}
+	});
+
+	test("the budget yield protects a ready acquisition even after self-cancellation", async () => {
+		const { resolutions } = faSched;
+		try {
+			for (const when of ["before", "during", "keep"]) {
+				const task = root();
+				const mutex = new FaMutex(42);
+				if (when === "before") faCancel(task);
+				faSched.resolutions = 126;
+				const ready = faLockNow(mutex);
+				expect(ready.value).toBe(42);
+				faUnlock(ready);
+				expect(faLockNow(mutex)).toBe(faWaiting);
+				const waiting = faLock(task, mutex, "here");
+				if (when === "during") faCancel(task);
+				if (when === "keep") {
+					expect(mutex.locked).toBe(true);
+					faUnlock((await waiting).take());
+				} else {
+					const locked = mutex.locked;
+					await expect(waiting.then((wait) => wait.take())).rejects.toBe(faCancelSignal);
+					expect(locked).toBe(false);
+				}
+				expect(mutex.locked).toBe(false);
+			}
+		} finally {
+			faSched.resolutions = resolutions;
+		}
 	});
 });
 

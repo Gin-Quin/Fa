@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Tasks
@@ -13,3 +13,5 @@ tags: [tasks, javascript, concurrency, workers, cancellation]
 On `1a904fba1` and `5fff5e1ba`, Bun and Node print 1 before the gate opens. The second function has already started. Native prints 0 at both optimization levels. After the gate opens all four runs print 2 for the worker state and 1 for the counter. Without cancellation, all four print 0 before opening the gate, then 1, 2 and 1.
 
 A submitted function needs a [free worker](../../documentation/advanced/concurrency.md#3-worker-pools). Cancelling the caller's wait does not free a worker that is still executing a method. Release each worker exactly once after the operation finishes. Test both orders of cancellation and return, failure, a cancelled job still waiting in the queue, a second free worker and a replacement after a timeout. Preserve timely progress for unrelated jobs.
+
+Hold a reply that has been produced but has yet to reach the pool. With one worker and space for one queued job, the second submission must wait and the third must find a full queue. Distinguish cancellation while loading a method from cancellation after dispatch. An outstanding reply still occupies its worker even after its caller stops listening. A retired worker's late reply must leave its replacement and any new owner untouched.

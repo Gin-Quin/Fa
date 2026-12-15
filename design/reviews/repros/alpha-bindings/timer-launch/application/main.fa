@@ -1,0 +1,11 @@
+use { show as again } = library.options
+async function launch = (): Task<Void> => {
+	let job = start again(1)
+	console.log("queued")
+	job
+}
+export async function = () => {
+	let job = await launch()
+	await job
+	console.log("done")
+}

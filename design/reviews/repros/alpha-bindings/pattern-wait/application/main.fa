@@ -1,0 +1,12 @@
+use { show as again } = library.options
+async function load = (): Integer => {
+	await again<Integer>(1)
+	42
+}
+type Options = { value: Integer? }
+async function run = ({ value = await load() }: Options) => { console.log(value) }
+export async function = () => {
+	await Task.yield()
+	await run(Options { value = none })
+	console.log("done")
+}

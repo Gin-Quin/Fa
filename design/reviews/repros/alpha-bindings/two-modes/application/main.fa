@@ -1,0 +1,8 @@
+use { show as again } = library.options
+async function run = (value: Integer) => { await again<Integer>(value) }
+export async function = () => {
+	let call = run
+	await call(1)
+	call(2)
+	console.log("done")
+}

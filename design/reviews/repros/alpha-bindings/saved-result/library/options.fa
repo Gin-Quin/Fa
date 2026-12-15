@@ -1,0 +1,8 @@
+export namespace = {
+	type Node = { number: Integer }
+	function add = (owner: GrowingPool<Node>): Node in owner mutates owner.size => owner.add({ number = 7 })
+	function pick = (owner: GrowingPool<Node>, value: Node in owner = add(owner), later: Integer = 9): Node in owner mutates owner.size => {
+		console.log(later)
+		value
+	}
+}

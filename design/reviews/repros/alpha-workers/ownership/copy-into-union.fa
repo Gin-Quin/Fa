@@ -1,0 +1,5 @@
+use { WorkerPool } = std.concurrency
+let owner = { pool = WorkerPool<Member> { count = 1 }, count = 42 }
+let other: WorkerPool<Member> | Integer = copy owner.count
+if other is Integer { console.log(other) }
+owner.pool.shutdown()

@@ -1,0 +1,9 @@
+let sample = Member {}
+type Choice = Union { Running = { worker: Type<sample> }, Idle = { count: Integer } }
+function show = (choice: Choice) => {
+	if choice is Choice.Idle {
+		console.log((copy choice).count)
+	}
+}
+show(Choice.Idle { count = 42 })
+sample.stop()

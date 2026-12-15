@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Ownership
@@ -29,3 +29,5 @@ Then follow the same conversions from each checked input of an expression throug
 [Read a field through a constructor or an earlier copy](../reviews/repros/alpha-projections/generic-access.fa). Only integers reach these reads. Preserve all three lines of `42`. Require one error at each of the four [calls that can copy an item](../reviews/repros/alpha-projections/generic-field-twins.fa). For [tuples and joined fields](../reviews/repros/alpha-projections/generic-tuple.fa) require the call error on line 12 alone. The trial also rejects lines 13 and 14.
 
 For a map entry, follow the conversion from the actual pair to the map's key and value. [Retaining a token](../reviews/repros/alpha-projections/generic-map-destroy.foreign.fa) from a returned row with a destructor requires `MEM003` at 7:13. At `699e69655` both package paths accept it. Native O0 and O3 destroy one token three times, Bun and Node once. The trial still misses this refusal and wrongly rejects [an omitted item](../reviews/repros/alpha-projections/generic-map-pair-wide.fa) that should print `1`. Cover written, stored and returned pairs in both map types. Check [implicit conversions](Check%20implicit%20generic%20copies%20through%20union%20projections.md) separately.
+
+Check the inner copy of the stored tuple on line 7 before introducing field or index reads. This copy alone can require the error on line 12. Keep lines 13 and 14 valid when following the outer projections.

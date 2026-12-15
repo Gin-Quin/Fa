@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Types
@@ -31,3 +31,5 @@ With that typed alias, replace the addition by an early return of 7 on absence a
 Check storage identity before the batch effects. A field reached through a typed payload alias designates the same storage as that field reached through the narrowed receiver. Replacing the payload preserves its enclosing tag and invalidates earlier facts about its contents. Replacing the optional itself can invalidate the reference even if the new value is present. Cover nested payloads, reseated references, potentially equal indices, joined aliases and callback effects. A possible overlap can invalidate a proof. Establishing a new proof requires a definite destination and compatible views.
 
 With both spellings set to the alias, a batch on one field currently loses proof of its sibling, and writing a known 5 can lose proof of the updated field. Preserve both proofs as well as a staged self-assignment. Verify direct writes and batches together before relying on the result for generic transfer.
+
+The first storage trial corrected direct reads but introduced a refusal on `box.slot + 1` after `alias .= { slot = alias.slot }` with the field proved present. The same trial rejects the unchanged sibling and the known replacement through the original. Check the [value at evaluation](Keep%20possible%20absence%20when%20assigning%20a%20generic%20value.md) with precise writes before landing either change. Never preserve the old destination fact merely because the same field occurs on the right.

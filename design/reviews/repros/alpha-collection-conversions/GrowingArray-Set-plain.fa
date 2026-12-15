@@ -1,0 +1,4 @@
+let source = Set<Integer>.from([42])
+let result = GrowingArray<Integer>.from(source)
+console.log(result.length)
+for value in result { console.log(value) }

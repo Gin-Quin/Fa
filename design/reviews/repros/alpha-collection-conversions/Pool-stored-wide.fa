@@ -1,0 +1,4 @@
+let source = [42]
+let result = Pool<Integer | String>.from(source)
+console.log(result.size)
+for value in result { console.log(value) }

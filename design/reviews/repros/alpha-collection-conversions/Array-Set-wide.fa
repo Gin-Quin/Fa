@@ -1,0 +1,4 @@
+let source = Set<Integer>.from([42])
+let result = Array<Integer | String>.from(source)
+console.log(result.length)
+for value in result { console.log(value) }

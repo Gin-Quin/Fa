@@ -1,0 +1,4 @@
+let source = [(7, 42)]
+let result = Map<Integer | String, Integer>.from(source)
+console.log(result.size)
+for (key, value) in result { console.log(key, value) }

@@ -1,0 +1,12 @@
+type Ticket = { id: Integer, function destroy = (self) => { console.log("drop {self.id}") } }
+function ticket = (id: Integer): Ticket => {
+	console.log("make {id}")
+	Ticket { id = id }
+}
+function replace = (flag: Boolean) => {
+	mutable v = ticket(1)
+	v = if flag { console.log("then")
+		ticket(2) } else { ticket(3) }
+	console.log("now", v.id)
+}
+replace(true)

@@ -1,0 +1,10 @@
+type Point = { code: Integer }
+type Value = Point
+function clone = <T>(value: T): T => copy value
+mutable points: Pool<Value> = []
+mutable v = Point { code = 42 }
+points.add(v)
+mutable next = clone(points)
+for p in next { p.code = 7 }
+for p in next { console.log(p.code) }
+for p in points { console.log(p.code) }

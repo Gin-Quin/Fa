@@ -1,0 +1,9 @@
+type Point = { code: Integer }
+type Value = Point | Integer
+mutable points: Pool<Value> = []
+mutable v = Point { code = 42 }
+points.add(v)
+mutable next = copy points
+for p in next { if p is Point { p.code = 7 } }
+for p in next { if p is Point { console.log(p.code) } }
+for p in points { if p is Point { console.log(p.code) } }

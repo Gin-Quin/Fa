@@ -1,0 +1,10 @@
+use { AtomicInteger } = std.concurrency
+type Value = AtomicInteger
+type Box = { value: Value }
+mutable old = AtomicInteger { value = 1 }
+mutable fresh = AtomicInteger { value = 3 }
+mutable b = Box { value = old }
+use live = b
+live = Box { value = fresh }
+b.value.add(1)
+console.log(old.load(), fresh.load(), b.value.load())

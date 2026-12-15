@@ -1,0 +1,8 @@
+type A = { code: Integer }
+type B = { next: Integer }
+type Value = A | B
+type Box = { value: Value }
+mutable b = Box { value = A { code = 1 } }
+use live = b
+live = Box { value = B { next = 3 } }
+console.log(b.value, b.value == B { next = 3 })

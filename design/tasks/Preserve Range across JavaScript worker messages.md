@@ -4,7 +4,9 @@ priority: P1
 milestone: alpha
 area: JavaScript
 tags: [javascript, workers, unions]
-depends-on: ["[[Preserve deeply nested JavaScript worker values]]"]
+depends-on:
+  - "[[Preserve deeply nested JavaScript worker values]]"
+  - "[[Preserve JavaScript references to a replaced union value]]"
 ---
 
 # Preserve Range across JavaScript worker messages
@@ -15,4 +17,4 @@ On unmodified `1a904fba1` the [printing example](../reviews/repros/alpha-record-
 
 Preserve the runtime kind of a range through worker transport in both directions. Check both union alternatives, including nested values and a record with the same keys as a range.
 
-Check replacement of an existing range in worker state with a record that has exactly the same fields. Reading the stored field must give the record, equal to the input. Preserving the initial range exposes an assignment that keeps the old kind. Resolve replacement before changing transport.
+Check replacement of an existing range in worker state with a record that has exactly the same fields. Reading the stored field must give the record, equal to the input. Preserving the initial range exposes an assignment that keeps the old kind. Resolve [replacement](Preserve%20JavaScript%20references%20to%20a%20replaced%20union%20value.md) before changing transport.

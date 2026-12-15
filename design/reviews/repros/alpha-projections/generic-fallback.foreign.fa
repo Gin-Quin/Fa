@@ -1,0 +1,7 @@
+use { WorkerPool } = std.concurrency
+type Token = { n: Integer, function destroy = (self) => { console.log("drop {self.n}") } }
+function choose = <Item>(p: Integer?, item: Item, q: WorkerPool<Member>?) => copy ((copy p) ?? q ?? item)
+let token = Token { n = 42 }
+let result = choose(none, token, none)
+if result is Token { console.log(result.n) }
+console.log(token.n)

@@ -1,0 +1,11 @@
+use { WorkerPool } = std.concurrency
+type Token = { n: Integer, function destroy = (self) => { console.log("drop {self.n}") } }
+type Row<Item> = { n: Integer, kept: Item }
+type One<Item> = { kept: Item }
+type Two = { n: Int64 }
+type Busy = { busy: WorkerPool<Member> }
+function list = <Item>(rows: Array<Row<Item>>): Array<One<Item> | Two | Busy> => copy rows
+let rows = [{ n = 1, kept = Token { n = 42 } }]
+let copied = list<Token>(rows)
+console.log(copied)
+console.log(rows)

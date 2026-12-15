@@ -34,4 +34,8 @@ Check the inner copy of the stored tuple on line 7 before introducing field or i
 
 A later read of just the integer sibling still requires that earlier whole copy. A direct read of the integer alone does not. Repeat with a record. If the inner conversion itself discards the parameter, it contributes no copy requirement. Attribute each requirement to the copy that retained it, once.
 
-Before proceeding, check paths through optional fallback, erasure of a local error into `Error` and typed collection items. Require the exact retained data at every conversion. A compatible shape alone cannot decide which alternative was selected.
+On `3078dd1d2`, the checker also accepts these copies in single files and in packages through both analysis paths. Require one `MEM003` per call.
+
+- In [a fallback chain](../reviews/repros/alpha-projections/generic-fallback.foreign.fa) the inner copy accounts for the optional integer alone. The fallback can still select the item. Bun and Node destroy one token twice. Native O0 and O3 destroy it three times. Preserve a definitely present first operand and check a returned optional as well as a stored one.
+- [A typed row](../reviews/repros/alpha-projections/generic-row-view.foreign.fa) fits the first record as a view. Converting its integer field to `Int64` is unavailable in that view. Preserve the checked conversion at each nested slot. Bun and Node each destroy one token twice. Keep the ambiguity diagnostic when a standalone row allows both conversions.
+- [Widening a local error to Error](../reviews/repros/alpha-projections/generic-widen-error.foreign.fa) keeps the payload. Apply the same rule to a single member and a set of possible members. Keep a narrowed alternative without the item valid.

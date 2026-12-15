@@ -1,0 +1,24 @@
+use { WorkerPool, Channel } = std.concurrency
+mutable sample = Member {}
+async function work = (member: Type<sample>): Integer => await member.number()
+async function submit = (pool: WorkerPool<Member>, gate: Channel<Integer>) => {
+	let job = await pool.submit(do {
+		console.log("select")
+		await gate.receive()
+		work
+	})
+	console.log(await job catch _error => -1)
+}
+async function main = () => {
+	mutable pool = WorkerPool<Member> { count = 1, maxQueueSize = 1 }
+	mutable gate = Channel<Integer> { capacity = 1 }
+	let task = start submit(pool, gate)
+	await Task.yield()
+	task.cancel()
+	console.log("cancelled")
+	let next = await pool.submit((member) => await member.number())
+	console.log(await next)
+	pool.shutdown()
+}
+await main()
+sample.stop()

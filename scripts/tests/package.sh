@@ -15,11 +15,11 @@ tar -tvf "$archive" | awk '
 	/^-/ { expected = $6 ~ /\/(bin|libexec)\// ? "-rwxr-xr-x" : "-rw-r--r--" }
 	$1 != expected { print "Unexpected archive mode:", $0; exit 1 }
 '
-mkdir "$scratch/tools: not found"
-root="$scratch/tools: not found/first install"
+mkdir "$scratch/tools: libLLVM => not found"
+root="$scratch/tools: libLLVM => not found/first install"
 umask 077
 "$package" install "$archive" "$root"
-[[ -g $scratch && -g "$scratch/tools: not found" ]]
+[[ -g $scratch && -g "$scratch/tools: libLLVM => not found" ]]
 reject() {
 	if "$@" > "$scratch/diagnostic" 2>&1; then
 		echo "Unexpected success: $*" >&2
@@ -40,7 +40,7 @@ for tool in fa-native bun node ld.lld wasm-ld llvm-ar llvm-objcopy; do
 done
 export PATH="$scratch/competing:$PATH"
 echo 'console.log("42")' > main.fa
-for place in "$root" "$scratch/moved: not foundry"; do
+for place in "$root" "$scratch/moved: libLLVM- not foundry"; do
 	if [[ $place != "$root" ]]; then mv "$root" "$place"; fi
 	ln -sf "$place/bin/fa" competing/fa
 	version=$(fa version)
@@ -69,30 +69,44 @@ cd "$place"
 [[ -z $(find lib licenses -type f ! -perm 644) ]]
 [[ $(libexec/bun --revision) == 1.4.5+a7733435c ]]
 for file in bin/* libexec/* lib/*; do
-	dependencies=$(ldd "$file")
+	dependencies=$(ldd -v "$file")
 	[[ $dependencies$'\n' != *$' => not found\n'* ]]
 	case $file in
-		bin/fa|libexec/fa-native|libexec/bun|lib/*) [[ $dependencies != *'libLLVM-'* ]] ;;
+		bin/fa|libexec/fa-native|libexec/bun|lib/*) [[ $'\n'$dependencies != *$'\n\tlibLLVM'* ]] ;;
 		*) [[ $dependencies == *'libLLVM-18.so.18.1 => '*'libexec/../lib/libLLVM-18.so.18.1 '* ]] ;;
 	esac
 done
 
 # Supply incomplete archives and a different Bun, even with working tools on PATH.
-for file in libexec/wasm-ld lib/libLLVM-18.so.18.1 libexec/bun libexec/fa-native; do
+reject_tree() {
+	tar -cf "$scratch/bad.tar" .
+	reject "$package" install "$scratch/bad.tar" "$scratch/rejected"
+	grep -qF "$1" "$scratch/diagnostic"
+	[[ ! -e "$scratch/rejected" ]]
+}
+for file in libexec/wasm-ld lib/libLLVM-18.so.18.1 libexec/bun; do
 	mv "$file" "$scratch/saved"
 	expected="$file"
 	if [[ $file == libexec/bun ]]; then
 		printf '#!/bin/sh\necho 1.4.4\n' > "$file"
 		chmod +x "$file"
 		expected="Expected bun 1.4.5"
-	elif [[ $file == libexec/fa-native ]]; then
-		cc -shared -Wl,-soname,libmissing-fa-test.so -x c /dev/null -o "$scratch/empty.so"
-		cc -shared -Wl,--no-as-needed "$scratch/empty.so" -o "$file"
-		expected="libmissing-fa-test.so => not found"
 	fi
-	tar -cf "$scratch/bad.tar" .
+	reject_tree "$expected"
 	mv "$scratch/saved" "$file"
-	reject "$package" install "$scratch/bad.tar" "$scratch/rejected"
-	grep -qF "$expected" "$scratch/diagnostic"
-	[[ ! -e "$scratch/rejected" ]]
 done
+
+# One program requires a versioned symbol. Check the working, older and missing library.
+echo 'int value(void) { return 0; }' > "$scratch/value.c"
+for version in 2 1; do
+	echo "TEST_$version { global: value; };" > "$scratch/map"
+	cc -shared -fPIC "$scratch/value.c" -Wl,--version-script="$scratch/map" -o lib/libfa-test.so
+	if [[ $version == 2 ]]; then
+		echo 'extern int value(void); int main(void) { return value(); }' |
+			cc -x c - -Llib -lfa-test -Wl,-rpath,'$ORIGIN/../lib' -o libexec/fa-native
+		libexec/fa-native
+	fi
+done
+reject_tree "libfa-test.so (TEST_2) => not found"
+rm lib/libfa-test.so
+reject_tree "libfa-test.so => not found"

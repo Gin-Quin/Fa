@@ -24,11 +24,12 @@ check_tree() (
 	echo "$bun_hash  libexec/bun" | sha256sum --check --status || fail "Expected bun 1.4.5 for Linux x86-64"
 	for file in bin/fa libexec/{fa-native,bun} "${tools[@]/#/libexec/}"; do
 		[[ -f $file && -x $file ]] || fail "Missing executable $file"
-		dependencies=$(ldd "$file") || fail "Cannot inspect $file"
+		# Verbose ldd reports both missing objects and missing versions as unresolved records.
+		dependencies=$(ldd -v "$file") || fail "Cannot inspect $file"
 		[[ $dependencies$'\n' != *$' => not found\n'* ]] || fail "Missing dependencies of $file: $dependencies"
 		case $file in
 			bin/fa|libexec/fa-native|libexec/bun)
-				[[ $dependencies != *libLLVM* ]] || fail "$file requires shared LLVM" ;;
+				[[ $'\n'$dependencies != *$'\n\tlibLLVM'* ]] || fail "$file requires shared LLVM" ;;
 			*)
 				[[ $dependencies == *"$library => $PWD/libexec/../lib/$library "* ]] ||
 					fail "$file must load the bundled $library" ;;

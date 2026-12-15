@@ -20,8 +20,8 @@ trap 'rm -rf "$scratch"' EXIT
 cd "$scratch"
 export FA_CACHE="$scratch/cache"
 for binary in fa fa-native; do
-	libraries=$(ldd "$release/$binary")
-	[[ $libraries != *libLLVM* ]] || fail "$binary depends on shared LLVM"
+	libraries=$(ldd -v "$release/$binary")
+	[[ $'\n'$libraries != *$'\n\tlibLLVM'* ]] || fail "$binary depends on shared LLVM"
 	[[ $libraries$'\n' != *$' => not found\n'* ]] || fail "$binary has missing shared libraries"
 	"$LLVM_SYS_181_PREFIX/bin/llvm-nm" -C --defined-only "$release/$binary" > "$binary.symbols"
 	grep -E ' [Tt] main$' "$binary.symbols" >/dev/null || fail "Missing main in $binary (stripped?)"

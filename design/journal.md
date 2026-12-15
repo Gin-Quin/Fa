@@ -1232,3 +1232,17 @@ The [backtrace measurements](tasks/Preserve%20file%20and%20line%20information%20
 In ten alternating runs at `-O3`, one million consecutive yields took a median 82.0 ms at `890b04cb9` and 87.4 ms at `800260f04`. Draining an empty queue now performs an atomic exchange.
 
 Validation of `5fff5e1ba` passed 1,711 workspace tests with nine ignored, the full reference and string suites, the analyzer boundary, 367 JavaScript runtime tests, the website checks and the build without LLVM. Valgrind at `-O0` reported 1,588 clean programs, 19 expected results and 62 annotated build exclusions. The four changed worker programs passed native leak and Valgrind checks at both optimization levels. The executor passed ASan and UBSan. Three worker programs produced the expected results in 72,000 runs across one and four cores. The static pair passed version, check and native JIT in an isolated Linux environment without installed LLVM or Bun.
+
+## 2026-12-15 — Compiler distribution and native task ownership
+
+The [public command](tasks/Keep%20LLVM%20out%20of%20the%20public%20command.md) uses the private helper for operations that need LLVM. The shared request types live in the native API package. The public command can check a project without loading the backend.
+
+A native [pool submission](tasks/Evaluate%20worker%20pool%20submissions%20before%20reserving%20room.md) evaluates the receiver and work in call order before reserving queue capacity. A suspended argument leaves the slot available. A prepared closure remains owned until transfer, including when its submitter waits for space.
+
+The [reproduction checks](tasks/Check%20reproductions%20linked%20from%20task%20notes.md) follow relative links in task notes. A package and its member files count as one program. A refusal marker must match the reported diagnostic.
+
+Native locking keeps the [selected mutex](tasks/Keep%20the%20selected%20native%20mutex%20alive%20across%20a%20reactive%20flush.md) alive until the lock attempt has taken responsibility for it. A watch can replace the original binding during that attempt. The guard still refers to the original mutex, including across suspension and cancellation.
+
+Both commands [identify the same installation](tasks/Resolve%20bundled%20tools%20relative%20to%20the%20installation.md) from its public and private entries. Private tools follow the moved tree, including sibling directory links and versioned executables. Hosted builds keep using the chosen linker with spaces or colons in the path. Explicit runtime settings and developer lookup still work.
+
+Validation of `e01187949` passed 1,727 workspace tests with nine ignored, the full reference and string suites, the analyzer boundary, 367 JavaScript runtime tests and the website checks. Without LLVM, Cargo checks passed with unused dependency warnings for `inkwell` and `tempfile`. Both new pool and both lock programs passed native leak and Valgrind checks at O0 and O3. Seven programs produced their expected outputs in 168,000 runs on one and four cores. The public release binary contains no LLVM code symbols. The staged Linux x86-64 layout passed 56 command checks and eight C consumer runs after relocation in an isolated host with GCC, without preinstalled LLVM or Bun.

@@ -1,0 +1,13 @@
+use { Channel } = std.concurrency
+async function give = (values: Channel<Integer>): Boolean => {
+	await values.send(42) catch _ => return false
+	true
+}
+async function take = (values: Channel<Integer>): Integer => (await values.receive()) ?? -1
+async function main = () => {
+	mutable values = Channel<Integer> { capacity = 0 }
+	let giveTask = start give(values)
+	let takeTask = start take(values)
+	console.log(await takeTask, await giveTask)
+}
+await main()

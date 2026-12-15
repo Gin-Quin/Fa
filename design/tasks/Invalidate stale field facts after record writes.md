@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Types
@@ -27,3 +27,7 @@ For `P = Integer?` the [direct generic assignment](Keep%20possible%20absence%20w
 [Bind a typed alias after proving the optional receiver present](../reviews/repros/alpha-projections/alias-payload-field.fa). Both checker paths at `f12a7697e` accept the addition after the other spelling writes the field. Reversing the original and the alias on lines 6–8 also passes. Require `E-OPT-1` on the field at line 8, as when guard, write and read use one spelling. Preserve the tag and the reference while the record remains in place. Check replacement of the containing optional separately. A [false alias invalidation below an optional](Preserve%20field%20aliases%20below%20narrowed%20optionals.md) is already recorded separately.
 
 With that typed alias, replace the addition by an early return of 7 on absence and 42 otherwise. Call with replacements `none` and 5. At `e4f44c5b2`, direct writes across the two spellings in either direction give 7 then 42 on Bun and Node, 42 twice on native O0 and O3. A fallback is wrongly rejected with `E-OPT-6`. Using the same spelling throughout gives the expected answers, including 7 then 5 for the fallback. Preserve a second field proved present and a known present replacement. A batch through the alias also loses the test on the original. A batch through the original currently triggers `REF001` on the alias, even for an unrelated field.
+
+Check storage identity before the batch effects. A field reached through a typed payload alias designates the same storage as that field reached through the narrowed receiver. Replacing the payload preserves its enclosing tag and invalidates earlier facts about its contents. Replacing the optional itself can invalidate the reference even if the new value is present. Cover nested payloads, reseated references, potentially equal indices, joined aliases and callback effects. A possible overlap can invalidate a proof. Establishing a new proof requires a definite destination and compatible views.
+
+With both spellings set to the alias, a batch on one field currently loses proof of its sibling, and writing a known 5 can lose proof of the updated field. Preserve both proofs as well as a staged self-assignment. Verify direct writes and batches together before relying on the result for generic transfer.

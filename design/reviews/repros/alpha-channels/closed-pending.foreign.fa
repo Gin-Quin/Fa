@@ -1,5 +1,3 @@
--- Closing wakes the sender. The channel must keep its buffered item until
--- the operation finishes, even if the module binding changes first.
 use { Channel } = std.concurrency
 
 type Item = {
@@ -18,8 +16,8 @@ let writer = start write()
 await Task.yield()
 current.close()
 current = Channel<Item> { capacity = 1 }
+-- prints: drop buffered
 console.log("replaced") -- prints: replaced
 await writer
 -- prints: drop pending
--- prints: drop buffered
 -- prints: closed

@@ -1,0 +1,25 @@
+use { Channel } = std.concurrency
+
+type Item = {
+	name: String
+	function destroy = (self) => console.log("drop {self.name}")
+}
+
+mutable current = Channel<Item> { capacity = 1 }
+
+function selected = (): Channel<Item> => current
+
+async function write = () => {
+	await selected().send(Item { name = "pending" }) catch _ => console.log("closed")
+}
+
+current.trySend(Item { name = "buffered" })
+let writer = start write()
+await Task.yield()
+current.close()
+current = Channel<Item> { capacity = 1 }
+console.log("replaced") -- prints: replaced
+await writer
+-- prints: drop pending
+-- prints: drop buffered
+-- prints: closed

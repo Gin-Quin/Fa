@@ -4,7 +4,7 @@ priority: P1
 milestone: alpha
 area: Tasks
 tags: [tasks, concurrency, calls, native, javascript, channels, workers]
-depends-on: ["[[Return JavaScript pool jobs from started tasks]]", "[[Prevent pool shutdown while a submitter still needs it]]"]
+depends-on: ["[[Return JavaScript pool jobs from started tasks]]", "[[Prevent pool shutdown while a submitter still needs it]]", "[[Keep native channels alive while an operation waits]]", "[[Keep the selected native mutex alive across a reactive flush]]"]
 ---
 
 # Schedule suspending primitives invoked with start

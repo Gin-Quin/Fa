@@ -1,0 +1,7 @@
+use { WorkerPool } = std.concurrency
+type Busy = { owner: WorkerPool<Member> }
+type Row<Item> = { value: Item, function destroy = (self) => console.log("row") }
+type Plain<Item> = { value: Item }
+function entries = <Item>(make: () => (Integer, Row<Item>)): Map<Integer, Plain<Item>> | Busy => copy [make()]
+let result = entries(() => (1, Row<Integer> { value = 42 }))
+if result is Map<Integer, Plain<Integer>> { console.log(result.size) }

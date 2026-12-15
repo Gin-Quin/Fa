@@ -1,0 +1,5 @@
+type Row = { value: Integer, function destroy = (self) => console.log("row") }
+type Plain = { value: Integer }
+function make = (): (Integer, Row) => (1, Row { value = 42 })
+let result: Map<Integer, Plain> = [make()]
+console.log(result.size)

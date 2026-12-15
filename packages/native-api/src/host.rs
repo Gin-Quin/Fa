@@ -14,7 +14,7 @@ pub fn bundled_tools() -> Option<PathBuf> {
 		let directory = executable.parent()?;
 		let tools = directory.parent()?.join("libexec");
 		let tools = tools.canonicalize().unwrap_or(tools);
-		if executable == tools.join("fa-native") {
+		if directory == tools {
 			return Some(tools);
 		}
 		// A shared prefix can have unrelated tools. A broken or inaccessible

@@ -3,8 +3,14 @@
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+fn llvm_tool(name: &str) -> PathBuf {
+	option_env!("LLVM_SYS_181_PREFIX")
+		.map(|prefix| Path::new(prefix).join("bin").join(name))
+		.expect("a build with LLVM has an LLVM prefix")
+}
 
 fn tool(path: &Path, message: &str) {
 	fs::write(path, format!("#!/bin/sh\necho '{message}'\n")).unwrap();
@@ -155,6 +161,24 @@ fn packaged_backend_cannot_link_with_build_machine_tools() {
 	] {
 		build(target, tool);
 	}
+	// The helper and its tools stay together even if the helper has a versioned name.
+	fs::rename(&helper, private.join("fa-native-1")).unwrap();
+	symlink("fa-native-1", &helper).unwrap();
+	build("native", "ld.lld");
+	build("wasm", "wasm-ld");
+	symlink(llvm_tool("wasm-ld"), private.join("wasm-ld")).unwrap();
+	tool(&private.join("bun"), "private bun");
+	tool(&project.join("node"), "path node");
+	run(
+		Command::new(project.join("alias"))
+			.current_dir(project)
+			.env("FA_CACHE", project.join("cache"))
+			.env("PATH", project)
+			.env_remove("FA_JS_RUNTIME"),
+		&["run", "--target=wasm", "hello.fa"],
+		0,
+		"private bun",
+	);
 	fs::write(private.join("ld.lld"), "").unwrap();
 	build("native", "ld.lld");
 }
@@ -193,9 +217,6 @@ fn hosted_link_uses_the_bundled_linker_even_when_a_competitor_works() {
 			.chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
 	)
 	.unwrap();
-	let linker = option_env!("LLVM_SYS_181_PREFIX")
-		.map(|prefix| Path::new(prefix).join("bin/ld.lld"))
-		.expect("a build with LLVM has an LLVM prefix");
 	let mut command = Command::new(project.join("fa"));
 	command
 		.current_dir(project)
@@ -205,7 +226,7 @@ fn hosted_link_uses_the_bundled_linker_even_when_a_competitor_works() {
 		.env("COMPILER_PATH", project)
 		.env("TMPDIR", &root)
 		.env("MARKERS", &markers)
-		.env("LINKER", linker);
+		.env("LINKER", llvm_tool("ld.lld"));
 	run(
 		&mut command,
 		&["run", "--target=native", "hello.fa"],

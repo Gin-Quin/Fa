@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Tasks
@@ -15,3 +15,5 @@ tags: [tasks, errors, checks, incremental, concurrency]
 Check declaration selection, receiver offsets, named inputs, imported helpers, generic substitution, repeated error variants and pattern defaults. Move the failing default between parameters while keeping the function signature unchanged, undo and compare both incremental checks with fresh results. Keep [native creation](Handle%20failing%20defaults%20before%20scheduling%20a%20task.md) and [JavaScript binding](Evaluate%20omitted%20defaults%20at%20start%20time%20on%20JavaScript.md) consistent with that distinction.
 
 Check binding expressions that can leave before producing an argument. An async declaration currently accepts a default that waits before propagating an error, and a default whose handler returns from the declaration. Establish how those bindings complete at creation and how earlier owned inputs are released. Preserve ordinary call semantics. A declaration with one of these defaults does not by itself mean that a call selects it.
+
+Classify the errors that can escape each selected binding independently of when it completes. A handled error does not escape even if the handler returns early. Keep the existing task result contract. The [binding rules](../../documentation/functions/defining-functions.md#parameters) place escaping errors at creation. Check the execution mode and completion of defaults separately before changing either backend.

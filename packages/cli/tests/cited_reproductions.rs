@@ -12,61 +12,81 @@ use std::process::Command;
 
 const PREFIX: &str = "design/reviews/repros/";
 
-/// Repository paths and links relative to design/tasks name the same files.
-fn cited(notes: &str) -> BTreeSet<PathBuf> {
-	notes
-		.match_indices("reviews/repros/")
-		.filter_map(|(start, _)| {
-			let before =
-				notes[..start].trim_end_matches(|c: char| c.is_alphanumeric() || "/.-".contains(c));
-			let context = before
-				.rsplit(|c: char| c.is_whitespace() || "`[]()<>|".contains(c))
-				.next()?;
-			if context.contains("://") {
-				return None;
+/// Read each destination in full before deciding whether it is local.
+fn cited(notes: &str) -> BTreeSet<(PathBuf, bool)> {
+	let mut paths = BTreeSet::new();
+	let mut chars = notes.chars().peekable();
+	let delimiter = |c: char| c.is_whitespace() || "`*[]>\"',;|".contains(c);
+	let skip = |&c: &char| delimiter(c) || "()".contains(c);
+	while chars.peek().is_some() {
+		let link = chars.next_if_eq(&']').is_some() && chars.next_if_eq(&'(').is_some();
+		if link {
+			while chars.next_if(|c| c.is_whitespace()).is_some() {}
+		} else if chars.next_if(skip).is_some() {
+			continue;
+		}
+		let angle = chars.next_if_eq(&'<').is_some();
+		let mut depth = 0;
+		let mut word = String::new();
+		while let Some(&c) = chars.peek() {
+			match c {
+				'>' | '\n' if angle => break,
+				')' if !angle && depth == 0 => break,
+				_ if !angle && (c.is_whitespace() || (!link && delimiter(c))) => break,
+				_ => {}
 			}
-			let rest = notes[before.len()..].trim_start_matches("./");
-			let mut path = if rest.starts_with("../") {
-				PathBuf::from("design/tasks")
-			} else if rest.starts_with(PREFIX) {
-				PathBuf::new()
-			} else {
-				return None;
-			};
-			// A closing parenthesis ends a link only outside group folders.
-			let mut depth = 0;
-			let target = if before.ends_with('<') {
-				rest.split_once('>')?.0
-			} else {
-				rest.split(|c: char| {
-					match c {
-						'(' => depth += 1,
-						')' => depth -= 1,
-						_ => {}
-					}
-					depth < 0
-						|| c.is_whitespace()
-						|| (!before.ends_with("](") && "`*[]<>\"',;|".contains(c))
-				})
-				.next()?
-				.trim_end_matches(['.', ':', '!'])
-			};
-			let name = target
-				.trim_end_matches(|c| c == '_' && before.ends_with(c))
-				.split(['#', '?'])
-				.next()?;
-			// Resolve decoded components without walking above the repository.
-			for part in Path::new(&unescape(name)).components() {
-				match part {
-					Component::Normal(name) => path.push(name),
-					Component::ParentDir if path.pop() => {}
-					Component::CurDir => {}
-					_ => return None,
-				}
+			chars.next();
+			if (link || angle)
+				&& c == '\\'
+				&& let Some(data) = chars.next_if(char::is_ascii_punctuation)
+			{
+				word.push_str(&format!("%{:02X}", data as u8));
+				continue;
 			}
-			path.starts_with(PREFIX).then_some(path)
-		})
-		.collect()
+			depth += i32::from(c == '(') - i32::from(c == ')');
+			word.push(c);
+		}
+		let mut name = word.as_str();
+		if !link && !angle {
+			if let Some((key, value)) = name.split_once('=')
+				&& key.chars().all(char::is_alphanumeric)
+			{
+				name = value;
+			}
+			name = name.trim_end_matches([':', '!']);
+			if !name.ends_with("/..") && !name.ends_with("/.") {
+				name = name.trim_end_matches('.');
+			}
+			if name.starts_with('_') && name.ends_with('_') {
+				name = name.trim_matches('_');
+			}
+		}
+		if name.contains(['/', '%']) {
+			paths.extend(resolve(name));
+		}
+	}
+	paths
+}
+
+/// Normalize lexically, including canceled directories that need not exist.
+fn resolve(name: &str) -> Option<(PathBuf, bool)> {
+	let name = unescape(name.split(['#', '?']).next()?);
+	if name.split('/').next()?.contains(':') || name.starts_with('\\') {
+		return None;
+	}
+	let directory = matches!(name.rsplit('/').next()?, "" | "." | "..");
+	["design/tasks", ""].into_iter().find_map(|base| {
+		let mut path = PathBuf::from(base);
+		for part in Path::new(&name).components() {
+			match part {
+				Component::Normal(name) => path.push(name),
+				Component::ParentDir if path.pop() => {}
+				Component::CurDir => {}
+				_ => return None,
+			}
+		}
+		path.starts_with(PREFIX).then_some((path, directory))
+	})
 }
 
 /// Decode percent-escaped bytes after removing link punctuation and fragments.
@@ -74,10 +94,8 @@ fn unescape(name: &str) -> String {
 	let mut parts = name.split('%');
 	let mut bytes = parts.next().unwrap().as_bytes().to_vec();
 	for part in parts {
-		if let Some(byte) = part
-			.get(..2)
-			.and_then(|digits| u8::from_str_radix(digits, 16).ok())
-		{
+		let digits = part.get(..2).unwrap_or("");
+		if let Ok(byte) = u8::from_str_radix(digits, 16) {
 			bytes.push(byte);
 			bytes.extend_from_slice(&part.as_bytes()[2..]);
 		} else {
@@ -173,17 +191,17 @@ fn check(root: &Path, notes: &str) -> (usize, Vec<String>) {
 	assert!(!paths.is_empty(), "no cited reproductions found");
 	let mut failures = Vec::new();
 	let mut checked = BTreeSet::new();
-	for path in paths {
+	for (path, directory) in paths {
 		let full = root.join(&path);
-		if !full.exists() {
-			failures.push(format!("{} doesn't exist", path.display()));
+		if !full.exists() || (directory && !full.is_dir()) {
+			let suffix = if directory { "/" } else { "" };
+			failures.push(format!("{}{suffix} doesn't exist", path.display()));
 			continue;
 		}
 		for program in programs(&full) {
-			if !checked.insert(program.clone()) {
-				continue;
-			}
-			if let Some(message) = failure(&program) {
+			if checked.insert(program.clone())
+				&& let Some(message) = failure(&program)
+			{
 				let shown = program
 					.strip_prefix(root)
 					.unwrap_or(&program)
@@ -218,7 +236,7 @@ fn local_citations_ignore_prose_and_unrelated_links() {
 			"examples/",
 			"make.py"
 		]
-		.map(|name| Path::new(PREFIX).join(name))
+		.map(|name| (Path::new(PREFIX).join(name), name.ends_with('/')))
 		.into()
 	);
 }
@@ -271,7 +289,7 @@ fn markup_preserves_the_complete_local_target() {
 	] {
 		assert_eq!(
 			cited(citation),
-			[Path::new(PREFIX).join("a_b.fa")].into(),
+			[(Path::new(PREFIX).join("a_b.fa"), false)].into(),
 			"{citation}"
 		);
 	}
@@ -281,7 +299,7 @@ fn markup_preserves_the_complete_local_target() {
 	] {
 		assert_eq!(
 			cited(citation),
-			[Path::new(PREFIX).join("a case.fa")].into()
+			[(Path::new(PREFIX).join("a case.fa"), false)].into()
 		);
 	}
 }
@@ -303,6 +321,8 @@ fn expand_folders_before_selecting_package_sources() {
 		"design/reviews/repros/sample/examples/broken.fa",
 		"[file](../reviews/repros/sample/examples/broken.fa)",
 		"[folder](../reviews/repros/sample/examples/)",
+		"[file](../reviews/./repros/sample/examples/broken.fa)",
+		"[file](../%72eviews/repr%6Fs/sample/examples/broken.fa)",
 	] {
 		let (count, failures) = check(root, &format!("design/reviews/repros/sample/ {citation}"));
 		assert_eq!(count, 2, "{citation}");
@@ -315,18 +335,82 @@ fn expand_folders_before_selecting_package_sources() {
 
 #[test]
 fn group_members_must_exist_even_when_their_parent_is_cited() {
-	for folder in ["(utils)", "%28utils%29"] {
+	for folder in ["(utils)", "%28utils%29", r"\(utils\)"] {
 		let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
 		let notes = format!(
 			"design/reviews/repros/alpha-workers/keys-import/ \
-			[file](../reviews/repros/alpha-workers/keys-import/library/{folder}/missing.fa)"
+			[file](../reviews/./repros/alpha-workers/keys-import/library/{folder}/missing.fa) \
+			[artifact](x/../../reviews/repros/alpha-workers/keys-import/missing.py)"
 		);
 		let (_, failures) = check(&root, &notes);
 		assert_eq!(
 			failures,
 			[
-				"design/reviews/repros/alpha-workers/keys-import/library/(utils)/missing.fa doesn't exist"
+				"design/reviews/repros/alpha-workers/keys-import/library/(utils)/missing.fa doesn't exist",
+				"design/reviews/repros/alpha-workers/keys-import/missing.py doesn't exist"
 			]
 		);
+	}
+}
+
+#[test]
+fn resolve_each_component_before_testing_scope() {
+	for prefix in [
+		"../reviews/repros",
+		"../../design/reviews/repros",
+		"design/reviews/repros",
+	] {
+		let path = format!("{prefix}/sample/bad.fa");
+		let parts: Vec<_> = path.split('/').collect();
+		for index in 0..parts.len() {
+			for detour in [".", "x/..", "%2e", "x/%2E%2e"] {
+				let mut changed = parts.clone();
+				changed.insert(index, detour);
+				let link = format!("[file]( {}#L2 \"title\")", changed.join("/"));
+				assert_eq!(
+					cited(&link),
+					[(Path::new(PREFIX).join("sample/bad.fa"), false)].into(),
+					"{link}"
+				);
+			}
+		}
+	}
+}
+
+#[test]
+fn unrelated_destinations_do_not_contain_citations() {
+	for prefix in [
+		"note.md?file=",
+		"other#file=",
+		"../../../",
+		"file:",
+		"https://example.org/",
+		"/",
+		"../reviews/repros-more/",
+		"outside/(",
+	] {
+		let notes = format!("[other]({prefix}design/reviews/repros/bad.fa)");
+		assert!(cited(&notes).is_empty(), "{notes}");
+	}
+}
+
+#[test]
+fn a_file_cannot_satisfy_a_directory_citation() {
+	let repository = tempfile::tempdir().unwrap();
+	let folder = repository.path().join(PREFIX);
+	fs::create_dir_all(&folder).unwrap();
+	fs::write(folder.join("ok.fa"), "console.log(1)").unwrap();
+	let file = "design/reviews/repros/ok.fa";
+	for suffix in ["/", "/.", "/tmp/..", "%2F"] {
+		for notes in [
+			format!("{file} {file}{suffix}"),
+			format!("{file}{suffix} {file}"),
+		] {
+			assert_eq!(
+				check(repository.path(), &notes),
+				(1, vec![format!("{file}/ doesn't exist")]),
+				"{notes}"
+			);
+		}
 	}
 }

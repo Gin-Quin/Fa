@@ -1,0 +1,28 @@
+---
+status: todo
+priority: P1
+milestone: alpha
+area: Generics
+tags: [generics, unions, checks, recursion, tests]
+---
+
+# Reject recursive type applications that change their own arguments
+
+The [recursive type rules](../../documentation/types/unions.md#unions-and-recursion) require a recursive reference to preserve its own parameters. Check each of these separately. On `8cf0cddbc` the checker accepts all three.
+
+```fa
+type Grow<Item> = Union { Data = Item, Next = Grow<Array<Item>> }
+```
+
+```fa
+type Left<Item> = Union { Data = Item, Next = Right<Item> }
+type Right<Value> = Union { Data = Value, Next = Left<Array<Value>> }
+```
+
+```fa
+type Swap<A, B> = Errors { Data = A, Next = Swap<B, A> }
+```
+
+Report `GN020` at the offending application before attempting to expand the changed arguments. The equivalent record already reports this diagnostic. Eagerly [completing pending members](Complete%20pending%20union%20payloads%20before%20publishing%20types.md) can otherwise generate ever larger applications even when the program never constructs a value.
+
+Check both declaration orders, changes on either edge, aliases, defaults, fixed arguments, separate units and both package analysis paths. Keep identity recursion, mutual recursion forwarding the same arguments under different parameter names and ordinary nested applications outside the declaration legal. Retain the existing type function diagnostics.

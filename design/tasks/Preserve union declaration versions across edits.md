@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Ownership
@@ -35,3 +35,5 @@ export function = () => {}
 For the opposite result, omit `C` and `Extra`, use `Named.Both` in place of `Extra.One`, and set the target slot to `B`. Start with just `x` in `Both` and add `y`. A reused check can keep the error on a valid call. Check both signs of the member relation directly and in both edit orders. Retain the previous answers for the previous analysis.
 
 When checking [every record alternative](Reject%20ambiguous%20union%20choices%20inside%20record%20fields.md), repeat the first pair with `zz` instead of `z`. In the second pair start with `A | B` as the slot and switch to `B` while adding `y`. Both files in that pair are legal. Keeping `A | B` instead requires `TY041` only when both fields are present. Check undo and replay with one and three analysis threads.
+
+In the `zz`, switched target and switched declaration order cases, retain a reused session with a single rechecked file. Keeping only the first completed list also fails previously correct checks on the first edit and replay. Replacing the list in place can invalidate the answers retained by the old report. Check simultaneous old and new members, parent relations, aliases, bounds and imports. Equal definitions must still share results.

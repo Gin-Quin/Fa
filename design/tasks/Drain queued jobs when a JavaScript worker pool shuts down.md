@@ -19,3 +19,5 @@ Close a pool with one busy worker and no backlog. Expire the assignment before d
 Check [effects visible on return](Wait%20for%20admitted%20JavaScript%20pool%20work%20before%20shutdown%20returns.md) separately, including a pool with no queued jobs. Verify that every accepted job can still complete when its result is awaited after shutdown.
 
 Also exercise [a large queue of immediate jobs](Dispatch%20immediate%20JavaScript%20pool%20jobs%20without%20growing%20the%20call%20stack.md). The dispatch failure on Node already occurs before shutdown.
+
+Check a cancelled caller before and after close. With an active method reply held and B queued, cancelling before close can start B prematurely. Closing first can discard B. Keeping the queue alone can also start B before the active method returns. Verify both orders together with [the worker release rule](Wait%20for%20a%20cancelled%20JavaScript%20pool%20call%20to%20release%20its%20worker.md). Until both hold, a private drain change cannot ship alone. [Implicit close on owner loss](Shut%20down%20JavaScript%20worker%20pools%20when%20their%20owner%20is%20destroyed.md) must use that same drain.

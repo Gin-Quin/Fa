@@ -1,0 +1,23 @@
+use { WorkerPool, AtomicInteger } = std.concurrency
+
+async function main = () => {
+	mutable jobs = do {
+		mutable pool = WorkerPool<Member> {
+			count = 1
+			state = Member { count = 0 }
+			maxQueueSize = 2
+		}
+		mutable gate = AtomicInteger { value = 0 }
+		let first = await pool.submit((member) => await member.hold(gate))
+		while gate.load() == 0 { await Task.yield() }
+		let second = await pool.submit((member) => await member.number())
+		let third = await pool.submit((member) => await member.number())
+		gate.add(1)
+		[first, second, third]
+	}
+	console.log(await jobs.take(0) catch _ => -1)
+	console.log(await jobs.take(0) catch _ => -1)
+	console.log(await jobs.take(0) catch _ => -1)
+}
+
+await main()

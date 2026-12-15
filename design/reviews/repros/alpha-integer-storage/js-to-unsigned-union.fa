@@ -1,0 +1,5 @@
+let original: UInt8 | String = 255
+let widened: UInt64 | String = original
+let expected: UInt64 = 255
+console.log(widened is UInt64, widened == expected)
+if widened is UInt64 { console.log(widened) }

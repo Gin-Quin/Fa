@@ -1,0 +1,3 @@
+let map: Map<Int64, Int64> = [(1, 11)]
+let typed: Int64 = 11
+console.log(map.get(1) == 11, map.get(1) == typed)

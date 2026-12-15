@@ -1,0 +1,4 @@
+function constant = <Item: Integer>(value: Item): Map<Integer, Item> => [(0, value)]
+let typed: Int64 = 7
+let result: Map<Integer, Int64> = constant<Int64>(typed)
+console.log(result.get(0) == typed)

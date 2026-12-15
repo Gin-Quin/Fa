@@ -12,5 +12,8 @@ tags:
 
 # Compare optional wide integers on JavaScript
 
-**JavaScript optional wide-integer equality.**
-The pre-scalar64 compiler (`574bcf21`) fails `let map: Map<Int64, Int64> = [(1, 11)]` followed by `assert map.get(1) == 11`, printing equal-looking 11 operands. Preserve numeric equality across the optional BigInt-backed Int64 and Integer representations; explicitly typed Int64 expectations already pass. Add the optional/narrow and unsigned cases to JS regression coverage. Also preserve wide literal representation inside generic integer constructors: `design/reviews/repros/collections-maps/js-generic-wide-literal/main.fa` instantiates a constant `Map<UInt32,V>` with `V = Int64` but stores a Number, so `held == Int64(7)` fails with equal-looking operands on Bun/Node/web. This predates the native map fixes; reproduce with `fa run <path>`.
+[Look up an Int64 in a map](../reviews/repros/alpha-integer-storage/compare-optional.fa) and compare the optional result with 11 and an explicitly typed `Int64` of the same value. On `0d4542476`, Bun and Node print `false true`. Native O0 and O3 print the expected `true true`. The comparison with a literal already failed on `574bcf21`.
+
+The same issue affects [an Int64 or String](../reviews/repros/alpha-integer-storage/compare-wide.fa) and [a UInt64 or String](../reviews/repros/alpha-integer-storage/compare-unsigned.fa). Expect `true true true`. On both JavaScript engines the type test and typed comparison succeed, but the literal comparison fails. Both comparisons of a plain Int64 already succeed. Check the absent alternative, narrower types and unequal values too.
+
+Keep equality independent of [converting the member itself](Convert%20integer%20members%20between%20JavaScript%20union%20representations.md) and [constructing constants of a generic type](Represent%20integer%20literals%20at%20their%20generic%20width%20on%20JavaScript.md).

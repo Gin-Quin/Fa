@@ -1,0 +1,6 @@
+function wider = (value: Int64 | String): Integer | String => value
+let original: Int64 | String = -9
+let widened: Integer | String = wider(original)
+let expected: Integer = -9
+console.log(widened is Integer, widened == expected)
+if widened is Integer { console.log(widened) }

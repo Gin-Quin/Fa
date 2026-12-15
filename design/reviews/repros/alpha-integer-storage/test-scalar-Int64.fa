@@ -1,0 +1,4 @@
+function constant = <Item: Integer>(): Item => 7
+let typed: Int64 = 7
+let result: Int64 = constant<Int64>()
+console.log(result == typed)

@@ -1,0 +1,5 @@
+let original: Integer | String = -9
+let widened: Int64 | String = original
+let expected: Int64 = -9
+console.log(widened is Int64, widened == expected)
+if widened is Int64 { console.log(widened) }

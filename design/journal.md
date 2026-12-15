@@ -1218,3 +1218,17 @@ The [task CLI](../AGENTS.md#task-cli) and [Obsidian views](tasks.base) now inclu
 [Global synchronization payloads](tasks/Remap%20global%20Sync%20payloads.md) already survive publication and substitution. The original regressions passed, including the cross-file generic factory on Bun and native.
 
 The task-borrow regressions for [function values](tasks/Track%20task%20facts%20through%20function%20values.md), [captured locals](tasks/Track%20tasks%20borrowing%20captured%20locals.md) and [returned holders](tasks/Track%20tasks%20inside%20returned%20holders.md) also passed on `1a904fba1`. The analyzer rejected all four scope escapes with `CONC018`. Both positive fixtures printed the expected values on Bun and native.
+
+## 2026-12-15 — Native scheduling, worker messages and the static helper
+
+A native executor [checks completed worker calls](tasks/Investigate%20intermittent%20native%20worker%20deadlocks.md) before declaring a deadlock. A producer publishes a complete wake. The destination [withdraws it once](tasks/Unlink%20a%20cancelled%20native%20wake%20exactly%20once.md) so cancelling one task preserves its neighbors.
+
+[JavaScript worker messages](tasks/Preserve%20deeply%20nested%20JavaScript%20worker%20values.md) preserve shared handles and deeply nested values on the way to a worker and back. Ordinary record fields can share names with the transport's metadata.
+
+The [static helper](tasks/Link%20the%20native%20helper%20with%20static%20LLVM.md) links the ORC JIT. [Separating the public command](tasks/Keep%20LLVM%20out%20of%20the%20public%20command.md) and [finding installed tools](tasks/Resolve%20bundled%20tools%20relative%20to%20the%20installation.md) remain open.
+
+The [backtrace measurements](tasks/Preserve%20file%20and%20line%20information%20in%20backtraces.md) support keeping line tables. The existing [native error printer](tasks/Print%20native%20errors%20with%20Mutex%20payloads.md) prints an opaque mutex in both constructed and caught errors.
+
+In ten alternating runs at `-O3`, one million consecutive yields took a median 82.0 ms at `890b04cb9` and 87.4 ms at `800260f04`. Draining an empty queue now performs an atomic exchange.
+
+Validation of `5fff5e1ba` passed 1,711 workspace tests with nine ignored, the full reference and string suites, the analyzer boundary, 367 JavaScript runtime tests, the website checks and the build without LLVM. Valgrind at `-O0` reported 1,588 clean programs, 19 expected results and 62 annotated build exclusions. The four changed worker programs passed native leak and Valgrind checks at both optimization levels. The executor passed ASan and UBSan. Three worker programs produced the expected results in 72,000 runs across one and four cores. The static pair passed version, check and native JIT in an isolated Linux environment without installed LLVM or Bun.

@@ -1,0 +1,9 @@
+type Row = { slots: Map<String, Integer> }
+export function = () => {
+	mutable rows = [Row { slots = [("a", 3)] }]
+	use item = rows[-1]
+	if (item.slots).includes("a") {
+		item.slots.delete("a")
+		console.log(item.slots["a"])
+	}
+}

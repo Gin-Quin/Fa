@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Types
@@ -41,3 +41,5 @@ Check work added by projection at increasing alias depths, loop retries and equa
 Determine whether the steps of a path can be repeated as each step is interned. Recheck live origins, bounds and the current binding on each use. Include two nested optional receivers when testing replacement through different views. Prove the surviving inline alias still reads the new length, and check the exact refusal on the old element. Retain the unrelated [optional reference case](Preserve%20field%20aliases%20below%20narrowed%20optionals.md).
 
 Exercise every index category in the path test. A nonrepeatable ancestor must keep its descendants nonrepeatable even when later steps are exact. Reuse an existing path and insert it in either order with its projected counterpart. Keep both cases in the same checks as the deep aliases.
+
+A [negative index](../reviews/repros/alpha-projections/binding-private-map.fa) and a [binding with two possible origins](../reviews/repros/alpha-projections/binding-joined-map.fa) can each support a local key test. Deleting the tested key must invalidate that test, even when the proof belongs to the binding alone. The parent at `eb293c146` gives `E-ERR-3` on both final reads. A private revision accepted both, and the negative-index case printed `undefined` on Bun and Node. Keep a guarded read without the deletion valid. Test a write through the same name or another name for possible storage, a disjoint sibling and a known index. Cover repeated lookups, reseating, loop retries and nested collection fields.

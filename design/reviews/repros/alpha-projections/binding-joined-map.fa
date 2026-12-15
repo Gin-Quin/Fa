@@ -1,0 +1,11 @@
+type Row = { slots: Map<String, Integer> }
+function probe = (choose: Boolean) => {
+	mutable rows = [Row { slots = [("a", 3)] }, Row { slots = [("a", 5)] }]
+	mutable use item = rows[0]
+	if choose { reuse item = rows[1] }
+	if (item.slots).includes("a") {
+		item.slots.delete("a")
+		console.log(item.slots["a"])
+	}
+}
+export function = () => probe(true)

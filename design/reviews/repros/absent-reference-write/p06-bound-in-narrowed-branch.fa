@@ -1,3 +1,4 @@
+-- refused: REF006
 function run = (index: Integer): String => {
 	mutable values: Array<Integer?> = [1, 2]
 	mutable use slot = values.get(index)

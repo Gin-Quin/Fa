@@ -1,0 +1,15 @@
+---
+status: todo
+priority: P1
+milestone: alpha
+area: Tasks
+tags: [tasks, javascript, concurrency, workers, cancellation]
+---
+
+# Wait for a cancelled JavaScript pool call to release its worker
+
+[Start two jobs](../reviews/repros/alpha-workers/drain/cancel-active.fa) with one worker. An atomic [gate](../reviews/repros/alpha-workers/drain/Member.worker.fa) holds the first method. The second submitted function increments a counter on entry, before calling the worker. Cancel the first job and yield while its method is still held.
+
+On `1a904fba1` and `5fff5e1ba`, Bun and Node print 1 before the gate opens. The second function has already started. Native prints 0 at both optimization levels. After the gate opens all four runs print 2 for the worker state and 1 for the counter. Without cancellation, all four print 0 before opening the gate, then 1, 2 and 1.
+
+A submitted function needs a [free worker](../../documentation/advanced/concurrency.md#3-worker-pools). Cancelling the caller's wait does not free a worker that is still executing a method. Release each worker exactly once after the operation finishes. Test both orders of cancellation and return, failure, a cancelled job still waiting in the queue, a second free worker and a replacement after a timeout. Preserve timely progress for unrelated jobs.

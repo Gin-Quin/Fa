@@ -1,0 +1,15 @@
+use { Channel } = std.concurrency
+async function main = () => {
+	mutable values = Channel<None> { capacity = 1 }
+	console.log(values.trySend(none))
+	console.log(values.tryReceive())
+	console.log(values.trySend(none))
+	console.log(await values.receive())
+	await values.send(none) catch _ => return
+	console.log(await values.receive())
+	console.log(values.trySend(none))
+	values.close()
+	console.log(await values.receive())
+	console.log(await values.receive())
+}
+await main()

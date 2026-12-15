@@ -1,0 +1,36 @@
+use { Channel, Mutex, WorkerPool } = std.concurrency
+async function submit = (gate: Channel<Integer>, started: Channel<Integer>, old: Channel<Integer>) => {
+	mutable pool = WorkerPool<Member> { count = 1, timeout = 300 }
+	mutable box = Mutex<Array<WorkerPool<Member>>> { value = [] }
+	let first = await pool.submit((worker) => {
+		let value = await worker.run(started, gate)
+		do {
+			let guard = await box.lock()
+			console.log("jobs", guard.value.length)
+		}
+		Token { release = old, value = value }
+	})
+	console.log((await started.receive()) ?? 0)
+	let running = await pool.submit((worker) => {
+		let got = await worker.run(started, old)
+		console.log("received", got)
+		got
+	})
+	do {
+		mutable guard = await box.lock()
+		guard.value.push(pool)
+	}
+	console.log((await first).value catch _ => -1)
+	console.log((await started.receive()) ?? 0)
+	running.cancel()
+}
+async function main = () => {
+	mutable started = Channel<Integer> { capacity = 1 }
+	mutable gate = Channel<Integer> { capacity = 1 }
+	mutable old = Channel<Integer> { capacity = 1 }
+	await submit(gate, started, old)
+	await gate.send(43) catch _ => {}
+	await std.time.sleep(300)
+	console.log("end")
+}
+await main()

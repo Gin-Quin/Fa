@@ -1,0 +1,7 @@
+use { Channel } = std.concurrency
+export type = {
+	async function run = (self, started: Channel<Integer>, gate: Channel<Integer>): Integer => {
+		await started.send(1) catch _ => {}
+		(await gate.receive()) ?? 0
+	}
+}

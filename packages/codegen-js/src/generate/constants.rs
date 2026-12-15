@@ -199,10 +199,11 @@ impl Generator<'_> {
 							.iter()
 							.find(|field| types.syms.resolve(field.name) == &**name)
 							.map_or(TypeId::UNKNOWN, |field| field.ty);
-						let key = if is_identifier(name) {
-							name.to_string()
+						let property = Self::property(name);
+						let key = if is_identifier(&property) {
+							property
 						} else {
-							js::string_literal(name)
+							js::string_literal(&property)
 						};
 						Some(format!(
 							"{key}: {}",

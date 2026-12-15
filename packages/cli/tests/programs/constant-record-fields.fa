@@ -1,0 +1,42 @@
+type Model = { constructor: Integer, __proto__: Integer, toString: Integer }
+static object = Model { constructor = 1, __proto__ = 2, toString = 3 }
+function show = (value: Model) => console.log(value.constructor, value.__proto__, value.toString)
+show(object)
+show(copy object)
+show(Model { constructor = 4, __proto__ = 5, toString = 6 })
+-- prints: 1 2 3
+-- prints: 1 2 3
+-- prints: 4 5 6
+
+type Nested = { valueOf: Model, count: Integer }
+type Other = { label: String, count: Integer }
+static nested = Nested { valueOf = object, count = 7 }
+function inspect = (value: Nested | Other) => {
+	console.log(value is Nested, value is Other, value.count)
+	if value is Nested {
+		show(value.valueOf)
+	}
+}
+inspect(copy nested)
+inspect(Other { label = "other", count = 8 })
+-- prints: true false 7
+-- prints: 1 2 3
+-- prints: false true 8
+
+type First = { hasOwnProperty: "first" }
+type Second = { hasOwnProperty: "second" }
+function distinguish = (value: First | Second) => console.log(value is First, value is Second)
+static first = First { hasOwnProperty = "first" }
+static second = Second { hasOwnProperty = "second" }
+distinguish(first)
+distinguish(second)
+-- prints: true false
+-- prints: false true
+
+type Counter = {
+	#count: Integer = 9
+
+	function current = (self): Integer => self.#count
+}
+static counter = Counter {}
+console.log(counter.current()) -- prints: 9

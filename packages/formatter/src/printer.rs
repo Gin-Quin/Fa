@@ -1986,14 +1986,33 @@ impl<'a> Printer<'a> {
 		};
 		let mut arguments: Vec<Document<'a>> =
 			parameters.iter().map(|item| self.node(*item)).collect();
-		// A wrapped argument can shorten the fit test enough to rejoin a split call.
-		// Keep an inline nested hug unless the call itself was split at the opening.
+		// A break before the selected body can shorten a previously rejected hug.
+		// The body itself was free to break, so follow the same boundary as BreakLast.
+		let prefix_breaks = |argument: &Document| {
+			use Document::{Concat, Group, Indent, Text};
+			let Concat(parts) = argument else {
+				return !matches!(argument, Group { .. }) && argument.has_broken_group();
+			};
+			let starts_with_break = |body: &Document| matches!(body, Concat(inner) if matches!(inner.first(), Some(HardLine)));
+			let prefix = match parts.as_slice() {
+				[prefix @ .., Group { .. }] => prefix,
+				[prefix @ .., Indent(body), HardLine, Text(_)] if starts_with_break(body) => prefix,
+				_ => return argument.has_broken_group(),
+			};
+			// A comment on the opening bracket only forces the body to break.
+			prefix
+				.iter()
+				.any(|part| !matches!(part, BreakParent) && part.has_broken_group())
+		};
 		let split = self.has_newline(open + 1, self.start(parameters[0]));
-		let others_break = arguments.iter().enumerate().any(|(position, argument)| {
-			position != hugged_position
-				&& (argument.is_broken() || (split && argument.has_broken_group()))
+		let keep_split = arguments.iter().enumerate().any(|(position, argument)| {
+			if position == hugged_position {
+				split && prefix_breaks(argument)
+			} else {
+				argument.is_broken() || (split && argument.has_broken_group())
+			}
 		});
-		if !others_break {
+		if !keep_split {
 			// the arguments are in both layouts: shared, never copied, else the document of
 			// nested calls (`f({ a = g({ … }) })`) would double at each level
 			arguments = arguments.into_iter().map(Document::shared).collect();
@@ -2005,7 +2024,7 @@ impl<'a> Printer<'a> {
 				standard.push(Line);
 			}
 			// a shared document is cloned in constant time
-			standard.push(if others_break {
+			standard.push(if keep_split {
 				std::mem::replace(argument, Document::empty())
 			} else {
 				argument.clone()
@@ -2025,9 +2044,9 @@ impl<'a> Printer<'a> {
 				SoftLine,
 				")",
 			],
-			others_break,
+			keep_split,
 		);
-		if others_break {
+		if keep_split {
 			return standard;
 		}
 

@@ -435,6 +435,52 @@ fn the_selected_body_can_wrap_independently() {
 }
 
 #[test]
+fn keeps_a_split_call_when_the_selected_argument_wraps_before_its_body() {
+	fn check(statement: &str, opening: &str) -> String {
+		let source = format!("let result = {statement}\n");
+		let formatted = assert_keeps_comments(&source);
+		assert!(formatted.contains(opening), "{formatted}");
+		assert_formats(&source, &formatted);
+		formatted
+	}
+
+	let subject = "check(count([\n\t1\n]), [2])";
+	let nested = format!("outer(when {subject} is {{ true => 1, else => 2 }})");
+	check(&nested, "outer(\n");
+	let deep = format!("take(\n when {subject} is {{ X => 0 }}\n)");
+	check(&deep, "take(\n");
+	let text = "a".repeat(84);
+	let direct = format!("outer(when check([\"{text}\", \"text\"]) is {{ true => 1, else => 2 }})");
+	check(&direct, "outer(\n");
+	let name = "a".repeat(70);
+	let nested = format!("outer((x) => {{ x }}, f((x: {{ a: V{name}, b: String }}) => {{ x }}))");
+	let formatted = check(&nested, "outer(\n");
+	assert!(formatted.contains("\tf(\n"), "{formatted}");
+	assert!(formatted.contains(") => { x }\n\t)"), "{formatted}");
+	let fields = "a: Integer, b: Integer, c: Integer, d: Integer, e: Integer, f: Integer, g: Integer, h: Integer, i: Integer, j: Integer";
+	let signature = format!("useRow((row: {{ {fields} }}) => {{ row.a }})");
+	check(&signature, "useRow(\n");
+}
+
+#[test]
+fn rejoins_a_split_call_when_only_the_selected_body_breaks() {
+	let text = "x".repeat(94);
+	for body in [
+		format!("[\n\t\"{text}\"\n]"),
+		format!("() => {{ -- note\n\t\"{text}\"\n}}"),
+	] {
+		let source = format!("take(\n{body}\n)\n");
+		let expected = format!("take({body})\n");
+		assert_eq!(assert_keeps_comments(&source), expected);
+		assert_formats(&source, &expected);
+	}
+	let short = "take(\n (\n x: Integer\n ) => { x }\n)\n";
+	assert_formats(short, "take((x: Integer) => { x })\n");
+	let subject = "take(\n when ok is { true => 1, else => 2 }\n)\n";
+	assert_formats(subject, "take(when ok is {\n\ttrue => 1\n\telse => 2\n})\n");
+}
+
+#[test]
 fn breaks_a_long_object() {
 	assert_formats(
 		"let settings = Settings { host = \"localhost\", port = 8080, secure = false, timeout = 30, retries = 5 }\n",

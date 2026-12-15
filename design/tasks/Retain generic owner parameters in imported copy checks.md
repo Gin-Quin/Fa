@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Ownership
@@ -15,3 +15,5 @@ Publish every reachable generic binder and its copy requirements, including thos
 Check the retained interface after removing the source tree. Give a private type and an exported type nested declarations with identical names and layouts, each copying its own parameter. Keep only the reachable parameter. At `2a9245a89` neither requirement survives. Enumerating all nested types in the trial publishes both. Check private namespaces, unrelated edits and declaration order in both package paths.
 
 Add the binders that can be applied through a public declaration path, including the children exposed by an exported alias of a private record. Keep existing signature requirements. A public function can return a private type whose methods callers use. A hidden sibling with the same spelling must not supply a requirement for the public owner. Check the exact binder after discarding the source tree, including a reused report and an edit to the private sibling.
+
+Distinguish a nested declaration exposed by exporting the alias `Hidden.Shelf` from an alias to `Hidden.Shelf?`. In the first case callers can name the child through the public alias. Retain its own copy witness. In the second, a private change cannot make a child application available through the optional. At `ed4fae1fc` the first path loses a required check and editing the second causes unnecessary importer checks. Verify each public path against the language's member lookup and check reuse with both incremental entry points.

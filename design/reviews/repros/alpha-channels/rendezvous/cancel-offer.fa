@@ -1,0 +1,20 @@
+use { Channel } = std.concurrency
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable values = Channel<Integer> { capacity = 1 }
+mutable gate = Channel<Task<Void>> { capacity = 0 }
+async function child = () => {
+	ready.trySend(true)
+	await values.send(1) catch _ => return
+}
+async function owner = () => {
+	let job = start child()
+	await gate.send(job) catch _ => return
+}
+values.trySend(0)
+let parent = start owner()
+await ready.receive()
+parent.cancel()
+console.log(values.tryReceive())
+console.log(values.tryReceive())
+values.close()
+gate.close()

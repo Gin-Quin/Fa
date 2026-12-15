@@ -5,6 +5,8 @@ milestone: alpha
 area: Tasks
 depends-on:
   - "[[Cancel tasks held in local collections on JavaScript]]"
+  - "[[Destroy undelivered channel items on JavaScript]]"
+  - "[[Keep a delivered channel item until the JavaScript receiver resumes]]"
 tags: [tasks, javascript, channels, concurrency, tests]
 ---
 

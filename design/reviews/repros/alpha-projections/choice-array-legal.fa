@@ -1,0 +1,10 @@
+type A = { x: Integer }
+type B = { y: Integer }
+type AB = { x: Integer, y: Integer }
+type Box<Item> = { slot: Item }
+function accept = (item: Array<Box<AB | String>>) => console.log(item)
+function probe = (item: { entries: Array<Box<AB>> }) => {
+	let view: { entries: Array<Box<AB | String>> } = copy item
+	console.log(view)
+}
+export function = () => { probe({ entries = [Box<AB> { slot = AB { x = 1, y = 2 } }] }) }

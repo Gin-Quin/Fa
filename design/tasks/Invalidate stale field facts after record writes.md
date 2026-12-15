@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Types
@@ -37,3 +37,5 @@ The first storage trial corrected direct reads but introduced a refusal on `box.
 A stable loop binding can use its own test even without a known collection index. Other bindings and repeated lookups at unknown indices cannot inherit that proof. A possible write through another name can invalidate it. Clear it on the next iteration or reseat. Keep the existing protection of a held map entry against replacement through an unknown key. Check both the valid [field interval](../../packages/analyzer/tests/cases/flow/text-and-field-narrowing.fa) and the [held map refusal](../../packages/analyzer/tests/cases/values/05-declarations-and-assignment/assignment-held-map-parameter.fa). Check field identity and exact effects before transferring the value. Land together after the assignment checks pass.
 
 Check work added by projection at increasing alias depths, loop retries and equal-width batches. Keep the cost of building and comparing a path bounded by the work on the corresponding direct path. In the first revision that restored the loop and held-map controls, the extra instruction count grew from about 0.35 to 1.04 to 3.50 million at depths 16, 32 and 64. Also cross the original and a typed payload alias when replacing a nested record. A reference to an inline field can remain valid while a reference to an earlier collection element cannot.
+
+Determine whether the steps of a path can be repeated as each step is interned. Recheck live origins, bounds and the current binding on each use. Include two nested optional receivers when testing replacement through different views. Prove the surviving inline alias still reads the new length, and check the exact refusal on the old element. Retain the unrelated [optional reference case](Preserve%20field%20aliases%20below%20narrowed%20optionals.md).

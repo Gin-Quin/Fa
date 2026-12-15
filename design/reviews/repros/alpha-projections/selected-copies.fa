@@ -1,0 +1,11 @@
+type A = { x: Integer }
+type B = { y: Integer }
+type AB = { x: Integer, y: Integer }
+function probe = (item: { slot: AB }) => {
+	use first: { slot: A } = item
+	use second: { slot: B } = item
+	let ua: { slot: A | B } = copy first
+	let ub: { slot: A | B } = copy second
+	console.log(ua, ub, ua == ub, ub == ua)
+}
+export function = () => probe({ slot = AB { x = 1, y = 2 } })

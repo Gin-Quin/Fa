@@ -1,0 +1,10 @@
+type Detail = { before: Integer, public: Integer }
+type Summary = { public: Integer }
+type Wide = { slot: Detail }
+type Small = { slot: Detail | String }
+function printSmall = (value: Small) => console.log(value)
+function show = (value: Wide) => {
+	use alias: Small = value
+	printSmall(alias)
+}
+export function = () => show(Wide { slot = Detail { before = 9, public = 3 } })

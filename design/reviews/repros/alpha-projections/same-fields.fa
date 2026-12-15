@@ -1,0 +1,11 @@
+type Detail = { before: Integer, public: Integer }
+type Summary = { public: Integer }
+type Wide = { before: Integer, slot: Detail }
+type Small = { slot: Detail | String }
+type Other = { slot: Detail }
+function show = (value: Wide) => {
+	use a: Small = value
+	use b: Other = value
+	console.log(a == b)
+}
+export function = () => show(Wide { before = 11, slot = Detail { before = 9, public = 3 } })

@@ -1,0 +1,10 @@
+type Detail = { before: Integer, public: Integer }
+type Summary = { public: Integer }
+type Wide = { hidden: Integer, slot: Detail }
+type Small = { slot: Summary | String }
+function show = (x: Wide, y: Wide) => {
+	use a: Small = x
+	use b: Small = y
+	console.log(a, a == b, b == a)
+}
+export function = () => show(Wide { hidden = 42, slot = Detail { before = 9, public = 3 } }, Wide { hidden = 41, slot = Detail { before = 8, public = 3 } })

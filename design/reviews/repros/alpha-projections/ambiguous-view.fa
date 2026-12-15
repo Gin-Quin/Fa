@@ -1,0 +1,8 @@
+type A = { x: Integer }
+type B = { y: Integer }
+type AB = { x: Integer, y: Integer }
+function probe = (item: { slot: AB }) => {
+	use alias: { slot: A | B } = item
+	console.log(alias)
+}
+export function = () => probe({ slot = AB { x = 1, y = 2 } })

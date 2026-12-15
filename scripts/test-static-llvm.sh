@@ -23,19 +23,36 @@ for binary in fa fa-native; do
 	libraries=$(ldd "$release/$binary")
 	[[ $libraries != *libLLVM* ]] || fail "$binary depends on shared LLVM"
 	[[ $libraries != *"not found"* ]] || fail "$binary has missing shared libraries"
+	"$LLVM_SYS_181_PREFIX/bin/llvm-nm" -C --defined-only "$release/$binary" > "$binary.symbols"
+	grep -E ' [Tt] main$' "$binary.symbols" >/dev/null || fail "Missing main in $binary (stripped?)"
 done
+grep -E ' [Tt] LLVMOrcCreateLLJIT$' fa-native.symbols >/dev/null || fail "Missing LLJIT in fa-native"
+grep -E ' [Tt] llvm::' fa-native.symbols >/dev/null || fail "Missing LLVM in fa-native"
+# Even without a shared library, archive members can bring in LLVM initializers.
+if grep -E '(^|[^[:alnum:]_])(llvm|fa_codegen_llvm|inkwell|llvm_sys)::| [[:alpha:]] _?LLVM[A-Z][[:alnum:]_]*$' fa.symbols > matches; then
+	head matches >&2
+	fail "The public command contains LLVM symbols"
+else
+	[[ $? == 1 ]] || fail "Cannot inspect fa symbols"
+fi
 
 # Check the public command with no helper beside it or on PATH.
 cp "$release/fa" .
 echo 'console.log("hello")' > main.fa
 PATH="$PWD" ./fa version
 PATH="$PWD" ./fa check main.fa
+if PATH="$PWD" ./fa run --target=native main.fa 2> missing; then
+	fail "Native execution succeeded without fa-native"
+fi
+grep -F 'error[CLI009]' missing >/dev/null || fail "Expected CLI009 without fa-native"
 
 cp "$release/fa-native" .
 echo hello > expected
 FA_JIT=1 FA_JIT_TRACE=1 ./fa run --target=native main.fa > actual 2> trace || { cat trace >&2; exit 1; }
 cat trace >&2
 grep -q '^jit: loaded 1 object in ' trace || fail "Expected the native JIT to load one object"
+diff -u expected actual
+FA_JIT=0 ./fa run --target=native main.fa > actual
 diff -u expected actual
 ./fa build main.fa --target=native
 ./build/native/main > actual

@@ -1,0 +1,71 @@
+-- skip-target: wasm native-freestanding
+-- A submit cannot reserve the only slot while its argument needs another job.
+-- file: Member.worker.fa
+export type = {
+	function number = (self): Integer => 42
+}
+-- file: main.fa
+use { WorkerPool, Channel } = std.concurrency
+
+async function work = (member: Type<Member {}>): Integer => await member.number()
+
+async function select = (pool: WorkerPool<Member>, gate: Channel<Integer>) => {
+	let job = await pool.submit(do {
+		console.log("select")
+		let value = await gate.receive()
+		if (value ?? 0) == 1 { return }
+		work
+	})
+	console.log(await job catch _error => -1)
+}
+
+async function checked = (pool: WorkerPool<Member>, index: Integer): Void throws IndexError => {
+	let job = await pool.submit(do {
+		let numbers = [42]
+		console.log(try numbers[index])
+		work
+	})
+	console.log(await job catch _error => -1)
+}
+
+async function main = () => {
+	mutable pool = WorkerPool<Member> { count = 1, maxQueueSize = 1 }
+	mutable gate = Channel<Integer> { capacity = 1 }
+	let waiting = start select(pool, gate)
+	await Task.yield()
+	let signal = await pool.submit(work)
+	await gate.send(await signal) catch _ => {}
+	await waiting
+	let cancelled = start select(pool, gate)
+	await Task.yield()
+	cancelled.cancel()
+	let early = start select(pool, gate)
+	await gate.send(1) catch _ => {}
+	await early
+	await checked(pool, 1) catch _ => console.log("failed")
+
+	let outer = await pool.submit(do {
+		let inner = await pool.submit(work)
+		console.log(await inner)
+		@if std.build.target is "native" {
+			let blocking = pool.submit(work)
+			console.log(await blocking)
+		} @else {
+			let other = await pool.submit(work)
+			console.log(await other)
+		}
+		work
+	})
+	console.log(await outer)
+	pool.shutdown()
+}
+
+await main()
+-- prints: select
+-- prints: 42
+-- prints: select
+-- prints: select
+-- prints: failed
+-- prints: 42
+-- prints: 42
+-- prints: 42

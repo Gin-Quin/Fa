@@ -1,0 +1,76 @@
+-- skip-target: wasm native-freestanding
+-- A busy worker and one queued job leave no room for the next submission.
+-- file: Member.worker.fa
+use { Channel } = std.concurrency
+
+export type = {
+	async function hold = (self, gate: Channel<Integer>): Integer => {
+		let value = await gate.receive()
+		value ?? -1
+	}
+
+	function echo = (self, text: String): String => text
+}
+-- file: main.fa
+use { WorkerPool, Channel } = std.concurrency
+
+type Work = async (Type<Member {}>) => String
+
+function prepare = (number: Integer): Work => {
+	let text = "job {number}"
+	console.log("prepare {number}")
+	(member) => await member.echo(text)
+}
+
+async function submit = (pool: WorkerPool<Member>, number: Integer) => {
+	let job = await pool.submit(prepare(number))
+	console.log(await job catch _error => "failed")
+}
+
+async function main = () => {
+	mutable pool = WorkerPool<Member> { count = 1, maxQueueSize = 1 }
+	mutable gate = Channel<Integer> { capacity = 1 }
+	let busy = await pool.submit((member) => await member.hold(gate))
+	let queued = await pool.submit(prepare(1))
+	let waiting = start submit(pool, 2)
+	await Task.yield()
+	console.log("release")
+	await gate.send(42) catch _ => {}
+	await waiting
+	console.log(await busy)
+	console.log(await queued)
+
+	let held = await pool.submit((member) => await member.hold(gate))
+	let next = await pool.submit(prepare(3))
+	let first = start submit(pool, 4)
+	let second = start submit(pool, 5)
+	await Task.yield()
+	first.cancel()
+	@if std.build.target is "native" {
+		-- Cancelling a queued job grants room before the waiter resumes.
+		next.cancel()
+	}
+	second.cancel()
+	await gate.send(43) catch _ => {}
+	console.log(await held)
+	@if std.build.target is not "native" {
+		let _result = await next
+	}
+	let last = await pool.submit(prepare(6))
+	console.log(await last)
+	pool.shutdown()
+}
+
+await main()
+-- prints: prepare 1
+-- prints: prepare 2
+-- prints: release
+-- prints: job 2
+-- prints: 42
+-- prints: job 1
+-- prints: prepare 3
+-- prints: prepare 4
+-- prints: prepare 5
+-- prints: 43
+-- prints: prepare 6
+-- prints: job 6

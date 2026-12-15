@@ -5015,8 +5015,8 @@ impl<'ctx> Lowering<'_, 'ctx> {
 
 	/// `pool.submit(work)`: a job queued in the pool, which a worker's thread
 	/// takes and runs (the work called with the worker); its frame is the
-	/// task. A place in the queue first (`maxQueueSize`): awaited (in an
-	/// async instance), the task waits for it; else the thread does.
+	/// task. Only ready work may reserve a place in the queue. An awaiting
+	/// coroutine suspends for room. A blocking call waits on its thread.
 	pub(crate) fn pool_submit(
 		&mut self,
 		node: NodeId,
@@ -5033,7 +5033,15 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		if pool.repr == Repr::Never {
 			return Ok(pool);
 		}
+		// Keep the receiver and work on the cleanup stack through the wait.
+		// Evaluating the work can itself submit to this pool or leave the call.
+		let pool = self.own(pool, None)?;
 		let pool = pool.value.expect("a pool").into_pointer_value();
+		let closure = self.expr(work)?;
+		if closure.repr == Repr::Never {
+			return Ok(closure);
+		}
+		let closure = self.own(closure, Some(work))?;
 		// a place in the queue, given back when the call takes a worker
 		if awaited && self.in_coroutine() {
 			let handle = self.coroutine().expect("a coroutine").handle;
@@ -5062,11 +5070,6 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		} else {
 			self.call_runtime("fa_workers_reserve_now", &[pool.into()])?;
 		}
-		let closure = self.expr(work)?;
-		if closure.repr == Repr::Never {
-			return Ok(closure);
-		}
-		let closure = self.owned_as(closure, closure.repr, Some(work))?;
 		let task = self.type_of(node);
 		let (_, ret, throws) = self.task_layout(task, node)?;
 		let work_type = self.type_of(work);
@@ -5098,6 +5101,7 @@ impl<'ctx> Lowering<'_, 'ctx> {
 		self.builder
 			.build_store(destroy_slot, destroy.as_global_value().as_pointer_value())?;
 		// the closure, owned by the job
+		self.unregister(closure);
 		let block = self.allocate(self.usize.const_int(16, false))?;
 		self.builder
 			.build_store(block, closure.value.expect("a function"))?;

@@ -1,0 +1,6 @@
+function same = (value: Integer) => {
+	let map: Map<Int64, Int64> = [(1, 11)]
+	console.log(map.get(1) == value, value == map.get(1), map.get(0) == value)
+}
+same(11)
+same(12)

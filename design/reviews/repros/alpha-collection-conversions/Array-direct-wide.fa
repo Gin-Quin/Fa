@@ -1,0 +1,2 @@
+let out = Array<Integer | String>.from([42])
+console.log(out.length)

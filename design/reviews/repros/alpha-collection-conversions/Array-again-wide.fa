@@ -1,0 +1,6 @@
+function convert = (source: Array<Integer>) => {
+	let out = Array<Integer | String>.from(source)
+	console.log(out.length)
+	console.log(source[0] catch _ => -1)
+}
+convert([42])

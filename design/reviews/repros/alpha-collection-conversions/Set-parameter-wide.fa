@@ -1,0 +1,5 @@
+function convert = (source: Array<Integer>) => {
+	let out = Set<Integer | String>.from(source)
+	console.log(out.size)
+}
+convert([42])

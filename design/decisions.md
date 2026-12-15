@@ -234,6 +234,14 @@ Lead, 2026-11-05. See [async instances](../documentation/advanced/concurrency.md
 
 An awaited call can suspend its caller. A plain call uses the blocking instance where the target supports it. A function that only starts tasks can return without suspending, so inserting a wait at every async call would change when those tasks begin. Keep the distinction through generic functions, adapters and indirect calls.
 
+### Make waits in started call arguments explicit
+
+Fable, 2026-12-15. See [task creation](../documentation/advanced/concurrency.md#tasks).
+
+In asynchronous execution, reject a `start` that selects a parameter default which can suspend. Binding happens before the body is scheduled. Silently using the blocking instance here could keep other ready tasks from running. Deferring the default would change the timing of side effects, errors and cancellation.
+
+With a default of `await load()`, write `start f(await load())` to wait in the caller, or put the wait in the body to let the new task do the loading. Supplying `start f(42)` skips the default. Keep ordinary calls and explicit blocking execution under the existing [calling modes](#one-async-declaration-supports-two-calling-modes).
+
 ### The borrows of tasks follow the task
 
 Fable, 2026-12-06 and 2026-12-11. See [tasks and references](../documentation/advanced/concurrency.md#tasks-and-references).

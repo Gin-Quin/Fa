@@ -3,7 +3,7 @@ status: todo
 priority: P1
 milestone: alpha
 area: Tasks
-depends-on: ["[[Check pattern binding errors through function values]]", "[[Generate awaited parameter defaults in the correct JavaScript instance]]"]
+depends-on: ["[[Check pattern binding errors through function values]]", "[[Generate awaited parameter defaults in the correct JavaScript instance]]", "[[Require explicit arguments for suspending defaults on started calls]]"]
 tags:
   - javascript
   - concurrency

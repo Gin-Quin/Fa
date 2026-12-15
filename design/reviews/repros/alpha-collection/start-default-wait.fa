@@ -1,0 +1,13 @@
+async function load = (): Integer => {
+	console.log("load")
+	await Task.yield()
+	42
+}
+async function show = (value: Integer = await load()) => {
+	console.log(value)
+}
+export async function = () => {
+	let task = start show()
+	console.log("bound")
+	await task
+}

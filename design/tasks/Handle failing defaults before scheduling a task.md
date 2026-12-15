@@ -3,7 +3,7 @@ status: todo
 priority: P1
 milestone: alpha
 area: Tasks
-depends-on: ["[[Check pattern binding errors through function values]]"]
+depends-on: ["[[Check pattern binding errors through function values]]", "[[Require explicit arguments for suspending defaults on started calls]]"]
 tags: [tasks, concurrency, native, javascript, errors]
 ---
 

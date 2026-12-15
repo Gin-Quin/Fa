@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Formatting
@@ -17,3 +17,7 @@ Check the [single-pass rule](../decisions.md#formatting-must-reach-a-fixed-point
 Exercise both ends of a call. Format `run(() => { 1 }, () => f(message, [2]))` after `let result = `, with a quoted string of 86 lowercase x characters in place of `message`. This form is stable on `c823d22e8`. A split in the last argument must not change the first argument's placement on the next pass. Also try a single-parameter block lambda followed by a conditional containing a quoted 75-character string.
 
 In `let result = combine(join(count([1]), message, [2]), [2])`, start a new line after `combine(` and put breaks around the item in the first list. Use a quoted string of 88 lowercase x characters. The first list already forces a break. Check the remaining arguments against their actual columns, including separators and closing punctuation. A second break fits the whole call within 100 columns. Check the same case in a call chain and a first argument containing a sum with another call on its right.
+
+Include `let result = combine(run((x) => { x }, count([1])), [2])` with a break on either side of the first list item. Also put `if ok { message.length } else { 0 }` inside the first vertical list in `combine(count([1]), [2])`, with 76 lowercase x characters in the string literal. Both can change on reformatting even when the longest output line fits. A nested layout must not introduce a new break that changes the surrounding call on the next pass.
+
+Check `let result = join(count([1]), message, [2])` with the same vertical first list and 90, 91 and 92 characters in the string. Check `let result = run((x) => { x }, message).toString()` with 82, 83 and 84. Keep the compact layout through 100 columns. Include following punctuation and accesses in the width check. Once the compact layout fails, use the split call and allow its arguments to choose their own layouts.

@@ -1,0 +1,15 @@
+function bind = (value: Integer): Integer => {
+	console.log("bind", value)
+	value
+}
+async function work = (one: Integer = bind(1), two: Integer = bind(one)) => {
+	console.log("body", one, two)
+}
+async function other = () => console.log("other")
+export async function = () => {
+	let first = start other()
+	let held = start work(bind(4))
+	console.log("bound")
+	await held
+	await first
+}

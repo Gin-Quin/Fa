@@ -1,0 +1,15 @@
+type Failure = Errors { Failed }
+function bind = (): String throws Failure => throw Failure.Failed
+async function body = (label: String = try bind()) throws Failure => {
+	console.log(label)
+	await Task.yield()
+}
+export async function = () => {
+	let earlier = start do { console.log("other") }
+	let child = start body() catch _ => {
+		console.log("binding failed")
+		return
+	}
+	await child catch _ => console.log("body failed")
+	await earlier
+}

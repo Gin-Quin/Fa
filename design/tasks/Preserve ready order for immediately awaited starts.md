@@ -1,8 +1,9 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Tasks
+depends-on: ["[[Evaluate omitted defaults at start time on JavaScript]]", "[[Handle failing defaults before scheduling a task]]"]
 tags: [tasks, concurrency, javascript, native, cancellation]
 ---
 

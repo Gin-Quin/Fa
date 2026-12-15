@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Tasks
@@ -17,3 +17,7 @@ Retire the slot under the pool lock before publishing the timeout or starting a 
 [Let the closer take ownership first](../reviews/repros/alpha-workers/retire-owned/main.fa). It removes a pool with an admitted job from a protected array and shuts down the local owner. This gives the same 101 on `5fff5e1ba` with one or two slots. Ordinary completion or delaying shutdown until after expiration gives 43. Keep this positive program even when the [borrowed shutdown](Require%20ownership%20to%20stop%20a%20borrowed%20handle.md) is refused.
 
 Settle shutdown and replacement together. Shutdown can join only the stable remaining workers after all admitted work is drained and no slot transfer can still change that set. A replacement must have its slot before it can run. Test a queued successor completing before shutdown returns, cancellation during preparation, repeated and concurrent replacement, return racing retirement and final owner drop while the expired body remains blocked. Never make shutdown wait for the already expired body.
+
+[Release the final owner from a cancelled replacement](../reviews/repros/alpha-workers/retire-replaced/main.fa). A captured mutex holds the pool. After the caller returns, the cancelled job finishes on the replacement worker. Its discarded result must print `discard 43` and release the expired job. On `5fff5e1ba` this runs cleanly at both levels. The proposed shutdown in `b8c58bab9` loses the destructor and the native checker reports 21 live blocks at both levels. The last release can occur on a thread that shutdown would otherwise wait for.
+
+[Release on the original worker without a timeout](../reviews/repros/alpha-workers/retire-last-owner/main.fa). This already fails Valgrind at both levels on `5fff5e1ba`. On `b8c58bab9` it prints 1, `jobs 1` and 43 but reports 16 live blocks. Require safe final release from both original and replacement workers. Cover disposal of an unclaimed result, ordinary external shutdown, a later job and multiple slots without waiting for the releasing thread to join itself.

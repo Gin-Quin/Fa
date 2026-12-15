@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Types
@@ -39,3 +39,5 @@ A stable loop binding can use its own test even without a known collection index
 Check work added by projection at increasing alias depths, loop retries and equal-width batches. Keep the cost of building and comparing a path bounded by the work on the corresponding direct path. In the first revision that restored the loop and held-map controls, the extra instruction count grew from about 0.35 to 1.04 to 3.50 million at depths 16, 32 and 64. Also cross the original and a typed payload alias when replacing a nested record. A reference to an inline field can remain valid while a reference to an earlier collection element cannot.
 
 Determine whether the steps of a path can be repeated as each step is interned. Recheck live origins, bounds and the current binding on each use. Include two nested optional receivers when testing replacement through different views. Prove the surviving inline alias still reads the new length, and check the exact refusal on the old element. Retain the unrelated [optional reference case](Preserve%20field%20aliases%20below%20narrowed%20optionals.md).
+
+Exercise every index category in the path test. A nonrepeatable ancestor must keep its descendants nonrepeatable even when later steps are exact. Reuse an existing path and insert it in either order with its projected counterpart. Keep both cases in the same checks as the deep aliases.

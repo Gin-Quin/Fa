@@ -1,0 +1,5 @@
+function first = (values: Array<String>): String in values throws IndexError => try values[0]
+let read = first
+let values = ["one"]
+let task = start read(values)
+console.log(await task catch _ => "no")

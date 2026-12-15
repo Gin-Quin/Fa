@@ -158,3 +158,79 @@ fn packaged_backend_cannot_link_with_build_machine_tools() {
 	fs::write(private.join("ld.lld"), "").unwrap();
 	build("native", "ld.lld");
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn hosted_link_uses_the_bundled_linker_even_when_a_competitor_works() {
+	if !fa_codegen_llvm::llvm_available() {
+		return;
+	}
+	let temporary = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+	let project = temporary.path();
+	let root = project.join("another:prefix with spaces");
+	let tools = root.join("real tools");
+	fs::create_dir_all(root.join("bin")).unwrap();
+	fs::create_dir(&tools).unwrap();
+	symlink("real tools", root.join("libexec")).unwrap();
+	fs::hard_link(env!("CARGO_BIN_EXE_fa"), root.join("bin/fa")).unwrap();
+	fs::hard_link(env!("CARGO_BIN_EXE_fa-native"), tools.join("fa-native")).unwrap();
+	symlink(root.join("bin/fa"), project.join("fa")).unwrap();
+	fs::write(project.join("hello.fa"), "console.log(42)").unwrap();
+	let forward = |path: &Path, marker: &str| {
+		fs::write(
+			path,
+			format!("#!/bin/sh\necho {marker} >> \"$MARKERS\"\nexec \"$LINKER\" \"$@\"\n"),
+		)
+		.unwrap();
+		fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+	};
+	forward(&tools.join("ld.lld"), "private");
+	forward(&project.join("ld.lld"), "path");
+	forward(&project.join("real-ld"), "compiler");
+	let markers = project.join("markers");
+	let search = std::env::join_paths(
+		std::iter::once(project.to_owned())
+			.chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+	)
+	.unwrap();
+	let linker = option_env!("LLVM_SYS_181_PREFIX")
+		.map(|prefix| Path::new(prefix).join("bin/ld.lld"))
+		.expect("a build with LLVM has an LLVM prefix");
+	let mut command = Command::new(project.join("fa"));
+	command
+		.current_dir(project)
+		.env("FA_JIT", "0")
+		.env("FA_CACHE", project.join("cache"))
+		.env("PATH", search)
+		.env("COMPILER_PATH", project)
+		.env("TMPDIR", &root)
+		.env("MARKERS", &markers)
+		.env("LINKER", linker);
+	run(
+		&mut command,
+		&["run", "--target=native", "hello.fa"],
+		0,
+		"42",
+	);
+	let scratch = project.join("scratch");
+	fs::create_dir(&scratch).unwrap();
+	for directory in [&scratch, &project.join("hello.fa")] {
+		let error = run(
+			Command::new(project.join("fa"))
+				.current_dir(project)
+				.env("TMPDIR", directory)
+				.env("CC", "/bin/false"),
+			&["build", "--target=native", "hello.fa"],
+			1,
+			"failed",
+		);
+		assert!(fs::read_dir(&scratch).unwrap().next().is_none());
+		if directory != &scratch {
+			assert!(
+				error.contains("real tools/ld.lld") && error.contains("Not a directory"),
+				"{error}"
+			);
+		}
+	}
+	assert_eq!(fs::read_to_string(markers).unwrap(), "private\n");
+}

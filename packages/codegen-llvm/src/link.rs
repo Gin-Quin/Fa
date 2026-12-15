@@ -22,39 +22,48 @@ fn llvm_tool(name: &str) -> Command {
 	Command::new(tools.join(name))
 }
 
-/// The driver supplies startup objects and libc. Its `-B` search can silently
-/// fall back to another linker if the private one is missing or not executable.
-fn compiler_driver() -> Result<Command, Error> {
+fn checked_link(target: Target, command: &mut Command) -> Result<Output, Error> {
+	if target != Target::Native {
+		return checked(command);
+	}
+	command.arg("-fuse-ld=lld").arg("-B");
 	let tools = fa_native_api::bundled_tools();
+	#[cfg(target_os = "linux")]
 	if let Some(directory) = &tools {
 		let linker = directory.join("ld.lld");
-		if !executable(&linker) {
-			return Err(Error::Tool {
-				command: linker.display().to_string(),
-				message: "restore the bundled linker and its execute permission".into(),
-			});
-		}
+		let aliases = linker_aliases(&linker).map_err(|error| Error::Tool {
+			command: linker.display().to_string(),
+			message: error.to_string(),
+		})?;
+		return checked(command.arg(aliases.path()));
 	}
-	let mut command = Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()));
-	let mut search = OsString::from("-B");
-	search.push(tools.unwrap_or_else(development_tools));
-	command.arg("-fuse-ld=lld").arg(search);
-	Ok(command)
+	checked(command.arg(tools.unwrap_or_else(development_tools)))
 }
 
-fn executable(path: &Path) -> bool {
-	#[cfg(unix)]
-	{
-		use std::os::unix::ffi::OsStrExt;
+/// GCC splits search directories on colons and tries real-ld before ld.lld.
+/// Keep both driver names in one private search entry for the entire link.
+#[cfg(target_os = "linux")]
+fn linker_aliases(linker: &Path) -> std::io::Result<tempfile::TempDir> {
+	use std::os::unix::fs::{PermissionsExt, symlink};
 
-		let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-			return false;
-		};
-		// SAFETY: name is a live, nul-terminated path throughout the call.
-		path.is_file() && unsafe { libc::access(name.as_ptr(), libc::X_OK) == 0 }
+	use rustix::fs::{Access, access};
+
+	let mut root = env::temp_dir();
+	if !root.is_absolute() || env::join_paths([&root]).is_err() {
+		root = "/tmp".into();
 	}
-	#[cfg(not(unix))]
-	path.is_file()
+	let aliases = tempfile::Builder::new()
+		.permissions(std::fs::Permissions::from_mode(0o700))
+		.tempdir_in(root)?;
+	for name in ["real-ld", "ld.lld"] {
+		let alias = aliases.path().join(name);
+		symlink(linker, &alias)?;
+		if !alias.metadata()?.is_file() {
+			return Err(std::io::Error::other("expected an executable file"));
+		}
+		access(&alias, Access::EXEC_OK)?;
+	}
+	Ok(aliases)
 }
 
 /// Links an object into an executable (`cc`, or `$CC`; `ld.lld` when
@@ -68,7 +77,7 @@ pub fn link(
 ) -> Result<(), Error> {
 	let mut command = match target {
 		Target::Native => {
-			let mut command = compiler_driver()?;
+			let mut command = Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()));
 			command.arg(object).arg("-o").arg(output);
 			// `pow` and `floor` of the floats
 			command.arg("-lm");
@@ -135,7 +144,7 @@ pub fn link(
 			command.arg(format!("-l{library}"));
 		}
 	}
-	checked(&mut command)?;
+	checked_link(target, &mut command)?;
 	Ok(())
 }
 
@@ -177,7 +186,7 @@ pub fn link_objects(
 	};
 	let mut command = match target {
 		Target::Native => {
-			let mut command = compiler_driver()?;
+			let mut command = Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()));
 			command.args(objects).arg("-o").arg(output);
 			command.arg("-lm").arg("-pthread");
 			command.arg("-Wl,--gc-sections");
@@ -250,7 +259,7 @@ pub fn link_objects(
 			command.arg(format!("-l{library}"));
 		}
 	}
-	checked(&mut command)?;
+	checked_link(target, &mut command)?;
 	Ok(())
 }
 
@@ -338,8 +347,8 @@ pub fn link_c_library(
 		text.push_str(&format!("    {name};\n"));
 	}
 	text.push_str("  local: *;\n};\n");
-	let mut command = compiler_driver()?;
 	std::fs::write(&script, text)?;
+	let mut command = Command::new(env::var_os("CC").unwrap_or_else(|| "cc".into()));
 	command.arg("-shared").args(objects).arg("-o").arg(shared);
 	command.arg("-lm").arg("-pthread");
 	let mut version = OsString::from("-Wl,--version-script=");
@@ -376,7 +385,7 @@ pub fn link_c_library(
 			command.arg(format!("-l{library}"));
 		}
 	}
-	let linked = checked(&mut command);
+	let linked = checked_link(target, &mut command);
 	let _ = std::fs::remove_file(&script);
 	linked?;
 	// the static library: one relocatable object, the API its only globals

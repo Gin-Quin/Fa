@@ -1,0 +1,34 @@
+-- A running task can take a ready value after cancellation, but cannot
+-- register to receive the next one.
+use { Channel } = std.concurrency
+
+mutable values = Channel<Integer> { capacity = 1 }
+mutable workers: Array<Task<Void>> = []
+
+async function worker = () => {
+	if workers.length > 0 {
+		workers[0].cancel()
+	}
+	console.log("reader", await values.receive())
+	console.log("resumed")
+}
+
+workers.push(start worker())
+await Task.yield()
+console.log(values.trySend(42))
+console.log(values.tryReceive())
+await workers.take(0) catch _ => console.log("cancelled")
+values.trySend(7)
+workers.push(start worker())
+await Task.yield()
+console.log(values.trySend(42))
+console.log(values.tryReceive())
+await workers.take(0) catch _ => console.log("cancelled")
+-- prints: true
+-- prints: 42
+-- prints: cancelled
+-- prints: reader 7
+-- prints: resumed
+-- prints: true
+-- prints: 42
+-- prints: cancelled

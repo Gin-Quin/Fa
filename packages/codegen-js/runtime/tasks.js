@@ -128,7 +128,8 @@ export function faReady() {
 
 // @fa-helper faAlive deps: faCancelSignal faSched
 /**
- * After a wait: throws `faCancelSignal` when the task was cancelled meanwhile.
+ * Check before publishing a wait and again on resumption. A running task
+ * can still complete an operation that needs no wait.
  * @param {FaTask} task
  * @returns {void}
  */
@@ -159,6 +160,7 @@ export async function faCoop(task) {
 	if (now - sched.turn < 4) {
 		return;
 	}
+	faAlive(task);
 	await faMacrotask();
 	faAlive(task);
 }
@@ -703,20 +705,24 @@ export function faResult(task) {
  * @returns {Promise<any>}
  */
 export async function faJoin(self, task) {
-	if (task.state === 0) {
-		await new Promise((resolve) => {
-			faWhenDone(task, () => resolve(undefined));
-			self.wake = () => resolve(undefined);
-			self.where = "a task";
-		});
-		self.wake = null;
-	} else {
-		await faReady();
-	}
-	if (self.state === 2) {
+	// The wait consumes its operand, even when it has no parent or is done.
+	try {
+		faAlive(self);
+		if (task.state === 0) {
+			await new Promise((resolve) => {
+				faWhenDone(task, () => resolve(undefined));
+				self.wake = () => resolve(undefined);
+				self.where = "a task";
+			});
+			self.wake = null;
+		} else {
+			await faReady();
+		}
+		faAlive(self);
+	} catch (error) {
 		faDrop(task);
+		throw error;
 	}
-	faAlive(self);
 	return faResult(task);
 }
 
@@ -775,7 +781,7 @@ export function faCombine(parent, tasks, mode) {
 	return join;
 }
 
-// @fa-helper faYield deps: faReady
+// @fa-helper faYield deps: faReady faAlive
 /**
  * Return the task for faAlive in the caller's continuation. Another task
  * can cancel it between this promise resolving and the caller resuming.
@@ -783,6 +789,7 @@ export function faCombine(parent, tasks, mode) {
  * @returns {Promise<FaTask>}
  */
 export async function faYield(task) {
+	faAlive(task);
 	await faReady();
 	return task;
 }
@@ -795,6 +802,7 @@ export async function faYield(task) {
  * @returns {Promise<void>}
  */
 export async function faSleep(task, milliseconds) {
+	faAlive(task);
 	await new Promise((resolve) => {
 		const timer = setTimeout(resolve, milliseconds);
 		task.wake = () => {
@@ -855,6 +863,7 @@ export async function faLock(task, mutex, where) {
 		faAlive(task);
 		return new FaGuard(mutex);
 	}
+	faAlive(task);
 	/** @type {FaGuard | undefined} */
 	const guard = await new Promise((resolve) => {
 		const waiter = { resolve };
@@ -957,6 +966,7 @@ export async function faReceive(task, channel, where) {
 		faAlive(task);
 		return value;
 	}
+	faAlive(task);
 	const value = await new Promise((resolve) => {
 		const waiter = { resolve };
 		channel.receivers.push(waiter);
@@ -990,6 +1000,7 @@ export async function faReceive(task, channel, where) {
  * @returns {Promise<void>}
  */
 export async function faWaitShared(task, cell, index, value, where, attempt) {
+	faAlive(task);
 	/** @type {any} */
 	const atomics = Atomics;
 	await new Promise((resolve) => {

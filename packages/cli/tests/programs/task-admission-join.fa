@@ -1,0 +1,53 @@
+-- A cancelled task can still transfer its child before the next wait.
+-- If it awaits the child instead, even a parentless child stops there.
+use { Channel } = std.concurrency
+
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable moved = Channel<Boolean> { capacity = 1 }
+mutable go = Channel<Boolean> { capacity = 0 }
+mutable workers: Array<Task<Void>> = []
+mutable saved = Channel<Task<Void>> { capacity = 1 }
+
+async function child = (late: Boolean) => {
+	if late {
+		console.log("child started")
+	}
+	ready.trySend(true)
+	await go.receive()
+}
+
+async function worker = (late: Boolean, transfer: Boolean) => {
+	mutable jobs: Array<Task<Void>> = []
+	if not late {
+		jobs.push(start child(false))
+		await ready.receive()
+	}
+	if workers.length > 0 {
+		workers[0].cancel()
+	}
+	if late {
+		jobs.push(start child(true))
+	}
+	moved.trySend(true)
+	if transfer {
+		saved.trySend(jobs.take(0))
+	} else {
+		await jobs.take(0) catch _ => console.log("caught")
+	}
+}
+
+workers.push(start worker(false, false))
+await moved.receive()
+console.log("waiting", go.trySend(true))
+await workers.take(0) catch _ => {}
+workers.push(start worker(false, true))
+await moved.receive()
+console.log("waiting", go.trySend(true))
+await workers.take(0) catch _ => {}
+workers.push(start worker(true, false))
+await moved.receive()
+console.log("waiting", go.trySend(true))
+await workers.take(0) catch _ => {}
+-- prints: waiting false
+-- prints: waiting true
+-- prints: waiting false

@@ -16,20 +16,25 @@ import {
 	faCancel,
 	faCancelSignal,
 	faCombine,
+	faCoop,
 	faFinished,
 	faJoin,
 	faLock,
+	faLockNow,
 	faOwnResult,
 	faReceive,
+	faReceiveNow,
 	faResult,
 	faSched,
 	faSend,
+	faSendNow,
 	faSettle,
 	faSleep,
 	faStart,
 	faStartValue,
 	FaTask,
 	faTestTask,
+	faWaiting,
 	faWaitShared,
 	faYield,
 } from "./tasks.js";
@@ -166,6 +171,115 @@ describe("cancellation", () => {
 		const sleeping = faSleep(self, 10_000);
 		faCancel(self);
 		await expect(sleeping).rejects.toBe(faCancelSignal);
+	});
+});
+
+describe("cancellation before a wait", () => {
+	test("an await releases its parentless operand before yielding or subscribing", async () => {
+		const self = root();
+		faCancel(self);
+		const pending = root();
+		const drops = [];
+		const finished = faOwnResult(
+			faFinished(() => 7),
+			(value) => drops.push(value),
+		);
+		const waits = [faJoin(self, pending), faJoin(self, finished)];
+		expect(pending.state).toBe(2);
+		expect(pending.waiters).toBeNull();
+		expect(drops).toEqual([7]);
+		for (const wait of waits) {
+			await expect(wait).rejects.toBe(faCancelSignal);
+		}
+		expect(drops).toEqual([7]);
+	});
+
+	test("no timer, receiver or contended lock is registered", async () => {
+		const self = root();
+		faCancel(self);
+		const channel = new FaChannel(1);
+		const mutex = new FaMutex(42);
+		const guard = mutex.tryLock();
+		const sleeping = faSleep(self, 0);
+		expect(self.wake).toBeNull();
+		await expect(sleeping).rejects.toBe(faCancelSignal);
+		const receiving = faReceive(self, channel, "here");
+		expect(channel.receivers).toHaveLength(0);
+		await expect(receiving).rejects.toBe(faCancelSignal);
+		const locking = faLock(self, mutex, "here");
+		expect(mutex.waiters).toHaveLength(0);
+		await expect(locking).rejects.toBe(faCancelSignal);
+		faUnlock(guard);
+		const next = mutex.tryLock();
+		expect(next?.value).toBe(42);
+		faUnlock(next);
+	});
+
+	test("shared operations try first and stop before waiting for a change", async () => {
+		const self = root();
+		faCancel(self);
+		const channel = new FaChannel(1);
+		channel.share();
+		await faSend(self, channel, 42, "here");
+		expect(await faReceive(self, channel, "here")).toBe(42);
+		const receiving = faReceive(self, channel, "here");
+		expect(self.wake).toBeNull();
+		await expect(receiving).rejects.toBe(faCancelSignal);
+		channel.close();
+		expect(await faReceive(self, channel, "here")).toBeUndefined();
+		await expect(faSend(self, channel, 1, "here")).rejects.toBeInstanceOf(ChannelClosed);
+		const mutex = new FaMutex(42);
+		mutex.share();
+		const guard = await faLock(self, mutex, "here");
+		const locking = faLock(self, mutex, "here");
+		expect(self.wake).toBeNull();
+		await expect(locking).rejects.toBe(faCancelSignal);
+		faUnlock(guard);
+	});
+
+	test("ready operations commit even when the budget forces a yield", async () => {
+		const self = root();
+		faCancel(self);
+		const channel = new FaChannel(1);
+		const mutex = new FaMutex(42);
+		const { resolutions } = faSched;
+		try {
+			faSched.resolutions = 126;
+			const guard = faLockNow(mutex);
+			expect(guard.value).toBe(42);
+			faUnlock(guard);
+			expect(faSendNow(channel, 7)).toBe(false);
+			await expect(faSend(self, channel, 7, "here")).rejects.toBe(faCancelSignal);
+			expect(channel.tryReceive()).toBe(7);
+			channel.trySend(42);
+			faSched.resolutions = 127;
+			expect(faReceiveNow(channel)).toBe(faWaiting);
+			await expect(faReceive(self, channel, "here")).rejects.toBe(faCancelSignal);
+			expect(channel.tryReceive()).toBeUndefined();
+			channel.close();
+			await expect(faSend(self, channel, 1, "here")).rejects.toBeInstanceOf(ChannelClosed);
+			expect(faReceiveNow(channel)).toBeUndefined();
+		} finally {
+			faSched.resolutions = resolutions;
+		}
+	});
+
+	test("only an actual loop yield stops the task, and a yield spends no further budget", async () => {
+		const self = root();
+		faCancel(self);
+		const { turn, resolutions, n } = faSched;
+		try {
+			faSched.turn = Infinity;
+			await faCoop(self);
+			faSched.turn = Math.max(0, performance.now() - 10);
+			faSched.resolutions = 127;
+			await expect(faCoop(self)).rejects.toBe(faCancelSignal);
+			expect(faSched.resolutions).toBe(127);
+			await expect(faYield(self)).rejects.toBe(faCancelSignal);
+			expect(faSched.resolutions).toBe(127);
+		} finally {
+			Object.assign(faSched, { turn, resolutions, n });
+		}
 	});
 });
 

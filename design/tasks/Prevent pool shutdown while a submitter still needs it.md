@@ -9,9 +9,9 @@ tags: [tasks, concurrency, workers, native, ownership]
 
 # Prevent pool shutdown while a submitter still needs it
 
-[Start a submitter and shut down its pool before its first turn](../reviews/repros/alpha-workers/submit/shutdown.fa). Both analysis pipelines accept this. Bun and Node stop with a deadlock (101). Native builds at both optimization levels wait indefinitely on `5fff5e1ba` and `fca905162`. Direct use after shutdown already reports `MEM002`.
+[Start a submitter and shut down its pool before its first turn](../reviews/repros/alpha-workers/submit/shutdown.fa). The standalone checker accepts this. Bun and Node stop with a deadlock (101). Native builds at both optimization levels wait indefinitely on `5fff5e1ba` and `fca905162`. Direct use after shutdown already reports `MEM002`.
 
-The [unique handle rules](../../documentation/advanced/concurrency.md#using-workers) make a pool parameter a borrow. Both pipelines also accept moving the pool to another name and shutting it down there, borrowing and shutting down the same record field, starting the call inside `start do`, or returning `start submit(pool)` from a helper and shutting down before awaiting the returned task. Each variant gives the same deadlock on Bun and Node and hangs on native at both levels.
+The [unique handle rules](../../documentation/advanced/concurrency.md#using-workers) make a pool parameter a borrow. The checker also accepts moving the pool to another name and shutting it down there, borrowing and shutting down the same record field, starting the call inside `start do`, or returning `start submit(pool)` from a helper and shutting down before awaiting the returned task. Each variant gives the same deadlock on Bun and Node and hangs on native at both levels.
 
 The same problem occurs after a room grant on both revisions. In [the full queue fixture](../../packages/codegen-llvm/tests/programs/async-worker-submit-room.fa), leave the second submitter alive after cancelling the queued job. Send to the held worker with a blocking call, shut down the pool before yielding, then await the submitter. Its job can be queued after all workers have stopped.
 

@@ -8,7 +8,7 @@ tags: [ownership, calls, tasks, workers, checks]
 
 # Require ownership to stop a borrowed handle
 
-[A helper taking a pool](../reviews/repros/alpha-workers/ownership/attempt-stop.fa) can shut it down while a task in the caller still borrows it. Both check pipelines accept this on `5fff5e1ba`.
+[A helper taking a pool](../reviews/repros/alpha-workers/ownership/attempt-stop.fa) can shut it down while a task in the caller still borrows it. The standalone checker accepts this on `5fff5e1ba`.
 
 A [borrowed parameter](../../documentation/advanced/memory-management.md#unique-values) does not own the value. Report `MEM002` at the operation ending its lifetime through the borrow. Check aliases, captures and qualified paths, keeping diagnosis at the consuming operation. Verify local owner calls and ordinary non-consuming methods with the same spelling. Reconcile module-owned handles and documented close operations with their own lifetime rules.
 

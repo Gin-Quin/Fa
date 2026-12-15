@@ -8,7 +8,7 @@ tags: [tasks, native, concurrency, ownership, reactivity]
 
 # Keep the selected native mutex alive across a reactive flush
 
-[Replace a mutex in a pending watch](../reviews/repros/alpha-workers/channel-replacement/lock.fa). The caller has evaluated the receiver of `await current.lock()` when the [pending watches run](../../documentation/advanced/reactivity.md). The first guard must see the selected value 42. A subsequent lock must see the new value 7. Both check pipelines accept the program.
+[Replace a mutex in a pending watch](../reviews/repros/alpha-workers/channel-replacement/lock.fa). The caller has evaluated the receiver of `await current.lock()` when the [pending watches run](../../documentation/advanced/reactivity.md). The first guard must see the selected value 42. A subsequent lock must see the new value 7. The standalone checker accepts the program.
 
 On `5fff5e1ba` and `b18e88230`, Bun and Node print `replace`, 42 and 7. The native program exits 139 at `-O0`. It can print the right values at `-O3` but fails Valgrind at both levels. Keeping another handle to the original mutex or leaving the binding alone passes.
 

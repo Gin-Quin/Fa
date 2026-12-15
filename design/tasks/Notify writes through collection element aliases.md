@@ -1,6 +1,6 @@
 ---
 status: todo
-priority: P4
+priority: P1
 milestone: alpha
 area: Reactivity
 tags:
@@ -23,3 +23,7 @@ depends-on:
 - Pools and columnars
 - `array.values()`
 - A local `function` of the body writing through the variable. A lambda of the body already has the place because it is walked where it is written.
+
+[Update an element through an optional lookup](../reviews/repros/alpha-state/notify.fa). On `100928d0d`, Bun, Node and native print `first 40`, `second 80`, `length 2` and `result 41`. All omit the final `first 41`. Changing only the writer to [an indexed access](../reviews/repros/alpha-state/direct.fa) restores this notification. The value in the collection changes in both programs.
+
+Keep the [reactive path](../../documentation/advanced/reactivity.md#reactive-collections-and-objects) of a successful element lookup through a mutating call. Only the changed element and its dependents should run again. Check dynamic and absent keys, sibling fields, length and size. Distinguish references produced by the collection from [references returned through a user function](Return%20reactive%20sources%20with%20borrowed%20results.md).

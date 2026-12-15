@@ -1,0 +1,10 @@
+type Ticket = {
+	value: Integer
+	function bump = (self) mutates self => { self.value += 1 }
+}
+state items: Array<Ticket> = [Ticket { value = 40 }, Ticket { value = 80 }]
+watch { console.log("first", items[0].value catch _ => -1) }
+watch { console.log("second", items[1].value catch _ => -1) }
+watch { console.log("length", items.length) }
+items.get(0)?.bump()
+console.log("result", items[0].value)

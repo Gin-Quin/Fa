@@ -1,0 +1,7 @@
+type Ticket = {
+	value: Integer
+	function bump = (self) mutates self => { self.value += 1 }
+	function destroy = (self) => console.log("drop", self.value)
+}
+state items: Array<Ticket> = [Ticket { value = 40 }, Ticket { value = 80 }]
+console.log("result", items.length)

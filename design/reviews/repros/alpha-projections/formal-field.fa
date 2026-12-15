@@ -1,0 +1,11 @@
+type Row = { slot: Integer?, other: Integer }
+function probe = (rows: Array<Row>, item: Row in rows, replacement: Integer?): Integer throws IndexError mutates item.slot => {
+	use first = try rows[0]
+	assert first.slot is not none
+	item.slot = replacement
+	first.slot + 1
+}
+export function = () throws IndexError => {
+	mutable rows = [Row { slot = 3, other = 1 }]
+	console.log(try probe(rows, rows[0], none))
+}

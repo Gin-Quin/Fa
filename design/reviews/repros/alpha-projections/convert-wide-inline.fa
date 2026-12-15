@@ -1,0 +1,4 @@
+type Source = { value: Integer, extra: Integer }
+type Selected = { value: Integer | String }
+let out: Selected = copy Source { value = 42, extra = 1 }
+console.log(out.value)

@@ -1,0 +1,5 @@
+type Source = { value: Integer, extra: Integer }
+type Selected = { value: Integer | String }
+function make = (): (Integer, Source) => (1, Source { value = 42, extra = 1 })
+let out: Map<Integer, Selected> = copy [make()]
+for (key, item) in out { console.log(item.value) }

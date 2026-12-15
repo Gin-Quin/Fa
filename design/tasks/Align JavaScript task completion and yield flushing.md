@@ -20,3 +20,5 @@ tags:
 
 **On JavaScript, the statement of an awaited call ends a microtask after the callee returns.**
 Two tasks each running `await inner(Resource { value = 9 })` (`inner` yields once): natively each task's statement destroys its temporary as `inner` returns (`inner 9`, `drop 9`, `outer`, then the other task), on Bun the second task resumes in between (`inner 9`, `inner 9`, `drop 9`, …): the caller's continuation waits for the callee's promise. Each destroy runs once; only the order across tasks differs. Program: `design/reviews/repros/js-detached-arguments/engineer/awaited-temporary-order.foreign.fa`.
+
+Keep the [first turn of an immediately awaited task](Preserve%20ready%20order%20for%20immediately%20awaited%20starts.md) distinct from observer flushing. Check the first wait and body exit, including failure, without introducing a flush on entry.

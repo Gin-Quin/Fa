@@ -1,0 +1,14 @@
+async function maybe = (waits: Boolean) => {
+	if waits { await Task.yield() }
+	console.log("body")
+}
+async function owner = () => {
+	console.log("entry")
+	await start maybe(false)
+	console.log("continued")
+}
+async function competitor = () => console.log("other")
+let first = start owner()
+let second = start competitor()
+await second
+await first

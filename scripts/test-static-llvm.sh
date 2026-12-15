@@ -7,22 +7,16 @@ set -euo pipefail
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/static-llvm}"
 # Pin the runnable target so Cargo's configured default cannot change the output path.
 host=$(rustc --print host-tuple)
-FA_LLVM_LINK=static cargo build -p fa --release --target "$host"
+FA_LLVM_LINK=static cargo build --locked -p fa --release --target "$host"
 
-fail() {
-	echo "$1" >&2
-	exit 1
-}
-
+source scripts/package.sh
 release=$(realpath "$CARGO_TARGET_DIR/$host/release")
+check_dependencies "$release" fa fa-native
 scratch=$(mktemp -d "$release/check.XXXXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 cd "$scratch"
 export FA_CACHE="$scratch/cache"
 for binary in fa fa-native; do
-	libraries=$(ldd "$release/$binary")
-	[[ $libraries != *libLLVM* ]] || fail "$binary depends on shared LLVM"
-	[[ $libraries != *"not found"* ]] || fail "$binary has missing shared libraries"
 	"$LLVM_SYS_181_PREFIX/bin/llvm-nm" -C --defined-only "$release/$binary" > "$binary.symbols"
 	grep -E ' [Tt] main$' "$binary.symbols" >/dev/null || fail "Missing main in $binary (stripped?)"
 done

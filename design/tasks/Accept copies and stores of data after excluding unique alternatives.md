@@ -14,3 +14,5 @@ On `d1aaa78e5`, a stored `Choice.Idle` containing only an integer gets `MEM002` 
 An [integer copied into a wider union](../reviews/repros/alpha-workers/ownership/widen-task.fa) also gets `MEM003` and a secondary `MEM002`. Expect `true`. A [generic function copying a constant](../reviews/repros/alpha-workers/ownership/unused-copy-parameter.fa) gets a spurious copy requirement on its unused parameter. It should accept a worker and complete silently.
 
 Use the actual transferred data in both the copy and store checks. Require the previous refusals for a retained owner, a copy before narrowing and reuse after a real move. Keep destruction and task cancellation correct on all engines. These examples pin pre-existing diagnostics until those positive and negative checks pass. Remove only the markers for the verified admissions.
+
+A [projection keeping only an integer](../reviews/repros/alpha-workers/ownership/generic-discard-plain.fa) also requires a copy of the discarded task on `a2895d6a0`. Expect silent completion, as for [the same discarded field with an additional alternative](../reviews/repros/alpha-workers/ownership/generic-discard-field.fa).

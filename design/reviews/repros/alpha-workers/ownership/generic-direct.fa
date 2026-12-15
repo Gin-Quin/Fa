@@ -1,0 +1,7 @@
+use { WorkerPool } = std.concurrency
+type Pool = WorkerPool<Member>
+function show = <Item>(_value: Item | Pool) => {}
+function caller = <Item>(data: Item | Pool, _flag: Boolean) => {
+	show<Item>(data)
+}
+caller<Task<Integer>>(start do { 42 }, true)

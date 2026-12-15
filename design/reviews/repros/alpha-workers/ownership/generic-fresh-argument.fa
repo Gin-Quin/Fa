@@ -1,0 +1,7 @@
+use { WorkerPool } = std.concurrency
+type Pool = WorkerPool<Member>
+function show = <Item>(_value: Integer | Pool | Item) => {}
+function caller = <Item>(_item: Item, flag: Boolean) => {
+	show<Item>(if flag { copy 42 } else { copy 1 })
+}
+caller(Member {}, true)

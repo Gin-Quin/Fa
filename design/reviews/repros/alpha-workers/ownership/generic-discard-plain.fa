@@ -1,0 +1,7 @@
+-- refused: MEM003
+use { WorkerPool } = std.concurrency
+type Pool = WorkerPool<Member>
+function store = <Item>(data: { value: Integer, discarded: Item }) => {
+	let _a: { value: Integer } = data
+}
+store<Task<Integer>>({ value = 42, discarded = start do { 42 } })

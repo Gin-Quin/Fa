@@ -1,0 +1,2 @@
+function borrow = <Item>(_value: Item) => {}
+borrow(Member {})

@@ -1,0 +1,3 @@
+-- refused: E-TYPE-1
+function borrow = <Item>(_value: Item) => {}
+borrow<Member>(Member {})

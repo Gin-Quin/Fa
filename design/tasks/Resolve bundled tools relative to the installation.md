@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: Non classée
 milestone: alpha
 area: Distribution
@@ -18,3 +18,7 @@ Resolve bundled tools relative to the installation. Keep the existing helper loo
 On Linux x86-64 at `1a904fba1` with only the installation's `bin` on the user path, commands that need the bundled Bun fail with `CLI005` and native compilation cannot find `libexec/fa-native` (`CLI009`). With a statically linked helper alongside `fa` as a control, the JIT runs. Native linking, freestanding linking and WebAssembly still use the build machine's LLVM prefix. Placing the same tools under that prefix in an isolated host makes all three builds pass.
 
 Exercise the archive after moving it. Keep the public command usable alone. Cover helper lookup and the toolchain used by development, minification, tests, native libraries and executables.
+
+The public command and helper must agree on the installation, even when `libexec` is a link to a sibling directory in the same tree. A directory with unrelated programs beside a developer's `bin` is insufficient evidence of an installation. In a real bundle, one missing private tool must not send commands to unrelated programs on the user path. When private Bun is missing, diagnose the missing runtime for WebAssembly run, test and preview, including the supported explicit override. Keep the existing preview diagnostic code.
+
+Test the actual linker selected by the C driver. On Linux a directory name containing a colon can be interpreted as several search paths by GCC. A different linker can run even when the expected private file exists and the program prints the correct answer. Verify which tool ran, including after relocation and when building libraries.

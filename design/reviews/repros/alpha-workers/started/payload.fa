@@ -1,0 +1,10 @@
+-- refused: CONC018
+use { Channel } = std.concurrency
+async function main = () => {
+	mutable ch = Channel<Array<Integer>> { capacity = 1 }
+	let waiting = start ch.send([42])
+	await waiting catch _ => return
+	let got = await ch.receive()
+	console.log(got)
+}
+await main()

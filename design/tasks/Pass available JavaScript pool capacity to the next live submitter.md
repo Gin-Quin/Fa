@@ -1,0 +1,15 @@
+---
+status: todo
+priority: P1
+milestone: alpha
+area: Tasks
+tags: [tasks, javascript, workers, concurrency, cancellation]
+---
+
+# Pass available JavaScript pool capacity to the next live submitter
+
+[Cancel the first of two submitters waiting for room](../reviews/repros/alpha-workers/room/main.fa) behind a busy worker and one queued job. Both started functions await their own jobs before returning. On `5fff5e1ba` and `b18e88230`, Bun and Node print 42 and `job 1`, then stop with 101. Native prints `job 3` and exits normally at both levels. Keeping both submitters or cancelling only the second works everywhere.
+
+Cancellation of the queued job does not repair this. Cancel it immediately before or after cancelling the first waiter and remove the await of that job. Both JS engines still stop at 101 after 42. Both native builds finish with `job 3`.
+
+Respect [the queue limit](../../documentation/advanced/concurrency.md#using-workers) through withdrawal. A cancelled waiter must leave the line and pass on any unused grant, even if selected just before cancellation. Verify a surviving waiter runs once, no cancelled job enters work and repeated withdrawals cannot strand a free worker. Keep the queue bounded when new callers arrive.

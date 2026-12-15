@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Ownership
@@ -45,3 +45,7 @@ Check these rules in combination before moving on to constructed values. In `cop
 Repeatedly wrap an optional input in `(copy previous) ?? p` and use the result as the prefix of a final fallback to the item. The number of reachable results grows linearly with depth. Avoid revisiting the same prefix at every enclosing copy. Inferring absence from a widened result alone would incorrectly reach the fallback for a known present input.
 
 At depths 8, 16 and 32 the trial examined 200, 716 and 2,708 results. Check each whole copy once per visit and reuse its answer about a possible absent result. An input skipped by the generic check has no such answer. Keep inner copy requirements at the inner operand. Check narrowed and forwarded parameters, reachable handlers, loop exits and selected compile-time branches, including after an edit and its undo. A whole copy cannot establish which field a later projection retains.
+
+A copy may itself occur inside a result that cannot be taken. On `0a1650712`, a [fallback after a present integer](../reviews/repros/alpha-projections/generic-absent-right.fa) passes. An [infallible handler](../reviews/repros/alpha-projections/generic-absent-handler.fa) gives only `W-ERR-2`. The trial at `b68d190ed` adds a false `MEM003` for the copy inside each unused branch. Change the integer to an optional or let the protected call throw and require the copy check. Keep the existing warning.
+
+An [unconstrained parameter](../reviews/repros/alpha-projections/generic-optional-parameter.fa) can itself be `None` or `Integer?`. The item can be copied in the fallback in either case. Require one `MEM003` for the contained task, just as after assigning the parameter to an optional local. A guard excluding `none` must keep the fallback unreachable. Do not infer top-level absence from a parameter nested inside a record.

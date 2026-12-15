@@ -1,0 +1,4 @@
+use { WorkerPool } = std.concurrency
+type Wide<Item> = Integer | Item | WorkerPool<Member>
+function probe = <Item>(p: Integer, item: Item): Wide<Item> => copy (p catch _ => copy item)
+let answer = probe(42, start do { 42 })

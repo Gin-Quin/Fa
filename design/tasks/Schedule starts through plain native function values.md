@@ -3,6 +3,7 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Tasks
+depends-on: ["[[Materialize borrowed results of native started calls]]"]
 tags: [tasks, native, concurrency, closures, cancellation]
 ---
 
@@ -12,4 +13,4 @@ tags: [tasks, native, concurrency, closures, cancellation]
 
 A [started call](../../documentation/advanced/concurrency.md#tasks) must bind its inputs first and give the body its own turn. Without cancellation require `entry, bound, other, body`. With cancellation require no body, allowing either order for `cancelled` and `other`. Check the direct declaration and an async-typed parameter as controls. An ordinary call prints `entry, body, other`. Cover captured values, owned arguments, write-back, detached and blocking calls. Preserve the separate [immediate wait rules](Preserve%20ready%20order%20for%20immediately%20awaited%20starts.md).
 
-[Start a call returning a reference into its input](../reviews/repros/alpha-collection/start-reference-value.fa). The stored function on native O0 and O3 at `ccb851328` prints `one`, but changing the callee to the direct declaration `first` fails during lowering. The first dispatch trial also loses the working stored case. Require the joined value to remain usable with both forms. Keep pre-turn cancellation, ordinary calls, parameter lifetimes and error results intact. Do not retain eager execution for reference results.
+Keep [borrowed results](Materialize%20borrowed%20results%20of%20native%20started%20calls.md) usable after the join. Starting through a stored function must defer body errors to the join, even when the result type names a parameter. Check a missing array element with and without cancellation and a blocking call.

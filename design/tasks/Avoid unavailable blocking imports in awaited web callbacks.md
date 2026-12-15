@@ -1,5 +1,6 @@
 ---
-status: todo
+status: blocked
+depends-on: ["[[Check blocking calls through async function values]]", "[[Check blocking requirements only for selected parameter defaults]]"]
 priority: P1
 milestone: alpha
 area: JavaScript
@@ -11,3 +12,5 @@ tags: [javascript, modules, concurrency, calls, targets]
 [Await a local function through a value](../reviews/repros/alpha-bindings/timer-value/application/main.fa). Its [imported helper waits on a timer](../reviews/repros/alpha-bindings/timer-value/library/options.fa). Both package checks and the web build succeed at `8cf0cddbc`. Executing the generated module in Node fails at import time because the caller requests a missing synchronous export. Bun, Node and native O0 and O3 print 1 then `done`.
 
 Keep the awaited path executable without requiring a [blocking operation unavailable on that target](../../documentation/advanced/concurrency.md#blocking-calls-and-targets). Check named wrappers, lambdas, inferred and explicit type arguments, stored callbacks, deferred work, ready results and yielding functions. Keep actual unsupported blocking calls diagnosed. Run both readable and minified web builds, including through the module loader.
+
+Check both the callable and the code that constructs it. A timer may be available only on the asynchronous path. A plain call with a supplied argument may still be legal when only a skipped default needs the timer. Cover a default on a pattern field, a closure returned by another function, a wrapper that only starts a task, a locally stored function and an unused declaration. Preserve argument ownership, hidden arguments and the order of deferred and blocking starts. Keep newly accepted calls together with engine support.

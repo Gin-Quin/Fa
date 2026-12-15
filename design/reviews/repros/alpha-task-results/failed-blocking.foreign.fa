@@ -1,0 +1,15 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Failure = Errors { Missing }
+
+async function make = (id: Integer): Ticket throws Failure => {
+	if id < 0 { throw Failure.Missing }
+	Ticket { id }
+}
+
+async function run = (id: Integer) => {
+	let _task = start make(id)
+	console.log("end", id)
+}
+
+run(-1)
+run(7)

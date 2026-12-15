@@ -1,0 +1,18 @@
+use { Channel } = std.concurrency
+mutable go = Channel<Boolean> { capacity = 0 }
+mutable ready = Channel<Boolean> { capacity = 1 }
+async function child = () => {
+	ready.trySend(true)
+	await go.receive()
+}
+async function worker = () => {
+	mutable jobs = [start child()]
+	await jobs.take(0) catch _ => console.log("caught")
+}
+let job = start worker()
+await ready.receive()
+job.cancel()
+console.log("now", go.trySend(true))
+await Task.yield()
+console.log("later", go.trySend(true))
+await job catch _ => console.log("cancelled")

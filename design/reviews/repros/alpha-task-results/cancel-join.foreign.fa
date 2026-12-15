@@ -1,0 +1,26 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Failure = Errors { Missing }
+mutable workers: Array<Task<Void>> = []
+async function make = (id: Integer): Ticket throws Failure => {
+	if id < 0 { throw Failure.Missing }
+	Ticket { id }
+}
+async function worker = (id: Integer, stop: Boolean) => {
+	mutable jobs = [start make(id)]
+	await Task.yield()
+	await Task.yield()
+	if stop and workers.length > 0 { workers[0].cancel() }
+	console.log("join", id)
+	let ticket = await jobs.take(0) catch _ => {
+		console.log("caught")
+		return
+	}
+	console.log("read", ticket.id)
+}
+for id in [-1, -2, 1, 2] {
+	workers.push(start worker(id, id == -1 or id == 1))
+	await Task.yield()
+	await Task.yield()
+	await Task.yield()
+	await workers.take(0) catch _ => console.log("cancelled")
+}

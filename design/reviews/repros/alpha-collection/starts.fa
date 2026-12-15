@@ -1,0 +1,23 @@
+mutable workers: Array<Task<Void>> = []
+async function maybe = (waits: Boolean) => {
+	if waits { await Task.yield() }
+	console.log("call")
+}
+async function simple = () => console.log("simple")
+async function worker = (kind: Integer, f: async (Boolean) => Void) => {
+	if workers.length > 0 { workers[0].cancel() }
+	if kind == 1 { await maybe(false) }
+	if kind == 2 { await start maybe(false) }
+	if kind == 3 { let job = start maybe(false)
+		await job }
+	if kind == 4 { await start simple() }
+	if kind == 5 { await start f(false) }
+	if kind == 6 { await start do { console.log("block") } }
+	if kind == 7 { await start maybe(true) }
+	console.log("continued", kind)
+}
+for kind in 1..8 {
+	workers.push(start worker(kind, maybe))
+	await Task.yield()
+	await workers.take(0) catch _ => console.log("cancelled", kind)
+}

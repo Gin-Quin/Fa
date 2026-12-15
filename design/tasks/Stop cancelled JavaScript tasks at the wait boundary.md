@@ -21,3 +21,7 @@ Check resources acquired during a wait too. Cancel after a successful lock but b
 Cover [channel delivery](Keep%20a%20delivered%20channel%20item%20until%20the%20JavaScript%20receiver%20resumes.md) separately. A stopped waiter cannot abandon a delivered value.
 
 Check [a direct `await start` after self-cancellation](../reviews/repros/alpha-collection/await-start.fa) when deciding where a task stops. At `699e69655`, Bun, Node and web print `call`, `continued`, `cancelled`. Native O0 and O3 omit `continued`. With `await maybe(false)` all print `continued` because the call never waits. With `let child = start maybe(false)` followed by `await child` all print only `cancelled`. The [immediate call rule](../async.md#12-execution-rules) must preserve cancellation across engines.
+
+[Withdraw a join after suspension](../reviews/repros/alpha-collection/withdraw.fa). The consumed child is waiting on a channel. At `699e69655`, Bun and Node print `now true`, `later false`, `cancelled`. Expect `now false` too, as on native. The cancelled wait must release its child before the cancelling code can send again.
+
+[Compare direct starts of a call, a function value and a block](../reviews/repros/alpha-collection/starts.fa). In case 2 only JavaScript prints `continued 2` before cancellation. In cases 4 through 6 only native prints `simple`, `call` and `block` respectively. Apply the same immediate execution and cancellation rules across these forms. Preserve agreement for cases 1, 3 and 7.

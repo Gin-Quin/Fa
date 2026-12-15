@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Formatting
@@ -21,3 +21,13 @@ In `let result = combine(join(count([1]), message, [2]), [2])`, start a new line
 Include `let result = combine(run((x) => { x }, count([1])), [2])` with a break on either side of the first list item. Also put `if ok { message.length } else { 0 }` inside the first vertical list in `combine(count([1]), [2])`, with 76 lowercase x characters in the string literal. Both can change on reformatting even when the longest output line fits. A nested layout must not introduce a new break that changes the surrounding call on the next pass.
 
 Check `let result = join(count([1]), message, [2])` with the same vertical first list and 90, 91 and 92 characters in the string. Check `let result = run((x) => { x }, message).toString()` with 82, 83 and 84. Keep the compact layout through 100 columns. Include following punctuation and accesses in the width check. Once the compact layout fails, use the split call and allow its arguments to choose their own layouts.
+
+Also put the required break before the body of the selected argument. In the following call, let `count` take a list, `check` take an integer and a list, and `outer` take the selected integer. Preserve the break after the opening bracket of the first list.
+
+```fa
+let result = outer(when check(count([
+	1
+]), [2]) is { true => 1, else => 2 })
+```
+
+On `c823d22e8` a related case already changes on the second pass. Use a single list of two strings in the subject, the first with 84 lowercase a characters and the second with the word `text`. A lambda with its parameter type written as a record of ten integer fields also changes on pass two. Test each both directly and inside another call. After splitting around an argument, a line break in its subject or signature must not cause the enclosing call to rejoin on the next pass. Preserve intentional short inline forms, comments and required separators.

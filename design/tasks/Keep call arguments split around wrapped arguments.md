@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Formatting
@@ -13,3 +13,7 @@ Format `outer(f(Item { text = "…", o = yes }), [2])` on one line, replacing th
 Keep the existing compact forms when the first argument is a block lambda or a nested call can stay against the parenthesis. Check a lambda calling `show(message, [1])` before a second argument `[2]` with an 81-character string in place of `message`. Both a short list and an initially vertical list must keep their first formatted layout.
 
 Check the [single-pass rule](../decisions.md#formatting-must-reach-a-fixed-point-in-one-pass) with and without rewrites. Preserve syntax, comments and required separators. Repeat at nearby widths and inside an [expression body](Make%20formatting%20expression%20bodies%20idempotent.md). The extra level of indentation there makes this a prerequisite for the alpha corpus correction.
+
+Exercise both ends of a call. Format `run(() => { 1 }, () => f(message, [2]))` after `let result = `, with a quoted string of 86 lowercase x characters in place of `message`. This form is stable on `c823d22e8`. A split in the last argument must not change the first argument's placement on the next pass. Also try a single-parameter block lambda followed by a conditional containing a quoted 75-character string.
+
+In `let result = combine(join(count([1]), message, [2]), [2])`, start a new line after `combine(` and put breaks around the item in the first list. Use a quoted string of 88 lowercase x characters. The first list already forces a break. Check the remaining arguments against their actual columns, including separators and closing punctuation. A second break fits the whole call within 100 columns. Check the same case in a call chain and a first argument containing a sum with another call on its right.

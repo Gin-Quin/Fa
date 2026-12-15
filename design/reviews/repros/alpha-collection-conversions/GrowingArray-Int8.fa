@@ -1,0 +1,4 @@
+let small: Array<Int8 | String> = [-1, "other"]
+let big = GrowingArray<Integer | String>.from(small)
+let first = big[0] catch _ => 1
+console.log(first, first is Integer, first == -1)

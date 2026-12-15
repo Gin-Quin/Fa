@@ -4,6 +4,7 @@ priority: P1
 milestone: alpha
 area: Ownership
 tags: [ownership, checks, recursion, tasks, tests]
+depends-on: ["[[Resolve forward function references in object field defaults]]"]
 ---
 
 # Check member bodies against complete recursive types
@@ -22,3 +23,13 @@ On `8cf0cddbc` the checker accepts this copy in a standalone file and through bo
 Check the method against complete recursive targets. Refuse copying the whole argument, the receiver or its optional child, preserving the existing diagnostics. Repeat with a third type between `Left` and `Right`. Use a string instead of the task to check legal copies. Also exercise [recursive applications forwarding their arguments](Reject%20recursive%20type%20applications%20that%20change%20their%20own%20arguments.md) before accepting newly legal records.
 
 A default can request the function while its owner is still being built. Add `f = Right.clone` to `Left`, or annotate that field as `(x: Right) => Right`. On `723e1a46f`, the checker still accepts the copy with `Left` first. The reverse order adds `E-OBJ-5` even with the string control. Check this demand separately from the ordinary walk before allowing newly legal recursion.
+
+[References in field defaults](Resolve%20forward%20function%20references%20in%20object%20field%20defaults.md) can also come from a third declaration.
+
+```fa
+type A = { b: B?, c: C? }
+type B = { a: A?, function clone = (x: C): C => copy x }
+type C = { task: Task<Integer>, f = B.clone }
+```
+
+On `723e1a46f` the order shown gives both expected diagnostics. Putting `C` first loses both, and putting `B` first adds `E-OBJ-5`. Test all six orders with both the task and a string. Also let `A` hold a task and a reference to `B.clone`, with `B.clone` copying a `B` and a second method reading `A.b`. Resolving that valid field read must still leave the invalid copy diagnosed.

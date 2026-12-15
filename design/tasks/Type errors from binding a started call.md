@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Tasks
@@ -13,3 +13,5 @@ tags: [tasks, errors, checks, incremental, concurrency]
 [Creation can fail before the body runs](../../documentation/advanced/concurrency.md#tasks). Require `E-ERR-3` on a missing handler, a reachable creator handler and valid propagation for an escaping error of a selected default. The task can independently fail with the same error. Supplying the input, even explicit absence, skips that default. Keep the redundant-handler warning for errors that are fully handled in the default or can only come from the body.
 
 Check declaration selection, receiver offsets, named inputs, imported helpers, generic substitution, repeated error variants and pattern defaults. Move the failing default between parameters while keeping the function signature unchanged, undo and compare both incremental checks with fresh results. Keep [native creation](Handle%20failing%20defaults%20before%20scheduling%20a%20task.md) and [JavaScript binding](Evaluate%20omitted%20defaults%20at%20start%20time%20on%20JavaScript.md) consistent with that distinction.
+
+Check binding expressions that can leave before producing an argument. An async declaration currently accepts a default that waits before propagating an error, and a default whose handler returns from the declaration. Establish how those bindings complete at creation and how earlier owned inputs are released. Preserve ordinary call semantics. A declaration with one of these defaults does not by itself mean that a call selects it.

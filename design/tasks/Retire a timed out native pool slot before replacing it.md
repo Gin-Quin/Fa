@@ -3,6 +3,7 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Tasks
+depends-on: ["[[Keep native channel storage alive through wait withdrawal]]"]
 tags: [tasks, native, concurrency, workers, ownership]
 ---
 
@@ -27,3 +28,9 @@ Keeping the mutex in the caller until after the job finishes makes both cases pa
 [Let the expired worker hold the last owner](../reviews/repros/alpha-workers/retire-reverse/main.fa). Its discarded result releases the replacement. Both native levels on `5fff5e1ba` print `discard 43` then `received 43`. On `b8c58bab9` neither line appears and all four memory runs exit 102. Keeping an external owner until both finish restores both lines. Giving the replacement 17 independently also allows the discard. Preserve this dependency even after the releasing thread has lost its original slot.
 
 Stopping after a worker start, detach or join failure must still show any output already produced before the specific stop message. A forced start failure on `b8c58bab9` reports 101 without the previous line of output at either optimization level. Preserve the existing [stop rules](../../documentation/values/errors.md).
+
+[Let the running job close the pool it just took from a mutex](../reviews/repros/alpha-workers/self-shutdown/main.fa). Both check pipelines accept the transfer. With one or two slots on `5fff5e1ba`, all four runs print 1, `closing`, `closed` and 43. The new drain barrier in `b8c58bab9` waits forever at both levels, even with no other jobs. Closing a different pool works throughout.
+
+[Use a timeout and wait for the final signal](../reviews/repros/alpha-workers/self-shutdown-timed/main.fa). On `5fff5e1ba` the job returns 43 on time and the caller receives `finished 43`. On `b8c58bab9` the job times out instead, then the caller stops with 101 even though the thread can still signal. Preserve the on-time result, final signal and orderly exit. Keep the [general wake-source problem](Keep%20native%20worker%20wake%20sources%20through%20cancellation.md) separate.
+
+Separate the [storage lifetime](Keep%20native%20channel%20storage%20alive%20through%20wait%20withdrawal.md) from ordinary ownership. Closing admission and draining queued work must leave exactly one responsibility for final cleanup. A running job has left the queue. It can return from shutdown after the other work drains, with its own departure still owed. Do not mark the pool closed early or let a separate closer observe completion before the last departure. Check a queued successor, cancellation while draining, genuine expiry, an external observer and the last owner releasing its handle before or after a close request.

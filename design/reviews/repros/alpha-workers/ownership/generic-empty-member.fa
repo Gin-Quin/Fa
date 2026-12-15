@@ -1,0 +1,5 @@
+let sample = Member {}
+type Choice<Item> = Union { Some = { item: Item }, Empty }
+function show = (value: Choice<Type<sample>>) => {
+	if value is Choice<Type<sample>>.Empty { console.log((copy value) is Choice<Type<sample>>.Empty) }
+}

@@ -1,0 +1,5 @@
+type Choice<Item> = Union { Some = { item: Item }, Empty }
+function wrap = <Item>(make: () => Item) => Choice<Item>.Some { item = make() }
+function duplicate = <Item>(value: Item): Item => copy value
+let arg = wrap(() => Member {})
+let _v = duplicate(arg)

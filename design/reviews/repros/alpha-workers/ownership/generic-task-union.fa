@@ -1,0 +1,5 @@
+type Choice<Item> = Union { Some = { item: Item }, Empty }
+function duplicate = <Item>(value: Item): Item => copy value
+function show = (value: Choice<Task<Integer>>) => {
+	let _v = duplicate(value)
+}

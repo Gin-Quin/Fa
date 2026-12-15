@@ -1,0 +1,24 @@
+use { Channel } = std.concurrency
+type Marker = {
+	name: String
+	function destroy = (self) => console.log("drop {self.name}")
+}
+mutable left = Channel<Task<Void>> { capacity = 1 }
+mutable right = Channel<Task<Void>> { capacity = 1 }
+async function noop = () => {}
+async function leftWriter = () => {
+	let _marker = Marker { name = "left" }
+	console.log("writing left")
+	await right.send(start noop()) catch _ => console.log("closed")
+}
+async function rightWriter = () => {
+	let _marker = Marker { name = "right" }
+	console.log("writing right")
+	await left.send(start noop()) catch _ => console.log("closed")
+}
+console.log(left.trySend(start leftWriter()))
+console.log(right.trySend(start rightWriter()))
+await Task.yield()
+left = Channel<Task<Void>> { capacity = 1 }
+right = Channel<Task<Void>> { capacity = 1 }
+console.log("done")

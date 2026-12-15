@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Ownership
@@ -41,3 +41,5 @@ On `3078dd1d2`, the checker also accepts these copies in single files and in pac
 - [Widening a local error to Error](../reviews/repros/alpha-projections/generic-widen-error.foreign.fa) keeps the payload. Apply the same rule to a single member and a set of possible members. Keep a narrowed alternative without the item valid.
 
 Check these rules in combination before moving on to constructed values. In `copy ((copy p) ?? rows)`, use rows of tuples with a retained error field and a second alternative whose field would require a numeric conversion. Require the item to be copyable precisely when the fallback is reachable and the retained error can contain it. Change presence, the selected row and the error mask independently. Compare with the corresponding explicit intermediate conversion, including on an edit and its undo. Preserve diagnostics on earlier copies.
+
+Repeatedly wrap an optional input in `(copy previous) ?? p` and use the result as the prefix of a final fallback to the item. The number of reachable results grows linearly with depth. Avoid revisiting the same prefix at every enclosing copy. Inferring absence from a widened result alone would incorrectly reach the fallback for a known present input.

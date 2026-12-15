@@ -1,0 +1,18 @@
+use { Mutex, Channel } = std.concurrency
+mutable lock = Mutex<Integer> { value = 42 }
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable jobs: Array<Task<Void>> = []
+async function waitFor = (id: Integer) => {
+	ready.trySend(true)
+	let held = await lock.lock()
+	console.log("taken", id, held.value)
+}
+do {
+	let _first = await lock.lock()
+	jobs.push(start waitFor(1))
+	await ready.receive()
+}
+if jobs.length > 0 { jobs[0].cancel() }
+console.log("now", lock.tryLock()?.value ?? -1)
+await jobs.take(0) catch _ => console.log("cancelled")
+console.log("later", lock.tryLock()?.value ?? -1)

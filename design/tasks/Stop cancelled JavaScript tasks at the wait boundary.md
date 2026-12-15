@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Tasks
@@ -25,3 +25,7 @@ Check [a direct `await start` after self-cancellation](../reviews/repros/alpha-c
 [Withdraw a join after suspension](../reviews/repros/alpha-collection/withdraw.fa). The consumed child is waiting on a channel. At `699e69655`, Bun and Node print `now true`, `later false`, `cancelled`. Expect `now false` too, as on native. The cancelled wait must release its child before the cancelling code can send again.
 
 [Compare direct starts of a call, a function value and a block](../reviews/repros/alpha-collection/starts.fa). In case 2 only JavaScript prints `continued 2` before cancellation. In cases 4 through 6 only native prints `simple`, `call` and `block` respectively. Apply the same immediate execution and cancellation rules across these forms. Preserve agreement for cases 1, 3 and 7.
+
+[Withdraw just after granting a lock](../reviews/repros/alpha-collection/lock-grant.fa). On `70d392588` Bun and Node print `now -1`, `cancelled`, `later 42`. Require `now 42` as on native O0 and O3. Calling cancel twice must have the same effect. If a second waiter is queued, it gets the guard once and an immediate probe cannot take its place. Keep the guard owned by the wait until the caller takes it, including after the helper resolves.
+
+[Acquire a free lock across a yield](../reviews/repros/alpha-collection/lock-budget.fa). After 126 earlier lock operations, Bun and Node print `cancelled` then `free false`. Require `free true` even if cancellation stops the task before it takes its guard. Preserve a successful immediate acquisition with no intervening wait. Vary the earlier operation count and repeat with channel sends. Keep this task open for running tasks, joins and other waits after guard delivery is fixed.

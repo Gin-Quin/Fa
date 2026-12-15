@@ -1,0 +1,14 @@
+use { Mutex } = std.concurrency
+mutable jobs: Array<Task<Void>> = []
+mutable lock = Mutex<Integer> { value = 42 }
+async function help = () => {
+	mutable other = Mutex<Integer> { value = 7 }
+	for _ in 0..126 { let _ready = await other.lock() }
+	if jobs.length > 0 { jobs[0].cancel() }
+	let held = await lock.lock()
+	console.log("taken", held.value)
+}
+jobs.push(start help())
+await Task.yield()
+await jobs.take(0) catch _ => console.log("cancelled")
+console.log("free", lock.tryLock() is not none)

@@ -29,7 +29,7 @@ fa check hello.fa
 fa run hello.fa
 ```
 
-`fa run` compiles the file to JavaScript and runs it with Bun, which `fa` finds on the `PATH` or in `~/.bun/bin`. Arguments after the file go to the program: `fa run hello.fa Ada`.
+`fa run` compiles the file to JavaScript and runs it with Bun, which a source build finds on the `PATH` or in `~/.bun/bin`. In a bundled installation, keep `bin` and `libexec` together when moving Fa. Only `bin` belongs on the `PATH`. Fa uses the Bun, `fa-native` and LLVM tools in `libexec`. Arguments after the file go to the program: `fa run hello.fa Ada`.
 
 To build JavaScript for Node.js or the browser:
 

@@ -266,6 +266,8 @@ dependencies = [
  "libc",
  "llvm-sys",
  "rustc-hash",
+ "rustix",
+ "tempfile",
 ]
 
 [[package]]

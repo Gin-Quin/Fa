@@ -25,7 +25,7 @@ In a workspace, `check`, `build`, `test`, `develop` and `preview` take the name
 of a package; without it, they run for every package that implements them.
 The commands exit with 0 when they succeed, and 1 when they fail (`run` and
 `preview` exit with the program's code). The native and wasm targets are
-compiled by `fa-native`, found next to `fa` or on the PATH.
+compiled by `fa-native`, bundled or, in source builds, next to `fa` or on the PATH.
 ";
 
 /// The description of one command.
@@ -37,7 +37,7 @@ Usage: fa run [--target=<target>] [--overflow-checks=true|false]
               [--asynchronous=true|false] <file.fa | package> [--] [arguments...]
 
 Compiles a standalone file, a script (`scripts/seed.fa`) or the application of a
-package for Bun, and runs it with Bun (found on the PATH or in ~/.bun/bin). The
+package for Bun, and runs it with Bun (bundled, on the PATH or in ~/.bun/bin). The
 arguments after the file go to the program; a `--` right after the file is
 dropped. `--target=native|wasm` compiles with the LLVM backend instead; the
 `native` program is loaded in memory by LLVM's JIT and runs at once, without an
@@ -80,9 +80,9 @@ without `--target`, a package is built for each target of its configuration
 (`targets`, by default web, bun and native; a script too), each one's outcome
 reported; a standalone file is built for the default targets (bun and native
 when it uses a foreign file). The
-native and wasm targets are compiled by `fa-native` (next to `fa`, or on the
-PATH). In a workspace, without a package, every package with an application is
-built.
+native and wasm targets are compiled by `fa-native` (bundled or, in source builds,
+next to `fa` or on the PATH). In a workspace, without a package, every package
+with an application is built.
 `--timings` prints the time of each phase and the sizes of the analysis to
 stderr. `--asynchronous=true|false` overrides `build.asynchronous` (by default,
 a program is asynchronous when its entry starts a task or may wait); `-v` says

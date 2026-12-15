@@ -5,7 +5,7 @@
 //! and `wasm` targets of `fa build` and `fa run` are compiled by the helper
 //! binary `fa-native` (`src/native_main.rs`): the same command line, run by
 //! [`main_with_backend`] with the LLVM backend registered. `fa` looks for
-//! `fa-native` next to its own executable, then on the `PATH`.
+//! the bundled helper or, in development, a sibling or a helper on the `PATH`.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -111,8 +111,12 @@ const HELPER: &str = if cfg!(windows) {
 	"fa-native"
 };
 
-/// The `fa-native` helper: next to the running `fa`, else on the `PATH`.
+/// The private helper takes precedence over developer tools.
 fn helper() -> Option<PathBuf> {
+	if let Some(tools) = fa_native_api::bundled_tools() {
+		let helper = tools.join(HELPER);
+		return helper.is_file().then_some(helper);
+	}
 	let beside = std::env::current_exe()
 		.ok()
 		.and_then(|executable| Some(executable.parent()?.join(HELPER)))
@@ -130,7 +134,7 @@ fn helper() -> Option<PathBuf> {
 pub(crate) fn delegate(command: &str, arguments: &[OsString], target: &str) -> i32 {
 	let Some(helper) = helper() else {
 		eprintln!(
-			"error[CLI009]: the `{target}` target needs `fa-native`, the LLVM backend of `fa`, and it is neither next to `fa` nor on the PATH: build it with `cargo build -p fa` (LLVM_SYS_181_PREFIX set), or install it next to `fa`"
+			"error[CLI009]: the `{target}` target needs `fa-native`, the LLVM backend of `fa`, but it was not found: restore it in `libexec` or, for a source build, run `cargo build -p fa` (LLVM_SYS_181_PREFIX set) and keep it next to `fa` or on the PATH"
 		);
 		return 1;
 	};

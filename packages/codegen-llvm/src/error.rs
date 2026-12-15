@@ -29,6 +29,8 @@ pub enum Error {
 	/// The JIT could not load the program in memory (`jit.rs`): it is
 	/// linked into an executable instead.
 	Jit(String),
+	/// The installed wasm runtime is missing.
+	MissingRuntime(&'static str),
 	/// An external tool could not run or failed.
 	Tool { command: String, message: String },
 	/// Reading or writing a file failed.
@@ -48,6 +50,7 @@ impl fmt::Display for Error {
 			Error::Unavailable => write!(formatter, "{}", crate::LLVM_MISSING),
 			Error::Llvm(message) => write!(formatter, "LLVM error: {message}"),
 			Error::Jit(message) => write!(formatter, "the JIT can't load the program: {message}"),
+			Error::MissingRuntime(message) => formatter.write_str(message),
 			Error::Tool { command, message } => write!(formatter, "`{command}` failed: {message}"),
 			Error::Io(error) => write!(formatter, "I/O error: {error}"),
 		}

@@ -5,7 +5,7 @@ mod host;
 pub mod options;
 
 pub use artifact::{Artifact, CLibraryArtifacts, Timings};
-pub use host::javascript_runtime;
+pub use host::{bundled_tools, javascript_runtime};
 pub use options::{CLibrary, Libraries, OptLevel, Options, Target};
 
 /// How a program run in a child ended ([`LoadedProgram::run_in_child`]).

@@ -20,14 +20,14 @@ Exactly three passes over the source of a file: tokenizing, parsing, analyzing. 
 | `fa-interpreter` | `packages/interpreter` | the compile-time interpreter: values, the lowered code the analyzer gives it, evaluation with limits (`static`, `@` calls, configuration files) |
 | `fa-codebase-parser` | `packages/codebase-parser` | file system modules: the module graph of a standalone file, a package or a workspace |
 | `fa-codegen-js` | `packages/codegen-js` | Fa → JavaScript (ES2022 modules) plus a small runtime, and `.d.ts` declarations so that JavaScript and TypeScript code can import Fa modules |
-| `fa-native-api` | `packages/native-api` | shared targets, options, compiled programs and JavaScript runtime lookup using only the standard library |
+| `fa-native-api` | `packages/native-api` | shared targets, options, compiled programs and host tool lookup using only the standard library |
 | `fa-codegen-llvm` | `packages/codegen-llvm` | Fa → LLVM IR → native executables and WebAssembly |
 | `fa` | `packages/cli` | the `fa` command (`check`, `build`, `run`, `test`, …) |
 | `fa-language-server` | `packages/language-server` | the LSP server (tower-lsp) |
 
 No crate depends on a backend except `fa` and the benchmarks. The analyzer does not depend on `tower-lsp`: diagnostics have their own type, converted to LSP types in the language server.
 
-`fa` delegates operations that need LLVM to `fa-native`, which also hosts the native JIT. Both binaries use the [same driver](../packages/cli/src/native.rs). Only [the helper](../packages/cli/src/native_main.rs) references `fa-codegen-llvm` in production and registers the backend. The [distribution decision](decisions.md#compiler-distribution) keeps this helper private.
+`fa` delegates operations that need LLVM to `fa-native`, which also hosts the native JIT. Both binaries use the [same driver](../packages/cli/src/native.rs). Only [the helper](../packages/cli/src/native_main.rs) references `fa-codegen-llvm` in production and registers the backend. The [distribution decision](decisions.md#compiler-distribution) keeps this helper private. Both executables use [the same lookup](../packages/native-api/src/host.rs) for tools under `libexec`, relative to the running executable.
 
 ## Data model
 

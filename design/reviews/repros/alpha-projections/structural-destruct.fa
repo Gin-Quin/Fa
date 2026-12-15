@@ -1,0 +1,12 @@
+type Detail = { before: Integer, public: Integer, tail: Integer }
+type Wide = { first: Integer, slot: Detail? }
+function probe = (value: Wide) => {
+	when value.slot is {
+		Detail as { public } => console.log(public)
+		none => console.log(7)
+	}
+}
+export function = () => {
+	probe(Wide { first = 27, slot = Detail { before = 9, public = 3, tail = 17 } })
+	probe(Wide { first = 27, slot = none })
+}

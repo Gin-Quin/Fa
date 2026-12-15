@@ -1,0 +1,13 @@
+type Big = { slot: { a: Integer, m: Integer }?, other: Integer }
+type Part = { slot: { m: Integer }?, other: Integer }
+function touch = (item: Part) mutates item.other => {
+	assert item.slot is not none
+	item.other = 12
+}
+function probe = (value: Big) => {
+	mutable box = value
+	touch(box)
+	assert box.slot is not none
+	console.log(box.slot.m, box.slot.a, box.other)
+}
+export function = () => probe(Big { slot = { a = 9, m = 3 }, other = 8 })

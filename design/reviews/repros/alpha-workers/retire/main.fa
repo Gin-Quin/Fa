@@ -1,0 +1,28 @@
+use { WorkerPool, Mutex, Channel } = std.concurrency
+async function main = () => {
+	mutable box = Mutex<WorkerPool<Counter>> { value = WorkerPool<Counter> { count = 1, timeout = 500 } }
+	mutable gate = Channel<Integer> { capacity = 1 }
+	mutable ready = Channel<Integer> { capacity = 1 }
+	mutable closer = Closer {}
+	let late = do {
+		mutable guard = await box.lock()
+		let late = await guard.value.submit((w) => await w.run(gate))
+		late
+	}
+	let closing = start closer.close(box, ready)
+	console.log((await ready.receive()) ?? 0)
+	console.log(await late catch _ => -1)
+	await gate.send(1) catch _ => {}
+	await closing
+}
+await main()
+async function again = () => {
+	mutable gate = Channel<Integer> { capacity = 1 }
+	mutable counter = Counter {}
+	let waiting = start counter.run(gate)
+	await Task.yield()
+	await std.time.sleep(30)
+	await gate.send(43) catch _ => {}
+	console.log(await waiting)
+}
+await again()

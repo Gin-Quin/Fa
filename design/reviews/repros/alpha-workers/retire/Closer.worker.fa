@@ -1,0 +1,9 @@
+use { WorkerPool, Mutex, Channel } = std.concurrency
+export type = {
+	async function close = (self, box: Mutex<WorkerPool<Counter>>, ready: Channel<Integer>) => {
+		mutable guard = await box.lock()
+		await ready.send(1) catch _ => {}
+		guard.value.shutdown()
+		console.log("shutdown complete")
+	}
+}

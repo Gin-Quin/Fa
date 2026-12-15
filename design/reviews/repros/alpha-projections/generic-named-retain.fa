@@ -1,0 +1,11 @@
+use { WorkerPool } = std.concurrency
+type Busy = { owner: WorkerPool<Member> }
+type Left<Item> = { left: Item }
+type Right = { right: Integer }
+function demo = <Item>() => {
+	type Local = Union { A = { left: Item, extra: Integer }, B = { right: Integer } }
+	function narrow = (source: Local): Left<Item> | Right | Busy => copy source
+	let choice = narrow(Local.B { right = 42 })
+	if choice is Right { console.log(choice.right) }
+}
+demo<Task<Integer>>()

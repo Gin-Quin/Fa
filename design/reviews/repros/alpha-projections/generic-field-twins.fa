@@ -1,0 +1,11 @@
+use { WorkerPool } = std.concurrency
+type Wide<Item> = Integer | Item | WorkerPool<Member>
+type Data<Item> = { value: Wide<Item> }
+function made = <Item>(make: () => Item): Wide<Item> => copy (Data<Item> { value = make() }).value
+function opaque = <Item>(source: Data<Item>): Wide<Item> => copy source.value
+function itemField = <Item>(make: () => Item): Wide<Item> => copy (copy Data<Item> { value = make() }).value
+function branch = <Item>(flag: Boolean, make: () => Item): Wide<Item> => copy (if flag { Data<Item> { value = make() } } else { Data<Item> { value = 42 } }).value
+let a = made(() => Member {})
+let b = opaque<Task<Integer>>({ value = 42 })
+let c = itemField(() => Member {})
+let d = branch(false, () => Member {})

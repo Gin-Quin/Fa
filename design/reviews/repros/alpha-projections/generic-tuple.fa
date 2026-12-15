@@ -1,0 +1,14 @@
+use { WorkerPool } = std.concurrency
+type Wide<Item> = Integer | Item | WorkerPool<Member>
+type Pair<Item> = (Wide<Item>, Integer)
+function projected = <Item>(): Wide<Item> => copy (copy (42, 0))[0]
+function again = <Item>(): Wide<Item> => {
+	let both: Pair<Item> = (42, 0)
+	copy (copy both)[0]
+}
+function nested = <Item>(): Wide<Item> => copy ({ value: Wide<Item> = 42 }, 0)[0].value
+function joined = <Item>(flag: Boolean): Wide<Item> => copy (if flag { { value: Wide<Item> = copy 42 } } else { { value: Wide<Item> = copy 1 } }).value
+let a = projected<Task<Integer>>()
+let b = again<Task<Integer>>()
+let c = nested<Task<Integer>>()
+let d = joined<Task<Integer>>(true)

@@ -1,0 +1,12 @@
+use { WorkerPool } = std.concurrency
+type Busy = { owner: WorkerPool<Member> }
+type Row<Item> = { value: Item, function destroy = (self) => {} }
+type Plain<Item> = { value: Item }
+type Other = { other: Integer }
+function demo = <Item>(make: () => Item) => {
+	type Local = Union { A = Row<Item>, B = { other: Integer } }
+	function narrow = (source: Local): Plain<Item> | Other | Busy => copy source
+	let choice = narrow(Local.A { value = make() })
+	if choice is Plain<Item> { console.log(42) }
+}
+demo(() => start do { 1 })

@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Ownership
@@ -21,3 +21,11 @@ An [object built from a factory result](../reviews/repros/alpha-workers/ownershi
 A [second copy](../reviews/repros/alpha-workers/ownership/generic-twice.fa) of a copied integer, including [a choice between copied integers](../reviews/repros/alpha-workers/ownership/generic-twice-conditional.fa), does not copy an unrelated worker. Both must still pass even when the expected type mentions the worker. [One arm copying the worker](../reviews/repros/alpha-workers/ownership/generic-twice-item.fa) requires exactly one call error. Use each result's selected data before combining choices with the same contextual type.
 
 For each reachable result, follow the conversion into every retained slot before collecting the type parameters of unchanged owned parts. A unique owner in another slot may settle the ownership category early. It cannot end this collection. Respect selected members and ownership boundaries. Visit shared and recursive structures once per query. Check two distinct parameters, repeated parameters, an unresolved sibling and a selection beyond the first 64 members. Keep existing category queries and their early exits.
+
+Handle stored inputs and ordinary function results first. Keep each argument's remaining alternatives at the use, even if a particular caller supplied only one of them. A named union can need a different conversion for each member. Require `MEM003` when a [record with a destructor supplies a field](../reviews/repros/alpha-projections/generic-named-owner.foreign.fa) or [a possible member retains the parameter](../reviews/repros/alpha-projections/generic-named-retain.fa). When [neither member keeps the field](../reviews/repros/alpha-projections/generic-named-projection.fa), accept the program. Preserve the active subset and the guards on incomplete payloads.
+
+Then follow the same conversions from each checked input of an expression through to its selected fields. Keep this task open until both groups pass. A [literal](../reviews/repros/alpha-projections/generic-literal.fa) selects only its matching member. A [direct or recursive field](../reviews/repros/alpha-projections/generic-recursive.fa) omits the same data. The [literal in a recursive field](../reviews/repros/alpha-projections/generic-recursive-literal.fa) must pass too. All three are accepted on `699e69655`. The trial at `3b335a550` added false call errors.
+
+[Read a field through a constructor or an earlier copy](../reviews/repros/alpha-projections/generic-access.fa). Only integers reach these reads. Preserve all three lines of `42`. Require one error at each of the four [calls that can copy an item](../reviews/repros/alpha-projections/generic-field-twins.fa). For [tuples and joined fields](../reviews/repros/alpha-projections/generic-tuple.fa) require the call error on line 12 alone. The trial also rejects lines 13 and 14.
+
+For a map entry, follow the conversion from the actual pair to the map's key and value. [Retaining a token](../reviews/repros/alpha-projections/generic-map-destroy.foreign.fa) from a returned row with a destructor requires `MEM003` at 7:13. At `699e69655` both package paths accept it. Native O0 and O3 destroy one token three times, Bun and Node once. The trial still misses this refusal and wrongly rejects [an omitted item](../reviews/repros/alpha-projections/generic-map-pair-wide.fa) that should print `1`. Cover written, stored and returned pairs in both map types. Check [implicit conversions](Check%20implicit%20generic%20copies%20through%20union%20projections.md) separately.

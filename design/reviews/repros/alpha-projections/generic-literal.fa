@@ -1,0 +1,7 @@
+use { WorkerPool } = std.concurrency
+function demo = <Item>() => {
+	type Local = Union { Ready = "ready", Value = Item, Busy = WorkerPool<Member> }
+	let choice: Local = copy "ready"
+	if choice is Local.Ready { console.log(42) }
+}
+demo<Task<Integer>>()

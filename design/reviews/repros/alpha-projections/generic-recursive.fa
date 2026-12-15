@@ -1,0 +1,9 @@
+use { WorkerPool } = std.concurrency
+type Busy = { owner: WorkerPool<Member> }
+type Source<Item> = { value: Integer, next: None, extra: Item }
+type Link = { value: Integer, next: Link? }
+function direct = <Item>(make: () => Item): Link | Busy => copy Source<Item> { value = 42, extra = make() }
+function deep = <Item>(make: () => Item): Link | Busy => copy Link { value = 42, next = Source<Item> { value = 1, extra = make() } }
+let a = direct(() => start do { 1 })
+let b = deep(() => start do { 2 })
+if b is Link { console.log(b.value) }

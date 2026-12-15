@@ -1,0 +1,12 @@
+use { WorkerPool } = std.concurrency
+type Wide<Item> = Integer | Item | WorkerPool<Member>
+type Data<Item> = { value: Wide<Item> }
+function field = <Item>(): Wide<Item> => copy (Data<Item> { value = 42 }).value
+function twice = <Item>(): Wide<Item> => copy (copy Data<Item> { value = 42 }).value
+function twiceField = <Item>(): Wide<Item> => copy (Data<Item> { value = copy 42 }).value
+let a = field<Task<Integer>>()
+let b = twice<Task<Integer>>()
+let c = twiceField<Task<Integer>>()
+if a is Integer { console.log(a) }
+if b is Integer { console.log(b) }
+if c is Integer { console.log(c) }

@@ -1,0 +1,10 @@
+use { WorkerPool } = std.concurrency
+type Wide<Item> = Integer | Item | WorkerPool<Member>
+type Source<Item> = { value: Integer, next: Source<Item>?, extra: Item }
+type Selected<Item> = { value: Wide<Item>, next: Selected<Item>? }
+function direct = <Item>(make: () => Item): Selected<Item> => copy Source<Item> { value = 42, extra = make() }
+function deep = <Item>(make: () => Item): Selected<Item> => copy Selected<Item> { value = 42, next = Source<Item> { value = 1, extra = make() } }
+function deeper = <Item>(make: () => Item): Selected<Item> => copy { value = 42, next = { value = 1, next = Source<Item> { value = 2, extra = make() } } }
+let a = direct(() => Member {})
+let b = deep(() => Member {})
+let c = deeper(() => Member {})

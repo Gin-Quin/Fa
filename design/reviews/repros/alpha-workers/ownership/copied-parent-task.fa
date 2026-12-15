@@ -1,0 +1,6 @@
+-- refused: MEM003
+async function main = () => {
+	let box = { part = { task = start do { 1 } }, count = 42 }
+	let _second = (copy box).part
+}
+await main()

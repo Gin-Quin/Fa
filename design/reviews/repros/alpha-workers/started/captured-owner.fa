@@ -1,0 +1,14 @@
+async function number = (): Integer => {
+	await Task.yield()
+	42
+}
+async function main = () => {
+	let out = start number()
+	let next = start do {
+		out
+	}
+	let job = await next
+	out.cancel()
+	console.log(await job catch _ => -1)
+}
+await main()

@@ -5,7 +5,7 @@ milestone: alpha
 area: Ownership
 tags: [ownership, javascript, channels, concurrency]
 depends-on:
-  - "[[Select generic union members on JavaScript]]"
+  - "[[Drop JavaScript record tasks in the required order]]"
 ---
 
 # Release buffered items with the last JavaScript channel handle

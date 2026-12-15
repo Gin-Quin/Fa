@@ -5,7 +5,7 @@ milestone: alpha
 area: Ownership
 depends-on:
   - "[[Check cancellation before registering JavaScript waits]]"
-  - "[[Select generic union members on JavaScript]]"
+  - "[[Drop JavaScript record tasks in the required order]]"
 tags: [ownership, javascript, channels, concurrency]
 ---
 

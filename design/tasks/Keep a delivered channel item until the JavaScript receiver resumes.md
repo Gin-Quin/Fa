@@ -6,7 +6,7 @@ area: Tasks
 tags: [tasks, javascript, channels, cancellation, ownership]
 depends-on:
   - "[[Stop cancelled JavaScript tasks at the wait boundary]]"
-  - "[[Select generic union members on JavaScript]]"
+  - "[[Drop JavaScript record tasks in the required order]]"
 ---
 
 # Keep a delivered channel item until the JavaScript receiver resumes

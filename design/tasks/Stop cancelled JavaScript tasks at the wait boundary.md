@@ -16,6 +16,6 @@ With a [directly held child](../reviews/repros/alpha-channels/rendezvous/cancel-
 
 A task whose wait has resolved remains suspended until it actually resumes. A cancellation in this interval must prevent user code from resuming. Preserve ready operations, consumed results and the lifetimes of running borrowers. Check both success and failure across nested calls. Keep an awaited task until the caller takes its result or cancels the wait. Release an untaken result exactly once.
 
-Check resources acquired during a wait too. Cancel after a successful lock but before a budget yield resumes,. The wait still owns the undelivered value. It must release the guard once. Test a successful handoff and a result already taken by its owner. Distinguish cancellation at this boundary from [discarding a completed result](Release%20unclaimed%20mutex%20guards%20returned%20by%20JavaScript%20tasks.md).
+Check resources acquired during a wait too. Cancel after a successful lock but before a budget yield resumes. The wait still owns the undelivered value. It must release the guard once. Test a successful handoff and a result already taken by its owner. Distinguish cancellation at this boundary from [discarding a completed result](Release%20unclaimed%20mutex%20guards%20returned%20by%20JavaScript%20tasks.md).
 
 Cover [channel delivery](Keep%20a%20delivered%20channel%20item%20until%20the%20JavaScript%20receiver%20resumes.md) separately. A stopped waiter cannot abandon a delivered value.

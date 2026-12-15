@@ -1,0 +1,5 @@
+type Point = { code: Integer }
+mutable points: Pool<Point> = []
+mutable saved = points.add({ code = 42 })
+saved.code = 7
+for point in points { console.log(point.code) }

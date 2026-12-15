@@ -1,0 +1,15 @@
+use { Channel } = std.concurrency
+mutable current = Channel<Integer> { capacity = 1 }
+state change = false
+watch {
+	if change {
+		console.log("replace")
+		current = Channel<Integer> { capacity = 1 }
+	}
+}
+async function run = () mutates change => {
+	change = true
+	await current.send(42) catch _ => return
+	console.log(current.tryReceive())
+}
+await run()

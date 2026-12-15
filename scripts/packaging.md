@@ -40,7 +40,7 @@ Fa license and Unicode license in the archive.
 
 Use this script with a trusted archive from the same revision. Supply a
 new directory under an existing parent. Installation needs Bash, GNU
-coreutils, find, tar, gzip and ldd. It leaves shell settings untouched.
+coreutils, find, tar, gzip and glibc `ldd -v`. It leaves shell settings untouched.
 
 ```bash
 scripts/package.sh install target/dist/fa-0.1.0-linux-x86_64.tar.gz "$HOME/Fa alpha"

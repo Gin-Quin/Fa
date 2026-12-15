@@ -7,19 +7,23 @@ mkdir -p target
 scratch=$(mktemp -d "$PWD/target/package test.XXXXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 package=$PWD/scripts/package.sh
+source "$package"
 chmod g+s "$scratch"
-archive=$("$package" build "$scratch")
+parent="$scratch/"$'tools: libLLVM => not found\nsecond line\n\t\tlibother.so (TEST) => not found\n[*]?\\\n'
+mkdir "$parent"
+ln -s "$parent" "$scratch/-alias"
+archive=$("$package" build "$scratch/-alias")
 [[ $(stat -c %a "$archive") == 644 ]]
 tar -tvf "$archive" | awk '
 	/^d/ { expected = "drwxr-xr-x" }
 	/^-/ { expected = $6 ~ /\/(bin|libexec)\// ? "-rwxr-xr-x" : "-rw-r--r--" }
 	$1 != expected { print "Unexpected archive mode:", $0; exit 1 }
 '
-mkdir "$scratch/tools: libLLVM => not found"
-root="$scratch/tools: libLLVM => not found/first install"
+root="$parent/first install"
 umask 077
+cd "$scratch"
 "$package" install "$archive" "$root"
-[[ -g $scratch && -g "$scratch/tools: libLLVM => not found" ]]
+[[ -g $scratch && -g $parent ]]
 reject() {
 	if "$@" > "$scratch/diagnostic" 2>&1; then
 		echo "Unexpected success: $*" >&2
@@ -28,10 +32,9 @@ reject() {
 	cat "$scratch/diagnostic"
 }
 reject "$package" install "$archive" "$root"
-grep -qF "$root" "$scratch/diagnostic"
+printf 'error: Destination already exists: %s\n' "$root" | cmp - "$scratch/diagnostic"
 
 unset LD_LIBRARY_PATH FA_JS_RUNTIME
-cd "$scratch"
 export FA_CACHE="$scratch/cache"
 mkdir competing
 for tool in fa-native bun node ld.lld wasm-ld llvm-ar llvm-objcopy; do
@@ -40,11 +43,11 @@ for tool in fa-native bun node ld.lld wasm-ld llvm-ar llvm-objcopy; do
 done
 export PATH="$scratch/competing:$PATH"
 echo 'console.log("42")' > main.fa
-for place in "$root" "$scratch/moved: libLLVM- not foundry"; do
+for place in "$root" "$scratch/"$'moved: libLLVM- not foundry\n\tlibLLVM-test.so => not found\n'; do
 	if [[ $place != "$root" ]]; then mv "$root" "$place"; fi
 	ln -sf "$place/bin/fa" competing/fa
 	version=$(fa version)
-	[[ $archive == "$scratch/fa-${version#fa }-linux-x86_64.tar.gz" ]]
+	[[ $archive == "$scratch/-alias/fa-${version#fa }-linux-x86_64.tar.gz" ]]
 	fa check main.fa
 	fa run main.fa > actual
 	grep -qx 42 actual
@@ -68,21 +71,14 @@ cd "$place"
 } | diff -u - <(find . -type f ! -perm 755 -printf '%P\n' | sort)
 [[ -z $(find lib licenses -type f ! -perm 644) ]]
 [[ $(libexec/bun --revision) == 1.4.5+a7733435c ]]
-for file in bin/* libexec/* lib/*; do
-	dependencies=$(ldd -v "$file")
-	[[ $dependencies$'\n' != *$' => not found\n'* ]]
-	case $file in
-		bin/fa|libexec/fa-native|libexec/bun|lib/*) [[ $'\n'$dependencies != *$'\n\tlibLLVM'* ]] ;;
-		*) [[ $dependencies == *'libLLVM-18.so.18.1 => '*'libexec/../lib/libLLVM-18.so.18.1 '* ]] ;;
-	esac
-done
+check_dependencies "$PWD" bin/* libexec/* lib/*
 
 # Supply incomplete archives and a different Bun, even with working tools on PATH.
 reject_tree() {
 	tar -cf "$scratch/bad.tar" .
-	reject "$package" install "$scratch/bad.tar" "$scratch/rejected"
+	reject "$package" install "$scratch/bad.tar" "$parent/retry"
 	grep -qF "$1" "$scratch/diagnostic"
-	[[ ! -e "$scratch/rejected" ]]
+	[[ ! -e "$parent/retry" && -z $(find "$parent" -name '.fa.*' -print -quit) ]]
 }
 for file in libexec/wasm-ld lib/libLLVM-18.so.18.1 libexec/bun; do
 	mv "$file" "$scratch/saved"
@@ -95,6 +91,9 @@ for file in libexec/wasm-ld lib/libLLVM-18.so.18.1 libexec/bun; do
 	reject_tree "$expected"
 	mv "$scratch/saved" "$file"
 done
+
+printf '#!/bin/sh\nexit 0\n' > libexec/fa-native
+reject_tree "Cannot inspect libexec/fa-native"
 
 # One program requires a versioned symbol. Check the working, older and missing library.
 echo 'int value(void) { return 0; }' > "$scratch/value.c"
@@ -110,3 +109,6 @@ done
 reject_tree "libfa-test.so (TEST_2) => not found"
 rm lib/libfa-test.so
 reject_tree "libfa-test.so => not found"
+cd "$scratch"
+"$package" install "$archive" "-alias/retry"
+"$parent/retry/bin/fa" version

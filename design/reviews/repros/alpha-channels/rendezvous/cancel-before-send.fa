@@ -1,0 +1,22 @@
+use { Channel } = std.concurrency
+mutable values = Channel<Integer> { capacity = 0 }
+mutable workers: Array<Task<Void>> = []
+
+async function worker = () => {
+	if workers.length > 0 { workers[0].cancel() }
+	await values.send(1) catch _ => console.log("closed")
+	console.log("resumed")
+}
+
+async function live = (): Boolean => {
+	await values.send(2) catch _ => return false
+	true
+}
+
+workers.push(start worker())
+let second = start live()
+await Task.yield()
+console.log(values.tryReceive())
+values.close()
+console.log(await second)
+await workers.take(0) catch _ => console.log("cancelled")

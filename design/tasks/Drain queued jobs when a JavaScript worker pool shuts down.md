@@ -15,3 +15,5 @@ tags: [tasks, javascript, concurrency, workers, cancellation]
 [With two workers](../reviews/repros/alpha-workers/drain/queued-pair.fa), the first queued job waits for a signal from the third. The second must finish to free a worker for the third. The results in await order are `1 1 2 2 3` on native at both levels on `5fff5e1ba`. Bun and Node stop with 101. Moving shutdown after all awaits gives those results on all four builds. Do not serialize completion across workers.
 
 Close a pool with one busy worker and no backlog. Expire the assignment before delivering its reply. On `c823d22e8` the original worker exits but its replacement remains alive in the free list. Require no live replacement after the last job. Contrast this with closure while one accepted job still needs a worker. That job must run once. Repeat both cases after cancelling the running caller.
+
+Check [effects visible on return](Wait%20for%20admitted%20JavaScript%20pool%20work%20before%20shutdown%20returns.md) separately, including a pool with no queued jobs. Verify that every accepted job can still complete when its result is awaited after shutdown.

@@ -4,6 +4,8 @@
 
 Build against LLVM 18 using the [compiler setup](../README.md#testing-the-compiler). `LLVM_SYS_181_PREFIX` selects the installation at build time. A build without it still supports checking and JavaScript. The [original strategy](archive/2026-12-13/compilation-with-llvm.md) records the proposed interfaces, alternatives and milestones.
 
+The command driver uses [fa-native-api](../packages/native-api/src/lib.rs) for shared types and runtime lookup. Even a reference to a utility in the LLVM crate can pull static LLVM initializers into the public command. The [release check](../scripts/test-static-llvm.sh) inspects both executables before stripping. The [backend fingerprint](../packages/codegen-llvm/fingerprint.rs) covers the shared sources, and the emission fingerprint includes the options that select optimization passes.
+
 ## Compilation paths
 
 | Path | Entry point | Output |
@@ -25,7 +27,7 @@ A representation proof must cover every relevant writer and observer. For exampl
 
 - Development builds can reuse unit and runtime objects. Include sources, interfaces read, target, resolved options and backend identity as applicable. A cache that can hit before lowering needs the backend fingerprint.
 - The [whole-module object cache](decisions.md#an-object-cache-for-whole-modules-perfllvm-object-cache-2026-12-01) starts from verified bitcode. A hit skips optimization and emission. Linking still runs. Keep JIT objects and IR dumps out of this cache. See the [separate runtime measurements at -O0](../benchmarks/results/2026-12-13-llvm-runtime.md).
-- Prefer full link-time optimization in release builds when it fits the memory budget. Use ThinLTO for larger builds. See [options](../packages/codegen-llvm/src/options.rs) and [optimization](../packages/codegen-llvm/src/optimize.rs).
+- Prefer full link-time optimization in release builds when it fits the memory budget. Use ThinLTO for larger builds. See [options](../packages/native-api/src/options.rs) and [optimization](../packages/codegen-llvm/src/optimize.rs).
 
 In synchronous release units, [unit emission](../packages/codegen-llvm/src/units.rs) first merges equivalent functions. This lets the backend count the uses of a shared body, including forwarding calls. A short source function can expand into many ownership operations and calls to other units. Keep nontrivial functions with calls out of line when many sites use them. A unit cannot see callers in other units, so exports with many calls of their own get the same treatment. Clear the inline hints LLVM copied onto forwarding calls to these bodies. A second merge after optimization catches definitions that became identical. External names remain callable. The generated entry module, runtime and coroutine pipeline keep their usual inlining decisions.
 

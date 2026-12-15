@@ -1262,3 +1262,15 @@ Validation of `0d4542476` passed 1,727 workspace tests with nine ignored, full r
 ## 2026-12-13 — Compare compiler performance across languages
 
 The [compiler benchmark](../benchmarks/README.md#cross-language-compilation) now runs Hello world and generated projects through five native toolchains and compares the Fa and TypeScript web workflows on Bun. The original Fa suite remains the default.
+
+## 2026-12-15 — Task results and ownership checks
+
+A [completed native task](tasks/Drop%20only%20the%20active%20outcome%20of%20a%20failed%20native%20task.md) releases only its actual outcome. An unclaimed failure drops the error without running a destructor for a success value. This also applies when a pool job loses its caller.
+
+[JavaScript record constants](tasks/Escape%20JavaScript%20fields%20consistently%20in%20compile-time%20records.md) use the same property names as ordinary records. Reads, copies and discriminant tests now find fields such as `constructor` and `toString`, including in nested values.
+
+A [JavaScript mutex wait](tasks/Stop%20cancelled%20JavaScript%20tasks%20at%20the%20wait%20boundary.md) holds its grant until the caller takes it. Cancellation releases an unclaimed grant to the next waiter. [Sharing a mutex with a worker](tasks/Keep%20local%20waiters%20when%20a%20JavaScript%20handle%20becomes%20shared.md) preserves local waiters and the yield budget for ready operations. Other waits and channel promotion remain open.
+
+[Imported generic owners](tasks/Retain%20generic%20owner%20parameters%20in%20imported%20copy%20checks.md) retain the copy requirements of parameters that do not appear in their fields. Publication follows direct public declarations and nested names. Paths through an alias still need [the exact declaration supplying the child](tasks/Retain%20the%20declaration%20that%20supplies%20nested%20type%20names.md).
+
+At `e4f44c5b2`, the workspace passed 1,732 tests with nine ignored. The full reference and string comparisons, analyzer boundary, check without LLVM, 387 JavaScript runtime tests and website checks passed. The build without LLVM retains two unused dependency warnings. Changed native examples matched their output under leak checks and Valgrind at O0 and O3. Additional checks covered 42 mutex handoff packages, 45 promotion cases, 16 worker controls and 40 owner cases. Both analysis paths agreed on 88 further packages, including the outstanding default argument, nested name and re-export cases.

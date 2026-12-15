@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: Non classée
 milestone: alpha
 area: Distribution
@@ -22,3 +22,7 @@ Exercise the archive after moving it. Keep the public command usable alone. Cove
 The public command and helper must agree on the installation, even when `libexec` is a link to a sibling directory in the same tree. A directory with unrelated programs beside a developer's `bin` is insufficient evidence of an installation. In a real bundle, one missing private tool must not send commands to unrelated programs on the user path. When private Bun is missing, diagnose the missing runtime for WebAssembly run, test and preview, including the supported explicit override. Keep the existing preview diagnostic code.
 
 Test the actual linker selected by the C driver. On Linux a directory name containing a colon can be interpreted as several search paths by GCC. A different linker can run even when the expected private file exists and the program prints the correct answer. Verify which tool ran, including after relocation and when building libraries.
+
+Use the real layout for both executables. For this archive, either private entry point (`fa-native` or `bun`) identifies the installation alongside `bin/fa` even if the other tool is absent. Distinguish a missing WebAssembly loader from a missing runtime, and keep explicit runtime selection available.
+
+On `b01e0a700` in the clean host a sibling link to the tools directory loses all three linkers. Removing just Bun gives three misleading runtime diagnostics. Both developer commands fail with an unrelated `libexec`. Test with a competing compiler prefix as well as a competing user path, and check the private linker's actual invocation for every hosted link mode.

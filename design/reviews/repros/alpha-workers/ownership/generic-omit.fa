@@ -1,0 +1,7 @@
+use { WorkerPool } = std.concurrency
+type Busy = { busy: WorkerPool<Member> }
+type Plain = { value: Integer }
+function duplicate = <Item>(source: { extra: Item, value: Integer }): Plain | Busy => copy source
+let pool = WorkerPool<Member> { count = 1 }
+let copied = duplicate({ extra = pool, value = 42 })
+if copied is Plain { console.log(copied.value) }

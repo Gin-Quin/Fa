@@ -1,0 +1,3 @@
+use { WorkerPool } = std.concurrency
+function duplicate = <Item>(item: Item): Item | WorkerPool<Member> => copy item
+let copied = duplicate(start do { 42 })

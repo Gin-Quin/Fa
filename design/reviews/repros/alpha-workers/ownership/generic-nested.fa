@@ -1,0 +1,6 @@
+use { WorkerPool } = std.concurrency
+type P = WorkerPool<Member>
+function duplicate = <Item>(source: { value: Item, other: P }): { value: Item | P } => copy source
+let pool = WorkerPool<Member> { count = 1 }
+let pending = start do { 42 }
+let copied = duplicate({ value = pending, other = pool })

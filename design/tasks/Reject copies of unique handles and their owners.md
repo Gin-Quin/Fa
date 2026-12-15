@@ -3,6 +3,7 @@ status: blocked
 priority: P1
 milestone: alpha
 area: Ownership
+depends-on: ["[[Record generic copy requirements through union projections]]"]
 tags: [ownership, checks, workers, concurrency, reactivity, tests]
 ---
 

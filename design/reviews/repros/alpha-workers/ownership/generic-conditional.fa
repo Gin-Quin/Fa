@@ -1,0 +1,3 @@
+use { WorkerPool } = std.concurrency
+function duplicate = <Item>(item: Item, flag: Boolean): Item | WorkerPool<Member> => copy (if flag { item } else { item })
+let copied = duplicate(start do { 42 }, true)

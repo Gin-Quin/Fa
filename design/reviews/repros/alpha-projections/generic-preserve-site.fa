@@ -1,0 +1,7 @@
+-- refused: MEM003
+use { WorkerPool } = std.concurrency
+function probe = <New, Old>(fresh: New, old: Old): New | WorkerPool<Member> => {
+	let _kept = copy old
+	copy fresh
+}
+let _answer = probe(start do { 42 }, start do { 7 })

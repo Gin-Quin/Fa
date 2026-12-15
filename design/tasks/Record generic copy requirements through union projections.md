@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Ownership
@@ -49,3 +49,7 @@ At depths 8, 16 and 32 the trial examined 200, 716 and 2,708 results. Check each
 A copy may itself occur inside a result that cannot be taken. On `0a1650712`, a [fallback after a present integer](../reviews/repros/alpha-projections/generic-absent-right.fa) passes. An [infallible handler](../reviews/repros/alpha-projections/generic-absent-handler.fa) gives only `W-ERR-2`. The trial at `b68d190ed` adds a false `MEM003` for the copy inside each unused branch. Change the integer to an optional or let the protected call throw and require the copy check. Keep the existing warning.
 
 An [unconstrained parameter](../reviews/repros/alpha-projections/generic-optional-parameter.fa) can itself be `None` or `Integer?`. The item can be copied in the fallback in either case. Require one `MEM003` for the contained task, just as after assigning the parameter to an optional local. A guard excluding `none` must keep the fallback unreachable. Do not infer top-level absence from a parameter nested inside a record.
+
+Check whether an expression can run separately from whether its value can reach the result. A copy evaluated before an exit can still require a copyable argument. A discarded flow visit or an unreachable handler must not add a new requirement. Retain the checked exclusion of `none` at each read. A later assignment can invalidate it. Test joins, both guard polarities, nested arguments, loop retries and selected compile-time branches.
+
+Keep [selected and earlier requirements distinct](Distinguish%20selected%20generic%20copies%20from%20legacy%20requirements.md) from their first publication. In [a call with two affected parameters](../reviews/repros/alpha-projections/generic-preserve-site.fa) the existing `MEM003` names `Old` and cites line 4. The trial at `b68d190ed` replaces that explanation with `New`. Preserve the original diagnostic. Passing an integer for `Old` must expose the error for `New`. Check the reverse declaration and argument order, a direct import and a forwarding function.

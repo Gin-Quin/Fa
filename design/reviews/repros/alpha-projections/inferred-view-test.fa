@@ -1,0 +1,14 @@
+-- refused: E-CMP-7
+type Big = { a: Integer, m: Integer, function secret = (self): Integer => self.a }
+type Part = { m: Integer, function visible = (self): Integer => self.m }
+type Wide = { other: Integer, slot: Big? }
+type Small = { slot: Part? }
+function probe = (value: Wide) => {
+	mutable box = value
+	use small: Small = box
+	assert small.slot is not none
+	use one = small.slot
+	box.slot = none
+	if one is none { console.log(7) } else { console.log(one.m) }
+}
+export function = () => probe(Wide { other = 1, slot = Big { a = 9, m = 3 } })

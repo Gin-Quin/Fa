@@ -1,0 +1,12 @@
+type Detail = { before: Integer, public: Integer }
+type Summary = { public: Integer }
+type Wide = { hidden: Integer, m: Integer, slot: Detail }
+type Small = { m: Integer, slot: Summary | String }
+function show = (x: Wide?, y: Wide?) => {
+ assert x is not none and y is not none
+ use a: Small? = x
+ use b: Small? = y
+ if a is none or b is none { return }
+ console.log(a.m, a, a == b, b == a)
+}
+export function = () => show(Wide { m = 5, hidden = 42, slot = Detail { before = 9, public = 3 } }, Wide { m = 5, hidden = 41, slot = Detail { before = 8, public = 3 } })

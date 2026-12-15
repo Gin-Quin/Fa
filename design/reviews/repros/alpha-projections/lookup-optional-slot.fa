@@ -1,0 +1,12 @@
+type Big = { a: Integer, m: Integer, function secret = (self): Integer => self.a }
+type Part = { m: Integer, function visible = (self): Integer => self.m }
+type Wide = { slot: Big? }
+type Small = { slot: Part? }
+function probe = (index: Integer): Integer => {
+ mutable list: Array<Big?> = [Big { a = 9, m = 3 }]
+ use one: Part? = list.get(index)
+ use two = one
+ if two is none { return 7 }
+ two.m
+}
+export function = () => console.log(probe(0), probe(1))

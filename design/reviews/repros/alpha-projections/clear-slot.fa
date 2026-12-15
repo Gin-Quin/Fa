@@ -1,0 +1,13 @@
+type Big = { a: Integer, m: Integer, function secret = (self): Integer => self.a }
+type Part = { m: Integer, function visible = (self): Integer => self.m }
+type Wide = { slot: Big? }
+type Small = { slot: Part? }
+function probe = (value: Wide): Integer => {
+	mutable box = value
+	assert box.slot is not none
+	use alias: Part? = box.slot
+	alias = none
+	if box.slot is none { return 7 }
+	box.slot.a
+}
+export function = () => console.log(probe(Wide { slot = Big { a = 9, m = 3 } }))

@@ -1,0 +1,1 @@
+function startHere = (x: Task<Integer>): Task<Integer> => left.step0(x)

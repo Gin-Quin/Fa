@@ -1,0 +1,9 @@
+export namespace = {
+function step0 = <T>(x: T): T => right.step1(x)
+function step2 = <T>(x: T): T => right.step3(x)
+function step4 = <T>(x: T): T => right.step5(x)
+function step6 = <T>(x: T): T => right.step7(x)
+function step8 = <T>(x: T): T => right.step9(x)
+function step10 = <T>(x: T): T => right.step11(x)
+function step12 = <T>(x: T): T => right.step13(x)
+}

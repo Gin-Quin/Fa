@@ -1,0 +1,13 @@
+---
+status: todo
+priority: P1
+milestone: alpha
+area: Ownership
+tags: [ownership, generics, modules, checks]
+---
+
+# Retain generic owner parameters in imported copy checks
+
+In [this import](../reviews/repros/alpha-callable/ty/main.fa), the [method](../reviews/repros/alpha-callable/ty/Dummy.fa) copies an array of the owner's parameter type. The type does not occur in the record's fields. On `1a904fba1` the program passes. Defining the same type locally gives the required `MEM003` when constructing `Dummy<Task<Integer>>`, even if the method is never called.
+
+Publish every reachable generic binder and its copy requirements, including those of nested and namespace owners. An unused parameter alone confers no ownership. Moving the array at its last use must pass. Check both versions after edits and undo, with an independent importer left reusable.

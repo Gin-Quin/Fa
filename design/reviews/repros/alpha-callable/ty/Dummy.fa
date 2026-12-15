@@ -1,0 +1,8 @@
+export type<T> = {
+	x: Integer
+	function count = (self): Integer => {
+		let a: Array<T> = []
+		let b = copy a
+		b.length
+	}
+}

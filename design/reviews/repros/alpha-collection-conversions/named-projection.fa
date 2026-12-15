@@ -1,0 +1,6 @@
+type Left = { left: Integer }
+type Right = { right: Integer }
+type Local = Union { A = { left: Integer, extra: Integer }, B = { right: Integer } }
+function narrow = (source: Local): Left | Right => copy source
+let choice = narrow(Local.B { right = 42 })
+if choice is Right { console.log(choice.right) }

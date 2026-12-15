@@ -27,6 +27,7 @@ fa-codegen-js = { path = "../codegen-js" }
 fa-codegen-llvm = { path = "../codegen-llvm" }
 fa-formatter = { path = "../formatter" }
 fa-interpreter = { path = "../interpreter" }
+fa-native-api = { path = "../native-api" }
 fa-parser = { path = "../parser" }
 
 [target.'cfg(unix)'.dependencies]

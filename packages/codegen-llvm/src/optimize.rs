@@ -334,6 +334,8 @@ mod ascii_tests {
 	use inkwell::memory_buffer::MemoryBuffer;
 	use inkwell::values::AnyValue;
 
+	use crate::target::TargetMachineExt;
+
 	#[test]
 	fn a_self_recursive_method_keeps_its_single_body() {
 		let context = Context::create();

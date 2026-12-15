@@ -41,7 +41,7 @@ use crate::split::{
 	EntryInputs, GenericEntryRequest, GenericInstance, GenericProducer, GenericTables,
 	InstanceRequest, PackageOutcome, SplitOptions, UnitOutput, UnitSymbols,
 };
-use crate::target::{Options, Target};
+use crate::target::{Options, Target, TargetMachineExt};
 
 unsafe extern "C" {
 	/// `shim/thin_bitcode.cpp`.

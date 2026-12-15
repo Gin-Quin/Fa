@@ -5,6 +5,7 @@ members = [
     "packages/codebase-parser",
     "packages/language-server",
     "packages/codegen-llvm",
+    "packages/native-api",
     "packages/codegen-js",
     "packages/analyzer",
     "packages/interpreter",

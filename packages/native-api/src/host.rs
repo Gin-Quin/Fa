@@ -1,0 +1,21 @@
+//! The JavaScript runtime that runs wasm programs.
+
+use std::env;
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+/// The JavaScript runtime used to run wasm programs.
+pub fn javascript_runtime() -> Option<OsString> {
+	if let Some(runtime) = env::var_os("FA_JS_RUNTIME") {
+		return Some(runtime);
+	}
+	let path = env::var_os("PATH").unwrap_or_default();
+	for name in ["node", "bun"] {
+		if env::split_paths(&path).any(|directory| directory.join(name).is_file()) {
+			return Some(name.into());
+		}
+	}
+	let bun = env::var_os("HOME").map(|home| PathBuf::from(home).join(".bun/bin/bun"));
+	bun.filter(|path| path.is_file())
+		.map(PathBuf::into_os_string)
+}

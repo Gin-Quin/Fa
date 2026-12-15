@@ -1,0 +1,11 @@
+use { Channel } = std.concurrency
+async function main = () => {
+	mutable ch = Channel<Integer> { capacity = 1 }
+	await ch.send(3) catch _ => {}
+	let next = start ch.send(42)
+	console.log("release")
+	console.log(await ch.receive())
+	await next catch _ => {}
+	console.log(await ch.receive())
+}
+await main()

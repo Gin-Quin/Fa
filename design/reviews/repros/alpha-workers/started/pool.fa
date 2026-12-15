@@ -1,0 +1,17 @@
+use { WorkerPool, Channel } = std.concurrency
+async function work = (member: Type<Member {}>): String => await member.echo("ok")
+async function main = () => {
+	mutable pool = WorkerPool<Member> { count = 1, maxQueueSize = 1 }
+	mutable gate = Channel<Integer> { capacity = 1 }
+	let busy = await pool.submit((member) => await member.hold(gate))
+	let queued = await pool.submit(work)
+	let pending = start pool.submit(work)
+	console.log("release")
+	await gate.send(42) catch _ => {}
+	let last = await pending
+	console.log(await busy)
+	console.log(await queued)
+	console.log(await last catch _ => "failure")
+	pool.shutdown()
+}
+await main()

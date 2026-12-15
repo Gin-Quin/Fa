@@ -1,0 +1,11 @@
+use { WorkerPool } = std.concurrency
+function make = (): WorkerPool<Member> => {
+	console.log("receiver")
+	WorkerPool<Member> { count = 1 }
+}
+async function work = (member: Type<Member {}>): Integer => await member.number()
+let job = await make().submit(do {
+	console.log("argument")
+	work
+})
+console.log(await job catch _ => -1)

@@ -3,7 +3,7 @@ status: todo
 priority: P1
 milestone: alpha
 area: Tasks
-depends-on: ["[[Type errors from binding a started call]]"]
+depends-on: ["[[Type errors from binding a started call]]", "[[Generate awaited parameter defaults in the correct JavaScript instance]]"]
 tags:
   - javascript
   - concurrency

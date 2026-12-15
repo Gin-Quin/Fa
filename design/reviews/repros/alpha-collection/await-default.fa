@@ -1,0 +1,18 @@
+type Failure = Errors { Failed }
+async function select = (stop: Boolean): Integer throws Failure => {
+	console.log("before")
+	await Task.yield()
+	console.log("after")
+	if stop { throw Failure.Failed }
+	41
+}
+async function body = (n: Integer = try await select(true), add: Integer = n + 1) throws Failure => {
+	console.log("body", n, add)
+}
+async function other = () => console.log("other")
+export async function = () => {
+	let t = start other()
+	await body() catch _ => console.log("caught")
+	console.log("done")
+	await t
+}

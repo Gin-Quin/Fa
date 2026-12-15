@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Types
@@ -15,3 +15,5 @@ Replace the test and final result with `when slot is` and the arms `none => 7` a
 Keep the selected type for uses that still require `P`. An earlier proof of presence must survive a payload update but expire on replacement. Preserve a restriction at a join only if all live predecessors prove it, including on loop retries when the selected type stays the same. To observe a lost path, start with a present optional integer, assign it `none` only if the slot is absent, then add one. Require `E-OPT-1` on that integer. The control in which the absent branch returns must pass. Check local and field reads, aliases and `None` patterns without changing the operations permitted on a bare type parameter. The [copy requirement](Record%20generic%20copy%20requirements%20through%20union%20projections.md) uses the same branch after it becomes reachable.
 
 [Coalesce the declared optional after the assignment](../reviews/repros/alpha-projections/generic-coalesce.fa). Both paths at `70d392588` incorrectly give `E-OPT-6` at line 5. Initializing the slot from the value or assigning an explicitly optional source is accepted and prints 7. A real guard that returns on absence must still rule out `??` on the continuation. In the unguarded example, replace the coalescing line with `assert slot is none`. It succeeds on every target, despite `W-BOOL-1`. Also check [a negative test on a bare generic parameter](Preserve%20absence%20in%20negative%20tests%20on%20generic%20parameters.md).
+
+Compare the same program with a concrete optional. Start with a present optional integer `n`. Return if the slot is present, then set `n` to `none` if the slot is absent. The addition `n + 1` is invalid. The initial trial changes the concrete diagnostic from `E-OPT-1` on the name to `E-NUM-18` on the addition. Resolve the meaning of the second test and check existing diagnostic ranges and reachability before landing.

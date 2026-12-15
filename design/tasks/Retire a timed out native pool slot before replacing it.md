@@ -9,7 +9,7 @@ tags: [tasks, native, concurrency, workers, ownership]
 
 # Retire a timed out native pool slot before replacing it
 
-A [timed out pool job](../../documentation/advanced/concurrency.md#using-workers) can still be running when the caller receives the timeout. On `5fff5e1ba`, gate the old job, enqueue a successor and check the slot inside the timeout callback. The old worker can still own the slot at this point. A check that it has retired fails before the gate opens.
+A [timed out pool job](../../documentation/advanced/concurrency.md#3-worker-pools) can still be running when the caller receives the timeout. On `5fff5e1ba`, gate the old job, enqueue a successor and check the slot inside the timeout callback. The old worker can still own the slot at this point. A check that it has retired fails before the gate opens.
 
 Retire the slot under the pool lock before publishing the timeout or starting a replacement. The successor must see fresh state and the old worker must never take another job. Let that worker finish its own cleanup once, even if the caller exits first. Test completion winning the race, multiple slots, cancellation and nested inline submission. Keep user code outside the pool lock and preserve orderly shutdown.
 
@@ -36,3 +36,5 @@ Stopping after a worker start, detach or join failure must still show any output
 Separate the [storage lifetime](Keep%20native%20channel%20storage%20alive%20through%20wait%20withdrawal.md) from ordinary ownership. Closing admission and draining queued work must leave exactly one responsibility for final cleanup. A running job has left the queue. It can return from shutdown after the other work drains, with its own departure still owed. Do not mark the pool closed early or let a separate closer observe completion before the last departure. Check a queued successor, cancellation while draining, genuine expiry, an external observer and the last owner releasing its handle before or after a close request.
 
 Check the [lifetime of native JIT code](Keep%20native%20JIT%20code%20alive%20through%20the%20last%20worker%20exit.md) separately when the entry returns before an expired body. A replacement can give the correct state even if the process later exits abnormally.
+
+In the [settled method example](../reviews/repros/alpha-workers/expired-settled/application/main.fa), remove the final delay after shutdown. The standalone equivalent on `8cf0cddbc` reports ten outstanding blocks at exit under the native leak checker at both optimization levels. Keeping the caller alive allows the old worker to leave. Check final cleanup without delaying the caller for the expired computation. The count at early exit alone cannot establish a permanent leak. Also test [late effects after a wait](Stop%20expired%20native%20pool%20callbacks%20at%20a%20suspension%20point.md).

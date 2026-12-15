@@ -1,0 +1,19 @@
+use { monotonic } = std.time
+use { WorkerPool } = std.concurrency
+
+export async function = () => {
+	mutable pool = WorkerPool<Member> { count = 1, state = Member { count = 0 }, timeout = 300 }
+	let warm = await pool.submit((member) => await member.total())
+	console.log(await warm catch _ => -1)
+	let job = await pool.submit((member) => {
+		let outcomes = await Task.settled([start member.slow(), start member.total()])
+		for value in outcomes { console.log(value + 1) }
+		7
+	})
+	console.log(await job catch _ => -1)
+	let next = await pool.submit((_member) => 43)
+	console.log(await next catch _ => -1)
+	pool.shutdown()
+	let until = monotonic() + 1100000000
+	while monotonic() < until {}
+}

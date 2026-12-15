@@ -1,0 +1,11 @@
+use { monotonic } = std.time
+
+export type = {
+	count: Integer
+	function slow = (self): Integer => {
+		let until = monotonic() + 900000000
+		while monotonic() < until {}
+		self.count
+	}
+	function total = (self): Integer => self.count
+}

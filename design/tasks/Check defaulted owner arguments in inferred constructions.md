@@ -1,0 +1,16 @@
+---
+status: todo
+priority: P1
+milestone: alpha
+area: Ownership
+tags: [ownership, generics, inference, checks, modules]
+depends-on: ["[[Retain generic owner parameters in imported copy checks]]"]
+---
+
+# Check defaulted owner arguments in inferred constructions
+
+[Construct a record without type arguments](../reviews/repros/alpha-callable/inferred/application/main.fa) in [this package](../reviews/repros/alpha-callable/inferred/package.fa). The [owner declaration](../reviews/repros/alpha-callable/inferred/library/Dummy.fa) infers `Value` from `x` and defaults `T` to `Task<Integer>`. Its method copies an array of `T`. Require one `MEM003` on construction citing line 5, even if the method is never called and no field mentions `T`.
+
+Both checker paths accept the inferred version at `70d392588` and `ed4fae1fc`, even with the declaration in the caller's file. The local forms `Dummy<Integer>` and `Dummy<Integer, Task<Integer>>` both produce the refusal. The [imported witness](Retain%20generic%20owner%20parameters%20in%20imported%20copy%20checks.md) alone repairs only the explicit applications.
+
+Use the [inference order](../../documentation/types/generics.md#inference) for the full declaration, including defaults for parameters absent from the fields. Check the same case with only a defaulted parameter, expected types, forwarding, and edits to the defaults or method. A move at the last use or `T = Integer` must pass.

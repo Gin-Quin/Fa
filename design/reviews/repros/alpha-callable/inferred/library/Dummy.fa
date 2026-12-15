@@ -1,0 +1,8 @@
+export type<Value, T = Task<Integer>> = {
+	x: Value
+	function count = (self): Integer => {
+		let a: Array<T> = []
+		let b = copy a
+		b.length
+	}
+}

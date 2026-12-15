@@ -1,0 +1,9 @@
+function probe = <P>(value: P?): Integer => {
+	if value is none | Integer { return 7 }
+	42
+}
+export function = () => {
+	console.log(probe<Integer>(3))
+	console.log(probe<String>(none))
+	console.log(probe<String>("hello"))
+}

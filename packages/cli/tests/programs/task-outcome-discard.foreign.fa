@@ -1,0 +1,30 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Failure = Errors { Missing = { ids: Array<Integer> } }
+
+async function check = (id: Integer) throws Failure => {
+	if id < 0 { throw Failure.Missing { ids = [id] } }
+}
+
+async function make = (id: Integer): Ticket throws Failure => {
+	try await check(id)
+	Ticket { id }
+}
+
+async function discard = (id: Integer) => {
+	let _ticket = start make(id)
+	let _check = start check(id)
+	await Task.yield()
+	await Task.yield()
+	console.log("end", id)
+}
+
+discard(-1)
+discard(0)
+await discard(-2)
+await discard(7)
+-- prints: end -1
+-- prints: end 0
+-- prints: drop 0
+-- prints: end -2
+-- prints: end 7
+-- prints: drop 7

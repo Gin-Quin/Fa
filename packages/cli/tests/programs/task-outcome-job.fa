@@ -1,0 +1,26 @@
+-- skip-target: wasm native-freestanding (workers need threads)
+-- file: main.foreign.fa
+use { WorkerPool, Channel } = std.concurrency
+
+type Ticket = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Failure = Errors { Missing }
+
+async function run = () => {
+	mutable pool = WorkerPool<Member> { count = 1 }
+	mutable ready = Channel<Integer> { capacity = 1 }
+	mutable gate = Channel<Integer> { capacity = 1 }
+	let job = await pool.submit((_member) => {
+		await ready.send(1) catch _ => {}
+		let id = (await gate.receive()) ?? -1
+		if id < 0 { throw Failure.Missing }
+		Ticket { id }
+	})
+	console.log("running", (await ready.receive()) ?? -1)
+	job.cancel()
+	await gate.send(-1) catch _ => {}
+	pool.shutdown()
+}
+await run()
+-- prints: running 1
+-- file: Member.worker.fa
+export type = {}

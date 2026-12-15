@@ -1,0 +1,49 @@
+-- skip-target: wasm native-freestanding
+-- file: Reader.worker.fa
+use { Mutex } = std.concurrency
+export type = {
+	function ping = (self, _lock: Mutex<Integer>): Integer => 7
+}
+-- file: main.fa
+use { Channel, Mutex } = std.concurrency
+
+mutable lock = Mutex<Integer> { value = 42 }
+mutable ready = Channel<Boolean> { capacity = 1 }
+mutable jobs: Array<Task<Integer>> = []
+
+async function waitFor = (id: Integer): Integer => {
+	ready.trySend(true)
+	mutable held = await lock.lock()
+	held.value += 1
+	id
+}
+
+async function count = (remaining: Integer): Integer => {
+	if remaining == 0 { return 0 }
+	await lock.lock()
+	1 + await count(remaining - 1)
+}
+
+mutable reader = Reader {}
+do {
+	let _first = await lock.lock()
+	jobs.push(start waitFor(1))
+	await ready.receive()
+	jobs.push(start waitFor(2))
+	await ready.receive()
+}
+let probe = start reader.ping(lock)
+if jobs.length > 0 { jobs[0].cancel() }
+console.log("now", lock.tryLock()?.value ?? -1)
+console.log("first", await jobs.take(0) catch _ => -1)
+console.log("taken", await jobs.take(0) catch _ => -1)
+console.log("later", lock.tryLock()?.value ?? -1)
+console.log(await probe)
+reader.stop()
+console.log(await count(30000))
+-- prints: now -1
+-- prints: first -1
+-- prints: taken 2
+-- prints: later 43
+-- prints: 7
+-- prints: 30000

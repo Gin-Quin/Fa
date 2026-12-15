@@ -975,6 +975,11 @@ impl Generator<'_> {
 					format!("await {}", js::call(helper, &all).text),
 					Prec::Unary,
 				);
+				let slow = if name == "Mutex.lock" {
+					Expr::primary(format!("({}).take()", slow.text))
+				} else {
+					slow
+				};
 				let result = if name == "Channel.send" {
 					// `faSendNow` gives whether it was sent
 					Expr::new(format!("{} || {}", quick.text, slow.at(Prec::Or)), Prec::Or)

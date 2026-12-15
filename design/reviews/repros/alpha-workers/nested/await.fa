@@ -1,0 +1,15 @@
+use { Channel } = std.concurrency
+
+async function main = () => {
+	mutable ready = Channel<Integer> { capacity = 1 }
+	mutable gate = Channel<Integer> { capacity = 1 }
+	mutable done = Channel<Integer> { capacity = 1 }
+	mutable parent = Parent { value = 43 }
+	let task = start parent.relay(ready, gate, done)
+	console.log(await ready.receive())
+	await task
+	console.log(await done.receive())
+	done.close()
+	parent.stop()
+}
+await main()

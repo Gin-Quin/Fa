@@ -1,0 +1,12 @@
+use { Channel } = std.concurrency
+use { sleep } = std.time
+
+export type = {
+	value: Integer
+	async function send = (self, ready: Channel<Integer>, gate: Channel<Integer>, done: Channel<Integer>) => {
+		await ready.send(1) catch _error => return
+		await sleep(100)
+		await done.send(self.value) catch _error => return
+		gate.close()
+	}
+}

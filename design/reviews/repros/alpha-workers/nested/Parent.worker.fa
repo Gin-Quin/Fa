@@ -1,0 +1,11 @@
+use { Channel, WorkerPool } = std.concurrency
+
+export type = {
+	value: Integer
+	async function relay = (self, ready: Channel<Integer>, gate: Channel<Integer>, done: Channel<Integer>) => {
+		mutable pool = WorkerPool<Child> { count = 1, state = Child { value = self.value } }
+		let _job = await pool.submit((child) => await child.send(ready, gate, done))
+		await gate.receive()
+		pool.shutdown()
+	}
+}

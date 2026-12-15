@@ -1,0 +1,4 @@
+use { WorkerPool } = std.concurrency
+type Pool = WorkerPool<Member>
+function copyTwice = <Item>(item: Item, flag: Boolean): Item | Pool | Integer => copy (if flag { copy item } else { copy 1 })
+let _r = copyTwice(Member {}, true)

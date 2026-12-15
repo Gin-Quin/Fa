@@ -1,0 +1,7 @@
+use { WorkerPool } = std.concurrency
+type Pool = WorkerPool<Member>
+type Data<Item> = { value: Item | Pool }
+function bind = <Item>(data: Data<Item>) => {
+	let { value as _value } = data
+}
+bind<Task<Integer>>({ value = start do { 42 } })

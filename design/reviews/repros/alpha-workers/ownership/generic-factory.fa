@@ -1,0 +1,4 @@
+use { WorkerPool } = std.concurrency
+type Pool = WorkerPool<Member>
+function project = <Item>(make: () => Item): { value: Item | Integer | Pool } => copy { value = make() }
+let _result = project(() => Member {})

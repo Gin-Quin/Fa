@@ -1,0 +1,4 @@
+use { WorkerPool } = std.concurrency
+type Pool = WorkerPool<Member>
+function copyTwice = <Item>(_item: Item): Item | Pool | Integer => copy (copy 42)
+let _r = copyTwice(Member {})

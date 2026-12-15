@@ -1,0 +1,13 @@
+---
+status: todo
+priority: P1
+milestone: alpha
+area: Ownership
+tags: [ownership, generics, checks, tests]
+---
+
+# Record every owned parameter in a whole copy
+
+A retained field contains either a type parameter or a worker pool. Both analysis modes on `a2895d6a0` accept a task as that parameter in [a spread](../reviews/repros/alpha-workers/ownership/generic-spread.fa), [a pattern binding](../reviews/repros/alpha-workers/ownership/generic-pattern.fa) and [a filter](../reviews/repros/alpha-workers/ownership/generic-filter.fa). Each copies the whole field or element. Require one `MEM003` at each task call. Keep calls with integers and shared handles valid.
+
+The pool can determine the ownership category before the traversal has seen every parameter. Collect all owned parameters of the copied parts regardless of sibling order. Stop at ownership boundaries, respect selected members and visit shared and recursive structures only once per query. Test two distinct parameters, repeated parameters, an unresolved sibling and a selection beyond the first 64 members. Preserve the existing category result and the behavior of operations that do not copy items.

@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Ownership
@@ -13,3 +13,5 @@ In [this import](../reviews/repros/alpha-callable/ty/main.fa), the [method](../r
 Publish every reachable generic binder and its copy requirements, including those of nested and namespace owners. An unused parameter alone confers no ownership. Moving the array at its last use must pass. Check both versions after edits and undo, with an independent importer left reusable.
 
 Check the retained interface after removing the source tree. Give a private type and an exported type nested declarations with identical names and layouts, each copying its own parameter. Keep only the reachable parameter. At `2a9245a89` neither requirement survives. Enumerating all nested types in the trial publishes both. Check private namespaces, unrelated edits and declaration order in both package paths.
+
+Add the binders that can be applied through a public declaration path, including the children exposed by an exported alias of a private record. Keep existing signature requirements. A public function can return a private type whose methods callers use. A hidden sibling with the same spelling must not supply a requirement for the public owner. Check the exact binder after discarding the source tree, including a reused report and an edit to the private sibling.

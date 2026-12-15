@@ -115,6 +115,372 @@ fn keeps_objects_and_lists_written_over_several_lines() {
 }
 
 #[test]
+fn keeps_the_arrow_break_when_a_conditional_block_wraps() {
+	let condition =
+		"if number > 10 { none } else if number > 5 { Choice.Empty } else if number > 0";
+	let result = "Choice.Number { value = Int32(number) }";
+	let fallback = r#"else { Choice.Text { text = "text {number}" } }"#;
+	for (prefix, indent, suffix) in [
+		("function choose = (number: Integer): Choice? =>", "\t", ""),
+		("let result = load() catch error =>", "\t", ""),
+		(
+			"let result = when value is {\n\tChoice.Number as { number } =>",
+			"\t\t",
+			"\n\telse => none\n}",
+		),
+	] {
+		let source = format!("{prefix} {condition} {{ {result} }} {fallback}{suffix}\n");
+		let expected = format!(
+			"{prefix}\n{indent}{condition} {{\n{indent}\t{result}\n{indent}}} {fallback}{suffix}\n"
+		);
+		assert_formats(&source, &expected);
+		assert_eq!(assert_keeps_comments(&source), expected);
+	}
+}
+
+#[test]
+fn keeps_the_arrow_break_when_a_nested_argument_wraps() {
+	let first = "Wide { hidden = 42, slot = Detail { before = 9, public = 3 } }";
+	let second = "slot = Detail { before = 8, public = 3 }";
+	let source =
+		format!("export function = () => show({first}, Wide {{ hidden = 41, {second} }})\n");
+	let expected = format!(
+		"export function = () =>\n\tshow({first}, Wide {{\n\t\thidden = 41\n\t\t{second}\n\t}})\n"
+	);
+	assert_formats(&source, &expected);
+	assert_eq!(assert_keeps_comments(&source), expected);
+}
+
+#[test]
+fn measures_the_arrow_and_the_body_at_their_respective_columns() {
+	let prefix = "function show = () =>";
+	for width in [99, 100, 101, 117, 118, 119] {
+		let empty = format!("{prefix} show(Item {{ value = \"\" }})");
+		let value = "x".repeat(width - empty.len());
+		let source = format!("{prefix} show(Item {{ value = \"{value}\" }})\n");
+		let formatted = assert_keeps_comments(&source);
+		assert_eq!(formatted.starts_with(&format!("{prefix}\n")), width > 100);
+		assert_eq!(
+			formatted.contains("Item {\n"),
+			width > 100 + prefix.len() + 1 - 4
+		);
+		assert_formats(&source, &formatted);
+	}
+}
+
+#[test]
+fn respects_explicit_multiline_bodies_and_arrow_comments() {
+	for separator in [" ", "\n\t", " -- keep\n\t"] {
+		let source = format!("function call = () =>{separator}if ok {{\n\tyes\n}} else {{ no }}\n");
+		let indent = if separator == " " { "" } else { "\t" };
+		let expected = format!(
+			"function call = () =>{separator}if ok {{\n{indent}\tyes\n{indent}}} else {{ no }}\n"
+		);
+		assert_formats(&source, &expected);
+		assert_eq!(assert_keeps_comments(&source), expected);
+	}
+	assert_formats(
+		"function call = () =>\n\tfetch()\n",
+		"function call = () => fetch()\n",
+	);
+}
+
+#[test]
+fn keeps_arguments_separate_around_a_wrapped_record() {
+	let text = "a".repeat(81);
+	for (open, close) in [("", ""), ("read(", ")")] {
+		let source =
+			format!("outer({open}Item {{ text = \"{text}\", other = yes }}{close}, [2])\n");
+		let expected = format!(
+			"outer(\n\t{open}Item {{\n\t\ttext = \"{text}\"\n\t\tother = yes\n\t}}{close}\n\t[2]\n)\n"
+		);
+		assert_formats(&source, &expected);
+		assert_eq!(assert_keeps_comments(&source), expected);
+	}
+}
+
+#[test]
+fn keeps_arguments_separate_around_a_wrapped_lambda_body() {
+	let message = "x".repeat(81);
+	let expected = format!(
+		"let result = process(\n\t() =>\n\t\tshow(\"{message}\", [\n\t\t\t1\n\t\t])\n\t[2]\n)\n"
+	);
+	for list in ["[1]", "[\n\t1\n]"] {
+		let source = format!("let result = process(() => show(\"{message}\", {list}), [2])\n");
+		assert_formats(&source, &expected);
+		assert_eq!(assert_keeps_comments(&source), expected);
+	}
+}
+
+#[test]
+fn keeps_operator_breaks_when_the_last_operand_wraps() {
+	let text = "b".repeat(77);
+	assert_formats(
+		&format!("let total = \"a\" + if x {{ \"{text}\" }} else {{ \"c\" }}\n"),
+		&format!("let total = \"a\"\n\t+ if x {{\n\t\t\"{text}\"\n\t}} else {{ \"c\" }}\n"),
+	);
+	let fields = ["a", "b", "c", "d", "e", "f"].map(|name| format!("{name} = 123456789"));
+	assert_formats(
+		&format!("let total = 1 + value(Item {{ {} }})\n", fields.join(", ")),
+		&format!(
+			"let total = 1\n\t+ value(Item {{\n\t\t{}\n\t}})\n",
+			fields.join("\n\t\t")
+		),
+	);
+}
+
+#[test]
+fn measures_operators_on_the_lines_where_they_print() {
+	for length in [95, 96, 97] {
+		let name = "x".repeat(length);
+		let separator = if length > 96 { "\n\t" } else { " " };
+		assert_formats(
+			&format!("let value = do {{\n\ta\n}} + {name}\n"),
+			&format!("let value = do {{\n\ta\n}}{separator}+ {name}\n"),
+		);
+	}
+	assert_formats(
+		"let value = a + do {\n\tb\n} + c\n",
+		"let value = a\n\t+ do {\n\t\tb\n\t}\n\t+ c\n",
+	);
+	for source in [
+		"let value = a + do {\n\tb\n}\n",
+		"let value = a -- keep\n\t+ do {\n\t\tb\n\t}\n",
+		"let value = do {\n\tb\n} < 3\n",
+		"let value = read([\n\tb\n]) == expected\n",
+	] {
+		assert_eq!(assert_keeps_comments(source), source);
+		assert_formats(source, source);
+	}
+}
+
+#[test]
+fn measures_lines_inside_an_attached_multiline_operand() {
+	let name = "a".repeat(48);
+	assert_formats(
+		&format!("let total = a + do {{\n\tadd({name}, {name})\n}}\n"),
+		&format!("let total = a + do {{\n\tadd(\n\t\t{name}\n\t\t{name}\n\t)\n}}\n"),
+	);
+}
+
+#[test]
+fn breaks_a_chain_around_a_multiline_link_on_the_first_pass() {
+	let condition = "if one { first } else if two { second } else if three { third } else if four";
+	let source = format!(
+		"let values = data.map(first\n.map({condition} {{ fourth }} else {{ last }})\n.filter(check)).filter(check).count()\n"
+	);
+	let expected = format!(
+		"let values = data\n\t.map(\n\t\tfirst\n\t\t\t.map(\n\t\t\t\t{condition} {{\n\t\t\t\t\tfourth\n\t\t\t\t}} else {{ last }}\n\t\t\t)\n\t\t\t.filter(check)\n\t)\n\t.filter(check)\n\t.count()\n"
+	);
+	assert_formats(&source, &expected);
+	assert_eq!(assert_keeps_comments(&source), expected);
+}
+
+#[test]
+fn keeps_short_chain_and_single_access_rules() {
+	assert_formats(
+		"data.map([\n\t1\n]).filter(check)\n",
+		"data\n\t.map([\n\t\t1\n\t])\n\t.filter(check)\n",
+	);
+	for source in [
+		"data.map([1]).filter(check)\n",
+		"data.map([\n\t1\n]).length\n",
+	] {
+		assert_formats(source, source);
+	}
+}
+
+#[test]
+fn measures_a_multiline_arrow_body_at_its_nested_indentation() {
+	let outer = "function choose = (ready: Boolean): Getter =>\n\tif ready {\n\t\t() =>";
+	let end = "\n\t} else { () => 0 }\n";
+	for width in [99, 100, 101] {
+		let condition = "x".repeat(width - "        () => if  {".len());
+		let source = format!("{outer} if {condition} {{\n\t\t\t1\n\t\t}} else {{ 2 }}{end}");
+		let expected = if width > 100 {
+			format!("{outer}\n\t\t\tif {condition} {{\n\t\t\t\t1\n\t\t\t}} else {{ 2 }}{end}")
+		} else {
+			source.clone()
+		};
+		assert_formats(&source, &expected);
+		assert_eq!(assert_keeps_comments(&source), expected);
+	}
+}
+
+#[test]
+fn keeps_lines_inside_an_attached_arrow_body_independently_breakable() {
+	let name = "v".repeat(48);
+	for prefix in [
+		"function choose = () =>",
+		"let choice = load() catch error =>",
+	] {
+		let source = format!("{prefix} if ready {{\n\tadd({name}, {name})\n}} else {{ 0 }}\n");
+		let expected =
+			format!("{prefix} if ready {{\n\tadd(\n\t\t{name}\n\t\t{name}\n\t)\n}} else {{ 0 }}\n");
+		assert_formats(&source, &expected);
+		assert_eq!(assert_keeps_comments(&source), expected);
+	}
+}
+
+#[test]
+fn an_attached_multiline_body_still_breaks_its_enclosing_call() {
+	let name = "v".repeat(68);
+	let source = format!(
+		"let result = call((x) => first\n.map((x) => if x {{ {name} }} else {{ no }})\n.filter(check), [2])\n"
+	);
+	let formatted = assert_keeps_comments(&source);
+	assert!(formatted.starts_with("let result = call(\n\t(x) => first\n"));
+	assert_formats(&source, &formatted);
+}
+
+#[test]
+fn splits_calls_before_a_sibling_would_wrap() {
+	fn assert_split(statement: &str, length: usize, opening: &str) -> String {
+		let source = statement.replace('@', &"x".repeat(length)) + "\n";
+		let formatted = assert_keeps_comments(&source);
+		assert!(formatted.contains(opening), "{formatted}");
+		assert_formats(&source, &formatted);
+		formatted
+	}
+
+	let lambdas = "let result = run(() => { 1 }, () => f(\"@\", [2]))";
+	let tail = "let result = combine(count([\n 1\n ]) + add(\"@\", 1, 2), [2])";
+	let arrow = "function transform = (ok: Boolean) => join(count([\n 1\n ]), if ok { \"@\" } else { \"\" }, [2])";
+	let leading = "let result = run((x) => { x }, if ok { \"@\" } else { \"\" })";
+	let chain = "let result = \"a\".repeat(count([\n 1\n])).repeat(call((a) => { a }, if ready { \"@\" } else { \"\" })).trim()";
+	let nested = "let result = combine(run((x) => { x }, count([\n 1\n ])), [2])";
+	let vertical = "let result = combine(count([\n if ok { \"@\".length } else { 0 }\n]), [2])";
+
+	assert_split(lambdas, 86, "run(\n");
+	let formatted = assert_split(tail, 80, "combine(\n");
+	assert!(formatted.contains("])\n\t\t+ add("), "{formatted}");
+	assert_split(arrow, 72, "join(\n");
+	assert_split(leading, 75, "run(\n");
+	assert_split(chain, 63, "call(\n");
+	assert_split(nested, 0, "combine(\n");
+	assert_split(vertical, 76, "combine(\n");
+}
+
+#[test]
+fn measures_a_resumed_line_inside_a_chain_or_an_outer_call() {
+	let join = |size| format!("join(count([\n 1\n ]), \"{}\", [2])", "x".repeat(size));
+	assert_formats(
+		&format!("let result = \"a\".repeat({}).trim()\n", join(84)),
+		&format!(
+			"let result = \"a\"\n\t.repeat(\n\t\tjoin(\n\t\t\tcount([\n\t\t\t\t1\n\t\t\t])\n\t\t\t\"{}\"\n\t\t\t[2]\n\t\t)\n\t)\n\t.trim()\n",
+			"x".repeat(84)
+		),
+	);
+	assert_formats(
+		&format!("let result = combine(\n {}, [2])\n", join(88)),
+		&format!(
+			"let result = combine(\n\tjoin(\n\t\tcount([\n\t\t\t1\n\t\t])\n\t\t\"{}\"\n\t\t[2]\n\t)\n\t[2]\n)\n",
+			"x".repeat(88)
+		),
+	);
+}
+
+#[test]
+fn measures_resumed_lines_through_the_call_suffix() {
+	for extra in 0..3 {
+		for (prefix, length, suffix) in [
+			("join(count([\n 1\n ]), \"", 90, "\", [2])"),
+			("run((x) => { x }, \"", 82, "\").toString()"),
+			("run((x) => { x }, if ok { \"", 71, "\" } else { \"\" })"),
+		] {
+			let source = format!(
+				"let result = {prefix}{}{suffix}\n",
+				"x".repeat(length + extra)
+			);
+			let formatted = assert_keeps_comments(&source);
+			assert_eq!(
+				formatted.starts_with("let result = run(\n")
+					|| formatted.starts_with("let result = join(\n"),
+				extra == 2,
+				"{formatted}"
+			);
+			assert_formats(&source, &formatted);
+		}
+	}
+}
+
+#[test]
+fn measures_each_joined_line_at_the_call_indentation() {
+	for depth in [1, 2] {
+		for width in [99, 100, 101] {
+			let fixed = "]), .other, \"\", [".len() + depth * 4;
+			let text = "x".repeat(width - fixed);
+			let mut source = format!(
+				"join(count([\n1\n2\n]), .other, \"{text}\", [\n3 -- keep\n]).toString()\n"
+			);
+			for _ in 0..depth {
+				source = format!("do {{\n{source}}}\n");
+			}
+			let formatted = assert_keeps_comments(&source);
+			assert_eq!(formatted.contains("join(\n"), width > 100, "{formatted}");
+			assert!(formatted.contains("]),"), "{formatted}");
+			assert!(formatted.contains(").toString()"), "{formatted}");
+			assert_formats(&source, &formatted);
+		}
+	}
+}
+
+#[test]
+fn the_selected_body_can_wrap_independently() {
+	let name = "x".repeat(48);
+	let source = format!("run((x) => {{ add({name}, {name}) }}, 30)\n");
+	let expected = format!("run((x) => {{\n\tadd(\n\t\t{name}\n\t\t{name}\n\t)\n}}, 30)\n");
+	assert_formats(&source, &expected);
+	assert_eq!(assert_keeps_comments(&source), expected);
+}
+
+#[test]
+fn keeps_a_split_call_when_the_selected_argument_wraps_before_its_body() {
+	fn check(statement: &str, opening: &str) -> String {
+		let source = format!("let result = {statement}\n");
+		let formatted = assert_keeps_comments(&source);
+		assert!(formatted.contains(opening), "{formatted}");
+		assert_formats(&source, &formatted);
+		formatted
+	}
+
+	let subject = "check(count([\n\t1\n]), [2])";
+	let nested = format!("outer(when {subject} is {{ true => 1, else => 2 }})");
+	check(&nested, "outer(\n");
+	let deep = format!("take(\n when {subject} is {{ X => 0 }}\n)");
+	check(&deep, "take(\n");
+	let text = "a".repeat(84);
+	let direct = format!("outer(when check([\"{text}\", \"text\"]) is {{ true => 1, else => 2 }})");
+	check(&direct, "outer(\n");
+	let name = "a".repeat(70);
+	let nested = format!("outer((x) => {{ x }}, f((x: {{ a: V{name}, b: String }}) => {{ x }}))");
+	let formatted = check(&nested, "outer(\n");
+	assert!(formatted.contains("\tf(\n"), "{formatted}");
+	assert!(formatted.contains(") => { x }\n\t)"), "{formatted}");
+	let fields = "a: Integer, b: Integer, c: Integer, d: Integer, e: Integer, f: Integer, g: Integer, h: Integer, i: Integer, j: Integer";
+	let signature = format!("useRow((row: {{ {fields} }}) => {{ row.a }})");
+	check(&signature, "useRow(\n");
+}
+
+#[test]
+fn rejoins_a_split_call_when_only_the_selected_body_breaks() {
+	let text = "x".repeat(94);
+	for body in [
+		format!("[\n\t\"{text}\"\n]"),
+		format!("() => {{ -- note\n\t\"{text}\"\n}}"),
+	] {
+		let source = format!("take(\n{body}\n)\n");
+		let expected = format!("take({body})\n");
+		assert_eq!(assert_keeps_comments(&source), expected);
+		assert_formats(&source, &expected);
+	}
+	let short = "take(\n (\n x: Integer\n ) => { x }\n)\n";
+	assert_formats(short, "take((x: Integer) => { x })\n");
+	let subject = "take(\n when ok is { true => 1, else => 2 }\n)\n";
+	assert_formats(subject, "take(when ok is {\n\ttrue => 1\n\telse => 2\n})\n");
+}
+
+#[test]
 fn breaks_a_long_object() {
 	assert_formats(
 		"let settings = Settings { host = \"localhost\", port = 8080, secure = false, timeout = 30, retries = 5 }\n",

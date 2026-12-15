@@ -1583,13 +1583,23 @@ impl<'a> Printer<'a> {
 				Document::indent(concat![comments.build(), HardLine, document]),
 			];
 		}
-		if opens_a_block || document.is_broken() {
-			concat![" => ", document]
+		if opens_a_block {
+			return concat![" => ", document];
+		}
+		// Once the body wraps inside a group, measuring it again stops at that break.
+		// Keep a break after the arrow in that case, even if the first line now fits.
+		let keep_break = self.source[..self.start(body)]
+			.trim_end_matches([' ', '\t'])
+			.ends_with('\n')
+			&& document.has_broken_group();
+		// Preserve the body's own break for enclosing calls even when the
+		// separator fits. Only the continuation decides whether to split at =>.
+		let body_breaks = document.is_broken();
+		let arrow = concat![" =>", Document::continuation(Line, document, keep_break)];
+		if body_breaks && !keep_break {
+			Document::group_breaking(arrow, true)
 		} else {
-			concat![
-				" =>",
-				Document::group(Document::indent_if_break(concat![Line, document])),
-			]
+			arrow
 		}
 	}
 
@@ -1705,25 +1715,36 @@ impl<'a> Printer<'a> {
 		};
 		let first = self.node(*first);
 		let mut tail = Parts::new();
-		let mut has_comments = false;
-		let mut operands_break = first.breaks();
+		let mut written_break = false;
+		let mut force_break = false;
 		for (position, operand) in rest.iter().enumerate() {
+			written_break |= self.has_newline(self.end(operands[position]), self.start(*operand));
 			let mut comments = Parts::new();
 			self.comments_before_break(&mut comments, self.start(*operand));
-			has_comments |= !comments.is_empty();
+			force_break |= !comments.is_empty();
 			tail.push(comments.build());
 			tail.push(Line);
 			tail.text(operator(position));
 			tail.text(" ");
 			let operand = self.node(*operand);
-			operands_break |= operand.breaks();
+			// Measure the tail where the first operand ends. A break inside the last
+			// operand can shorten the measurement, so keep a written operator break.
+			if position + 1 == rest.len()
+				&& (first.has_broken_group() || operand.has_broken_group())
+			{
+				return concat![
+					first,
+					Document::continuation(tail.build(), operand, force_break || written_break)
+				];
+			}
+			// A break in the middle hides the remaining operators from the fit test.
+			force_break |= operand.has_broken_group();
 			tail.push(operand);
 		}
-		if operands_break && !has_comments {
-			// an operand with a block, like `a + do {`: the operators stay on their lines
-			return concat![first, flatten_lines(tail.build())];
-		}
-		Document::group(concat![first, Document::indent_if_break(tail.build())])
+		Document::group_breaking(
+			concat![first, Document::indent_if_break(tail.build())],
+			force_break,
+		)
 	}
 
 	/// The operands of an operation on one line: `a - b`.
@@ -1880,7 +1901,10 @@ impl<'a> Printer<'a> {
 			tail.push(link);
 		}
 		parts.push(Document::indent_if_break(tail.build()));
-		Document::group_breaking(parts.build(), written_broken)
+		// A multiline receiver or link hides later dots from the first-line fit test.
+		let chain = parts.build();
+		let split = written_broken || chain.has_broken_group();
+		Document::group_breaking(chain, split)
 	}
 
 	/// The position of the `.` or `?.` before the name of a member.
@@ -1962,11 +1986,33 @@ impl<'a> Printer<'a> {
 		};
 		let mut arguments: Vec<Document<'a>> =
 			parameters.iter().map(|item| self.node(*item)).collect();
-		let others_break = arguments
-			.iter()
-			.enumerate()
-			.any(|(position, argument)| position != hugged_position && argument.is_broken());
-		if !others_break {
+		// A break before the selected body can shorten a previously rejected hug.
+		// The body itself was free to break, so follow the same boundary as BreakLast.
+		let prefix_breaks = |argument: &Document| {
+			use Document::{Concat, Group, Indent, Text};
+			let Concat(parts) = argument else {
+				return !matches!(argument, Group { .. }) && argument.has_broken_group();
+			};
+			let starts_with_break = |body: &Document| matches!(body, Concat(inner) if matches!(inner.first(), Some(HardLine)));
+			let prefix = match parts.as_slice() {
+				[prefix @ .., Group { .. }] => prefix,
+				[prefix @ .., Indent(body), HardLine, Text(_)] if starts_with_break(body) => prefix,
+				_ => return argument.has_broken_group(),
+			};
+			// A comment on the opening bracket only forces the body to break.
+			prefix
+				.iter()
+				.any(|part| !matches!(part, BreakParent) && part.has_broken_group())
+		};
+		let split = self.has_newline(open + 1, self.start(parameters[0]));
+		let keep_split = arguments.iter().enumerate().any(|(position, argument)| {
+			if position == hugged_position {
+				split && prefix_breaks(argument)
+			} else {
+				argument.is_broken() || (split && argument.has_broken_group())
+			}
+		});
+		if !keep_split {
 			// the arguments are in both layouts: shared, never copied, else the document of
 			// nested calls (`f({ a = g({ … }) })`) would double at each level
 			arguments = arguments.into_iter().map(Document::shared).collect();
@@ -1978,7 +2024,7 @@ impl<'a> Printer<'a> {
 				standard.push(Line);
 			}
 			// a shared document is cloned in constant time
-			standard.push(if others_break {
+			standard.push(if keep_split {
 				std::mem::replace(argument, Document::empty())
 			} else {
 				argument.clone()
@@ -1991,13 +2037,16 @@ impl<'a> Printer<'a> {
 				));
 			}
 		}
-		let standard = Document::group(concat![
-			"(",
-			Document::indent(concat![SoftLine, standard.build()]),
-			SoftLine,
-			")",
-		]);
-		if others_break {
+		let standard = Document::group_breaking(
+			concat![
+				"(",
+				Document::indent(concat![SoftLine, standard.build()]),
+				SoftLine,
+				")",
+			],
+			keep_split,
+		);
+		if keep_split {
 			return standard;
 		}
 
@@ -2017,6 +2066,7 @@ impl<'a> Printer<'a> {
 		Document::Choice {
 			standard: Box::new(standard),
 			hugged: Box::new(hugged.build()),
+			sibling: Default::default(),
 		}
 	}
 
@@ -2096,21 +2146,14 @@ fn flat(document: Document) -> Document {
 		| Document::IndentIfBreak(contents)
 		| Document::BreakLast(contents) => flat(*contents),
 		Document::IfBreak { flat: contents, .. } => flat(*contents),
-		Document::Choice { standard, hugged } => {
+		Document::Choice {
+			standard, hugged, ..
+		} => {
 			// the hugged layout shares the arguments: without it, they are no longer shared
 			drop(hugged);
 			flat(*standard)
 		}
 		Document::Shared(contents) => flat(Rc::unwrap_or_clone(contents)),
-		document => document,
-	}
-}
-
-/// The document with its `Line`s (outside of groups) written as spaces.
-fn flatten_lines(document: Document) -> Document {
-	match document {
-		Line => Document::text(" "),
-		Document::Concat(parts) => Document::Concat(parts.into_iter().map(flatten_lines).collect()),
 		document => document,
 	}
 }

@@ -7,10 +7,35 @@
 //! A `HardLine` always breaks, and so does every group around it.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 /// The width of a tab, to measure the lines.
 pub const TAB_WIDTH: usize = 4;
+
+/// Widths relative to the starting indentation. Only the first line joins
+/// the preceding text. After a break keep both the peak and the final column.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LineWidths {
+	first: usize,
+	resumed: Option<(usize, usize)>,
+}
+
+impl LineWidths {
+	fn append(&mut self, next: Self) {
+		if let Some((peak, last)) = &mut self.resumed {
+			*last += next.first;
+			*peak = (*peak).max(*last);
+			if let Some((next_peak, end)) = next.resumed {
+				*peak = (*peak).max(next_peak);
+				*last = end;
+			}
+		} else {
+			self.first += next.first;
+			self.resumed = next.resumed;
+		}
+	}
+}
 
 #[derive(Debug, Clone)]
 pub enum Document<'a> {
@@ -23,7 +48,7 @@ pub enum Document<'a> {
 	Concat(Vec<Document<'a>>),
 	Group {
 		contents: Box<Document<'a>>,
-		// printed broken: a hard line inside, or broken on purpose (written over several lines)
+		// locally forced to break (a continuation can leave its separator undecided)
 		breaks: bool,
 		// a hard line inside, which breaks the groups around too
 		hard: bool,
@@ -49,12 +74,12 @@ pub enum Document<'a> {
 	},
 	/// Breaks the groups around it, without printing anything (after a line comment).
 	BreakParent,
-	/// A call whose last argument can "hug" the parentheses, ex: a lambda with a block body.
-	/// `standard` (a group) is printed flat if it fits; otherwise `hugged` is printed if its first
-	/// line fits, else `standard`, broken.
+	/// A call can hug a selected argument if all joined lines fit and its
+	/// siblings need no additional breaks. Cache its widths as a sibling.
 	Choice {
 		standard: Box<Document<'a>>,
 		hugged: Box<Document<'a>>,
+		sibling: Box<OnceCell<Option<LineWidths>>>,
 	},
 	/// A document used at several places, like the arguments of a call, in both layouts of a
 	/// `Choice`: sharing it (instead of copying it) keeps the size of the document linear in the
@@ -68,6 +93,75 @@ pub enum Document<'a> {
 pub use Document::{BreakParent, HardLine, Line, SoftLine};
 
 impl<'a> Document<'a> {
+	/// Measure siblings with only mandatory breaks. Only the current call can
+	/// open its selected argument and leave the enclosed lines to the printer.
+	fn widths(&self, split: bool, current: bool, last: bool) -> Option<LineWidths> {
+		let mut widths = LineWidths::default();
+		match self {
+			Document::Text(text) | Document::TrailingComment(text) if text.contains('\n') => {
+				return None;
+			}
+			Document::Text(text) => widths.first = text.chars().count(),
+			Document::TrailingComment(_) | BreakParent => {}
+			Line | SoftLine if !split => widths.first = usize::from(matches!(self, Line)),
+			Line | SoftLine | HardLine => widths.resumed = Some((0, 0)),
+			Document::Concat(parts) => {
+				for (index, part) in parts.iter().enumerate() {
+					// Skip a selected body only between two guaranteed breaks.
+					if current
+						&& last
+						&& split
+						&& let Document::Indent(body) = part
+						&& let Document::Concat(inner) = body.as_ref()
+						&& matches!(inner.first(), Some(Line | SoftLine | HardLine))
+						&& matches!(parts.get(index + 1), Some(Line | SoftLine | HardLine))
+					{
+						continue;
+					}
+					let final_part = last && index + 1 == parts.len();
+					widths.append(part.widths(split, current, final_part)?);
+				}
+			}
+			Document::Indent(body) | Document::IndentIfBreak(body) => {
+				widths = body.widths(split, current, false)?;
+				if (split || matches!(self, Document::Indent(_)))
+					&& let Some((peak, end)) = &mut widths.resumed
+				{
+					*peak += TAB_WIDTH;
+					*end += TAB_WIDTH;
+				}
+			}
+			Document::Group {
+				contents, breaks, ..
+			} => {
+				if last && !current && !breaks {
+					return None;
+				}
+				return contents.widths(*breaks || last, current, last);
+			}
+			Document::Shared(body) => return body.widths(split, current, last),
+			Document::BreakLast(body) => return body.widths(split, current, true),
+			Document::IfBreak { broken, flat } => {
+				let body = if split { broken } else { flat };
+				return body.widths(split, current, false);
+			}
+			Document::Choice {
+				standard,
+				hugged,
+				sibling,
+			} => {
+				return *sibling.get_or_init(|| {
+					if standard.has_broken_group() {
+						hugged.widths(true, false, false)
+					} else {
+						standard.widths(false, false, false)
+					}
+				});
+			}
+		}
+		Some(widths)
+	}
+
 	pub fn text(text: impl Into<Cow<'a, str>>) -> Self {
 		Document::Text(text.into())
 	}
@@ -90,6 +184,24 @@ impl<'a> Document<'a> {
 			breaks: breaks || hard,
 			hard,
 			broken_inside,
+		}
+	}
+
+	/// Measure the separator up to the first break of a multiline child. Keep hard
+	/// breaks visible to enclosing groups, but let the child lay out its own lines
+	/// independently even when the separator fits.
+	pub fn continuation(prefix: Self, child: Self, breaks: bool) -> Self {
+		let child = if child.has_broken_group() {
+			Self::group_breaking(child, true)
+		} else {
+			child
+		};
+		let contents = Self::indent_if_break(crate::concat![prefix, child]);
+		Self::Group {
+			hard: contents.breaks(),
+			broken_inside: breaks || contents.has_broken_group(),
+			contents: Box::new(contents),
+			breaks,
 		}
 	}
 
@@ -136,11 +248,11 @@ impl<'a> Document<'a> {
 		}
 	}
 
-	/// True if the document is printed broken whatever the width: a hard line, or a group broken
+	/// True if the document must span lines: a hard line, or a group broken
 	/// on purpose.
 	pub fn is_broken(&self) -> bool {
 		match self {
-			Document::Group { breaks, .. } => *breaks,
+			Document::Group { breaks, hard, .. } => *breaks || *hard,
 			Document::Indent(contents) | Document::IndentIfBreak(contents) => contents.is_broken(),
 			Document::Concat(parts) => parts.iter().any(Document::is_broken),
 			Document::Choice { standard, .. } => standard.is_broken(),
@@ -494,14 +606,26 @@ fn print_into(
 					..command.with(contents, false)
 				});
 			}
-			Document::Choice { standard, hugged } => {
+			Document::Choice {
+				standard, hugged, ..
+			} => {
 				let remaining = width.saturating_sub(*column);
-				if mode == Mode::Flat
-					|| (!standard.has_broken_group()
-						&& fits(standard, Mode::Flat, &stack, remaining))
+				if !standard.has_broken_group()
+					&& (mode == Mode::Flat || fits(standard, Mode::Flat, &stack, remaining))
 				{
 					stack.push(command.with(standard, false));
-				} else if fits(hugged, Mode::Break, &stack, remaining) {
+				} else if hugged.widths(true, true, false).is_some_and(|lines| {
+					if lines.first > remaining {
+						return false;
+					}
+					let available = width.saturating_sub(indentation * TAB_WIDTH);
+					let tail = match lines.resumed {
+						Some((peak, last)) if peak <= available => available - last,
+						Some(_) => return false,
+						None => remaining - lines.first,
+					};
+					fits(&Document::empty(), Mode::Break, &stack, tail)
+				}) {
 					stack.push(Command {
 						mode: Mode::Break,
 						..command.with(hugged, false)
@@ -509,7 +633,7 @@ fn print_into(
 				} else {
 					stack.push(Command {
 						mode: Mode::Break,
-						..command.with(standard, false)
+						..command.with(standard, true)
 					});
 				}
 			}

@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Types
@@ -21,3 +21,5 @@ Compare the same program with a concrete optional. Start with a present optional
 Require `E-NUM-18` on the addition when every surviving path proves `None`. Require `E-OPT-1` on the name if a present value can still reach it. In each version, setting `n` to 6 instead is valid. Retain the current [integer literal diagnostic](Narrow%20optional%20integers%20in%20literal%20patterns.md).
 
 A [test against alternatives](../reviews/repros/alpha-projections/generic-alternative.fa) must keep both present and absent matches of an open parameter. On `70d392588` and the first trial both orders of `none | Integer` print 42 followed by `NaN` on Bun and Node or 1 on native O0 and O3. Require `E-OPT-1` on `n`. Replacing the inner assignment with `return 7` must print 42 then 7. Check the same control with concrete `Integer?` and retain the declared type for a later use of the parameter. Measure the cost of type bounds, branches and loop retries against the same live paths.
+
+Verify [batch replacement of a previously guarded field](Invalidate%20changed%20field%20facts%20after%20a%20batch%20update.md). An update that writes a different optional value can restore the absent path. A change to an unrelated sibling must not erase the existing proof.

@@ -1,0 +1,11 @@
+function probe = (value: Integer?, replacement: Integer?): Integer => {
+	mutable box: { slot: Integer? } = { slot = none }
+	box.slot = value
+	assert box.slot is not none
+	box .= { slot = replacement }
+	mutable n: Integer? = none
+	n = 41
+	if box.slot is none { n = none }
+	n + 1
+}
+export function = () => console.log(probe(3, none))

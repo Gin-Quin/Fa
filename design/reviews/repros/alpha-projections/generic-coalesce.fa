@@ -1,0 +1,7 @@
+function probe = <P>(value: P): Integer => {
+	mutable slot: P? = none
+	slot = value
+	let _read = slot ?? value
+	7
+}
+export function = () => console.log(probe<Integer?>(none))

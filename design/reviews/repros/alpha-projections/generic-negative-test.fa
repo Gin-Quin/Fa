@@ -1,0 +1,6 @@
+function probe = <P>(value: P): Integer => {
+	mutable n: Integer? = none
+	if value is not none { n = 41 }
+	n + 1
+}
+export function = () => console.log(probe<Integer?>(none))

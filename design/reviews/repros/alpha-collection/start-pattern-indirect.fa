@@ -1,0 +1,9 @@
+type Failure = Errors { Failed }
+function fail = (): Integer throws Failure => throw Failure.Failed
+type Options = { value: Integer? }
+function run = ({ value = try fail() }: Options): Integer throws Failure => value
+async function launch = (work: (Options) => Integer throws Failure) => {
+	let child = start work(Options { value = none })
+	console.log(await child catch _ => 0)
+}
+export async function = () => await launch(run)

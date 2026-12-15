@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Tasks
@@ -17,3 +17,7 @@ Check declaration selection, receiver offsets, named inputs, imported helpers, g
 Check binding expressions that can leave before producing an argument. An async declaration currently accepts a default that waits before propagating an error, and a default whose handler returns from the declaration. Establish how those bindings complete at creation and how earlier owned inputs are released. Preserve ordinary call semantics. A declaration with one of these defaults does not by itself mean that a call selects it.
 
 Classify the errors that can escape each selected binding independently of when it completes. A handled error does not escape even if the handler returns early. Keep the existing task result contract. The [binding rules](../../documentation/functions/defining-functions.md#parameters) place escaping errors at creation. Check the execution mode and completion of defaults separately before changing either backend.
+
+[A callback used by an omitted default](../reviews/repros/alpha-collection/start-default-callback.fa) can throw even if its formal type has no errors. Both paths at `6206fdd73` accept creation without a handler. A handler for the join alone prints 0 on Bun, Node and native O0 and O3. Check supplying 42 and calling the same callback only in the body. In those controls keep the redundant creation-handler warning.
+
+[A function parameter can hide a destructured field fallback](../reviews/repros/alpha-collection/start-pattern-indirect.fa). Calling the declaration directly, through a typed local or through a parameter all pass with only the task error handled. Account for the selected fallback even when the argument itself was supplied. Preserve the difference between binding and executing the body.

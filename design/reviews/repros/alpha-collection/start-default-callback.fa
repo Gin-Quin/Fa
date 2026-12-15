@@ -1,0 +1,7 @@
+type Failure = Errors { Failed }
+function fail = (): Integer throws Failure => throw Failure.Failed
+function run = (read: () => Integer, value: Integer = read()): Integer => value
+export async function = () => {
+	let child = start run(fail)
+	console.log(await child catch _ => 0)
+}

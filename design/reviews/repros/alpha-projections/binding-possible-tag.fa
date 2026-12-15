@@ -1,0 +1,12 @@
+type Row = { slot: Integer? }
+function probe = (index: Integer): Integer throws IndexError => {
+	mutable rows = [Row { slot = 3 }, Row { slot = 4 }]
+	use first = rows[0]
+	use item = try rows[index]
+	assert first.slot is not none
+	assert item.slot is not none
+	use payload: Integer = item.slot
+	payload = 5
+	first.slot + 1
+}
+export function = () throws IndexError => console.log(try probe(0))

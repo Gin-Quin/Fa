@@ -1,0 +1,8 @@
+type Row = { inner: { slot: Integer?, other: Integer } }
+export function = () => {
+	mutable rows = [Row { inner = { slot = 3, other = 1 } }]
+	use item = rows[-1]
+	assert (item.inner).slot is not none
+	item.inner.other = 5
+	console.log((item.inner).slot + 1)
+}

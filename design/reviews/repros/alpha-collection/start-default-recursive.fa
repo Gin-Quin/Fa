@@ -1,0 +1,8 @@
+type Failure = Errors { Failed }
+function fail = (): Integer throws Failure => throw Failure.Failed
+function run = (first: Integer = do {
+	let task = start run(1)
+	task.cancel()
+	0
+}, second: Integer = try fail()): Integer throws Failure => first + second
+export function = () => console.log(run() catch _ => 0)

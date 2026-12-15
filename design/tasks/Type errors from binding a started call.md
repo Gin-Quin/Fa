@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Tasks
@@ -21,3 +21,5 @@ Classify the errors that can escape each selected binding independently of when 
 [A callback used by an omitted default](../reviews/repros/alpha-collection/start-default-callback.fa) can throw even if its formal type has no errors. Both paths at `6206fdd73` accept creation without a handler. A handler for the join alone prints 0 on Bun, Node and native O0 and O3. Check supplying 42 and calling the same callback only in the body. In those controls keep the redundant creation-handler warning.
 
 For a declared parameter pattern, check each possible fallback in binding order. A supplied object can still contain an absent field. Track both the concrete errors that can escape and which callback arguments the selected fallback can invoke. An error in the body alone remains a join error. Compare imports and edits that swap the callback used without changing the signature. [Function values with parameter patterns](Check%20pattern%20binding%20errors%20through%20function%20values.md) need the same declaration facts.
+
+A [recursive call from a default](../reviews/repros/alpha-collection/start-default-recursive.fa) can select a later default while skipping the one that contains the call. Both package checks at `f411e2dc4` accept line 4. Require the same unhandled creation error there as outside the declaration. A creator handler should be reachable unless the call supplies both inputs. Check both directions of reference, mutual recursion and a skipped default containing an early return. The declared error set alone cannot distinguish a binding error from one in the body.

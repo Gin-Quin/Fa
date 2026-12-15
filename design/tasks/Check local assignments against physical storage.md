@@ -1,6 +1,6 @@
 ---
 status: blocked
-depends-on: ["[[Reject ambiguous union choices inside record fields]]"]
+depends-on: ["[[Reject ambiguous union choices inside collection items]]"]
 priority: P1
 milestone: alpha
 area: Types

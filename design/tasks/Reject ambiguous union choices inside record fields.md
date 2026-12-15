@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Types
@@ -17,3 +17,5 @@ Include a retained field whose destination also permits absence. A present value
 [Start with a named member whose field is already selected](../reviews/repros/alpha-projections/choice-named-optional-legal.fa). Change its field to `AB` and initialize it with both `x` and `y`. Passing the member to `Box<A | B>?` now needs one `TY041`. Repeat with a named record containing both fields in the slot itself. Preserve a matching named identity when it remains a destination member. A structural projection that has already selected `A` remains legal.
 
 Check an explicit parameter `<Value: Box<AB>>` and an implicit parameter introduced by returning `Type<item>` from a function that takes `item: Box<AB>`. Passing either to the same optional parameter must diagnose the known field, including under another box. A field that is itself an open parameter must remain undecided. On `a14ae3d95` both checker paths miss all four kinds of ambiguity. Preserve the existing outer conversion facts when inspecting nested fields, including a narrowed recursive child passed to an optional parameter. See also [collection items](Reject%20ambiguous%20union%20choices%20inside%20collection%20items.md).
+
+Inspect each present alternative against the destination after normalization. A preserved identity takes precedence over structural matches. Keep the two existing facts for a direct projection into the sole record alternative. Unfolding a recursive child for comparison must not introduce a new outer conversion or a copy. Measure the first compatibility checks as well as repeated ones, including distinct losing alternatives that would otherwise each scan the same wide source.

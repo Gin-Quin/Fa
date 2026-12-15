@@ -291,6 +291,49 @@ fn keeps_short_chain_and_single_access_rules() {
 }
 
 #[test]
+fn measures_a_multiline_arrow_body_at_its_nested_indentation() {
+	let outer = "function choose = (ready: Boolean): Getter =>\n\tif ready {\n\t\t() =>";
+	let end = "\n\t} else { () => 0 }\n";
+	for width in [99, 100, 101] {
+		let condition = "x".repeat(width - "        () => if  {".len());
+		let source = format!("{outer} if {condition} {{\n\t\t\t1\n\t\t}} else {{ 2 }}{end}");
+		let expected = if width > 100 {
+			format!("{outer}\n\t\t\tif {condition} {{\n\t\t\t\t1\n\t\t\t}} else {{ 2 }}{end}")
+		} else {
+			source.clone()
+		};
+		assert_formats(&source, &expected);
+		assert_eq!(assert_keeps_comments(&source), expected);
+	}
+}
+
+#[test]
+fn keeps_lines_inside_an_attached_arrow_body_independently_breakable() {
+	let name = "v".repeat(48);
+	for prefix in [
+		"function choose = () =>",
+		"let choice = load() catch error =>",
+	] {
+		let source = format!("{prefix} if ready {{\n\tadd({name}, {name})\n}} else {{ 0 }}\n");
+		let expected =
+			format!("{prefix} if ready {{\n\tadd(\n\t\t{name}\n\t\t{name}\n\t)\n}} else {{ 0 }}\n");
+		assert_formats(&source, &expected);
+		assert_eq!(assert_keeps_comments(&source), expected);
+	}
+}
+
+#[test]
+fn an_attached_multiline_body_still_breaks_its_enclosing_call() {
+	let name = "v".repeat(68);
+	let source = format!(
+		"let result = call((x) => first\n.map((x) => if x {{ {name} }} else {{ no }})\n.filter(check), [2])\n"
+	);
+	let formatted = assert_keeps_comments(&source);
+	assert!(formatted.starts_with("let result = call(\n\t(x) => first\n"));
+	assert_formats(&source, &formatted);
+}
+
+#[test]
 fn breaks_a_long_object() {
 	assert_formats(
 		"let settings = Settings { host = \"localhost\", port = 8080, secure = false, timeout = 30, retries = 5 }\n",

@@ -1583,22 +1583,23 @@ impl<'a> Printer<'a> {
 				Document::indent(concat![comments.build(), HardLine, document]),
 			];
 		}
+		if opens_a_block {
+			return concat![" => ", document];
+		}
 		// Once the body wraps inside a group, measuring it again stops at that break.
 		// Keep a break after the arrow in that case, even if the first line now fits.
 		let keep_break = self.source[..self.start(body)]
 			.trim_end_matches([' ', '\t'])
 			.ends_with('\n')
 			&& document.has_broken_group();
-		if opens_a_block || (!keep_break && document.is_broken()) {
-			concat![" => ", document]
+		// Preserve the body's own break for enclosing calls even when the
+		// separator fits. Only the continuation decides whether to split at =>.
+		let body_breaks = document.is_broken();
+		let arrow = concat![" =>", Document::continuation(Line, document, keep_break)];
+		if body_breaks && !keep_break {
+			Document::group_breaking(arrow, true)
 		} else {
-			concat![
-				" =>",
-				Document::group_breaking(
-					Document::indent_if_break(concat![Line, document]),
-					keep_break,
-				),
-			]
+			arrow
 		}
 	}
 

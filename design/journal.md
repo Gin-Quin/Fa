@@ -1246,3 +1246,15 @@ Native locking keeps the [selected mutex](tasks/Keep%20the%20selected%20native%2
 Both commands [identify the same installation](tasks/Resolve%20bundled%20tools%20relative%20to%20the%20installation.md) from its public and private entries. Private tools follow the moved tree, including sibling directory links and versioned executables. Hosted builds keep using the chosen linker with spaces or colons in the path. Explicit runtime settings and developer lookup still work.
 
 Validation of `e01187949` passed 1,727 workspace tests with nine ignored, the full reference and string suites, the analyzer boundary, 367 JavaScript runtime tests and the website checks. Without LLVM, Cargo checks passed with unused dependency warnings for `inkwell` and `tempfile`. Both new pool and both lock programs passed native leak and Valgrind checks at O0 and O3. Seven programs produced their expected outputs in 168,000 runs on one and four cores. The public release binary contains no LLVM code symbols. The staged Linux x86-64 layout passed 56 command checks and eight C consumer runs after relocation in an isolated host with GCC, without preinstalled LLVM or Bun.
+
+## 2026-12-15 — Linux installation and compiler checks
+
+The [Linux x86-64 package](tasks/Automate%20compiler%20packaging%20and%20installation.md) installs a complete directory under a new local name. The [build instructions](../scripts/packaging.md) specify the pinned tools, notices and host requirements. The public command is the only entry on the search path. The same check verifies the loaded libraries and their required versions before packaging and before moving the installation into place.
+
+The [clean host test](../scripts/tests/clean-host.sh) exercises default commands, native and WebAssembly builds, a live edit and C clients after moving the installation. It verifies the relocated linker and LLVM library in the same process for the executable and both shared builds.
+
+The [installation guide](../documentation/getting-started/installation.md) covers the archive, source builds and checks for each local target. It explains how to activate a moved installation and use the public command when the directory name contains a colon.
+
+JavaScript tasks [check cancellation before registering a wait](tasks/Check%20cancellation%20before%20registering%20JavaScript%20waits.md). A cancelled waiter releases a consumed child once. Ready operations still complete, including a receive that becomes ready during a reactive flush.
+
+Validation of `0d4542476` passed 1,727 workspace tests with nine ignored, full reference and string suites, analyzer boundary checks, 372 JavaScript runtime tests and the website checks. The check without LLVM passed with two unused dependency warnings. The two admission programs matched their expected output under native leak checks and Valgrind at O0 and O3. The public executable had no LLVM code symbols. The fresh Linux archive passed the clean host test, 56 relocated command checks, eight C client runs and four path checks. No release was published.

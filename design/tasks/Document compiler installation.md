@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: Non classée
 milestone: alpha
 area: Distribution

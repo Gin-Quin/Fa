@@ -52,3 +52,30 @@ mv "$HOME/Fa alpha" "$HOME/Fa moved"
 Move the whole directory together. Only `bin` goes on PATH. For a path
 containing a colon, link `bin/fa` into a directory already on PATH.
 See the [distribution decision](../design/decisions.md#compiler-distribution).
+
+## Test the archive on a clean host
+
+Build on the machine described above so the static LLVM symbol check runs
+before packaging. Copy the trusted archive, `scripts/package.sh`,
+[`scripts/tests/clean-host.sh`](tests/clean-host.sh) and
+[`packages/cli/tests/c-library/`](../packages/cli/tests/c-library/) from
+the same revision to a fresh Ubuntu 26.04 x86-64 host with AVX2. Keep the
+relative paths. Leave the build tree and its LLVM prefix inaccessible.
+
+Use the installation tools above and a working GCC `cc` toolchain with
+binutils and glibc development files. The runtime libraries on Ubuntu are
+`libc6`, `libgcc-s1`, `libstdc++6`, `zlib1g`, `libzstd1`, `libtinfo6`,
+`libffi8`, `libedit2`, `libbsd0`, `libmd0` and `libxml2-16`. Start without
+Fa, Bun, Node.js or LLVM. The test needs an executable, writable `/tmp`.
+Run the script directly from the copied tree so its interpreter clears
+the environment.
+
+```bash
+scripts/tests/clean-host.sh fa-0.1.0-linux-x86_64.tar.gz
+```
+
+The test installs and moves Fa under a temporary home. It runs the sample
+package, edits it during development, checks native and WebAssembly output
+and web minification, and links the C example both ways. It uses glibc
+loader traces to verify which private tools run through a symlink to
+`bin/fa`. It removes the temporary tree on exit.

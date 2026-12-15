@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: Non classée
 milestone: alpha
 area: Distribution
@@ -30,3 +30,5 @@ On `b01e0a700` in the clean host a sibling link to the tools directory loses all
 Keep directory identity when `libexec/fa-native` points to a versioned executable in that same private directory. On `49fa3fc15` this still runs the public command but loses private LLVM tools for hosted, freestanding and WebAssembly linking. This happens with an ordinary tools directory and with a linked sibling. If the build prefix happens to exist, the WebAssembly run may succeed using an unrelated Node. Check which runtime and linker run.
 
 Recognizing the private directory is insufficient on its own. In a developer prefix, link `libexec` to `bin`, keep only the public command there, and provide both tools separately on the user path. On `dbfa5a31d` both runs fail with `CLI005` and `CLI009`. Linking to another unrelated directory or using `49fa3fc15` succeeds. Test the presence of the installation entries consistently even when directory names alias one another.
+
+Use the same evidence in both processes. On `dbfa5a31d`, a linked `bin` directory or a versioned target of `bin/fa` sends the public preview to a different runtime from the helper. Conversely a developer pair in `debug` with `libexec` pointing there and no public entry loses the developer runtime. Test all three and the valid shared-directory layout, where both public and private entries exist. Identify the running executable by resolving the entries in the common tree, independently of the tool requested.

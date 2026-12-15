@@ -1,0 +1,21 @@
+type Holder = { task: Task<Integer> }
+type Entry = Holder | Integer
+type Box = { job: Entry }
+async function answer = (): Integer => {
+	await Task.yield()
+	42
+}
+async function run = () => {
+	mutable tasks: Pool<Entry> = [0]
+	let source = Box { job = Holder { task = start answer() } }
+	for entry in tasks {
+		entry = source.job
+		break
+	}
+	use added = tasks.find((_item) => true)
+	if added is not none {
+		let holder = tasks.take(added)
+		if holder is Holder { console.log(await holder.task catch _ => -1) }
+	}
+}
+await run()

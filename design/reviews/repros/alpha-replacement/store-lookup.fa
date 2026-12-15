@@ -1,0 +1,7 @@
+type Point = { code: Integer }
+mutable items: Pool<Point> = []
+mutable groups: Map<Integer, Array<Point>> = []
+groups[0] = [items.add({ code = 42 })]
+use current = try groups[0]
+for entry in current { entry.code += 1 }
+console.log(items, current)

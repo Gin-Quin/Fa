@@ -1,0 +1,20 @@
+type Point = { code: Integer }
+type Parent = { jobs: Pool<Task<Integer>>, data: Array<Point> }
+async function answer = (): Integer => {
+	await Task.yield()
+	42
+}
+async function run = () => {
+	mutable target = Parent { jobs = [], data = [] }
+	use current = target
+	mutable items: Array<Point> = [{ code = 42 }]
+	current = Parent { jobs = [start answer()], data = [...items] }
+	for entry in current.data { entry.code += 1 }
+	console.log(items, current.data)
+	use first = target.jobs.find((_item) => true)
+	if first is not none {
+		let task = target.jobs.take(first)
+		console.log(await task catch _ => -1)
+	}
+}
+await run()

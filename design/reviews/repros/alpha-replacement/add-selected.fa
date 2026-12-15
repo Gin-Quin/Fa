@@ -1,0 +1,19 @@
+type Point = { code: Integer }
+type Holder = { task: Task<Integer> }
+type Entry = Holder | Point | Integer
+async function answer = (): Integer => {
+	await Task.yield()
+	42
+}
+async function run = (choose: Boolean) => {
+	mutable tasks: Pool<Entry> = []
+	mutable point = Point { code = 42 }
+	let source = Holder { task = start answer() }
+	use added = tasks.add(if choose { source } else { point })
+	point.code += 1
+	let holder = tasks.take(added)
+	if holder is Point { console.log(holder.code) }
+	if holder is Holder { console.log(await holder.task catch _ => -1) }
+}
+await run(true)
+await run(false)

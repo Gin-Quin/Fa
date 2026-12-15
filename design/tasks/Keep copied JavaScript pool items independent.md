@@ -4,6 +4,7 @@ priority: P1
 milestone: alpha
 area: JavaScript
 tags: [javascript, collections, ownership, unions]
+depends-on: ["[[Write to the iterated JavaScript pool entry]]", "[[Copy ordinary items in JavaScript array spreads]]"]
 ---
 
 # Keep copied JavaScript pool items independent
@@ -17,3 +18,5 @@ Keep the iterated pool stable when its original binding is reassigned. For `one 
 [Move a pool with a running task](../reviews/repros/alpha-replacement/move-task.fa) through a reference to a destination. Take the entry and await it. Require 42, as on `723e1a46f`. Copying the task object can leave the waiter blocked forever. Cover direct assignment, a literal on the right, a task inside an item and a pool inside a record. In each case preserve the original task and its outcome. In contrast, [assigning a filtered pool](../reviews/repros/alpha-replacement/assign-filter.fa) and mutating a retained item must leave the original at 42 while the result reaches 43. On `723e1a46f` both reach 43 in JavaScript.
 
 Include a moved field, a conditional producing an owned result and a map value with an outstanding reference. Check a single evaluation of the collection expression and a single copy when one is needed. A retained entry in a filtered collection must be independent even when assigned through a reference.
+
+Check [writes through the iterated slot](Write%20to%20the%20iterated%20JavaScript%20pool%20entry.md), [mixed insertions](Transfer%20selected%20union%20values%20into%20JavaScript%20collections.md) and [arrays built with spreads](Copy%20ordinary%20items%20in%20JavaScript%20array%20spreads.md) before changing whole-pool copies. A newly allocated container can still hold references into another value. Test an array made by collecting an iterator, a projection of an explicit copy, an optional containing a moved field and a conditional with a constant choice. Copy each retained ordinary value once and transfer each selected task intact.

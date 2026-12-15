@@ -1,0 +1,5 @@
+type Point = { code: Integer }
+mutable items: Array<Point> = [{ code = 42 }]
+mutable current: Array<Point> = [...items]
+for entry in current { entry.code += 1 }
+console.log(items, current)

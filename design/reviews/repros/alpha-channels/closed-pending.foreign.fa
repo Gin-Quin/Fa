@@ -1,0 +1,25 @@
+-- Closing wakes the sender. The channel must keep its buffered item until
+-- the operation finishes, even if the module binding changes first.
+use { Channel } = std.concurrency
+
+type Item = {
+	name: String
+	function destroy = (self) => console.log("drop {self.name}")
+}
+
+mutable current = Channel<Item> { capacity = 1 }
+
+async function write = () => {
+	await current.send(Item { name = "pending" }) catch _ => console.log("closed")
+}
+
+current.trySend(Item { name = "buffered" })
+let writer = start write()
+await Task.yield()
+current.close()
+current = Channel<Item> { capacity = 1 }
+console.log("replaced") -- prints: replaced
+await writer
+-- prints: drop pending
+-- prints: drop buffered
+-- prints: closed

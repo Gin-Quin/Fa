@@ -1,0 +1,11 @@
+use { Channel } = std.concurrency
+
+type Item = {
+	name: String
+	function destroy = (self) => console.log("drop {self.name}")
+}
+
+mutable channel = Channel<Item> { capacity = 1 }
+channel.trySend(Item { name = "buffered" })
+channel.close()
+await channel.send(Item { name = "refused" }) catch _ => console.log("closed")

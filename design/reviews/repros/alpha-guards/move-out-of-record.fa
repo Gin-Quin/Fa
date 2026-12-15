@@ -1,0 +1,14 @@
+use { Mutex } = std.concurrency
+export async function = () => {
+	mutable lock = Mutex<Integer> { value = 42 }
+	mutable alias = lock
+	do {
+		let held = do {
+			let h = { item = await lock.lock(), n = 1 }
+			h.item
+		}
+		console.log("free", alias.tryLock() is not none)
+		console.log(held.value)
+	}
+	console.log("after", alias.tryLock() is not none)
+}

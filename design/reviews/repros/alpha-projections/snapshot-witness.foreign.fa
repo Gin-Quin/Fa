@@ -1,0 +1,18 @@
+-- refused: MEM003
+type Token = {
+	number: Integer
+	function destroy = (self) => console.log("destroy", self.number)
+}
+type Point = { number: Integer }
+type Wide<Item> = { number: Integer, token: Item }
+type Box<Item> = { value: Wide<Item> }
+function first = <Item>(items: Array<Box<Item>>): Box<Item> in items throws IndexError => try items[0]
+function borrowed = <Item>(items: Array<Box<Item>>) throws IndexError => {
+	let stored: Point = (try first(items)).value
+	console.log(stored.number)
+	let _real = copy (try first(items)).value.token
+}
+export function = () throws IndexError => {
+	let items = [Box<Token> { value = { number = 42, token = Token { number = 3 } } }]
+	try borrowed(items)
+}

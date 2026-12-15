@@ -1,0 +1,9 @@
+type Point = { number: Integer }
+function remove = (points: Array<Point>) invalidates points[..] => {
+	let saved = points.get(0)
+	assert points.length > 0
+	points[0].number = 5
+	console.log(saved?.number, points[0].number)
+}
+mutable points = [Point { number = 3 }]
+remove(points)

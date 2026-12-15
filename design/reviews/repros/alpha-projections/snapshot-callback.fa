@@ -1,0 +1,14 @@
+type Point = { number: Integer }
+type Action = (item: Point) => Void
+function apply = (point: Point, action: Action) => {
+	let saved = point
+	let duplicate = copy point
+	action(point)
+	console.log(saved.number, duplicate.number, point.number)
+}
+function example = () => {
+	mutable point = Point { number = 3 }
+	apply(point, (item) => { item.number = 5 })
+	console.log(point.number)
+}
+example()

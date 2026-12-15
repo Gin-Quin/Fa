@@ -1,0 +1,13 @@
+type Point = { number: Integer }
+function test = (points: Array<Point>?) mutates points => {
+	let viaGet = points?.get(0)
+	let viaFind = points?.find((_item) => true)
+	let viaFilter = points?.filter((_item) => true)
+	let viaReverse = points?.reverse()
+	assert points is not none
+	assert points.length > 0
+	points[0].number = 5
+	console.log(viaGet?.number, viaFind?.number, viaFilter?.get(0)?.number, viaReverse?.get(0)?.number, points[0].number)
+}
+mutable points: Array<Point>? = [Point { number = 3 }]
+test(points)

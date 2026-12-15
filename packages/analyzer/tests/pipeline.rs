@@ -10,8 +10,9 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+use fa_analyzer::modules::Interface;
 use fa_analyzer::pipeline::{self, NoSink, Report};
-use fa_analyzer::types::TypeStore;
+use fa_analyzer::types::{TypeKind, TypeStore};
 use fa_analyzer::{CodebaseResolver, Diagnostic, Session};
 
 /// The files of the package: the feature files, levels of files calling
@@ -443,4 +444,311 @@ fn changing_an_imported_value_parameter_bound_rechecks_its_callers() {
 			.iter()
 			.any(|diagnostic| diagnostic.code.is_named("GN010"))
 	);
+}
+
+fn empty_main() -> (String, String) {
+	(
+		"application/main.fa".into(),
+		"export function = () => {}\n".into(),
+	)
+}
+
+const OWNER: &str = "export type<Item> = {
+	label: Integer
+	function count = (self): Integer => {
+		let items: Array<Item> = []
+		let snapshot = copy items
+		snapshot.length
+	}
+}
+";
+
+#[test]
+fn copied_owner_parameters_survive_import_without_a_method_call() {
+	let member = OWNER.replace("export type", "type Bucket");
+	for (name, source, owner) in [
+		("Bucket", OWNER.to_string(), "library.Bucket"),
+		(
+			"containers",
+			format!("export namespace = {{\n{member}}}\n"),
+			"library.containers.Bucket",
+		),
+		(
+			"Bucket",
+			OWNER.replace("label: Integer", "items: Array<Item>"),
+			"library.Bucket",
+		),
+	] {
+		let files = vec![
+			(format!("library/{name}.fa"), source),
+			(
+				"application/inspect.fa".into(),
+				format!(
+					"export function = (bucket: {owner}<Task<Integer>>) => console.log(bucket)\n"
+				),
+			),
+			empty_main(),
+		];
+		let (first, _) = assert_deterministic(&files);
+		let diagnostics = diagnostic_lines(&first);
+		assert_eq!(diagnostics.len(), 1, "{first}");
+		assert!(first.contains("MEM003"), "{first}");
+	}
+}
+
+#[test]
+fn nested_owner_parameters_are_published_without_private_ones() {
+	let bucket = OWNER.replace("export type<Item>", "type Bucket<Unused, Item>");
+	for reverse in [false, true] {
+		for public in [&bucket, &bucket.replace("copy items", "items")] {
+			let private = format!(
+				"type Hidden = {{\nlabel: String\n{bucket}}}\nnamespace local = {{\n{bucket}}}\n"
+			);
+			let visible = format!("type Shelf = {{\n#label: String\n-- public\n{public}}}\n");
+			let direct = format!("export type = {{\nlabel: Integer\n{visible}}}\n");
+			let ordered = if reverse {
+				format!("{direct}{private}")
+			} else {
+				format!("{private}{direct}")
+			};
+			let namespace = format!(
+				"export namespace = {{\nnamespace #hidden = {{\n{bucket}}}\nnamespace outer = {{\nnamespace inner = {{\n-- public\n{public}}}\n}}\n}}\n"
+			);
+			for source in [
+				ordered,
+				format!("{private}{}", visible.replace("type Shelf", "export type")),
+				format!("{private}{namespace}"),
+			] {
+				let files = vec![("library/Outer.fa".into(), source.clone()), empty_main()];
+				let check = |interface: &Interface, types: &TypeStore| {
+					let start = source.find("-- public\n").unwrap() + "-- public\n".len();
+					let (&key, owner) = interface
+						.keys
+						.iter()
+						.find(|(_, key)| key.span.start as usize == start)
+						.unwrap();
+					let parameters = types.list_items(interface.type_parameters[&owner.node]);
+					assert_eq!(parameters.len(), 2);
+					let TypeKind::Param(unused) = types.kind(parameters[0]) else {
+						unreachable!()
+					};
+					let TypeKind::Param(parameter) = types.kind(parameters[1]) else {
+						unreachable!()
+					};
+					let binder = types.param(parameter);
+					assert_eq!(types.param(unused).owner, binder.owner);
+					assert_eq!((types.param(unused).index, binder.index), (0, 1));
+					assert_eq!(interface.node_of(key), Some(owner.node));
+					let line = source[..start].lines().count() as u32 + 5;
+					let expected = public.contains("copy items").then_some((parameter, line));
+					assert_eq!(
+						interface.copied_params,
+						expected.into_iter().collect(),
+						"{source}"
+					);
+					(types.decl_hash(key), types.decl_hash(binder.owner))
+				};
+				let mut session = Session::new();
+				session.set_resolver(Box::new(CodebaseResolver::from_texts(&files, None)));
+				let program = session.analyze_package(Some("application/main"));
+				assert!(!program.has_errors(&session), "{:?}", sequential(&files));
+				let file = session.loaded_module("library/Outer").unwrap();
+				session.forget_tree(file);
+				let identity = check(
+					session.interface(session.module_id(file)).unwrap(),
+					&session.types,
+				);
+				let mut other = Session::new();
+				other.types.syms.intern("perturb");
+				let report = recheck(&mut other, &files, None, "library/Outer", 0);
+				let interface = report.interface(&other, "library/Outer").unwrap();
+				assert_eq!(
+					check(interface, &TypeStore::view(other.types.global())),
+					identity
+				);
+			}
+		}
+	}
+}
+
+fn recheck(
+	session: &mut Session,
+	files: &[(String, String)],
+	prior: Option<&Report>,
+	dirty: &str,
+	step: usize,
+) -> Report {
+	session.set_resolver(Box::new(CodebaseResolver::from_texts(files, None)));
+	let options = pipeline::Options {
+		entry: Some("application/main".into()),
+		threads: Some(2),
+		tree_budget: Some(1),
+		seed: step as u64,
+		dirty: prior.map(|_| [dirty.into()].into_iter().collect()),
+		..Default::default()
+	};
+	let report = pipeline::analyze_package(session, &options, prior, &NoSink);
+	let (fresh, _) = parallel(files, 1, 0);
+	assert_eq!(
+		outputs(session, &report).replace("analyzed=false", "analyzed=true"),
+		fresh
+	);
+	report
+}
+
+#[test]
+fn editing_an_owner_copy_rechecks_only_its_importers() {
+	let entry = "export function = () => {
+	let bucket = library.Bucket<Task<Integer>> { label = 1 }
+	console.log(bucket.count())
+}
+";
+	let mut files = vec![
+		("library/Bucket.fa".into(), OWNER.to_string()),
+		("library/answer.fa".into(), "export = 42\n".into()),
+		("library/other.fa".into(), "export = answer + 1\n".into()),
+		("application/main.fa".into(), entry.into()),
+	];
+	let main = "application/main";
+	let provider = "library/Bucket";
+	let mut session = Session::new();
+	let mut workers = Session::new();
+	let mut previous = None;
+	let moved = OWNER.replace("copy items", "items");
+	let body = moved.replace("snapshot.length", "snapshot.length + 1");
+	let hidden = OWNER.replace("export type", "type Hidden");
+	let private_edit = hidden.replace("copy items", "items");
+	let defaulted = OWNER.replacen("<Item>", "<Other, Item = Integer>", 1);
+	let bound = defaulted.replace("Item =", "Item: Integer =");
+	let task = defaulted.replace("Item = Integer", "Item = Task<Integer>");
+	let edits = [
+		(OWNER, &hidden, provider, true, true),
+		(moved.as_str(), &hidden, provider, false, true),
+		(body.as_str(), &hidden, provider, false, false),
+		(OWNER, &hidden, provider, true, true),
+		(OWNER, &private_edit, provider, true, false),
+		(OWNER, &private_edit, main, true, true),
+		(&defaulted, &private_edit, provider, false, true),
+		(&bound, &private_edit, provider, false, true),
+		(&task, &private_edit, provider, true, true),
+	];
+	for (step, (source, private, dirty, rejected, rechecked)) in edits.into_iter().enumerate() {
+		files[0].1 = format!("{source}{private}");
+		if dirty == main {
+			files[3].1.insert(0, '\n');
+		}
+		let expected = sequential(&files);
+		assert_eq!(expected.len(), usize::from(rejected), "{expected:?}");
+		assert!(expected.iter().all(|line| line.contains("MEM003")));
+		if step == 0 {
+			session.set_resolver(Box::new(CodebaseResolver::from_texts(&files, None)));
+			session.analyze_package(Some(main));
+		} else {
+			let index = if dirty == main { 3 } else { 0 };
+			let changed = session.update(dirty, files[index].1.as_str().into());
+			assert_eq!(
+				changed.len(),
+				usize::from(dirty == provider) + usize::from(rechecked)
+			);
+		}
+		session.forget_tree(session.loaded_module(provider).unwrap());
+		let diagnostics: BTreeSet<_> = session
+			.diagnostics(session.loaded_module(main).unwrap())
+			.iter()
+			.map(|found| diagnostic(main, found))
+			.collect();
+		assert_eq!(diagnostics, expected);
+		let report = recheck(&mut workers, &files, previous.as_ref(), dirty, step);
+		let result = outputs(&workers, &report);
+		assert_eq!(diagnostic_lines(&result), expected, "{result}");
+		assert_eq!(report.module(main).unwrap().analyzed, rechecked);
+		assert_eq!(report.module(provider).unwrap().analyzed, dirty == provider);
+		assert_eq!(report.module("library/other").unwrap().analyzed, step == 0);
+		previous = Some(report);
+	}
+}
+
+#[test]
+fn generic_methods_keep_their_own_copy_conditions_on_returned_private_types() {
+	let record =
+		"{ label: Integer\nfunction clone = <Item>(self, item: Item): Item => copy item\n}\n";
+	let returned =
+		format!("type Hidden = {record}export function = (): Hidden => Hidden {{ label = 1 }}\n");
+	for (name, source, value) in [
+		("make", returned, "library.make()"),
+		(
+			"Bucket",
+			format!("export type = {record}"),
+			"library.Bucket { label = 1 }",
+		),
+	] {
+		let files = vec![
+			(format!("library/{name}.fa"), source),
+			(
+				"application/main.fa".into(),
+				format!(
+					"export async function = () => {{\nlet bucket = {value}\nlet task = bucket.clone(start do {{ 1 }})\nconsole.log(await task catch _ => 0)\n}}\n"
+				),
+			),
+		];
+		let (first, _) = assert_deterministic(&files);
+		assert_eq!(diagnostic_lines(&first).len(), 1, "{first}");
+		assert!(
+			first.contains("MEM003") && first.contains("`clone` copies its `Item` (line 2"),
+			"{first}"
+		);
+	}
+}
+
+#[test]
+fn containers_keep_nested_copy_witnesses_private_across_edits() {
+	let provider = "library/Outer";
+	let reader = "application/read";
+	let main = "application/main";
+	let bucket = OWNER.replace("export type", "type Bucket");
+	for wrapper in ["Shelf?", "(Shelf?)", "Shelf | None", "Array<Shelf>"] {
+		let copy = format!(
+			"type Shelf = {{\nlabel: String\n{bucket}}}\ntype Alias = {wrapper}\nexport type = Alias\n"
+		);
+		let moved = copy.replace("copy items", "items");
+		let body = moved.replace("snapshot.length", "snapshot.length + 1");
+		let mut files = vec![
+			(format!("{provider}.fa"), copy.clone()),
+			(
+				format!("{reader}.fa"),
+				"export function = (_x: library.Outer) => {}\n".into(),
+			),
+			empty_main(),
+		];
+		let mut session = Session::new();
+		let mut workers = Session::new();
+		let mut previous = None;
+		let mut initial = None;
+		for (step, source) in [&copy, &moved, &body, &copy].into_iter().enumerate() {
+			files[0].1 = source.clone();
+			if step == 0 {
+				session.set_resolver(Box::new(CodebaseResolver::from_texts(&files, None)));
+				session.analyze_package(Some(main));
+			} else {
+				assert_eq!(session.update(provider, source.as_str().into()).len(), 1);
+			}
+			let file = session.loaded_module(provider).unwrap();
+			session.forget_tree(file);
+			let interface = session.interface(session.module_id(file)).unwrap();
+			assert!(interface.copied_params.is_empty(), "{wrapper}");
+			let hash = interface.hash(&session.types);
+			assert_eq!(*initial.get_or_insert(hash), hash);
+			let report = recheck(&mut workers, &files, previous.as_ref(), provider, step);
+			let interface = report.interface(&workers, provider).unwrap();
+			assert!(interface.copied_params.is_empty());
+			assert_eq!(
+				interface.hash(&TypeStore::view(workers.types.global())),
+				hash
+			);
+			assert!(!report.has_errors());
+			assert_eq!(report.module(reader).unwrap().analyzed, step == 0);
+			assert_eq!(report.module(main).unwrap().analyzed, step == 0);
+			previous = Some(report);
+		}
+	}
 }

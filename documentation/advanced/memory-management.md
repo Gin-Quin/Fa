@@ -495,6 +495,11 @@ The values an iterator's `map` makes are owned by the chain (`made_items_drop`, 
 
 **Generic copies.** `TypeStore::owned_params` identifies the parameters whose values a type owns. A callback signature or `Mutex<Item>` owns no `Item`. Record copies made by storage, explicit `copy` and escaping captures, excluding fresh values and moves. Propagate these conditions through `Interface::copied_params` and generic bindings. Treat the parameters of an unknown generic callable conservatively. Binding a copied parameter to a unique type gives `MEM003` at the copy.
 
+An imported generic type has the same copy conditions as a local one, even when the method that copies a value is never called.
+The interface retains the parameters of the export, its public namespace members and the nested types those declarations expose directly.
+A method can copy an array of a parameter absent from the fields and method signatures.
+A parameter alone adds no owned storage.
+
 **Indexed unique values.** An index, `get` or `find` still borrows its item when the collection is a temporary. Use an owning removal to transfer a unique item. Moving a unique tuple position is currently refused with `MEM002` for named and temporary tuples. Keep the items separate or transfer the whole tuple.
 
 **Last use.** The analyzer builds a graph of reads, definitions, stores and failures for each body (`check/moves/graph.rs`). Include alias reads, captures, conditional defaults, short-circuits, loop transfers, returns and edges to the enclosing `catch`. Replacing a whole binding ends its previous value. Resetting a growing collection with `x = []` reads its storage for reuse.

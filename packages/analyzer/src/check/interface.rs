@@ -467,6 +467,7 @@ impl Walker<'_> {
 		{
 			let interface = &mut self.s.source_file_mut(self.file).interface;
 			interface.type_functions = type_functions;
+			interface.type_parameters = type_parameters;
 			interface.nested_types = nested_types;
 			interface.generic_functions = generic_functions;
 		}
@@ -534,7 +535,6 @@ impl Walker<'_> {
 		interface.reference_defaults = reference_defaults;
 		interface.keys = keys;
 		interface.externs = externs;
-		interface.type_parameters = type_parameters;
 		interface.written_types = written_types;
 		interface.written_returns = written_returns;
 		interface.written_fields = written_fields;
@@ -563,29 +563,7 @@ impl Walker<'_> {
 	/// exported types, type functions, nested types and generic functions.
 	pub(super) fn published_params(&self) -> rustc_hash::FxHashSet<crate::ids::ParamId> {
 		let interface = &self.s.source_file(self.file).interface;
-		let roots =
-			interface
-				.members
-				.values()
-				.chain(&interface.export)
-				.map(|export| export.ty)
-				.chain(
-					interface
-						.type_functions
-						.values()
-						.flatten()
-						.map(|function| function.ty),
-				)
-				.chain(
-					interface
-						.nested_types
-						.values()
-						.flatten()
-						.map(|nested| nested.ty),
-				)
-				.chain(interface.generic_functions.values().flat_map(|function| {
-					self.s.types.list_items(function.generics).iter().copied()
-				}));
+		let roots = interface.parameter_roots(&self.s.types);
 		crate::modules::reachable_params(&self.s.types, roots)
 	}
 

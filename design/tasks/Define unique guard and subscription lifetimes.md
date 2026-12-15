@@ -10,6 +10,7 @@ tags:
 ids:
 - O15
 depends-on:
+  - "[[Release unclaimed mutex guards returned by JavaScript tasks]]"
   - "[[Reject copies of unique handles and their owners]]"
   - "[[Check moves of unique handles against pending task borrows]]"
   - "[[Close escaped subscriptions at scope exit]]"

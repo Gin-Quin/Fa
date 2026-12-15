@@ -1,0 +1,18 @@
+use { WorkerPool, Channel } = std.concurrency
+
+async function main = () => {
+	mutable pool = WorkerPool<Member> { count = 1, maxQueueSize = 4096 }
+	mutable gate = Channel<Integer> { capacity = 1 }
+	let busy = await pool.submit((member) => await member.hold(gate))
+	mutable pending: Array<Task<Integer>> = []
+	for number in 0..4096 {
+		pending.push(await pool.submit((_member) => number))
+	}
+	await gate.send(42) catch _ => {}
+	console.log(await busy)
+	let results = await Task.all(pending)
+	console.log(results.length)
+	pool.shutdown()
+}
+
+await main()

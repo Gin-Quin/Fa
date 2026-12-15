@@ -1,0 +1,10 @@
+use { WorkerPool } = std.concurrency
+
+async function main = () => {
+	mutable pool = WorkerPool<Member> { count = 1, maxQueueSize = 0 }
+	let result = await pool.submit((member) => await member.echo("42"))
+	console.log(await result)
+	pool.shutdown()
+}
+
+await main()

@@ -1,0 +1,10 @@
+use { Channel } = std.concurrency
+
+export type = {
+	async function hold = (self, gate: Channel<Integer>): Integer => {
+		let value = await gate.receive()
+		value ?? -1
+	}
+
+	function echo = (self, text: String): String => text
+}

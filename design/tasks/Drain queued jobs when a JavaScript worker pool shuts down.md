@@ -17,3 +17,5 @@ tags: [tasks, javascript, concurrency, workers, cancellation]
 Close a pool with one busy worker and no backlog. Expire the assignment before delivering its reply. On `c823d22e8` the original worker exits but its replacement remains alive in the free list. Require no live replacement after the last job. Contrast this with closure while one accepted job still needs a worker. That job must run once. Repeat both cases after cancelling the running caller.
 
 Check [effects visible on return](Wait%20for%20admitted%20JavaScript%20pool%20work%20before%20shutdown%20returns.md) separately, including a pool with no queued jobs. Verify that every accepted job can still complete when its result is awaited after shutdown.
+
+Also exercise [a large queue of immediate jobs](Dispatch%20immediate%20JavaScript%20pool%20jobs%20without%20growing%20the%20call%20stack.md). The dispatch failure on Node already occurs before shutdown.

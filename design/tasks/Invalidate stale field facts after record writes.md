@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Types
@@ -35,3 +35,5 @@ With both spellings set to the alias, a batch on one field currently loses proof
 The first storage trial corrected direct reads but introduced a refusal on `box.slot + 1` after `alias .= { slot = alias.slot }` with the field proved present. The same trial rejects the unchanged sibling and the known replacement through the original. Check the [value at evaluation](Keep%20possible%20absence%20when%20assigning%20a%20generic%20value.md) with precise writes before landing either change. Never preserve the old destination fact merely because the same field occurs on the right.
 
 A stable loop binding can use its own test even without a known collection index. Other bindings and repeated lookups at unknown indices cannot inherit that proof. A possible write through another name can invalidate it. Clear it on the next iteration or reseat. Keep the existing protection of a held map entry against replacement through an unknown key. Check both the valid [field interval](../../packages/analyzer/tests/cases/flow/text-and-field-narrowing.fa) and the [held map refusal](../../packages/analyzer/tests/cases/values/05-declarations-and-assignment/assignment-held-map-parameter.fa). Check field identity and exact effects before transferring the value. Land together after the assignment checks pass.
+
+Check work added by projection at increasing alias depths, loop retries and equal-width batches. Keep the cost of building and comparing a path bounded by the work on the corresponding direct path. In the first revision that restored the loop and held-map controls, the extra instruction count grew from about 0.35 to 1.04 to 3.50 million at depths 16, 32 and 64. Also cross the original and a typed payload alias when replacing a nested record. A reference to an inline field can remain valid while a reference to an earlier collection element cannot.

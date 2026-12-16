@@ -1,0 +1,9 @@
+type Box<First, Second> = {
+    x: Integer
+    function new = (v: Integer): Box<First, Second> => Box<First, Second> { x = v }
+    function get = <Other>(self, _a: First, _b: Second, c: Other): Other => c
+}
+let flag: Boolean = true
+let make = Box<String, Integer>.new
+let result = make(1).get("a", false, flag)
+console.log(result)

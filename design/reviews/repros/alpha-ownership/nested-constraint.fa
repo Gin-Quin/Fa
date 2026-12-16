@@ -1,0 +1,11 @@
+type Name = { describe: (self) => String }
+type First = { label: String, function describe = (self): String => "first" }
+type Second = { label: String, function describe = (self): String => "second" }
+type Outer<Item: Name> = {
+    x: Integer
+    type Inner = { z: String, function get = <Other: Name>(n: Other): String => n.describe() }
+    function run = (self, n: Second): String => Self.Inner.get(n)
+}
+let o: Outer<First> = { x = 1 }
+let n = Second { label = "b" }
+console.log(o.run(n))

@@ -4,6 +4,7 @@ priority: P1
 milestone: alpha
 area: Types
 tags: [types, methods, checks, generics, tests]
+depends-on: ["[[Retain the declaration that supplies nested type names]]"]
 ---
 
 # Resolve Self through its declaring type

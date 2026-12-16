@@ -1,0 +1,13 @@
+type A = { x: Integer, function get = (self) => 1 }
+type B = {
+    x: Integer
+    function make = (): B => B { x = 2 }
+    function get = (self) => 2
+    function run = (self) => {
+        let makeB = B.make
+        console.log(B.make().get(), makeB().get())
+    }
+}
+let a = A { x = 1 }
+let b = B { x = 2 }
+b.run()

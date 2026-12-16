@@ -12,9 +12,9 @@
 //!   (`program.rs`). They are collected in one pass over the tree, while it
 //!   is still there.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::analysis::{Callee, NodeFlags};
+use crate::analysis::{Callee, FieldValue, NodeFlags};
 use crate::check::Walker;
 use crate::check::modules::namespace_block;
 use crate::ids::{DeclKey, NodeId, SymbolId};
@@ -216,6 +216,7 @@ impl Walker<'_> {
 		// the default values of the fields of the types, evaluated once here
 		// when they are constant expressions (the typed literals of other
 		// files fill them in: `FieldValue::Constant`)
+		let mut default_uses: FxHashMap<NodeId, Vec<DeclKey>> = FxHashMap::default();
 		let mut field_defaults: FxHashMap<NodeId, Vec<_>> = FxHashMap::default();
 		let mut with_defaults: Vec<(NodeId, Vec<(crate::ids::Sym, NodeId)>)> = self
 			.a
@@ -235,6 +236,7 @@ impl Walker<'_> {
 		for (decl, defaults) in with_defaults {
 			let mut published = Vec::with_capacity(defaults.len());
 			for (name, default) in defaults {
+				default_uses.entry(default).or_default();
 				let value = if self.is_constant_expression(default, 0) {
 					self.quiet += 1;
 					let value = self.evaluate_at(default, default);
@@ -327,6 +329,7 @@ impl Walker<'_> {
 		let mut statics = FxHashMap::default();
 		let mut declared: FxHashMap<NodeId, Declared> = FxHashMap::default();
 		let mut uses: Vec<DeclKey> = Vec::new();
+		let mut taken: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
 		// the declarations enclosing the node visited, with the length of the
 		// stack when they end
 		let mut enclosing: Vec<(NodeId, usize)> = Vec::new();
@@ -401,6 +404,23 @@ impl Walker<'_> {
 					enclosing.push((node, stack.len()));
 				}
 			}
+			// A field default also owns its subtree's uses. Keep its local
+			// expression as the key: a construction can precede the type,
+			// and a default can itself take another field's default.
+			if !default_uses.is_empty() {
+				if default_uses.contains_key(&node) {
+					enclosing.push((node, stack.len()));
+				}
+				if let Some(object) = self.a.object(node) {
+					for (_, field) in &object.fields {
+						if let FieldValue::Default(default) = field {
+							for &(owner, _) in &enclosing {
+								taken.entry(owner).or_default().push(*default);
+							}
+						}
+					}
+				}
+			}
 			let used = match self.a.resolution(node) {
 				_ if self.a.has_flags(node, NodeFlags::TYPE_EXPR) => None,
 				Resolution::Local(symbol) if module_level(self, symbol) => {
@@ -425,12 +445,31 @@ impl Walker<'_> {
 				for &(decl, _) in &enclosing {
 					if let Some(entry) = declared.get_mut(&decl) {
 						entry.uses.push(found);
+					} else if let Some(keys) = default_uses.get_mut(&decl) {
+						keys.push(found);
 					}
 				}
 			}
 			stack.extend(syntax::children(&tree, node));
 		}
-		for entry in declared.values_mut() {
+		// Follow only the defaults this declaration takes. Calls and
+		// destruction already have ordinary declaration keys.
+		let mut seen = FxHashSet::default();
+		for (owner, entry) in &mut declared {
+			if let Some(mut pending) = taken.remove(owner) {
+				seen.clear();
+				while let Some(default) = pending.pop() {
+					if !seen.insert(default) {
+						continue;
+					}
+					if let Some(keys) = default_uses.get(&default) {
+						entry.uses.extend_from_slice(keys);
+					}
+					if let Some(nested) = taken.get(&default) {
+						pending.extend_from_slice(nested);
+					}
+				}
+			}
 			entry.uses.sort_unstable();
 			entry.uses.dedup();
 		}

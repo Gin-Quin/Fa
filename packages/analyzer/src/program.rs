@@ -981,6 +981,59 @@ mod tests {
 	}
 
 	#[test]
+	fn destructor_reads_follow_edits_in_both_package_analyses() {
+		use crate::pipeline::{self, NoSink, Options};
+
+		let main = "export function = () => play()";
+		let play =
+			"export function = () => { let value = Token { code = 42 }\nconsole.log(value) }";
+		let token = "let offset = 37
+			let unused = 99
+			type Unused = { function destroy = (self) => console.log(unused) }
+			export type = { code: Integer, function destroy = (self) => console.log(self.code) }";
+		let edited = token.replace("self.code", "self.code, offset");
+		let mut files = [
+			("application/main.fa", main),
+			("application/play.fa", play),
+			("application/Token.foreign.fa", token),
+		];
+		let (mut session, mut program) = package(&files);
+		let mut root = Session::new();
+		let mut previous = None;
+		for (source, expected) in [(token, 0), (edited.as_str(), 1), (token, 0)] {
+			if previous.is_some() {
+				session.update("application/Token", Arc::from(source));
+				program = session.assemble_again(&program);
+			}
+			assert!(
+				!program.has_errors(&session),
+				"{:?}",
+				codes(&session, "application/Token")
+			);
+			files[2].1 = source;
+			let texts: Vec<_> = files
+				.iter()
+				.map(|(path, text)| (path.to_string(), text.to_string()))
+				.collect();
+			root.set_resolver(Box::new(CodebaseResolver::from_texts(&texts, None)));
+			let options = Options {
+				entry: Some("application/main".into()),
+				dirty: previous
+					.as_ref()
+					.map(|_| ["application/Token".to_string()].into_iter().collect()),
+				..Options::default()
+			};
+			let report = pipeline::analyze_package(&mut root, &options, previous.as_ref(), &NoSink);
+			assert!(!report.has_errors(), "{:?}", report.modules);
+			assert_eq!(
+				(program.init_order.len(), report.init_order.len()),
+				(expected, expected)
+			);
+			previous = Some(report);
+		}
+	}
+
+	#[test]
 	fn initialization_follows_dependencies() {
 		let (session, program) = package(&[
 			("library/a.fa", "export = b + c\n"),

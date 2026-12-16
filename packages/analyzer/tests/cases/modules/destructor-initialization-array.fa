@@ -1,0 +1,13 @@
+-- file: main.fa
+play()
+-- prints: { code = 42 }
+-- prints: drop 42 3
+
+-- file: play.foreign.fa
+function read = (): Array<Integer> => [1, 2, 3]
+let offset = read()
+type Token = { code: Integer, function destroy = (self) => console.log("drop", self.code, offset.length) }
+export function = () => {
+	let data = Token { code = 42 }
+	console.log(data)
+}

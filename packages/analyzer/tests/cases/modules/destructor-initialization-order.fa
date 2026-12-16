@@ -1,0 +1,24 @@
+-- file: application/main.fa
+export function = () => console.log(held)
+-- prints: first
+-- prints: second
+-- prints: owner
+-- prints: { code = 42 }
+-- prints: drop 42 37
+
+-- file: application/held.fa
+function make = (): library.Token | Integer => {
+	console.log("owner")
+	library.Token { code = 42 }
+}
+export = make()
+
+-- file: library/Token.foreign.fa
+function read = (label: String, value: Integer): Integer => {
+	console.log(label)
+	value
+}
+let offset = read("second", base + 1)
+let base = read("first", 36)
+function report = (code: Integer) => console.log("drop", code, offset)
+export type = { code: Integer, function destroy = (self) => report(self.code) }

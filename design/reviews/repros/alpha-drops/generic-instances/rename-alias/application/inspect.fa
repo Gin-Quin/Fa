@@ -1,0 +1,1 @@
+export function = (value: Choice): Integer => value.get()

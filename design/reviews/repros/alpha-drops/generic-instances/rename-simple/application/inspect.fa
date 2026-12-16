@@ -1,0 +1,1 @@
+export function = (value: Choice.Full): Integer => value.token.get()

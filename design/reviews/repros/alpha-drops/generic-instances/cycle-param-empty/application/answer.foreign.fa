@@ -1,0 +1,7 @@
+type Token<Item> = { code: Item, function destroy = (self) => console.log("drop", answer) }
+type Choice<Item> = Union { Empty, Full = Token<Item> }
+function compute = (): Integer => {
+	let _value = Choice<Integer>.Empty
+	4
+}
+export = compute()

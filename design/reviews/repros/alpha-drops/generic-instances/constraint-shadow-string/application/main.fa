@@ -1,0 +1,8 @@
+type Token<Item> = { code: Item, function toString = (self): String => "outer" }
+function fetch = <Value: { toString: (self) => String }>(value: Value): String => value.toString()
+export function = () => {
+	type Token<Item> = { code: Item, #pin: Integer = 0 }
+	type Choice<Item> = Union { Empty, Full = { token: Token<Item> } }
+	function inspect = (value: Choice<Integer>.Full): String => fetch(value.token)
+	console.log(inspect(Choice<Integer>.Full { token = Token<Integer> { code = 42 } }))
+}

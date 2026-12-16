@@ -1,0 +1,4 @@
+export function = () => {
+	let value = Choice<Integer>.Empty
+	console.log(value)
+}

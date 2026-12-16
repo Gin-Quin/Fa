@@ -14,10 +14,11 @@
 
 use rustc_hash::FxHashMap;
 
-use crate::analysis::Callee;
+use crate::analysis::{Callee, NodeFlags};
 use crate::check::Walker;
 use crate::check::modules::namespace_block;
 use crate::ids::{DeclKey, NodeId, SymbolId};
+use crate::lower::copies::{is_temporary, result_inputs};
 use crate::modules::{Declared, KeyedDecl, Parameter, TypeFunction};
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, View};
@@ -36,6 +37,30 @@ impl Walker<'_> {
 			pending.extend(method.methods.iter());
 		}
 		selected
+	}
+
+	/// A fresh resource brings its destructor into the same dependency
+	/// graph as an explicit call. The walk sees each owned field or union
+	/// payload where it is produced, even if it then moves into a container.
+	/// A container's element type alone (e.g. an empty array) owns nothing.
+	fn implicit_destructor(&mut self, node: NodeId) -> Option<DeclKey> {
+		let ty = self.type_of(node);
+		let ty = self.member_data(ty).unwrap_or(ty);
+		if !self.s.types.is_resource(ty)
+			|| self.a.has_flags(node, NodeFlags::TYPE_EXPR)
+			// The walk visits the inputs themselves. Asking whether each
+			// forwarding node is temporary would descend through them again.
+			|| matches!(self.view(node), View::Access { .. })
+			|| result_inputs(&self.tree, &self.a, node).is_some()
+			|| !is_temporary(&self.tree, &self.a, &self.s.types, node)
+		{
+			return None;
+		}
+		let method = self.type_function(ty, "destroy")?;
+		Some(
+			self.external_value_key(method)
+				.unwrap_or_else(|| self.symbol_key(method)),
+		)
 	}
 
 	/// Completes the interface of the file (its export and the members of
@@ -377,12 +402,7 @@ impl Walker<'_> {
 				}
 			}
 			let used = match self.a.resolution(node) {
-				_ if self
-					.a
-					.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR) =>
-				{
-					None
-				}
+				_ if self.a.has_flags(node, NodeFlags::TYPE_EXPR) => None,
 				Resolution::Local(symbol) if module_level(self, symbol) => {
 					Some(self.symbol_key(symbol))
 				}
@@ -394,7 +414,13 @@ impl Walker<'_> {
 				_ => None,
 			};
 			let selected = self.selected_methods(node);
-			for found in used.into_iter().chain(called).chain(selected) {
+			let destroy = self.implicit_destructor(node);
+			for found in used
+				.into_iter()
+				.chain(called)
+				.chain(selected)
+				.chain(destroy)
+			{
 				uses.push(found);
 				for &(decl, _) in &enclosing {
 					if let Some(entry) = declared.get_mut(&decl) {
@@ -578,12 +604,7 @@ impl Walker<'_> {
 			let mut stack = vec![work];
 			while let Some(node) = stack.pop() {
 				let used = match self.a.resolution(node) {
-					_ if self
-						.a
-						.has_flags(node, crate::analysis::NodeFlags::TYPE_EXPR) =>
-					{
-						None
-					}
+					_ if self.a.has_flags(node, NodeFlags::TYPE_EXPR) => None,
 					Resolution::Local(symbol) => {
 						let data = self.a.symbols.symbol(symbol);
 						let module_level = matches!(

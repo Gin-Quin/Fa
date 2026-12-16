@@ -1,0 +1,8 @@
+function read = (): Integer => {
+	console.log("init")
+	37
+}
+let offset = read()
+export namespace = {
+	type Token<Item> = { code: Item, function destroy = (self) => console.log("drop", offset) }
+}

@@ -1,0 +1,9 @@
+namespace box = {
+	type Token<Item> = { code: Item, function destroy = (self) => console.log(answer) }
+}
+type Choice<Item> = Union { Empty, Full = box.Token<Item> }
+function compute = (): Integer => {
+	let _value = Choice<Integer>.Full { code = 42 }
+	4
+}
+export = compute()

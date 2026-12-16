@@ -1,0 +1,5 @@
+function compute = (): Integer => {
+	let _callbacks = [(): Integer => answer]
+	4
+}
+export = compute()

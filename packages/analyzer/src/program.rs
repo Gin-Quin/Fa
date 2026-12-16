@@ -981,6 +981,134 @@ mod tests {
 	}
 
 	#[test]
+	fn destructor_reads_follow_edits_in_both_package_analyses() {
+		use crate::pipeline::{self, NoSink, Options};
+
+		let module = "application/Token.foreign";
+		let main = "export function = () => play()";
+		let play = "export function = () => {
+			let empty: Array<Token> = []
+			console.log(empty.length)
+			let value = { held = Token { code = 42 } }
+			console.log(value.held)
+		}";
+		let token = "let offset = 37
+			let unused = 99
+			type Unused = { function destroy = (self) => console.log(unused) }
+			export type = { code: Integer, function destroy = (self) => console.log(self.code) }";
+		let edited = token.replace("self.code", "self.code, offset");
+		let mut files = [
+			("application/main.fa", main),
+			("application/play.fa", play),
+			("application/Token.foreign.fa", token),
+		];
+		let (mut session, mut program) = package(&files);
+		let mut root = Session::new();
+		let mut previous = None;
+		for (source, expected) in [(token, 0), (edited.as_str(), 1), (token, 0)] {
+			if previous.is_some() {
+				session.update(module, Arc::from(source));
+				program = session.assemble_again(&program);
+			}
+			assert!(
+				!program.has_errors(&session),
+				"{:?}",
+				codes(&session, module)
+			);
+			files[2].1 = source;
+			let texts: Vec<_> = files
+				.iter()
+				.map(|(path, text)| (path.to_string(), text.to_string()))
+				.collect();
+			root.set_resolver(Box::new(CodebaseResolver::from_texts(&texts, None)));
+			let options = Options {
+				entry: Some("application/main".into()),
+				dirty: previous
+					.as_ref()
+					.map(|_| [module.to_string()].into_iter().collect()),
+				..Options::default()
+			};
+			let report = pipeline::analyze_package(&mut root, &options, previous.as_ref(), &NoSink);
+			assert!(!report.has_errors(), "{:?}", report.modules);
+			assert_eq!(
+				(program.init_order.len(), report.init_order.len()),
+				(expected, expected)
+			);
+			previous = Some(report);
+		}
+	}
+
+	#[test]
+	fn generic_resource_initializes_only_the_selected_payload() {
+		let token = "let offset = 37
+			export type<Item> = { code: Item, function destroy = (self) => console.log(offset) }";
+		let alias = "type Unused = Token<Integer>";
+		let empty = "Choice<Integer>.Empty";
+		for (spelling, value, expected) in [
+			(
+				alias,
+				"Choice<Integer>.Full { code = 42 }",
+				Some("application/Token.foreign"),
+			),
+			("", empty, None),
+			(alias, empty, None),
+		] {
+			let play = format!(
+				"{spelling}
+				type Choice<Item> = Union {{ Empty, Full = Token<Item> }}
+				export function = () => console.log({value})"
+			);
+			let (session, program) = package(&[
+				("application/main.fa", "export function = () => play()"),
+				("application/play.fa", &play),
+				("application/Token.foreign.fa", token),
+			]);
+			assert!(!program.has_errors(&session), "{play}");
+			let order: Vec<_> = program
+				.init_order
+				.iter()
+				.map(|&(file, _)| session.module(file))
+				.collect();
+			assert_eq!(order, expected.as_slice(), "{play}");
+		}
+	}
+
+	#[test]
+	fn generic_resource_cycle_requires_the_resource_member() {
+		let alias = "type Unused = Token<Integer>";
+		let empty = "Choice<Integer>.Empty";
+		for (spelling, value, expected) in [
+			(alias, "Choice<Integer>.Full { code = 42 }", Some("MOD007")),
+			("", empty, None),
+			(alias, empty, None),
+			("type Unused = Token<String>", empty, None),
+		] {
+			let answer = format!(
+				"{spelling}
+				type Token<Item> = {{ code: Item, function destroy = (self) => console.log(answer) }}
+				type Choice<Item> = Union {{ Empty, Full = Token<Item> }}
+				function compute = (): Integer => {{
+					let _value = {value}
+					4
+				}}
+				export = compute()"
+			);
+			let (session, _) = package(&[
+				(
+					"application/main.fa",
+					"export function = () => console.log(answer)",
+				),
+				("application/answer.foreign.fa", &answer),
+			]);
+			assert_eq!(
+				codes(&session, "application/answer.foreign"),
+				expected.as_slice(),
+				"{answer}"
+			);
+		}
+	}
+
+	#[test]
 	fn initialization_follows_dependencies() {
 		let (session, program) = package(&[
 			("library/a.fa", "export = b + c\n"),

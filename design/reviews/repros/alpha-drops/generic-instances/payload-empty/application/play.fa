@@ -1,0 +1,5 @@
+type Choice<Item> = Union { Empty, Full = Token<Item> }
+export function = () => {
+	let value = Choice<Integer>.Empty
+	console.log(value)
+}

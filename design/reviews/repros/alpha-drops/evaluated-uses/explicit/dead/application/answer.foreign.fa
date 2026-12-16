@@ -1,0 +1,5 @@
+function compute = (): Integer => {
+	return 4
+	answer
+}
+export = compute()

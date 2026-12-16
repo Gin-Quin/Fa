@@ -1,0 +1,1 @@
+export function = () => console.log(inspect(Choice<Integer>.Full { token = Token<Integer> { code = 42 } }))

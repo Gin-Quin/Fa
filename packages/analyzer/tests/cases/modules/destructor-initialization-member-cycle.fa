@@ -1,0 +1,11 @@
+-- file: application/main.fa
+export function = () => console.log(answer)
+
+-- file: application/answer.foreign.fa
+type Token = { code: Integer, function destroy = (self) => console.log("drop", self.code, answer) }
+type Choice = Union { Empty, Full = Token }
+function compute = (): Integer => {
+	let _value: Choice = Choice.Full { code = 66 }
+	4
+}
+export = compute() -- error: MOD007

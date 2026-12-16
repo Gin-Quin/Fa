@@ -1,0 +1,2 @@
+type Explicit = library.box.Token<Integer>
+export function = (value: Choice<Integer>): Integer => value.token.get()

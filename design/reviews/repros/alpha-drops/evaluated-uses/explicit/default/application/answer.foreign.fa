@@ -1,0 +1,2 @@
+function compute = (value: Integer = answer): Integer => value
+export = compute(4)

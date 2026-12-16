@@ -1,0 +1,2 @@
+-- refused: E-OBJ-5
+export = { name = "probe", targets = ["bun", "native"] }

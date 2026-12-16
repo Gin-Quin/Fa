@@ -1,0 +1,7 @@
+type Token = { code: Integer, function destroy = (self) => console.log("drop", self.code, answer) }
+function compute = (): Integer => {
+	type Holder = { item: Token? = Token { code = 39 } }
+	let holder = Holder { item = none }
+	holder.item?.code ?? 4
+}
+export = compute()

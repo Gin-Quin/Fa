@@ -1,0 +1,12 @@
+-- file: application/main.foreign.fa
+type Token<Item> = { code: Item, function get = (self): Item => self.code, function destroy = (self) => {} }
+type Choice<Item> = Union { Empty, Full = { token: Token<Item> } }
+export function = () => {}
+function absent = (value: Choice<Integer>.Full) => value.token.missing() -- error: E-OBJ-5
+
+-- file: application/alias.foreign.fa
+type Unused = Token<Integer>
+type Token<Item> = { code: Item, function get = (self): Item => self.code, function destroy = (self) => {} }
+type Choice<Item> = Union { Empty, Full = { token: Token<Item> } }
+function inspect = (value: Choice<Integer>.Full): Integer => value.token.get()
+export function = () => {}

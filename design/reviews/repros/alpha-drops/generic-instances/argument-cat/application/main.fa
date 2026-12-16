@@ -1,0 +1,6 @@
+type Dog = { id: Integer, function score = (self): Integer => self.id + 10 }
+type Cat = { id: Integer, function score = (self): Integer => self.id + 20 }
+type Token<Item> = { code: Item, function get = (self): Item => self.code, #pin: Integer = 0 }
+type Choice<Item> = Union { Empty, Full = { token: Token<Item> } }
+function cat = (value: Choice<Cat>.Full): Integer => value.token.get().score()
+export function = () => console.log(cat(Choice<Cat>.Full { token = Token<Cat> { code = Cat { id = 2 } } }))

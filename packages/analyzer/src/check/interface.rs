@@ -543,6 +543,8 @@ impl Walker<'_> {
 					for &index in &selection {
 						entry.uses.extend_from_slice(&default_uses[leader[index]]);
 					}
+					#[cfg(test)]
+					super::type_tests::record_default_uses(entry.uses.len());
 				}
 			}
 		}

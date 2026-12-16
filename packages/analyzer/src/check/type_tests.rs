@@ -429,6 +429,34 @@ fn anonymous_unions_of_objects() {
 	);
 }
 
+thread_local! {
+	static DEFAULT_USE_COUNTS: std::cell::RefCell<Option<Vec<usize>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn record_default_uses(count: usize) {
+	DEFAULT_USE_COUNTS.with_borrow_mut(|counts| {
+		if let Some(counts) = counts {
+			counts.push(count);
+		}
+	});
+}
+
+#[test]
+fn shared_default_copies_each_key_once_per_declaration() {
+	let source = "let delta = 1
+		type Link = { value: Integer = delta + delta }
+		function first = (): Integer => Link {}.value
+		function second = (): Integer => Link {}.value
+		export function = () => console.log(first(), second())";
+	let mut session = Session::new();
+	let file = session.set_source("main", source.into());
+	// Count before the common declaration sort removes duplicate uses.
+	DEFAULT_USE_COUNTS.set(Some(Vec::new()));
+	super::analyze(&mut session, file);
+	assert!(session.diagnostics(file).is_empty());
+	assert_eq!(DEFAULT_USE_COUNTS.take().unwrap(), [1, 1]);
+}
+
 #[test]
 fn field_default_edits_update_initialization_in_both_package_analyses() {
 	use std::sync::Arc;

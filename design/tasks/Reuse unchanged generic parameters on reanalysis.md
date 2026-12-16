@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Analyzer
@@ -19,3 +19,5 @@ Use `export type = { field: Integer }` in `application/Bound.fa` and `export fun
 Preserve working recursive constraints. For `function echo = <T: { next: T? }>(x: T): T => x`, pass `Node` with integer `x` and `next: Node?`. With explicit and inferred arguments, a node containing 42 gives 42 on Bun, Node, web and native at `387598abe`. A record with `next: String?` gets `GN010` instead, and a reference to a later parameter gets `TY007`. Preserve these distinctions on every recheck. Keep [circular default diagnostics](Bind%20generic%20defaults%20to%20the%20selected%20earlier%20arguments.md) separate.
 
 Add `value: Bound` to the recursive constraint and vary the recursive field between `next: T?`, `child: T`, `items: Array<T>` and `read: (other: T) => Integer`. Repeat the provider edits and line shifts above. Keep the same parameter on unchanged checks without exposing a previously completed bound to an incomplete declaration. On the same revision, 16 live resets per state across both orders, four forms and six versions add 2,880 types in total and change the published parameter on all 768 resets.
+
+Keep a generic record such as `export type<T> = { value: T, dep: Bound, next: Box<T>? }` in an unchanged `application/Box.fa`. Change only the imported field type as above. The parameter declaration is the same, yet the recursive target changes. Also use an array of the record, a nested type capturing an outer parameter and a generic union payload. On `82113d6c1` the old and new targets remain distinct on real edits. Asking for the new declaration with the old arguments still selects the old target. This is a compatibility check for reuse. After each edit keep every earlier target, payload and relation answer readable, even when the declaration and argument descriptors match. Check the [union version](Preserve%20union%20declaration%20versions%20across%20edits.md) separately.

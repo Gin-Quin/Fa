@@ -1,0 +1,2 @@
+function give = (x: Task<Integer>): Integer => library.z.step0(x)
+export function = () => {}

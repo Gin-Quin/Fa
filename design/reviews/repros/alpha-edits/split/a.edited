@@ -1,0 +1,9 @@
+export namespace = {
+    function step1 = <T>(x: T): Integer => step7(x)
+    function step3 = <T>(x: T): Integer => step7(x)
+    function step5 = <T>(x: T): Integer => step7(x)
+    function step7 = <T>(x: T): Integer => {
+        let _kept = copy x
+        42
+    }
+}

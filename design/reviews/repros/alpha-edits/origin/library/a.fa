@@ -1,0 +1,4 @@
+export namespace = {
+   function f = (): Integer => b()
+   type Item = { x: Integer, function say = (self): Integer => self.x }
+}

@@ -25,6 +25,8 @@ Use node indices within a file and declaration keys across files. Keep the writt
 
 The [type store](../packages/analyzer/src/types/store.rs) interns types and their lists. Keep assignability, substitution and ownership as separate queries. Equal layout alone cannot authorize a write or an ownership transfer. For example, a wider record may be readable through a smaller shape even though a field replacement would be invalid.
 
+When following a parameter constraint, prove the directed comparison or literal conversion within the current unfolding of recursive types. Repeating the same obligation along that branch supplies no evidence. Keep results that depend on an unfinished comparison out of the cache.
+
 ### 2.3 Symbols and scopes
 
 Resolve a name in its lexical scope. Preserve the declaration identity when exporting a name or importing it through a proxy. A node index from another file cannot be used to index the caller's tree.

@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Ownership
@@ -35,3 +35,5 @@ type C = { task: Task<Integer>, f = B.clone }
 On `723e1a46f` the order shown gives both expected diagnostics. Putting `C` first loses both, and putting `B` first adds `E-OBJ-5`. Test all six orders with both the task and a string. Also let `A` hold a task and a reference to `B.clone`, with `B.clone` copying a `B` and a second method reading `A.b`. Resolving that valid field read must still leave the invalid copy diagnosed.
 
 Verify the two actions together. Publishing just the function name while checking its body immediately can turn a rejected example into an accepted copy. A stored callable does not store a value of each parameter or return type. Check a default that invokes the function separately, including when its return type is inferred.
+
+Keep the combined change private through [forward references](Resolve%20forward%20function%20references%20in%20object%20field%20defaults.md). In addition to ordinary and optional record members, verify that a fixed-size C array containing an unsettled element cannot yield a definitive negative for a pending storage question. Preserve the supported depth of [long analysis chains](Avoid%20stack%20overflow%20in%20long%20analysis%20chains.md) when function-type aliases and optional record fields occur together.

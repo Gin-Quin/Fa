@@ -1,0 +1,15 @@
+-- file: application/answer.foreign.fa
+function read = (): Integer => answer
+type Token = { code: Integer, function destroy = (self) => console.log("drop", self.code, read()) }
+type Action = {
+	run: () => Integer = () => {
+		type Local = { field: Token? = Token { code = 37 } }
+		let x = Local {}
+		x.field?.code ?? 42
+	}
+}
+function take = (): Integer => Action {}.run()
+export = take() -- error: MOD007
+
+-- file: application/main.fa
+export function = () => console.log(answer)

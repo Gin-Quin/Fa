@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use crate::analysis::{FieldDecl, TypeDecl};
+use crate::analysis::{FieldDecl, TypeDecl, WrittenType};
 use crate::check::Walker;
 use crate::diagnostics::codes::types::{
 	FN042, TY010, TY013, TY050, TY051, TY060, TY080, TY081, TY082, TY083,
@@ -19,7 +19,7 @@ use crate::diagnostics::codes::values::{E_DECL_9, E_OBJ_12};
 use crate::ids::{DeclKey, NodeId, ScopeId, Sym, SymbolId, TypeId};
 use crate::symbols::{DeclState, ScopeKind, SymbolKind};
 use crate::syntax::{self, BindingKind, Name, NodeList, View};
-use crate::types::{FieldEntry, FieldFlags, NominalInfo, NominalKind};
+use crate::types::{FieldEntry, FieldFlags, NominalInfo, NominalKind, TypeKind};
 
 /// The nominal type constructors written `Name { … }` in a type declaration.
 fn constructor_kind(name: &str) -> Option<NominalKind> {
@@ -850,10 +850,28 @@ impl Walker<'_> {
 		self.decls_by_type.get(&ty).cloned().unwrap_or_default()
 	}
 
+	/// Substitution can produce an instance with no written application.
+	/// Its nominal identity still gives the method owner and its arguments.
+	fn instance_origin(&self, ty: TypeId) -> Option<WrittenType> {
+		let nominal = match self.s.types.kind(self.s.types.unfold(ty)) {
+			TypeKind::Object(shape) => self.s.types.shape(shape).nominal?,
+			TypeKind::NamedUnion(nominal, _) | TypeKind::Member(nominal, _) => nominal,
+			_ => return None,
+		};
+		let info = self.s.types.nominal(nominal);
+		(!self.s.types.list_items(info.args).is_empty()).then(|| WrittenType {
+			arguments: info.args,
+			..WrittenType::named(info.key)
+		})
+	}
+
 	/// The function named `name` declared in a type whose type is `ty`.
 	pub(super) fn type_function(&mut self, ty: TypeId, name: &str) -> Option<SymbolId> {
-		if let Some(origin) = self.receiver_origin.clone()
-			&& self.written_origin_matches(&origin, ty)
+		if let Some(origin) = self
+			.receiver_origin
+			.clone()
+			.filter(|origin| self.written_origin_matches(origin, ty))
+			.or_else(|| self.instance_origin(ty))
 		{
 			let origin = self.resolve_written_type(origin);
 			self.receiver_origin = Some(origin.clone());

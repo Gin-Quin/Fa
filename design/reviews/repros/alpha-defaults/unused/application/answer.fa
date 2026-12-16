@@ -1,0 +1,7 @@
+function read = (): Integer => answer
+type Holder = { item: Integer = read() }
+function take = (): Integer => {
+ function never = (): Integer => Holder {}.item
+ 42
+}
+export = take()

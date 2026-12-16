@@ -1105,3 +1105,65 @@ fn growing_loop_origins_terminate() {
 		assert_eq!(analyze(source).codes(), Vec::<&str>::new());
 	}
 }
+
+#[test]
+fn loop_forwards_existing_field_paths() {
+	let mut source = String::from("type Part0 = { number: Integer }\n");
+	for index in 1..=20 {
+		source.push_str(&format!(
+			"type Part{index} = {{ slot: Part{} }}\n",
+			index - 1
+		));
+	}
+	source.push_str(
+		"function touch = (item: Part0) mutates item.number => { item.number = 12 }
+		function probe = (value: Part20) => {
+			mutable box = value
+			let extra = value\n",
+	);
+	// Evaluate the entire path first so each forwarded prefix already exists.
+	source.push_str(&format!(
+		"console.log(extra{}.number)\n",
+		".slot".repeat(20)
+	));
+	for index in 0..20 {
+		source.push_str(&format!(
+			"mutable use link{index}: Part{index} = box{}\n",
+			".slot".repeat(20 - index)
+		));
+	}
+	source.push_str("for 0..30 {\n");
+	let call = source.lines().count() as u32 + 1;
+	source.push_str("touch(link0)\n");
+	for index in 0..19 {
+		source.push_str(&format!("reuse link{index} = link{}.slot\n", index + 1));
+	}
+	source.push_str("reuse link19 = extra.slot\n}\n}\n");
+	assert_eq!(analyze(&source).codes_on(call), ["EFF007"]);
+	assert_eq!(
+		analyze(&source.replace("let extra", "mutable extra")).codes(),
+		Vec::<&str>::new()
+	);
+}
+
+#[test]
+fn unrelated_deeper_closure_does_not_hide_loop_growth() {
+	use crate::flow::{FactStore, FlowState, Step, values};
+	use crate::ids::PlaceId;
+
+	let mut facts = FactStore::new();
+	let mut stored = |depth| {
+		let mut value = values::ValueOrigins::owned();
+		value.closures.push(values::ClosureOrigin {
+			projection: vec![Step::Child; depth],
+			callable: values::CallableOrigin::Local(NodeId(0)),
+		});
+		facts.origins.intern(value)
+	};
+	let mut head = FlowState::new();
+	head.values.push((PlaceId(0), stored(129)));
+	head.values.push((PlaceId(1), stored(17)));
+	let mut next = head.clone();
+	next.values[1].1 = stored(18);
+	assert!(head.closure_paths_grow(&next, &facts));
+}

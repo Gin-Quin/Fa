@@ -660,13 +660,24 @@ impl FlowState {
 	}
 
 	/// A closure's path inside a stored value can grow without interning a place.
-	pub(crate) fn closure_depth(&self, facts: &FactStore) -> usize {
-		self.values
-			.iter()
-			.flat_map(|&(_, id)| &facts.origins.get(id).closures)
-			.map(|origin| origin.projection.len())
-			.max()
-			.unwrap_or(0)
+	pub(crate) fn closure_paths_grow(&self, next: &Self, facts: &FactStore) -> bool {
+		let depth = |id| {
+			facts
+				.origins
+				.get(id)
+				.closures
+				.iter()
+				.map(|origin| origin.projection.len())
+				.max()
+				.unwrap_or(0)
+		};
+		next.values.iter().any(|&(place, value)| {
+			let previous = self
+				.values
+				.binary_search_by_key(&place, |entry| entry.0)
+				.map_or(values::OriginStore::EMPTY, |index| self.values[index].1);
+			previous != value && depth(value) > depth(previous)
+		})
 	}
 }
 

@@ -477,7 +477,7 @@ impl Walker<'_> {
 			let growing = rounds > 2 * WIDENING_CAP
 				&& (self.places.count() != places_before
 					|| next.time != head.time
-					|| next.closure_depth(&self.facts) > head.closure_depth(&self.facts));
+					|| head.closure_paths_grow(&next, &self.facts));
 			if next == head || growing {
 				// widened: the bounds a widening sent to the type's limits may
 				// come back (`while i < 10 { i += 1 }` ends with `i == 10`)

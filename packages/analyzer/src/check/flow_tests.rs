@@ -1065,6 +1065,33 @@ fn loop_reference_origins_reach_the_write() {
 		}
 	}
 
+	// The callback first arrives at keep on round 17. Copying it does not
+	// lengthen its projection and must not stop forwarding to the call.
+	let copy = chain(17, false)
+		.replace("number: Integer", "number: Integer, read: (() => Integer)?")
+		.replace(
+			"let extra = value",
+			"let extra = Holder { slot = Part { number = 2, read = () => 1 } }",
+		)
+		.replace(
+			"for 0..18",
+			"mutable keep = Part { number = 1, read = none }\nfor 0..18",
+		)
+		.replace(
+			"bridge\n}\nconsole",
+			"bridge\nkeep = link0\n}\nconsole.log(keep.read is none)\nconsole",
+		);
+	let call = copy
+		.lines()
+		.position(|line| line == "touch(link0)")
+		.unwrap() as u32
+		+ 1;
+	assert_eq!(analyze(&copy).codes_on(call), ["EFF007"]);
+	assert_eq!(
+		analyze(&copy.replace("let extra", "mutable extra")).codes(),
+		Vec::<&str>::new()
+	);
+
 	let source = chain(21, false);
 	let cycle = source
 		.replace("link20: Part = box.slot", "link20: Part = bridge")
@@ -1152,18 +1179,25 @@ fn unrelated_deeper_closure_does_not_hide_loop_growth() {
 	use crate::ids::PlaceId;
 
 	let mut facts = FactStore::new();
-	let mut stored = |depth| {
+	let stored = |facts: &mut FactStore, paths: &[(usize, usize)]| {
 		let mut value = values::ValueOrigins::owned();
-		value.closures.push(values::ClosureOrigin {
-			projection: vec![Step::Child; depth],
-			callable: values::CallableOrigin::Local(NodeId(0)),
-		});
+		for &(node, depth) in paths {
+			value.closures.push(values::ClosureOrigin {
+				projection: vec![Step::Child; depth],
+				callable: values::CallableOrigin::Local(NodeId::new(node)),
+			});
+		}
 		facts.origins.intern(value)
 	};
-	let mut head = FlowState::new();
-	head.values.push((PlaceId(0), stored(129)));
-	head.values.push((PlaceId(1), stored(17)));
-	let mut next = head.clone();
-	next.values[1].1 = stored(18);
-	assert!(head.closure_paths_grow(&next, &facts));
+	for mut paths in [vec![], vec![(0, 129)]] {
+		let mut head = FlowState::new();
+		head.values
+			.push((PlaceId(0), stored(&mut facts, &[(0, 129)])));
+		paths.push((1, 17));
+		head.values.push((PlaceId(1), stored(&mut facts, &paths)));
+		let mut next = head.clone();
+		paths.push((1, 18));
+		next.values[1].1 = stored(&mut facts, &paths);
+		assert!(head.closure_paths_grow(&next, &facts));
+	}
 }

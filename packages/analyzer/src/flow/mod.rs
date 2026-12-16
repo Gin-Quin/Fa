@@ -661,22 +661,23 @@ impl FlowState {
 
 	/// A closure's path inside a stored value can grow without interning a place.
 	pub(crate) fn closure_paths_grow(&self, next: &Self, facts: &FactStore) -> bool {
-		let depth = |id| {
-			facts
-				.origins
-				.get(id)
-				.closures
-				.iter()
-				.map(|origin| origin.projection.len())
-				.max()
-				.unwrap_or(0)
-		};
 		next.values.iter().any(|&(place, value)| {
-			let previous = self
-				.values
-				.binary_search_by_key(&place, |entry| entry.0)
-				.map_or(values::OriginStore::EMPTY, |index| self.values[index].1);
-			previous != value && depth(value) > depth(previous)
+			let Ok(index) = self.values.binary_search_by_key(&place, |entry| entry.0) else {
+				return false;
+			};
+			let previous = self.values[index].1;
+			if previous == value {
+				return false;
+			}
+			// A first arrival is forwarding. Only a new, longer path to a
+			// closure already stored here can signal repeated wrapping.
+			let before = &facts.origins.get(previous).closures;
+			facts.origins.get(value).closures.iter().any(|new| {
+				!before.contains(new)
+					&& before.iter().any(|old| {
+						old.callable == new.callable && old.projection.len() < new.projection.len()
+					})
+			})
 		})
 	}
 }

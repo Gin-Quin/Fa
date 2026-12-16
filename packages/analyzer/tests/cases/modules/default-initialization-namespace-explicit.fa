@@ -1,0 +1,17 @@
+-- file: application/main.fa
+export function = () => play()
+-- prints: 42
+
+-- file: application/play.foreign.fa
+function read = (): Integer => {
+	console.log("init")
+	37
+}
+let offset = read()
+type Holder = { item: Integer = offset }
+
+namespace group = {
+	type Data = { h: Holder = Holder {} }
+	function make = (): Integer => Data { h = { item = 42 } }.h.item
+}
+export function = () => console.log(group.make())

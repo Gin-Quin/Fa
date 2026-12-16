@@ -1,10 +1,9 @@
 ---
-status: blocked
+status: done
 priority: P1
 milestone: alpha
 area: Modules
 tags: [modules, ownership, effects, native, javascript, tests]
-depends-on: ["[[Refresh program diagnostics after a module edit]]"]
 ---
 
 # Initialize module values used by implicit destructors

@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Ownership
@@ -37,3 +37,5 @@ On `723e1a46f` the order shown gives both expected diagnostics. Putting `C` firs
 Verify the two actions together. Publishing just the function name while checking its body immediately can turn a rejected example into an accepted copy. A stored callable does not store a value of each parameter or return type. Check a default that invokes the function separately, including when its return type is inferred.
 
 Keep the combined change private through [forward references](Resolve%20forward%20function%20references%20in%20object%20field%20defaults.md). In addition to ordinary and optional record members, verify that a fixed-size C array containing an unsettled element cannot yield a definitive negative for a pending storage question. Preserve the supported depth of [long analysis chains](Avoid%20stack%20overflow%20in%20long%20analysis%20chains.md) when function-type aliases and optional record fields occur together.
+
+Measure analyzer cost with many independent methods and with unrelated declarations. Use paired release builds, the same source, and alternating order. At 1,000 methods an iterative ownership query with an inline set still leaves a 13.7% median slowdown against the earlier private implementation in 19 of 20 pairs. The number of storage visits agrees. Check type owner lookup separately, including the repeated decoding of syntax for unrelated methods. Keep the depth checks and compare edits, undo and cold analysis.

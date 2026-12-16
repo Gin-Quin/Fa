@@ -1,6 +1,6 @@
 ---
-status: backlog
-priority: P1
+status: todo
+priority: P2
 milestone: alpha
 area: Modules
 tags: [modules, defaults, javascript, native, tests]
@@ -8,7 +8,11 @@ tags: [modules, defaults, javascript, native, tests]
 
 # Include omitted field defaults in module initialization
 
-On `72b6ef3b9`, call `play()` from the exported entry of `application/main.fa` in a package with this sibling `application/play.foreign.fa`.
+A construction that omits a field uses what the default expression of that field uses. A construction that gives the field does not. This applies to [initialization order and cycles](../../documentation/architecture/modules.md#module-level-values-and-initialization), including dependencies through calls and [implicit destruction](Initialize%20module%20values%20used%20by%20implicit%20destructors.md).
+
+## Integer default
+
+Call `play()` from the exported entry of `application/main.fa` in a package with this sibling `application/play.foreign.fa`.
 
 ```fa
 function read = (): Integer => {
@@ -23,6 +27,12 @@ export function = () => {
 }
 ```
 
-Bun prints `{ item = undefined }` and native prints `{ item = 0 }`. Expect `initialize` once before `{ item = 37 }`. No resource is involved. A construction using a default must reach the [initializer dependencies](../../documentation/architecture/modules.md#module-level-values-and-initialization) of the expression it evaluates, including function calls, cycles and [implicit destruction](Initialize%20module%20values%20used%20by%20implicit%20destructors.md). An explicit field overriding the default must leave those dependencies unused.
+On `72b6ef3b9`, Bun prints `{ item = undefined }` and native prints `{ item = 0 }`. Expect `initialize` once before `{ item = 37 }`. With `Holder { item = 42 }`, expect only `{ item = 42 }`.
 
-Check the [resource default](../../packages/analyzer/tests/cases/modules/destructor-initialization-default.fa) and controls with `item: Token? = none` and `item: Array<Token> = []`. Neither control constructs a token, so neither should initialize a value read only by its destructor. Check both package analysis paths and edit followed by undo.
+## Resource default
+
+Run the [package](../reviews/repros/alpha-drops/field-default/package.fa) whose [entry](../reviews/repros/alpha-drops/field-default/application/main.fa) calls [play](../reviews/repros/alpha-drops/field-default/application/play.foreign.fa). The omitted field creates a token. Expect `42` then `drop 42 37`. Bun prints `undefined` in place of 37 and native prints 0.
+
+## Empty defaults
+
+The [empty defaults control](../../packages/analyzer/tests/cases/modules/destructor-initialization-unused.fa) omits both `items: Array<Token> = []` and `item: Token? = none`. Neither creates a token. Expect only `0`, without initializing the value read by its destructor. Check both package analysis paths and an edit followed by undo.

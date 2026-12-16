@@ -9,7 +9,9 @@ function read = (): Integer => {
 }
 let offset = read()
 type Token = { code: Integer, function destroy = (self) => console.log(self.code, offset) }
+type Holder = { items: Array<Token> = [], item: Token? = none }
 export function = (): Integer => {
 	let empty: Array<Token> = []
-	empty.length
+	let holder = Holder {}
+	empty.length + holder.items.length
 }

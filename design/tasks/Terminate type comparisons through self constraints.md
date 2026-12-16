@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Types
@@ -18,3 +18,5 @@ function echo = <T: T>(_x: T): T => 42
 At `a5756760d` the standalone checker and both package analysis paths terminate with a stack overflow in each case. With `<T>` all six checks give `E-TYPE-1`. Require that diagnostic in each direction with the self constraint too. Returning `x` as `T` is valid. With `<T: Integer>` both original declarations check cleanly.
 
 A [generic body](../../documentation/types/generics.md#constraints) may rely only on what the constraint guarantees. A condition that every argument satisfies gives no evidence that the argument is an integer or accepts every integer. Keep reflexivity, genuine recursive record comparisons and the [recursive constraint on the next field](Reuse%20unchanged%20generic%20parameters%20on%20reanalysis.md) working. Check both directions, repeated comparisons and aliases. Keep circular defaults separate.
+
+Use `type Predicate<A> = (x: A) => Boolean` and `function echo = <T: Predicate<Predicate<T>>>(x: T): Predicate<T> => x`. Compare with the unconstrained `<T>` declaration. Check the same function types written out, including an assignment in the body. At `13a1a2b7c` the constrained cases also stop the checker in standalone and both package modes. A parameter comparison can repeat after the direction of a function argument comparison reverses twice. Require a terminating comparison using the actual types on both sides, preserve valid conversions and keep unrelated recursive record checks working.

@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Types
@@ -19,3 +19,5 @@ In the [local example](../reviews/repros/alpha-ownership/self-nested.fa), spell 
 [Call the child function](../reviews/repros/alpha-ownership/self-inner-call.fa) through `Outer.Inner.get()` and `Self.Inner.get()`. Cover aliases, inline declarations and one more step to `End`. Preserve the exact declaration at each step. With both functions present require 2. Keep the same answer when only the child declares `get`. If only the outer type declares it, require `E-OBJ-5` on the final name. On `387598abe` the explicit path can fall back to the outer function. Priming the child by its own name is insufficient.
 
 [Separate the method argument from an enclosing parameter](../reviews/repros/alpha-ownership/nested-constraint.fa). The layouts differ. `Inner.get` has no owner parameters of its own. Its first binding supplies `Second.describe`. Require `second`. A trial lexical correction at `5037b07c8` passes the outer argument instead on Bun, Node and web, printing `first`. Both native levels still print `second`. Reverse the arguments and require `first`. Verify the selected function, its actual owner, ordered bindings and method implementation in addition to the output.
+
+In `library/Outer.fa`, use `type Shelf = { x: Integer, type #Hidden = Integer, type Visible = Integer }` with one declaration per line. Export it with `export type = Shelf`. A consumer declaring `let a: library.Outer.#Hidden = 2` and `let b: library.Outer.Visible = 40` can print their sum 42 on Bun at `47ba7c5dd`. Both analysis modes accept the private name. Require only the public child to be accessible to the consumer. Preserve use of the private type within its declaring scope. Test direct and forwarded paths, a public alias of a file-local record and sibling names.

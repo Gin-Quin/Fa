@@ -1,5 +1,5 @@
 function compute = (): Integer => {
-	let never = (): Integer => answer
+	let _callbacks = [(): Integer => answer]
 	4
 }
 export = compute()

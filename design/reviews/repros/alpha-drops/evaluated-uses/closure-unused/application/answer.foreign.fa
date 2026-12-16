@@ -1,6 +1,6 @@
 type Token = { code: Integer, function destroy = (self) => console.log("drop", self.code, answer) }
 function compute = (): Integer => {
-	let never = (): Token => Token { code = 32 }
+	let _callbacks = [(): Token => Token { code = 32 }]
 	4
 }
 export = compute()

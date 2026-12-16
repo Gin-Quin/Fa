@@ -1,0 +1,13 @@
+export namespace = {
+    function step1 = <T>(x: T): Integer => left.step2(x)
+    function step3 = <T>(x: T): Integer => left.step4(x)
+    function step5 = <T>(x: T): Integer => left.step6(x)
+    function step7 = <T>(x: T): Integer => left.go(x, 2)
+    function run = <T>(x: T, n: Integer): Integer => {
+        @if @typeToString(Type<left.number()>) != "Integer" {
+            let _bad = copy x
+        }
+        if n == 0 { return 42 }
+        left.go(x, n - 1)
+    }
+}

@@ -232,14 +232,12 @@ impl Walker<'_> {
 			.filter(|(_, defaults): &(NodeId, Vec<_>)| !defaults.is_empty())
 			.collect();
 		with_defaults.sort_unstable_by_key(|&(decl, _)| decl);
-		// Dense indices for the local graph of default expressions. A
-		// type spread may give the same expression to several types.
+		// A spread can give several types the same default expression.
 		let mut default_index = Vec::new();
 		if !with_defaults.is_empty() {
 			default_index.resize(self.tree.nodes.len(), usize::MAX);
 		}
 		let mut default_uses: Vec<Vec<DeclKey>> = Vec::new();
-		let mut nested: Vec<Vec<usize>> = Vec::new();
 		for (decl, defaults) in with_defaults {
 			let mut published = Vec::with_capacity(defaults.len());
 			for (name, default) in defaults {
@@ -247,7 +245,6 @@ impl Walker<'_> {
 				if *index == usize::MAX {
 					*index = default_uses.len();
 					default_uses.push(Vec::new());
-					nested.push(Vec::new());
 				}
 				let value = if self.is_constant_expression(default, 0) {
 					self.quiet += 1;
@@ -341,8 +338,8 @@ impl Walker<'_> {
 		let mut statics = FxHashMap::default();
 		let mut declared: FxHashMap<NodeId, Declared> = FxHashMap::default();
 		let mut uses: Vec<DeclKey> = Vec::new();
-		// Group constructions by the exact defaults they take. Store the
-		// indices together so even wide selections hash as one slice.
+		let mut nested = vec![Vec::<usize>::new(); default_uses.len()];
+		// Group constructions by the exact defaults they take.
 		let mut owners: FxHashMap<Vec<usize>, Vec<NodeId>> = FxHashMap::default();
 		let mut selection = Vec::new();
 		// the declarations enclosing the node visited, with the length of the
@@ -494,8 +491,12 @@ impl Walker<'_> {
 			}
 		}
 		let mut consumers = vec![0usize; nested.len()];
-		for &index in owners.keys().flatten() {
-			consumers[leader[index]] += 1;
+		for (selection, declarations) in &mut owners {
+			declarations.sort_unstable();
+			declarations.dedup();
+			for &index in selection {
+				consumers[leader[index]] += declarations.len();
+			}
 		}
 		for component in components.iter().rev() {
 			if consumers[component[0]] != 0 {
@@ -535,9 +536,7 @@ impl Walker<'_> {
 			}
 			default_uses[owner] = keys;
 		}
-		for (selection, mut declarations) in owners {
-			declarations.sort_unstable();
-			declarations.dedup();
+		for (selection, declarations) in owners {
 			for owner in declarations {
 				if let Some(entry) = declared.get_mut(&owner) {
 					for &index in &selection {

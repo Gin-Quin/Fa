@@ -1,0 +1,2 @@
+type Container = { data: CArray<Task<Integer>, 2> }
+function duplicate = (value: Container): Container => copy value

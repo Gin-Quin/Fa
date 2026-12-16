@@ -1,0 +1,5 @@
+type A = { x: Integer, function get = () => 1 }
+type B = { x: Integer, function get = () => 2, function run = (self) => Self.get() }
+let a = A { x = 1 }
+let b = B { x = 2 }
+console.log(b.run())

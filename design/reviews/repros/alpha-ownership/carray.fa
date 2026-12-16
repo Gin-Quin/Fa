@@ -1,0 +1,6 @@
+type Right = {
+    next: CArray<Left?, 2>
+    function read = (self): Integer => self.next.length
+    function clone = (value: Right): Right => copy value
+}
+type Left = { next: Right?, task: Task<Integer> }

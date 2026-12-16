@@ -1,0 +1,10 @@
+-- refused: E-TYPE-1
+type A = { x: Integer, type Inner = String }
+type B = {
+    x: Integer
+    type Inner = Integer
+    function run = (self): Self.Inner => self.x
+}
+let a = A { x = 1 }
+let b = B { x = 2 }
+console.log(b.run())

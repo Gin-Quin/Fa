@@ -52,3 +52,5 @@ A [reference parameter](../reviews/repros/alpha-projections/formal-field.fa) can
 For one write over many live bindings, compare the cost with and without that write. The first private revision examined 16,640 entries for 128 bindings. Require work linear in the affected bindings and facts at fixed depth. Check multiple facts per alias, joined origins and many invalidations. Share the rules for grouped expressions and collection methods. A key test expires even when the changed key differs. Preserve [declared views](Keep%20field%20refinements%20within%20the%20declared%20view.md) on both sides of an optional receiver.
 
 Check both directions through [a narrower reference](Keep%20narrower%20JavaScript%20references%20attached%20to%20their%20owner.md) on the same program in both engines. The proof of a shared place must agree with the behavior of the alias.
+
+Repeat the batch and alias replacements with a [task in another alternative](Respect%20proved%20named%20alternatives%20in%20ownership%20checks.md). A tag proved before a write must not authorize later field access or copying.

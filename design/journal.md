@@ -1294,3 +1294,13 @@ Whole-file rounds cannot settle an import cycle. Reproductions show a requiremen
 A first fix for [an edit inside a cycle](tasks/Settle%20an%20edited%20file%20with%20its%20import%20cycle.md) failed its review and stays off the trunk. The note records the nine findings with two reproductions and waits for the copy fixed point.
 
 At `e907345fb`, the workspace passed 1,759 tests with nine ignored. The analyzer boundary, check without LLVM and website checks passed.
+
+## 2026-12-16 — Implicit destructors in module initialization
+
+A declaration that produces a resource now [uses what its destructor reads](tasks/Initialize%20module%20values%20used%20by%20implicit%20destructors.md). The module values behind an implicit `destroy` are initialized before the entry, in order, with the helpers the destructor calls. The rule covers a local resource, a module resource, an array, a named-union payload and a destructor declared in another module. A resource type that nothing produces initializes nothing. A cycle through a destructor is `MOD007`. Analysis of 1,000 imported resources costs about 3.5% more.
+
+Four cases stay open, each with its reproductions. A resource whose type is [a generic instance that no code spells](tasks/Resolve%20the%20methods%20of%20a%20generic%20instance%20that%20no%20code%20spells.md), or a type declared in a namespace, can still be missed: a first repair of the lookup introduced regressions and was reverted. A construction that [omits a field](tasks/Include%20omitted%20field%20defaults%20in%20module%20initialization.md) does not yet use what the default reads. Code that [cannot run](tasks/Count%20only%20the%20code%20a%20declaration%20can%20run%20in%20module%20initialization.md) still counts as a use. A call through [an unchanged forwarder](tasks/Recheck%20calls%20through%20unchanged%20forwarders%20after%20a%20method%20edit.md) keeps a stale answer after a method edit.
+
+The checks of [recursive type arguments](tasks/Refuse%20recursive%20type%20applications%20that%20change%20their%20own%20arguments.md) failed their reviews and stay off the trunk. The note records the cases found.
+
+At `49cd58f2d`, the workspace passed 1,763 tests with nine ignored. The analyzer boundary, check without LLVM and website checks passed. The reviews ran 153 programs on Bun and native in both analysis modes, 46 generic examples, 18 Valgrind checks and edits with undo in reused analyses.

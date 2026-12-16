@@ -2105,3 +2105,56 @@ export function = () => {
 		}
 	}
 }
+
+#[test]
+fn dependency_exports_constant_defaults_and_computes_local_defaults() {
+	if !has_tool("bun") {
+		return;
+	}
+	let scratch = Scratch::new("field-defaults");
+	scratch.write("", &[("workspace.fa", "export = { name = \"example\" }")]);
+	scratch.write(
+		"packages/shared",
+		&[
+			("package.fa", "export = { name = \"shared\" }"),
+			(
+				"library/Packet.fa",
+				"export type = { number: Integer = 19 }",
+			),
+			(
+				"library/read.fa",
+				"function load = (): Integer => 23
+				let seed = load()
+				type Packet = { number: Integer = seed }
+				export function = (): Integer => Packet {}.number",
+			),
+		],
+	);
+	let app = scratch.write(
+		"packages/app",
+		&[
+			(
+				"package.fa",
+				"export = { name = \"app\", targets = [\"bun\"] }",
+			),
+			("dependencies.fa", "export = { shared = \"../shared\" }"),
+			(
+				"application/main.fa",
+				"export function = () => console.log(shared.Packet {}.number + shared.read())",
+			),
+		],
+	);
+	for pipeline in ["0", "1"] {
+		let output = scratch
+			.command(&["run", "--target=bun", "."], &app)
+			.env("FA_PIPELINE", pipeline)
+			.output()
+			.unwrap();
+		assert!(
+			output.status.success(),
+			"{}",
+			String::from_utf8_lossy(&output.stderr)
+		);
+		assert_eq!(output.stdout, b"42\n");
+	}
+}

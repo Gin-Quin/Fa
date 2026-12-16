@@ -1304,3 +1304,13 @@ Four cases stay open, each with its reproductions. A resource whose type is [a g
 The checks of [recursive type arguments](tasks/Reject%20recursive%20type%20applications%20that%20change%20their%20own%20arguments.md) failed their reviews and stay off the trunk. The note records the cases found.
 
 At `49cd58f2d`, the workspace passed 1,763 tests with nine ignored. The analyzer boundary, check without LLVM and website checks passed. The reviews ran 153 programs on Bun and native in both analysis modes, 46 generic examples, 18 Valgrind checks and edits with undo in reused analyses.
+
+## 2026-12-16 — Omitted field defaults in module initialization
+
+A construction that omits a field now [counts as a read of what the default reads](tasks/Include%20omitted%20field%20defaults%20in%20module%20initialization.md), at that construction. The module values behind the default are initialized before the entry and take part in `MOD007` cycles, through calls, nested defaults and implicit destruction. A construction that gives the field keeps no such read.
+
+The rule covers the defaults defined in the constructing file. A folded default of another file still [loses its destructor reads](tasks/Carry%20the%20destructor%20reads%20of%20a%20folded%20field%20default%20across%20files.md). Constructions in code that never runs still count, with false `MOD007` errors, until [only evaluated code counts](tasks/Count%20only%20the%20code%20a%20declaration%20can%20run%20in%20module%20initialization.md). The reviews also recorded five defects of the trunk: [opaque defaults filled with `none`](tasks/Diagnose%20opaque%20defaults%20before%20filling%20optional%20fields%20with%20none.md), [standalone bindings on JavaScript](tasks/Keep%20standalone%20bindings%20visible%20to%20field%20defaults%20on%20JavaScript.md), [defaults through `Partial`](tasks/Preserve%20field%20defaults%20through%20Partial.md), [functions re-exported through namespace aliases](tasks/Resolve%20functions%20re-exported%20through%20namespace%20aliases.md) and [native storage of generic specializations](tasks/Share%20native%20module%20storage%20with%20generic%20specializations.md).
+
+The landing took five review rounds. The last three were about cost: shared, nested and repeated selections now hand each declaration its keys once, and 42 paired timings stay under 5%.
+
+At `51204c2a9`, the workspace passed 1,766 tests with nine ignored. The analyzer boundary, check without LLVM and website checks passed. The reviews ran 31 programs on Bun and native in both analysis modes, 20 Valgrind checks and 32,495 generated dependency graphs.

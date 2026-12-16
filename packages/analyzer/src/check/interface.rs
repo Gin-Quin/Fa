@@ -412,11 +412,23 @@ impl Walker<'_> {
 					enclosing.push((node, stack.len()));
 				}
 				if let Some(object) = self.a.object(node) {
-					for (_, field) in &object.fields {
-						if let FieldValue::Default(default) = field {
-							for &(owner, _) in &enclosing {
-								taken.entry(owner).or_default().push(*default);
-							}
+					// Only taking the enclosing default can evaluate a
+					// construction inside it, even for a local type.
+					for &(owner, _) in enclosing.iter().rev() {
+						let mut selected = object
+							.fields
+							.iter()
+							.filter_map(|(_, field)| match field {
+								FieldValue::Default(default) => Some(*default),
+								_ => None,
+							})
+							.peekable();
+						if selected.peek().is_none() {
+							break;
+						}
+						taken.entry(owner).or_default().extend(selected);
+						if default_uses.contains_key(&owner) {
+							break;
 						}
 					}
 				}

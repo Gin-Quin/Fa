@@ -4,6 +4,7 @@ priority: P1
 milestone: alpha
 area: Analyzer
 tags: [analyzer, incremental, modules, tests]
+depends-on: ["[[Reuse unchanged generic parameters on reanalysis]]"]
 ---
 
 # Restore evicted source trees before rechecking readers

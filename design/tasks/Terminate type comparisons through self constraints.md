@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Types
@@ -24,3 +24,5 @@ Use `type Predicate<A> = (x: A) => Boolean` and `function echo = <T: Predicate<P
 Use two and four nested predicates as bounds, with the target containing one more or one fewer predicate. Repeat with inline function types and an optional target. The same nine checks fail to terminate on `13a1a2b7c`. Keep equal depths valid. For `T: { child: T }`, assigning `x: T` to `{ child: { child: T } }` remains valid.
 
 Test each branch independently. One unsuccessful comparison can recur within a branch of a union even when another branch succeeds. The result of that branch must not change later comparisons after the full relation succeeds. Compare cold, warm and reversed query orders. Keep the existing proof for a genuine recursive record and all its other required fields. Check literal adaptation, assignment, view and copy relations separately.
+
+Measure a chain of 1,024 parameters, each bounded by the previous parameter, with the first bounded by `Integer`. Compare the first and repeated queries, small unrelated declarations and circular constraints. Avoid scanning every active comparison again at each bound.

@@ -238,7 +238,7 @@ impl Walker<'_> {
 		if !with_defaults.is_empty() {
 			default_index.resize(self.tree.nodes.len(), usize::MAX);
 		}
-		let mut default_uses: Vec<FxHashSet<DeclKey>> = Vec::new();
+		let mut default_uses: Vec<Vec<DeclKey>> = Vec::new();
 		let mut nested: Vec<Vec<usize>> = Vec::new();
 		for (decl, defaults) in with_defaults {
 			let mut published = Vec::with_capacity(defaults.len());
@@ -246,7 +246,7 @@ impl Walker<'_> {
 				let index = &mut default_index[default.index()];
 				if *index == usize::MAX {
 					*index = default_uses.len();
-					default_uses.push(FxHashSet::default());
+					default_uses.push(Vec::new());
 					nested.push(Vec::new());
 				}
 				let value = if self.is_constant_expression(default, 0) {
@@ -419,7 +419,6 @@ impl Walker<'_> {
 					enclosing.push((node, stack.len()));
 				}
 			}
-			// A construction can precede the declaration of its defaults.
 			if !default_uses.is_empty() {
 				if default_index[node.index()] != usize::MAX {
 					enclosing.push((node, stack.len()));
@@ -479,35 +478,35 @@ impl Walker<'_> {
 					if let Some(entry) = declared.get_mut(&decl) {
 						entry.uses.push(found);
 					} else if !recorded {
-						default_uses[default_index[decl.index()]].insert(found);
+						default_uses[default_index[decl.index()]].push(found);
 						recorded = true;
 					}
 				}
 			}
 			stack.extend(syntax::children(&tree, node));
 		}
-		// Count consumers from actual selections, outward to their dependencies.
-		// The members of a cycle share one collection.
+		// Count consumers from actual selections, sharing one list per cycle.
 		let components = crate::graph::components(&nested);
-		let mut representative = vec![0; nested.len()];
+		let mut leader = vec![0; nested.len()];
 		for component in &components {
 			for &index in component {
-				representative[index] = component[0];
+				leader[index] = component[0];
 			}
 		}
 		let mut consumers = vec![0usize; nested.len()];
 		for &index in owners.keys().flatten() {
-			consumers[representative[index]] += 1;
+			consumers[leader[index]] += 1;
 		}
 		for component in components.iter().rev() {
 			if consumers[component[0]] != 0 {
 				for &child in component.iter().flat_map(|&index| &nested[index]) {
-					consumers[representative[child]] += 1;
+					consumers[leader[child]] += 1;
 				}
 			}
 		}
-		// The last consumer takes the larger allocation. A set keeps
-		// overlapping paths from multiplying the same keys.
+		// Move the larger list to the last consumer. Keep shared lists
+		// unique so overlapping paths cannot multiply the same keys.
+		let mut seen = FxHashSet::default();
 		for component in components {
 			let owner = component[0];
 			if consumers[owner] == 0 {
@@ -515,34 +514,35 @@ impl Walker<'_> {
 			}
 			let mut keys = std::mem::take(&mut default_uses[owner]);
 			for index in component {
-				keys.extend(default_uses[index].drain());
+				keys.append(&mut default_uses[index]);
 				for &child in &nested[index] {
-					let child = representative[child];
+					let child = leader[child];
 					consumers[child] -= 1;
 					let source = &mut default_uses[child];
 					if consumers[child] == 0 {
 						if keys.len() < source.len() {
 							std::mem::swap(&mut keys, source);
 						}
-						keys.extend(std::mem::take(source));
+						keys.append(source);
 					} else {
-						keys.extend(source.iter().copied());
+						keys.extend_from_slice(source);
 					}
 				}
 			}
+			if consumers[owner] > 1 && keys.len() > 1 {
+				seen.clear();
+				keys.retain(|key| seen.insert(*key));
+			}
 			default_uses[owner] = keys;
 		}
-		let mut keys = FxHashSet::default();
 		for (selection, mut declarations) in owners {
-			keys.clear();
-			for index in selection {
-				keys.extend(default_uses[representative[index]].iter().copied());
-			}
 			declarations.sort_unstable();
 			declarations.dedup();
 			for owner in declarations {
 				if let Some(entry) = declared.get_mut(&owner) {
-					entry.uses.extend(keys.iter().copied());
+					for &index in &selection {
+						entry.uses.extend_from_slice(&default_uses[leader[index]]);
+					}
 				}
 			}
 		}

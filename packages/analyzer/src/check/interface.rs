@@ -216,7 +216,12 @@ impl Walker<'_> {
 		// the default values of the fields of the types, evaluated once here
 		// when they are constant expressions (the typed literals of other
 		// files fill them in: `FieldValue::Constant`)
-		let mut default_uses: FxHashMap<NodeId, Vec<DeclKey>> = FxHashMap::default();
+		#[derive(Default)]
+		struct DefaultUses {
+			keys: Vec<DeclKey>,
+			nested: Vec<u32>,
+		}
+		let mut default_uses: FxHashMap<NodeId, DefaultUses> = FxHashMap::default();
 		let mut field_defaults: FxHashMap<NodeId, Vec<_>> = FxHashMap::default();
 		let mut with_defaults: Vec<(NodeId, Vec<(crate::ids::Sym, NodeId)>)> = self
 			.a
@@ -329,7 +334,10 @@ impl Walker<'_> {
 		let mut statics = FxHashMap::default();
 		let mut declared: FxHashMap<NodeId, Declared> = FxHashMap::default();
 		let mut uses: Vec<DeclKey> = Vec::new();
-		let mut taken: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
+		// Group constructions by the exact defaults they take. Store the
+		// node indices together so even wide selections hash as one slice.
+		let mut owners: FxHashMap<Vec<u32>, Vec<NodeId>> = FxHashMap::default();
+		let mut selection = Vec::new();
 		// the declarations enclosing the node visited, with the length of the
 		// stack when they end
 		let mut enclosing: Vec<(NodeId, usize)> = Vec::new();
@@ -412,23 +420,25 @@ impl Walker<'_> {
 					enclosing.push((node, stack.len()));
 				}
 				if let Some(object) = self.a.object(node) {
-					// Only taking the enclosing default can evaluate a
-					// construction inside it, even for a local type.
-					for &(owner, _) in enclosing.iter().rev() {
-						let mut selected = object
-							.fields
-							.iter()
-							.filter_map(|(_, field)| match field {
-								FieldValue::Default(default) => Some(*default),
-								_ => None,
-							})
-							.peekable();
-						if selected.peek().is_none() {
-							break;
+					selection.clear();
+					for (_, field) in &object.fields {
+						if let FieldValue::Default(default) = field {
+							selection.push(default.0);
 						}
-						taken.entry(owner).or_default().extend(selected);
-						if default_uses.contains_key(&owner) {
-							break;
+					}
+					if !selection.is_empty() {
+						for &(owner, _) in enclosing.iter().rev() {
+							// Only taking the enclosing default can evaluate
+							// this construction, even for a local type.
+							if let Some(outer) = default_uses.get_mut(&owner) {
+								outer.nested.extend_from_slice(&selection);
+								break;
+							}
+							if let Some(group) = owners.get_mut(&selection) {
+								group.push(owner);
+							} else {
+								owners.insert(selection.clone(), vec![owner]);
+							}
 						}
 					}
 				}
@@ -457,31 +467,39 @@ impl Walker<'_> {
 				for &(decl, _) in &enclosing {
 					if let Some(entry) = declared.get_mut(&decl) {
 						entry.uses.push(found);
-					} else if let Some(keys) = default_uses.get_mut(&decl) {
-						keys.push(found);
+					} else if let Some(default) = default_uses.get_mut(&decl) {
+						default.keys.push(found);
 					}
 				}
 			}
 			stack.extend(syntax::children(&tree, node));
 		}
-		// Follow only the defaults this declaration takes. Calls and
-		// destruction already have ordinary declaration keys.
+		// Expand each selection once, including defaults taken in turn.
+		// Calls and destruction already have ordinary declaration keys.
 		let mut seen = FxHashSet::default();
-		for (owner, entry) in &mut declared {
-			if let Some(mut pending) = taken.remove(owner) {
-				seen.clear();
-				while let Some(default) = pending.pop() {
-					if !seen.insert(default) {
-						continue;
-					}
-					if let Some(keys) = default_uses.get(&default) {
-						entry.uses.extend_from_slice(keys);
-					}
-					if let Some(nested) = taken.get(&default) {
-						pending.extend_from_slice(nested);
-					}
+		let mut keys = Vec::new();
+		for (mut pending, mut declarations) in owners {
+			seen.clear();
+			keys.clear();
+			while let Some(index) = pending.pop() {
+				if seen.insert(index)
+					&& let Some(default) = default_uses.get(&NodeId(index))
+				{
+					keys.extend_from_slice(&default.keys);
+					pending.extend_from_slice(&default.nested);
 				}
 			}
+			keys.sort_unstable();
+			keys.dedup();
+			declarations.sort_unstable();
+			declarations.dedup();
+			for owner in declarations {
+				if let Some(entry) = declared.get_mut(&owner) {
+					entry.uses.extend_from_slice(&keys);
+				}
+			}
+		}
+		for entry in declared.values_mut() {
 			entry.uses.sort_unstable();
 			entry.uses.dedup();
 		}

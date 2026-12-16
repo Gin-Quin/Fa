@@ -1065,32 +1065,42 @@ fn loop_reference_origins_reach_the_write() {
 		}
 	}
 
-	// The callback first arrives at keep on round 17. Copying it does not
-	// lengthen its projection and must not stop forwarding to the call.
-	let copy = chain(17, false)
-		.replace("number: Integer", "number: Integer, read: (() => Integer)?")
-		.replace(
-			"let extra = value",
-			"let extra = Holder { slot = Part { number = 2, read = () => 1 } }",
-		)
-		.replace(
-			"for 0..18",
-			"mutable keep = Part { number = 1, read = none }\nfor 0..18",
-		)
-		.replace(
-			"bridge\n}\nconsole",
-			"bridge\nkeep = link0\n}\nconsole.log(keep.read is none)\nconsole",
+	// On round 17 a callback arrives in an empty field or replaces a
+	// different callback at an existing path. Neither grows a path.
+	for (fields, initial, incoming) in [
+		("read: (() => Integer)?", "read = none", "read = callback"),
+		(
+			"read: () => Integer, nested: Leaf",
+			"read = callback, nested = Leaf { read = () => 0 }",
+			"read = callback, nested = Leaf { read = callback }",
+		),
+	] {
+		let copy = chain(17, false)
+			.replace("type Part", "type Leaf = { read: () => Integer }\ntype Part")
+			.replace("number: Integer", &format!("number: Integer, {fields}"))
+			.replace(
+				"let extra = value",
+				&format!("function callback = () => 1\nlet extra = Holder {{ slot = Part {{ number = 2, {incoming} }} }}"),
+			)
+			.replace(
+				"for 0..18",
+				&format!("mutable keep = Part {{ number = 1, {initial} }}\nfor 0..18"),
+			)
+			.replace(
+				"bridge\n}\nconsole",
+				"bridge\nkeep = link0\n}\nconsole.log(keep.number)\nconsole",
+			);
+		let call = copy
+			.lines()
+			.position(|line| line == "touch(link0)")
+			.unwrap() as u32
+			+ 1;
+		assert_eq!(analyze(&copy).codes_on(call), ["EFF007"], "{fields}");
+		assert_eq!(
+			analyze(&copy.replace("let extra", "mutable extra")).codes(),
+			Vec::<&str>::new()
 		);
-	let call = copy
-		.lines()
-		.position(|line| line == "touch(link0)")
-		.unwrap() as u32
-		+ 1;
-	assert_eq!(analyze(&copy).codes_on(call), ["EFF007"]);
-	assert_eq!(
-		analyze(&copy.replace("let extra", "mutable extra")).codes(),
-		Vec::<&str>::new()
-	);
+	}
 
 	let source = chain(21, false);
 	let cycle = source

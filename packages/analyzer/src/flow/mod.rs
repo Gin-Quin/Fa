@@ -673,7 +673,7 @@ impl FlowState {
 			// closure already stored here can signal repeated wrapping.
 			let before = &facts.origins.get(previous).closures;
 			facts.origins.get(value).closures.iter().any(|new| {
-				!before.contains(new)
+				!before.iter().any(|old| old.projection == new.projection)
 					&& before.iter().any(|old| {
 						old.callable == new.callable && old.projection.len() < new.projection.len()
 					})

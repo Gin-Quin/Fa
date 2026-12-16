@@ -1,0 +1,7 @@
+function read = (): Integer => {
+    console.log("initialize")
+    37
+}
+let offset = read()
+function hidden = () => console.log(offset)
+export function = () => console.log("unused")

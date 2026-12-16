@@ -1,0 +1,8 @@
+type Dependency = { count: Integer, function destroy = (self) => console.log("close", self.count) }
+type Token = { code: Integer, function destroy = (self) => console.log("drop", self.code, required.count) }
+mutable items: Array<Token> = []
+let required = Dependency { count = 3 }
+export function = () mutates items => {
+    items.push(Token { code = 42 })
+    console.log("used", items.length, required.count)
+}

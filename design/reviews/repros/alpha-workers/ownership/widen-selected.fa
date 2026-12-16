@@ -1,0 +1,15 @@
+-- refused: MEM003
+type Point = { code: Integer }
+type Holder = { task: Task<Integer> }
+type Entry = Holder | Point | Integer
+
+function run = (choose: Boolean) => {
+    mutable items: Array<Entry> = []
+    mutable point = Point { code = 42 }
+    items.push(if choose { copy point } else { point })
+    point.code += 1
+    let item = items.pop()
+    if item is Point { console.log(item.code) }
+}
+run(true)
+run(false)

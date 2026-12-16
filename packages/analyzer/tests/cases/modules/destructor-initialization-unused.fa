@@ -1,0 +1,15 @@
+-- file: application/main.fa
+export function = () => console.log(count())
+-- prints: 0
+
+-- file: application/count.foreign.fa
+function read = (): Integer => {
+	console.log("unused")
+	37
+}
+let offset = read()
+type Token = { code: Integer, function destroy = (self) => console.log(self.code, offset) }
+export function = (): Integer => {
+	let empty: Array<Token> = []
+	empty.length
+}

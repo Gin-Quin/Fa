@@ -984,9 +984,14 @@ mod tests {
 	fn destructor_reads_follow_edits_in_both_package_analyses() {
 		use crate::pipeline::{self, NoSink, Options};
 
+		let module = "application/Token.foreign";
 		let main = "export function = () => play()";
-		let play =
-			"export function = () => { let value = Token { code = 42 }\nconsole.log(value) }";
+		let play = "export function = () => {
+			let empty: Array<Token> = []
+			console.log(empty.length)
+			let value = { held = Token { code = 42 } }
+			console.log(value.held)
+		}";
 		let token = "let offset = 37
 			let unused = 99
 			type Unused = { function destroy = (self) => console.log(unused) }
@@ -1002,13 +1007,13 @@ mod tests {
 		let mut previous = None;
 		for (source, expected) in [(token, 0), (edited.as_str(), 1), (token, 0)] {
 			if previous.is_some() {
-				session.update("application/Token", Arc::from(source));
+				session.update(module, Arc::from(source));
 				program = session.assemble_again(&program);
 			}
 			assert!(
 				!program.has_errors(&session),
 				"{:?}",
-				codes(&session, "application/Token")
+				codes(&session, module)
 			);
 			files[2].1 = source;
 			let texts: Vec<_> = files
@@ -1020,7 +1025,7 @@ mod tests {
 				entry: Some("application/main".into()),
 				dirty: previous
 					.as_ref()
-					.map(|_| ["application/Token".to_string()].into_iter().collect()),
+					.map(|_| [module.to_string()].into_iter().collect()),
 				..Options::default()
 			};
 			let report = pipeline::analyze_package(&mut root, &options, previous.as_ref(), &NoSink);

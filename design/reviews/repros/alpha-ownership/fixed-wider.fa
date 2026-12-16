@@ -1,0 +1,3 @@
+let count = 42
+let other: CArray<Task<Integer>, 1> | Integer = copy count
+console.log(other is Integer)

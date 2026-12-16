@@ -1,0 +1,7 @@
+type Token = { x: Integer, function destroy = (self) => console.log("drop", self.x) }
+function run = () => {
+    let a: CArray<Token, 2> = [Token { x = 1 }, Token { x = 2 }]
+    console.log("length", a.length)
+}
+run()
+console.log("done")

@@ -1,0 +1,4 @@
+type Choice = Union { Running = { job: Task<Integer> }, Idle = { count: Integer } }
+function duplicate = (value: CArray<Choice.Idle, 1>): CArray<Choice.Idle, 1> => copy value
+let jobs: CArray<Choice.Idle, 1> = [Choice.Idle { count = 42 }]
+console.log(duplicate(jobs)[0].count)

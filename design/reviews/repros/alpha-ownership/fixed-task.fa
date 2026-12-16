@@ -1,0 +1,17 @@
+async function work = (n: Integer): Integer => {
+    await Task.yield()
+    await Task.yield()
+    console.log("late", n)
+    n
+}
+async function run = () => {
+    let a: CArray<Task<Integer>, 2> = [start work(1), start work(2)]
+    console.log("length", a.length)
+}
+await run()
+await Task.yield()
+await Task.yield()
+await Task.yield()
+await Task.yield()
+await Task.yield()
+console.log("done")

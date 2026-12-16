@@ -1,0 +1,19 @@
+-- file: application/main.fa
+export function = () => play()
+-- prints: 42
+
+-- file: application/play.foreign.fa
+function load = (): Integer => {
+	console.log("init")
+	37
+}
+let offset = load()
+type Token = { code: Integer, function destroy = (self) => console.log("drop", self.code, offset) }
+type Action = {
+	run: () => Integer = () => {
+		type Local = { field: Token? = Token { code = 37 } }
+		let x = Local { field = none }
+		x.field?.code ?? 42
+	}
+}
+export function = () => console.log(Action {}.run())

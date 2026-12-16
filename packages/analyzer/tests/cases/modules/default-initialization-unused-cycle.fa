@@ -1,0 +1,12 @@
+-- file: application/answer.fa
+function read = (): Integer => answer
+type Holder = { item: Integer = read() }
+function take = (): Integer => {
+	type Data = { h: Holder = Holder {} }
+	42
+}
+export = take()
+
+-- file: application/main.fa
+export function = () => console.log(answer)
+-- prints: 42

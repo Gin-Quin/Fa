@@ -1,0 +1,29 @@
+-- file: application/main.fa
+export function = () => {
+	play()
+	override()
+}
+-- prints: initialize
+-- prints: { item = 37 }
+-- prints: { item = 42 }
+
+-- file: application/play.foreign.fa
+function read = (): Integer => {
+	console.log("initialize")
+	37
+}
+let offset = read()
+type Holder = { item: Integer = offset }
+export function = () => {
+	let data = Holder {}
+	console.log(data)
+}
+
+-- file: application/override.foreign.fa
+function read = (): Integer => {
+	console.log("unused")
+	38
+}
+let offset = read()
+type Holder = { item: Integer = offset }
+export function = () => console.log(Holder { item = 42 })

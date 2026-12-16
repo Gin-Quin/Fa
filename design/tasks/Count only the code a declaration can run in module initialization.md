@@ -27,6 +27,17 @@ Both package analyses currently report `MOD007` for the following programs. Remo
 
 The [original unused function example](../reviews/repros/alpha-drops/evaluated-uses/closure-unused-output/) checks successfully but prints `init` before `start` and `live`. Only the last two lines should print. The closure row above gives the cyclic variant.
 
+## Constructions in unevaluated code
+
+An omitted field default follows the same rule as a direct read at the construction. Both columns should print only `42`. The first three rows currently give `MOD007` and the last prints `init` before `42`.
+
+| Context | Omitted field | Direct read |
+| --- | --- | --- |
+| Caller supplies the parameter | [self-param](../reviews/repros/alpha-defaults/self-param/) | [self-param-direct](../reviews/repros/alpha-defaults/self-param-direct/) |
+| False branch | [dead](../reviews/repros/alpha-defaults/dead/) | [dead-direct](../reviews/repros/alpha-defaults/dead-direct/) |
+| Uncalled local function | [unused](../reviews/repros/alpha-defaults/unused/) | [unused-direct](../reviews/repros/alpha-defaults/unused-direct/) |
+| Overridden parameter with a side effect | [parameter-given](../reviews/repros/alpha-defaults/parameter-given/) | [parameter-given-direct](../reviews/repros/alpha-defaults/parameter-given-direct/) |
+
 ## Real cycles
 
 Keep `MOD007` and its marker when the [local function runs](../reviews/repros/alpha-drops/evaluated-uses/cycle-local-needed/) or the [call needs the default](../reviews/repros/alpha-drops/evaluated-uses/cycle-default-needed/). Check both package analysis paths.

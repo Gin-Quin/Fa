@@ -1,0 +1,5 @@
+function take = (): Integer => {
+ let h = Holder {}
+ h.item.code
+}
+export = take()

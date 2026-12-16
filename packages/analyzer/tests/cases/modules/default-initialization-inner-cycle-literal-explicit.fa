@@ -1,0 +1,16 @@
+-- file: application/answer.foreign.fa
+function read = (): Integer => answer
+type Leaf = { code: Integer = read() }
+type Action = {
+	run: () => Integer = () => {
+		type Local = { field: Leaf = Leaf { code = read() } }
+		let x = Local { field = { code = 42 } }
+		x.field.code
+	}
+}
+function take = (): Integer => Action {}.run()
+export = take()
+
+-- file: application/main.fa
+export function = () => console.log(answer)
+-- prints: 42

@@ -1,0 +1,6 @@
+function read = (): Integer => {
+ console.log("init")
+ 37
+}
+let offset = read()
+export type = { item: Integer? = offset }

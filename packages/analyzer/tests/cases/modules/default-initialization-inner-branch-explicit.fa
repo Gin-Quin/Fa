@@ -1,0 +1,18 @@
+-- file: application/main.fa
+export function = () => play()
+-- prints: 42
+
+-- file: application/play.foreign.fa
+function load = (): Integer => {
+	console.log("init")
+	37
+}
+let offset = load()
+function yes = (): Boolean => true
+type Action = {
+	run: Integer = if yes() {
+		type Local = { value: Integer = offset }
+		Local { value = 42 }.value
+	} else { 41 }
+}
+export function = () => console.log(Action {}.run)

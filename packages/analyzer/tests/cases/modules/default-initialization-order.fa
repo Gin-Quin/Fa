@@ -1,0 +1,27 @@
+-- file: application/main.fa
+let saved = library.read()
+export function = () => console.log("app", saved)
+-- prints: init 41
+-- prints: app 42
+
+-- file: library/read.foreign.fa
+function unused = (): Integer => {
+	console.log("unused")
+	17
+}
+let other = unused()
+function via = (): Integer => seed + 1
+type Packet = { number: Integer = via(), extra: Integer = other }
+type Envelope<Item> = { packet: Packet = { extra = 0 }, label: Item }
+export function = (): Integer => {
+	let fields = { label = "ready" }
+	let envelope: Envelope<String> = { ...fields }
+	envelope.packet.number
+}
+
+-- file: library/seed.foreign.fa
+function load = (number: Integer): Integer => {
+	console.log("init", number)
+	number
+}
+export = load(41)

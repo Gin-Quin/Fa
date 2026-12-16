@@ -12,9 +12,9 @@
 //!   (`program.rs`). They are collected in one pass over the tree, while it
 //!   is still there.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::analysis::{Callee, NodeFlags};
+use crate::analysis::{Callee, FieldValue, NodeFlags};
 use crate::check::Walker;
 use crate::check::modules::namespace_block;
 use crate::ids::{DeclKey, NodeId, SymbolId};
@@ -232,9 +232,20 @@ impl Walker<'_> {
 			.filter(|(_, defaults): &(NodeId, Vec<_>)| !defaults.is_empty())
 			.collect();
 		with_defaults.sort_unstable_by_key(|&(decl, _)| decl);
+		// A spread can give several types the same default expression.
+		let mut default_index = Vec::new();
+		if !with_defaults.is_empty() {
+			default_index.resize(self.tree.nodes.len(), usize::MAX);
+		}
+		let mut default_uses: Vec<Vec<DeclKey>> = Vec::with_capacity(with_defaults.len());
 		for (decl, defaults) in with_defaults {
 			let mut published = Vec::with_capacity(defaults.len());
 			for (name, default) in defaults {
+				let index = &mut default_index[default.index()];
+				if *index == usize::MAX {
+					*index = default_uses.len();
+					default_uses.push(Vec::new());
+				}
 				let value = if self.is_constant_expression(default, 0) {
 					self.quiet += 1;
 					let value = self.evaluate_at(default, default);
@@ -327,6 +338,10 @@ impl Walker<'_> {
 		let mut statics = FxHashMap::default();
 		let mut declared: FxHashMap<NodeId, Declared> = FxHashMap::default();
 		let mut uses: Vec<DeclKey> = Vec::new();
+		let mut nested = vec![Vec::<usize>::new(); default_uses.len()];
+		// Group constructions by the exact defaults they take.
+		let mut owners: FxHashMap<Vec<usize>, Vec<NodeId>> = FxHashMap::default();
+		let mut selection = Vec::new();
 		// the declarations enclosing the node visited, with the length of the
 		// stack when they end
 		let mut enclosing: Vec<(NodeId, usize)> = Vec::new();
@@ -401,6 +416,37 @@ impl Walker<'_> {
 					enclosing.push((node, stack.len()));
 				}
 			}
+			if !default_uses.is_empty() {
+				if default_index[node.index()] != usize::MAX {
+					enclosing.push((node, stack.len()));
+				}
+				if let Some(object) = self.a.object(node) {
+					selection.clear();
+					for (_, field) in &object.fields {
+						if let FieldValue::Default(default) = field {
+							let index = default_index[default.index()];
+							if index != usize::MAX {
+								selection.push(index);
+							}
+						}
+					}
+					if !selection.is_empty() {
+						for &(owner, _) in enclosing.iter().rev() {
+							// Only taking the enclosing default can evaluate
+							// this construction, even for a local type.
+							if let Some(outer) = nested.get_mut(default_index[owner.index()]) {
+								outer.extend_from_slice(&selection);
+								break;
+							}
+							if let Some(group) = owners.get_mut(&selection) {
+								group.push(owner);
+							} else {
+								owners.insert(selection.clone(), vec![owner]);
+							}
+						}
+					}
+				}
+			}
 			let used = match self.a.resolution(node) {
 				_ if self.a.has_flags(node, NodeFlags::TYPE_EXPR) => None,
 				Resolution::Local(symbol) if module_level(self, symbol) => {
@@ -422,13 +468,84 @@ impl Walker<'_> {
 				.chain(destroy)
 			{
 				uses.push(found);
-				for &(decl, _) in &enclosing {
+				// Every enclosing declaration still records the use, but
+				// only the innermost default evaluates it directly.
+				let mut recorded = false;
+				for &(decl, _) in enclosing.iter().rev() {
 					if let Some(entry) = declared.get_mut(&decl) {
 						entry.uses.push(found);
+					} else if !recorded {
+						default_uses[default_index[decl.index()]].push(found);
+						recorded = true;
 					}
 				}
 			}
 			stack.extend(syntax::children(&tree, node));
+		}
+		// Count consumers from actual selections, sharing one list per cycle.
+		let components = crate::graph::components(&nested);
+		let mut leader = vec![0; nested.len()];
+		for component in &components {
+			for &index in component {
+				leader[index] = component[0];
+			}
+		}
+		let mut consumers = vec![0usize; nested.len()];
+		for (selection, declarations) in &mut owners {
+			declarations.sort_unstable();
+			declarations.dedup();
+			for &index in selection {
+				consumers[leader[index]] += declarations.len();
+			}
+		}
+		for component in components.iter().rev() {
+			if consumers[component[0]] != 0 {
+				for &child in component.iter().flat_map(|&index| &nested[index]) {
+					consumers[leader[child]] += 1;
+				}
+			}
+		}
+		// Move the larger list to the last consumer. Keep shared lists
+		// unique so overlapping paths cannot multiply the same keys.
+		let mut seen = FxHashSet::default();
+		for component in components {
+			let owner = component[0];
+			if consumers[owner] == 0 {
+				continue;
+			}
+			let mut keys = std::mem::take(&mut default_uses[owner]);
+			for index in component {
+				keys.append(&mut default_uses[index]);
+				for &child in &nested[index] {
+					let child = leader[child];
+					consumers[child] -= 1;
+					let source = &mut default_uses[child];
+					if consumers[child] == 0 {
+						if keys.len() < source.len() {
+							std::mem::swap(&mut keys, source);
+						}
+						keys.append(source);
+					} else {
+						keys.extend_from_slice(source);
+					}
+				}
+			}
+			if consumers[owner] > 1 && keys.len() > 1 {
+				seen.clear();
+				keys.retain(|key| seen.insert(*key));
+			}
+			default_uses[owner] = keys;
+		}
+		for (selection, declarations) in owners {
+			for owner in declarations {
+				if let Some(entry) = declared.get_mut(&owner) {
+					for &index in &selection {
+						entry.uses.extend_from_slice(&default_uses[leader[index]]);
+					}
+					#[cfg(test)]
+					super::type_tests::record_default_uses(entry.uses.len());
+				}
+			}
 		}
 		for entry in declared.values_mut() {
 			entry.uses.sort_unstable();

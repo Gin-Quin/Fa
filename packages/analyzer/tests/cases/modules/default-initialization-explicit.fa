@@ -1,0 +1,9 @@
+-- file: application/main.fa
+export function = () => console.log(answer)
+-- prints: 42
+
+-- file: application/answer.fa
+function read = (): Integer => answer
+type Holder = { item: Integer = read() }
+function compute = (): Integer => Holder { item = 42 }.item
+export = compute()

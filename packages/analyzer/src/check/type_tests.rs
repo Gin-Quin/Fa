@@ -428,3 +428,119 @@ fn anonymous_unions_of_objects() {
 		["TY041"]
 	);
 }
+
+thread_local! {
+	static DEFAULT_USE_COUNTS: std::cell::RefCell<Option<Vec<usize>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn record_default_uses(count: usize) {
+	DEFAULT_USE_COUNTS.with_borrow_mut(|counts| {
+		if let Some(counts) = counts {
+			counts.push(count);
+		}
+	});
+}
+
+#[test]
+fn shared_default_copies_each_key_once_per_declaration() {
+	let source = "let delta = 1
+		type Link = { value: Integer = delta + delta }
+		function first = (): Integer => Link {}.value
+		function second = (): Integer => Link {}.value
+		export function = () => console.log(first(), second())";
+	let mut session = Session::new();
+	let file = session.set_source("main", source.into());
+	// Count before the common declaration sort removes duplicate uses.
+	DEFAULT_USE_COUNTS.set(Some(Vec::new()));
+	super::analyze(&mut session, file);
+	assert!(session.diagnostics(file).is_empty());
+	assert_eq!(DEFAULT_USE_COUNTS.take().unwrap(), [1, 1]);
+}
+
+#[test]
+fn field_default_edits_update_initialization_in_both_package_analyses() {
+	use std::sync::Arc;
+
+	use crate::CodebaseResolver;
+	use crate::pipeline::{self, NoSink, Options};
+
+	let empty = "let offset = 37
+		type Token = { code: Integer, function destroy = (self) => console.log(self.code, offset) }
+		type Holder = { items: Array<Token> = [], item: Token? = none }
+		export function = (): Integer => {
+			let holder = Holder {}
+			holder.items.length
+		}";
+	let constant = "let offset = 37
+		export type = { item: Integer = 42 }";
+	for (module, source, edited, main, opaque) in [
+		(
+			"application/count.foreign",
+			empty,
+			empty.replace("= none", "= Token { code = 42 }"),
+			"let saved = count()\nexport function = () => console.log(saved)",
+			false,
+		),
+		(
+			"application/Holder.foreign",
+			constant,
+			constant.replace("= 42", "= offset"),
+			"export function = () => console.log(Holder {})",
+			true,
+		),
+	] {
+		let mut session = Session::new();
+		let mut root = Session::new();
+		let mut previous = None;
+		let mut program = None;
+		for text in [source, &edited, source] {
+			let files = [
+				("application/main.fa".to_string(), main.to_string()),
+				(format!("{module}.fa"), text.to_string()),
+			];
+			let current = if let Some(last) = &program {
+				session.update(module, Arc::from(text));
+				session.assemble_again(last)
+			} else {
+				session.set_resolver(Box::new(CodebaseResolver::from_texts(&files, None)));
+				session.analyze_package(Some("application/main"))
+			};
+			root.set_resolver(Box::new(CodebaseResolver::from_texts(&files, None)));
+			let options = Options {
+				entry: Some("application/main".into()),
+				dirty: previous
+					.as_ref()
+					.map(|_| [module.to_string()].into_iter().collect()),
+				..Options::default()
+			};
+			let report = pipeline::analyze_package(&mut root, &options, previous.as_ref(), &NoSink);
+			let refused = opaque && text == edited;
+			assert_eq!(current.has_errors(&session), refused, "{text}");
+			assert_eq!(report.has_errors(), refused, "{text}");
+			if !opaque {
+				let mut expected = vec!["application/main"];
+				if text == edited {
+					expected.insert(0, module);
+				}
+				assert_eq!(
+					current
+						.init_order
+						.iter()
+						.map(|&(file, _)| session.module(file))
+						.collect::<Vec<_>>(),
+					expected
+				);
+				assert_eq!(
+					report
+						.init_order
+						.iter()
+						.map(|(name, _)| name.as_str())
+						.collect::<Vec<_>>(),
+					expected
+				);
+			}
+			program = Some(current);
+			previous = Some(report);
+		}
+	}
+}

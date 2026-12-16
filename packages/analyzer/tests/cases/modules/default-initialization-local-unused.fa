@@ -1,0 +1,15 @@
+-- file: application/main.fa
+export function = () => play()
+-- prints: 42
+
+-- file: application/play.foreign.fa
+function read = (): Integer => {
+	console.log("init")
+	37
+}
+let offset = read()
+type Holder = { item: Integer = offset }
+export function = () => {
+	type Data = { h: Holder = Holder {} }
+	console.log(42)
+}

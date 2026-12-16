@@ -1,0 +1,7 @@
+function read = (): Integer => {
+ console.log("init")
+ 37
+}
+let offset = read()
+type Packet<T> = { label: T, item: Integer = offset }
+export function = <T>(label: T): Packet<T> => Packet<T> { label, item = offset }

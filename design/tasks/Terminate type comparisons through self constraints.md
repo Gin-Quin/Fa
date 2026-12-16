@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Types
@@ -22,3 +22,5 @@ A [generic body](../../documentation/types/generics.md#constraints) may rely onl
 Use `type Predicate<A> = (x: A) => Boolean` and `function echo = <T: Predicate<Predicate<T>>>(x: T): Predicate<T> => x`. Compare with the unconstrained `<T>` declaration. Check the same function types written out, including an assignment in the body. At `13a1a2b7c` the constrained cases also stop the checker in standalone and both package modes. A parameter comparison can repeat after the direction of a function argument comparison reverses. Require a terminating comparison using the actual types on both sides, preserve valid conversions and keep unrelated recursive record checks working.
 
 Use two and four nested predicates as bounds, with the target containing one more or one fewer predicate. Repeat with inline function types and an optional target. The same nine checks fail to terminate on `13a1a2b7c`. Keep equal depths valid. For `T: { child: T }`, assigning `x: T` to `{ child: { child: T } }` remains valid.
+
+Test each branch independently. One unsuccessful comparison can recur within a branch of a union even when another branch succeeds. The result of that branch must not change later comparisons after the full relation succeeds. Compare cold, warm and reversed query orders. Keep the existing proof for a genuine recursive record and all its other required fields. Check literal adaptation, assignment, view and copy relations separately.

@@ -1,0 +1,4 @@
+type A<T> = Union { Next = B<T> }
+type B<U> = Union { One = C<U,Integer>, Two = C<U,A<Array<U>>> }
+type C<V,W> = { value: V }
+type Concrete = A<Integer>

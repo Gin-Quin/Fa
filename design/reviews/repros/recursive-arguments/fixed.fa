@@ -1,0 +1,4 @@
+type A<T> = Union { Next = B<T> }
+type B<U> = Union { Next = C<U,A<Integer>> }
+type C<V,W> = { value: V }
+type Concrete = A<Integer>

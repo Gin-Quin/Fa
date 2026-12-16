@@ -1,0 +1,9 @@
+type Box<V, W> = { value: V }
+type Outer<T> = {
+  type Grow<U> = Union { More = Other<U> }
+  type Other<V> = {
+    type Unused = Box<V, Grow<T>>
+    nested: { value: V }
+  }
+  type Concrete = Grow<Integer>
+}

@@ -1,0 +1,3 @@
+type A<T> = Union { Next = B<T> }
+type B<U> = Union { Next = C<U, U> }
+type C<V, W> = A<V>

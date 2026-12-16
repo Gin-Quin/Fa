@@ -1,0 +1,10 @@
+type Child = { x: Integer, function get = () => 2 }
+type Outer = {
+    x: Integer
+    type Inner = Child
+    function get = () => 1
+    function run = (self): Integer => Self.Inner.get()
+}
+let c = Child { x = 2 }
+let o = Outer { x = 1 }
+console.log(o.run())

@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Types
@@ -19,3 +19,5 @@ In the first example, remove `B.get` and keep `A.get`. Require `E-OBJ-5` for the
 Verify the lexical owner independently, then recheck the [nested selection](Retain%20the%20declaration%20that%20supplies%20nested%20type%20names.md) before closing this action.
 
 For an imported owner, compare the provider's diagnostics while its analysis is present, discard its tree, then read the current declaration through the retained interface. Check a correct result, a wrong result, an absent member and undo against fresh sessions.
+
+Exercise [a call on the child](../reviews/repros/alpha-ownership/self-inner-call.fa) where the outer type and child have identical fields. The parent at `387598abe` prints 2. A trial change keeps the outer declaration for the whole path and prints 1. When `Inner` declares its fields and function directly and the outer function is absent, the same change rejects the valid call with `E-OBJ-5`. Require 2 in both cases. The written declaration for `Self` starts the search. Each [nested selection](Retain%20the%20declaration%20that%20supplies%20nested%20type%20names.md) must supply the next owner and its bindings.

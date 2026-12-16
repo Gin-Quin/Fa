@@ -1,0 +1,5 @@
+function compute = (): Integer => {
+	function never = (): Integer => answer
+	4
+}
+export = compute()

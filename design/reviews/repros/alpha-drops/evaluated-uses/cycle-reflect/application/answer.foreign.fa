@@ -1,0 +1,2 @@
+type Token = { code: Integer, function destroy = (self) => console.log("drop", self.code, answer) }
+export = @typeToString(Type<Token { code = 25 }>)

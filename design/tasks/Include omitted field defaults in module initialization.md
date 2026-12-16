@@ -36,3 +36,5 @@ Run the [package](../reviews/repros/alpha-drops/field-default/package.fa) whose 
 ## Empty defaults
 
 The [empty defaults control](../../packages/analyzer/tests/cases/modules/destructor-initialization-unused.fa) omits both `items: Array<Token> = []` and `item: Token? = none`. Neither creates a token. Expect only `0`, without initializing the value read by its destructor. Check both package analysis paths and an edit followed by undo.
+
+[Counting evaluated code](Count%20only%20the%20code%20a%20declaration%20can%20run%20in%20module%20initialization.md) also requires distinguishing each default’s uses from those of the enclosing declaration.

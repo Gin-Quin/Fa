@@ -1,0 +1,2 @@
+function other = (): Integer => answer
+export: String = @typeToString(Type<other()>)

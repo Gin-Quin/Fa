@@ -1,0 +1,5 @@
+export function = () => {
+	console.log("start")
+	function never = (): Token => Token { code = 32 }
+	console.log("live")
+}

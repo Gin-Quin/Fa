@@ -1284,3 +1284,13 @@ The formatter keeps an [expression body](tasks/Make%20formatting%20expression%20
 The analyzer [indexes enclosing type names](tasks/Index%20enclosing%20type%20declarations%20during%20key%20construction.md) as it builds declaration keys. Each lookup resumes at the first unexamined symbol in its lexical parent. The index preserves the first declaration and sees later additions after a miss.
 
 At `15715765f`, the workspace passed 1,755 tests with nine ignored. The full reference and string comparisons, analyzer boundary, check without LLVM, 395 JavaScript runtime tests and website checks passed. The integrated compiler passed 120 pool runs across 30 builds, 201 formatting passes and 200 checks on 67 inputs, and 162 declaration checks on 54 sources. For 32, 64, 128 and 256 lookups, the analyzer decoded each enclosing type name once. All 24 native runs of the legal loop controls matched their expected output under Valgrind.
+
+## 2026-12-16 — Loop reference origins
+
+A loop now follows [reference origins](tasks/Close%20loop%20reference%20origins%20before%20accepting%20writes.md) until the existing places settle. The cutoff applies only while a pass still creates a place, advances the time or lengthens a closure path. A write through a chain of mutable references is refused however long the chain. A loop that keeps creating origins still stops at the cutoff, which [a summary at the loop head](tasks/Summarize%20growing%20reference%20origins%20at%20loop%20heads.md) must replace. A chain of 64 links takes 327 ms instead of 90 ms. Short loops cost the same.
+
+Whole-file rounds cannot settle an import cycle. Reproductions show a requirement lost beyond four files, a valid program refused for a copy seen in an early round, and interfaces that alternate or grow without end. The notes on [copy checks](tasks/Propagate%20generic%20copy%20checks%20through%20import%20cycles.md) and [blocking requirements](tasks/Propagate%20blocking%20requirements%20through%20import%20cycles.md) now ask for a fixed point over the facts of the cycle. A cycle whose interfaces [never settle](tasks/Refuse%20cyclic%20interfaces%20that%20never%20settle.md) needs a refusal.
+
+A first fix for [an edit inside a cycle](tasks/Settle%20an%20edited%20file%20with%20its%20import%20cycle.md) failed its review and stays off the trunk. The note records the nine findings with two reproductions and waits for the copy fixed point.
+
+At `e907345fb`, the workspace passed 1,759 tests with nine ignored. The analyzer boundary, check without LLVM and website checks passed.

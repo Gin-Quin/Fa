@@ -1,0 +1,3 @@
+async function produce = (): Integer => 42
+function test = (): Integer => library.left.go<Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Task<Integer>>((give) => give(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, start produce()), 10)
+export function = () => console.log(test())

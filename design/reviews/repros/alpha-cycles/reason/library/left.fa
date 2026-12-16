@@ -1,0 +1,7 @@
+export namespace = {
+    async function run = (): Integer => await right.first()
+    async function wait = (): Integer => {
+        await std.time.sleep(1)
+        42
+    }
+}

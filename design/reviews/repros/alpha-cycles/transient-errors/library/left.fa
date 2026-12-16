@@ -1,0 +1,8 @@
+export namespace = {
+    function step0 = (): Integer => try right.step1()
+    function step2 = (): Integer => try right.step3()
+    function step4 = (): Integer => try right.step5()
+    function step6 = (): Integer => try right.step7()
+    function go = (n: Integer): Integer => try right.run(n)
+    function number = (): Integer => 42
+}

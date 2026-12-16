@@ -1,0 +1,1 @@
+export = { name = "transient", targets = ["bun", "web", "wasm", "native"] }

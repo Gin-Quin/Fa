@@ -1,0 +1,4 @@
+export function = () => {
+    let n: Integer = library.a.flag
+    console.log(n)
+}

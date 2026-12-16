@@ -1,0 +1,15 @@
+export namespace = {
+    function step1 = (): Integer => try left.step2()
+    function step3 = (): Integer => try left.step4()
+    function step5 = (): Integer => try left.step6()
+    function step7 = (): Integer => try left.go(2)
+    type Failure = Errors { Failed = { count: Integer } }
+    function fail = (): Integer throws Failure => throw Failure.Failed { count = 1 }
+    function run = (n: Integer): Integer => do {
+        @if @typeToString(Type<left.number()>) != "Integer" {
+            return try fail()
+        }
+        if n == 0 { return 42 }
+        try left.go(n - 1)
+    }
+}

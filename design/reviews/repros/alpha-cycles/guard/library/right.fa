@@ -1,0 +1,4 @@
+export namespace = {
+    function enabled = (): Boolean => false
+    function step = <T>(x: T): Integer => left.step(x)
+}

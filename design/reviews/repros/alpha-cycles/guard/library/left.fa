@@ -1,0 +1,4 @@
+export namespace = {
+    function enabled = (): Boolean => right.enabled()
+    function step = <T>(x: T): Integer => right.step(x)
+}

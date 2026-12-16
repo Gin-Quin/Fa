@@ -1,0 +1,6 @@
+export namespace = {
+    function run = <T0, T1, T2, T3, T4, T5, T6, T7, T8>(x: T0?): Integer => {
+        let saved = copy x
+        left.go<T1, T2, T3, T4, T5, T6, T7, T8, T0>(none)
+    }
+}

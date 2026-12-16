@@ -1,0 +1,4 @@
+export namespace = {
+    async function first = (): Integer => await left.wait()
+    async function second = (): Integer => await left.wait()
+}

@@ -1,0 +1,1 @@
+export namespace = { static flag = if @typeToString(Type<a.flag>) == "String" { 1 } else { "x" } }

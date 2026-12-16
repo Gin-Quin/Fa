@@ -1,0 +1,2 @@
+async function produce = (): Integer => 42
+export function = () => console.log(library.left.step0(start produce()))

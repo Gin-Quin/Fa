@@ -1,0 +1,6 @@
+export function = <T>(_x: T): Integer => {
+    @if @left.enabled() {
+        let _saved = copy _x
+    }
+    42
+}

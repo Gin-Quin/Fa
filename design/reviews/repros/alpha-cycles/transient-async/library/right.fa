@@ -1,0 +1,13 @@
+export namespace = {
+    async function step1 = (): Integer => await left.step2()
+    async function step3 = (): Integer => await left.step4()
+    async function step5 = (): Integer => await left.step6()
+    async function step7 = (): Integer => await left.go(2)
+    async function run = (n: Integer): Integer => {
+        @if @typeToString(Type<left.number()>) != "Integer" {
+            await std.time.sleep(1)
+        }
+        if n == 0 { return 42 }
+        await left.go(n - 1)
+    }
+}

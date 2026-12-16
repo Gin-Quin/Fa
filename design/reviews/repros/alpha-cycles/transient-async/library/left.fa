@@ -1,0 +1,8 @@
+export namespace = {
+    async function step0 = (): Integer => await right.step1()
+    async function step2 = (): Integer => await right.step3()
+    async function step4 = (): Integer => await right.step5()
+    async function step6 = (): Integer => await right.step7()
+    async function go = (n: Integer): Integer => await right.run(n)
+    function number = (): Integer => 42
+}

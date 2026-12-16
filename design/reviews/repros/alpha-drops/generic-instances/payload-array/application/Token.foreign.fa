@@ -1,0 +1,6 @@
+function read = (): Array<Integer> => {
+	console.log("init")
+	[1, 2, 3]
+}
+let offset = read()
+export type<Item> = { code: Item, function destroy = (self) => console.log("drop", offset.length) }

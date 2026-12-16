@@ -1,0 +1,6 @@
+type Choice<Item> = Union { Empty, Full = Token<Item> }
+function make = (): Choice<Integer> => {
+	console.log("owner")
+	Choice<Integer>.Full { code = 42 }
+}
+export = make()

@@ -1,0 +1,6 @@
+export function = () => {
+	type Token<Item> = { code: Item, #pin: Integer = 0 }
+	type Choice<Item> = Union { Empty, Full = { token: Token<Item> } }
+	function inspect = (value: Choice<Integer>.Full): Integer => value.token.get()
+	console.log(inspect(Choice<Integer>.Full { token = Token<Integer> { code = 42 } }))
+}

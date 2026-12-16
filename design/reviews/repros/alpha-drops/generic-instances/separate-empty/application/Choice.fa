@@ -1,0 +1,1 @@
+export type<Item> = Union { Empty, Full = library.box.Token<Item> }

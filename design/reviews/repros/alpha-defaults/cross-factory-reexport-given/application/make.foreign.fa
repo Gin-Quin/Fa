@@ -1,0 +1,7 @@
+function read = (): Integer => {
+ console.log("init")
+ 37
+}
+let offset = read()
+type Holder = { item: Integer = offset }
+export function = (): Holder => Holder { item = 42 }

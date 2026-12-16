@@ -1,0 +1,7 @@
+use { WorkerPool } = std.concurrency
+export async function = () => {
+ mutable pool = WorkerPool<Reader> { count = 1 }
+ let task = await pool.submit((worker) => await worker.get())
+ console.log(await task)
+ pool.shutdown()
+}

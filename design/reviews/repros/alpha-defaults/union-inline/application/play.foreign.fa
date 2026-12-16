@@ -1,0 +1,10 @@
+function read = (): Integer => {
+ console.log("init")
+ 37
+}
+let offset = read()
+type Choice = Union { Empty, Full = { item: Integer = offset } }
+export function = () => {
+ let h: Choice = Choice.Full {}
+ console.log(h)
+}

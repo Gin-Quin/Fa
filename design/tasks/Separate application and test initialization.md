@@ -4,7 +4,7 @@ priority: P1
 milestone: alpha
 area: Modules
 tags: [modules, tests, javascript, native, cli]
-depends-on: ["[[Refresh program diagnostics after a module edit]]"]
+depends-on: ["[[Refresh program diagnostics after a module edit]]", "[[Carry the destructor reads of a folded field default across files]]"]
 ---
 
 # Separate application and test initialization

@@ -10,6 +10,8 @@ tags: [modules, defaults, javascript, native, tests]
 
 A construction that omits a field uses what the default expression of that field uses. A construction that gives the field does not. This applies to [initialization order and cycles](../../documentation/architecture/modules.md#module-level-values-and-initialization), including dependencies through calls and [implicit destruction](Initialize%20module%20values%20used%20by%20implicit%20destructors.md).
 
+Until [folded defaults carry destructor reads across files](Carry%20the%20destructor%20reads%20of%20a%20folded%20field%20default%20across%20files.md), this rule covers only defaults defined in the constructing file.
+
 ## Integer default
 
 Call `play()` from the exported entry of `application/main.fa` in a package with this sibling `application/play.foreign.fa`.

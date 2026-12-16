@@ -1,0 +1,1 @@
+export type = { code: Integer, function destroy = (self) => console.log("drop", self.code, seed) }

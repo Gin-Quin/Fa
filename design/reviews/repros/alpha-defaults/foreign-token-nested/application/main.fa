@@ -1,0 +1,4 @@
+export function = () => {
+ let h = Holder {}
+ console.log(h.data.item.code)
+}

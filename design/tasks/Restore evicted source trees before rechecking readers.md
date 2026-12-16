@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Analyzer
@@ -22,3 +22,18 @@ Expect one `E-TYPE-1` on the changed type and no errors after undo, with two ini
 Use the [retained interface](../parallel-pipeline.md) for assembly and restore the current source for operations that need its syntax. Verify unchanged readers, rechecked transitive readers, edited evicted sources and repeated evictions. Keep file identities, current spans, diagnostics and initializer order in agreement with clean sessions. Avoid reparsing independent files.
 
 Also check the same entry with the string input and no edit. Before eviction the sole error is `E-TYPE-1`. After evicting the reader and reassembling from the retained interfaces, `Program::has_errors` returns false on the parent. The two initializer keys remain present but the source text and rendered error are missing. Repeated eviction and assembly must preserve the text and all file diagnostics without another syntax walk.
+
+Check a call across files after changing only a compile-time flag. In `application/settings.fa` export a namespace with `static enabled = false`. In `application/answer.fa` use `export function = (): Integer => 37`. Use this entry.
+
+```fa
+export function = () => {
+    @if settings.enabled {
+        static result = @answer()
+        console.log(result)
+    } @else {
+        console.log(0)
+    }
+}
+```
+
+Evict the called file, flip the flag to true, undo and repeat. On `11a49e852` a warm check reports `AN001` on the call. A fresh check passes. Now add `console.log(37)` before returning 37 in the provider. In the entry add `function choose = (useAnswer: Boolean): Integer => { if useAnswer { return answer() } 0 }` with the final expression on its own line. Replace `@answer()` with `@choose(false)`. Require the fresh `META002` on the now active compile-time evaluation. The warm check accepts the program. With both files evicted the parent reports `MOD005`, masking both outcomes. Restoring only the reader leaves the two discrepancies. Check both cases with the provider alone evicted, the reader alone, both, neither and an explicit provider reset. A constant export stays usable from its interface.

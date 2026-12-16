@@ -1,0 +1,2 @@
+type Other = { parent: Node }
+type Node = { children: CArray<Other, 1> }

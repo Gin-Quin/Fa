@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Types
@@ -17,3 +17,5 @@ Preserve the [written declaration](../decisions.md#written-declarations-select-b
 In the first example, remove `B.get` and keep `A.get`. Require `E-OBJ-5` for the missing function. Also declare the result of `run` as `Integer` and let only one of the two functions return a string. Accept exactly the version where `B.get` returns the integer. On `a5756760d` the standalone checker accepts the missing function and chooses the opposite result. For a phantom `B<T>` whose `get` and `run` both pass through a `T`, exercise integer and string instances after constructing the equal-layout `A`. Keep the actual owner arguments and the method arguments separate.
 
 Verify the lexical owner independently, then recheck the [nested selection](Retain%20the%20declaration%20that%20supplies%20nested%20type%20names.md) before closing this action.
+
+For an imported owner, compare the provider's diagnostics while its analysis is present, discard its tree, then read the current declaration through the retained interface. Check a correct result, a wrong result, an absent member and undo against fresh sessions.

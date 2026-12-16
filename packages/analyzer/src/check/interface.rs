@@ -12,7 +12,7 @@
 //!   (`program.rs`). They are collected in one pass over the tree, while it
 //!   is still there.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::analysis::{Callee, FieldValue, NodeFlags};
 use crate::check::Walker;
@@ -238,7 +238,7 @@ impl Walker<'_> {
 		if !with_defaults.is_empty() {
 			default_index.resize(self.tree.nodes.len(), usize::MAX);
 		}
-		let mut default_uses: Vec<Vec<DeclKey>> = Vec::new();
+		let mut default_uses: Vec<FxHashSet<DeclKey>> = Vec::new();
 		let mut nested: Vec<Vec<usize>> = Vec::new();
 		for (decl, defaults) in with_defaults {
 			let mut published = Vec::with_capacity(defaults.len());
@@ -246,7 +246,7 @@ impl Walker<'_> {
 				let index = &mut default_index[default.index()];
 				if *index == usize::MAX {
 					*index = default_uses.len();
-					default_uses.push(Vec::new());
+					default_uses.push(FxHashSet::default());
 					nested.push(Vec::new());
 				}
 				let value = if self.is_constant_expression(default, 0) {
@@ -419,9 +419,7 @@ impl Walker<'_> {
 					enclosing.push((node, stack.len()));
 				}
 			}
-			// A field default also owns its subtree's uses. Keep its local
-			// expression as the key: a construction can precede the type,
-			// and a default can itself take another field's default.
+			// A construction can precede the declaration of its defaults.
 			if !default_uses.is_empty() {
 				if default_index[node.index()] != usize::MAX {
 					enclosing.push((node, stack.len()));
@@ -481,42 +479,70 @@ impl Walker<'_> {
 					if let Some(entry) = declared.get_mut(&decl) {
 						entry.uses.push(found);
 					} else if !recorded {
-						default_uses[default_index[decl.index()]].push(found);
+						default_uses[default_index[decl.index()]].insert(found);
 						recorded = true;
 					}
 				}
 			}
 			stack.extend(syntax::children(&tree, node));
 		}
-		// Complete dependencies before their readers, once even when many
-		// selections overlap. All defaults in a cycle reach the same keys.
-		let mut keys = Vec::new();
-		for component in crate::graph::components(&nested) {
-			keys.clear();
-			for &index in &component {
-				keys.extend_from_slice(&default_uses[index]);
-				for &child in &nested[index] {
-					keys.extend_from_slice(&default_uses[child]);
-				}
-			}
-			keys.sort_unstable();
-			keys.dedup();
-			for index in component {
-				default_uses[index].clone_from(&keys);
+		// Count consumers from actual selections, outward to their dependencies.
+		// The members of a cycle share one collection.
+		let components = crate::graph::components(&nested);
+		let mut representative = vec![0; nested.len()];
+		for component in &components {
+			for &index in component {
+				representative[index] = component[0];
 			}
 		}
+		let mut consumers = vec![0usize; nested.len()];
+		for &index in owners.keys().flatten() {
+			consumers[representative[index]] += 1;
+		}
+		for component in components.iter().rev() {
+			if consumers[component[0]] != 0 {
+				for &child in component.iter().flat_map(|&index| &nested[index]) {
+					consumers[representative[child]] += 1;
+				}
+			}
+		}
+		// The last consumer takes the larger allocation. A set keeps
+		// overlapping paths from multiplying the same keys.
+		for component in components {
+			let owner = component[0];
+			if consumers[owner] == 0 {
+				continue;
+			}
+			let mut keys = std::mem::take(&mut default_uses[owner]);
+			for index in component {
+				keys.extend(default_uses[index].drain());
+				for &child in &nested[index] {
+					let child = representative[child];
+					consumers[child] -= 1;
+					let source = &mut default_uses[child];
+					if consumers[child] == 0 {
+						if keys.len() < source.len() {
+							std::mem::swap(&mut keys, source);
+						}
+						keys.extend(std::mem::take(source));
+					} else {
+						keys.extend(source.iter().copied());
+					}
+				}
+			}
+			default_uses[owner] = keys;
+		}
+		let mut keys = FxHashSet::default();
 		for (selection, mut declarations) in owners {
 			keys.clear();
 			for index in selection {
-				keys.extend_from_slice(&default_uses[index]);
+				keys.extend(default_uses[representative[index]].iter().copied());
 			}
-			keys.sort_unstable();
-			keys.dedup();
 			declarations.sort_unstable();
 			declarations.dedup();
 			for owner in declarations {
 				if let Some(entry) = declared.get_mut(&owner) {
-					entry.uses.extend_from_slice(&keys);
+					entry.uses.extend(keys.iter().copied());
 				}
 			}
 		}

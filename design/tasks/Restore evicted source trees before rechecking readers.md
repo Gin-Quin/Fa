@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: todo
 priority: P1
 milestone: alpha
 area: Analyzer
@@ -39,3 +39,5 @@ export function = () => {
 Evict the called file, flip the flag to true, undo and repeat. On `11a49e852` a warm check reports `AN001` on the call. A fresh check passes. Now add `console.log(37)` before returning 37 in the provider. In the entry add `function choose = (useAnswer: Boolean): Integer => { if useAnswer { return answer() } 0 }` with the final expression on its own line. Replace `@answer()` with `@choose(false)`. Require the fresh `META002` on the now active compile-time evaluation. The warm check accepts the program. With both files evicted the parent reports `MOD005`, masking both outcomes. Restoring only the reader leaves the two discrepancies. Check both cases with the provider alone evicted, the reader alone, both, neither and an explicit provider reset. A constant export stays usable from its interface.
 
 Repeat with one more function between the entry and the definition. Evicting only that innermost file suffices. Starting with the flag enabled can hide the problem by caching the answer. Preserve valid cached results and the active evaluation when lowering needs checked syntax from an evicted file. Check [compile-time function calls](../../documentation/advanced/metaprogramming.md#compile-time-function-calls), globals, callbacks and generic arguments through shared providers. Require the exact current source even after the resolver changes. Preserve interface-only reads. A changed input without eviction belongs to [invalidation](Refresh%20compile-time%20calls%20when%20their%20inputs%20change.md).
+
+Verify the actual computed result alongside diagnostics. A callback returning 37 and a computed global of 37 must still yield 37. A shared definition returning 37 reached on both sides of an addition must yield 74. Recheck bound calls, default arguments and hidden owner arguments. Repeat after two consecutive evictions. Keep recursive evaluation bounded and preserve multiple errors without duplication or loss.

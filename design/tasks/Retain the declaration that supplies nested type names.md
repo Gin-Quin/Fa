@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Types
@@ -27,3 +27,5 @@ Check [private member access](../../documentation/getting-started/syntax-basics.
 For `Box<Item>` with field `x: Integer` and nested declaration `type Value = Item`, assign a string to `Box<Box<String>>.Value.Value`. On `13a1a2b7c` the local case gets `TY007` on the second `Value`. Exporting the intermediate child and looking up the remaining step from another file gives `TY008`. Even `Box<String>.Value` still expects `Item`. Require the actual projected argument at each step. Check one, two and three levels, local and forwarded aliases, `Integer` and `String`, and `E-TYPE-1` on the wrong value for each.
 
 Also declare `Inner` in `Box<Item>` with its own `type Value = Item` and `function echo = (input: Item): Item => input`. Set `type Alias = Box<Integer>.Inner`. Both `let value: Alias.Value = 42` and `let answer: Integer = Alias.echo(42)` must work. At the same revision the type still expects `Item` and the call cannot find `echo`. Retain the enclosing argument for this child even after an import or a second forwarding file.
+
+Verify the captured call in native builds as well as both JavaScript engines. A trial resolving the names on top of `aab22bd8b` checks the call but leaves `Item` unbound while compiling the body of `echo`. Require 42 from the integer call and the original string from a second call through `Box<String>.Inner` in the same program. Check the local declaration and the split package at both optimization levels. Preserve the order of the method's own arguments when the child declares no parameters.

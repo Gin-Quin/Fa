@@ -114,6 +114,10 @@ pub struct Places {
 }
 
 impl Places {
+	pub(crate) fn count(&self) -> usize {
+		self.places.len()
+	}
+
 	/// An empty trie.
 	pub fn new() -> Self {
 		Self::default()
@@ -652,8 +656,17 @@ impl FlowState {
 		let mut kept = next.clone();
 		kept.facts
 			.retain(|place, fact| self.fact(place) == Some(fact));
-		// reference states are finite: they reach their fixpoint unwidened
 		kept
+	}
+
+	/// A closure's path inside a stored value can grow without interning a place.
+	pub(crate) fn closure_depth(&self, facts: &FactStore) -> usize {
+		self.values
+			.iter()
+			.flat_map(|&(_, id)| &facts.origins.get(id).closures)
+			.map(|origin| origin.projection.len())
+			.max()
+			.unwrap_or(0)
 	}
 }
 

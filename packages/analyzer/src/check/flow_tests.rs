@@ -1017,3 +1017,91 @@ fn when_narrows_optionals_and_unions() {
 		Vec::<&str>::new()
 	);
 }
+
+#[test]
+fn loop_reference_origins_reach_the_write() {
+	fn chain(length: usize, reverse: bool) -> String {
+		let mut source = String::from(
+			"type Part = { number: Integer }
+			type Holder = { slot: Part }
+			function touch = (item: Part) mutates item.number => { item.number = 12 }
+			function probe = (value: Holder, flag: Boolean) => {
+				mutable box = value
+				let extra = value
+				use bridge = extra.slot\n",
+		);
+		let link = |index: usize| if reverse { length - 1 - index } else { index };
+		for index in 0..length {
+			source.push_str(&format!("mutable use link{index}: Part = box.slot\n"));
+		}
+		source.push_str(&format!(
+			"for 0..{} {{\ntouch(link{})\n",
+			length + 1,
+			link(0)
+		));
+		for index in 1..length {
+			source.push_str(&format!(
+				"reuse link{} = link{}\n",
+				link(index - 1),
+				link(index)
+			));
+		}
+		source.push_str(&format!(
+			"reuse link{} = bridge\n}}\nconsole.log(box.slot.number, flag)\n}}\n",
+			link(length - 1)
+		));
+		source
+	}
+
+	for length in [15, 16, 17, 21, 32, 64] {
+		for reverse in [false, true] {
+			let source = chain(length, reverse);
+			assert_eq!(
+				analyze(&source.replace("let extra", "mutable extra")).codes(),
+				Vec::<&str>::new(),
+				"{length} {reverse}"
+			);
+			assert_eq!(analyze(&source).codes(), ["EFF007"], "{length} {reverse}");
+		}
+	}
+
+	let source = chain(21, false);
+	let cycle = source
+		.replace("link20: Part = box.slot", "link20: Part = bridge")
+		.replace("touch(link0)", "touch(link0)\nuse previous = link0")
+		.replace("reuse link20 = bridge", "reuse link20 = previous");
+	let nested = source.replace("touch(link0)", "for 0..2 { touch(link0) }");
+	let exits = source
+		.replace("for 0..22 {\ntouch(link0)", "loop {\nif flag { break }")
+		.replace(
+			"bridge\n}\nconsole",
+			"bridge\ncontinue\n}\ntouch(link0)\nconsole",
+		);
+	for variant in [cycle, nested, exits] {
+		assert_eq!(analyze(&variant).codes(), ["EFF007"], "{variant}");
+	}
+	let dead = source.replace(
+		"reuse link20 = bridge",
+		"if false { reuse link20 = bridge }",
+	);
+	assert_eq!(analyze(&dead).codes(), ["W-BOOL-1"]);
+	for replacement in [
+		"reuse link20 = bridge\nreuse link20 = box.slot",
+		"reuse link20 = bridge\nbreak",
+	] {
+		let safe = source.replace("reuse link20 = bridge", replacement);
+		assert_eq!(analyze(&safe).codes(), Vec::<&str>::new(), "{safe}");
+	}
+}
+
+#[test]
+fn growing_loop_origins_terminate() {
+	// See “Summarize growing reference origins at loop heads”.
+	for source in [
+		include_str!("../../../../design/reviews/repros/alpha-projections/loop-fresh.fa"),
+		include_str!("../../../../design/reviews/repros/alpha-projections/loop-deeper.fa"),
+		include_str!("../../../../design/reviews/repros/alpha-projections/loop-closure.fa"),
+	] {
+		assert_eq!(analyze(source).codes(), Vec::<&str>::new());
+	}
+}

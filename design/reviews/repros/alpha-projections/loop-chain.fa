@@ -1,3 +1,4 @@
+-- refused: EFF007
 type Part = { m: Integer }
 type Holder = { slot: Part }
 type Restricted = { slot: { readonly m: Integer } }

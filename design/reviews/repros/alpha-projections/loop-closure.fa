@@ -1,0 +1,9 @@
+type Node = { read: () => Integer, next: Node? }
+function build = () => {
+	mutable tree = Node { read = () => 1, next = none }
+	for 0..5 {
+		tree = Node { read = () => 2, next = tree }
+	}
+	console.log(tree.read())
+}
+build()

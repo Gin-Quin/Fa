@@ -1,5 +1,6 @@
 ---
 status: blocked
+depends-on: ["[[Preserve union declaration versions across edits]]"]
 priority: P1
 milestone: alpha
 area: Analyzer

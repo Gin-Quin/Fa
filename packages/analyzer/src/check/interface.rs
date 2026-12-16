@@ -18,7 +18,7 @@ use crate::analysis::{Callee, NodeFlags};
 use crate::check::Walker;
 use crate::check::modules::namespace_block;
 use crate::ids::{DeclKey, NodeId, SymbolId};
-use crate::lower::copies::is_temporary;
+use crate::lower::copies::{is_temporary, result_inputs};
 use crate::modules::{Declared, KeyedDecl, Parameter, TypeFunction};
 use crate::symbols::{Resolution, ScopeKind, SymbolKind};
 use crate::syntax::{self, View};
@@ -45,8 +45,13 @@ impl Walker<'_> {
 	/// A container's element type alone (e.g. an empty array) owns nothing.
 	fn implicit_destructor(&mut self, node: NodeId) -> Option<DeclKey> {
 		let ty = self.type_of(node);
+		let ty = self.member_data(ty).unwrap_or(ty);
 		if !self.s.types.is_resource(ty)
 			|| self.a.has_flags(node, NodeFlags::TYPE_EXPR)
+			// The walk visits the inputs themselves. Asking whether each
+			// forwarding node is temporary would descend through them again.
+			|| matches!(self.view(node), View::Access { .. })
+			|| result_inputs(&self.tree, &self.a, node).is_some()
 			|| !is_temporary(&self.tree, &self.a, &self.s.types, node)
 		{
 			return None;

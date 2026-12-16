@@ -4,7 +4,7 @@ priority: P1
 milestone: alpha
 area: Ownership
 tags: [ownership, checks, recursion, tasks, tests]
-depends-on: ["[[Resolve forward function references in object field defaults]]", "[[Check ownership through fixed array items]]", "[[Resolve Self through its declaring type]]"]
+depends-on: ["[[Resolve forward function references in object field defaults]]", "[[Check ownership through fixed array items]]", "[[Resolve Self through its declaring type]]", "[[Retain the declaration that supplies nested type names]]"]
 ---
 
 # Check member bodies against complete recursive types

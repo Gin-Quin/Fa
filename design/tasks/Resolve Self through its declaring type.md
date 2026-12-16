@@ -13,3 +13,7 @@ tags: [types, methods, checks, generics, tests]
 [Select a nested type](../reviews/repros/alpha-ownership/self-nested.fa). Require `B.Inner`, an integer, and output 2. The checker instead expects `A.Inner`, a string, and reports `E-TYPE-1`. Retire that marker on correction.
 
 Preserve the [written declaration](../decisions.md#written-declarations-select-behavior) and generic bindings for [methods and associated functions](../../documentation/functions/defining-functions.md#methods-and-function-pointers). Check exact resolved declarations, missing members, shadowing, aliases, generic instances, both declaration orders and both orders of first use. Check fresh and reused analysis after editing and undoing a member.
+
+In the first example, remove `B.get` and keep `A.get`. Require `E-OBJ-5` for the missing function. Also declare the result of `run` as `Integer` and let only one of the two functions return a string. Accept exactly the version where `B.get` returns the integer. On `a5756760d` the standalone checker accepts the missing function and chooses the opposite result. For a phantom `B<T>` whose `get` and `run` both pass through a `T`, exercise integer and string instances after constructing the equal-layout `A`. Keep the actual owner arguments and the method arguments separate.
+
+Verify the lexical owner independently, then recheck the [nested selection](Retain%20the%20declaration%20that%20supplies%20nested%20type%20names.md) before closing this action.

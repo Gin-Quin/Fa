@@ -1,5 +1,6 @@
 ---
 status: blocked
+depends-on: ["[[Respect proved named alternatives in ownership checks]]", "[[Check the value copied before widening]]"]
 priority: P1
 milestone: alpha
 area: Ownership

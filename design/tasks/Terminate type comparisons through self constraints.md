@@ -1,5 +1,5 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Types
@@ -26,3 +26,17 @@ Use two and four nested predicates as bounds, with the target containing one mor
 Test each branch independently. One unsuccessful comparison can recur within a branch of a union even when another branch succeeds. The result of that branch must not change later comparisons after the full relation succeeds. Compare cold, warm and reversed query orders. Keep the existing proof for a genuine recursive record and all its other required fields. Check literal adaptation, assignment, view and copy relations separately.
 
 Measure a chain of 1,024 parameters, each bounded by the previous parameter, with the first bounded by `Integer`. Compare the first and repeated queries, small unrelated declarations and circular constraints. Avoid scanning every active comparison again at each bound.
+
+Use the following two-field pattern and grow it by giving each additional field its own name and extra record.
+
+```fa
+type Predicate<A> = (x: A) => Boolean
+type Choices<T> = { f0: Predicate<T> } | { f1: Predicate<T> }
+type Bound<T> = {
+    f0: Predicate<Choices<T> | { z0: Integer }>
+    f1: Predicate<Choices<T> | { z1: Integer }>
+}
+function echo = <T: Bound<T>>(x: T): Choices<T> => x
+```
+
+With eight fields, the trial at `1e68edfc2` reaches only nine distinct comparisons of a bound but visits them 876,809 times, even on a repeated query. Optimized checking grows from about 165 ms for seven fields to 1.7 seconds for eight. Require `E-TYPE-1` on the return without enumerating the orders in which alternatives can be tried. Also test an independent matching field, earlier and later in the union, and a nonrecursive control. Reusing an unfinished failure must never rule out a valid alternative.

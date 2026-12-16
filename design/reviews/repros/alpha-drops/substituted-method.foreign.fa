@@ -1,0 +1,3 @@
+type Token<Item> = { code: Item, function get = (self): Item => self.code, function destroy = (self) => {} }
+type Choice<Item> = Union { Empty, Full = { token: Token<Item> } }
+function inspect = (value: Choice<Integer>.Full): Integer => value.token.get()

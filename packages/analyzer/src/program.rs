@@ -1039,6 +1039,109 @@ mod tests {
 	}
 
 	#[test]
+	fn substituted_resource_initializes_only_the_selected_payload() {
+		let choice = "type Choice<Item> = Union { Empty, Full = Token<Item> }";
+		let alternatives = "type Choice<Item> = Union { Full = Token<Item>, Other = Twin<Item> }";
+		let token = "let offset = 37
+			export type<Item> = { code: Item, function destroy = (self) => console.log(offset) }";
+		let array = "let offset = [1, 2, 3]
+			export type<Item> = { code: Item, function destroy = (self) => console.log(offset.length) }";
+		let full = "Choice<Integer>.Full { code = 42 }";
+		let list = "[Choice<Integer>.Full { code = 42 }]";
+		let empty = "Choice<Integer>.Empty";
+		let alias = "type Unused = Token<Integer>";
+		for (declaration, spelling, value, resource) in [
+			(choice, "", full, token),
+			(choice, "", full, array),
+			(choice, alias, full, token),
+			(choice, "type Unused = Token<String>", full, token),
+			(choice, "", list, token),
+			(alternatives, "", full, token),
+			("", "", full, token),
+			(choice, "", empty, token),
+			(choice, alias, empty, token),
+		] {
+			let play =
+				format!("{spelling}\n{declaration}\nexport function = () => console.log({value})");
+			let mut files = vec![
+				("application/main.fa", "export function = () => play()"),
+				("application/play.fa", &play),
+				("application/Token.foreign.fa", resource),
+				("application/Twin.foreign.fa", token),
+			];
+			if declaration.is_empty() {
+				files.push((
+					"application/Choice.fa",
+					"export type<Item> = Union { Empty, Full = Token<Item> }",
+				));
+			}
+			let (session, program) = package(&files);
+			assert!(!program.has_errors(&session), "{play}");
+			let order: Vec<_> = program
+				.init_order
+				.iter()
+				.map(|&(file, _)| session.module(file))
+				.collect();
+			let expected = (value != empty).then_some("application/Token.foreign");
+			assert_eq!(order, expected.as_slice(), "{play}");
+		}
+		let owner = format!("{choice}\nexport = {full}");
+		let (session, program) = package(&[
+			(
+				"application/main.fa",
+				"export function = () => console.log(owner)",
+			),
+			("application/owner.fa", &owner),
+			("application/Token.foreign.fa", token),
+		]);
+		assert!(!program.has_errors(&session));
+		let order: Vec<_> = program
+			.init_order
+			.iter()
+			.map(|&(file, _)| session.module(file))
+			.collect();
+		assert_eq!(order, ["application/Token.foreign", "application/owner"]);
+	}
+
+	#[test]
+	fn substituted_resource_cycle_is_independent_of_aliases() {
+		for spelling in [
+			"",
+			"type Unused = Token<Integer>",
+			"type Unused = Token<String>",
+		] {
+			for value in [
+				"Choice<Integer>.Full { code = 42 }",
+				"Choice<Integer>.Empty",
+			] {
+				let answer = format!(
+					"{spelling}
+					type Token<Item> = {{ code: Item, function destroy = (self) => console.log(answer) }}
+					type Choice<Item> = Union {{ Empty, Full = Token<Item> }}
+					function compute = (): Integer => {{
+						let _value = {value}
+						4
+					}}
+					export = compute()"
+				);
+				let (session, _) = package(&[
+					(
+						"application/main.fa",
+						"export function = () => console.log(answer)",
+					),
+					("application/answer.foreign.fa", &answer),
+				]);
+				let expected = value.contains("Full").then_some("MOD007");
+				assert_eq!(
+					codes(&session, "application/answer.foreign"),
+					expected.as_slice(),
+					"{answer}"
+				);
+			}
+		}
+	}
+
+	#[test]
 	fn initialization_follows_dependencies() {
 		let (session, program) = package(&[
 			("library/a.fa", "export = b + c\n"),

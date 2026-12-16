@@ -1,0 +1,16 @@
+-- file: application/main.fa
+export function = () => play()
+-- prints: Choice.Full { code = 60 }
+-- prints: drop 60 3
+
+-- file: application/Token.foreign.fa
+function read = (): Array<Integer> => [1, 2, 3]
+let offset = read()
+export type = { code: Integer, function destroy = (self) => console.log("drop", self.code, offset.length) }
+
+-- file: application/play.fa
+type Choice = Union { Empty, Full = Token }
+export function = () => {
+	let value: Choice = Choice.Full { code = 60 }
+	console.log(value)
+}

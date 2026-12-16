@@ -464,11 +464,15 @@ impl Walker<'_> {
 				.chain(destroy)
 			{
 				uses.push(found);
-				for &(decl, _) in &enclosing {
+				// Every enclosing declaration still records the use, but
+				// only the innermost default evaluates it directly.
+				let mut recorded = false;
+				for &(decl, _) in enclosing.iter().rev() {
 					if let Some(entry) = declared.get_mut(&decl) {
 						entry.uses.push(found);
-					} else if let Some(default) = default_uses.get_mut(&decl) {
+					} else if !recorded && let Some(default) = default_uses.get_mut(&decl) {
 						default.keys.push(found);
+						recorded = true;
 					}
 				}
 			}

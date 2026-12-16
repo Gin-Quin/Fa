@@ -37,7 +37,7 @@ use crate::diagnostics::codes::types::TY008;
 use crate::diagnostics::codes::values::E_DECL_1;
 use crate::ids::{DeclKey, ModuleId, NodeId, ScopeId, Sym, SymbolId, TypeId};
 use crate::modules::{Exported, FileRole, ModuleEntry};
-use crate::symbols::{DeclState, Resolution, ScopeKind, Symbol, SymbolKind};
+use crate::symbols::{DeclState, Resolution, ScopeKind, Symbol, SymbolKind, SymbolTable};
 use crate::syntax::{self, BindingKind, Name, NodeList, View};
 
 /// What a proxy symbol stands for.
@@ -60,6 +60,42 @@ pub(crate) enum Proxy {
 		decl: NodeId,
 		key: DeclKey,
 	},
+}
+
+/// First type name for each body in one lexical parent. Its symbol list
+/// can grow after a miss, so only the consumed prefix is indexed.
+#[derive(Default, Debug)]
+struct TypeBodyNames {
+	consumed: usize,
+	names: FxHashMap<NodeId, Sym>,
+}
+
+impl TypeBodyNames {
+	fn lookup(
+		&mut self,
+		tree: &fa_parser::TypedSyntaxTree,
+		symbols: &SymbolTable,
+		parent: ScopeId,
+		owner: NodeId,
+	) -> Option<Sym> {
+		if let Some(&name) = self.names.get(&owner) {
+			return Some(name);
+		}
+		for &id in &symbols.scope(parent).symbols[self.consumed..] {
+			self.consumed += 1;
+			let symbol = symbols.symbol(id);
+			if symbol.kind == SymbolKind::Type
+				&& let View::TypeDecl { value, .. } | View::ExportType { value, .. } =
+					syntax::view(tree, symbol.decl_node)
+			{
+				self.names.entry(value).or_insert(symbol.name);
+				if value == owner {
+					return Some(symbol.name);
+				}
+			}
+		}
+		None
+	}
 }
 
 /// The module state of a walk.
@@ -94,6 +130,7 @@ pub(crate) struct ModuleState {
 	pub namespace_blocks: FxHashMap<NodeId, NodeId>,
 	/// The symbol of each declaration key given (`Walker::symbol_key`).
 	pub keyed: FxHashMap<DeclKey, SymbolId>,
+	type_body_names: FxHashMap<ScopeId, TypeBodyNames>,
 	/// The next owner node of a proxy member scope (counting down from the top).
 	next_owner: u32,
 }
@@ -614,13 +651,14 @@ impl Walker<'_> {
 			if matches!(info.kind, ScopeKind::Module | ScopeKind::Imports) || depth > 64 {
 				break;
 			}
+			let (owner, parent) = (info.owner, info.parent);
 			if let Some(name) = self
-				.owner_name(info.owner)
-				.or_else(|| self.type_body_name(info.owner, info.parent))
+				.owner_name(owner)
+				.or_else(|| self.type_body_name(owner, parent))
 			{
 				names.push(name);
 			}
-			scope = info.parent;
+			scope = parent;
 			depth += 1;
 		}
 		names.reverse();
@@ -652,20 +690,13 @@ impl Walker<'_> {
 	/// The name of the type whose body is `owner`, declared in `parent`: the
 	/// declarations inside a type are keyed under its name (`Farm.Error`,
 	/// which a C header names `farm_FarmError`).
-	pub(super) fn type_body_name(&self, owner: NodeId, parent: Option<ScopeId>) -> Option<Sym> {
+	pub(super) fn type_body_name(&mut self, owner: NodeId, parent: Option<ScopeId>) -> Option<Sym> {
 		let parent = parent?;
-		self.a
-			.symbols
-			.scope(parent)
-			.symbols
-			.iter()
-			.map(|&symbol| self.a.symbols.symbol(symbol))
-			.filter(|symbol| symbol.kind == SymbolKind::Type)
-			.find(|symbol| match syntax::view(&self.tree, symbol.decl_node) {
-				View::TypeDecl { value, .. } | View::ExportType { value, .. } => value == owner,
-				_ => false,
-			})
-			.map(|symbol| symbol.name)
+		self.modules
+			.type_body_names
+			.entry(parent)
+			.or_default()
+			.lookup(&self.tree, &self.a.symbols, parent, owner)
 	}
 
 	/// The name of the declaration owning a scope (a namespace's block, a
@@ -1883,5 +1914,47 @@ impl Walker<'_> {
 		data.ty = ty;
 		data.state = DeclState::Done;
 		self.modules.aliases.insert(symbol, target);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::symbols::SymbolTable;
+
+	#[test]
+	fn enclosing_types_follow_the_first_declaration_through_appends() {
+		let (session, file) = crate::analyze_source("type A = {}\ntype B = {}\ntype C = {}\n");
+		let tree = session.tree(file);
+		let declarations = session.analysis(file).symbols.symbols();
+		let body = |index: usize| {
+			let View::TypeDecl { value, .. } = syntax::view(tree, declarations[index].decl_node)
+			else {
+				unreachable!()
+			};
+			value
+		};
+		let mut symbols = SymbolTable::new();
+		let parent = symbols.scope_for(NodeId(0), None, ScopeKind::Module);
+		let mut names = TypeBodyNames::default();
+		let mut other = declarations[0].clone();
+		other.kind = SymbolKind::Let;
+		symbols.declare(parent, other);
+		let mut duplicate = declarations[0].clone();
+		duplicate.name = declarations[1].name;
+		symbols.declare(parent, declarations[0].clone());
+		symbols.declare(parent, duplicate);
+		symbols.declare(parent, declarations[1].clone());
+		for (index, consumed) in [(0, 2), (0, 2), (2, 4), (2, 4), (1, 4), (0, 4)] {
+			let expected = (index < 2).then_some(declarations[index].name);
+			assert_eq!(names.lookup(tree, &symbols, parent, body(index)), expected);
+			assert_eq!(names.consumed, consumed);
+		}
+		symbols.declare(parent, declarations[2].clone());
+		assert_eq!(
+			names.lookup(tree, &symbols, parent, body(2)),
+			Some(declarations[2].name)
+		);
+		assert_eq!(names.consumed, 5);
 	}
 }

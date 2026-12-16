@@ -752,3 +752,69 @@ fn containers_keep_nested_copy_witnesses_private_across_edits() {
 		}
 	}
 }
+
+#[test]
+fn enclosing_type_keys_survive_provider_edits() {
+	let provider = "library/Farm";
+	let main = "application/main";
+	let farm = "export type = {
+	failure: Error?
+	type Error = Errors { Empty }
+	function read = (self): Integer => 1
+}
+";
+	let shifted = format!("type Hidden = {{ value: Integer }}\n{farm}");
+	let changed = shifted.replace("Integer => 1", "String => \"one\"");
+	let mut files = vec![
+		("library/Farm.fa".into(), farm.to_string()),
+		("library/answer.fa".into(), "export = 42\n".into()),
+		("library/other.fa".into(), "export = answer + 1\n".into()),
+		(
+			"application/main.fa".into(),
+			"export function = () => console.log(library.Farm {}.read())\n".into(),
+		),
+	];
+	let mut session = Session::new();
+	session.types.syms.intern("perturb");
+	let mut previous = None;
+	let mut original = None;
+	for (step, text) in [farm, &shifted, &changed, &shifted, farm]
+		.into_iter()
+		.enumerate()
+	{
+		files[0].1 = text.into();
+		let report = recheck(&mut session, &files, previous.as_ref(), provider, step);
+		assert!(!report.has_errors(), "{}", outputs(&session, &report));
+		assert_eq!(
+			report.module(main).unwrap().analyzed,
+			matches!(step, 0 | 2 | 3)
+		);
+		assert_eq!(report.module("library/other").unwrap().analyzed, step == 0);
+		let types = TypeStore::view(session.types.global());
+		let interface = report.interface(&session, provider).unwrap();
+		for path in ["Farm", "Farm.Error", "Farm.read", "Farm.read.self"] {
+			let (&key, declaration) = interface
+				.keys
+				.iter()
+				.find(|(key, _)| {
+					let data = types.decl_key_data(**key);
+					types
+						.sym_list(data.names)
+						.iter()
+						.map(|&name| types.syms.resolve(name))
+						.eq(path.split('.'))
+				})
+				.unwrap();
+			let data = types.decl_key_data(key);
+			assert_eq!(types.module_path(data.module), provider);
+			assert_eq!(data.disambiguator, 0);
+			assert_eq!(interface.node_of(key), Some(declaration.node));
+			if path == "Farm.read" {
+				let (first, node) = *original.get_or_insert((key, declaration.node));
+				assert_eq!(first, key);
+				assert_eq!(declaration.node == node, matches!(step, 0 | 4));
+			}
+		}
+		previous = Some(report);
+	}
+}

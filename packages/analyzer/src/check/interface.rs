@@ -237,7 +237,7 @@ impl Walker<'_> {
 		if !with_defaults.is_empty() {
 			default_index.resize(self.tree.nodes.len(), usize::MAX);
 		}
-		let mut default_uses: Vec<Vec<DeclKey>> = Vec::new();
+		let mut default_uses: Vec<Vec<DeclKey>> = Vec::with_capacity(with_defaults.len());
 		for (decl, defaults) in with_defaults {
 			let mut published = Vec::with_capacity(defaults.len());
 			for (name, default) in defaults {

@@ -1,0 +1,8 @@
+type Node = { number: Integer, next: Node? }
+function descend = (tree: Node) => {
+	mutable use current: Node = tree
+	while current.next != none {
+		reuse current = current.next
+	}
+	console.log(current.number)
+}

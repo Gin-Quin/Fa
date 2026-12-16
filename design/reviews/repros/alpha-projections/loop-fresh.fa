@@ -1,0 +1,10 @@
+type Node = { number: Integer }
+function create = () => {
+	mutable items: Pool<Node> = []
+	mutable use current = items.add({ number = 0 })
+	for i in 1..10 {
+		reuse current = items.add({ number = i })
+	}
+	console.log(current.number)
+}
+create()

@@ -1,0 +1,55 @@
+type Part = { m: Integer }
+type Holder = { slot: Part }
+function touch = (item: Part) mutates item.m => { item.m = 12 }
+function probe = (value: Holder, flag: Boolean) => {
+	mutable box = value
+	mutable extra = value
+	use bridge = extra.slot
+	mutable use link0: Part = box.slot
+	mutable use link1: Part = box.slot
+	mutable use link2: Part = box.slot
+	mutable use link3: Part = box.slot
+	mutable use link4: Part = box.slot
+	mutable use link5: Part = box.slot
+	mutable use link6: Part = box.slot
+	mutable use link7: Part = box.slot
+	mutable use link8: Part = box.slot
+	mutable use link9: Part = box.slot
+	mutable use link10: Part = box.slot
+	mutable use link11: Part = box.slot
+	mutable use link12: Part = box.slot
+	mutable use link13: Part = box.slot
+	mutable use link14: Part = box.slot
+	mutable use link15: Part = box.slot
+	mutable use link16: Part = box.slot
+	mutable use link17: Part = box.slot
+	mutable use link18: Part = box.slot
+	mutable use link19: Part = box.slot
+	mutable use link20: Part = box.slot
+	for 0..30 {
+		touch(link0)
+		reuse link0 = link1
+		reuse link1 = link2
+		reuse link2 = link3
+		reuse link3 = link4
+		reuse link4 = link5
+		reuse link5 = link6
+		reuse link6 = link7
+		reuse link7 = link8
+		reuse link8 = link9
+		reuse link9 = link10
+		reuse link10 = link11
+		reuse link11 = link12
+		reuse link12 = link13
+		reuse link13 = link14
+		reuse link14 = link15
+		reuse link15 = link16
+		reuse link16 = link17
+		reuse link17 = link18
+		reuse link18 = link19
+		reuse link19 = link20
+		reuse link20 = bridge
+	}
+	console.log(box.slot.m, flag) -- prints: 12 true
+}
+probe(Holder { slot = Part { m = 3 } }, true)

@@ -409,6 +409,7 @@ impl Walker<'_> {
 		let mut narrowing = 0u32;
 		loop {
 			self.push_flow_buffer();
+			let places_before = self.places.count();
 			self.body.flow = head.fork();
 			// a name declared in the loop is a new one in each round (MEM002)
 			if let Some(node) = node {
@@ -470,10 +471,17 @@ impl Walker<'_> {
 				let limit = |place: PlaceId| place_limit(places, symbols, types, place);
 				head.widen(&joined, &mut self.facts, limit)
 			};
-			if next == head || rounds > 2 * WIDENING_CAP {
+			// Forwarding among existing places can take one round per binding.
+			// Keep the cutoff only for growing paths and fresh identities
+			// (see “Summarize growing reference origins at loop heads”).
+			let growing = rounds > 2 * WIDENING_CAP
+				&& (self.places.count() != places_before
+					|| next.time != head.time
+					|| head.closure_paths_grow(&next, &self.facts));
+			if next == head || growing {
 				// widened: the bounds a widening sent to the type's limits may
 				// come back (`while i < 10 { i += 1 }` ends with `i == 10`)
-				if rounds > 1 && rounds <= 2 * WIDENING_CAP {
+				if rounds > 1 && !growing {
 					let mut narrowed = self.join_states(&entry, &end);
 					for state in &continues {
 						narrowed = self.join_states(&narrowed, state);

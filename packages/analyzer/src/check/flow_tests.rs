@@ -1017,3 +1017,197 @@ fn when_narrows_optionals_and_unions() {
 		Vec::<&str>::new()
 	);
 }
+
+#[test]
+fn loop_reference_origins_reach_the_write() {
+	fn chain(length: usize, reverse: bool) -> String {
+		let mut source = String::from(
+			"type Part = { number: Integer }
+			type Holder = { slot: Part }
+			function touch = (item: Part) mutates item.number => { item.number = 12 }
+			function probe = (value: Holder, flag: Boolean) => {
+				mutable box = value
+				let extra = value
+				use bridge = extra.slot\n",
+		);
+		let link = |index: usize| if reverse { length - 1 - index } else { index };
+		for index in 0..length {
+			source.push_str(&format!("mutable use link{index}: Part = box.slot\n"));
+		}
+		source.push_str(&format!(
+			"for 0..{} {{\ntouch(link{})\n",
+			length + 1,
+			link(0)
+		));
+		for index in 1..length {
+			source.push_str(&format!(
+				"reuse link{} = link{}\n",
+				link(index - 1),
+				link(index)
+			));
+		}
+		source.push_str(&format!(
+			"reuse link{} = bridge\n}}\nconsole.log(box.slot.number, flag)\n}}\n",
+			link(length - 1)
+		));
+		source
+	}
+
+	for length in [15, 16, 17, 21, 32, 64] {
+		for reverse in [false, true] {
+			let source = chain(length, reverse);
+			assert_eq!(
+				analyze(&source.replace("let extra", "mutable extra")).codes(),
+				Vec::<&str>::new(),
+				"{length} {reverse}"
+			);
+			assert_eq!(analyze(&source).codes(), ["EFF007"], "{length} {reverse}");
+		}
+	}
+
+	// On round 17 a callback arrives in an empty field or replaces a
+	// different callback at an existing path. Neither grows a path.
+	for (fields, initial, incoming) in [
+		("read: (() => Integer)?", "read = none", "read = callback"),
+		(
+			"read: () => Integer, nested: Leaf",
+			"read = callback, nested = Leaf { read = () => 0 }",
+			"read = callback, nested = Leaf { read = callback }",
+		),
+	] {
+		let copy = chain(17, false)
+			.replace("type Part", "type Leaf = { read: () => Integer }\ntype Part")
+			.replace("number: Integer", &format!("number: Integer, {fields}"))
+			.replace(
+				"let extra = value",
+				&format!("function callback = () => 1\nlet extra = Holder {{ slot = Part {{ number = 2, {incoming} }} }}"),
+			)
+			.replace(
+				"for 0..18",
+				&format!("mutable keep = Part {{ number = 1, {initial} }}\nfor 0..18"),
+			)
+			.replace(
+				"bridge\n}\nconsole",
+				"bridge\nkeep = link0\n}\nconsole.log(keep.number)\nconsole",
+			);
+		let call = copy
+			.lines()
+			.position(|line| line == "touch(link0)")
+			.unwrap() as u32
+			+ 1;
+		assert_eq!(analyze(&copy).codes_on(call), ["EFF007"], "{fields}");
+		assert_eq!(
+			analyze(&copy.replace("let extra", "mutable extra")).codes(),
+			Vec::<&str>::new()
+		);
+	}
+
+	let source = chain(21, false);
+	let cycle = source
+		.replace("link20: Part = box.slot", "link20: Part = bridge")
+		.replace("touch(link0)", "touch(link0)\nuse previous = link0")
+		.replace("reuse link20 = bridge", "reuse link20 = previous");
+	let nested = source.replace("touch(link0)", "for 0..2 { touch(link0) }");
+	let exits = source
+		.replace("for 0..22 {\ntouch(link0)", "loop {\nif flag { break }")
+		.replace(
+			"bridge\n}\nconsole",
+			"bridge\ncontinue\n}\ntouch(link0)\nconsole",
+		);
+	for variant in [cycle, nested, exits] {
+		assert_eq!(analyze(&variant).codes(), ["EFF007"], "{variant}");
+	}
+	let dead = source.replace(
+		"reuse link20 = bridge",
+		"if false { reuse link20 = bridge }",
+	);
+	assert_eq!(analyze(&dead).codes(), ["W-BOOL-1"]);
+	for replacement in [
+		"reuse link20 = bridge\nreuse link20 = box.slot",
+		"reuse link20 = bridge\nbreak",
+	] {
+		let safe = source.replace("reuse link20 = bridge", replacement);
+		assert_eq!(analyze(&safe).codes(), Vec::<&str>::new(), "{safe}");
+	}
+}
+
+#[test]
+fn growing_loop_origins_terminate() {
+	// See “Summarize growing reference origins at loop heads”.
+	for source in [
+		include_str!("../../../../design/reviews/repros/alpha-projections/loop-fresh.fa"),
+		include_str!("../../../../design/reviews/repros/alpha-projections/loop-deeper.fa"),
+		include_str!("../../../../design/reviews/repros/alpha-projections/loop-closure.fa"),
+	] {
+		assert_eq!(analyze(source).codes(), Vec::<&str>::new());
+	}
+}
+
+#[test]
+fn loop_forwards_existing_field_paths() {
+	let mut source = String::from("type Part0 = { number: Integer }\n");
+	for index in 1..=20 {
+		source.push_str(&format!(
+			"type Part{index} = {{ slot: Part{} }}\n",
+			index - 1
+		));
+	}
+	source.push_str(
+		"function touch = (item: Part0) mutates item.number => { item.number = 12 }
+		function probe = (value: Part20) => {
+			mutable box = value
+			let extra = value\n",
+	);
+	// Evaluate the entire path first so each forwarded prefix already exists.
+	source.push_str(&format!(
+		"console.log(extra{}.number)\n",
+		".slot".repeat(20)
+	));
+	for index in 0..20 {
+		source.push_str(&format!(
+			"mutable use link{index}: Part{index} = box{}\n",
+			".slot".repeat(20 - index)
+		));
+	}
+	source.push_str("for 0..30 {\n");
+	let call = source.lines().count() as u32 + 1;
+	source.push_str("touch(link0)\n");
+	for index in 0..19 {
+		source.push_str(&format!("reuse link{index} = link{}.slot\n", index + 1));
+	}
+	source.push_str("reuse link19 = extra.slot\n}\n}\n");
+	assert_eq!(analyze(&source).codes_on(call), ["EFF007"]);
+	assert_eq!(
+		analyze(&source.replace("let extra", "mutable extra")).codes(),
+		Vec::<&str>::new()
+	);
+}
+
+#[test]
+fn unrelated_deeper_closure_does_not_hide_loop_growth() {
+	use crate::flow::{FactStore, FlowState, Step, values};
+	use crate::ids::PlaceId;
+
+	let mut facts = FactStore::new();
+	let stored = |facts: &mut FactStore, paths: &[(usize, usize)]| {
+		let mut value = values::ValueOrigins::owned();
+		for &(node, depth) in paths {
+			value.closures.push(values::ClosureOrigin {
+				projection: vec![Step::Child; depth],
+				callable: values::CallableOrigin::Local(NodeId::new(node)),
+			});
+		}
+		facts.origins.intern(value)
+	};
+	for mut paths in [vec![], vec![(0, 129)]] {
+		let mut head = FlowState::new();
+		head.values
+			.push((PlaceId(0), stored(&mut facts, &[(0, 129)])));
+		paths.push((1, 17));
+		head.values.push((PlaceId(1), stored(&mut facts, &paths)));
+		let mut next = head.clone();
+		paths.push((1, 18));
+		next.values[1].1 = stored(&mut facts, &paths);
+		assert!(head.closure_paths_grow(&next, &facts));
+	}
+}

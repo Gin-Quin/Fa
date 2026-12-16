@@ -1,0 +1,22 @@
+---
+status: todo
+priority: P1
+milestone: alpha
+area: Analyzer
+tags: [analyzer, incremental, modules, tests]
+---
+
+# Restore evicted source trees before rechecking readers
+
+Analyze a package with `export = 37` in `application/b.fa`. Use the following entry in `application/main.fa`.
+
+```fa
+let result: Integer = b
+export function = () => console.log(result)
+```
+
+Call [Session::forget_tree](../../packages/analyzer/src/session.rs) on the entry. Change only `b.fa` to `export = "abc"`. Update the resolver, call [Session::update](../../packages/analyzer/src/program.rs) for `application/b`, analyze the package again on the same session, then undo the change in the same way.
+
+Expect one `E-TYPE-1` on the changed type and no errors after undo, with two initializer keys in both states. On `5e54b9bd3` the reused session gives `MOD005` and an empty initialization order in both states. Starting with the string gives the same error after either edit. Evicting both trees also fails. Evicting only the edited file or keeping both trees agrees with fresh runs.
+
+Use the [retained interface](../parallel-pipeline.md) for assembly and restore the current source for operations that need its syntax. Verify unchanged readers, rechecked transitive readers, edited evicted sources and repeated evictions. Keep file identities, current spans, diagnostics and initializer order in agreement with clean sessions. Avoid reparsing independent files.

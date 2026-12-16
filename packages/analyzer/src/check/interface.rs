@@ -12,7 +12,7 @@
 //!   (`program.rs`). They are collected in one pass over the tree, while it
 //!   is still there.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use crate::analysis::{Callee, FieldValue, NodeFlags};
 use crate::check::Walker;
@@ -216,12 +216,6 @@ impl Walker<'_> {
 		// the default values of the fields of the types, evaluated once here
 		// when they are constant expressions (the typed literals of other
 		// files fill them in: `FieldValue::Constant`)
-		#[derive(Default)]
-		struct DefaultUses {
-			keys: Vec<DeclKey>,
-			nested: Vec<u32>,
-		}
-		let mut default_uses: FxHashMap<NodeId, DefaultUses> = FxHashMap::default();
 		let mut field_defaults: FxHashMap<NodeId, Vec<_>> = FxHashMap::default();
 		let mut with_defaults: Vec<(NodeId, Vec<(crate::ids::Sym, NodeId)>)> = self
 			.a
@@ -238,10 +232,23 @@ impl Walker<'_> {
 			.filter(|(_, defaults): &(NodeId, Vec<_>)| !defaults.is_empty())
 			.collect();
 		with_defaults.sort_unstable_by_key(|&(decl, _)| decl);
+		// Dense indices for the local graph of default expressions. A
+		// type spread may give the same expression to several types.
+		let mut default_index = Vec::new();
+		if !with_defaults.is_empty() {
+			default_index.resize(self.tree.nodes.len(), usize::MAX);
+		}
+		let mut default_uses: Vec<Vec<DeclKey>> = Vec::new();
+		let mut nested: Vec<Vec<usize>> = Vec::new();
 		for (decl, defaults) in with_defaults {
 			let mut published = Vec::with_capacity(defaults.len());
 			for (name, default) in defaults {
-				default_uses.entry(default).or_default();
+				let index = &mut default_index[default.index()];
+				if *index == usize::MAX {
+					*index = default_uses.len();
+					default_uses.push(Vec::new());
+					nested.push(Vec::new());
+				}
 				let value = if self.is_constant_expression(default, 0) {
 					self.quiet += 1;
 					let value = self.evaluate_at(default, default);
@@ -335,8 +342,8 @@ impl Walker<'_> {
 		let mut declared: FxHashMap<NodeId, Declared> = FxHashMap::default();
 		let mut uses: Vec<DeclKey> = Vec::new();
 		// Group constructions by the exact defaults they take. Store the
-		// node indices together so even wide selections hash as one slice.
-		let mut owners: FxHashMap<Vec<u32>, Vec<NodeId>> = FxHashMap::default();
+		// indices together so even wide selections hash as one slice.
+		let mut owners: FxHashMap<Vec<usize>, Vec<NodeId>> = FxHashMap::default();
 		let mut selection = Vec::new();
 		// the declarations enclosing the node visited, with the length of the
 		// stack when they end
@@ -416,22 +423,25 @@ impl Walker<'_> {
 			// expression as the key: a construction can precede the type,
 			// and a default can itself take another field's default.
 			if !default_uses.is_empty() {
-				if default_uses.contains_key(&node) {
+				if default_index[node.index()] != usize::MAX {
 					enclosing.push((node, stack.len()));
 				}
 				if let Some(object) = self.a.object(node) {
 					selection.clear();
 					for (_, field) in &object.fields {
 						if let FieldValue::Default(default) = field {
-							selection.push(default.0);
+							let index = default_index[default.index()];
+							if index != usize::MAX {
+								selection.push(index);
+							}
 						}
 					}
 					if !selection.is_empty() {
 						for &(owner, _) in enclosing.iter().rev() {
 							// Only taking the enclosing default can evaluate
 							// this construction, even for a local type.
-							if let Some(outer) = default_uses.get_mut(&owner) {
-								outer.nested.extend_from_slice(&selection);
+							if let Some(outer) = nested.get_mut(default_index[owner.index()]) {
+								outer.extend_from_slice(&selection);
 								break;
 							}
 							if let Some(group) = owners.get_mut(&selection) {
@@ -470,28 +480,35 @@ impl Walker<'_> {
 				for &(decl, _) in enclosing.iter().rev() {
 					if let Some(entry) = declared.get_mut(&decl) {
 						entry.uses.push(found);
-					} else if !recorded && let Some(default) = default_uses.get_mut(&decl) {
-						default.keys.push(found);
+					} else if !recorded {
+						default_uses[default_index[decl.index()]].push(found);
 						recorded = true;
 					}
 				}
 			}
 			stack.extend(syntax::children(&tree, node));
 		}
-		// Expand each selection once, including defaults taken in turn.
-		// Calls and destruction already have ordinary declaration keys.
-		let mut seen = FxHashSet::default();
+		// Complete dependencies before their readers, once even when many
+		// selections overlap. All defaults in a cycle reach the same keys.
 		let mut keys = Vec::new();
-		for (mut pending, mut declarations) in owners {
-			seen.clear();
+		for component in crate::graph::components(&nested) {
 			keys.clear();
-			while let Some(index) = pending.pop() {
-				if seen.insert(index)
-					&& let Some(default) = default_uses.get(&NodeId(index))
-				{
-					keys.extend_from_slice(&default.keys);
-					pending.extend_from_slice(&default.nested);
+			for &index in &component {
+				keys.extend_from_slice(&default_uses[index]);
+				for &child in &nested[index] {
+					keys.extend_from_slice(&default_uses[child]);
 				}
+			}
+			keys.sort_unstable();
+			keys.dedup();
+			for index in component {
+				default_uses[index].clone_from(&keys);
+			}
+		}
+		for (selection, mut declarations) in owners {
+			keys.clear();
+			for index in selection {
+				keys.extend_from_slice(&default_uses[index]);
 			}
 			keys.sort_unstable();
 			keys.dedup();

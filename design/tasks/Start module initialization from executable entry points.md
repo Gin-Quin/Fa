@@ -1,9 +1,10 @@
 ---
-status: todo
+status: blocked
 priority: P1
 milestone: alpha
 area: Modules
 tags: [modules, effects, javascript, native, tests]
+depends-on: ["[[Separate application and test initialization]]"]
 ---
 
 # Start module initialization from executable entry points

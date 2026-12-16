@@ -1,0 +1,5 @@
+function load = (): Integer => {
+    console.log("test initializer")
+    37
+}
+export = load()

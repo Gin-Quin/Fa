@@ -1,0 +1,4 @@
+test "use probe" {
+    console.log("test body", probe)
+    assert probe == 37
+}

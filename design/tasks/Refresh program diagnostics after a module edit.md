@@ -13,3 +13,5 @@ Use the first two files of [the initializer cycle](../../packages/analyzer/tests
 Expect no errors, then one `MOD007` on each value, then no errors. On `a5756760d` after undo the sequential session retains `MOD007` on `a.fa`, including on the unchanged repeat. Fresh sessions and the parallel pipeline with the previous report and the changed file agree on the clean result. Starting with the cycle and removing it also passes in this example.
 
 Recompute contributions from the current program when a module is reused. Keep local diagnostics, including local cycle errors, sorted and deduplicated. Compare the full reports, locations and initialization order with clean runs in both directions. Check repeated assembly and tree eviction. Keep [specialization](Retain%20program%20diagnostics%20after%20key%20specialization.md) separate.
+
+Also check an invalid entry signature. Removing the entry selection must retire the previous report’s `MOD015`. Reassembling the same invalid entry after its tree has been evicted must keep the current error. Compare program and file diagnostics independently in both directions.

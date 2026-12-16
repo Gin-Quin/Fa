@@ -1,0 +1,6 @@
+function load = (): Integer => {
+    console.log("app initializer")
+    42
+}
+let app = load()
+export function = () => console.log("entry", app)

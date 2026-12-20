@@ -146,7 +146,7 @@ pub struct BlockValue {
 /// What the place of an expression does with its value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wants {
-	/// A statement: the value is dropped, an `if` needs no `else`.
+	/// A statement: the value is dropped, to no place of its own; an `if` needs no `else`.
 	Discard,
 	/// The body of a function whose result is inferred: any value, or none.
 	Any,
@@ -191,6 +191,21 @@ fn base_range(expression: &Expression, target: Target) -> Option<Interval> {
 			Type::Integer(integer) => Some(Interval::of(integer.base.whole(target))),
 			_ => None,
 		},
+	}
+}
+
+/// Whether an expression is an integer literal, or an `if` whose values are: it adapts in a join.
+fn is_literal(expression: &Expression) -> bool {
+	match &expression.kind {
+		ExpressionKind::Integer(_) => true,
+		ExpressionKind::If {
+			then_block,
+			else_block,
+			..
+		} => std::iter::once(then_block)
+			.chain(else_block)
+			.all(|block| block.result.as_deref().is_none_or(is_literal)),
+		_ => false,
 	}
 }
 
@@ -301,7 +316,8 @@ impl<'tree> Checker<'tree> {
 			),
 			_ => {
 				let text = self.tree.source.get(span.start..span.end);
-				let subject = format!("`{}`", text.unwrap_or("this value"));
+				let text = text.filter(|text| !text.contains('\n'));
+				let subject = text.map_or("This value".to_string(), |text| format!("`{text}`"));
 				(
 					codes::MAY_NOT_FIT,
 					subject,
@@ -436,8 +452,8 @@ impl<'tree> Checker<'tree> {
 		Some(value)
 	}
 
-	/// `a + b + c`, folded from the left: each operator nests one level deeper. Only the last
-	/// operation gives the result that `wants` checks; the others are intermediate.
+	/// `a + b + c`, folded from the left: each operator after the first nests one level deeper.
+	/// Only the last operation gives the result that `wants` checks; the others are intermediate.
 	fn arithmetic(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -446,7 +462,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
-		self.nested(span, operands.len() - 1, |checker| {
+		self.nested(span, operands.len() - 2, |checker| {
 			let mut values = checker.operands(body, operands)?.into_iter();
 			let (first, last) = (values.next()?, values.next_back()?);
 			let left = values.try_fold(first, |left, right| {
@@ -593,7 +609,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<IntegerType> {
 		match wants {
 			Wants::Type(Type::Integer(expected)) => return Some(expected),
-			Wants::Operand => return Some(self.integer()),
+			Wants::Operand | Wants::Discard => return Some(self.integer()),
 			_ => {}
 		}
 		let operands = operands.iter();
@@ -610,7 +626,7 @@ impl<'tree> Checker<'tree> {
 		if base.is_none() {
 			self.error(
 				codes::MIXED_INTEGER_TYPES,
-				"These integers have types of which none contains the others: write the type of the result, like `let total: Int16 = …`",
+				"These integers have types of which none contains the others: write the type of the result",
 				span,
 			);
 		}
@@ -629,10 +645,11 @@ impl<'tree> Checker<'tree> {
 			Verdict::Possible => return Some((Overflow::Possible, Interval::of(destination))),
 			Verdict::Certain(interval) => interval,
 		};
-		// only `Integer` has other bounds on JavaScript
-		let is_javascript_only = destination.base == IntegerBase::Integer
-			&& interval.is_disjoint(Interval::bounds(self.target))
-			&& !interval.is_disjoint(Interval::bounds(Target::Native));
+		// outside the JavaScript bounds alone: past a bound of `Integer`, inside the native ones
+		let (range, bounds) = (Interval::of(destination), Interval::bounds(self.target));
+		let is_javascript_only = !interval.is_disjoint(Interval::bounds(Target::Native))
+			&& ((interval.minimum > range.maximum && range.maximum == bounds.maximum)
+				|| (interval.maximum < range.minimum && range.minimum == bounds.minimum));
 		let (code, note) = if is_javascript_only {
 			(
 				codes::OUTSIDE_JAVASCRIPT_BOUNDS,
@@ -768,7 +785,7 @@ impl<'tree> Checker<'tree> {
 		operators: Vec<ComparisonOperator>,
 		span: SourceSpan,
 	) -> Option<Value> {
-		self.nested(span, operands.len() - 1, |checker| {
+		self.nested(span, operands.len().saturating_sub(2), |checker| {
 			checker.comparison_chain(body, operands, &operators, span)
 		})
 	}
@@ -893,7 +910,7 @@ impl<'tree> Checker<'tree> {
 		operands: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		self.nested(span, operands.len() - 1, |checker| {
+		self.nested(span, operands.len() - 2, |checker| {
 			let value = checker.logic_chain(body, operator, operands);
 			value.map(|value| value.at(span))
 		})
@@ -1182,7 +1199,7 @@ impl<'tree> Checker<'tree> {
 		}
 		for (branch, other) in branches {
 			if let Some(literal) = &branch.block.result
-				&& let ExpressionKind::Integer(_) = literal.kind
+				&& is_literal(literal)
 			{
 				return self.fits(literal, branch.interval, other).then_some(other);
 			}

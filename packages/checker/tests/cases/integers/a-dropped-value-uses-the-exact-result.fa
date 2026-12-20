@@ -1,0 +1,11 @@
+-- No `Int8` receives a sum that is dropped.
+function drop = (a: Int8, ready: Boolean) => {
+	a + 1 -- warning: W-DO-1
+	-a - 2 -- warning: W-DO-1
+	if ready {
+		a * a -- warning: W-DO-1
+	}
+}
+mutable b: Int8 = 127
+b + 1 -- warning: W-DO-1
+drop(b, true)

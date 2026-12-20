@@ -1,0 +1,4 @@
+let grouped: Int8<(min = 0)> = 0
+let groupedName: Int8<(max) = 9> = 9
+let groupedValue: Int8<min = (1)> = 1
+console.log(grouped, groupedName, groupedValue)

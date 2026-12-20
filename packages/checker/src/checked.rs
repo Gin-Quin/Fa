@@ -6,9 +6,9 @@
 
 use fa_parser::SourceSpan;
 
-/// No block and no expression of a checked program nests deeper than this. A chain of `n`
-/// operands, of `n` comparisons or of `n` `else if` counts `n` levels. Every later stage
-/// walks the checked program with plain recursion and relies on this bound.
+/// No block and no expression of a checked program nests deeper than this. A chain counts one
+/// level per link, as it nests: per operator of `a + b < c`, per `if` of `else if`. Every later
+/// stage walks the checked program with plain recursion and relies on this bound.
 pub const MAXIMUM_DEPTH: usize = 256;
 
 /// What the program is compiled for. It sets the bounds of `Integer`.

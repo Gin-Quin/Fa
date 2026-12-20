@@ -312,6 +312,27 @@ fn an_integer_type_is_named_as_the_documentation_writes_it() {
 }
 
 #[test]
+fn a_message_quotes_one_line_of_code_at_most() {
+	let (text, message) = pointed_text("function f = (x: Int16): Int8 => (\n\tx\n)\n");
+	assert!(text.contains('\n'), "{text}");
+	assert_eq!(
+		message,
+		"This value may not fit in an `Int8`: narrow it with a test first"
+	);
+	let (_, message) = pointed_text("function f = (x: Int16): Int8 => x\n");
+	assert!(message.starts_with("`x` may not fit"), "{message}");
+}
+
+#[test]
+fn mixed_integer_types_ask_for_a_type_without_naming_one() {
+	let (_, message) = pointed_text("let x: Int8 = -1\nlet y: UInt16 = 65535\nlet z = x + y\n");
+	assert_eq!(
+		message,
+		"These integers have types of which none contains the others: write the type of the result"
+	);
+}
+
+#[test]
 fn a_bound_beyond_the_javascript_integers_is_refused_only_on_javascript() {
 	let source = "let big: Integer<max = 9007199254740992> = 1\nconsole.log(big)\n";
 	let (text, message) = pointed_text(source);

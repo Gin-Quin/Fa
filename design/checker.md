@@ -11,7 +11,7 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 3. **Every expression has its type**, and every arithmetic operation says whether its result can overflow.
 4. **No dead code.** A block holds no statement after one that never completes (`return`, `break`, `continue`, a `loop` without `break`, an `if` whose two blocks never complete). The checker checks such a statement, then leaves it out.
 5. **A program with an error has no checked program.** The lowering never has to doubt its input.
-6. **Bounded depth.** No block and no expression nests deeper than `MAXIMUM_DEPTH` (256). A chain of operands, of comparisons or of `else if` counts one level per link. Code beyond the bound gets `E-LIMIT-1`, which asks to split it. Every later stage walks the checked program with plain recursion and relies on this bound, and the checker respects it in its own walk.
+6. **Bounded depth.** No block and no expression nests deeper than `MAXIMUM_DEPTH` (256). A chain of operands, of comparisons or of `else if` counts one level per link, as the checked program nests it: `n` operands are `n − 1` levels, and the operands one more. Code beyond the bound gets `E-LIMIT-1`, which asks to split it. Every later stage walks the checked program with plain recursion and relies on this bound, and the checker respects it in its own walk.
 
 ## 2. Level 0
 
@@ -92,7 +92,7 @@ The checker first reads the signature of every top-level function, so that a cal
 
 Every checked expression comes with its effects: whether it has an effect, whether it can reach a `break` of the innermost loop, and whether it completes. A block adds up the effects of the statements it reaches, so that a `loop` completes only when its body reaches a `break`, and a dropped value without effect gets `W-DO-1`. Where the type is expected (a written type, a parameter, a result), it is passed down, and each branch of an `if` is checked against it.
 
-The depth of rule 6 is one counter. A block or an expression adds one level, a chain of `n` operands, comparisons or `else if` adds `n − 1` levels before anything is built, and code beyond `MAXIMUM_DEPTH` is not checked: the first gets `E-LIMIT-1`, once per file. An `else if` chain is parsed and checked link by link, without recursion. The parser refuses code nested deeper than 128, and the functions on the recursive path keep small frames (each arm of a `match` is a call), so that the deepest code the parser accepts is checked on a 2 MB thread in a debug build.
+The depth of rule 6 is one counter. A block or an expression adds one level, a chain of `n` operands or comparisons adds `n − 2` more and a chain of `n` `if` adds `n − 1` more, before anything is built, and code beyond `MAXIMUM_DEPTH` is not checked: the first gets `E-LIMIT-1`, once per file. An `else if` chain is parsed and checked link by link, without recursion. The parser refuses code nested deeper than 128, and the functions on the recursive path keep small frames (each arm of a `match` is a call), so that the deepest code the parser accepts is checked on a 2 MB thread in a debug build.
 
 Three rules keep one problem to one diagnostic. An expression with an error has no type, and what uses it reports nothing more: a name whose declaration failed or was refused is still declared, without type; a function with a refused signature is not checked and its calls report nothing. A diagnostic of the checker on a span that the parser already reported as an error is dropped, and a literal the parser reported has no value. `W-DECL-2` is reported only for a body checked without error. A marked name (`@`, `#`) is refused where the checker meets it, and nothing under a refused construct is visited. A refused `type`, destructuring, `static` or `async` declaration may still report again at its uses: these cascades end when their level lands, and silencing them would need code that the level rewrites. On a tree with syntax errors the checker only promises not to panic and not to repeat the parser at the same place: the driver never checks such a file ([driver](driver.md), section 5).
 
@@ -119,7 +119,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-NUM-7` | An integer literal outside −2^63 to 2^63 − 1. | Documented |
 | `E-NUM-10` | An operation whose result is always outside −2^63 to 2^63 − 1. | Documented |
 | `E-NUM-18` | `-`, `*`, prefix `-`, or `+` without a string, on a value that is not an integer. | Documented |
-| `E-NUM-19` | On JavaScript, a literal or a result always outside ±(2^53 − 1) but inside the native bounds. | Documented |
+| `E-NUM-19` | On JavaScript, a literal or a result always outside ±(2^53 − 1) but inside the range of its type on native code. | Documented |
 | `E-OBJ-5` | A member of `console` other than `log` and `error`. | Documented |
 | `E-STR-7` | `+` between a string and a value that is not a string. | Documented |
 | `E-STR-11` | An interpolated expression without a value. | Documented |
@@ -157,9 +157,9 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 | A value where an integer type is expected | Accepted when its interval (section 2.3) is inside the range of the type. A literal is accepted when its value is. |
 | Arithmetic where an integer type is expected | Its exact result is checked against that type: an interval inside the range has no check, one entirely outside is an error, any other is checked at run time. |
 | Arithmetic without an expected type | The result has the base type of its operands: the one whose range contains the others. The operands are the values of the whole expression, so `a + b + c` takes the base type of `a`, `b` and `c`. A literal operand adapts to the other operands and contributes its exact value; an expression made of literals only gives an `Integer`. |
-| An operand of another arithmetic operation, a printed value, a part of a template | An intermediate result: it is checked against `Integer` only, whatever the types of its operands. |
+| An operand of another arithmetic operation, a printed value, a part of a template, a dropped value | An intermediate result: it is checked against `Integer` only, whatever the types of its operands. |
 | Comparisons | Between any two integers, on their exact values. |
-| An `if` used as a value without an expected type | The documented join: a literal branch adapts to the other branch; two integer types whose ranges overlap are refused. |
+| An `if` used as a value without an expected type | The documented join: a literal branch adapts to the other branches, wherever it stands in an `else if` chain; two integer types whose ranges overlap are refused. |
 
 **Still refused with `E-LEVEL-1`.** `Int64`, `UInt64`, `Int128`, `UInt128` (slice 25), a bound that is not a literal, the conversion calls like `Int8(value)` (slice 16), the constants of a type like `Int8.maxValue`, the methods of integers, `type` aliases.
 
@@ -170,7 +170,7 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 - **An intermediate result is checked against the `Integer` of the target.** The documentation says that an intermediate result only has to fit in an `Int64`. On JavaScript a number is exact up to 2^53 − 1 only, so the product of two `Int32` is checked against that bound and stops with the name `Integer`.
 - **An invalid range is an error** (`E-NUM-13`): a minimum above the maximum, or a bound outside the type refined. The documentation makes an empty range the type `Never` where a bound is computed from a generic parameter, which level 2 brings.
 - **The rules of flow come with the next slice**, [section 5.2](#52-facts-in-branches): a guard proves a range (`if a >= 0 and a <= 255 { let positive: UInt8 = a }`).
-- **A value that goes to no place of its own uses the exact result.** The documentation says it of a comparison. A printed value and a part of a template are the same case: `console.log(a + b)` with two `Int8` writes 200 and does not stop, because no `Int8` receives the sum. Only a value that gets a name, a parameter or a result has a type to fit.
+- **A value that goes to no place of its own uses the exact result.** The documentation says it of a comparison. A printed value, a part of a template and a dropped value are the same case: `console.log(a + b)` with two `Int8` writes 200 and does not stop, because no `Int8` receives the sum. Only a value that gets a name, a parameter or a result has a type to fit.
 - **The base type comes from every value of the expression.** `a + b + c` with an `Int8`, a `UInt8` and an `Int16` is an `Int16`: the intermediate results are exact, so only the type of the whole expression is chosen. Folding from the left would refuse it at `a + b`.
 - **Only a literal branch adapts in an `if`**, as the documentation says: `if ready { 1 + 1 } else { level }` with `level: Int8` gets `E-IF-2`.
 - **A bound equal to the bound of the type refined is not part of the type.** `Int16<min = -32768>` is `Int16`, and a stop prints it so.

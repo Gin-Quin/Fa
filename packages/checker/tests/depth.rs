@@ -115,6 +115,24 @@ fn code_at_the_limit_reports_it_once() {
 	}
 }
 
+/// A chain counts one level per link and its operands one more, as the checked program nests:
+/// a top-level sum of `MAXIMUM_DEPTH` operands is the deepest accepted.
+#[test]
+fn a_chain_at_the_limit_is_accepted_and_one_link_more_is_refused() {
+	for (head, link, tail) in [
+		("let x = ", "1 + ", "1"),
+		("let x = ", "1 < ", "1"),
+		("let x = ", "true and ", "true"),
+	] {
+		assert_accepted(&chain(head, link, MAXIMUM_DEPTH - 1, tail));
+		assert_refused(&chain(head, link, MAXIMUM_DEPTH, tail));
+	}
+	// each `if` is a link, the last block and its value two levels more
+	let head = "let b = true\nlet x = ";
+	assert_accepted(&chain(head, "if b { 1 } else ", MAXIMUM_DEPTH - 2, "{ 1 }"));
+	assert_refused(&chain(head, "if b { 1 } else ", MAXIMUM_DEPTH - 1, "{ 1 }"));
+}
+
 #[test]
 fn a_long_sum_is_refused() {
 	assert_refused(&chain("", "1 + ", 16_258, "1"));

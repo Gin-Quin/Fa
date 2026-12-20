@@ -279,11 +279,11 @@ pub fn named_argument(
 		name,
 		type_expression: None,
 		expression: Some(value),
-	} = node(tree, index)
+	} = node(tree, ungrouped(tree, index))
 	else {
 		return None;
 	};
-	let Node::Identifier { name } = node(tree, *name) else {
+	let Node::Identifier { name } = node(tree, ungrouped(tree, *name)) else {
 		return None;
 	};
 	match node(tree, ungrouped(tree, *value)) {

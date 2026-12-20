@@ -1,0 +1,5 @@
+-- `E-NUM-19` only for a result that a native `Integer` of the same range holds.
+let atMostZero: Integer<max = 0> = 9007199254740991 + 1 -- error: E-NUM-10
+let atLeastZero: Integer<min = 0> = -9007199254740991 - 1 -- error: E-NUM-10
+let positive: Integer<min = 0> = 9007199254740991 + 1 -- error: E-NUM-19
+let negative: Integer<max = 0> = -9007199254740991 - 1 -- error: E-NUM-19

@@ -1,0 +1,34 @@
+type Failure = Errors { Bad }
+function load = (): Integer throws Failure => throw Failure.Bad
+let value: Integer = load() catch error => 0
+let block: Integer = load() catch error => {
+	console.log(error)
+	1
+}
+load() catch error => console.log(error)
+let direct: Int8 = do { throw Failure.Bad } catch error => 7
+let both = do {
+	let first = load()
+	first + load()
+} catch error => 0
+function leaves = (): Integer => load() catch error => return 3
+function stops = () => {
+	let number: Integer = load() catch error => return
+	console.log(number)
+}
+function again = (): Integer throws Failure => load() catch error => throw error
+function repeat = () => {
+	loop {
+		let first: Integer = load() catch error => break
+		let next: Integer = load() catch error => continue
+		console.log(first, next)
+	}
+}
+function inferred = () => load() catch error => 0
+let integer: Integer = inferred()
+let mixed = load() catch error => "missing"
+let union: Integer | String = mixed
+let result = loop {
+	let number = load() catch error => break 2
+	break number
+}

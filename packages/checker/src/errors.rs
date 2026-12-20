@@ -1,13 +1,15 @@
-//! Errors: the type after `throws`, `throw`, `try`, the calls that can fail and the errors that
-//! leave a body.
+//! Errors: the type after `throws`, failures of calls and `throw`, what `try` and `catch`
+//! cover and what leaves a body.
 
-use fa_parser::SourceSpan;
+use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Type};
+use crate::checked::{ExpressionKind, LocalId, Type};
 use crate::codes;
-use crate::scopes::{Body, Cover};
-use crate::values::{Effects, Value, Wants};
+use crate::facts::Facts;
+use crate::scopes::{Body, Cover, LocalKind, gather};
+use crate::statements;
+use crate::values::{BlockValue, Effects, Value, Wants, Way};
 
 impl<'tree> Checker<'tree> {
 	/// The type written after `throws`: errors only.
@@ -24,7 +26,7 @@ impl<'tree> Checker<'tree> {
 		None
 	}
 
-	/// `throw error`: the error leaves the body, and the code after it is never reached.
+	/// `throw error`: the code after it is never reached.
 	pub fn throw(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -41,54 +43,145 @@ impl<'tree> Checker<'tree> {
 			self.error(codes::NOT_AN_ERROR, message, error.span());
 			return None;
 		}
-		self.leave(body, errors, codes::UNDECLARED_THROW, span)?;
+		self.fails(body, errors, None, span)?;
 		body.facts.never_reached();
 		let effects = error.effects.then(Effects::effect(false, false));
 		let kind = ExpressionKind::Throw(Box::new(error.expression));
 		Some(Value::new(kind, Type::Never, span).with(None, effects))
 	}
 
-	/// The code that a `try` covers: the errors of its calls leave the body.
+	/// Collect failures only while checking the operand, even when checking fails.
+	fn covered<T>(
+		&mut self,
+		body: &mut Body<'tree>,
+		cover: Cover,
+		check: impl FnOnce(&mut Self, &mut Body<'tree>) -> Option<T>,
+	) -> Option<(T, Type, Option<Facts>)> {
+		let enclosing = body.cover.replace(cover);
+		let checked = check(self, body);
+		match std::mem::replace(&mut body.cover, enclosing)? {
+			Cover::Try(errors) => Some((checked?, errors, None)),
+			Cover::Catch { errors, failures } => Some((checked?, errors, *failures)),
+		}
+	}
+
+	/// The errors that a `try` covers leave the body.
 	pub fn propagating<T>(
 		&mut self,
 		body: &mut Body<'tree>,
 		span: SourceSpan,
 		check: impl FnOnce(&mut Self, &mut Body<'tree>) -> Option<T>,
 	) -> Option<T> {
-		let enclosing = body.cover.replace(Cover::Try(Type::Never));
-		let checked = check(self, body);
-		let covered = std::mem::replace(&mut body.cover, enclosing);
-		// code with an error may have covered less than it holds
-		let (Some(_), Some(Cover::Try(errors))) = (&checked, covered) else {
-			return checked;
-		};
+		if matches!(body.cover, Some(Cover::Catch { .. })) {
+			self.error(
+				codes::TRY_INSIDE_CATCH,
+				"This `catch` handles the errors that `try` would propagate: remove `try`",
+				span,
+			);
+			return None;
+		}
+		let (checked, errors, _) = self.covered(body, Cover::Try(Type::Never), check)?;
 		if errors == Type::Never {
 			let message = "This code can't fail: remove `try`";
 			self.warning(codes::NEEDLESS_TRY, message, span);
 		} else {
 			self.leave(body, errors, codes::UNDECLARED_PROPAGATION, span)?;
 		}
-		checked
+		Some(checked)
 	}
 
-	/// A call of `function`, which can fail with `errors`: what covers it receives them.
+	/// A handler is the second branch. It starts where the first one can fail.
+	pub fn catch(
+		&mut self,
+		body: &mut Body<'tree>,
+		left: usize,
+		name: Name,
+		handler: usize,
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
+		let wants = wants.branch();
+		let cover = Cover::Catch {
+			errors: Type::Never,
+			failures: Box::default(),
+		};
+		let (first, errors, failures) = self.covered(body, cover, |checker, body| {
+			statements::expression_block(checker, body, left, wants)
+		})?;
+		let Some(failures) = failures else {
+			self.warning(
+				codes::NEEDLESS_CATCH,
+				"This code can't fail: remove `catch`",
+				span,
+			);
+			let mut dead = body.clone();
+			dead.facts.never_reached();
+			// There is no error type to check uses of the binding against.
+			self.handler(&mut dead, name, None, handler, Wants::Any);
+			return Some(first.into_value(span));
+		};
+		let success = std::mem::replace(&mut body.facts, failures);
+		let handled = self.handler(body, name, Some(errors), handler, wants);
+		body.facts.join(success);
+		let (error, second) = handled?;
+		let joined = self.join(
+			Way::of_branch(&first, self.span(left)),
+			Way::of_branch(&second, self.span(handler)),
+			wants,
+		)?;
+		let effects = first.effects.either(second.effects);
+		let kind = ExpressionKind::Catch {
+			body: first.block,
+			error,
+			handler: second.block,
+		};
+		Some(Value::new(kind, joined.value_type(), span).with(joined.interval, effects))
+	}
+
+	fn handler(
+		&mut self,
+		body: &mut Body<'tree>,
+		name: Name,
+		errors: Option<Type>,
+		handler: usize,
+		wants: Wants,
+	) -> Option<(LocalId, BlockValue)> {
+		body.open_scope();
+		let error = self.declare(body, name, LocalKind::Parameter, errors);
+		if let Some(error) = error {
+			body.mark_read(error);
+		}
+		let block = statements::branch_body(self, body, handler, wants, None);
+		body.close_scope();
+		error.zip(block)
+	}
+
+	/// A failure of a call or an explicit `throw` goes to the innermost cover.
 	pub fn fails(
 		&mut self,
 		body: &mut Body<'tree>,
 		errors: Type,
-		function: &str,
+		function: Option<&str>,
 		span: SourceSpan,
 	) -> Option<()> {
-		if let Some(Cover::Try(covered)) = &mut body.cover {
-			*covered = self.types.union([*covered, errors]);
-			return Some(());
-		}
-		let message = format!(
-			"`{function}` can fail with `{}`. Use `try` to propagate the error, or `catch` to handle it.",
-			self.type_name(errors)
-		);
-		self.error(codes::UNHANDLED_ERROR, message, span);
-		None
+		let covered = match (&mut body.cover, function) {
+			(Some(Cover::Try(covered)), _) => covered,
+			(Some(Cover::Catch { errors, failures }), _) => {
+				gather(failures, body.facts.clone());
+				errors
+			}
+			(None, None) => return self.leave(body, errors, codes::UNDECLARED_THROW, span),
+			(None, Some(function)) => {
+				let message = format!(
+					"`{function}` can fail with `{}`. Use `try` to propagate the error, or `catch` to handle it.",
+					self.type_name(errors)
+				);
+				self.error(codes::UNHANDLED_ERROR, message, span);
+				return None;
+			}
+		};
+		*covered = self.types.union([*covered, errors]);
+		Some(())
 	}
 
 	/// Errors that leave the body: the function must declare them, unless they are inferred.

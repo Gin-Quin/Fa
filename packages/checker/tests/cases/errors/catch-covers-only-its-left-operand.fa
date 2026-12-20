@@ -1,0 +1,21 @@
+type Failure = Errors { Bad }
+function load = (): Integer throws Failure => throw Failure.Bad
+let outside = load() + (load() catch error => 0) -- error: E-ERR-3
+let handler = load() catch error => load() -- error: E-ERR-3
+let wrong: Integer = load() catch error => "missing" -- error: E-TYPE-1
+let changed = load() catch error => {
+	error = Failure.Bad -- error: E-DECL-3
+	0
+}
+do {
+	let inside = load()
+	console.log(inside)
+} catch error => console.log(inside) -- error: E-DECL-1
+console.log(inside) -- error: E-DECL-1
+console.log(error) -- error: E-DECL-1
+function handled = (): Integer throws Failure => load() catch error => 0 -- error: E-ERR-10
+function item = (items: Array<Integer>) => items[0] catch error => 0 -- error: E-LEVEL-1
+let dead = 1 catch error => { -- warning: W-ERR-2
+	console.log(unknown) -- error: E-DECL-1
+	2
+}

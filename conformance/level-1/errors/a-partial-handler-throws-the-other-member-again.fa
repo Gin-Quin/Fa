@@ -1,0 +1,12 @@
+type E = Errors { A, B }
+function fail = (first: Boolean): Integer throws E =>
+	if first { throw E.A } else { throw E.B }
+function recover = (): Integer throws E.B => {
+	let value = fail(false) catch error => when error is {
+		E.A => 0
+		else => throw error
+	}
+	value
+}
+console.log(recover() catch error => 9)
+-- prints: 9

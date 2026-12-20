@@ -1,0 +1,19 @@
+type Failure = Errors { Bad }
+function handled = (): Integer => do {
+	throw Failure.Bad
+} catch error => 7
+console.log(handled())
+mutable state = 0
+console.log(state, do {
+	state = 1
+	console.log("before")
+	throw Failure.Bad
+} catch error => {
+	console.log(error, state)
+	state = 2
+	state
+}, state)
+-- prints: 7
+-- prints: before
+-- prints: Failure.Bad 1
+-- prints: 0 2 2

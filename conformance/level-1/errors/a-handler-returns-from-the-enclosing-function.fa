@@ -1,0 +1,7 @@
+type E = Errors { A }
+function fail = (): Integer throws E => throw E.A
+function recover = (): Integer => fail() catch error => {
+	return 3
+}
+console.log(recover())
+-- prints: 3

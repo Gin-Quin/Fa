@@ -1,0 +1,5 @@
+type Failure = Errors { Bad }
+do {
+	console.log("before")
+	throw Failure.Bad
+} catch error => console.log(error)

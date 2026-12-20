@@ -1,0 +1,19 @@
+type Failure = Errors { Odd }
+function even = (number: Integer): Integer throws Failure => {
+	if number %% 2 != 0 {
+		throw Failure.Odd
+	}
+	number
+}
+mutable failures = 0
+for number in 1..6 {
+	let value = even(number) catch error => {
+		failures += 1
+		continue
+	}
+	console.log(value)
+}
+console.log(failures)
+-- prints: 2
+-- prints: 4
+-- prints: 3

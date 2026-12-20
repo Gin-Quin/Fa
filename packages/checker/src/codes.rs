@@ -60,12 +60,16 @@ pub const UNDECLARED_THROW: &str = "E-ERR-2";
 pub const UNHANDLED_ERROR: &str = "E-ERR-3";
 /// `try` that propagates an error that the function does not declare.
 pub const UNDECLARED_PROPAGATION: &str = "E-ERR-4";
+/// A `try` whose errors would be caught in the same function.
+pub const TRY_INSIDE_CATCH: &str = "E-ERR-6";
 /// A declared error that never leaves the body.
 pub const ERROR_NEVER_LEAVES: &str = "E-ERR-10";
 /// A type after `throws` that is not an error.
 pub const NOT_AN_ERROR_TYPE: &str = "EF020";
 /// `try` on an expression that cannot fail.
 pub const NEEDLESS_TRY: &str = "W-ERR-1";
+/// `catch` on an expression that cannot fail.
+pub const NEEDLESS_CATCH: &str = "W-ERR-2";
 
 /// An `if` used as a value without `else`.
 pub const IF_WITHOUT_ELSE: &str = "E-IF-1";

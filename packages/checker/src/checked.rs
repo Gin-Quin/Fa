@@ -826,6 +826,12 @@ pub enum ExpressionKind {
 		then_block: Block,
 		else_block: Option<Block>,
 	},
+	/// A failure in the first block gives the handler its error.
+	Catch {
+		body: Block,
+		error: LocalId,
+		handler: Block,
+	},
 	/// A `do` block: its statements, then its result, which is its value.
 	Do(Block),
 	/// Repeats its body until a `break`, whose value is the value of the loop. A `loop` used as

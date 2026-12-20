@@ -1,0 +1,8 @@
+type Failure = Errors { Bad }
+function load = (): Integer throws Failure => throw Failure.Bad
+function direct = (): Integer throws Failure => try load() catch error => 0 -- error: E-ERR-6
+function nested = (): Integer throws Failure => (try load()) + 1 catch error => 0 -- error: E-ERR-6
+function block = (): Integer throws Failure => do {
+	let value = try load() -- error: E-ERR-6
+	value
+} catch error => 0

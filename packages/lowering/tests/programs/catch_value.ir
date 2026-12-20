@@ -1,0 +1,17 @@
+file "catch_value.fa"
+entry %entry
+
+function load(): Int53 throws Failure.Bad {
+	local %0: Failure.Bad = tag(Failure.Bad)
+	throw %0
+}
+
+function %entry(): Void {
+	local value: Int53
+	do {
+		value = call load()
+	} catch error: Failure.Bad {
+		value = 0
+	}
+	call console.log(value)
+}

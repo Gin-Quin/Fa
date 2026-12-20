@@ -1,0 +1,15 @@
+type Failure = Errors { First, Second }
+function fail = (error: Failure): Integer throws Failure => throw error
+let value = do {
+	fail(Failure.First) catch error => {
+		console.log(error)
+		fail(Failure.Second) catch error => throw error
+	}
+} catch error => {
+	console.log(error)
+	9
+}
+console.log(value)
+-- prints: Failure.First
+-- prints: Failure.Second
+-- prints: 9

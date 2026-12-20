@@ -1,0 +1,51 @@
+-- documentation/values/errors.md, "Handling errors with catch"
+type ApiError = Errors {
+	AuthenticationError
+	TimeoutError = { duration: Integer }
+	NetworkError = { message: String }
+}
+
+function loadScore = (): Integer throws ApiError.AuthenticationError => throw ApiError.AuthenticationError
+function printScore = () => {
+	let score = loadScore() catch error => 0
+	console.log("Your score is: {score}")
+}
+
+function fetchScore = (failure: ApiError): Integer throws ApiError => throw failure
+function printEach = (failure: ApiError) => {
+	let score = fetchScore(failure) catch error => when error is {
+		ApiError.AuthenticationError => 0
+		ApiError.TimeoutError as timeout => {
+			console.log("Timeout after {timeout.duration} seconds")
+			return
+		}
+		ApiError.NetworkError as network => {
+			console.log("Network error: {network.message}")
+			return
+		}
+	}
+	console.log("Your score is: {score}")
+}
+
+function printPartial = (failure: ApiError) throws ApiError.AuthenticationError | ApiError.NetworkError => {
+	let score = fetchScore(failure) catch error => when error is {
+		ApiError.TimeoutError => 0
+		else => throw error
+	}
+	console.log("Your score is: {score}")
+}
+
+let timeout = ApiError.TimeoutError { duration = 30 }
+let network = ApiError.NetworkError { message = "Connection lost" }
+printScore()
+printEach(ApiError.AuthenticationError)
+printEach(timeout)
+printEach(network)
+printPartial(timeout) catch error => console.log(error)
+printPartial(network) catch error => console.log(error)
+-- prints: Your score is: 0
+-- prints: Your score is: 0
+-- prints: Timeout after 30 seconds
+-- prints: Network error: Connection lost
+-- prints: Your score is: 0
+-- prints: ApiError.NetworkError { message = "Connection lost" }

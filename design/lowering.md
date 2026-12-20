@@ -69,10 +69,13 @@ Each expression becomes statements, then an operand that holds its value.
 | `{ ...f(), x = a }` | `local %0: { x: Int53, y: Int53 } = call f()`, then the record of `a` and `%0.y` | The record |
 | `throw error` | The statements of `error`, then `throw %0` | None |
 | `try f(a)` | Those of `f(a)`: `try` leaves no trace | That of `f(a)` |
+| `load() catch error => 0` | `local %0: Int53` then `do { %0 = call load() } catch error: Failure.Bad { %0 = 0 }` | `%0` |
 
 A call of a function of type `Never` is always a statement: the checked program holds it only where a statement stands, and nothing after it in its block ([section 5.13](checker.md#513-never)). A branch of an `if` used as a value that ends with it assigns nothing, like a branch that returns ([example](../packages/lowering/tests/programs/never_branch.ir), and [a call as a statement](../packages/lowering/tests/programs/never_call.ir)). A `throw` is the same ([example](../packages/lowering/tests/programs/throw.ir)).
 
 The errors of a function, and those that leave the top level, are the error type of its IR function, `throws` and the lowering of their union; a function that cannot fail writes none. A call carries no mark: the callee says whether it can fail ([a function that propagates with `try`](../packages/lowering/tests/programs/propagate.ir), [a top level that fails](../packages/lowering/tests/programs/top_level_failure.ir)).
+
+**[`catch`](checker.md#525-errors). Decided by Fable on 2026-12-20.** The two blocks use the same lowering as the branches of an `if`. For [a value](../packages/lowering/tests/programs/catch_value.ir), each completing block assigns the result local. For [a statement](../packages/lowering/tests/programs/catch_statement.ir), neither needs a destination. The error local enters the IR after the first block and before the handler, with the type the checker gave it. A [partial handler](../packages/lowering/tests/programs/catch_partial.ir) tests the tag and throws the remaining error from the handler. A `do` on the left writes its statements in place as usual.
 
 An arithmetic operation that the checker marks as possibly overflowing ends with `or stop "Name" at line:column`. The name is the type of the expression as the documentation writes it (`Integer`, `Int8`, `Integer<min = 0, max = 200>`). The place is the first character of the expression, both numbers counted from 1.
 
@@ -126,7 +129,7 @@ if %1 {
 
 **[Safe access](checker.md#520-safe-access).** Nothing of its own: the checked program of `user?.name` is an `if` value on `user == none` whose first block gives `none` and whose second reads the path on `user`, proved present, so the IR declares the result without a value and assigns `none` or the place `user.name` ([example](../packages/lowering/tests/programs/safe_access.ir)). A left side that is not a local is held in an unnamed local first, as the subject of `when`. A second `?.` is the same `if` inside the second block, on the step it reads ([example](../packages/lowering/tests/programs/safe_access_twice.ir)). JavaScript writes each `if` as a conditional expression: `user === undefined ? undefined : user.name`.
 
-**An operand that a later operand assigns** is read into a temporary first. Only an `if`, a `do` or a `loop` used as a value can hold an assignment ([example](../packages/lowering/tests/programs/do_order.ir)), so the case is rare.
+**An operand that a later operand assigns** is read into a temporary first. Only an `if`, a `catch`, a `do` or a `loop` used as a value can hold an assignment ([example](../packages/lowering/tests/programs/do_order.ir)), so the case is rare.
 
 ```
 -- x + if ready { x = 1; 2 } else { 3 }
@@ -219,9 +222,9 @@ The counter advances at the end of the body, when the body completes ([section 5
 
 For [`..=`](../packages/lowering/tests/programs/for_inclusive.ir), advancing leaves the loop at `i == end` before adding one. Neither bounded form can overflow. An [open range](../packages/lowering/tests/programs/for_open.ir) has no test and its addition has `or stop "Integer"` at the first character of the range. The engines see only the ordinary IR of loops, comparisons and addition.
 
-**Writing to the named value.** A declaration receives the last operation of its value directly, whatever the value: an `if`, a `loop`, an `and`, an `or` or a chain use the declared local in place of their temporary, and a `do` gives the declaration to its result, because the value cannot read a local that does not exist yet.
+**Writing to the named value.** A declaration receives the last operation of its value directly, whatever the value: an `if`, a `catch`, a `loop`, an `and`, an `or` or a chain use the declared local in place of their temporary, and a `do` gives the declaration to its result, because the value cannot read a local that does not exist yet.
 
-An assignment receives it directly only when the value is one operation. An `if`, a `loop`, an `and`, an `or`, a `??` or a chain goes through a temporary, then `x = %0`: the value may read `x` after its first step wrote it. A `do` gives the assignment to its result, which follows the same rule, since its statements have run.
+An assignment receives it directly only when the value is one operation. An `if`, a `catch`, a `loop`, an `and`, an `or`, a `??` or a chain goes through a temporary, then `x = %0`: the value may read `x` after its first step wrote it. A `do` gives the assignment to its result, which follows the same rule, since its statements have run.
 
 ```
 -- flag = other and flag

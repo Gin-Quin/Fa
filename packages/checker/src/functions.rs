@@ -805,7 +805,7 @@ impl<'tree> Checker<'tree> {
 		// errors still inferred are on a cycle of calls, which gets `EFF020` unless they are none
 		match self.functions.get(function.0 as usize)?.errors {
 			ResultState::Known(Type::Never) | ResultState::Pending => {}
-			ResultState::Known(errors) => self.fails(body, errors, name, span)?,
+			ResultState::Known(errors) => self.fails(body, errors, Some(name), span)?,
 			ResultState::Unread(_) | ResultState::Failed => return None,
 		}
 		let fact = self.call_clauses(function, body, values?, span)?;

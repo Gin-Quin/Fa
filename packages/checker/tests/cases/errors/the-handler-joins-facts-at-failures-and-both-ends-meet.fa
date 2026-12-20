@@ -1,0 +1,33 @@
+type Failure = Errors { Bad }
+function load = (): Integer throws Failure => throw Failure.Bad
+mutable state = 0
+do {
+	state = 1
+	load()
+	state = 2
+} catch error => {
+	if state == 1 { -- warning: W-BOOL-1
+		console.log(state)
+	}
+	state = 3
+}
+if state == 2 {
+	console.log("success")
+}
+if state >= 2 and state <= 3 { -- warning: W-BOOL-1
+	console.log(state)
+}
+do {
+	state = 4
+	load()
+	state = 5
+	load()
+	state = 6
+} catch error => {
+	if state == 4 {
+		console.log("first")
+	}
+	if state >= 4 and state <= 5 { -- warning: W-BOOL-1
+		console.log(state)
+	}
+}

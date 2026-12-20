@@ -1,0 +1,6 @@
+type E = Errors { A, B }
+function fail = (second: Boolean): Integer throws E =>
+	if second { throw E.B } else { throw E.A }
+let value = fail(false) catch error => when error is { -- error: E-WHEN-1
+	E.A => 0
+}

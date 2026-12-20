@@ -34,6 +34,14 @@ impl Effects {
 		}
 	}
 
+	/// A branch completes if either way completes, and likewise for a `break`.
+	pub fn either(self, other: Effects) -> Effects {
+		Effects::effect(
+			self.breaks || other.breaks,
+			self.completes || other.completes,
+		)
+	}
+
 	/// The effects of two pieces of code run one after the other.
 	pub fn then(self, next: Effects) -> Effects {
 		Effects {
@@ -327,6 +335,14 @@ pub enum Wants {
 }
 
 impl Wants {
+	/// The value of a branch has a type even when used as an intermediate result.
+	pub fn branch(self) -> Wants {
+		match self {
+			Wants::Operand => Wants::Value,
+			wants => wants,
+		}
+	}
+
 	/// What the place wants of a value, besides the guarantees.
 	pub fn value(self) -> Wants {
 		match self {
@@ -359,6 +375,9 @@ fn is_literal(expression: &Expression) -> bool {
 	match &expression.kind {
 		ExpressionKind::Integer(_) => true,
 		ExpressionKind::Do(block) => block.result.as_deref().is_some_and(is_literal),
+		ExpressionKind::Catch { body, handler, .. } => [body, handler]
+			.into_iter()
+			.all(|block| block.result.as_deref().is_none_or(is_literal)),
 		ExpressionKind::If {
 			then_block,
 			else_block,

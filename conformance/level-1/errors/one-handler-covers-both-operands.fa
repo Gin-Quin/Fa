@@ -1,0 +1,6 @@
+type Malformed = Errors { Invalid }
+function parse = (text: String): Integer throws Malformed =>
+	if text == "1" { 1 } else { throw Malformed.Invalid }
+let total = (parse("1") + parse("x")) catch error => -1
+console.log(total)
+-- prints: -1

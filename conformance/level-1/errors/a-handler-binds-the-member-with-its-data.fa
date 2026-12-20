@@ -1,0 +1,19 @@
+type Failure = Errors { Missing, Invalid = { number: Integer } }
+function load = (key: Integer): Integer throws Failure => when key is {
+	0 => throw Failure.Missing
+	1 => throw Failure.Invalid { number = 7 }
+	else => key
+}
+function show = (key: Integer) => {
+	let value = load(key) catch error => when error is {
+		Failure.Missing => -1
+		Failure.Invalid as failure => failure.number
+	}
+	console.log(value)
+}
+show(0)
+show(1)
+show(5)
+-- prints: -1
+-- prints: 7
+-- prints: 5

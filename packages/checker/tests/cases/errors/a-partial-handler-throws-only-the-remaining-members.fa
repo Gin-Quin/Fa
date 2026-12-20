@@ -1,0 +1,20 @@
+type ApiError = Errors { AuthenticationError, TimeoutError, NetworkError }
+function fetch = (error: ApiError): Integer throws ApiError => throw error
+function partial = (failure: ApiError): Integer throws ApiError.AuthenticationError | ApiError.NetworkError =>
+	fetch(failure) catch error => when error is {
+		ApiError.TimeoutError => 0
+		else => throw error
+	}
+function missing = (failure: ApiError): Integer throws ApiError.NetworkError =>
+	fetch(failure) catch error => when error is {
+		ApiError.TimeoutError => 0
+		else => throw error -- error: E-ERR-2
+	}
+function extra = (failure: ApiError): Integer throws ApiError => -- error: E-ERR-10
+	fetch(failure) catch error => when error is {
+		ApiError.TimeoutError => 0
+		else => throw error
+	}
+let incomplete = fetch(ApiError.NetworkError) catch error => when error is { -- error: E-WHEN-1
+	ApiError.TimeoutError => 0
+}

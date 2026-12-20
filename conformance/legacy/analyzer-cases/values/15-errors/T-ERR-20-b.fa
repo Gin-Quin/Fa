@@ -1,3 +1,0 @@
--- warning: W-ERR-2
--- brief: ⇒ W-ERR-2
-let y = 5 catch e => 0

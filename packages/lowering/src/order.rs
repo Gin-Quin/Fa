@@ -41,6 +41,7 @@ pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
 					.as_ref()
 					.is_some_and(|block| block_writes(block, local))
 		}
+		Catch { body, handler, .. } => block_writes(body, local) || block_writes(handler, local),
 		Do(block) | Loop { body: block } => block_writes(block, local),
 	}
 }

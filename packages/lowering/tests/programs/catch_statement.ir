@@ -1,0 +1,12 @@
+file "catch_statement.fa"
+entry %entry
+
+function %entry(): Void {
+	do {
+		call console.log("before")
+		local %0: Failure.Bad = tag(Failure.Bad)
+		throw %0
+	} catch error: Failure.Bad {
+		call console.log(error)
+	}
+}

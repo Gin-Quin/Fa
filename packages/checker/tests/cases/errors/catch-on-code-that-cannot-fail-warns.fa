@@ -1,0 +1,15 @@
+let value = 5 catch error => 0 -- warning: W-ERR-2
+mutable count = 0
+let answer = 42 catch error => { -- warning: W-ERR-2
+	count = 1
+	0
+}
+if count == 0 { -- warning: W-BOOL-1
+	console.log(value, answer)
+}
+type Failure = Errors { Bad }
+function unreachable = (): Integer => do { -- warning: W-ERR-2
+	return 1
+	throw Failure.Bad -- warning: W-DO-2
+} catch error => 0
+let kept = 5 catch error => throw error -- warning: W-ERR-2

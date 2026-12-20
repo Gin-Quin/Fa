@@ -174,7 +174,10 @@ impl<'tree> Checker<'tree> {
 		}
 		let hands_down = matches!(
 			value.expression.kind,
-			ExpressionKind::If { .. } | ExpressionKind::Do(_) | ExpressionKind::Loop { .. }
+			ExpressionKind::If { .. }
+				| ExpressionKind::Catch { .. }
+				| ExpressionKind::Do(_)
+				| ExpressionKind::Loop { .. }
 		);
 		if let Wants::Result(expected) = wants
 			&& value.effects.completes
@@ -408,6 +411,11 @@ impl<'tree> Checker<'tree> {
 				statements::loop_expression(self, body, loop_body, span, wants)
 			}
 			View::Try(covered) => self.try_expression(body, covered, span, wants),
+			View::Catch {
+				left,
+				name,
+				handler,
+			} => self.catch(body, left, name, handler, span, wants),
 			View::Throw(error) => self.throw(body, error, span),
 			view => self.simple(view, span, wants),
 		}

@@ -110,11 +110,7 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 		mut test: impl FnMut(&mut Self, &mut Body<'tree>, Test) -> Option<Box<BranchTest>>,
 	) -> Option<Value> {
-		// an `if` is never an intermediate result: its value has a type
-		let wants = match wants {
-			Wants::Operand => Wants::Value,
-			wants => wants,
-		};
+		let wants = wants.branch();
 		let needs_else = matches!(wants.value(), Wants::Value | Wants::Type(_));
 		let branch_wants = if matches!(end, ChainEnd::Open) && !needs_else {
 			Wants::Discard
@@ -195,12 +191,10 @@ impl<'tree> Checker<'tree> {
 				}
 				_ => (Type::Void, None),
 			};
-			let else_effects = else_branch.as_ref().map(|branch| branch.effects);
-			let effects = Effects::effect(
-				then_branch.effects.breaks || else_effects.is_some_and(|effects| effects.breaks),
-				then_branch.effects.completes
-					|| else_effects.is_none_or(|effects| effects.completes),
-			);
+			let else_effects = else_branch
+				.as_ref()
+				.map_or(Effects::NONE, |branch| branch.effects);
+			let effects = then_branch.effects.either(else_effects);
 			let kind = ExpressionKind::If {
 				condition: Box::new(condition.expression),
 				then_block: then_branch.block,

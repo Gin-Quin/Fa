@@ -1,0 +1,34 @@
+file "catch_partial.fa"
+entry %entry
+
+function load(failure: Failure.Missing | Failure.Offline): Int53 throws Failure.Missing | Failure.Offline {
+	throw failure
+}
+
+function score(failure: Failure.Missing | Failure.Offline): Int53 throws Failure.Offline {
+	local %0: Int53
+	do {
+		%0 = call load(failure)
+	} catch error: Failure.Missing | Failure.Offline {
+		local %1: Boolean = is(error, Failure.Missing)
+		local %2: Int53
+		if %1 {
+			%2 = 0
+		} else {
+			throw error
+		}
+		%0 = %2
+	}
+	return %0
+}
+
+function %entry(): Void {
+	local %0: Int53
+	do {
+		local %1: Failure.Offline = tag(Failure.Offline)
+		%0 = call score(%1)
+	} catch error: Failure.Offline {
+		%0 = 1
+	}
+	call console.log(%0)
+}

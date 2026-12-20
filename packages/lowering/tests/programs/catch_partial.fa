@@ -1,0 +1,8 @@
+type Failure = Errors { Missing, Offline }
+function load = (failure: Failure): Integer throws Failure => throw failure
+function score = (failure: Failure): Integer throws Failure.Offline =>
+	load(failure) catch error => when error is {
+		Failure.Missing => 0
+		else => throw error
+	}
+console.log(score(Failure.Offline) catch error => 1)

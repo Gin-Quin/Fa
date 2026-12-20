@@ -1,0 +1,11 @@
+type E = Errors { A }
+function fail = (): Integer throws E => throw E.A
+function show = () => {
+	let value = fail() catch error => {
+		console.log("failed: {error}")
+		return
+	}
+	console.log(value)
+}
+show()
+-- prints: failed: E.A

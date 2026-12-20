@@ -137,11 +137,16 @@ pub struct Body<'tree> {
 	pub cover: Option<Cover>,
 }
 
-/// What covers the failure of a call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What covers a failing call or a `throw`.
+#[derive(Clone)]
 pub enum Cover {
-	/// `try`, with the errors of the calls it covers so far: they leave the body.
+	/// The errors covered so far leave the body.
 	Try(Type),
+	/// The handler receives these errors and the facts at the points of failure.
+	Catch {
+		errors: Type,
+		failures: Box<Option<Facts>>,
+	},
 }
 
 impl<'tree> Body<'tree> {

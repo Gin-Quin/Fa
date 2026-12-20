@@ -166,6 +166,11 @@ pub enum View<'tree> {
 	Assert(usize),
 	/// `try` and the code it covers.
 	Try(usize),
+	Catch {
+		left: usize,
+		name: Name,
+		handler: usize,
+	},
 	/// `throw error`.
 	Throw(usize),
 	/// `type Name = value`, with its generic parameters.
@@ -435,6 +440,15 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		Node::Return { expression } => View::Return(*expression),
 		Node::Assert { right } => View::Assert(*right),
 		Node::Try { right } => View::Try(*right),
+		Node::Catch {
+			expression,
+			error_name,
+			handler,
+		} => View::Catch {
+			left: *expression,
+			name: *error_name,
+			handler: *handler,
+		},
 		Node::Throw { right } => View::Throw(*right),
 		Node::Type {
 			name,

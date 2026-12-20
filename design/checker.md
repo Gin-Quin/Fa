@@ -35,7 +35,7 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 
 Everything else the parser accepts gets one `E-LEVEL-1` error that names the construct and its level. The checker gives the refused expression no type and reports nothing more about it.
 
-The main ones: floats, `/`, the integers that [section 5.1](#51-sized-and-ranged-integers) still refuses (`Int64`, `UInt64`, `Int128`, `UInt128`, conversions, constants and methods of integers), objects, arrays, tuples, type declarations, unions, optionals, `when`, `for` other than [over a range](#510-for-over-a-range), `catch`, tests (level 1); generics, methods, destructuring, default and named arguments, function values and lambdas, functions declared inside a block, a function that reads a top-level value, `import`, `export` (level 2); `use`, `copy`, references (level 3); `async`, `await`, `start` (level 5); a name that starts with `@` (level 7).
+The main ones: floats, `/`, the integers that [section 5.1](#51-sized-and-ranged-integers) still refuses (`Int64`, `UInt64`, `Int128`, `UInt128`, conversions, constants and methods of integers), objects, arrays, tuples, type declarations, unions, optionals, `when`, `for` other than [over a range](#510-for-over-a-range), tests (level 1); generics, methods, destructuring, default and named arguments, function values and lambdas, functions declared inside a block, a function that reads a top-level value, `import`, `export` (level 2); `use`, `copy`, references (level 3); `async`, `await`, `start` (level 5); a name that starts with `@` (level 7).
 
 A name with a meaning of its own is refused as an ordinary name: `self` as a parameter (methods, level 2), a name that starts with `#` (private members, level 1).
 
@@ -87,7 +87,7 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `enumerations.rs` | Enumeration declarations, member lookup and the range proof for an explicit integer conversion. |
 | `named_unions.rs` | Named union declarations, member lookup, construction forms, the value a pattern binds and selection of object data. |
 | `arrays.rs` | List literals, the length of an array and the two bounds of an index. |
-| `errors.rs` | The type after `throws`, `throw`, the code that `try` covers, a call that can fail, the errors that leave a body and their comparison with the declared ones. |
+| `errors.rs` | The type after `throws`, `throw`, the code that `try` or `catch` covers, a call that can fail, the errors that leave a body and their comparison with the declared ones. |
 | `tuples.rs` | The written forms of tuples: the type `Tuple<…>`, the literal `(a, b)`, commas without parentheses, and the read of an item `pair[0]`. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
@@ -141,8 +141,9 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-DO-2` | `return` at the top level. | Documented |
 | `E-ERR-1` | `throw` of a value whose type is not errors only. | Documented |
 | `E-ERR-2` | `throw` of an error that the function does not declare: “`saveScore` does not declare `ApiError.TimeoutError`”. | Documented |
-| `E-ERR-3` | An operation can throw `DivisionByZero` or `ArithmeticError` and nothing handles it, or a call of a function that can fail is not covered by `try`. | Documented |
+| `E-ERR-3` | An operation can throw `DivisionByZero` or `ArithmeticError` and nothing handles it, or a call of a function that can fail has neither `try` nor `catch`. | Documented |
 | `E-ERR-4` | `try` that propagates an error that the function does not declare. | Documented |
+| `E-ERR-6` | A `try` in the left operand of a `catch`. | Parser for a direct `try`, checker otherwise |
 | `E-ERR-10` | A declared error that never leaves the body, at the `throws`: the message names each one, or says that the function never fails. | Documented |
 | `EF020` | A type after `throws` that is not errors only. | Documented |
 | `E-IF-1` | An `if` used as a value without `else`. | Documented |
@@ -214,10 +215,11 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `W-CMP-1` | An `is` test that the type of its subject decides as always true: `is not none` on a value that is never `none`, `is none` on a `None`, `count is not "yes"` on an integer, `flag is true \| false`. | Documented |
 | `W-BOOL-1` | A condition of `if`, `while`, `assert`, `where` or `ensures` that the facts decide, a literal `true` or `false` included ([section 5.2](#52-facts-in-branches)). | Documented |
 | `W-OBJ-1` | A declaration or a field that writes its type, then a literal that writes it again: `let origin: Point = Point { … }`. | Documented |
-| `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_`. A top-level value is a module value, never reported. | Documented |
+| `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_` or it is the error of a handler. A top-level value is a module value, never reported. | Documented |
 | `W-DO-1` | A value computed without effect, then dropped: an expression statement, or the end of a block whose value is dropped. | Documented |
 | `W-DO-2` | The first statement of a block after one that never completes by its kind: it never runs. | Documented |
 | `W-ERR-1` | `try` on code that cannot fail. | Documented |
+| `W-ERR-2` | `catch` on code that cannot fail. | Documented |
 | `W-LOOP-1` | `break` with a value in a `loop` used as a statement: the value is computed, then dropped. | Documented |
 | `W-WHEN-1` | Earlier branches cover every alternative of this branch. | Documented |
 | `W-WHEN-2` | Earlier branches cover the whole type before `else`. | Documented, extended to integers |
@@ -1193,32 +1195,46 @@ The language specifies [arrays](../documentation/collections/arrays.md) and [ran
 
 ### 5.25 Errors
 
-The documentation is [errors](../documentation/values/errors.md) (“Declaring error types”, “Throwing errors”, “Propagating errors with `try`”). `catch` and `do … catch` (15b2) and the `Error` type with the built-in errors (15b3) come next and keep `E-LEVEL-1`.
+The documentation is [errors](../documentation/values/errors.md) (“Declaring error types”, “Throwing errors”, “Propagating errors with `try`”, “Handling errors with `catch`”).
 
 **Decided by Fable on 2026-12-20.**
 
 1. **An `Errors` type is a named union whose members are errors.** `type ApiError = Errors { AuthenticationError, TimeoutError = { duration: Integer } }` takes the whole path of [`Union { … }`](#523-named-unions): declaration, members as types, construction, patterns, equality, printing, lowering. One mark on each stored member, `Tagged::is_error`, says that it is an error, and `Types::is_error` that a type holds errors only. Nothing else differs: no `Error` type, no built-in error types, no `toString()`.
 2. **The errors of a function are one type**: the union of the error members it can fail with, or `Never`. `throws ApiError | StorageError.NotFound` is a written type, built by the function that builds every union, so `throws E.Bad | E.Other` and `throws E` are the same type when `E` has these two members. A type that is not errors only gets `EF020`.
-3. **`throw value`** takes a value whose type holds only errors (`E-ERR-1` otherwise), a member or a union of members. It ends its path as `return` does and has the type `Never` where an expression is expected, by the rule of [section 5.13](#513-never). Its error must be declared (`E-ERR-2`, at the `throw`).
-4. **A call of a function that can fail must be covered** (`E-ERR-3`, with the documented message). `try` covers the whole expression on its right, nested calls included, and an assignment it prefixes. What covers a failure is one piece of state of the body, `Body::cover`, set by `try` for the time of its operand; `catch` adds its handler as a second value. The errors that a `try` covered leave the body, and each must be declared (`E-ERR-4`, at the `try`).
+3. **`throw value`** takes a value whose type holds only errors (`E-ERR-1` otherwise), a member or a union of members. It ends its path as `return` does and has the type `Never` where an expression is expected, by the rule of [section 5.13](#513-never). An uncovered error must be declared (`E-ERR-2`, at the `throw`).
+4. **A call of a function that can fail must be covered** (`E-ERR-3`, with the documented message). `try` covers the whole expression on its right, nested calls included, and an assignment it prefixes. The errors that a `try` covered leave the body, and each must be declared (`E-ERR-4`, at the `try`).
 5. **A `try` on code that cannot fail is the warning `W-ERR-1`.** `try` gives the value of its operand and changes nothing else.
 6. **A defined function declares exactly the errors that leave its body**, down to each member. The errors that leave are gathered in `Body::errors` while the body is checked, the same set whatever the pass of a loop, and compared once at the end (`Checker::exact_errors`): a declared member that never leaves is `E-ERR-10` at the `throws`, which names it.
 7. **A function whose body is a single expression infers its errors**, where it infers its result type and by the same mechanism ([section 3](#3-structure)). When it writes `throws`, rule 6 applies. A function whose body is a block declares them: without `throws` it cannot fail.
 8. **The top level may fail**: what leaves it becomes the errors of the entry, never declared. The engines print `error: ` and the error, with the status 1.
 9. **[The lowering](lowering.md#3-expressions)**: the errors of a body become the error type of its IR function, `throw value` the statement `throw`, and `try` leaves no trace.
-10. **Not in this task**: `catch`, `do … catch`, `Error`, `is Error`, the built-in errors (an unproven integer division keeps its `E-ERR-3`), function types that throw, lambdas, `async`, tests, `MEM005`.
 
-**The checked program.** `Body::errors` holds the errors that leave a function or the top level, `Never` when it cannot fail. `ExpressionKind::Throw` holds the error, with the type `Never`: the checked program holds it only where a statement stands, like a call of type `Never`.
+**Handling errors (15b2). Decided by Fable on 2026-12-20.**
+
+1. **One form.** In `left catch error => handler`, any expression can stand on the left, including a `do` block. The handler is an expression or a block.
+2. **One destination for each failure.** `Checker::fails` consults `Body::cover` for both a call and a `throw`. A `Cover::Try` gathers errors to propagate. A `Cover::Catch` gathers errors for the handler and the facts at each failure. Without either, a `throw` leaves the body and a failing call gets `E-ERR-3`. Each cover lasts only for its operand, so the handler sees the enclosing cover.
+3. **A `try` inside the left operand gets `E-ERR-6`** because the handler would catch what the `try` means to propagate. The parser reports `try load() catch error => 0` directly. The checker catches nested uses too, including a `try` in a `do` block. The failed body gets no further comparison with its `throws`.
+4. **The handler receives an immutable local** whose type is the union of the failures. It lives only in the handler, may go unread without warning and can be printed, tested or thrown like any other error.
+5. **The handler is a branch.** The expected type reaches both branches. The same join as for an `if` gives the type and interval of the result. A statement discards both results. A branch ending in `return`, `throw`, `break` or `continue` contributes no value. The function and loops around the handler still receive its jumps.
+6. **[Facts at failure](../packages/checker/tests/cases/errors/the-handler-joins-facts-at-failures-and-both-ends-meet.fa).** The handler starts with the join of the facts at each failing call or explicit throw, after evaluating its arguments or error and before learning any guarantees of success. After the `catch`, the ends of the successful path and the handler join. A local of the left block is out of scope on both exits. Loop rehearsals do the same work silently.
+7. **A [partial handler](../conformance/level-1/errors/the-documented-score-handlers.fa)** uses ordinary narrowing. After a match on `ApiError.TimeoutError`, `else => throw error` throws exactly the remaining alternatives. A missing case without `else` gets `E-WHEN-1`. Declaring an error handled on every path gets `E-ERR-10`.
+8. **A left operand that cannot fail gives `W-ERR-2`.** The checker checks the handler as unreachable and omits it from the checked program.
+9. **[Lowering](lowering.md#3-expressions)** writes the two blocks as the IR statement `do … catch`, with one destination for a value.
+10. **Still missing.** `Error`, `is Error`, built-in errors and operations that throw. An unproven index still gets `E-LEVEL-1`, an unproven integer division `E-ERR-3`. Destructuring, default parameters, throwing function types, lambdas, `async`, tests and `MEM005` come later.
+
+**The checked program.** `Body::errors` holds the errors that leave a function or the top level, `Never` when it cannot fail. `ExpressionKind::Throw` holds the error, with the type `Never`: the checked program holds it only where a statement stands, like a call of type `Never`. `ExpressionKind::Catch` holds the two blocks and the identifier of the local that receives the error.
 
 **Decided while building it.**
 
+- **The error is a parameter of the handler block.** This gives it an unknown position in its union on entry, just like a function parameter. The checker marks it read. For an unreachable handler it has no type, so uses of a missing error do not cause further diagnostics. Checking this handler on a copy of the body keeps its locals, jumps and failures out of the result.
+- **Each active `catch` keeps one set of facts** behind a box. Each failure copies the current facts once and `gather` joins them as for `break`. The two ends join by moving their facts. Code left out after an unconditional exit restores the enclosing cover as well as the body's errors.
 - **The messages name the errors exactly.** `` `saveScore` does not declare `ApiError.TimeoutError` `` names the member thrown, where the documentation writes `ApiError` for a member of a type of three: the rule is exact down to each member, so the message says which one. Codes come from the legacy cases: `E-ERR-2` for `throw` and `E-ERR-4` for `try`.
 - **A call met while the errors of its callee are still inferred reads none**, and the callee gets `EFF020` at the end only when its errors are not none. A recursive function of one expression that cannot fail, like `countdown`, keeps compiling with its written result. On a refused cycle, a `try` on such a call also warns `W-ERR-1`, since it read none.
 - **A failure never reached leaves nothing**, as a `return` never reached decides no result: `return 1` then `throw E.Bad` declares `E.Bad` for nothing (`E-ERR-10`).
 - **One problem, one diagnostic.** A call that nothing covers, or whose callee's errors could not be inferred, has no value; a `throw` or a `try` of an undeclared error makes its statement fail. The body then has an error and its `throws` is not compared.
 - **`try` before an assignment is a statement.** `try let` is “a statement used as a value”, which the documentation does not show. `try` adds no level of depth: it leaves no trace in the checked program.
 - **A default that calls a function of one expression with a written result** now needs its body for its errors, so a type whose default reaches that type again through such a body is a recursive type (`E-LEVEL-1`), as [section 5.18](#518-types-and-objects) decided for cycles of defaults.
-- **Clauses and predicates.** The condition language already refuses `try` and `throw` (`E-CONTRACT-2`) and calls only predicates, so nothing in a clause can fail; the parser refuses `throws` on a predicate (“A predicate cannot declare effects”).
+- **Clauses and predicates.** The condition language already refuses `try`, `catch` and `throw` (`E-CONTRACT-2`) and calls only predicates, so nothing in a clause can fail; the parser refuses `throws` on a predicate (“A predicate cannot declare effects”).
 
 **Still missing.** `E-ERR-7` (an error in a result type or a value union) is not reported: errors are ordinary values of a named union here.
 

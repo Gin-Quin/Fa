@@ -1,0 +1,20 @@
+type ReadError = Errors { Missing }
+type Malformed = Errors { Invalid = { text: String } }
+function read = (): String throws ReadError => throw ReadError.Missing
+function parse = (text: String): Integer throws Malformed => throw Malformed.Invalid { text }
+let result = parse(read()) catch error => when error is {
+	ReadError.Missing => 0
+	Malformed.Invalid as failure => {
+		console.log(failure.text)
+		1
+	}
+}
+function partial = (): Integer throws Malformed => parse(read()) catch error => {
+	if error is ReadError.Missing {
+		return 0
+	}
+	throw error
+}
+function retry = (): Integer throws Malformed => parse(read()) catch error => try parse("0")
+let nested = read() catch error => read() catch error => ""
+let outer = (read() catch error => throw Malformed.Invalid { text = "" }) catch error => error.text

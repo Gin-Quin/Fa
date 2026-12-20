@@ -436,3 +436,15 @@ fn nested_array_literals_fit_the_test_thread() {
 	let source = format!("let nested = {}1{}\n", "[".repeat(100), "]".repeat(100));
 	assert_accepted(&source);
 }
+
+#[test]
+fn nested_handlers_fit_the_test_thread() {
+	let start = "type E = Errors { Bad }\nfunction load = (): Integer throws E => throw E.Bad\nlet value = ";
+	assert_accepted(&chain(start, "load() catch error => ", 60, "0"));
+	let left = format!(
+		"{start}{}load(){} catch error => 0\n",
+		"(".repeat(100),
+		" catch error => throw error)".repeat(100)
+	);
+	assert_accepted(&left);
+}

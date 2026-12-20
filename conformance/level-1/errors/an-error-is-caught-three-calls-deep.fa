@@ -1,0 +1,6 @@
+type Failure = Errors { Bad }
+function load = (): Integer throws Failure => throw Failure.Bad
+function read = () => try load()
+function score = () => try read()
+console.log(score() catch error => 0)
+-- prints: 0

@@ -1,0 +1,16 @@
+type Failure = Errors { Missing }
+function fetch = (missing: Boolean): Array<Integer> throws Failure => {
+	if missing { throw Failure.Missing }
+	[7]
+}
+function read = (missing: Boolean) => fetch(missing) catch error => []
+console.log(read(true), read(false))
+-- prints: [] [7]
+
+mutable saved = [2, 3]
+saved = do {
+	let items = fetch(true)
+	items
+} catch error => [saved[-1], saved[0]]
+console.log(saved)
+-- prints: [3, 2]

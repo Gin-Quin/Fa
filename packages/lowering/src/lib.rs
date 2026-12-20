@@ -71,9 +71,8 @@ impl Context<'_> {
 			},
 			block: Block::default(),
 		};
-		for (index, parameter) in body.locals.iter().take(parameter_count).enumerate() {
-			let destination = builder.named(checked::LocalId(index as u32));
-			builder.local(destination, parameter.value_type);
+		for index in 0..parameter_count {
+			builder.parameter(checked::LocalId(index as u32));
 		}
 		builder.statements(&body.block, None);
 		Function {
@@ -224,6 +223,12 @@ impl Builder<'_> {
 		};
 		*count += 1;
 		Destination::Declare(local, unique)
+	}
+
+	/// A function or handler receives this local from its caller.
+	fn parameter(&mut self, local: checked::LocalId) -> LocalId {
+		let destination = self.named(local);
+		self.local(destination, self.source[local.0 as usize].value_type)
 	}
 
 	fn temporary_name(&mut self) -> String {
@@ -531,6 +536,12 @@ impl Builder<'_> {
 		});
 	}
 
+	fn branch(&mut self, block: &checked::Block, result: Option<LocalId>) -> Block {
+		self.nested(|builder| {
+			builder.statements(block, result.map(|local| Destination::Assign(local.into())));
+		})
+	}
+
 	fn conditional(
 		&mut self,
 		condition: Operand,
@@ -538,24 +549,32 @@ impl Builder<'_> {
 		alternative: Option<&checked::Block>,
 		result: Option<LocalId>,
 	) {
-		let then_block = self.nested(|builder| {
-			builder.statements(
-				consequent,
-				result.map(|local| Destination::Assign(local.into())),
-			);
-		});
-		let else_block = alternative
-			.map(|block| {
-				self.nested(|builder| {
-					builder
-						.statements(block, result.map(|local| Destination::Assign(local.into())));
-				})
-			})
-			.unwrap_or_default();
+		let then_block = self.branch(consequent, result);
+		let else_block = match alternative {
+			Some(block) => self.branch(block, result),
+			None => Block::default(),
+		};
 		self.emit(Statement::If {
 			condition,
 			then_block,
 			else_block,
+		});
+	}
+
+	fn catch(
+		&mut self,
+		body: &checked::Block,
+		error: checked::LocalId,
+		handler: &checked::Block,
+		result: Option<LocalId>,
+	) {
+		let body = self.branch(body, result);
+		let error = self.parameter(error);
+		let handler = self.branch(handler, result);
+		self.emit(Statement::Catch {
+			body,
+			error,
+			handler,
 		});
 	}
 
@@ -576,6 +595,11 @@ impl Builder<'_> {
 				let condition = self.operand(condition);
 				self.conditional(condition, then_block, else_block.as_ref(), None);
 			}
+			ExpressionKind::Catch {
+				body,
+				error,
+				handler,
+			} => self.catch(body, *error, handler, None),
 			ExpressionKind::Do(block) => {
 				self.statements(block, None);
 			}
@@ -744,6 +768,15 @@ impl Builder<'_> {
 				self.conditional(condition, then_block, else_block.as_ref(), Some(local));
 				return Operand::Place(local.into());
 			}
+			Catch {
+				body,
+				error,
+				handler,
+			} => {
+				let local = self.result(destination, expression.value_type);
+				self.catch(body, *error, handler, Some(local));
+				return Operand::Place(local.into());
+			}
 			Do(block) => return self.do_value(block, destination, expression.value_type),
 			Loop { body } => {
 				let local = self.result(destination, expression.value_type);
@@ -910,7 +943,7 @@ impl Builder<'_> {
 		}
 	}
 
-	/// The local that each way of an `if` or a `loop` assigns, declared without a value.
+	/// The local that each way of an `if`, a `catch` or a `loop` assigns, declared without a value.
 	fn result(&mut self, destination: Destination, value_type: Type) -> LocalId {
 		let local = self.local(destination, value_type);
 		self.emit(Statement::Declare { local, value: None });
@@ -1146,7 +1179,7 @@ impl Builder<'_> {
 fn multiple_writes(kind: &ExpressionKind) -> bool {
 	use ExpressionKind::*;
 	match kind {
-		And { .. } | Or { .. } | Fallback { .. } | If { .. } | Loop { .. } => true,
+		And { .. } | Or { .. } | Fallback { .. } | If { .. } | Catch { .. } | Loop { .. } => true,
 		Comparison { rest, .. } => rest.len() > 1,
 		_ => false,
 	}

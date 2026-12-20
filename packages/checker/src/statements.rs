@@ -52,6 +52,16 @@ pub fn function_body<'tree>(
 			statements_of(checker, body, statements, wants)
 		});
 	}
+	expression_block(checker, body, index, wants)
+}
+
+/// An expression as a block of its own.
+pub fn expression_block<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	index: usize,
+	wants: Wants,
+) -> Option<BlockValue> {
 	if wants == Wants::Discard {
 		let (statement, effects) = statement(checker, body, index)?;
 		let block = Block {
@@ -92,13 +102,26 @@ pub fn branch<'tree>(
 	wants: Wants,
 	binding: Option<Binding>,
 ) -> Option<BlockValue> {
+	body.open_scope();
+	let block = branch_body(checker, body, index, wants, binding);
+	body.close_scope();
+	block
+}
+
+/// A branch in the scope of its binding, with or without braces.
+pub fn branch_body<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	index: usize,
+	wants: Wants,
+	binding: Option<Binding>,
+) -> Option<BlockValue> {
 	let statements = match syntax::view(checker.tree, index) {
 		View::Block(statements) => statements,
 		_ => std::slice::from_ref(&index),
 	};
 	let span = checker.span(index);
-	body.open_scope();
-	let block = checker.nested(span, 1, |checker| {
+	checker.nested(span, 1, |checker| {
 		let declaration = match binding {
 			Some(binding) => Some(bind(checker, body, binding)?),
 			None => None,
@@ -109,9 +132,7 @@ pub fn branch<'tree>(
 			block.prepend(statement, effects);
 		}
 		Some(block)
-	});
-	body.close_scope();
-	block
+	})
 }
 
 /// Keep the initializer off the recursive path through nested matches.
@@ -187,17 +208,14 @@ fn run<'tree>(
 	index: usize,
 	block: &mut BlockValue,
 ) -> bool {
-	let (bare_return, errors) = (body.bare_return, body.errors);
+	if !block.effects.completes {
+		return dead_code(body, |body| statement(checker, body, index));
+	}
 	let Some((statement, effects)) = statement(checker, body, index) else {
 		return false;
 	};
-	if block.effects.completes {
-		block.block.statements.push(statement);
-		block.effects = block.effects.then(effects);
-	} else {
-		// a `return` or a failure never reached decides neither the result nor the errors
-		(body.bare_return, body.errors) = (bare_return, errors);
-	}
+	block.block.statements.push(statement);
+	block.effects = block.effects.then(effects);
 	true
 }
 
@@ -210,7 +228,7 @@ fn end_with<'tree>(
 	block: &mut BlockValue,
 ) -> bool {
 	if !block.effects.completes {
-		return dead_end(checker, body, index);
+		return dead_code(body, |body| checker.tail(body, index, Wants::Any));
 	}
 	let Some(value) = checker.tail(body, index, wants) else {
 		return false;
@@ -224,14 +242,16 @@ fn end_with<'tree>(
 	true
 }
 
-/// A dead end is checked on its own, like a dead statement: it is not the value of the block,
-/// and a `return` or a failure in it decides neither the result nor the errors. Its own frame
-/// keeps the one of `end_with` small.
-fn dead_end<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index: usize) -> bool {
-	let (bare_return, errors) = (body.bare_return, body.errors);
-	let value = checker.tail(body, index, Wants::Any);
-	(body.bare_return, body.errors) = (bare_return, errors);
-	value.is_some()
+/// A `return` or a failure in code left out of the block decides neither the result
+/// nor the errors of the body or of an enclosing `try` or `catch`.
+fn dead_code<'tree, T>(
+	body: &mut Body<'tree>,
+	check: impl FnOnce(&mut Body<'tree>) -> Option<T>,
+) -> bool {
+	let saved = (body.bare_return, body.errors, body.cover.clone());
+	let checked = check(body);
+	(body.bare_return, body.errors, body.cover) = saved;
+	checked.is_some()
 }
 
 fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index: usize) -> Checked {

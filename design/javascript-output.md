@@ -27,6 +27,18 @@ The JavaScript tree holds only what the output uses: declarations, assignments, 
 
 The output is one ECMAScript module: the functions in the order of the IR, then the statements of the entry at the top level, then the helpers the program uses. When the entry holds a `return`, or when a function calls it, its statements go in a function that the module calls: `$entry` for `%entry`.
 
+**The limits of the engine.** A program that can reach a [limit of the engine](intermediate-representation.md#33-stops) catches it around its entry, and nowhere else:
+
+```js
+try {
+	console.log(deep(0));
+} catch (error) {
+	$limit(error);
+}
+```
+
+`$limit` stops with `stop: stack overflow` or `stop: out of memory` when the error is the `RangeError` of the host for one of them, and throws any other error again. Only a program that repeats can reach a limit, so the entry is wrapped only when the IR holds a cycle of calls (the stack), or a `concatenate` together with a loop or a cycle of calls (the memory: at level 0 only a string grows). A program without repetition is written as before.
+
 ### 3.2 Names
 
 | IR | JavaScript |
@@ -53,7 +65,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `add`, `subtract` without check | `a + b`, `a - b` |
 | `multiply` without check | `a * b + 0` |
 | `negate` without check | `0 - a` |
-| `add`, `subtract`, `multiply`, `negate` with `or stop` | `$add(a, b, "Integer", "main.fa:5:6")`, and likewise `$subtract`, `$multiply`, `$negate` |
+| `add`, `subtract`, `multiply`, `negate` with `or stop` | `$add(a, b, "Integer", "main.fa:5:6")`, with the bounds appended for a narrower destination, and likewise `$subtract`, `$multiply`, `$negate` |
 | `equal`, `not_equal` | `a === b`, `a !== b` |
 | `less`, `less_or_equal`, `greater`, `greater_or_equal` | `a < b`, `a <= b`, `a > b`, `a >= b` |
 | `not` | `!a` |
@@ -76,7 +88,11 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 
 An operation without `or stop` is written without a check: the proof that it fits is the checker's, and only the interpreter verifies it.
 
-An operation with `or stop` calls a helper. The helper computes with numbers, and a result outside the safe integers is always detected: rounding never brings it back inside. It then computes the exact result again with `BigInt` for the message.
+An operation with `or stop` checks the inclusive range of the local receiving the result, on declaration or assignment. The type name on the operation is for the message alone. For example, an addition into `Integer<0, 200>` can say `or stop "Score"`. The call is `$add(score, step, "Score", "main.fa:5:6", 0, 200)`.
+
+The helper computes with numbers. Every integer in the destination range is exact, and rounding a result outside the safe integers cannot bring it back inside. On failure the helper recomputes the exact result with `BigInt` for the [two lines of the stop](intermediate-representation.md#33-stops). The program exits with status 101.
+
+When all checked additions in the module go to `Int53`, the generator writes the original helper.
 
 ```js
 function $add(left, right, type, place) {
@@ -93,11 +109,23 @@ function $overflow(exact, type, place) {
 }
 ```
 
-### 3.5 Refused at level 0
+When all checked additions go to narrower ranges, the helper takes two more numbers.
 
-An integer type that is not `Int53`: the wider ones are `BigInt` values, and the narrower ones need their own bounds in the helpers. Both arrive at level 1.
+```js
+function $add(left, right, type, place, minimum, maximum) {
+	const result = left + right;
+	if (result < minimum || result > maximum) {
+		$overflow(BigInt(left) + BigInt(right), type, place);
+	}
+	return result;
+}
+```
 
-An integer constant outside `Int53`, wherever it stands: a number cannot hold it exactly.
+When both forms occur, the same helper gives the last two parameters defaults of `Number.MIN_SAFE_INTEGER` and `Number.MAX_SAFE_INTEGER`. The printer makes this choice separately for each operation.
+
+### 3.5 Refused integers
+
+The generator accepts every integer type contained in `Int53`. It refuses a local, parameter or result whose range extends past either bound, and any constant outside `Int53`, wherever it occurs.
 
 ## 4. Presentation
 
@@ -142,10 +170,17 @@ A local of the source keeps its declaration, read or not: only the temporaries o
 
 ## 6. Decisions
 
+### Bounds on checked operations
+
+Passing two numeric literals for a narrower range keeps integers as plain numbers and shares one helper across all ranges of an operation. A helper per range would repeat the arithmetic and the stop. Looking up bounds by type name would fail for source aliases. The bounds are ordinary call arguments of depth zero, so the presentation already preserves the order and depth of checks. Programs using only `Int53` keep the same calls and helper bodies byte for byte.
+
+### Original output rules
+
 Decided by Fable on 2026-12-20.
 
 - **Helpers for the checks, not inline tests.** `$add(i, 1, …)` reads better than a test after each operation, and the engines inline a function this small.
 - **`-0` is prevented where it is made**, not hidden where it is printed. One rule in two operations, instead of one in every place that can observe a number.
 - **A JavaScript tree between the IR and the text.** Folding needs nested expressions, which the IR does not have by design. The tree is small and private to the generator.
+- **One `try` around the entry for the limits of the engine**, written only for a program that repeats. A handler on the whole process (`uncaughtException`) would act on the host of a library, and a counter in every call would cost what the output must not pay. A straight program keeps its statements at the top level.
 - **The helpers are written at the end of the module**, only the ones the program uses. A shared runtime module arrives with the modules of level 2.
 - **One template for a console call that JavaScript could format.** The other way, a helper that escapes `%`, would change the text of every such call and hide the arguments.

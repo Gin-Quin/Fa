@@ -1,0 +1,7 @@
+type Entry = { pair: Tuple<Integer, String> }
+let entry: Entry? = { pair = (1, "one") }
+console.log(entry?.pair[1], entry?.pair[0] == 1)
+-- prints: one true
+let missing: Entry? = none
+console.log(missing?.pair[1], missing?.pair[0] == 1)
+-- prints: none false

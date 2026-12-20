@@ -80,10 +80,10 @@ The checker finds the types and functions of the file, reads the predicate signa
 
 | Module | Decides |
 | --- | --- |
-| `syntax.rs` | The shape of each node, after removing its groups, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
+| `syntax.rs` | The shape of each node, after removing its groups, a chain of fields and items that a `?.` starts as one safe access, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
 | `checked.rs` | The checked program and its store of unions and objects. |
 | `check.rs` | The entry point, the state shared by all bodies (functions, declared types, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers, unions, object and tuple types and declared names included), the optional of a type, and the checked program at the end. |
-| `objects.rs` | The types declared with `type` and their resolution, object types, object literals, the read of a field, the call of an object type, defaults and writable paths. |
+| `objects.rs` | The types declared with `type` and their resolution, object types, object literals, the read of a field, the safe access `?.`, the call of an object type, defaults and writable paths. |
 | `tuples.rs` | The written forms of tuples: the type `Tuple<…>`, the literal `(a, b)`, commas without parentheses, and the read of an item `pair[0]`. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
@@ -92,9 +92,9 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `expressions.rs` | The dispatch over the kinds of expression, whether a value goes where a type is expected (an integer: whether it fits), literals, templates, names, and the read of a local narrowed by the facts. |
 | `arithmetic.rs` | Negation and the arithmetic operators, the type each result is checked against, the overflow verdict, and the divisor and exponent that the facts must prove valid. |
 | `comparisons.rs` | Chains of comparisons, with the facts through a chain and the condition each comparison gives. |
-| `logic.rs` | `not` (the one negation of a Boolean), `and`, `or` and `??`, with the facts through each, and the condition of an `if`, a `while`, an `assert` or a clause, with its two outcomes. |
+| `logic.rs` | `not` (the one negation of a Boolean), `and`, `or` and `??`, with the facts through each, the refusal of a left side of `??` or `?.` that is not an optional, and the condition of an `if`, a `while`, an `assert` or a clause, with its two outcomes. |
 | `branches.rs` | `do` blocks, `if`, as a statement or as a value, in one walk, and the join of the values of several ways. |
-| `when.rs` | The test of a pattern on a subject held once, which a branch of `when` and `is` both build, the values that patterns cover, and the `if` chain of a `when`. |
+| `when.rs` | The test of a pattern on a subject held once (a value held once, which `?.` uses too), which a branch of `when` and `is` both build, the values that patterns cover, and the `if` chain of a `when`. |
 | `integer_set.rs` | A set of integers held as sorted, disjoint intervals. |
 | `scopes.rs` | The state of one body: locals, scopes, the facts at the point reached, the rule of its `return`, the number of loops around the code. |
 | `facts.rs` | The facts of section 6: the value that each place names, the interval of each value and the bounds stated between two values, conditions, and the operations learn, prove, write and join, the two outcomes of a condition and what a loop keeps from one rehearsal to the next. |
@@ -125,7 +125,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-CONTRACT-5` | A predicate that calls itself directly or through other predicates. | Decided |
 | `E-DECL-1` | A name that nothing declares. | Documented |
 | `E-DECL-2` | A name declared twice in one scope, a parameter given twice, a top-level value named like a function, a parameter named `result` on a function with an `ensures`. | Documented |
-| `E-DECL-3` | An assignment to a `let`, a parameter or a function. | Documented |
+| `E-DECL-3` | An assignment to a `let`, a parameter or a function, or through `?.`, which gives a value and not a place. | Documented |
 | `E-DECL-4` | An assignment to a field of a `let` or of a parameter: immutability is deep. | Documented |
 | `E-DECL-9` | A value without type (`Void`) given a name, or `Void` written as the type of a value. | Documented |
 | `E-DECL-10` | A declaration without a value. | Documented |
@@ -155,8 +155,9 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-OBJ-6` | An object type called like a function: `Point(3, 4)`, or a tuple type: `Pair(3, 4)`. | Documented |
 | `E-OBJ-10` | An assignment to a `readonly` field or through one. | Documented |
 | `E-OBJ-14` | A block that holds fields separated by commas, as braces after `=>`: `=> { x = 0, y = 0 }`. The message asks for the type before the braces. | Documented |
-| `E-OPT-1` | A value that may be `none` where `none` is not accepted, or an operand that may be `none` of an arithmetic operation, an ordering, `not`, a prefix `-`, `+` on strings or a compound assignment. | Documented |
+| `E-OPT-1` | A value that may be `none` where `none` is not accepted, or an operand that may be `none` of an arithmetic operation, an ordering, `not`, a prefix `-`, `+` on strings, a compound assignment, or a step that `.` or `[…]` reads, after `?.` too: the message of `.` proposes `?.`. | Documented |
 | `E-OPT-2` | The literal `none` where `none` is not accepted. | Documented |
+| `E-OPT-3` | `?.` after a value that is not an optional by its type, narrowing included: never `none`, or always (`None`), the step of a chain before a second `?.` included. | Documented |
 | `E-OPT-6` | `??` after a value that is not an optional by its type, narrowing included: never `none`, or always (`None`). | Documented |
 | `E-OPT-9` | `Void?` or `Never?`. | Documented |
 | `E-RNG-3` | A range without a start as the iterable of a `for`. | Decided |
@@ -639,7 +640,6 @@ The documentation is [optionals](../documentation/values/optionals.md) down to "
 | `is none` on a value that is never `none`, `is not none` on a `None` | `E-CMP-7`. The other way round, the test is always true: `W-CMP-1`, and its value is `true` once the value is evaluated ([section 5.17](#517-when)) |
 | `let best = none` | `E-DECL-11` |
 | `Void?`, `Never?` | `E-OPT-9` |
-| `?.` | `E-LEVEL-1` |
 
 **The checked program.** `Checker::optional` builds the union of `None` and `T`. `ExpressionKind::None` is the literal. The [lowering](lowering.md#3-expressions) writes a plain store for either alternative.
 
@@ -663,7 +663,7 @@ The documentation is [optionals](../documentation/values/optionals.md) down to "
 - **`not` refuses an optional with `E-OPT-1`** and `and`, `or` with `E-BOOL-1`, as the decision says, though both read a Boolean: `not` is an operation, `and` and `or` are conditions.
 - **A join with an expected optional type takes that type.** Each way has already gone where it is expected, and an `Integer` literal joined with `none` would otherwise give an `Integer?` that a `UInt8?` refuses by types alone.
 
-**Still missing.** `?.` (slice 10b).
+**Still missing.** Nothing: `?.` is [section 5.21](#521-safe-access).
 
 ### 5.16 Narrowing and `??`
 
@@ -708,7 +708,7 @@ The documentation is [optionals](../documentation/values/optionals.md), [narrowi
 
 **Still missing.** Only a read of a place narrows. Even with `ensures result is not none`, `filled(x) + 1` gets `E-OPT-1`. The checker accepts `let n = filled(x)` followed by `n + 1`. A call can pass its result directly to an optional parameter that requires position 1.
 
-Facts about what an optional holds (`if maybe == 42` or `if maybe is 0..5`, then `maybe` is 42 or below 5) and `?.` remain for later slices; `when` and the other patterns of `is` are [section 5.17](#517-when), where a value pattern proves the optional present. A call that may replace the place ends a narrowing in the documentation; at this level an argument is a copy, so no call ends one.
+Facts about what an optional holds (`if maybe == 42` or `if maybe is 0..5`, then `maybe` is 42 or below 5) remain for later slices; `?.` is [section 5.21](#521-safe-access); `when` and the other patterns of `is` are [section 5.17](#517-when), where a value pattern proves the optional present. A call that may replace the place ends a narrowing in the documentation; at this level an argument is a copy, so no call ends one.
 
 ### 5.17 `when`
 
@@ -793,7 +793,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 **Decided by Fable on 2026-12-20.**
 
 - **`value is pattern` is the test that a `when` on `value` builds for that pattern**, and `is not` its negation. `pattern_test` in [`when.rs`](../packages/checker/src/when.rs) builds it, and a branch of `when` and `is` both call it: the code of `is none` that stood apart is gone, with the same checked program for a local subject.
-- **The subject is evaluated once.** `held_subject` reads a local under its own name and holds any other value in an unnamed local, for `when` and for `is`.
+- **The subject is evaluated once.** `Checker::held` reads a local under its own name and holds any other value in an unnamed local, for `when` and for `is`.
 - **A pattern that the type of the subject excludes**: `pattern_test` leaves the excluded alternatives to its caller. `when` reports `E-WHEN-3`; `is` keeps the two diagnostics of `is none`, `E-CMP-7` for never true and `W-CMP-1` for always true, each once.
 - **A test that the facts decide** warns as the condition written by hand warns, once, for the whole test.
 - **The value of `is` is a `Boolean`** like any other.
@@ -837,7 +837,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 | `line == other`, `maybe != origin`, `maybe == none` | One type must accept the other. Equality compares the accepting type's fields deeply. It can establish the presence of an optional and gives no facts about fields. |
 | `console.log(point)`, `"{point}"` | An object is printed as any value, as the IR prints a record: `{ x = 1, y = 2 }`, fields in the order of the type, strings quoted, `none` for an absent field or object. |
 
-**Refused with `E-LEVEL-1`.** A type that holds itself, directly or through other types or names (“a recursive type”, level 3), once, where the cycle closes. A generic type and a `type` inside a block (level 2). A `readonly` modifier in a value literal, a method, a `#private` field, a spread, `.=` and `?.`. A type used as a value, a conversion to an alias of an integer type. A field in a clause is `E-CONTRACT-2`.
+**Refused with `E-LEVEL-1`.** A type that holds itself, directly or through other types or names (“a recursive type”, level 3), once, where the cycle closes. A generic type and a `type` inside a block (level 2). A `readonly` modifier in a value literal, a method, a `#private` field, a spread and `.=` (`?.` arrived with [section 5.21](#521-safe-access)). A type used as a value, a conversion to an alias of an integer type. A field in a clause is `E-CONTRACT-2`.
 
 **Refused.** A missing or incompatible field in an existing value gives `E-TYPE-1`. A literal with an extra field gives `E-OBJ-1`. Two objects where neither type accepts the other give `E-CMP-1` for equality and still need a union (`E-LEVEL-1`) for an inferred join. An object that is never `none` beside `none` gives `E-CMP-1`. Ordering objects gives `E-CMP-2`.
 
@@ -897,7 +897,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 - **Name a missing field** in `E-TYPE-1`, for example “Expected a `{ name: String, age: Integer }` here, but this `{ name: String }` has no `age`”.
 - **Unions of objects, generic constraints, `use`, references and methods** remain outside this slice.
 
-**Still missing.** Only a local has a place in the facts. An optional field stays optional after a test (`if line.start is not none { line.start.x }` gives `E-OPT-1`). Private fields, spreads, `.=`, `?.`, fields in clauses and writes through a narrower parameter also wait for later slices.
+**Still missing.** Only a local has a place in the facts. An optional field stays optional after a test (`if line.start is not none { line.start.x }` gives `E-OPT-1`). Private fields, spreads, `.=`, fields in clauses and writes through a narrower parameter also wait for later slices.
 
 ### 5.19 Tuples
 
@@ -967,6 +967,55 @@ The documentation is [anonymous unions](../documentation/types/unions.md#anonymo
 **Decided while building it.** When every position stays the same through a widening, the interval keeps its origin. After assigning an `Int8?` to an `Integer?`, a test of the first still narrows the second.
 
 **Still missing.** Other written unions get one `E-LEVEL-1`. String literal types and their unions, narrowing and exhaustive matches wait for 13b. Unions by kind, including tuples and objects, and `is Type` wait for 13d.
+
+### 5.21 Safe access
+
+The documentation is [optionals](../documentation/values/optionals.md) ("Safe access", "Fallback values", "Optionals and errors"), without methods, `start` and `await`.
+
+**Accepted.**
+
+| Construct | Rule |
+| --- | --- |
+| `left?.field` | `left` is any expression whose type is an optional of an object. The value is `none` when `left` is `none`, else the field of the value it holds. Its type is the type of the field made optional once: a `String` field and a `String?` field both give `String?`. |
+| `user?.address.city`, `user?.pair[0]` | The chain on the right of `?.` is guarded as a whole, to the end of the written path: it is read only when `user` holds a value. Its steps are the reads of a field and of an item of a tuple. The result is optional once, whatever the length. |
+| `user?.address?.city` | A second `?.` reads the rest of the chain in the same way on the step before it, `address`, which must be an optional. The value and the type are those of one guard. |
+| `findUser(12)?.name` | `left` is evaluated once: a local is read under its own name, any other value is held in an unnamed local, as the subject of `when`. |
+| `user?.name ?? "anonymous"`, `user?.name == none`, `"{user?.name}"`, `console.log(user?.name)` | A safe access is a value of an optional type like any other. |
+
+**Refused.**
+
+| Construct | Code |
+| --- | --- |
+| `?.` on a value that is not optional by its type, narrowing included: `plain?.name`, `none?.name`, `user?.name` after `if user is not none`, the second `?.` of `user?.home?.city` when `home` is not optional | `E-OPT-3`, whose message says to write `.`, or that the value is always `none` |
+| An optional step without `?.`: `user?.address.city` with `address: Address?`, `(user?.address).city` | `E-OPT-1`, whose message proposes `?.` (parentheses end a chain, as in JavaScript) |
+| A field that the object does not have | `E-OBJ-5` |
+| `user?.name = "x"` | `E-DECL-3`: `?.` gives a value, not a place |
+| `user?.greet()` | `E-LEVEL-1` (a method, level 2) |
+| `?.` in a clause or a predicate | `E-CONTRACT-2`, as any field |
+| `user?.name` as a statement | `W-DO-1` |
+
+**The checked program.** Nothing new. `user?.name` is an `ExpressionKind::If` whose condition is `user == none`, the comparison that `is none` and `??` build, whose first block gives `none` and whose second reads the path on `user`, narrowed by the test as any read after a test. A left side that is not a local is a `Do` block that declares an unnamed local first. A second `?.` is the same `if` inside the second block, on the step read. The [lowering](lowering.md#3-expressions) does not change.
+
+**Where it takes the path of other code.** `syntax::view` gives a chain that a `?.` starts one `View::SafeAccess`: the parser nests `user?.address.city` as a read of `city` on `user?.address`, and `a?.b?.c` as one node, so the view walks the chain from its end down to its last node of `?.`, whose left side is the code before it. `Checker::held` holds `left` once, as it holds the subject of `when` and `is`. `pattern_presence` builds the test, `Body::split` and `Body::rejoin` give the read its narrowing, as `??` does for its right side. Each step is `Checker::step`, which `a.b.c` uses too: the field of `Checker::field` and the item of `Checker::item_of`, each after `Checker::present`. The refusal of a value that is not optional is `Checker::optional_operand`, shared with `??`. The type is `Checker::optional` of the path.
+
+**Decided by Fable on 2026-12-20.**
+
+- **`left?.field`** takes any expression whose type is an optional of an object, or of a tuple when an item follows. The value is `none` when `left` is `none`, else the field of the value it holds, and its type is the type of the field made optional once.
+- **`?.` on a value that is not optional by its type is an error** (`E-OPT-3`), narrowing included, and the message says to write `.`.
+- **The chain on its right is guarded as a whole**, and its steps are a field and an item of a tuple. An optional step needs its own `?.` (`E-OPT-1`, whose message proposes `?.`). `user?.address?.city` is two safe accesses, with the value and the type of one guard.
+- **`left` is evaluated once. A safe access is a value and never a place.**
+- **A safe access teaches nothing** and has no fact of its own: its value is known by its type. Reading `user` in the chain is a read of the local.
+- **The checked program is an `if` on `left == none`** with `left` held once as the subject of `when` is held, so the lowering does not change and the IR has no new operation.
+- **Not in this task**: a call in a chain (methods are level 2), and a `?.` that JavaScript writes as its own `?.`.
+
+**Decided while building it.**
+
+- **The second `?.` of a chain tests the step before it, not the optional result of the first.** `user?.home?.city` is `E-OPT-3` when `home` is not optional, as the decision on two `?.` asks, so a second `?.` is checked inside the first one, on the value of the step it follows, and nests one level deeper.
+- **Parentheses end a chain**, as in JavaScript: `(user?.address).city` reads `city` on an optional and is `E-OPT-1`.
+- **The message of `E-OPT-1` on `.` proposes `?.`** wherever `.` reads a value that may be `none`, not only after a `?.`: the advice holds for `user.name` too.
+- **A call through `?.`** (`user?.greet()`) is refused as a method, level 2, rather than as a call of a function value.
+
+**Still missing.** `if user?.name is not none { … }` does not narrow `user`: the facts know no fields. Methods through `?.`, `start` and `await` of an optional call, and `?.` written by the JavaScript back end as its own operator (today a conditional expression for each `?.`).
 
 ## 6. Facts and contracts
 

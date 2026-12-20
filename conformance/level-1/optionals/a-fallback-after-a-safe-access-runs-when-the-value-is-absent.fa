@@ -1,0 +1,9 @@
+type User = { name: String }
+let user: User? = none
+function fallback = (): String => {
+	console.log("called")
+	"x"
+}
+console.log(user?.name ?? fallback())
+-- prints: called
+-- prints: x

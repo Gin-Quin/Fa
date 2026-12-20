@@ -159,7 +159,14 @@ impl<'tree> Checker<'tree> {
 		right: usize,
 		wants: Wants,
 	) -> Option<Value> {
-		let left = left.and_then(|left| self.fallback_left(left));
+		let left = left.and_then(|left| {
+			self.optional_operand(
+				left,
+				codes::FALLBACK_NOT_OPTIONAL,
+				"is never `none` here, so the value after `??` is never used: remove it",
+				"is always `none` here: write the value after `??` alone",
+			)
+		});
 		let mut leaving = None;
 		if let Some(left) = &left {
 			body.split(&left.side().at_position(0), true, &mut leaving);
@@ -185,15 +192,22 @@ impl<'tree> Checker<'tree> {
 		Some(Value::new(kind, joined.value_type(), span).with(joined.interval, effects))
 	}
 
-	/// The left side of `??`, which must be an optional, narrowing included.
-	fn fallback_left(&mut self, left: Value) -> Option<Value> {
+	/// The left side of `??` or of `?.`, which must be an optional, narrowing included. A value
+	/// that is never `none`, or always is, gets `code` with the reason of its case.
+	pub fn optional_operand(
+		&mut self,
+		left: Value,
+		code: &'static str,
+		never: &str,
+		always: &str,
+	) -> Option<Value> {
 		let reason = match left.value_type() {
 			value_type if value_type.is_optional() => return Some(left),
-			Type::None => "is always `none` here: write the value after `??` alone",
-			_ => "is never `none` here, so the value after `??` is never used: remove it",
+			Type::None => always,
+			_ => never,
 		};
 		let message = format!("{} {reason}", self.subject(left.span()));
-		self.error(codes::FALLBACK_NOT_OPTIONAL, message, left.span());
+		self.error(code, message, left.span());
 		None
 	}
 

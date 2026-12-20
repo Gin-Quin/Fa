@@ -84,6 +84,8 @@ if %1 {
 }
 ```
 
+**[Safe access](checker.md#520-safe-access).** Nothing of its own: the checked program of `user?.name` is an `if` value on `user == none` whose first block gives `none` and whose second reads the path on `user`, proved present, so the IR declares the result without a value and assigns `none` or the place `user.name` ([example](../packages/lowering/tests/programs/safe_access.ir)). A left side that is not a local is held in an unnamed local first, as the subject of `when`. A second `?.` is the same `if` inside the second block, on the step it reads ([example](../packages/lowering/tests/programs/safe_access_twice.ir)). JavaScript writes each `if` as a conditional expression: `user === undefined ? undefined : user.name`.
+
 **An operand that a later operand assigns** is read into a temporary first. Only an `if`, a `do` or a `loop` used as a value can hold an assignment ([example](../packages/lowering/tests/programs/do_order.ir)), so the case is rare.
 
 ```

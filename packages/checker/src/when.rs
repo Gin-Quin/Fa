@@ -154,7 +154,8 @@ impl<'tree> Checker<'tree> {
 		if self.parser_reported(span) {
 			return None;
 		}
-		self.held_subject(body, subject, span, "a `when`", |checker, body, local| {
+		let subject = self.subject_value(body, subject, "a `when`")?;
+		self.held(body, subject, span, |checker, body, local| {
 			checker.when_chain(body, local, branches, span, wants)
 		})
 	}
@@ -171,7 +172,8 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let value_span = self.span(value);
-		self.held_subject(body, value, span, "`is`", |checker, body, local| {
+		let subject = self.subject_value(body, value, "`is`")?;
+		self.held(body, subject, span, |checker, body, local| {
 			let subject = checker.local_value(body, local, span)?;
 			let mut patterns = Patterns::new(checker, local, subject.value_type());
 			let test = checker.pattern_test(body, &mut patterns, pattern);
@@ -228,16 +230,12 @@ impl<'tree> Checker<'tree> {
 		))
 	}
 
-	/// Checks `test` on the subject, evaluated once: a local is read under its own name, so the
-	/// facts of the test are about that local, and any other value is held in an unnamed local
-	/// first.
-	fn held_subject(
+	/// The subject of a `when` or of `is`, which must give a value.
+	fn subject_value(
 		&mut self,
 		body: &mut Body<'tree>,
 		subject: usize,
-		span: SourceSpan,
 		construct: &str,
-		test: impl FnOnce(&mut Self, &mut Body<'tree>, LocalId) -> Option<Value>,
 	) -> Option<Value> {
 		let subject = self.operand(body, subject, Wants::Value)?;
 		if subject.value_type() == Type::Void {
@@ -245,6 +243,18 @@ impl<'tree> Checker<'tree> {
 			self.error(codes::VOID_VALUE, message, subject.span());
 			return None;
 		}
+		Some(subject)
+	}
+
+	/// Checks `test` on a value evaluated once: a local is read under its own name, so the facts
+	/// of the test are about that local, and any other value is held in an unnamed local first.
+	pub fn held(
+		&mut self,
+		body: &mut Body<'tree>,
+		subject: Value,
+		span: SourceSpan,
+		test: impl FnOnce(&mut Self, &mut Body<'tree>, LocalId) -> Option<Value>,
+	) -> Option<Value> {
 		if let ExpressionKind::Local(local) = subject.expression.kind {
 			return test(self, body, local);
 		}
@@ -412,7 +422,7 @@ impl<'tree> Checker<'tree> {
 
 	/// `subject is none`, or `subject is not none` when `present`: a comparison with `none` on
 	/// an optional, and a constant on a value that is never `none`, or always.
-	fn pattern_presence(
+	pub fn pattern_presence(
 		&mut self,
 		body: &mut Body<'tree>,
 		local: LocalId,

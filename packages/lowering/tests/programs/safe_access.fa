@@ -1,0 +1,8 @@
+type Address = { city: String }
+type User = { name: String, home: Address }
+function find = (key: Integer): User? => if key > 0 { User { name = "Ana", home = Address { city = "Lyon" } } } else { none }
+let user = find(1)
+let name = user?.name
+let called = find(2)?.name
+let city = user?.home.city
+console.log(name, called, city)

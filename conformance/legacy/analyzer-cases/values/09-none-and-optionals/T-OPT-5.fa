@@ -1,9 +1,0 @@
--- brief: → `Bo` (right side not evaluated)
-type U = { name: String }
-let u: U? = { name = "Bo" }
-function n = (): String => {
-console.log("called")
-"x"
-}
-console.log(u?.name ?? n())
--- prints: Bo

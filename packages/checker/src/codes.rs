@@ -106,6 +106,8 @@ pub const PRINT_VOID: &str = "E-STR-12";
 pub const MAY_BE_NONE: &str = "E-OPT-1";
 /// The literal `none` where `none` is not accepted.
 pub const NONE_NOT_ACCEPTED: &str = "E-OPT-2";
+/// `?.` after a value that is not an optional, `None` included.
+pub const SAFE_ACCESS_NOT_OPTIONAL: &str = "E-OPT-3";
 /// `??` after a value that is not an optional, `None` included.
 pub const FALLBACK_NOT_OPTIONAL: &str = "E-OPT-6";
 /// `Void?` or `Never?`: an optional of a type without values.

@@ -1,0 +1,29 @@
+type Address = { city: String }
+type User = { name: String, address: Address? }
+function findUser = (id: Integer): User? => {
+	console.log("finding", id)
+	if id == 12 {
+		return User { name = "Ana", address = Address { city = "Paris" } }
+	}
+	if id == 7 {
+		return User { name = "Bo", address = none }
+	}
+	none
+}
+console.log(findUser(12)?.name ?? "anonymous")
+-- prints: finding 12
+-- prints: Ana
+console.log(findUser(3)?.name ?? "anonymous")
+-- prints: finding 3
+-- prints: anonymous
+let city = findUser(12)?.address?.city
+-- prints: finding 12
+console.log(city, city == none)
+-- prints: Paris false
+console.log(findUser(7)?.address?.city ?? "unknown")
+-- prints: finding 7
+-- prints: unknown
+let absent = findUser(3)?.address?.city
+-- prints: finding 3
+console.log("city: {absent}", absent == none)
+-- prints: city: none true

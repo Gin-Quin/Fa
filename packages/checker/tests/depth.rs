@@ -343,6 +343,29 @@ fn patterns_and_branches_count_towards_the_depth_limit() {
 	));
 }
 
+/// Each `?.` nests deeper than the one before it, through types that nest as deep: the chain
+/// grows until it is refused, and never overflows the stack.
+#[test]
+fn a_chain_of_safe_accesses_fits_the_test_thread() {
+	let mut deepest = 0;
+	for count in 1..=MAXIMUM_DEPTH {
+		let mut source = String::new();
+		for position in 0..count {
+			let next = position + 1;
+			source.push_str(&format!("type T{position} = {{ next: T{next}? }}\n"));
+		}
+		source.push_str(&format!(
+			"type T{count} = {{ value: Integer }}\nlet first: T0? = none\nconsole.log(first{}?.value)\n",
+			"?.next".repeat(count)
+		));
+		if checked(&source).program.is_none() {
+			break;
+		}
+		deepest = count;
+	}
+	assert!(deepest >= 30, "{deepest}");
+}
+
 #[test]
 fn nested_matches_fit_the_test_thread() {
 	for (open, close) in [

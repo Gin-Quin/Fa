@@ -25,6 +25,24 @@ pub const fn later(construct: &'static str, level: u8) -> Later {
 	Later { construct, level }
 }
 
+/// A step of a path: the node of a field name, or of the index of an item with the node of its
+/// whole read `[…]`.
+#[derive(Clone, Copy)]
+pub enum Step {
+	Field(usize),
+	Item { index: usize, node: usize },
+}
+
+impl Step {
+	/// The node whose span ends the step.
+	pub fn end(self) -> usize {
+		match self {
+			Step::Field(name) => name,
+			Step::Item { node, .. } => node,
+		}
+	}
+}
+
 pub struct ForRange {
 	pub name: Option<Name>,
 	pub index: Option<Name>,
@@ -87,6 +105,12 @@ pub enum View<'tree> {
 	Index {
 		target: usize,
 		index: usize,
+	},
+	/// `left?.a.b?.c`: the steps of a chain from a `?.` to the end of the written path, each
+	/// step said safe when `?.` comes before it.
+	SafeAccess {
+		left: usize,
+		steps: Vec<(bool, Step)>,
 	},
 	/// `{ … }`: an object literal, or an object type where a type is written.
 	Object(&'tree [usize]),
@@ -269,6 +293,11 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			callee: *function,
 			arguments: parameters,
 		},
+		Node::Access { .. } | Node::Index { .. } | Node::OptionalAccess { .. }
+			if let Some(view) = safe_access(tree, index) =>
+		{
+			view
+		}
 		Node::Access { operands } if !operands.is_empty() => View::Access(operands),
 		Node::Tuple { items } => View::Tuple {
 			items,
@@ -404,6 +433,44 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		Node::Invalid => View::Invalid,
 		Node::Placeholder => View::Placeholder,
 		other => View::Later(later_construct(other), declared_name(other)),
+	}
+}
+
+/// The chain of fields and items that ends at `index`, when a `?.` starts it: the parser nests
+/// `user?.address.city` as a read of `city` on `user?.address`, and `a?.b?.c` as one node. The
+/// steps start at the first `?.` of the node of `?.` nearest the end; the code before it is
+/// `left`, a safe access of its own when it holds a `?.`. Parentheses end a chain, as in
+/// JavaScript.
+fn safe_access(tree: &TypedSyntaxTree, index: usize) -> Option<View<'_>> {
+	let mut steps = Vec::new();
+	let mut current = index;
+	loop {
+		match node(tree, current) {
+			Node::Access { operands } if !operands.is_empty() => {
+				let names = operands[1..].iter().rev();
+				steps.extend(names.map(|&name| (false, Step::Field(name))));
+				current = operands[0];
+			}
+			Node::Index { target, index } => {
+				let index = *index;
+				steps.push((
+					false,
+					Step::Item {
+						index,
+						node: current,
+					},
+				));
+				current = *target;
+			}
+			Node::OptionalAccess { operands } if operands.len() >= 2 => {
+				let names = operands[1..].iter().rev();
+				steps.extend(names.map(|&name| (true, Step::Field(name))));
+				steps.reverse();
+				let left = operands[0];
+				return Some(View::SafeAccess { left, steps });
+			}
+			_ => return None,
+		}
 	}
 }
 
@@ -743,7 +810,6 @@ fn later_construct(node: &Node) -> Later {
 		Node::Percentage { .. } => later("a percentage", 1),
 		Node::List { .. } => later("an array", 1),
 		Node::TuplePattern { .. } => later("a tuple pattern", 1),
-		Node::OptionalAccess { .. } => later("`?.`", 1),
 		Node::ImplicitMember { .. } => later("an enumeration member", 1),
 		Node::For {
 			is_compile_time: false,

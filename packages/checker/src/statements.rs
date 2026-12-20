@@ -724,6 +724,14 @@ fn assigned_place<'tree>(
 			checker.later(construct, span);
 			return None;
 		}
+		View::SafeAccess { .. } => {
+			checker.error(
+				codes::NOT_MUTABLE,
+				"`?.` gives a value, not a place: test the value with `is not none`, then assign through `.`",
+				span,
+			);
+			return None;
+		}
 		_ => {
 			checker.error(
 				codes::NOT_MUTABLE,

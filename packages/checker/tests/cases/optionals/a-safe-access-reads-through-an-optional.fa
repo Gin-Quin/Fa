@@ -1,0 +1,29 @@
+-- `left?.field` is `none` when `left` is `none`, else the field of the value it holds, and its
+-- type is the type of the field made optional once. The chain on the right of `?.` is guarded
+-- as a whole, and a second `?.` reads through an optional step.
+type Address = { city: String, code: Integer? }
+type User = { name: String, address: Address?, home: Address, pair: Tuple<Integer, String> }
+function find = (key: Integer): User? => {
+	if key > 0 {
+		return User {
+			name = "Ana"
+			address = none
+			home = Address { city = "Lyon", code = 69 }
+			pair = (1, "one")
+		}
+	}
+	none
+}
+let user = find(1)
+let name: String? = user?.name
+let home: String? = user?.home.city
+let city: String? = user?.address?.city
+let item: String? = user?.pair[1]
+let code: Integer? = user?.home.code
+let called: String? = find(2)?.name
+let fallback: String = user?.address?.city ?? "unknown"
+let plain: String = user?.name -- error: E-OPT-1
+if user?.name == none {
+	console.log("nobody")
+}
+console.log("{user?.name}", user?.pair[0], name, home, city, item, code, called, fallback)

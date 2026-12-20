@@ -1,0 +1,55 @@
+file "safe_access_twice.fa"
+entry %entry
+
+function find(key: Int53): { name: String, address: { city: String }? }? {
+	local %0: Boolean = greater(key, 0)
+	local %1: { name: String, address: { city: String }? }?
+	if %0 {
+		%1 = record("Ana", none)
+	} else {
+		%1 = none
+	}
+	return %1
+}
+
+function %entry(): Void {
+	local user: { name: String, address: { city: String }? }? = call find(1)
+	local %0: Boolean = equal(user, none)
+	local city: String?
+	if %0 {
+		city = none
+	} else {
+		local %1: { city: String }? = user.address
+		local %2: Boolean = equal(%1, none)
+		local %3: String?
+		if %2 {
+			%3 = none
+		} else {
+			%3 = %1.city
+		}
+		city = %3
+	}
+	local %4: Boolean = equal(user, none)
+	local %5: String?
+	if %4 {
+		%5 = none
+	} else {
+		local %6: { city: String }? = user.address
+		local %7: Boolean = equal(%6, none)
+		local %8: String?
+		if %7 {
+			%8 = none
+		} else {
+			%8 = %6.city
+		}
+		%5 = %8
+	}
+	local %9: Boolean = equal(%5, none)
+	local known: String
+	if %9 {
+		known = "unknown"
+	} else {
+		known = %5
+	}
+	call console.log(city, known)
+}

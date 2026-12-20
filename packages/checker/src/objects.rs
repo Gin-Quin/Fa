@@ -7,7 +7,7 @@ use crate::check::Checker;
 use crate::checked::{Expression, ExpressionKind, Field, MAXIMUM_DEPTH, ObjectId, Type};
 use crate::codes;
 use crate::scopes::{Body, Rehearsal, ReturnRule};
-use crate::syntax::{self, Member, View, later};
+use crate::syntax::{self, Member, Step, View, later};
 use crate::values::{Effects, Value, Wants};
 
 /// A type declared at the top level of the file, resolved once, whatever the order of the
@@ -469,20 +469,94 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let (&first, names) = operands.split_first()?;
 		self.nested(span, names.len().saturating_sub(1), |checker| {
-			let mut value = checker.operand(body, first, Wants::Operand)?;
-			for &name in names {
-				value = match syntax::view(checker.tree, name) {
-					View::Name(name) => checker.field(value, name)?,
-					View::Later(construct, _) => {
-						let span = checker.span(name);
-						checker.later(construct, span);
-						return None;
-					}
-					_ => return None,
-				};
-			}
-			Some(value)
+			let value = checker.operand(body, first, Wants::Operand)?;
+			names
+				.iter()
+				.try_fold(value, |value, &name| checker.step(value, Step::Field(name)))
 		})
+	}
+
+	/// `left?.a.b?.c`: a safe access on the value of `left`.
+	pub fn safe_access(
+		&mut self,
+		body: &mut Body<'tree>,
+		left: usize,
+		steps: &[(bool, Step)],
+		span: SourceSpan,
+	) -> Option<Value> {
+		let left = self.operand(body, left, Wants::Operand)?;
+		Some(self.safe_read(body, left, steps)?.at(span))
+	}
+
+	/// `left?.steps`: `none` when `left` is `none`, else the steps read on the value it holds, up
+	/// to the next `?.`, which reads the rest of them in the same way on the value read. It is an
+	/// `if` on `left == none`, the test of `??`, with `left` evaluated once, and each `?.` nests
+	/// one level deeper.
+	fn safe_read(
+		&mut self,
+		body: &mut Body<'tree>,
+		left: Value,
+		steps: &[(bool, Step)],
+	) -> Option<Value> {
+		let left = self.optional_operand(
+			left,
+			codes::SAFE_ACCESS_NOT_OPTIONAL,
+			"is never `none` here: write `.` instead of `?.`",
+			"is always `none` here, so `?.` always gives `none`: write `none`",
+		)?;
+		let left_span = left.span();
+		let (_, last) = steps.last()?;
+		let span = SourceSpan::new(left_span.start, self.span(last.end()).end);
+		let length = 1 + steps[1..].iter().take_while(|(safe, _)| !safe).count();
+		let (path, rest) = steps.split_at(length);
+		let read = |checker: &mut Self, body: &mut Body<'tree>, local| {
+			let value = checker.local_value(body, local, left_span)?;
+			let value = path
+				.iter()
+				.try_fold(value, |value, &(_, step)| checker.step(value, step))?;
+			match rest {
+				[] => Some(value),
+				_ => checker.safe_read(body, value, rest),
+			}
+		};
+		self.nested(span, 1, |checker| {
+			checker.held(body, left, span, |checker, body, local| {
+				let test = checker.pattern_presence(body, local, false, left_span)?;
+				let mut leaving = None;
+				body.split(&test.condition(), false, &mut leaving);
+				let read = read(checker, body, local);
+				body.rejoin(leaving);
+				let read = read?;
+				let value_type = checker.optional(read.value_type());
+				let effects = test.effects.then(read.effects);
+				let none = Value::new(ExpressionKind::None, Type::None, span);
+				let kind = ExpressionKind::If {
+					condition: Box::new(test.expression),
+					then_block: none.into_block().block,
+					else_block: Some(read.into_block().block),
+				};
+				Some(Value::new(kind, value_type, span).with(None, effects))
+			})
+		})
+	}
+
+	/// One step of a path on a value: the field that a name reads, or an item of a tuple.
+	fn step(&mut self, value: Value, step: Step) -> Option<Value> {
+		match step {
+			Step::Field(name) => match syntax::view(self.tree, name) {
+				View::Name(name) => self.field(value, name),
+				View::Later(construct, _) => {
+					let span = self.span(name);
+					self.later(construct, span);
+					None
+				}
+				_ => None,
+			},
+			Step::Item { index, node } => {
+				let span = SourceSpan::new(value.span().start, self.span(node).end);
+				self.item_of(value, index, span)
+			}
+		}
 	}
 
 	/// The field `name` of an object, known by its type only.

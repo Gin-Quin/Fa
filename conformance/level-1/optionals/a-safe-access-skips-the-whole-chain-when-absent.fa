@@ -1,0 +1,8 @@
+type Inner = { c: Integer }
+type Outer = { b: Inner }
+let absent: Outer? = none
+console.log(absent?.b.c)
+-- prints: none
+let present: Outer? = { b = { c = 3 } }
+console.log(present?.b.c)
+-- prints: 3

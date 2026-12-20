@@ -1,0 +1,18 @@
+-- `?.` on a value that is never `none`, or always, is `E-OPT-3`, narrowing included: the second
+-- `?.` of `user?.home?.city` reads `home`, which is never `none`.
+type Address = { city: String }
+type User = { name: String, home: Address }
+function find = (key: Integer): User? => if key > 0 { User { name = "Ana", home = Address { city = "Lyon" } } } else { none }
+let plain = User { name = "Bo", home = Address { city = "Paris" } }
+console.log(plain?.name) -- error: E-OPT-3
+console.log(none?.name) -- error: E-OPT-3
+let pair = (1, 2)
+console.log(pair?.x) -- error: E-OPT-3
+let user = find(1)
+console.log(user?.home?.city) -- error: E-OPT-3
+if user is not none {
+	console.log(user?.name) -- error: E-OPT-3
+}
+mutable other = find(2)
+other = plain
+console.log(other?.name) -- error: E-OPT-3

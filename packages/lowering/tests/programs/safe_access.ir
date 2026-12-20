@@ -1,0 +1,41 @@
+file "safe_access.fa"
+entry %entry
+
+function find(key: Int53): { name: String, home: { city: String } }? {
+	local %0: Boolean = greater(key, 0)
+	local %1: { name: String, home: { city: String } }?
+	if %0 {
+		local %2: { city: String } = record("Lyon")
+		%1 = record("Ana", %2)
+	} else {
+		%1 = none
+	}
+	return %1
+}
+
+function %entry(): Void {
+	local user: { name: String, home: { city: String } }? = call find(1)
+	local %0: Boolean = equal(user, none)
+	local name: String?
+	if %0 {
+		name = none
+	} else {
+		name = user.name
+	}
+	local %1: { name: String, home: { city: String } }? = call find(2)
+	local %2: Boolean = equal(%1, none)
+	local called: String?
+	if %2 {
+		called = none
+	} else {
+		called = %1.name
+	}
+	local %3: Boolean = equal(user, none)
+	local city: String?
+	if %3 {
+		city = none
+	} else {
+		city = user.home.city
+	}
+	call console.log(name, called, city)
+}

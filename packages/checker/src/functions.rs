@@ -638,6 +638,10 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 			View::Access(operands) => self.builtin(body, operands, span),
+			View::SafeAccess { .. } => {
+				self.later(later("a method", 2), span);
+				None
+			}
 			View::Invalid => None,
 			View::Later(later, _) => {
 				self.later(later, span);

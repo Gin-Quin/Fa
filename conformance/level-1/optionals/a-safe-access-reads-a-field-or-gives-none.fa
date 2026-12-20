@@ -1,0 +1,4 @@
+type User = { name: String, address: { city: String }? }
+let user: User? = { name = "Ana", address = none }
+console.log(user?.name, user?.address?.city, user?.address?.city ?? "unknown")
+-- prints: Ana none unknown

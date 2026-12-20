@@ -61,8 +61,14 @@ impl<'tree> Checker<'tree> {
 		if !value.value_type().may_be_none() {
 			return Some(());
 		}
+		// `.` has a safe form, `?.`, which reads only a value that is there
+		let advice = if operator == "." {
+			": write `?.` to read it only when it holds one"
+		} else {
+			""
+		};
 		let message = format!(
-			"{} may be `none`, and `{operator}` needs a value",
+			"{} may be `none`, and `{operator}` needs a value{advice}",
 			self.subject(value.span())
 		);
 		self.error(codes::MAY_BE_NONE, message, value.span());
@@ -365,6 +371,7 @@ impl<'tree> Checker<'tree> {
 			} => self.tuple_literal(body, items, span, wants),
 			View::Tuple { items, .. } => self.tuple_without_parentheses(items, span),
 			View::Index { target, index } => self.item(body, target, index, span),
+			View::SafeAccess { left, steps } => self.safe_access(body, left, &steps, span),
 			View::If { .. } => self.if_expression(body, index, wants),
 			View::When { subject, branches } => {
 				self.when_expression(body, subject, branches, span, wants)

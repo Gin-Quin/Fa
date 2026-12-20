@@ -144,3 +144,21 @@ What the slices taught:
 Known limits: `if d < 0 or d > 0` does not prove `d != 0` (a remembered condition is matched as written); a `loop` value without `break`, a call that never returns and a jump used as an operand wait for `Never` (slice 5b).
 
 The workspace passes 734 tests.
+
+## 2026-12-20 — Floats in the engines, and `Never`
+
+Two more slices were written side by side and landed one after the other.
+
+**`Float64` in the IR, the interpreter and JavaScript.** One float type, the same on every target. A constant keeps its bits. Arithmetic and comparisons are the existing operations, typed by their operands, and only `divide` and `to_float` are new. A float prints as JavaScript's `String(value)`, which the interpreter reproduces.
+
+**`Never`.** It is the result type of a function that never returns. A call of such a function ends its path, in the checker as in the IR: the code after it never runs, and a branch that ends with it adds nothing to the value of its `if`.
+
+What the slices taught:
+
+- **Two shortest forms of a float can differ.** The shortest digits that read back as the same value are not always unique: `1125899906842624.25` is as close to `…624.2` as to `…624.3`. Rust takes the upper one, JavaScript the even one. The interpreter prints at the same precision with explicit rounding and keeps that text when it reads back as the value. A comparison of 69,000 values with Bun (halfway cases, the powers of two and of ten, subnormals) finds no difference.
+- **A decision that the documentation does not ask for is paid in code.** The task said to infer `Never` for a block without a written type. The documentation says that such a block returns nothing. The inference needed a third state for a result, the bodies of blocks checked on demand, and one more error for a cycle of calls. It was removed at the review: `Never` is written, or given by a body that is an expression, which was inferred already.
+- **A check that the validator makes is not a promise.** The interpreter verifies what only the checker can prove: a range, a divisor. Whether a function of type `Never` can complete is read from the shape of its body, so the validator settles it and the interpreter has nothing to verify.
+
+Known limits: a block without a written type that never completes is `Void` for its callers; a call of type `Never` and a jump are still refused as operands.
+
+The workspace passes 735 tests.

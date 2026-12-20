@@ -64,6 +64,7 @@ pub enum View<'tree> {
 	Name(Name),
 	ImplicitMember(Name),
 	Enumeration(&'tree [usize]),
+	NamedUnion(&'tree [usize]),
 	/// `T?`, a type.
 	Optional(usize),
 	Union(&'tree [usize]),
@@ -311,12 +312,13 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			index: *index,
 		},
 		Node::Members { items } => View::Object(items),
-		Node::MemberIndex { target, members } if matches!(node(tree, *target), Node::Identifier { name } if tree.name(*name) == "Enum") => {
-			View::Enumeration(members)
-		}
-		Node::MemberIndex { target, members } => View::TypedObject {
-			type_name: *target,
-			members,
+		Node::MemberIndex { target, members } => match node(tree, *target) {
+			Node::Identifier { name } if tree.name(*name) == "Enum" => View::Enumeration(members),
+			Node::Identifier { name } if tree.name(*name) == "Union" => View::NamedUnion(members),
+			_ => View::TypedObject {
+				type_name: *target,
+				members,
+			},
 		},
 		Node::If {
 			is_compile_time: false,

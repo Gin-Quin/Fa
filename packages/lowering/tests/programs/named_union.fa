@@ -1,0 +1,10 @@
+type Shape = Union { Point, Labelled = String, Circle = { radius: Float } }
+function radius = (round: { radius: Float }) => round.radius
+function size = (shape: Shape) => when shape is {
+	Shape.Circle => radius(shape) + shape.radius
+	Shape.Labelled => 1.0
+	Shape.Point => 0.0
+}
+mutable shape = Shape.Circle { radius = 2 }
+shape.radius = 3
+console.log(size(shape), size(Shape.Labelled("north")), size(Shape.Point))

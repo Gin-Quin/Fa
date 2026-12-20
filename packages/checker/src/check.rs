@@ -323,6 +323,11 @@ impl<'tree> Checker<'tree> {
 		}
 		let name = match syntax::view(self.tree, index) {
 			View::Enumeration(_) => return self.anonymous_enumeration(span),
+			View::NamedUnion(_) => return self.anonymous_union(span),
+			View::Access([first, member]) => {
+				let union = self.written_type(*first, false)?;
+				return self.union_member(union, *member, span).map(Type::Tagged);
+			}
 			View::Optional(inner) => return self.written_optional(inner, span),
 			View::Union(operands) => return self.written_union(operands, span, is_result),
 			View::Object(members) => {
@@ -418,9 +423,10 @@ impl<'tree> Checker<'tree> {
 		let members = self.types.members(&value_type);
 		for (index, &first) in members.iter().enumerate() {
 			let kind = self.types.kind(first);
-			let Some(&second) = members[..index].iter().find(|&&other| {
-				self.types.kind(other) == kind && !(first.has_one_value() && other.has_one_value())
-			}) else {
+			let Some(&second) = members[..index]
+				.iter()
+				.find(|&&other| self.types.holds(first, other) || self.types.holds(other, first))
+			else {
 				continue;
 			};
 			let reason = match (first, second) {
@@ -603,10 +609,14 @@ pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<Chec
 		.into_iter()
 		.map(
 			|LocalState {
-			     name, value_type, ..
+			     name,
+			     value_type,
+			     kind,
+			     ..
 			 }| {
 				Some(Local {
 					name: name.to_string(),
+					is_binding: kind == LocalKind::Binding,
 					value_type: value_type?,
 				})
 			},

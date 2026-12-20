@@ -1,0 +1,43 @@
+type Shape = Union { Circle = { radius: Float }, Labelled = String, Point }
+function bare = (shape: Shape) => when shape is {
+	Shape.Point as point => point -- error: E-TYPE-1
+	else => shape
+}
+function destructure = (shape: Shape) => when shape is {
+	Shape.Circle as { radius } => radius -- error: E-LEVEL-1
+	else => 0.0
+}
+function alternatives = (shape: Shape) => when shape is {
+	Shape.Circle | Shape.Labelled as value => value -- error: E-LEVEL-1
+	else => shape
+}
+function other = (shape: Shape | String) => when shape is {
+	String as text => text -- error: E-LEVEL-1
+	else => "shape"
+}
+function invalid = (shape: Shape) => shape is Shape.Labelled as text -- error: E-CMP-10
+function local = (shape: Shape) => when shape is {
+	Shape.Labelled as text => text
+	else => text -- error: E-DECL-1
+}
+function immutable = (shape: Shape) => when shape is {
+	Shape.Circle as circle => { circle.radius = 1 } -- error: E-DECL-4
+	else => {}
+}
+function unused = (shape: Shape) => when shape is {
+	Shape.Circle as circle => 1 -- warning: W-DECL-2
+	else => 0
+}
+function mismatch = (shape: Shape) => when shape is {
+	Shape.Labelled as text => text - 1 -- error: E-NUM-18
+	else => 0
+}
+function unknown = (shape: Shape) => when shape is {
+	Shape.Square as square => square.side -- error: TY084
+	else => 0
+}
+type Other = Union { Labelled = String, Point }
+function foreign = (shape: Shape) => when shape is {
+	Other.Labelled as text => text -- error: E-WHEN-3
+	else => "shape"
+}

@@ -1,0 +1,19 @@
+type Shape = Union { Circle = { radius: Float }, Labelled = String, Point }
+function radius = (value: Shape.Circle) => value.radius
+function describe = (shape: Shape) => when shape is {
+	Shape.Circle as circle => "circle {radius(circle)}"
+	Shape.Labelled as text => text + "!"
+	Shape.Point => "point"
+}
+type Data = Union { Pair = Tuple<Integer, String>, Maybe = Shape?, Number = Int8 }
+function extract = (value: Data) => when value is {
+	Data.Pair as pair => pair[1]
+	Data.Maybe as shape => if shape is none { "none" } else { describe(shape) }
+	Data.Number as number => "{number + 1}"
+}
+function result = (shape: Shape) => when shape is {
+	Shape.Point => "point"
+	Shape.Circle as shape => "{shape.radius}"
+	Shape.Labelled as shape => shape
+}
+console.log(extract(Data.Pair((1, "one"))), extract(Data.Maybe(none)), extract(Data.Number(2)))

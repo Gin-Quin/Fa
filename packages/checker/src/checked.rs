@@ -71,6 +71,8 @@ pub struct Body {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Local {
 	pub name: String,
+	/// A pattern binds a place for the duration of its branch.
+	pub is_binding: bool,
 	pub value_type: Type,
 }
 
@@ -91,6 +93,7 @@ pub enum Type {
 	/// An object: its fields in order, held by [`Types`]. A tuple is an object whose fields are
 	/// named by their positions, `0`, `1`, … ([`Types::is_tuple`]).
 	Object(ObjectId),
+	Tagged(TaggedId),
 	/// The type of an expression that gives no value.
 	Void,
 	/// The result of a function that never returns, and the type of a call of it: it never
@@ -106,12 +109,6 @@ impl Type {
 	/// Whether a value of this type can exist: every type but `Void` and `Never`.
 	pub fn has_values(self) -> bool {
 		!matches!(self, Type::Void | Type::Never)
-	}
-
-	/// Whether the type has a single value, `none` or a literal: an alternative of a union that
-	/// holds it is told apart by that value, and a test of it is an equality.
-	pub fn has_one_value(self) -> bool {
-		matches!(self, Type::None | Type::Literal(_))
 	}
 
 	/// Whether a value of this type can be `none`.
@@ -164,6 +161,24 @@ pub struct Member {
 	pub value: i128,
 }
 
+/// One nominal alternative of a named union.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TaggedId(u32);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tagged {
+	pub union: Type,
+	pub union_name: String,
+	pub name: String,
+	pub data: Option<Type>,
+}
+
+impl Tagged {
+	pub fn tag(&self) -> String {
+		format!("{}.{}", self.union_name, self.name)
+	}
+}
+
 /// The position of an object type in [`Types`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ObjectId(u32);
@@ -198,10 +213,11 @@ impl Field {
 	}
 }
 
-/// One entry per enumeration declaration, literal, union or object type.
+/// One entry per enumeration, literal, named union member, union or object type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Types {
 	enumerations: Vec<Enumeration>,
+	tagged: Vec<Tagged>,
 	literals: Vec<String>,
 	unions: Vec<Vec<Type>>,
 	objects: Vec<Vec<Field>>,
@@ -222,6 +238,7 @@ pub(crate) enum Kind {
 	String,
 	Tuple,
 	Object,
+	Tagged(TaggedId),
 	None,
 }
 
@@ -233,6 +250,7 @@ impl Types {
 			Type::String | Type::Literal(_) => Kind::String,
 			Type::Object(id) if self.is_tuple(id) => Kind::Tuple,
 			Type::Object(_) => Kind::Object,
+			Type::Tagged(id) => Kind::Tagged(id),
 			Type::None => Kind::None,
 			_ => return None,
 		})
@@ -252,11 +270,28 @@ impl Types {
 			.find(|&item| self.kind(item) == Some(kind))
 	}
 
+	/// Equality with this alternative tests its position alone.
+	pub fn has_one_value(&self, value_type: Type) -> bool {
+		match value_type {
+			Type::None | Type::Literal(_) => true,
+			Type::Tagged(id) => self.tagged(id).data.is_none(),
+			_ => false,
+		}
+	}
+
+	/// The alternative for a checked value. Its kind alone can name several literals.
+	pub(crate) fn alternative_for(&self, expected: Type, given: Type) -> Option<Type> {
+		self.members(&expected)
+			.iter()
+			.copied()
+			.find(|&item| self.holds(item, given))
+	}
+
 	/// Whether the alternative of a union holds the values of `given`: it is `given`, or it has
 	/// the same kind and more than one value.
 	pub(crate) fn holds(&self, alternative: Type, given: Type) -> bool {
 		alternative == given
-			|| (!alternative.has_one_value() && self.kind(alternative) == self.kind(given))
+			|| (!self.has_one_value(alternative) && self.kind(alternative) == self.kind(given))
 	}
 
 	/// Whether every value of the given type goes where the expected type is wanted.
@@ -302,6 +337,38 @@ impl Types {
 			}
 			_ => false,
 		}
+	}
+
+	pub(crate) fn add_named_union(
+		&mut self,
+		name: &str,
+		members: Vec<(String, Option<Type>)>,
+	) -> Type {
+		let first = self.tagged.len();
+		let union = self.union(
+			(first..first + members.len()).map(|index| Type::Tagged(TaggedId(index as u32))),
+		);
+		self.tagged
+			.extend(members.into_iter().map(|(member, data)| Tagged {
+				union,
+				union_name: name.to_owned(),
+				name: member,
+				data,
+			}));
+		union
+	}
+
+	pub fn tagged(&self, id: TaggedId) -> &Tagged {
+		&self.tagged[id.0 as usize]
+	}
+
+	/// A complete named union, including one with a single member.
+	pub(crate) fn union_name(&self, members: &[Type]) -> Option<&str> {
+		let Type::Tagged(first) = *members.first()? else {
+			return None;
+		};
+		let member = self.tagged(first);
+		(self.members(&member.union) == members).then_some(&member.union_name)
 	}
 
 	pub(crate) fn add_enumeration(&mut self, enumeration: Enumeration) -> Type {
@@ -544,6 +611,9 @@ pub struct Block {
 	pub result: Option<Box<Expression>>,
 }
 
+/// Each step selects a field of an alternative, including a member's data.
+pub type FieldPath = Vec<(Type, usize)>;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Statement {
 	/// `let` or `mutable`: the local starts to exist with this value.
@@ -555,7 +625,7 @@ pub enum Statement {
 	/// selects in turn.
 	Assign {
 		local: LocalId,
-		path: Vec<(Type, usize)>,
+		path: FieldPath,
 		value: Expression,
 	},
 	/// An expression whose value is not used.
@@ -623,9 +693,11 @@ pub enum ExpressionKind {
 		local: LocalId,
 		alternative: Type,
 	},
+	/// A named union member and its data, if any.
+	Tag(TaggedId, Option<Box<Expression>>),
 	/// An object literal: its parts, in the written order.
 	Object(Vec<ObjectPart>),
-	/// A read of the field at this position of an object.
+	/// A field, tuple item or member data (position zero).
 	Field {
 		object: Box<Expression>,
 		field: usize,
@@ -692,9 +764,9 @@ pub enum ExpressionKind {
 pub enum ObjectPart {
 	/// A value, with the position of its field in the type.
 	Value(usize, Expression),
-	/// `...source`: the source, evaluated once, and the fields read from it, each as its position
-	/// in the type of the source and the position of its field in the type.
-	Spread(Expression, Vec<(usize, usize)>),
+	/// `...source`: the source, evaluated once, and the fields read from it, each with its path
+	/// in the source and the position of its field in the literal.
+	Spread(Expression, Vec<(FieldPath, usize)>),
 }
 
 impl ObjectPart {

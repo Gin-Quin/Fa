@@ -1,0 +1,17 @@
+type Color = Enum { red, green }
+type Id = Union { User = Integer, Guest }
+type Entry = Union { Pair = Tuple<Integer, String>, Owner = Id?, Shade = Color }
+function describe = (entry: Entry) => when entry is {
+	Entry.Pair as pair => "{pair[1]} {pair[0]}"
+	Entry.Owner as owner => when owner is {
+		Id.User as number => "user {number}"
+		Id.Guest => "guest"
+		none => "absent"
+	}
+	Entry.Shade as color => "{color}"
+}
+let pair = Entry.Pair((1, "one"))
+console.log(pair, describe(pair), describe(Entry.Shade(.green)))
+-- prints: Entry.Pair((1, "one")) one 1 green
+console.log(describe(Entry.Owner(Id.User(7))), describe(Entry.Owner(Id.Guest)), describe(Entry.Owner(none)))
+-- prints: user 7 guest absent

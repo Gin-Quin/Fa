@@ -5,7 +5,7 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, Field, Kind, MAXIMUM_DEPTH, ObjectId, ObjectPart, Type,
+	Expression, ExpressionKind, Field, FieldPath, Kind, MAXIMUM_DEPTH, ObjectId, ObjectPart, Type,
 };
 use crate::codes;
 use crate::scopes::{Body, Rehearsal, ReturnRule};
@@ -88,6 +88,7 @@ impl<'tree> Checker<'tree> {
 				let value_type = self.once(None, |checker| {
 					checker.nested(span, 1, |checker| match syntax::view(checker.tree, value) {
 						View::Enumeration(members) => checker.enumeration(name, members),
+						View::NamedUnion(members) => checker.named_union(name, members),
 						_ => checker.written_type(value, false),
 					})
 				});
@@ -235,8 +236,13 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
+		let written = match written {
+			Some(index) => Some(self.constructor_type(index)?),
+			None => None,
+		};
 		let expected = match written {
-			Some(written) => Some(self.literal_type(written)?),
+			Some(Type::Tagged(id)) => Some(self.member_object(id, span)?),
+			Some(value_type) => Some(self.literal_type(value_type, span)?),
 			None => match self.wanted(wants, Kind::Object) {
 				Wants::Type(Type::Object(object)) if !self.types.is_tuple(object) => Some(object),
 				_ => None,
@@ -262,13 +268,15 @@ impl<'tree> Checker<'tree> {
 			None => self.types.add_object(literal.fields),
 		};
 		let kind = ExpressionKind::Object(literal.given?);
-		Some(Value::new(kind, Type::Object(object), span).with(None, literal.effects))
+		let value = Value::new(kind, Type::Object(object), span).with(None, literal.effects);
+		Some(match written {
+			Some(Type::Tagged(id)) => Value::tag(id, Some(value), span),
+			_ => value,
+		})
 	}
 
 	/// The object type written before a literal.
-	fn literal_type(&mut self, written: usize) -> Option<ObjectId> {
-		let span = self.span(written);
-		let value_type = self.written_type(written, false)?;
+	fn literal_type(&mut self, value_type: Type, span: SourceSpan) -> Option<ObjectId> {
 		match value_type {
 			Type::Object(object) if !self.types.is_tuple(object) => Some(object),
 			_ => {
@@ -288,7 +296,9 @@ impl<'tree> Checker<'tree> {
 		let View::TypedObject { type_name, .. } = syntax::view(self.tree, value) else {
 			return;
 		};
-		if written == Some(Some(given.value_type())) {
+		if written == Some(Some(given.value_type()))
+			&& matches!(given.expression.kind, ExpressionKind::Object(_))
+		{
 			let span = self.span(type_name);
 			self.warning(
 				codes::TYPE_WRITTEN_TWICE,
@@ -328,13 +338,18 @@ impl<'tree> Checker<'tree> {
 				valid = false;
 				continue;
 			}
+			let mut path = vec![(source.value_type(), from)];
 			let known = Field::find(literal.known(), &name);
 			let to = match known.map(|(to, known)| (to, known.value_type)) {
 				Some((to, expected)) => {
 					let read = self.field_at(source.clone(), object, from, span);
-					valid &= self
-						.typed(body, read, Wants::Type(expected), false)
-						.is_some();
+					match self.typed(body, read, Wants::Type(expected), false) {
+						Some(read) if read.value_type() != field.value_type => {
+							path.push((field.value_type, 0));
+						}
+						Some(_) => {}
+						None => valid = false,
+					}
 					to
 				}
 				None if literal.expected.is_none() => {
@@ -356,7 +371,7 @@ impl<'tree> Checker<'tree> {
 			if !literal.positions.contains(&to) {
 				literal.positions.push(to);
 			}
-			fields.push((from, to));
+			fields.push((path, to));
 		}
 		literal.give(
 			ObjectPart::Spread(source.expression, fields),
@@ -369,6 +384,7 @@ impl<'tree> Checker<'tree> {
 	/// facts, of an object type that is not a tuple.
 	pub fn object_of(&mut self, value: Value, operator: &str) -> Option<(Value, ObjectId)> {
 		let value = self.present(value, operator)?;
+		let value = self.object_data(value);
 		match value.value_type() {
 			Type::Object(object) if !self.types.is_tuple(object) => Some((value, object)),
 			other => {
@@ -560,16 +576,15 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Each step from the root of an assigned place must be writable.
-	pub fn writable_path(&mut self, expression: &Expression) -> Option<Vec<(Type, usize)>> {
+	pub fn writable_path(&mut self, expression: &Expression) -> Option<FieldPath> {
 		match &expression.kind {
 			ExpressionKind::Local(_) => Some(Vec::new()),
 			ExpressionKind::Field { object, field } => {
 				let mut path = self.writable_path(object)?;
-				let Type::Object(id) = object.value_type else {
-					return None;
-				};
-				let member = &self.types.fields(id)[*field];
-				if member.readonly {
+				if let Type::Object(id) = object.value_type
+					&& let member = &self.types.fields(id)[*field]
+					&& member.readonly
+				{
 					self.error(
 						codes::READONLY_FIELD,
 						format!(
@@ -611,11 +626,18 @@ impl<'tree> Checker<'tree> {
 		self.nested(span, names.len().saturating_sub(1), |checker| {
 			let (value, names) = if let Some((&member, rest)) = names.split_first()
 				&& let Some(position) = checker.type_qualifier(body, first)
-				&& let Type::Enumeration(id) = checker.resolved(position, span)?
-				&& let View::Name(member) = syntax::view(checker.tree, member)
+				&& let View::Name(name) = syntax::view(checker.tree, member)
 			{
-				let member_span = SourceSpan::new(span.start, member.span().end);
-				(checker.enumeration_member(id, member, member_span)?, rest)
+				let member_span = SourceSpan::new(span.start, name.span().end);
+				let qualifier = checker.resolved(position, span)?;
+				let value = match qualifier {
+					Type::Enumeration(id) => checker.enumeration_member(id, name, member_span)?,
+					_ => {
+						let id = checker.union_member(qualifier, member, member_span)?;
+						checker.bare_member(id, member_span)?
+					}
+				};
+				(value, rest)
 			} else {
 				(checker.operand(body, first, Wants::Operand)?, names)
 			};
@@ -711,6 +733,7 @@ impl<'tree> Checker<'tree> {
 	/// The field `name` of an object, known by its type only.
 	fn field(&mut self, object: Value, name: Name) -> Option<Value> {
 		let object = self.present(object, ".")?;
+		let object = self.object_data(object);
 		let span = SourceSpan::new(object.span().start, name.span().end);
 		let text = self.text(name);
 		match object.value_type() {
@@ -719,7 +742,7 @@ impl<'tree> Checker<'tree> {
 					return Some(self.field_at(object, id, position, span));
 				}
 			}
-			Type::Enumeration(_) => {}
+			Type::Enumeration(_) | Type::Tagged(_) => {}
 			_ => {
 				self.later(later("a member of a value that is not an object", 1), span);
 				return None;
@@ -743,12 +766,18 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Value {
 		let value_type = self.types.fields(id)[position].value_type;
-		let effects = object.effects;
+		object.field(position, value_type).at(span)
+	}
+}
+
+impl Value {
+	pub fn field(self, field: usize, value_type: Type) -> Self {
+		let span = self.span();
 		let kind = ExpressionKind::Field {
-			object: Box::new(object.expression),
-			field: position,
+			object: Box::new(self.expression),
+			field,
 		};
-		Value::new(kind, value_type, span).with(None, effects)
+		Self::new(kind, value_type, span).with(None, self.effects)
 	}
 }
 

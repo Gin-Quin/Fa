@@ -725,3 +725,21 @@ fn an_unknown_member_lists_the_choices() {
 		"{message}"
 	);
 }
+
+#[test]
+fn diagnostics_name_complete_unions_and_individual_members() {
+	let shape = "type Shape = Union { Point, Labelled = String, Circle = { radius: Float } }";
+	for (written, expected) in [
+		("Shape", "Shape"),
+		("Shape?", "Shape?"),
+		("Shape.Circle", "Shape.Circle"),
+		("Shape.Circle | Shape.Point", "Shape.Point | Shape.Circle"),
+	] {
+		let (_, message) = pointed_text(&format!("{shape}\nlet value: {written} = true"));
+		assert!(message.contains(&format!("`{expected}`")), "{message}");
+	}
+	let (_, message) = pointed_text(&format!(
+		"{shape}\nfunction f = (shape: Shape) => when shape is {{ Shape.Point => 0 }}"
+	));
+	assert!(message.starts_with("`Shape.Labelled` is not handled"));
+}

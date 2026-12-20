@@ -1,0 +1,12 @@
+type Direction = "north" | "south"
+type Signal = Union { Stop, Go = Direction, Turn = { toward: Direction } }
+let wrong = Signal.Go("east") -- error: E-TYPE-1
+let turn = Signal.Turn { toward = "west" } -- error: E-TYPE-1
+function broad = (signal: Signal.Stop | String, north: "north") => {
+	if signal == north { return }
+	let stopped: Signal.Stop = signal -- error: E-TYPE-1
+}
+function missed = (signal: Signal | Direction) => when signal is { -- error: E-WHEN-1
+	Signal.Stop | Signal.Go | Signal.Turn => 0
+	"south" => 1
+}

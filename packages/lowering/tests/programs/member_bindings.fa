@@ -1,0 +1,7 @@
+type Shape = Union { Circle = { radius: Float }, Labelled = String, Point }
+function describe = (shape: Shape): String => when shape is {
+	Shape.Circle as circle => "circle {circle.radius}"
+	Shape.Labelled as text => text
+	Shape.Point => "point"
+}
+console.log(describe(Shape.Labelled("north")))

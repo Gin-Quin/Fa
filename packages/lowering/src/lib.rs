@@ -91,7 +91,7 @@ struct Builder<'source> {
 	source: &'source [checked::Local],
 	names: HashMap<&'source str, usize>,
 	locals: Vec<Local>,
-	bindings: HashMap<checked::LocalId, LocalId>,
+	bindings: HashMap<checked::LocalId, Place>,
 	temporary_count: usize,
 	label_count: u32,
 	enclosing: Enclosing,
@@ -154,6 +154,13 @@ impl Builder<'_> {
 					})
 					.collect(),
 			),
+			Type::Tagged(id) => {
+				let member = self.context.types.tagged(id);
+				fa_ir::Type::Tagged(fa_ir::Tagged::new(
+					member.tag(),
+					member.data.map(|data| self.value_type(data)),
+				))
+			}
 			Type::Float => fa_ir::Type::Float64,
 			Type::Boolean => fa_ir::Type::Boolean,
 			Type::String | Type::Literal(_) => fa_ir::Type::String,
@@ -186,8 +193,8 @@ impl Builder<'_> {
 		}
 	}
 
-	fn binding(&self, local: checked::LocalId) -> LocalId {
-		self.bindings[&local]
+	fn binding(&self, local: checked::LocalId) -> Place {
+		self.bindings[&local].clone()
 	}
 
 	fn named(&mut self, local: checked::LocalId) -> Destination {
@@ -216,7 +223,7 @@ impl Builder<'_> {
 		let local = LocalId(self.locals.len() as u32);
 		let (name, value_type) = match destination {
 			Destination::Declare(source, name) => {
-				self.bindings.insert(source, local);
+				self.bindings.insert(source, local.into());
 				(name, self.source[source.0 as usize].value_type)
 			}
 			_ => (self.temporary_name(), value_type),
@@ -303,7 +310,18 @@ impl Builder<'_> {
 		destination: Option<Destination>,
 	) -> Option<Operand> {
 		for statement in &block.statements {
-			self.statement(statement);
+			// A branch binding reads the matched place directly unless the branch
+			// can change it. Then the ordinary declaration saves its initial value.
+			if let checked::Statement::Declare { local, value } = statement
+				&& self.source[local.0 as usize].is_binding
+				&& let Some(subject) = order::root(value)
+				&& !order::block_writes(block, subject)
+			{
+				let place = self.place(value);
+				self.bindings.insert(*local, place);
+			} else {
+				self.statement(statement);
+			}
 		}
 		let result = block.result.as_ref()?;
 		match destination {
@@ -323,10 +341,7 @@ impl Builder<'_> {
 				self.expression(value, destination);
 			}
 			Assign { local, path, value } => {
-				let mut place = Place::from(self.binding(*local));
-				for &(object, field) in path {
-					self.select(&mut place, object, field);
-				}
+				let place = self.path(self.binding(*local), path);
 				self.expression(value, Destination::Assign(place));
 			}
 			Expression(expression) => {
@@ -429,7 +444,7 @@ impl Builder<'_> {
 		let destination = self.named(local);
 		self.expression(&range.start, destination);
 		let counter = Counter {
-			local: self.binding(local),
+			local: self.binding(local).local,
 			end: range
 				.end
 				.as_ref()
@@ -607,7 +622,7 @@ impl Builder<'_> {
 			None => Value::Use(Operand::Constant(Constant::None)),
 			Local(local) => return self.read(*local, expression.value_type, destination),
 			Is { local, alternative } => Value::Is(
-				Operand::Place(self.binding(*local).into()),
+				Operand::Place(self.binding(*local)),
 				self.value_type(*alternative),
 			),
 			Negate { operand, overflow } => Value::Unary {
@@ -627,6 +642,10 @@ impl Builder<'_> {
 				self.operand(right),
 			),
 			Not(operand) => unary(UnaryOperator::Not, self.operand(operand)),
+			Tag(id, data) => Value::Tag(
+				self.context.types.tagged(*id).tag(),
+				data.as_ref().map(|value| self.operand(value)),
+			),
 			Object(fields) => self.record(fields),
 			Field { .. } => Value::Use(Operand::Place(self.place(expression))),
 			Call { callee, arguments } => Value::Call(self.call(*callee, arguments)),
@@ -705,11 +724,13 @@ impl Builder<'_> {
 		value_type: Type,
 		destination: Destination,
 	) -> Operand {
-		let read = Value::Use(Operand::Place(self.binding(local).into()));
+		let read = Value::Use(Operand::Place(self.binding(local)));
 		let declared = self.source[local.0 as usize].value_type;
 		let is_narrowed = self.value_type(declared) != self.value_type(value_type);
 		let destination = match destination {
-			Destination::Operand if is_narrowed && !matches!(value_type, Type::Object(_)) => {
+			Destination::Operand
+				if is_narrowed && !matches!(value_type, Type::Object(_) | Type::Tagged(_)) =>
+			{
 				Destination::Temporary
 			}
 			destination => destination,
@@ -726,12 +747,12 @@ impl Builder<'_> {
 			let operand = self.before(part.evaluated(), rest.iter().map(ObjectPart::evaluated));
 			match (part, operand) {
 				(ObjectPart::Value(position, _), operand) => operands.push((*position, operand)),
-				(ObjectPart::Spread(object, fields), Operand::Place(source)) => {
-					operands.extend(fields.iter().map(|&(from, to)| {
-						let mut field = source.clone();
-						self.select(&mut field, object.value_type, from);
-						(to, Operand::Place(field))
-					}));
+				(ObjectPart::Spread(_, fields), Operand::Place(source)) => {
+					operands.extend(
+						fields.iter().map(|(path, to)| {
+							(*to, Operand::Place(self.path(source.clone(), path)))
+						}),
+					);
 				}
 				(ObjectPart::Spread(..), Operand::Constant(_)) => {
 					unreachable!("an object is never a constant")
@@ -743,7 +764,14 @@ impl Builder<'_> {
 		Value::Record(operands.into_iter().map(|(_, operand)| operand).collect())
 	}
 
-	/// A path through a union counts tuple items before object fields.
+	fn path(&self, mut place: Place, path: &checked::FieldPath) -> Place {
+		for &(object, field) in path {
+			self.select(&mut place, object, field);
+		}
+		place
+	}
+
+	/// A path counts tuple items, object fields and member data in the IR's order.
 	fn select(&self, place: &mut Place, object: Type, field: usize) {
 		let object = self.value_type(object);
 		let kind = object.kind().unwrap();
@@ -759,7 +787,7 @@ impl Builder<'_> {
 	/// through a union narrowed to a record, or else a field of a temporary.
 	fn place(&mut self, expression: &Expression) -> Place {
 		match &expression.kind {
-			ExpressionKind::Local(local) => self.binding(*local).into(),
+			ExpressionKind::Local(local) => self.binding(*local),
 			ExpressionKind::Field { object, field } => {
 				let mut place = self.place(object);
 				self.select(&mut place, object.value_type, *field);
@@ -907,7 +935,7 @@ impl Builder<'_> {
 		if let (Operand::Place(first), Operand::Place(second)) = (&left, &right)
 			&& self.needs_record_proof(first, second)
 		{
-			let (operand, narrowed) = if matches!(left_type, Type::Object(_)) {
+			let (operand, narrowed) = if matches!(left_type, Type::Object(_) | Type::Tagged(_)) {
 				(&mut left, left_type)
 			} else {
 				(&mut right, expression.value_type)

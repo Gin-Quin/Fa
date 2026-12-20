@@ -1,0 +1,19 @@
+type Disk = { radius: Float, color = "blue" }
+type Shape = Union { Circle = Disk, Point }
+function radius = (round: { radius: Float }) => round.radius
+function show = (value: Shape | Disk) => when value is {
+	Shape.Circle => "circle {radius(value)}"
+	Shape.Point => "point"
+	Disk => "disk {value.radius}"
+}
+let radiusValue = 2.0
+let circle = Shape.Circle { radius = radiusValue }
+let disk: Disk = circle
+let source = { shape: Shape.Circle = circle }
+let target: { shape: { radius: Float } } = { ...source }
+console.log(show(circle), show(disk), target)
+-- prints: circle 2 disk 2 { shape = { radius = 2 } }
+mutable duplicate = Shape.Circle { ...circle }
+duplicate .= { radius = 4 }
+console.log(duplicate, circle)
+-- prints: Shape.Circle { radius = 4, color = "blue" } Shape.Circle { radius = 2, color = "blue" }

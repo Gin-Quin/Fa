@@ -1,0 +1,21 @@
+type Shape = Union { Circle = { radius: Float }, Labelled = String, Point }
+function same = (left: Shape, right: Shape) => left == right
+let original = Shape.Circle { radius = 1 }
+mutable shape = original
+shape.radius += 1
+console.log(original.radius, shape.radius, same(original, shape))
+-- prints: 1 2 false
+for 0..4 {
+	console.log(shape, shape == Shape.Point)
+	shape = when shape is {
+		Shape.Circle => Shape.Labelled("radius {shape.radius}")
+		Shape.Labelled => Shape.Point
+		Shape.Point => original
+	}
+}
+-- prints: Shape.Circle { radius = 2 } false
+-- prints: Shape.Labelled("radius 2") false
+-- prints: Shape.Point true
+-- prints: Shape.Circle { radius = 1 } false
+console.log(same(original, Shape.Circle { radius = 1 }), same(shape, Shape.Point))
+-- prints: true false

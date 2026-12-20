@@ -1,0 +1,37 @@
+file "named_union.fa"
+entry %entry
+
+function radius(round: { radius: Float64 }): Float64 {
+	return round.radius
+}
+
+function size(shape: Shape.Circle({ radius: Float64 }) | Shape.Labelled(String) | Shape.Point): Float64 {
+	local %0: Boolean = is(shape, Shape.Circle({ radius: Float64 }))
+	local %1: Float64
+	if %0 {
+		local %2: Float64 = call radius(shape[Shape.Circle])
+		%1 = add(%2, shape[Shape.Circle].radius)
+	} else {
+		local %3: Boolean = is(shape, Shape.Labelled(String))
+		local %4: Float64
+		if %3 {
+			%4 = 1.0
+		} else {
+			%4 = 0.0
+		}
+		%1 = %4
+	}
+	return %1
+}
+
+function %entry(): Void {
+	local %0: { radius: Float64 } = record(2.0)
+	local shape: Shape.Circle({ radius: Float64 }) | Shape.Labelled(String) | Shape.Point = tag(Shape.Circle, %0)
+	shape[Shape.Circle].radius = 3.0
+	local %1: Float64 = call size(shape)
+	local %2: Shape.Labelled(String) = tag(Shape.Labelled, "north")
+	local %3: Float64 = call size(%2)
+	local %4: Shape.Point = tag(Shape.Point)
+	local %5: Float64 = call size(%4)
+	call console.log(%1, %3, %5)
+}

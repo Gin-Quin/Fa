@@ -1,0 +1,27 @@
+file "member_bindings.fa"
+entry %entry
+
+function describe(shape: Shape.Circle({ radius: Float64 }) | Shape.Labelled(String) | Shape.Point): String {
+	local %0: Boolean = is(shape, Shape.Circle({ radius: Float64 }))
+	local %1: String
+	if %0 {
+		local %2: String = to_text(shape[Shape.Circle].radius)
+		%1 = concatenate("circle ", %2)
+	} else {
+		local %3: Boolean = is(shape, Shape.Labelled(String))
+		local %4: String
+		if %3 {
+			%4 = shape[Shape.Labelled]
+		} else {
+			%4 = "point"
+		}
+		%1 = %4
+	}
+	return %1
+}
+
+function %entry(): Void {
+	local %0: Shape.Labelled(String) = tag(Shape.Labelled, "north")
+	local %1: String = call describe(%0)
+	call console.log(%1)
+}

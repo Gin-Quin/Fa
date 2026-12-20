@@ -1,5 +1,3 @@
--- brief: ✓ nu-8: a member with an object payload satisfies its payload (D4) → 2.0
--- context: declarations reused from nu-7
 type Shape2 = Union { Circle = { radius: Float } }
 type Round = { radius: Float }
 function radiusOf = (r: Round) => r.radius

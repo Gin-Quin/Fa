@@ -78,6 +78,12 @@ fn the_deepest_accepted_code_lowers_to_valid_intermediate_representation() {
 		("", "if 1 < 2 {\n", comparisons.as_str(), "}\n"),
 		("", "loop {\n", "break\n", "}\n"),
 		("let x = ", "if 1 < 2 { 1 } else { ", "2", " }"),
+		(
+			"type Shape = Union { Labelled = String, Point }\nfunction show = (shape: Shape.Labelled) => ",
+			"when shape is { Shape.Labelled as text => ",
+			"text",
+			" }",
+		),
 		("let x = ", "true and (", "true", ")"),
 		("let x = ", "true or ", "true", ""),
 		("let x = 1", " < 2", "", ""),

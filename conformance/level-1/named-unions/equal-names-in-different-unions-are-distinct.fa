@@ -1,0 +1,3 @@
+type A = Union { X }
+type B = Union { X }
+let b: B = A.X -- error: E-TYPE-1

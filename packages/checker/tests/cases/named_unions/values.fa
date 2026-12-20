@@ -1,0 +1,51 @@
+type Form = Shape
+type Disk = Shape.Circle
+type Shape = Union { Circle = { radius: Float, color = "red" }, Labelled = String, Point }
+type Other = Union { Circle = { radius: Float }, Point }
+function circle = (radius: Float): Shape.Circle => Form.Circle { radius }
+function toShape = (disk: Disk): Shape => disk
+function radiusOf = (round: { radius: Float }) => round.radius
+function same = (left: Form, right: Shape) => left == right or left != Shape.Point
+function both = (shape: Shape | Other) => when shape is {
+	Shape.Circle | Other.Circle => true
+	Shape.Labelled => true
+	Shape.Point | Other.Point => false
+}
+function mixed = (shape: Shape | String) => when shape is {
+	Shape => shape
+	String => Shape.Labelled(shape)
+}
+function narrow = (shape: Shape): Float => {
+	if shape is Shape.Labelled { return 0.0 }
+	if shape is not Shape.Point { return radiusOf(shape) }
+	0.0
+}
+function early = (shape: Form): Float => {
+	if shape is Shape.Labelled | Form.Point { return 0.0 }
+	shape.radius
+}
+function describe = (shape: Shape) => when shape is {
+	Shape.Circle => shape.color
+	else => "other"
+}
+let exact: Shape.Circle = Shape.Circle { radius = 1 }
+let shape: Shape = toShape(exact)
+let pair: Tuple<Shape, Shape?> = (Shape.Point, shape)
+let box: { shape: Shape, disk: Form.Circle } = { shape, disk = circle(2) }
+let round: { radius: Float }? = exact
+let duplicate = Shape.Circle { ...exact, radius = 2 }
+let selected = if same(shape, Shape.Point) { Shape.Point } else { duplicate }
+mutable changing = circle(3)
+changing.radius += 1
+changing = Form.Labelled("north")
+console.log(duplicate.radius, selected, changing, pair, box, round)
+let spread: { disk: { radius: Float } } = { ...{ disk: Shape.Circle = exact } }
+function maybe = (value: Shape.Circle?) => value?.radius
+function fallback = (value: Shape?) => value ?? Shape.Point
+function otherWay = (shape: Shape.Circle | Shape.Point): Float => {
+	if shape == Shape.Point { return 0.0 }
+	shape.radius
+}
+type DiskData = { radius: Float }
+type Token = Union { Round = DiskData, Empty }
+let projected: DiskData = Token.Round { radius = 4 }

@@ -50,6 +50,13 @@ impl BlockValue {
 	}
 }
 
+/// Both outcomes and the optional let in the matching block. The test returns
+/// this in a box to keep both sets of facts off the stack of a nested match.
+pub struct BranchTest {
+	pub outcomes: (Option<Value>, Facts, Facts),
+	pub binding: Option<statements::Binding>,
+}
+
 #[derive(Clone, Copy)]
 pub enum ChainEnd {
 	Open,
@@ -85,20 +92,23 @@ impl<'tree> Checker<'tree> {
 		let end = last_else.map_or(ChainEnd::Open, ChainEnd::Else);
 		self.nested(span, links.len().saturating_sub(1), |checker| {
 			checker.if_chain(body, &links, end, wants, |checker, body, index| {
-				checker.condition(body, index, ConditionOf::If)
+				Some(Box::new(BranchTest {
+					outcomes: checker.condition(body, index, ConditionOf::If),
+					binding: None,
+				}))
 			})
 		})
 	}
 
 	/// Each link names its expression, test and block. The test supplies the facts
 	/// of both paths, whether it is a written condition or a pattern.
-	pub fn if_chain(
+	pub fn if_chain<Test: Copy>(
 		&mut self,
 		body: &mut Body<'tree>,
-		links: &[(usize, usize, usize)],
+		links: &[(usize, Test, usize)],
 		end: ChainEnd,
 		wants: Wants,
-		mut test: impl FnMut(&mut Self, &mut Body<'tree>, usize) -> (Option<Value>, Facts, Facts),
+		mut test: impl FnMut(&mut Self, &mut Body<'tree>, Test) -> Option<Box<BranchTest>>,
 	) -> Option<Value> {
 		// an `if` is never an intermediate result: its value has a type
 		let wants = match wants {
@@ -114,9 +124,12 @@ impl<'tree> Checker<'tree> {
 		let mut ends = None;
 		let mut branches = Vec::with_capacity(links.len());
 		for &(_, condition, then_body) in links {
-			let (condition, when_true, when_false) = test(self, body, condition);
+			let BranchTest {
+				outcomes: (condition, when_true, when_false),
+				binding,
+			} = *test(self, body, condition)?;
 			body.facts = when_true;
-			let then_branch = statements::block(self, body, then_body, branch_wants);
+			let then_branch = statements::branch(self, body, then_body, branch_wants, binding);
 			gather(&mut ends, std::mem::replace(&mut body.facts, when_false));
 			branches.push(condition.zip(then_branch));
 		}
@@ -143,9 +156,9 @@ impl<'tree> Checker<'tree> {
 
 	/// The `if` of a checked chain, built from its last link: the `if` of each link is the
 	/// `else` block of the link before.
-	fn build_if(
+	fn build_if<Test>(
 		&mut self,
-		links: &[(usize, usize, usize)],
+		links: &[(usize, Test, usize)],
 		mut branches: Vec<Option<(Value, BlockValue)>>,
 		else_branch: Option<BlockValue>,
 		end: ChainEnd,

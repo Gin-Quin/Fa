@@ -1,0 +1,39 @@
+type Shape = Union { Circle = { radius: Float }, Labelled = String, Point }
+type Other = Union { Point }
+let unknown = Shape.Square -- error: TY084
+let missing: Shape.Square = Shape.Point -- error: TY084
+let alone = Point -- error: E-DECL-1
+let noData = Shape.Circle -- error: TY052
+let noText = Shape.Labelled -- error: TY053
+let braces = Shape.Point {} -- error: TY054
+let count = Shape.Labelled("a", "b") -- error: FN025
+let wrong = Shape.Labelled(1) -- error: E-TYPE-1
+let tag: Other = Shape.Point -- error: E-TYPE-1
+let plain: Shape.Circle = { radius = 1.0 } -- error: E-TYPE-1
+let raw: Shape.Labelled = "text" -- error: E-TYPE-1
+let equal = Shape.Circle { radius = 1 } == { radius = 1.0 } -- error: E-CMP-1
+let label = Shape.Labelled("text") == "text" -- error: E-CMP-1
+let order = Shape.Point < Shape.Point -- error: E-CMP-2
+function field = (shape: Shape) => shape.radius -- error: E-NAR-1
+function absent = (shape: Shape) => when shape is { Shape.Circle | Shape.Point => 0 } -- error: E-WHEN-1
+function wrongBranch = (shape: Shape) => when shape is { Other.Point => 0, else => 1 } -- error: E-WHEN-3
+function wrongTest = (shape: Shape) => shape is Other.Point -- error: E-CMP-7
+function bare = (shape: Shape) => shape is Point -- error: E-CMP-7
+function repeated = (shape: Shape) => when shape is {
+	Shape.Point => 1
+	Shape.Point => 2 -- warning: W-WHEN-1
+	Shape.Circle | Shape.Labelled => 3
+	else => 4 -- warning: W-WHEN-2
+}
+let fewer = Shape.Labelled() -- error: FN024
+let noField = Shape.Circle {} -- error: E-OBJ-2
+let extra = Shape.Circle { radius = 1, color = "green" } -- error: E-OBJ-1
+let immutable = Shape.Circle { radius = 1 }
+immutable.radius = 2 -- error: E-DECL-4
+type Fixed = Union { Locked = { readonly value: Integer } }
+mutable fixed = Fixed.Locked { value = 2 }
+fixed.value = 3 -- error: E-OBJ-10
+type UserId = Union { User = Integer }
+let unqualified = UserId(12) -- error: TY053
+type Single = Union { Entry = { code: Integer } }
+let unnamed = Single { code = 12 } -- error: TY052

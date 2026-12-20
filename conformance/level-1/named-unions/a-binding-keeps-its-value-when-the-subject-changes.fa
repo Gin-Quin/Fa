@@ -1,0 +1,19 @@
+type Shape = Union { Circle = { radius: Float }, Labelled = String, Point }
+function show = (initial: Shape) => {
+	mutable shape = initial
+	when shape is {
+		Shape.Circle as circle => {
+			shape.radius = 8
+			console.log(circle, shape)
+		}
+		Shape.Labelled as text => {
+			shape = Shape.Point
+			console.log(text, shape)
+		}
+		Shape.Point => {}
+	}
+}
+show(Shape.Circle { radius = 3 })
+show(Shape.Labelled("north"))
+-- prints: Shape.Circle { radius = 3 } Shape.Circle { radius = 8 }
+-- prints: north Shape.Point

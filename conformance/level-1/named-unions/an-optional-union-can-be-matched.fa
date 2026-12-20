@@ -7,3 +7,5 @@ function f = (s: Shape?): Integer => when s is {
 	Shape.Square => 2
 	none => 0
 }
+console.log(f(Shape.Circle { r = 1 }), f(Shape.Square { s = 2 }), f(none))
+-- prints: 1 2 0

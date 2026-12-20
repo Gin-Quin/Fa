@@ -484,8 +484,14 @@ impl<'tree> Checker<'tree> {
 		arguments: &'tree [usize],
 	) -> Option<Value> {
 		let span = self.span(index);
+		if let View::Access([first, _]) = syntax::view(self.tree, callee)
+			&& self.type_qualifier(body, *first).is_some()
+		{
+			let member = self.constructor_type(callee)?;
+			return self.conversion(body, member, arguments, span);
+		}
 		if let Some(name) = self.called_type(callee) {
-			return match self.written_type(callee, false)? {
+			return match self.constructor_type(callee)? {
 				Type::Object(object) => self.constructor_call(name, object, span),
 				destination => self.conversion(body, destination, arguments, span),
 			};
@@ -557,8 +563,15 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let name = self.type_name(destination);
+		let wants = match destination {
+			Type::Tagged(id) => Wants::Type(self.member_argument(id, span)?),
+			_ => Wants::Operand,
+		};
 		self.argument_count(&name, span, arguments, ["value"].into_iter())?;
-		let value = self.argument(body, arguments[0], Wants::Operand, None)?;
+		let value = self.argument(body, arguments[0], wants, None)?;
+		if let Type::Tagged(id) = destination {
+			return Some(Value::tag(id, Some(value), span));
+		}
 		if let Type::Integer(integer) = destination
 			&& let Some(Type::Enumeration(id)) = self.without_none(value.value_type())
 		{

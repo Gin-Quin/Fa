@@ -14,6 +14,7 @@ use crate::values::{Wants, Way};
 pub enum LocalKind {
 	Parameter,
 	Let,
+	Binding,
 	Mutable,
 }
 

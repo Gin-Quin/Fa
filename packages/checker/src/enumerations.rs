@@ -15,7 +15,33 @@ use crate::intervals::Interval;
 use crate::syntax::{self, View};
 use crate::values::{Value, Wants};
 
-impl Checker<'_> {
+impl<'tree> Checker<'tree> {
+	pub fn member_name(
+		&mut self,
+		name: Name,
+		member: Name,
+		span: SourceSpan,
+		names: &mut HashSet<&'tree str>,
+	) -> Option<&'tree str> {
+		let text = self.text(member);
+		if let Some(later) = syntax::marked_name(text) {
+			self.later(later, span);
+			return None;
+		}
+		if !names.insert(text) {
+			self.error(
+				codes::DECLARED_TWICE,
+				format!(
+					"The member `{text}` is declared twice in `{}`",
+					self.text(name)
+				),
+				span,
+			);
+			return None;
+		}
+		Some(text)
+	}
+
 	/// `Enum { … }` anywhere but in a `type` declaration: an enumeration needs a name.
 	pub fn anonymous_enumeration<T>(&mut self, span: SourceSpan) -> Option<T> {
 		self.error(
@@ -47,22 +73,7 @@ impl Checker<'_> {
 					return None;
 				}
 			};
-			let text = self.text(member);
-			if let Some(later) = syntax::marked_name(text) {
-				self.later(later, span);
-				return None;
-			}
-			if !names.insert(text) {
-				self.error(
-					codes::DECLARED_TWICE,
-					format!(
-						"The member `{text}` is declared twice in `{}`",
-						self.text(name)
-					),
-					span,
-				);
-				return None;
-			}
+			let text = self.member_name(name, member, span, &mut names)?;
 			if pinned.is_some_and(|expected| expected != literal.is_some()) {
 				self.error(
 					codes::PARTLY_PINNED,

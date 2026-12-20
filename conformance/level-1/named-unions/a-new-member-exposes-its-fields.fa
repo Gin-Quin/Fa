@@ -4,3 +4,4 @@ type Shape = Union {
 }
 let s = Shape.Circle { r = 1 }
 console.log(s.r)
+-- prints: 1

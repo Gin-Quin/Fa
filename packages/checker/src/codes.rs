@@ -191,6 +191,10 @@ pub const REDUNDANT_ELSE: &str = "W-WHEN-2";
 pub const NEEDS_NARROWING: &str = "E-NAR-1";
 /// Two alternatives cannot be distinguished at run time.
 pub const INDISTINGUISHABLE: &str = "TY040";
+/// A named union member constructed in the wrong form.
+pub const NEEDS_BRACES: &str = "TY052";
+pub const NEEDS_ARGUMENT: &str = "TY053";
+pub const TAKES_NO_DATA: &str = "TY054";
 
 /// Only some members have explicit values.
 pub const PARTLY_PINNED: &str = "TY081";

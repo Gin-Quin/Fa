@@ -76,15 +76,9 @@ fn equality_condition(checker: &Checker, left: &Value, right: &Value) -> Option<
 		}
 	};
 	// a `String` beside a union of literals is in no alternative of its own
-	let alternatives = checker.types.alternatives(union);
-	if !alternatives
-		.iter()
-		.any(|&item| checker.types.holds(item, other))
-	{
-		return None;
-	}
-	let position = value.holds(checker, union, other);
-	if other.has_one_value() {
+	let alternative = checker.types.alternative_for(Type::Union(union), other)?;
+	let position = value.holds(checker, union, alternative);
+	if checker.types.has_one_value(alternative) {
 		return Some(position);
 	}
 	let test = Condition::holds(Side::within(Interval::of_type(Type::Boolean)?));

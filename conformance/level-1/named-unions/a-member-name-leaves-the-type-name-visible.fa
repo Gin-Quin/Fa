@@ -1,0 +1,4 @@
+type Weird = Union { String = String }
+let w = Weird.String("x")
+console.log(when w is { Weird.String as s => s })
+-- prints: x

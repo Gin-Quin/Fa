@@ -1,0 +1,17 @@
+type Shape = Union { Circle = { radius: Float }, Labelled = String, Point }
+let circle = Shape.Circle { radius = 1.5 }
+let label = Shape.Labelled("north")
+let point = Shape.Point
+console.log(circle, label, point)
+-- prints: Shape.Circle { radius = 1.5 } Shape.Labelled("north") Shape.Point
+function show = (shape: Shape?) => {
+	console.log("{shape}", { shape }, (shape, 1))
+}
+show(circle)
+-- prints: Shape.Circle { radius = 1.5 } { shape = Shape.Circle { radius = 1.5 } } (Shape.Circle { radius = 1.5 }, 1)
+show(label)
+-- prints: Shape.Labelled("north") { shape = Shape.Labelled("north") } (Shape.Labelled("north"), 1)
+show(point)
+-- prints: Shape.Point { shape = Shape.Point } (Shape.Point, 1)
+show(none)
+-- prints: none { shape = none } (none, 1)

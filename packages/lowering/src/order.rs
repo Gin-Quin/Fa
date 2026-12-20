@@ -11,6 +11,7 @@ pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
 		Negate { operand, .. } | Not(operand) | ToFloat(operand) | ToInteger(operand) => {
 			changes(operand)
 		}
+		Tag(_, data) => data.as_deref().is_some_and(changes),
 		Field { object, .. } => changes(object),
 		Object(parts) => parts.iter().any(|part| changes(part.evaluated())),
 		Arithmetic { left, right, .. }

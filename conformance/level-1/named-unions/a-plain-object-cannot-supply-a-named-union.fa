@@ -1,0 +1,6 @@
+type Shape = Union {
+	Circle = { radius: Float }
+	Labelled = String
+	Point
+}
+let s: Shape = { radius = 1.0 } -- error: E-TYPE-1

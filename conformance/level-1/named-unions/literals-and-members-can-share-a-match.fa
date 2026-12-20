@@ -1,0 +1,22 @@
+type Direction = "north" | "south"
+type Signal = Union { Stop, Go = Direction, Turn = { toward: Direction } }
+function describe = (signal: Signal | Direction): String => when signal is {
+	Signal.Stop => "stop"
+	"north" => "up"
+	Signal.Go as direction => "go " + direction
+	Signal.Turn as turn => "turn " + turn.toward
+	"south" => "down"
+}
+function moving = (signal: Signal.Stop | Direction): Boolean => {
+	let stopped = signal == Signal.Stop
+	if stopped { return false }
+	if signal == "north" { return true }
+	let remaining: "south" = signal
+	return remaining == "south"
+}
+console.log(describe(Signal.Stop), describe("north"), describe("south"))
+console.log(describe(Signal.Go("south")), describe(Signal.Turn { toward = "north" }))
+console.log(moving(Signal.Stop), moving("north"), moving("south"))
+-- prints: stop up down
+-- prints: go south turn north
+-- prints: false true true

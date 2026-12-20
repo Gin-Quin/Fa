@@ -1,0 +1,3 @@
+type Shape2 = Union { Circle = { radius: Float } }
+function area = (c: Shape2.Circle) => c.radius
+area({ radius = 1.0 }) -- error: E-TYPE-1

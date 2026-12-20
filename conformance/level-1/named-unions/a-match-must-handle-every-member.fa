@@ -1,0 +1,9 @@
+type Shape = Union {
+	Circle = { radius: Float }
+	Labelled = String
+	Point
+}
+function partial = (shape: Shape) => when shape is { -- error: E-WHEN-1
+	Shape.Circle => 1
+	Shape.Labelled => 2
+}

@@ -6,8 +6,8 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	ArithmeticOperator, Block, Body as CheckedBody, Expression, ExpressionKind, IntegerBase,
-	LocalId, Range, Statement, Type,
+	ArithmeticOperator, Block, Body as CheckedBody, Expression, ExpressionKind, FieldPath,
+	IntegerBase, LocalId, Range, Statement, TaggedId, Type,
 };
 use crate::codes;
 use crate::facts::{Condition, Facts, Side};
@@ -76,6 +76,22 @@ pub fn block<'tree>(
 	index: usize,
 	wants: Wants,
 ) -> Option<BlockValue> {
+	branch(checker, body, index, wants, None)
+}
+
+pub struct Binding {
+	pub name: Name,
+	pub subject: LocalId,
+	pub member: TaggedId,
+}
+
+pub fn branch<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	index: usize,
+	wants: Wants,
+	binding: Option<Binding>,
+) -> Option<BlockValue> {
 	let statements = match syntax::view(checker.tree, index) {
 		View::Block(statements) => statements,
 		_ => std::slice::from_ref(&index),
@@ -83,10 +99,35 @@ pub fn block<'tree>(
 	let span = checker.span(index);
 	body.open_scope();
 	let block = checker.nested(span, 1, |checker| {
-		statements_of(checker, body, statements, wants)
+		let declaration = match binding {
+			Some(binding) => Some(bind(checker, body, binding)?),
+			None => None,
+		};
+		let mut block = statements_of(checker, body, statements, wants)?;
+		if let Some(declaration) = declaration {
+			let (statement, effects) = *declaration;
+			block.prepend(statement, effects);
+		}
+		Some(block)
 	});
 	body.close_scope();
 	block
+}
+
+/// Keep the initializer off the recursive path through nested matches.
+fn bind<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	binding: Binding,
+) -> Option<Box<(Statement, Effects)>> {
+	let value = checker.bound_member(binding.subject, binding.member, binding.name.span())?;
+	let local = checker.declare(
+		body,
+		binding.name,
+		LocalKind::Binding,
+		Some(value.value_type()),
+	)?;
+	Some(Box::new(initialize(checker, body, local, value, None)))
 }
 
 /// The statements of a block. What the block may do comes from the statements that run: one
@@ -626,7 +667,10 @@ impl<'tree> Checker<'tree> {
 		}
 		let value_type = match written {
 			Some(written) => written?,
-			None => value.value_type(),
+			None => match value.value_type() {
+				Type::Tagged(id) => self.types.tagged(id).union,
+				other => other,
+			},
 		};
 		Some((value, value_type))
 	}
@@ -650,7 +694,7 @@ fn assignment<'tree>(
 		.as_ref()
 		.map_or(Wants::Value, |place| Wants::Type(place.value_type));
 	let value = match operator.map(arithmetic_operator) {
-		None => checker.operand(body, value, wants)?,
+		None => checker.operand(body, value, wants),
 		Some(operator) => {
 			// `a += b` reads `a` before `b`.
 			let current = place.as_mut().and_then(|place| {
@@ -660,7 +704,7 @@ fn assignment<'tree>(
 			});
 			let right = checker.operand(body, value, Wants::Operand)?;
 			let result = checker.binary(body, operator, current?, right, wants)?;
-			checker.typed(body, result, wants, false)?
+			checker.typed(body, result, wants, false)
 		}
 	};
 	let AssignedPlace {
@@ -671,9 +715,18 @@ fn assignment<'tree>(
 	} = place?;
 	// a field has no fact
 	if path.is_empty() {
-		let side = value.saved(checker, &mut body.facts, value_type);
+		// A union position determines which patterns are possible. A failed store
+		// must leave every position possible on the next round of a loop.
+		let side = match &value {
+			Some(value) => value.saved(checker, &mut body.facts, value_type),
+			None if matches!(value_type, Type::Union(_)) => {
+				Side::within(Interval::of_type(value_type)?)
+			}
+			None => return None,
+		};
 		body.facts.assign(local, side);
 	}
+	let value = value?;
 	let effects = value.effects.then(AN_EFFECT);
 	Some((
 		Statement::Assign {
@@ -747,7 +800,7 @@ fn update<'tree>(
 /// What an assignment changes: a `mutable` local, or a field below one.
 struct AssignedPlace {
 	local: LocalId,
-	path: Vec<(Type, usize)>,
+	path: FieldPath,
 	value_type: Type,
 	/// The read of a field, which a compound assignment and an update use.
 	read: Option<Value>,
@@ -836,7 +889,7 @@ fn assigned_place<'tree>(
 				read: Some(read),
 			});
 		}
-		(LocalKind::Let, false) => (
+		(LocalKind::Let | LocalKind::Binding, false) => (
 			codes::NOT_MUTABLE,
 			format!(
 				"`{name}` is declared with `let`, so it can't change: declare it with `mutable`"
@@ -846,7 +899,7 @@ fn assigned_place<'tree>(
 			codes::NOT_MUTABLE,
 			format!("`{name}` is a parameter, which can't be assigned: declare a `mutable` copy"),
 		),
-		(LocalKind::Let, true) => (
+		(LocalKind::Let | LocalKind::Binding, true) => (
 			codes::IMMUTABLE_FIELD,
 			format!(
 				"`{name}` is declared with `let`, so its fields can't change either: declare it with `mutable`"

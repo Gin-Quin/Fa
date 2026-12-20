@@ -35,7 +35,12 @@ impl<'tree> Checker<'tree> {
 			Type::String => "String".to_string(),
 			Type::Literal(id) => format!("\"{}\"", self.types.literal(id)),
 			Type::None => "None".to_string(),
+			Type::Tagged(id) => self.types.tagged(id).tag(),
 			Type::Union(union) => match self.types.alternatives(union) {
+				[Type::None, rest @ ..] if let Some(name) = self.types.union_name(rest) => {
+					format!("{name}?")
+				}
+				items if let Some(name) = self.types.union_name(items) => name.to_owned(),
 				[Type::None, inner] => format!("{}?", self.type_name(*inner)),
 				alternatives => {
 					let mut names = alternatives.to_vec();
@@ -141,6 +146,18 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 		accepts_void: bool,
 	) -> Option<Value> {
+		let value = match wants.value() {
+			Wants::Type(expected)
+				if self.types.alternative(expected, Kind::Object).is_some()
+					&& self
+						.types
+						.alternative_for(expected, value.value_type())
+						.is_none() =>
+			{
+				self.object_data(value)
+			}
+			_ => value,
+		};
 		let is_void = value.value_type() == Type::Void;
 		if let Wants::Type(expected) = wants.value()
 			&& value.effects.completes
@@ -179,8 +196,7 @@ impl<'tree> Checker<'tree> {
 		let actual = value.value_type();
 		let target = self
 			.types
-			.kind(actual)
-			.and_then(|kind| self.types.alternative(expected, kind))
+			.alternative_for(expected, actual)
 			.unwrap_or(expected);
 		let (code, message) = match (target, actual) {
 			(Type::Integer(target), Type::Integer(_)) => {
@@ -227,7 +243,7 @@ impl<'tree> Checker<'tree> {
 					),
 				)
 			}
-			(Type::Literal(_), _) if let ExpressionKind::String(text) = &value.expression.kind => (
+			(_, Type::Literal(_)) if let ExpressionKind::String(text) = &value.expression.kind => (
 				codes::TYPE_MISMATCH,
 				format!("\"{text}\" doesn't satisfy `{}`", self.type_name(expected)),
 			),
@@ -331,6 +347,7 @@ impl<'tree> Checker<'tree> {
 			View::Template(parts) => self.template(body, parts, span),
 			View::Name(name) => self.name(body, name, span),
 			View::Enumeration(_) => self.anonymous_enumeration(span),
+			View::NamedUnion(_) => self.anonymous_union(span),
 			View::ImplicitMember(name) => self.implicit_member(name, span, wants),
 			View::Negate(operand) => self.negate(body, operand, span, wants),
 			View::Not(operand) => self.not(body, operand, span),

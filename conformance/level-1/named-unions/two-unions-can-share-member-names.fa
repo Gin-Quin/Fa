@@ -1,0 +1,12 @@
+type ApiError = Union { Timeout, Network = { message: String } }
+type StorageError = Union { Timeout, Full }
+function describe = (error: ApiError | StorageError | String) => when error is {
+	ApiError.Network => error.message
+	ApiError.Timeout => "api"
+	StorageError.Timeout | StorageError.Full => "storage"
+	String => error
+}
+console.log(describe(ApiError.Network { message = "lost" }), describe(ApiError.Timeout))
+-- prints: lost api
+console.log(describe(StorageError.Timeout), describe(StorageError.Full), describe("unknown"))
+-- prints: storage storage unknown

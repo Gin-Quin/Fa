@@ -15,6 +15,7 @@ mod functions;
 mod integer_set;
 mod intervals;
 mod logic;
+mod named_unions;
 mod objects;
 mod scopes;
 mod statements;

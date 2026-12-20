@@ -4,11 +4,11 @@
 use fa_parser::SourceSpan;
 use fa_parser::nodes::{WhenBranch, WhenBranchPattern};
 
-use crate::branches::ChainEnd;
+use crate::branches::{BranchTest, ChainEnd};
 use crate::check::Checker;
-use crate::checked::{ComparisonOperator, ExpressionKind, Kind, LocalId, Type};
+use crate::checked::{ComparisonOperator, ExpressionKind, Kind, LocalId, TaggedId, Type};
 use crate::codes;
-use crate::facts::{Condition, Facts};
+use crate::facts::Condition;
 use crate::integer_set::IntegerSet;
 use crate::intervals::Interval;
 use crate::scopes::Body;
@@ -24,6 +24,8 @@ struct Patterns {
 	alternatives: Vec<Alternative>,
 	/// Whether the last test of a pattern adds values to what earlier tests cover.
 	adds_values: bool,
+	/// The member named by a single qualified pattern, for an optional binding.
+	member: Option<TaggedId>,
 	/// The alternatives that the subject type excludes: each caller words its own diagnostic.
 	impossible: Vec<SourceSpan>,
 }
@@ -168,6 +170,7 @@ impl Patterns {
 				.map(|item| Alternative::new(checker, item))
 				.collect(),
 			adds_values: false,
+			member: None,
 			impossible: Vec::new(),
 		}
 	}
@@ -340,12 +343,10 @@ impl<'tree> Checker<'tree> {
 		let mut links = Vec::new();
 		let mut end = ChainEnd::Exhaustive;
 		for (position, branch) in branches.iter().enumerate() {
-			if let Some(binding) = branch.binding {
-				self.later(later("a binding with `as`", 1), self.span(binding));
-				return None;
-			}
 			match branch.pattern {
-				WhenBranchPattern::Expression(index) => links.push((index, index, branch.value)),
+				WhenBranchPattern::Expression(index) => {
+					links.push((index, (index, branch.binding), branch.value))
+				}
 				WhenBranchPattern::Else if position + 1 == branches.len() => {
 					end = ChainEnd::Else(branch.value)
 				}
@@ -362,10 +363,16 @@ impl<'tree> Checker<'tree> {
 		let subject = self.local_value(body, local, span)?;
 		let mut patterns = Patterns::new(self, local, subject.value_type());
 		let value = self.nested(span, links.len().saturating_sub(1), |checker| {
-			checker.if_chain(body, &links, end, wants, |checker, body, index| {
-				let test = checker.pattern_test(body, &mut patterns, index);
-				checker.branch_outcomes(body, &mut patterns, test)
-			})
+			checker.if_chain(
+				body,
+				&links,
+				end,
+				wants,
+				|checker, body, (index, binding)| {
+					let test = checker.pattern_test(body, &mut patterns, index);
+					checker.branch_outcomes(body, &mut patterns, test, binding)
+				},
+			)
 		});
 		if value.is_none() && !branches.is_empty() {
 			return None;
@@ -393,10 +400,28 @@ impl<'tree> Checker<'tree> {
 		body: &Body,
 		patterns: &mut Patterns,
 		test: Option<Value>,
-	) -> (Option<Value>, Facts, Facts) {
+		binding: Option<usize>,
+	) -> Option<Box<BranchTest>> {
 		for span in std::mem::take(&mut patterns.impossible) {
 			self.impossible_pattern(patterns.subject_type, codes::IMPOSSIBLE_PATTERN, span);
 		}
+		let binding = match binding {
+			Some(index) => {
+				test.as_ref()?;
+				let (Some(id), syntax::View::Name(name)) =
+					(patterns.member, syntax::view(self.tree, index))
+				else {
+					self.later(later("a binding with `as`", 1), self.span(index));
+					return None;
+				};
+				Some(statements::Binding {
+					name,
+					subject: patterns.local,
+					member: id,
+				})
+			}
+			None => None,
+		};
 		if let Some(test) = &test
 			&& !patterns.adds_values
 		{
@@ -406,7 +431,10 @@ impl<'tree> Checker<'tree> {
 				test.span(),
 			);
 		}
-		self.outcomes(body, test, ConditionOf::When)
+		Some(Box::new(BranchTest {
+			outcomes: self.outcomes(body, test, ConditionOf::When),
+			binding,
+		}))
 	}
 
 	/// The one test of a pattern on the subject: its alternatives joined with `or`. It says in
@@ -421,6 +449,7 @@ impl<'tree> Checker<'tree> {
 		let alternatives = syntax::alternatives(self.tree, index);
 		let span = self.span(index);
 		patterns.adds_values = false;
+		patterns.member = None;
 		// One comparison under a chain of n - 1 alternatives.
 		let mut test = self.nested(span, alternatives.len(), |checker| {
 			checker.logic_chain(
@@ -435,6 +464,9 @@ impl<'tree> Checker<'tree> {
 				},
 			)
 		})?;
+		if alternatives.len() != 1 {
+			patterns.member = None;
+		}
 		self.covered_positions(body, patterns, &mut test);
 		Some(test.at(span))
 	}
@@ -468,6 +500,15 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(Value, bool)> {
 		let span = self.span(index);
 		match syntax::pattern(self.tree, index) {
+			Pattern::Type
+				if let syntax::View::Name(name) = syntax::view(self.tree, index)
+					&& let text = self.text(name)
+					&& self.declared_type(text).is_none()
+					&& crate::check::prelude_level(text).is_none()
+					&& self.find_member(patterns.subject_type, text).is_some() =>
+			{
+				patterns.exclude(span)
+			}
 			Pattern::Type => {
 				let expected = self.written_type(index, false)?;
 				self.type_pattern(body, patterns, expected, span)
@@ -485,12 +526,22 @@ impl<'tree> Checker<'tree> {
 				self.error(codes::INVALID_MEMBER, message, span);
 				None
 			}
-			Pattern::Member(first) if self.type_qualifier(body, first).is_none() => {
-				self.later(later("a type or member pattern", 1), span);
-				None
+			Pattern::Member(first) => {
+				let Some(position) = self.type_qualifier(body, first) else {
+					self.later(later("a type or member pattern", 1), span);
+					return None;
+				};
+				if let Type::Enumeration(_) = self.resolved(position, span)? {
+					return self.literal_pattern(body, patterns, index);
+				}
+				let expected = self.written_type(index, false)?;
+				if let Type::Tagged(id) = expected {
+					patterns.member = Some(id);
+				}
+				self.type_pattern(body, patterns, expected, span)
 			}
 			Pattern::None => self.type_pattern(body, patterns, Type::None, span),
-			Pattern::Literal | Pattern::Member(_) => self.literal_pattern(body, patterns, index),
+			Pattern::Literal => self.literal_pattern(body, patterns, index),
 			Pattern::Range(bounds) => self.range_pattern(body, patterns, bounds, span),
 			Pattern::Tuple => {
 				self.error(
@@ -577,13 +628,14 @@ impl<'tree> Checker<'tree> {
 		if !self.types.alternatives(union).contains(&alternative) {
 			return Some(Value::boolean(false, span));
 		}
-		// an alternative of one value is tested by equality with that value
-		let single = match alternative {
+		// Compare constants directly. A member has its own tag even without data,
+		// so testing it never needs to construct a tagged value.
+		let constant = match alternative {
 			Type::None => Some(ExpressionKind::None),
 			Type::Literal(id) => Some(ExpressionKind::String(self.types.literal(id).to_string())),
 			_ => None,
 		};
-		if let Some(kind) = single {
+		if let Some(kind) = constant {
 			let value = Value::new(kind, alternative, span);
 			return self.compared(vec![subject, value], &[ComparisonOperator::Equal], span);
 		}

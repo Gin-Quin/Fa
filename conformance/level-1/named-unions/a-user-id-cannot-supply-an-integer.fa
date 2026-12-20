@@ -1,0 +1,3 @@
+type UserId = Union { User = Integer }
+let userId = UserId.User(12)
+let raw: Integer = userId -- error: E-TYPE-1

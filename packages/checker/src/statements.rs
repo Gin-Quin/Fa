@@ -562,24 +562,25 @@ fn declaration<'tree>(
 	let value = value.and_then(|value| checker.named(value, written, &subject, &example));
 	let local = checker.declare(body, name, kind, value.as_ref().map(|(_, named)| *named))?;
 	let (value, _) = value?;
-	Some(initialize(body, local, value, written.flatten()))
+	Some(initialize(checker, body, local, value, written.flatten()))
 }
 
 /// Gives a declared local its first value. `written` is the type written in the source, if any.
 pub fn initialize(
+	checker: &Checker,
 	body: &mut Body,
 	local: LocalId,
 	value: Value,
 	written: Option<Type>,
 ) -> (Statement, Effects) {
 	// the interval comes from the value, with its own type, until a write replaces it; a written
-	// optional type starts with an unknown presence, as the declared value has that type
+	// union type starts with an unknown position, as the declared value has that type
 	if let Some(place) = body.local(local).and_then(|state| state.value_type)
 		&& let Some(range) = Interval::of_type(place)
 	{
 		let side = match written {
-			Some(written) if written.may_be_none() => Side::within(range),
-			_ => value.saved(&mut body.facts, place),
+			Some(Type::Union(_)) => Side::within(range),
+			_ => value.saved(checker, &mut body.facts, place),
 		};
 		body.facts.declare(local, range, side);
 	}
@@ -664,7 +665,7 @@ fn assignment<'tree>(
 	} = place?;
 	// a field has no fact
 	if path.is_empty() {
-		let side = value.saved(&mut body.facts, value_type);
+		let side = value.saved(checker, &mut body.facts, value_type);
 		body.facts.assign(local, side);
 	}
 	let effects = value.effects.then(AN_EFFECT);

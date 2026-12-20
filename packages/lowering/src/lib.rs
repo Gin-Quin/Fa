@@ -134,10 +134,13 @@ impl Builder<'_> {
 			Type::Boolean => fa_ir::Type::Boolean,
 			Type::String => fa_ir::Type::String,
 			Type::None => fa_ir::Type::None,
-			Type::Optional(inner) => {
-				let inner = self.value_type(self.context.types.get(inner));
-				fa_ir::Type::union([inner, fa_ir::Type::None])
-			}
+			Type::Union(union) => fa_ir::Type::union(
+				self.context
+					.types
+					.alternatives(union)
+					.iter()
+					.map(|&alternative| self.value_type(alternative)),
+			),
 			Type::Object(object) => {
 				let fields = self.context.types.fields(object).iter();
 				fa_ir::Type::Record(

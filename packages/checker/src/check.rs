@@ -17,7 +17,7 @@ use crate::{Checked, statements};
 pub struct Checker<'tree> {
 	pub tree: &'tree TypedSyntaxTree,
 	pub target: Target,
-	/// The types that optionals hold, and the object types.
+	/// The union and object types.
 	pub types: Types,
 	/// The types declared at the top level of the file.
 	pub declared_types: Vec<DeclaredType>,
@@ -308,6 +308,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let name = match syntax::view(self.tree, index) {
 			View::Optional(inner) => return self.written_optional(inner, span),
+			View::Union(operands) => return self.written_union(operands, span, is_result),
 			View::Object(members) => {
 				return self.nested(span, 1, |checker| checker.object_type(members));
 			}
@@ -361,6 +362,39 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
+	/// Only a union with `None` and one other type is available at this step.
+	fn written_union(
+		&mut self,
+		operands: &[usize],
+		span: SourceSpan,
+		is_result: bool,
+	) -> Option<Type> {
+		let refused = |checker: &mut Self| {
+			checker.later(later("a union", 1), span);
+			None
+		};
+		let mut types = Vec::with_capacity(operands.len());
+		for &operand in operands {
+			if matches!(
+				syntax::view(self.tree, operand),
+				View::String(_) | View::Integer(_) | View::Boolean(_) | View::Float(_)
+			) {
+				return refused(self);
+			}
+			let value_type = self.written_type(operand, true)?;
+			if value_type == Type::Void {
+				return refused(self);
+			}
+			types.push(value_type);
+		}
+		let value_type = self.types.union(types);
+		match value_type {
+			Type::Union(union) if union.length != 2 || !value_type.may_be_none() => refused(self),
+			Type::Never if !is_result => refused(self),
+			_ => Some(value_type),
+		}
+	}
+
 	/// `T?` and `Optional<T>`, where `T` has values.
 	fn written_optional(&mut self, inner: usize, span: SourceSpan) -> Option<Type> {
 		let inner = self.written_type(inner, true)?;
@@ -377,16 +411,16 @@ impl<'tree> Checker<'tree> {
 
 	/// The optional of a type, in its normal form: `T?` is `T?` and `None?` is `None`.
 	pub fn optional(&mut self, value_type: Type) -> Type {
-		match value_type {
-			Type::Optional(_) | Type::None => value_type,
-			_ => Type::Optional(self.types.add(value_type)),
-		}
+		self.types.union([Type::None, value_type])
 	}
 
 	/// The type of the values other than `none`, or nothing for `None`.
-	pub fn without_none(&self, value_type: Type) -> Option<Type> {
+	pub fn without_none(&mut self, value_type: Type) -> Option<Type> {
 		match value_type {
-			Type::Optional(inner) => Some(self.types.get(inner)),
+			Type::Union(union) if value_type.may_be_none() => {
+				let remaining = &self.types.alternatives(union)[1..];
+				Some(self.types.union(remaining.to_vec()))
+			}
 			Type::None => None,
 			_ => Some(value_type),
 		}

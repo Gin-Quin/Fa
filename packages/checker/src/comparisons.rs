@@ -33,61 +33,53 @@ impl ComparisonOperator {
 	}
 }
 
-/// What `left operator right` says: bounds between two integers or two Booleans, the presence
-/// of an optional, nothing for other values. `a != b` is the negation of `a == b`.
+/// Comparisons constrain values of integers and Booleans, and positions in unions.
 fn comparison_condition(
+	checker: &Checker,
 	left: &Value,
 	operator: ComparisonOperator,
 	right: &Value,
 ) -> Option<Condition> {
-	if left.value_type().may_be_none() || right.value_type().may_be_none() {
-		return presence_condition(left, operator, right);
-	}
-	Interval::of_type(left.value_type()).and(Interval::of_type(right.value_type()))?;
-	let equal = || {
-		known_boolean(left, right)
-			.or_else(|| known_boolean(right, left))
-			.unwrap_or_else(|| Condition::equal(left.side(), right.side()))
-	};
-	let (left, right) = (left.side(), right.side());
-	Some(match operator {
-		ComparisonOperator::Less => Condition::at_most(left, right, -1),
-		ComparisonOperator::LessOrEqual => Condition::at_most(left, right, 0),
-		ComparisonOperator::Greater => Condition::at_most(right, left, -1),
-		ComparisonOperator::GreaterOrEqual => Condition::at_most(right, left, 0),
-		ComparisonOperator::Equal => equal(),
-		ComparisonOperator::NotEqual => Condition::Not(Box::new(equal())),
-	})
-}
-
-/// What `==` and `!=` say when a side may be `none`: equal to `none`, the presence of the other
-/// side is 0; equal to a value that is never `none`, the optional holds one. Two optionals say
-/// nothing: their presences are not their values.
-fn presence_condition(
-	left: &Value,
-	operator: ComparisonOperator,
-	right: &Value,
-) -> Option<Condition> {
-	let (optional, other) = match left.value_type() {
-		Type::Optional(_) => (left, right),
-		_ => (right, left),
-	};
-	let present = Condition::holds(optional.presence());
-	let equal = match other.value_type() {
-		Type::None => Condition::Not(Box::new(present)),
-		other_type if other_type.may_be_none() => return None,
-		// a false test may be another value: the `and` of the presence and of the test itself,
-		// which no fact knows
-		_ => {
-			let test = Condition::holds(Side::within(Interval::of_type(Type::Boolean)?));
-			Condition::And(Box::new(present), Box::new(test))
-		}
+	let order = |first: &Value, second: &Value, maximum| {
+		let (Type::Integer(_), Type::Integer(_)) = (first.value_type(), second.value_type()) else {
+			return None;
+		};
+		Some(Condition::at_most(first.side(), second.side(), maximum))
 	};
 	match operator {
-		ComparisonOperator::Equal => Some(equal),
-		ComparisonOperator::NotEqual => Some(Condition::Not(Box::new(equal))),
-		_ => None,
+		ComparisonOperator::Less => order(left, right, -1),
+		ComparisonOperator::LessOrEqual => order(left, right, 0),
+		ComparisonOperator::Greater => order(right, left, -1),
+		ComparisonOperator::GreaterOrEqual => order(right, left, 0),
+		ComparisonOperator::Equal => equality_condition(checker, left, right),
+		ComparisonOperator::NotEqual => {
+			let equal = equality_condition(checker, left, right)?;
+			Some(Condition::Not(Box::new(equal)))
+		}
 	}
+}
+
+/// Equal values have the same alternative. Its position alone decides equality
+/// only when the alternative has a single value.
+fn equality_condition(checker: &Checker, left: &Value, right: &Value) -> Option<Condition> {
+	let (value, union, other) = match (left.value_type(), right.value_type()) {
+		(Type::Union(_), Type::Union(_)) => return None,
+		(Type::Union(union), other) => (left, union, other),
+		(other, Type::Union(union)) => (right, union, other),
+		_ => {
+			Interval::of_type(left.value_type())?;
+			Interval::of_type(right.value_type())?;
+			return known_boolean(left, right)
+				.or_else(|| known_boolean(right, left))
+				.or_else(|| Some(Condition::equal(left.side(), right.side())));
+		}
+	};
+	let position = value.side().at_position(checker.position(union, other));
+	if other == Type::None {
+		return Some(position);
+	}
+	let test = Condition::holds(Side::within(Interval::of_type(Type::Boolean)?));
+	Some(Condition::And(Box::new(position), Box::new(test)))
 }
 
 /// `known == other` for two Booleans when `known` is a constant, `true` or `false`: what
@@ -104,7 +96,7 @@ fn known_boolean(known: &Value, other: &Value) -> Option<Condition> {
 
 impl<'tree> Checker<'tree> {
 	/// One type must accept the other, except that integers of any ranges compare.
-	fn comparable(&self, first: Type, second: Type) -> bool {
+	fn comparable(&mut self, first: Type, second: Type) -> bool {
 		self.accepting_type(first, second).is_some()
 			|| matches!(
 				(self.without_none(first), self.without_none(second)),
@@ -200,7 +192,8 @@ impl<'tree> Checker<'tree> {
 			!self.comparable(value.value_type(), first_type) || first_type == Type::Void
 		}) {
 			let other = &values[position];
-			let is_number = |value_type| self.without_none(value_type).is_some_and(Type::is_number);
+			let mut is_number =
+				|value_type| self.without_none(value_type).is_some_and(Type::is_number);
 			if is_number(first_type) && is_number(other.value_type()) {
 				self.mixed_numbers(
 					&values[position - 1],
@@ -224,7 +217,7 @@ impl<'tree> Checker<'tree> {
 			.windows(2)
 			.zip(operators)
 			.filter_map(|(pair, &operator)| match pair {
-				[left, right] => comparison_condition(left, operator, right),
+				[left, right] => comparison_condition(self, left, operator, right),
 				_ => None,
 			})
 			.reduce(|left, right| Condition::And(Box::new(left), Box::new(right)));
@@ -257,7 +250,8 @@ impl<'tree> Checker<'tree> {
 		let mut values: Vec<Option<Value>> = Vec::with_capacity(operands.len());
 		for (position, &operand) in operands.iter().enumerate() {
 			if let [.., Some(left), Some(right)] = values.as_slice() {
-				if let Some(condition) = comparison_condition(left, operators[position - 2], right)
+				if let Some(condition) =
+					comparison_condition(self, left, operators[position - 2], right)
 				{
 					body.split(&condition, true, &mut leaving);
 				} else {

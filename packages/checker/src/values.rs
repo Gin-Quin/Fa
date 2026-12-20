@@ -4,8 +4,9 @@
 
 use fa_parser::SourceSpan;
 
-use crate::checked::{Block, Expression, ExpressionKind, Statement, Type};
-use crate::facts::{Condition, Facts, Origin, Side};
+use crate::check::Checker;
+use crate::checked::{Block, Expression, ExpressionKind, Statement, Type, UnionId};
+use crate::facts::{Condition, Facts, Origin, Proof, Side};
 use crate::intervals::Interval;
 
 /// What running some code may do: have an effect, reach a `break` of the innermost loop
@@ -52,8 +53,7 @@ pub enum CallFact {
 /// A checked expression, with its effects and what the facts need of it.
 pub struct Value {
 	pub expression: Expression,
-	/// For an integer or a `Boolean`, the interval of its value, and for an optional, the
-	/// interval of its presence: `None` stands for the range of its type.
+	/// The interval of an integer, Boolean or union position. `None` means the range of its type.
 	pub interval: Option<Interval>,
 	/// The immutable value and exact offset, when known.
 	pub origin: Option<Origin>,
@@ -107,23 +107,31 @@ impl Value {
 
 	/// The value as a side that the facts keep in a place of type `place`: a local, a parameter,
 	/// a returned value. A condition is the side of its remembered test (design/checker.md,
-	/// section 5.9), and the place of an optional keeps the presence of the value.
-	pub fn saved(&self, facts: &mut Facts, place: Type) -> Side {
-		match &self.condition {
-			_ if place.may_be_none() => self.presence(),
-			Some(condition) => facts.test(condition),
-			None => self.side(),
+	/// section 5.9), and a union place keeps the position of the alternative.
+	pub fn saved(&self, checker: &Checker, facts: &mut Facts, place: Type) -> Side {
+		match (place, &self.condition) {
+			(Type::Union(union), _) => self.position_in(checker, union),
+			(_, Some(condition)) => facts.test(condition),
+			_ => self.side(),
 		}
 	}
 
-	/// The presence of the value where it goes into an optional (design/checker.md, section
-	/// 5.16): exactly 1 for a value that is never `none`, and for a value that may be, its own
-	/// side, which is its presence (exactly 0 for `None`).
-	pub fn presence(&self) -> Side {
-		if self.value_type().may_be_none() {
+	/// Widening can leave every position unchanged, so a test of the original
+	/// still narrows the copy. Otherwise only the interval carries over.
+	fn position_in(&self, checker: &Checker, union: UnionId) -> Side {
+		let Type::Union(given) = self.value_type() else {
+			return Side::within(Interval::exact(checker.position(union, self.value_type())));
+		};
+		let positions = checker
+			.types
+			.alternatives(given)
+			.iter()
+			.map(|&item| checker.position(union, item));
+		if given == union || positions.clone().eq(0..i128::from(given.length)) {
 			self.side()
 		} else {
-			Side::within(Interval::exact(1))
+			let intervals = positions.map(Interval::exact);
+			Side::within(intervals.reduce(Interval::hull).unwrap())
 		}
 	}
 
@@ -209,6 +217,22 @@ impl Value {
 			interval: self.interval,
 			effects: self.effects,
 		}
+	}
+}
+
+impl Side {
+	/// The same test for a comparison, a fallback and a narrowed read.
+	pub fn at_position(self, position: i128) -> Condition {
+		Condition::equal(self, Side::within(Interval::exact(position)))
+	}
+
+	/// A remembered test can exclude a position inside the interval.
+	pub fn possible_positions(self, facts: &Facts) -> impl Iterator<Item = usize> {
+		(self.interval.minimum..=self.interval.maximum)
+			.filter(move |&position| {
+				facts.prove_condition(&self.at_position(position)) != Proof::Never
+			})
+			.map(|position| position as usize)
 	}
 }
 
@@ -320,5 +344,22 @@ fn is_literal(expression: &Expression) -> bool {
 			.chain(else_block)
 			.all(|block| block.result.as_deref().is_none_or(is_literal)),
 		_ => false,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{Facts, Interval};
+
+	#[test]
+	fn a_remembered_test_can_exclude_a_middle_position() {
+		let mut facts = Facts::new();
+		let side = facts.new_value(Interval {
+			minimum: 0,
+			maximum: 2,
+		});
+		let (_, remaining) = facts.outcomes(&side.at_position(1));
+		assert_eq!(remaining.resolve(side).interval, side.interval);
+		assert!(side.possible_positions(&remaining).eq([0, 2]));
 	}
 }

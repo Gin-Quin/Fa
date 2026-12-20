@@ -162,7 +162,7 @@ impl<'tree> Checker<'tree> {
 		let left = left.and_then(|left| self.fallback_left(left));
 		let mut leaving = None;
 		if let Some(left) = &left {
-			body.split(&Condition::holds(left.presence()), false, &mut leaving);
+			body.split(&left.side().at_position(0), true, &mut leaving);
 		}
 		let right = self.operand(body, right, wants);
 		body.rejoin(leaving);
@@ -188,7 +188,7 @@ impl<'tree> Checker<'tree> {
 	/// The left side of `??`, which must be an optional, narrowing included.
 	fn fallback_left(&mut self, left: Value) -> Option<Value> {
 		let reason = match left.value_type() {
-			Type::Optional(_) => return Some(left),
+			value_type if value_type.is_optional() => return Some(left),
 			Type::None => "is always `none` here: write the value after `??` alone",
 			_ => "is never `none` here, so the value after `??` is never used: remove it",
 		};

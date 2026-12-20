@@ -761,7 +761,7 @@ impl<'tree> Checker<'tree> {
 		// parameters, `result` and literals: an argument there is not saved as a test.
 		let is_code = matches!(body.offsets, OffsetRule::Checked);
 		let facts = &mut body.facts;
-		// Only integer, Boolean and optional parameters receive values in the signature's facts.
+		// Only parameters with an interval receive values in the signature's facts.
 		let parameters = signature.start.locals.iter();
 		let mut sides: Vec<_> = values
 			.iter()
@@ -772,7 +772,7 @@ impl<'tree> Checker<'tree> {
 				Some(if parameter == Type::Boolean && !is_code {
 					value.side()
 				} else {
-					value.saved(facts, parameter)
+					value.saved(self, facts, parameter)
 				})
 			})
 			.collect();

@@ -31,8 +31,7 @@ impl Target {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
 	pub target: Target,
-	/// The types that other types hold, which [`Type::Optional`] names, and the object types,
-	/// which [`Type::Object`] names.
+	/// The alternatives of unions and the fields of objects.
 	pub types: Types,
 	/// The functions, in the order of the source.
 	pub functions: Vec<Function>,
@@ -73,16 +72,17 @@ pub struct Local {
 	pub value_type: Type,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// The order fixes the positions of union alternatives, with `None` first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Type {
+	/// The type whose only value is `none`.
+	None,
 	Integer(IntegerType),
 	Float,
 	Boolean,
 	String,
-	/// The type whose only value is `none`.
-	None,
-	/// `T?`: the values of `T`, which is never an optional nor `None`, and `none`.
-	Optional(TypeId),
+	/// At least two distinct alternatives, each with values and none itself a union.
+	Union(UnionId),
 	/// An object: its fields in order, held by [`Types`]. A tuple is an object whose fields are
 	/// named by their positions, `0`, `1`, … ([`Types::is_tuple`]).
 	Object(ObjectId),
@@ -105,16 +105,26 @@ impl Type {
 
 	/// Whether a value of this type can be `none`.
 	pub fn may_be_none(self) -> bool {
-		matches!(self, Type::None | Type::Optional(_))
+		self == Type::None || self.is_optional()
+	}
+
+	/// A union that includes `None`.
+	pub fn is_optional(self) -> bool {
+		matches!(self, Type::Union(union) if union.has_none)
 	}
 }
 
-/// The position of a type in [`Types`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TypeId(u32);
+/// The position of a union in [`Types`], with its range of positions and whether it
+/// includes `None` available without the store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct UnionId {
+	index: u32,
+	pub(crate) length: u32,
+	has_none: bool,
+}
 
 /// The position of an object type in [`Types`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ObjectId(u32);
 
 /// A field of an object type: a name and a type that has values.
@@ -147,10 +157,10 @@ impl Field {
 	}
 }
 
-/// The types that other types hold and the object types, each once, including defaults and `readonly`.
+/// Unions and object types, each once, including defaults and `readonly`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Types {
-	held: Vec<Type>,
+	unions: Vec<Vec<Type>>,
 	objects: Vec<Vec<Field>>,
 }
 
@@ -166,13 +176,31 @@ impl Types {
 			.map(|field| field.name.as_str())
 	}
 
-	/// The identifier of a type, which the store holds from then on.
-	pub fn add(&mut self, value_type: Type) -> TypeId {
-		TypeId(position_of(&mut self.held, value_type))
+	/// Flatten and order the alternatives. No values give `Never`, one alternative gives itself.
+	pub fn union(&mut self, types: impl IntoIterator<Item = Type>) -> Type {
+		let mut alternatives = Vec::new();
+		for value_type in types {
+			match value_type {
+				Type::Union(union) => alternatives.extend_from_slice(self.alternatives(union)),
+				Type::Never | Type::Void => {}
+				other => alternatives.push(other),
+			}
+		}
+		alternatives.sort_unstable();
+		alternatives.dedup();
+		match alternatives.as_slice() {
+			[] => Type::Never,
+			[only] => *only,
+			[first, ..] => Type::Union(UnionId {
+				has_none: *first == Type::None,
+				length: alternatives.len() as u32,
+				index: position_of(&mut self.unions, alternatives),
+			}),
+		}
 	}
 
-	pub fn get(&self, id: TypeId) -> Type {
-		self.held[id.0 as usize]
+	pub fn alternatives(&self, union: UnionId) -> &[Type] {
+		&self.unions[union.index as usize]
 	}
 
 	/// The identifier of the object type with these fields, in this order.
@@ -193,6 +221,44 @@ impl Types {
 	}
 }
 
+#[cfg(test)]
+mod tests {
+	use super::{Type, Types};
+
+	#[test]
+	fn a_union_has_one_order_and_one_identifier() {
+		let mut types = Types::default();
+		let first = types.union([Type::String, Type::Boolean, Type::None]);
+		assert_eq!(
+			first,
+			types.union([Type::None, Type::String, Type::Boolean])
+		);
+		let Type::Union(union) = first else { panic!() };
+		assert_eq!(types.alternatives(union)[0], Type::None);
+	}
+
+	#[test]
+	fn a_union_flattens_and_keeps_each_alternative_once() {
+		let mut types = Types::default();
+		let left = types.union([Type::String, Type::None]);
+		let right = types.union([Type::None, Type::Boolean]);
+		assert_eq!(
+			types.union([left, right, Type::String, Type::Never]),
+			types.union([Type::Boolean, Type::None, Type::String])
+		);
+	}
+
+	#[test]
+	fn a_union_can_leave_one_type_or_no_values() {
+		let mut types = Types::default();
+		assert_eq!(
+			types.union([Type::Never, Type::String, Type::String]),
+			Type::String
+		);
+		assert_eq!(types.union([Type::Never]), Type::Never);
+	}
+}
+
 /// The position of an item in a list that holds each item once, added if needed.
 fn position_of<Item: PartialEq>(items: &mut Vec<Item>, item: Item) -> u32 {
 	let position = match items.iter().position(|held| *held == item) {
@@ -207,7 +273,7 @@ fn position_of<Item: PartialEq>(items: &mut Vec<Item>, item: Item) -> u32 {
 
 /// An integer type: a range, and the type it refines. Two integer types are the same type when
 /// they have the same base and the same range.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct IntegerType {
 	pub base: IntegerBase,
 	pub minimum: i64,
@@ -215,7 +281,7 @@ pub struct IntegerType {
 }
 
 /// The integer types that a range refines.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum IntegerBase {
 	Integer,
 	Int8,
@@ -374,8 +440,7 @@ pub enum ExpressionKind {
 	/// A string with expressions: each part becomes text in the written order, then they are
 	/// joined.
 	Template(Vec<TemplatePart>),
-	/// A read of a local. Its type is the type of the local, or the type that the facts narrow
-	/// an optional to: its inner type, or `None`.
+	/// A read of a local, narrowed to the alternatives the facts leave possible.
 	Local(LocalId),
 	/// An object literal: each value, in the written order, with the position of its field in
 	/// the type.

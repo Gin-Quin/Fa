@@ -40,7 +40,7 @@ enum Test {
 }
 
 impl Patterns {
-	fn new(checker: &Checker, local: LocalId, subject_type: Type) -> Patterns {
+	fn new(checker: &mut Checker, local: LocalId, subject_type: Type) -> Patterns {
 		let value_type = checker.without_none(subject_type).unwrap_or(Type::None);
 		Patterns {
 			local,
@@ -107,7 +107,7 @@ impl Patterns {
 				checker.type_name(self.subject_type)
 			));
 		};
-		// An optional's interval describes its presence, not the value it holds.
+		// A union's interval describes the position of its alternative.
 		let known = if self.subject_type.may_be_none() {
 			Interval::of_type(self.value_type)?
 		} else {
@@ -251,7 +251,8 @@ impl<'tree> Checker<'tree> {
 		body.open_scope();
 		let result = self.nested(span, 1, |checker| {
 			let local = body.temporary(subject.span(), subject.value_type())?;
-			let (declaration, effects) = statements::initialize(body, local, subject, None);
+			let (declaration, effects) =
+				statements::initialize(checker, body, local, subject, None);
 			let mut block = test(checker, body, local)?.into_block();
 			block.prepend(declaration, effects);
 			Some(block.into_value(span))
@@ -419,7 +420,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let subject = self.local_value(body, local, span)?;
-		if !matches!(subject.value_type(), Type::Optional(_)) {
+		if !subject.value_type().is_optional() {
 			let is_none = subject.value_type() == Type::None;
 			return Some(Value::boolean(is_none != present, span));
 		}

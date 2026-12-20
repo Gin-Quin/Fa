@@ -46,6 +46,7 @@ pub enum View<'tree> {
 	Name(Name),
 	/// `T?`, a type.
 	Optional(usize),
+	Union(&'tree [usize]),
 	/// `value is pattern`, or `value is not pattern` when `negated`.
 	Is {
 		value: usize,
@@ -215,6 +216,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		Node::StringLiteral(text) => View::String(text),
 		Node::None => View::None,
 		Node::Optional { value } => View::Optional(*value),
+		Node::Union { operands } => View::Union(operands),
 		Node::Is {
 			left,
 			right,
@@ -562,7 +564,7 @@ pub fn refused_in_contract<'signature>(
 ) -> Option<SourceSpan> {
 	let expression = |index| node(tree, ungrouped(tree, index));
 	let parameter_type = |name| body.local(body.lookup(tree.name(name))?)?.value_type;
-	let optional = |name| matches!(parameter_type(name), Some(Type::Optional(_)));
+	let optional = |name| parameter_type(name).is_some_and(Type::is_optional);
 	let tests_none = |value, pattern| {
 		matches!(expression(pattern), Node::None)
 			&& matches!(expression(value), Node::Identifier { name } if optional(*name))
@@ -603,14 +605,14 @@ pub fn refused_in_contract<'signature>(
 				let Some(expected) = predicate_parameters(tree.name(*name)) else {
 					return Some(span(tree, index));
 				};
-				// Pass a parameter through unchanged. An optional can only pass its presence.
+				// Pass a parameter through unchanged. A union passes only its position.
 				// Leave extra arguments to the argument count diagnostic.
 				for (position, &argument) in parameters.iter().enumerate().rev() {
 					let target = expected.get(position).and_then(|local| local.value_type);
 					match expression(argument) {
 						Node::Identifier { name } if !optional(*name) => {}
 						Node::Identifier { .. } | Node::None
-							if matches!(target, None | Some(Type::Optional(_))) => {}
+							if target.is_none_or(Type::is_optional) => {}
 						_ => pending.push(argument),
 					}
 				}

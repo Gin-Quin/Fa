@@ -1,0 +1,6 @@
+let absent: None | None = none
+let missing: None = absent
+let maybe: Integer? | None = missing
+let same: Integer? = maybe
+let number: Integer | Integer = 5
+console.log(same ?? number)

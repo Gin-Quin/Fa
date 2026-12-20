@@ -8,7 +8,7 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 
 1. **One shape per meaning.** `a += 1` is an assignment of `a + 1`. `a == b` is a chain of one comparison. A group `(a)` disappears. The lowering never sees two forms of the same thing.
 2. **Every name is an identifier.** A use of a value holds a `LocalId`, a call holds a `FunctionId` or a built-in. No later stage looks a name up.
-3. **Every expression has its type**, and every arithmetic operation says whether its result can overflow. A type that holds another names it in the store of the program, `Types`, which holds each such type once: `Integer?` is `Optional` of the place of `Integer` there ([section 5.15](#515-optionals)), and an object type is `Object` of the place of its fields ([section 5.18](#518-types-and-objects)). The lowering reads the store to write the type. A name given by `type` is not in the checked program: it is the type it names.
+3. **Every expression has its type**, and every arithmetic operation says whether its result can overflow. The program's store, `Types`, holds each [union](#520-unions) by its alternatives and each [object](#518-types-and-objects) by its fields, once. The lowering reads the store to write the type. A name given by `type` stands for the type it names.
 4. **No dead code.** A block holds no statement after one that never completes by its kind (`return`, `break`, `continue`, a `loop` without `break`, a call of a function of type `Never`, an `if` or a `do` whose blocks never complete). The checker checks such a statement, warns `W-DO-2` on the first one of the block, then leaves it out.
 5. **A program with an error has no checked program.** The lowering never has to doubt its input.
 6. **Bounded depth.** No block and no expression nests deeper than `MAXIMUM_DEPTH` (256). A chain of operands, of comparisons or of `else if` counts one level per link, as the checked program nests it: `n` operands are `n − 1` levels, and the operands one more. Code beyond the bound gets `E-LIMIT-1`, which asks to split it. Every later stage walks the checked program with plain recursion and relies on this bound, and the checker respects it in its own walk.
@@ -81,7 +81,8 @@ The checker finds the types and functions of the file, reads the predicate signa
 | Module | Decides |
 | --- | --- |
 | `syntax.rs` | The shape of each node, after removing its groups, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
-| `check.rs` | The entry point, the state shared by all bodies (functions, declared types, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers, optionals, object and tuple types and declared names included), the store of the types that optionals hold and the optional of a type, and the checked program at the end. |
+| `checked.rs` | The checked program and its store of unions and objects. |
+| `check.rs` | The entry point, the state shared by all bodies (functions, declared types, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers, unions, object and tuple types and declared names included), the optional of a type, and the checked program at the end. |
 | `objects.rs` | The types declared with `type` and their resolution, object types, object literals, the read of a field, the call of an object type, defaults and writable paths. |
 | `tuples.rs` | The written forms of tuples: the type `Tuple<…>`, the literal `(a, b)`, commas without parentheses, and the read of an item `pair[0]`. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
@@ -617,7 +618,7 @@ The documentation is [optionals](../documentation/values/optionals.md) down to "
 
 | Construct | Rule |
 | --- | --- |
-| `T?`, `Optional<T>`, `None` | Written types. `T??` and `Optional<T?>` are `T?`, `None?` is `None`. `T` is an integer, `Float`, `Boolean` or `String`. |
+| `T?`, `Optional<T>`, `T \| None`, `None \| T` | The union of `None` and `T` ([section 5.20](#520-unions)). `T??` and `Optional<T?>` are `T?`, `None?` is `None`. |
 | `none` | A literal of type `None`. |
 | A `T` or `none` where a `T?` is expected | A declaration with a type, an assignment, an argument, a `return`, a result, a branch, a `break`: the value is checked against `T` as if `T` were expected, so `let ratio: Float? = 1` holds `1.0`, `let small: Int8? = 200` is `E-NUM-6` and a proved integer fits a ranged optional. |
 | A `U?` where a `T?` is expected | When every `U` is a `T` by types alone: `Integer<min = 0, max = 9>?` goes into `Integer?`, not the reverse. |
@@ -638,24 +639,22 @@ The documentation is [optionals](../documentation/values/optionals.md) down to "
 | `is none` on a value that is never `none`, `is not none` on a `None` | `E-CMP-7`. The other way round, the test is always true: `W-CMP-1`, and its value is `true` once the value is evaluated ([section 5.17](#517-when)) |
 | `let best = none` | `E-DECL-11` |
 | `Void?`, `Never?` | `E-OPT-9` |
-| `T \| None`, `?.` | `E-LEVEL-1` (`??` arrived with [section 5.16](#516-narrowing-and-), the other patterns of `is` with [section 5.17](#517-when)) |
+| `?.` | `E-LEVEL-1` |
 
-**The checked program.** `Type` stays `Copy` and gains `None` and `Optional(TypeId)`. The inner type lives in `Program::types`, a store that holds each type once, so two optionals are the same type exactly when they are equal. It holds a type and reads it back, nothing more; objects, tuples and arrays will share it. `Checker::optional` is the one function that builds the optional of a type, in the normal form. `ExpressionKind::None` is the literal. A `T` that goes into a `T?` is stored as it is: no node wraps it, and the lowering writes a plain store, which the interpreter verifies ([lowering](lowering.md#3-expressions)).
+**The checked program.** `Checker::optional` builds the union of `None` and `T`. `ExpressionKind::None` is the literal. The [lowering](lowering.md#3-expressions) writes a plain store for either alternative.
 
-**Where an optional takes the path of any other value.** Declarations, assignments, arguments, results and branches go through `Checker::typed`, which checks the inner type through the same code as a plain value (`goes_into`, then `fits` for an integer). The literal, the destination of arithmetic and the join of two integer ways read the expected type through `Checker::wanted`, which gives the inner type of an optional. `is none` is the test of the `none` pattern, which goes through the comparison of `==`. A join strips `none` from each way and joins what remains with the join of plain values. The facts treat an optional like a string: no interval, no place, no condition, so a loop rehearses it as any other value. [Section 5.16](#516-narrowing-and-) gives the place of an optional its presence.
+**Where an optional takes the path of any other value.** `Checker::typed` checks the value through `goes_into`, then `fits` for an integer. `Checker::wanted` gives the expected type without `None` to literals, arithmetic and joins of integers. A join strips `None` from each way, joins what remains and adds `None` back.
 
 **Decided by Fable on 2026-12-20.**
 
-- **The types.** `checked::Type` stays `Copy`, and the inner type of an optional lives in a store of the checker, `Types`, which the lowering reads to build the tree of the IR. The normal form is `T` or `T?`: `T??` is `T?` and `None?` is `None`. `Void?` and `Never?` are `E-OPT-9`.
-- **Written types.** `T?` and `Optional<T>` are the same type, and `None` is a type. `T | None` waits for unions (slice 13).
+- **The types.** `Type` stays `Copy`. `Void?` and `Never?` are `E-OPT-9`.
 - **`none` is a literal of type `None`.** A declaration without a written type whose value has the type `None` is `E-DECL-11`.
-- **What goes where.** A `T` and `none` go where a `T?` is expected, and the value is checked against `T` exactly as if `T` were expected. A `U?` goes where a `T?` is expected when `U` goes into `T` by types alone: the next task gives facts to what an optional holds. A value that may be `none` where `none` is not accepted is `E-OPT-1`, the literal `none` there is `E-OPT-2`, and any other mismatch keeps `E-TYPE-1` with the optional named in the message.
-- **Nothing reads through an optional yet.** Operations refuse an optional operand with `E-OPT-1`, conditions with `E-BOOL-1`. Narrowing and `??` are slice 8c.
+- **What goes where.** A value that may be `none` where `none` is refused is `E-OPT-1`, the literal `none` there is `E-OPT-2`, and any other mismatch keeps `E-TYPE-1` with the optional named in the message.
+- **Operations** refuse an optional operand with `E-OPT-1`, conditions with `E-BOOL-1`.
 - **The type of two ways** is the optional of what the other values give together, and two `none` give `None`.
-- **Equality** takes two operands when one goes where the other is expected. A value that is never `none` compared with `none` is `E-CMP-1`. A comparison of an optional gives no fact, as for floats, and an optional never joins a chain of order comparisons.
+- **Equality** takes two operands when one goes where the other is expected. A value that is never `none` compared with `none` is `E-CMP-1`. An optional never joins a chain of order comparisons.
 - **`is none` and `is not none`** are `== none` and `!= none`. A test that is never true is `E-CMP-7`, one that is always true `W-CMP-1`.
 - **Printing** writes the value or `none`.
-- **Nothing else knows optionals yet**: no interval, no fact, no condition of a contract (a clause that tests an optional is `E-CONTRACT-2`), no `?.`, no `for`.
 
 **Decided while building it.**
 
@@ -663,57 +662,51 @@ The documentation is [optionals](../documentation/values/optionals.md) down to "
 - **An operand of type `None` counts as one that may be `none`**: `"a" + none` and `let count: Integer = absent`, with `absent: None`, are `E-OPT-1`; only the literal is `E-OPT-2`.
 - **`not` refuses an optional with `E-OPT-1`** and `and`, `or` with `E-BOOL-1`, as the decision says, though both read a Boolean: `not` is an operation, `and` and `or` are conditions.
 - **A join with an expected optional type takes that type.** Each way has already gone where it is expected, and an `Integer` literal joined with `none` would otherwise give an `Integer?` that a `UInt8?` refuses by types alone.
-- **The clauses test the operand of `is`.** At 8b the name of an optional parameter was refused. [Section 5.16](#516-narrowing-and-) admits tests of its presence.
 
-**Still missing.** `?.` (slice 10), `T | None` (slice 13), `when` on optionals (slice 12). The other patterns of `is` arrived with [section 5.17](#517-when). Narrowing and `??` are [section 5.16](#516-narrowing-and-).
+**Still missing.** `?.` (slice 10b).
 
 ### 5.16 Narrowing and `??`
 
-The documentation is [optionals](../documentation/values/optionals.md) ("Narrowing", "Fallback values"), [narrowing](../documentation/control-flow/conditionals.md#narrowing) (what can be narrowed, the tests, combining tests, leaving a branch early, when narrowing ends), [fallback for optionals](../documentation/operations/logical.md#fallback-for-optionals) and [inferred types](../documentation/values/declaring-values.md#inferred-types). The design is [section 6](#6-facts-and-contracts): the presence of an optional is one more value of the facts.
+The documentation is [optionals](../documentation/values/optionals.md), [narrowing](../documentation/control-flow/conditionals.md#narrowing), [fallback](../documentation/operations/logical.md#fallback-for-optionals) and [inferred types](../documentation/values/declaring-values.md#inferred-types). The [facts](#6-facts-and-contracts) know the position of the alternative in the union of `None` and `T` ([section 5.20](#520-unions)).
 
 **Accepted.**
 
 | Construct | Rule |
 | --- | --- |
-| The place of an optional local or parameter | Names its **presence**: a value between 0 and 1, which is 1 exactly when the optional holds a value. It is declared, read, assigned, joined and rehearsed in loops as the place of a `Boolean` is. |
-| A parameter or call result without a contract on its presence, a declaration with a written optional type | An unknown presence: `let sum: Integer? = 0` has the annotated type, so `sum + 1` is `E-OPT-1` and `sum ?? 10` is valid. |
-| A declaration without a written type | Names the presence of its value: `let alias = found` shares it, so a test of `found` narrows `alias`. |
-| An assignment | The presence of the value assigned: exactly 1 for a value that is never `none`, exactly 0 for `none`, the presence of an optional. After `sum = 0`, `sum` holds a value; after `sum = find()`, nothing is known. |
-| `value is none`, `value == none`, `none == value` | The condition “the presence is 0”, and `is not none`, `!=` its negation. Everything the facts do with a condition follows: the two branches of an `if`, `and`, `or`, `not`, an early exit, `assert`, the condition of a `while`, a loop, a test saved in a `let`. |
-| `maybe == 42` | True, the optional holds a value: the `and` of its presence and of the test itself, which no fact knows, so the false outcome says nothing. |
-| A read of an optional place whose presence the facts prove 1 | A value of the inner type, with no interval and no origin: `value + 1`, an argument of the inner type, `let plain = value` that declares the inner type, `is none` that is `E-CMP-7` and `is not none` that is `W-CMP-1`. Proved 0: a value of type `None`. |
+| An optional local or parameter | Its position is 0 for `none`, 1 for a value of type `T`. Joins and loop rehearsals use the same bounds as for a Boolean. |
+| A parameter or call result without a contract, a written optional type | Either position. In `let sum: Integer? = 0`, `sum + 1` is `E-OPT-1` and `sum ?? 10` is valid. |
+| A declaration without a written type | `let alias = found` shares the position, so a test of `found` narrows `alias`. |
+| An assignment | The position of the assigned value. After `sum = 0`, `sum` holds a value. After `sum = find()`, either position is possible. |
+| `value is none`, `value == none`, `none == value` | The condition “the position is 0”. `is not none` and `!=` negate it. A saved test, early exit, `assert` or `while` uses that same condition. |
+| `maybe == 42` | True implies position 1. False leaves both positions possible. |
+| A read at a known position | At 1, a value of type `T` known by its type only. At 0, a value of type `None`. |
 | `left ?? right` | The left side when it is not `none`, else the right side, which runs only then: it is checked with the left side absent, and the facts after join the way that skips it, as for `or`. The type is the type of two ways, the inner type of the left side and the type of the right side: optional only when the right side is, a literal adapts (to a float too), and an expected type goes to the right side and its optional to the left side. A chain is read from the left. |
 | `??` on a value that is not an optional by its type, narrowing included | `E-OPT-6`: `5 ?? 0`, `none ?? 0`, a narrowed read, the second `??` of `a ?? 1 ?? 2`. |
 | `?? return` | The refusal of a jump used as an operand (`E-LEVEL-1`, [section 5.13](#513-never)). |
 
 **The checked program.** A narrowed read keeps its node, `ExpressionKind::Local`, with the narrowed type: a read whose type is not the type of its local. `ExpressionKind::Fallback` holds the two sides of one `??`; a chain nests from the left. The [lowering](lowering.md#3-expressions) copies a narrowed read into a local of its type, the store where the interpreter verifies the proof, and writes `??` as an `if` on `equal(left, none)`.
 
-**Where it lives.** `Interval::of_type` gives an optional the range of its presence, 0 to 1, and `None` exactly 0, so the declarations, the parameters, the joins and the loops of the facts take an optional without code of their own. `Value::presence` is the one function that gives the presence of a value that goes into an optional place; `Value::saved` calls it for a place of an optional type, which a declaration, an assignment, an argument and a returned value pass. `Checker::local_value` narrows a read. `comparison_condition` hands a comparison where a side may be `none` to `presence_condition`, so that two optionals never compare their presences. `facts.rs` does not change.
-
 **Decided by Fable on 2026-12-20.**
 
-- **For the facts, the value of an optional is its presence**, a value between 0 and 1. What an optional holds has no fact: an optional integer proved present is an integer known by its type only.
-- **Where a presence comes from**: 1 for a value never `none`, 0 for `None`, the presence of an optional. Without a contract, a parameter, a call and a written optional type start unknown, as the documentation gives the declared value the annotated type. A declaration without a written type names the presence of its value, an assignment gives the presence of the value assigned, and an `if`, a `do` or a `loop` joins the presences of its ways.
-- **The tests** are `Condition::holds` of the presence, negated or not. Nothing else about an optional is a condition: `a == b` on two optionals says nothing.
-- **A read is narrowed by the facts**, and every rule follows from the type of the read.
+- **A read narrows by position.** The facts say nothing about the value inside the alternative. Equality of two optionals gives no condition.
 - **`??`** gives the left side unless it is `none`, evaluates the right side only then, and refuses a left side that is not an optional with `E-OPT-6`. It is a node of its own.
 - **The lowering** copies a narrowed read into a local of its type and writes `??` as an `if`.
 - **`maybe == 42` true says that `maybe` holds a value.**
 
 **Decided while building it.**
 
-- **The join of the ways of an optional value has an unknown presence**, with no code: a way that is an optional of known presence is read narrowed, so an optional way has an unknown presence, a plain value is present and `none` is absent, and any two of them together may be either.
+- **A join of two different alternatives** leaves the position unknown.
 - **A narrowed read of `None` declared without a type is `E-DECL-11`**, as any value of type `None`.
 - **An `E-OPT-6` names the left side** and says that it is never `none` here, or always.
 
-**Presence in contracts (8d). Decided by Fable on 2026-12-20.**
+**Positions in contracts (8d). Decided by Fable on 2026-12-20.**
 
-- **A clause or predicate tests presence as an `if` does.** On an optional parameter, or an optional `result` in an `ensures`, `is none`, `is not none`, `== none` and `!= none` give the same condition as in code. Equality and inequality also take `none` on the left. A `where` narrows the body, a predicate narrows both branches even through a saved test, and after `let found = find()` the guarantee `ensures result is not none` lets the caller read `found` as the inner type.
+- **A clause or predicate tests the position as an `if` does.** A `where` narrows the body, a predicate narrows both branches even through a saved test, and after `let found = find()` the guarantee `ensures result is not none` lets the caller read `found` as the inner type.
 - **A guarantee about a parameter holds for the value passed.** Even a function without a result can prove `ensures value is not none`, for example with an `assert`. The caller learns it for every place still holding that value. Replacing one place leaves the others narrowed.
-- **Only the presence is known.** An optional can be tested against `none` or passed to an optional parameter of a predicate. Reading its contents in a clause or predicate gets `E-CONTRACT-2`, even in the second part of `value is not none and value > 0` or through a predicate taking an integer.
-- **An argument contributes its presence to an optional parameter.** A plain value, even `0` or `false`, proves `where value is not none`. Passing `none` refutes it (`E-CONTRACT-1`). The rule holds inside a clause and a predicate too, so `isMissing(0)` is false.
+- **Only the position is known.** Reading the contents in a clause or predicate gets `E-CONTRACT-2`, even in the second part of `value is not none and value > 0` or through a predicate taking an integer.
+- **An argument contributes its position in the parameter type.** A plain value, even `0` or `false`, proves `where value is not none`. Passing `none` refutes it (`E-CONTRACT-1`). The rule holds inside a clause and a predicate too.
 
-**Still missing.** Only a read of a place narrows. Even with `ensures result is not none`, `filled(x) + 1` gets `E-OPT-1`. The checker accepts `let n = filled(x)` followed by `n + 1`. A call can already pass its result directly to an optional parameter that requires presence.
+**Still missing.** Only a read of a place narrows. Even with `ensures result is not none`, `filled(x) + 1` gets `E-OPT-1`. The checker accepts `let n = filled(x)` followed by `n + 1`. A call can pass its result directly to an optional parameter that requires position 1.
 
 Facts about what an optional holds (`if maybe == 42` or `if maybe is 0..5`, then `maybe` is 42 or below 5) and `?.` remain for later slices; `when` and the other patterns of `is` are [section 5.17](#517-when), where a value pattern proves the optional present. A call that may replace the place ends a narrowing in the documentation; at this level an argument is a copy, so no call ends one.
 
@@ -958,13 +951,30 @@ The documentation is [tuples](../documentation/values/tuples.md) (the top, "Acce
 
 **Still missing.** Destructuring (level 2), a tuple pattern in `when`, `for (a, b) in`, a constant as an index, arrays.
 
+### 5.20 Unions
+
+The documentation is [anonymous unions](../documentation/types/unions.md#anonymous-unions) and [narrowing](../documentation/control-flow/conditionals.md#narrowing).
+
+**Decided by Fable on 2026-12-20.**
+
+- **The type.** `Type::Union(UnionId)` names a list held once in `Types`. `Types::union` flattens unions, drops `Never` and duplicates, and orders the alternatives with `None` first. One alternative gives itself. Each stored list has at least two alternatives, each with values.
+- **The facts.** A union place names the position of its alternative, counting from zero. For the union of `None` and `T`, 0 means `none` and 1 means a `T` ([section 5.16](#516-narrowing-and-)).
+- **A read.** For each position `p` in the interval, `Checker::local_value` calls `prove_condition` on “the position is `p`”. The read gives the union of the alternatives that survive this test (`Always` or `Unknown`). A [remembered test](#59-a-test-that-the-facts-remember) can exclude a middle position. A narrowed value is known by its type only.
+- **A write or test.** `Value::saved` gives one alternative its exact position, the same union its own side, another union the interval spanning its alternatives in the destination. Equality with a single-value alternative tests its position. Both `== none` and `is none` take this path.
+- **What goes where.** `Checker::accepts` checks every alternative of a given union against the expected type. An expected union accepts a value when one of its alternatives accepts it.
+- **Today.** Only the union of `None` and one other type is available. Diagnostics write `T?` for all four spellings in [section 5.15](#515-optionals). The lowering passes the alternatives to `fa_ir::Type::union`, which orders them for the IR.
+
+**Decided while building it.** When every position stays the same through a widening, the interval keeps its origin. After assigning an `Int8?` to an `Integer?`, a test of the first still narrows the second.
+
+**Still missing.** Other written unions get one `E-LEVEL-1`. String literal types and their unions, narrowing and exhaustive matches wait for 13b. Unions by kind, including tuples and objects, and `is Type` wait for 13d.
+
 ## 6. Facts and contracts
 
 The documentation gives the rules: [range analysis](../documentation/values/numbers.md#range-analysis), [narrowing](../documentation/control-flow/conditionals.md#narrowing) and [what the compiler proves](../documentation/functions/contracts.md#what-the-compiler-proves) for a contract. The [contracts proposal](contracts.md) asks for one flow of facts that a branch, a call and a return share, and leaves its representation to decide. This section is that decision. Decided by Fable on 2026-12-20.
 
 ### 6.1 One form of fact
 
-A **value** is what a place holds at one moment: an integer or a Boolean, which never changes. A **place** names a value plus a constant, and a write makes it name another one. A fact is a **bound** between two values: `a − b <= k`, where `a` and `b` are each a value or zero, and `k` is a constant. The checker stores nothing else about integers and Booleans.
+A **value** is an integer, a Boolean or the position of a union alternative at one moment. It never changes. A **place** names a value plus a constant, and a write makes it name another one. A fact is a **bound** between two values of the form `a − b <= k`, where `a` and `b` are each a value or zero, and `k` is a constant.
 
 | The source says | The facts hold |
 | --- | --- |
@@ -981,7 +991,7 @@ A **value** is what a place holds at one moment: an integer or a Boolean, which 
 - **A copy and an exact offset cost nothing.** After `let j = i + 1`, every fact about `i` is a fact about `j`, and `i += 1` makes `i` name its old value plus 1. Only a test, a clause, a meeting of two paths and the start of a loop state a bound.
 - **A write forgets nothing.** The place names a new value. What was known of the old one stays true, for the places that still name it and for the chains through it: after `let j = i + 1`, a write of `i` leaves `j` with everything it knew.
 
-What a bound cannot say stays out until the slice that needs it: the members of a union. Each is a set beside the bounds, with the same four operations. The presence of an optional, first announced here as such a set, is a value between 0 and 1 instead, as a Boolean is ([section 5.16](#516-narrowing-and-)): a test of `none` is then a bound, and the declarations, the joins, the loops, the saved tests and the early exits take it without a line of their own (decided by Fable on 2026-12-20).
+A union contributes the position of its alternative ([section 5.20](#520-unions)). Bounds and remembered tests carry it through declarations, joins, loops and early exits.
 
 A test already uses the bounds alone. A **remembered test** is a Boolean value and the condition that it is 1 exactly when holds ([section 5.9](#59-a-test-that-the-facts-remember)). Both speak of values, so this never becomes false and no write invalidates it. What the path knows of the test is the interval of that value, like any other: fixed at 1 where the test is known true, at 0 where it is known false, open after a join of the two. A `let` that saves a test, a test that an `or` leaves as a join and a Boolean argument are this one thing.
 
@@ -1061,7 +1071,7 @@ A signature is the types of a function and two lists of conditions: its `where` 
 
 A clause is never run, so reading it makes no value: the values of a signature are its integer, Boolean and optional parameters, in their order, then `result` when it has a range in the facts. A call gives the sides of its arguments and the value of the call in that order, and a return gives the parameters themselves and the value returned. Its offsets are numbers, not operations: `where i + 1 < length` writes the bound `i − length <= −2` and no addition. The body of a `predicate` is code, so each of its operations must be proved exact. The value of `result` is drawn right after those of the parameters, before the clauses are read: a clause with an `or` remembers a test, which is a value too, and must not take that number.
 
-An optional occupies one position for its presence. `call_clauses` takes the side of each argument by the declared parameter type, so an integer given to an optional contributes its presence and the next argument still reaches its own parameter. Only a Boolean argument in a clause or predicate skips saving its test ([section 5.9](#59-a-test-that-the-facts-remember)). A return uses the same `Value::saved` with the written result type.
+`call_clauses` takes the side of each argument by the declared parameter type, so an integer given to a union contributes its position and the next argument still reaches its own parameter. Only a Boolean argument in a clause or predicate skips saving its test ([section 5.9](#59-a-test-that-the-facts-remember)). A return uses the same `Value::saved` with the written result type.
 
 A clause can name a predicate declared anywhere in the file: the signatures of the predicates are read before the others, and the body of one is checked at the first call that needs its condition. A predicate is a condition written once and copied at each call, so it has a size: a call counts in the nesting of its caller one level for each part of the condition, and the limit of the nesting is also the limit of what a call can copy.
 
@@ -1125,4 +1135,4 @@ Each slice is one task and lands green. The relations between two places arrive 
 | Contracts | Section 6.7 for the functions of a file, on integers and Booleans. |
 | Remembered tests | The end of section 6.1: a saved test narrows where it is tested, and an outcome that is a join keeps its condition as written. |
 
-The later slices of level 1 add what a condition can read (a field, `length`) and the set each needs; `is none` reads the presence of an optional, a value like the others ([section 5.16](#516-narrowing-and-)). `export predicate`, generics, methods and function types are level 2. `mutates`, `old` and `new` are level 3.
+The later slices of level 1 add what a condition can read (a field, `length`). `is none` tests the position of a union alternative ([section 5.16](#516-narrowing-and-)). `export predicate`, generics, methods and function types are level 2. `mutates`, `old` and `new` are level 3.

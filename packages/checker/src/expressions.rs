@@ -6,7 +6,7 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	ExpressionKind, Field, IntegerBase, IntegerType, LocalId, Target, TemplatePart, Type,
+	ExpressionKind, Field, IntegerBase, IntegerType, LocalId, Target, TemplatePart, Type, UnionId,
 };
 use crate::codes;
 use crate::intervals::Interval;
@@ -33,7 +33,14 @@ impl<'tree> Checker<'tree> {
 			Type::Boolean => "Boolean".to_string(),
 			Type::String => "String".to_string(),
 			Type::None => "None".to_string(),
-			Type::Optional(inner) => format!("{}?", self.type_name(self.types.get(inner))),
+			Type::Union(union) => match self.types.alternatives(union) {
+				[Type::None, inner] => format!("{}?", self.type_name(*inner)),
+				alternatives => alternatives
+					.iter()
+					.map(|&item| self.type_name(item))
+					.collect::<Vec<_>>()
+					.join(" | "),
+			},
 			Type::Object(object) => self.object_name(object),
 			Type::Void => "Void".to_string(),
 			Type::Never => "Never".to_string(),
@@ -42,7 +49,7 @@ impl<'tree> Checker<'tree> {
 
 	/// What the place wants of a value, besides the guarantees, where a `T` goes where a `T?` is
 	/// expected as it goes where a `T` is.
-	pub fn wanted(&self, wants: Wants) -> Wants {
+	pub fn wanted(&mut self, wants: Wants) -> Wants {
 		match wants.value() {
 			Wants::Type(expected) => Wants::Type(self.without_none(expected).unwrap_or(expected)),
 			wants => wants,
@@ -116,7 +123,7 @@ impl<'tree> Checker<'tree> {
 			&& !is_void
 			&& !hands_down
 		{
-			let returned = value.saved(&mut body.facts, expected);
+			let returned = value.saved(self, &mut body.facts, expected);
 			self.prove_guarantees(body, Some(returned), value.span());
 		}
 		Some(value)
@@ -127,9 +134,12 @@ impl<'tree> Checker<'tree> {
 	fn accepts(&self, expected: Type, given: Type) -> bool {
 		match (expected, given) {
 			_ if expected == given => true,
-			(Type::Optional(inner), _) => self
-				.without_none(given)
-				.is_none_or(|value| self.accepts(self.types.get(inner), value)),
+			(_, Type::Union(union)) => self
+				.types
+				.alternatives(union)
+				.iter()
+				.all(|&alternative| self.accepts(expected, alternative)),
+			(Type::Union(union), _) => self.accepting_position(union, given).is_some(),
 			(Type::Integer(expected), Type::Integer(given)) => {
 				Interval::of(expected).contains(Interval::of(given))
 			}
@@ -149,6 +159,26 @@ impl<'tree> Checker<'tree> {
 			}
 			_ => false,
 		}
+	}
+
+	fn accepting_position(&self, union: UnionId, given: Type) -> Option<usize> {
+		self.types
+			.alternatives(union)
+			.iter()
+			.position(|&alternative| self.accepts(alternative, given))
+	}
+
+	/// An already checked value. An integer can fit by its interval or compare
+	/// with an integer of another range even when its type alone is too wide.
+	pub fn position(&self, union: UnionId, given: Type) -> i128 {
+		let alternatives = self.types.alternatives(union);
+		self.accepting_position(union, given)
+			.or_else(|| {
+				alternatives.iter().position(|alternative| {
+					matches!((alternative, given), (Type::Integer(_), Type::Integer(_)))
+				})
+			})
+			.expect("a checked value has an alternative") as i128
 	}
 
 	/// The type that accepts the other, preferring the first when both do.
@@ -391,6 +421,7 @@ impl<'tree> Checker<'tree> {
 			}
 			View::Later(later, _) => later,
 			View::Optional(_) => later("an optional type used as a value", 1),
+			View::Union(_) => later("a union", 1),
 			View::Function { .. } => later("a function declared inside a block", 2),
 			View::For(_) | View::While { .. } => {
 				self.error(
@@ -533,9 +564,7 @@ impl<'tree> Checker<'tree> {
 		self.local_value(body, local, span)
 	}
 
-	/// A value read from a local, with its interval from the facts. A `Boolean` local says
-	/// that it is 1. An optional that the facts prove present is read as its inner type, one
-	/// proved absent as `None`, both known by their type only.
+	/// A local keeps its side unless narrowing changes the type and hence the positions.
 	pub fn local_value(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -548,16 +577,19 @@ impl<'tree> Checker<'tree> {
 		let Some(side) = body.facts.read(local) else {
 			return Some(value);
 		};
-		let narrowed = match (value_type, side.interval) {
-			(Type::Optional(inner), Interval { minimum: 1, .. }) => self.types.get(inner),
-			(Type::Optional(_), Interval { maximum: 0, .. }) => Type::None,
-			_ => {
-				value.interval = Some(side.interval);
-				value.origin = side.origin;
+		if let Type::Union(union) = value_type {
+			let alternatives = self.types.alternatives(union);
+			let possible: Vec<_> = side
+				.possible_positions(&body.facts)
+				.map(|position| alternatives[position])
+				.collect();
+			if possible.len() != alternatives.len() {
+				value.expression.value_type = self.types.union(possible);
 				return Some(value);
 			}
-		};
-		value.expression.value_type = narrowed;
+		}
+		value.interval = Some(side.interval);
+		value.origin = side.origin;
 		Some(value)
 	}
 }

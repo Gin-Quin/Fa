@@ -266,7 +266,7 @@ impl<'tree> Checker<'tree> {
 			"//" | "%%" | "**" => format!("use `{symbol}` on {first} and {second}"),
 			_ => format!("compare {first} with {second}"),
 		};
-		let converted = |value: &Value| {
+		let mut converted = |value: &Value| {
 			let span = value.span();
 			let source = self.tree.source.get(span.start..span.end).unwrap_or("…");
 			if self.without_none(value.value_type()) == Some(Type::Float) {

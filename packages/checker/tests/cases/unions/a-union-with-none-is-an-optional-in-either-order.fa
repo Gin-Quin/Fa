@@ -1,0 +1,18 @@
+type Maybe = None | Integer
+function forward = (value: Integer?): Integer | None => value
+function backward = (value: Maybe): Optional<Integer> => value
+function double = (value: Integer | None): Maybe => {
+	if value == none {
+		return value
+	}
+	value * 2
+}
+function read = (value: Maybe): Integer => {
+	if value is none {
+		return 0
+	}
+	value
+}
+let first: Maybe = forward(2)
+let second: Integer | None = backward(first)
+console.log(read(double(second)), read(none))

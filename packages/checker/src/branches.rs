@@ -226,8 +226,7 @@ impl<'tree> Checker<'tree> {
 					.hull(known(second.interval, Type::Integer(second_type)));
 				(Some(Type::Integer(integer)), Some(interval))
 			}
-			// the optional of what the other values give together, whose presence is unknown: a
-			// way that is an optional of known presence is read as its inner type or `None`
+			// Join the values other than `none`, then add `None` with an unknown position.
 			(Some(first_type), Some(second_type))
 				if first_type.may_be_none() || second_type.may_be_none() =>
 			{

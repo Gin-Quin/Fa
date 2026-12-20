@@ -1,0 +1,13 @@
+function next = (value: Integer | None): None | Integer => {
+	let missing = value is none
+	if missing {
+		return none
+	}
+	value + 1
+}
+mutable count: Integer | None = next(3)
+console.log(count, count ?? 0)
+-- prints: 4 4
+count = next(none)
+console.log(count, count ?? 0)
+-- prints: none 0

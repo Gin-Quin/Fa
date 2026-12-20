@@ -1,0 +1,8 @@
+function widen = (small: Int8?): Integer => {
+	mutable wide: Integer | None = none
+	wide = small
+	if small is none {
+		return 0
+	}
+	wide + 1
+}

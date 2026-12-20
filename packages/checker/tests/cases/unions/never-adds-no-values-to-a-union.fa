@@ -1,0 +1,4 @@
+let number: Never | Integer = 4
+let maybe: Integer | Never | None = number
+let missing: None | Never = none
+console.log(number + 1, maybe ?? 0, missing)

@@ -283,7 +283,7 @@ With `mutable i = 0` and `while i < n { i += 1 }` on `n: Integer<min = 0>`, the 
 - **A read keeps its value across a write.** After `let j = i + 1`, a write of `i` leaves every bound of `j` in place. A value known on only one way disappears at a join. An operand that read it still has the interval it read.
 - **Only stated bounds are stored.** Keep the tightest statement for each ordered pair when it improves on the intervals. A question takes the tighter of the shortest chain and the bound through zero given by the intervals.
 - **A constant is an operand whose interval is one value**, a literal or a place known exactly: with `k == 5`, `i + k` is `i` plus 5.
-- **A join keeps matching statements as written.** For a statement missing or different on one way, keep the larger of the two tightest bounds. For a new value, do the same against each other place linked on either way, including by a copy. Two unrelated assignments of 1 on one way and 2 on the other give two intervals from 1 to 2 without an equality.
+- **A join keeps matching statements as written.** For a statement missing or different on one way, keep the larger of the two tightest bounds. A new value is bound to the two values that its place named, then, for what this does not prove, to each other place linked on either way, including by a copy. Two unrelated assignments of 1 on one way and 2 on the other give two intervals from 1 to 2 without an equality.
 - **A loop remembers candidates by place.** A chain at the entrance or on a way back makes a pair a candidate. Each pass restores the entrance bound for every candidate of a rewritten place still kept, even when it follows from the entrance intervals alone. A new rewrite or candidate calls for another pass, as does a drop.
 
 ### 5.6 `where`
@@ -367,7 +367,7 @@ What a bound cannot say stays out until the slice that needs it: a value exclude
 
 | Operation | Meaning | Who uses it |
 | --- | --- | --- |
-| **Learn** | Add a bound, and tighten the intervals along the chains it completes. A bound that the facts refute leaves the code never reached. | A branch of `if` or `while`, the code after `assert`, the start of a loop, the `where` clauses at the start of a body, the `ensures` clauses after a call. |
+| **Learn** | Add a bound, and tighten the intervals along the chains it completes. A bound that the facts already prove states nothing, and one that they refute leaves the code never reached. | A branch of `if` or `while`, the code after `assert`, the start of a loop, the `where` clauses at the start of a body, the `ensures` clauses after a call. |
 | **Prove** | Answer whether a bound always holds, never holds, or is unknown. Nothing changes. | The overflow of an operation, a value where a type is expected, a condition already decided, a `where` clause at a call, an `ensures` clause at a `return`. |
 | **Write** | A place names the value written: the same value plus a constant for a copy or an exact offset, a new value with the interval of the expression otherwise. Nothing is removed. | A declaration, an assignment. Later, a call that `mutates`: a new value known by its type. |
 | **Join** | Two paths meet: a bound that one path states is kept when the other proves it, at the larger of their two tightest bounds ([section 6.9](#69-storage-and-cost)). A path never reached does not count. | The end of an `if`, the start of a loop, the code after a `break`. |
@@ -459,7 +459,9 @@ A value has a number that no other value of the body takes, on any path, so that
 
 1. A place that names the same value and the same constant on both paths keeps them. Any other place names a **new value**, whose interval holds the two it replaces.
 2. A bound between two values that both paths know is kept when both paths prove it. Stated the same on both, it stays as it is. Stated on one, or differently, it becomes the larger of the two tightest bounds, each found by a search.
-3. A new value is bound to the value of each other place of both paths, a new value included, when a chain of stated bounds links the two on one path at least: by the larger of the two tightest bounds.
+3. A new value is first bound to the two values that its place named, where both paths know them. On its own path the place is that value, so the bound is the larger of zero and of what the other path gives. Then it is bound to the value of each other place of both paths, a new value included, when a chain of stated bounds links the two on one path at least and the joined facts do not prove that bound yet: by the larger of the two tightest bounds.
+
+A chain through the old values gives most of what the place knew, so a join states few bounds. After `if value > best { best = value }`, the new `best` is at least its old value and at least `value`: two bounds, and the chain gives every value compared before. After `if ready { i += 1 }`, `i` is its old value or one more, and whatever bounded the old value bounds it.
 
 A value that both paths know stays, even when no place names it any more: a chain can pass through it. A value that only one path knows goes away with its bounds. A relation that neither path states is not invented: after `if ready { a = 1; b = 1 } else { a = 2; b = 2 }`, `a` and `b` are each between 1 and 2 and nothing says that they are equal. The closed set of the documentation would know it, at the cost of every pair of values written in a branch.
 
@@ -473,8 +475,10 @@ A value that both paths know stays, even when no place names it any more: a chai
 | 999 `assert a < b` in a chain | 7.8 s, 82 MB | 0.06 s |
 | 10,000 of them | | 7.2 s, 37 MB |
 | One condition of 250 `a < b` joined by `and` | 0.7 s | 0.3 s |
+| 600 times `if value > best { best = value }` | | 0.3 s |
+| 300 compare-and-swaps in a row | | 0.2 s |
 
-The cost that is left is the copy of every value at each `if`, and the intervals that move along a whole chain at each bound learned. A function of 1,000 statements takes a few hundredths of a second. Sharing the facts between the two branches of an `if` is the optimization to make if a program needs it.
+The cost that is left is the copy of every value at each `if`, and the intervals that move along a whole chain at each bound learned. A function of 1,000 statements takes a few hundredths of a second. Sharing the facts between the two branches of an `if` is the optimization to make if a program needs it. A loop that shifts a chain of copies (`a = b`, `b = c`, and so on) takes one pass for each copy, and each pass compares every pair of its places: 100 copies take a second.
 
 ### 6.10 Slices
 

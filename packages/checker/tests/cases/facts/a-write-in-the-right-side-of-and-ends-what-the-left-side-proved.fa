@@ -1,0 +1,16 @@
+function run = (x: Integer<min = 0, max = 100>, ready: Boolean) => {
+	mutable a: Integer = x
+	if a < 3 and (if ready {
+		a = a + 50
+		true
+	} else {
+		false
+	}) {
+		if a < 3 {
+			console.log("never")
+		}
+		console.log(a)
+	}
+}
+
+run(1, true)

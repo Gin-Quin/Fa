@@ -241,7 +241,7 @@ fn loop_statement<'tree>(
 		!checker.loops.changed,
 		"the last walk of a loop reads what its last rehearsal read"
 	);
-	checker.loops.dropped.clear();
+	checker.loops.found.clear();
 	result
 }
 
@@ -251,8 +251,8 @@ fn loop_pass<'tree>(
 	condition: Option<usize>,
 	loop_body: usize,
 ) -> Checked {
-	let dropped = checker.loops.dropped.entry(loop_body).or_default();
-	dropped.apply(&mut body.facts);
+	let found = checker.loops.found.entry(loop_body).or_default();
+	found.apply(&mut body.facts);
 	let start = body.facts.clone();
 	let (condition, exit) = if let Some(index) = condition {
 		let (condition, when_true, when_false) = checker.condition(body, index, ConditionOf::While);
@@ -270,8 +270,8 @@ fn loop_pass<'tree>(
 	body.rejoin(jumps.continues);
 	let back = std::mem::replace(&mut body.facts, exit);
 	body.rejoin(jumps.breaks);
-	let dropped = checker.loops.dropped.get_mut(&loop_body)?;
-	checker.loops.changed |= dropped.update(&start, &back);
+	let found = checker.loops.found.get_mut(&loop_body)?;
+	checker.loops.changed |= found.update(&start, &back);
 
 	let block = block?;
 	if let Some(condition) = condition {

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use fa_parser::SourceSpan;
 
 use crate::checked::{LocalId, Type};
-use crate::facts::{Condition, DroppedBounds, Facts, Side};
+use crate::facts::{Condition, Facts, LoopFacts, Side};
 use crate::intervals::Interval;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,16 +51,16 @@ pub struct Jumps {
 #[derive(Default)]
 pub struct LoopPass {
 	/// Indexed by the syntax node of the loop body.
-	pub dropped: HashMap<usize, DroppedBounds>,
+	pub found: HashMap<usize, LoopFacts>,
 	/// Whether the pass changed what the next one reads: loop facts changed or a result was inferred.
 	pub changed: bool,
 	pub rehearsing: bool,
 }
 
 impl LoopPass {
-	/// Whether an outermost loop is being walked: it has its dropped bounds from its start.
+	/// Whether an outermost loop is being walked: it has its facts from its start.
 	pub fn is_walking(&self) -> bool {
-		!self.dropped.is_empty()
+		!self.found.is_empty()
 	}
 }
 

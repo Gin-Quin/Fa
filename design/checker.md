@@ -336,7 +336,7 @@ The design is [section 6.7](#67-contracts). The documentation is [before a call]
 | Construct | Rule |
 | --- | --- |
 | A `where` on a function of the file | Read its condition like that of an `assert`, with the parameters in scope. Each clause starts with the facts of the earlier ones true. The body starts where the last clause ended. |
-| A condition | Integer and Boolean parameters and literals, comparisons and chains, parentheses, `not`, `and`, `or` and one constant offset per integer term. A construct outside this language gets `E-CONTRACT-2`. |
+| A condition | Integer and Boolean parameters and literals, tests of optional parameters against `none` ([section 5.16](#516-narrowing-and-)), comparisons and chains, parentheses, `not`, `and`, `or` and one constant offset per integer term. A construct outside this language gets `E-CONTRACT-2`. |
 | `i + 1`, `1 + i`, `i - 1` in a clause | The offset is exact even beyond the bounds of `Integer`. In executable code [section 5.5](#55-relations) applies. |
 | A clause the facts decide | `W-BOOL-1` advises removing a redundant clause or tells that no call can satisfy it. A parameter read only by a clause counts as used. |
 | A call, recursive calls included | After checking the arguments, replace each parameter in each condition by the value read for its argument. The clause holds if its false outcome is never reached. Otherwise `E-CONTRACT-1` quotes the clause at the call and distinguishes a false clause from a missing proof. |
@@ -347,7 +347,7 @@ With `length: Integer<min = 0>`, the test `i < length - 1` proves `where i + 1 <
 
 **Decided for this slice.** The signature keeps the body with its parameters declared and its clauses learned. Checking the function starts from a copy. At a call the offset of an argument adds to the offset in the clause. An argument without a value in the facts contributes its interval alone. A Boolean comparison is a remembered test ([section 5.9](#59-a-test-that-the-facts-remember)). A later argument that writes a place leaves the earlier read intact.
 
-**Still missing.** A clause kept as written proves only an equal clause: `where a > 0 or b > 0` proves the same clause and not `where b > 0 or a > 0` ([section 5.9](#59-a-test-that-the-facts-remember)). Clauses on lambdas and function types, fields, `length`, `is` and named constants stay at their later levels.
+**Still missing.** A clause kept as written proves only an equal clause: `where a > 0 or b > 0` proves the same clause and not `where b > 0 or a > 0` ([section 5.9](#59-a-test-that-the-facts-remember)). Clauses on lambdas and function types, fields, `length`, patterns of `is` other than `none` and named constants stay at their later levels.
 
 ### 5.7 `ensures`
 
@@ -358,11 +358,11 @@ The design is [section 6.7](#67-contracts), the mirror of [section 5.6](#56-wher
 | Construct | Rule |
 | --- | --- |
 | An `ensures` on a function of the file | Read after the `where` clauses, in a copy of the body of the signature where `result` is declared after the parameters with the written result type. Each clause knows the `where` clauses and the earlier `ensures`. The copy is dropped: the body of the function does not see `result`. A parameter read only by an `ensures` counts as used. |
-| A condition | The language of [section 5.6](#56-where), with `result`. |
+| A condition | The language of [section 5.6](#56-where), including tests of an optional `result` or parameter against `none`. |
 | A clause the facts decide | `W-BOOL-1` advises removing a redundant clause or tells that no return can satisfy it. |
 | A value that the function returns | The value of a `return`, the final expression, and each arm of an `if` that is itself returned. Each guarantee is proved with the parameters for themselves and the value for `result`. The `if` proves nothing itself. Otherwise `E-CONTRACT-3` at that value. |
 | A `return` without value, the end of a body without value | When the function has no result value, each guarantee is proved there, when that point is reached. |
-| A call | After the `where` clauses are proved, the value of the call is a new value of the caller, known by its result type, when the function has guarantees and returns an integer or a `Boolean`. Each guarantee is learned with the sides of the arguments and that value. A value named by the call keeps what was learned. |
+| A call | After the `where` clauses are proved, the value of the call is a new value of the caller, known by its result type, when the function has guarantees and returns an integer, a Boolean or an optional. Each guarantee is learned with the sides of the arguments and that value. A value named by the call keeps what was learned. |
 
 With `maximum` of the documentation, `let count: Integer<min = 0> = maximum(0, input)` needs no check: the call learns `result >= 0`.
 
@@ -375,7 +375,7 @@ With `maximum` of the documentation, `let count: Integer<min = 0> = maximum(0, i
 - **The messages mirror `E-CONTRACT-1`.** “This return does not prove `ensures result >= 0`, which `natural` guarantees: test it first or `assert` it”, and “This return breaks …: it is always false here”. The end of a body without value points at its closing brace.
 - **A call that guarantees nothing makes no value**, and a call of a function whose result is inferred learns its guarantees about the arguments only: it has no `result`.
 
-**Still missing.** `ensures result == a or result == b` is forwarded only by a function that guarantees the same alternative in the same order ([section 5.9](#59-a-test-that-the-facts-remember)). `old`, `new`, `mutates`, optionals, fields and clauses on lambdas and function types stay at their later levels.
+**Still missing.** `ensures result == a or result == b` is forwarded only by a function that guarantees the same alternative in the same order ([section 5.9](#59-a-test-that-the-facts-remember)). `old`, `new`, `mutates`, fields and clauses on lambdas and function types stay at their later levels.
 
 ### 5.8 `predicate`
 
@@ -389,7 +389,7 @@ The design is [section 6.7](#67-contracts). The documentation is [predicates](..
 | A condition | The language of [section 5.6](#56-where) with direct calls of predicates, including in `where` and `ensures`. A construct outside it gets `E-CONTRACT-2`, a non-Boolean body `E-BOOL-1`. |
 | An offset in a predicate | The operation runs and must fit. An earlier test can prove it exact. Otherwise the operation gets `E-CONTRACT-4`. |
 | A call in code | Evaluate each argument once. Substitute its side in the condition. Both outcomes give the same facts as the condition written in place. Only the arguments can have effects. |
-| A call in a clause | Substitute the same way. An offset is exact, but the argument must still fit its parameter type: `E-NUM-14` advises to state its range in an earlier `where`. A parameter of any type is passed as it is, as in code. |
+| A call in a clause | Substitute the same way. An offset is exact, but the argument must still fit its parameter type: `E-NUM-14` advises to state its range in an earlier `where`. A parameter can pass through unchanged. An optional can go only to an optional parameter, even after a test proves it present. |
 | A cycle | Each predicate that calls itself directly or through another predicate gets `E-CONTRACT-5` at its name. |
 
 With `length: Integer<min = 0>`, the body `i >= 0 and i < length - 1` of `hasNext` proves the subtraction exact. On the true branch of `hasNext(length, i)`, the caller can add one to `i` and prove `isPosition(length, i + 1)`. Writing `i + 1 < length` in the predicate would require the addition to fit before the comparison.
@@ -651,9 +651,9 @@ The documentation is [optionals](../documentation/values/optionals.md) down to "
 - **An operand of type `None` counts as one that may be `none`**: `"a" + none` and `let count: Integer = absent`, with `absent: None`, are `E-OPT-1`; only the literal is `E-OPT-2`.
 - **`not` refuses an optional with `E-OPT-1`** and `and`, `or` with `E-BOOL-1`, as the decision says, though both read a Boolean: `not` is an operation, `and` and `or` are conditions.
 - **A join with an expected optional type takes that type.** Each way has already gone where it is expected, and an `Integer` literal joined with `none` would otherwise give an `Integer?` that a `UInt8?` refuses by types alone.
-- **The clauses test the operand of `is`.** `where value is not none` on an optional parameter is `E-CONTRACT-2` by the rule of its name, and on an integer parameter the test is checked like any other.
+- **The clauses test the operand of `is`.** At 8b the name of an optional parameter was refused. [Section 5.16](#516-narrowing-and-) admits tests of its presence.
 
-**Still missing.** Optionals in clauses (8d), `?.` (slice 10), `T | None` (slice 13), `when` on optionals (slice 12), and the patterns of `is` other than `none`. Narrowing and `??` are [section 5.16](#516-narrowing-and-).
+**Still missing.** `?.` (slice 10), `T | None` (slice 13), `when` on optionals (slice 12), and the patterns of `is` other than `none`. Narrowing and `??` are [section 5.16](#516-narrowing-and-).
 
 ### 5.16 Narrowing and `??`
 
@@ -664,7 +664,7 @@ The documentation is [optionals](../documentation/values/optionals.md) ("Narrowi
 | Construct | Rule |
 | --- | --- |
 | The place of an optional local or parameter | Names its **presence**: a value between 0 and 1, which is 1 exactly when the optional holds a value. It is declared, read, assigned, joined and rehearsed in loops as the place of a `Boolean` is. |
-| A parameter, the result of a call, a declaration with a written optional type | An unknown presence: `let sum: Integer? = 0` has the annotated type, so `sum + 1` is `E-OPT-1` and `sum ?? 10` is valid. |
+| A parameter or call result without a contract on its presence, a declaration with a written optional type | An unknown presence: `let sum: Integer? = 0` has the annotated type, so `sum + 1` is `E-OPT-1` and `sum ?? 10` is valid. |
 | A declaration without a written type | Names the presence of its value: `let alias = found` shares it, so a test of `found` narrows `alias`. |
 | An assignment | The presence of the value assigned: exactly 1 for a value that is never `none`, exactly 0 for `none`, the presence of an optional. After `sum = 0`, `sum` holds a value; after `sum = find()`, nothing is known. |
 | `value is none`, `value == none`, `none == value` | The condition “the presence is 0”, and `is not none`, `!=` its negation. Everything the facts do with a condition follows: the two branches of an `if`, `and`, `or`, `not`, an early exit, `assert`, the condition of a `while`, a loop, a test saved in a `let`. |
@@ -681,7 +681,7 @@ The documentation is [optionals](../documentation/values/optionals.md) ("Narrowi
 **Decided by Fable on 2026-12-20.**
 
 - **For the facts, the value of an optional is its presence**, a value between 0 and 1. What an optional holds has no fact: an optional integer proved present is an integer known by its type only.
-- **Where a presence comes from**: 1 for a value never `none`, 0 for `None`, the presence of an optional. A parameter, a call and a written optional type start unknown, as the documentation gives the declared value the annotated type. A declaration without a written type names the presence of its value, an assignment gives the presence of the value assigned, and an `if`, a `do` or a `loop` joins the presences of its ways.
+- **Where a presence comes from**: 1 for a value never `none`, 0 for `None`, the presence of an optional. Without a contract, a parameter, a call and a written optional type start unknown, as the documentation gives the declared value the annotated type. A declaration without a written type names the presence of its value, an assignment gives the presence of the value assigned, and an `if`, a `do` or a `loop` joins the presences of its ways.
 - **The tests** are `Condition::holds` of the presence, negated or not. Nothing else about an optional is a condition: `a == b` on two optionals says nothing.
 - **A read is narrowed by the facts**, and every rule follows from the type of the read.
 - **`??`** gives the left side unless it is `none`, evaluates the right side only then, and refuses a left side that is not an optional with `E-OPT-6`. It is a node of its own.
@@ -691,11 +691,19 @@ The documentation is [optionals](../documentation/values/optionals.md) ("Narrowi
 **Decided while building it.**
 
 - **The join of the ways of an optional value has an unknown presence**, with no code: a way that is an optional of known presence is read narrowed, so an optional way has an unknown presence, a plain value is present and `none` is absent, and any two of them together may be either.
-- **A clause still refuses an optional parameter** (`E-CONTRACT-2`), by the type of the parameter now that it has a place in the facts. The arguments of a call are matched with the parameters that have a place by the types of the parameters, and an argument of an optional parameter gives its presence. Matching them by the types of the arguments, as before, made an integer given to an optional parameter take the number of the next parameter, so that a clause on that one read the wrong argument.
 - **A narrowed read of `None` declared without a type is `E-DECL-11`**, as any value of type `None`.
 - **An `E-OPT-6` names the left side** and says that it is never `none` here, or always.
 
-**Still missing.** Facts about what an optional holds (`if maybe == 42`, then `maybe` is 42), optionals in clauses (8d), `?.`, `when`, the other patterns of `is`. A call that may replace the place ends a narrowing in the documentation; at this level an argument is a copy, so no call ends one.
+**Presence in contracts (8d). Decided by Fable on 2026-12-20.**
+
+- **A clause or predicate tests presence as an `if` does.** On an optional parameter, or an optional `result` in an `ensures`, `is none`, `is not none`, `== none` and `!= none` give the same condition as in code. Equality and inequality also take `none` on the left. A `where` narrows the body, a predicate narrows both branches even through a saved test, and after `let found = find()` the guarantee `ensures result is not none` lets the caller read `found` as the inner type.
+- **A guarantee about a parameter holds for the value passed.** Even a function without a result can prove `ensures value is not none`, for example with an `assert`. The caller learns it for every place still holding that value. Replacing one place leaves the others narrowed.
+- **Only the presence is known.** An optional can be tested against `none` or passed to an optional parameter of a predicate. Reading its contents in a clause or predicate gets `E-CONTRACT-2`, even in the second part of `value is not none and value > 0` or through a predicate taking an integer.
+- **An argument contributes its presence to an optional parameter.** A plain value, even `0` or `false`, proves `where value is not none`. Passing `none` refutes it (`E-CONTRACT-1`). The rule holds inside a clause and a predicate too, so `isMissing(0)` is false.
+
+**Still missing.** Only a read of a place narrows. Even with `ensures result is not none`, `filled(x) + 1` gets `E-OPT-1`. The checker accepts `let n = filled(x)` followed by `n + 1`. A call can already pass its result directly to an optional parameter that requires presence.
+
+Facts about what an optional holds (`if maybe == 42`, then `maybe` is 42), `?.`, `when` and the other patterns of `is` remain for later slices. A call that may replace the place ends a narrowing in the documentation; at this level an argument is a copy, so no call ends one.
 
 ### 5.17 `when`
 
@@ -896,7 +904,9 @@ A signature is the types of a function and two lists of conditions: its `where` 
 | After the call | Learn each `ensures` about the arguments and the value of the call, which is a new value of the caller. |
 | A `predicate` | A function of result `Boolean` whose signature also holds the condition of its body. A call of it is an ordinary call that gives this condition, with the arguments in place of the parameters, where a call of a function gives a Boolean that says nothing. In a clause, it gives the condition and no call. |
 
-A clause is never run, so reading it makes no value: the values of a signature are its integer and Boolean parameters, in their order, then `result`. A call gives the sides of its arguments and the value of the call in that order, and a return gives the parameters themselves and the value returned. Its offsets are numbers, not operations: `where i + 1 < length` writes the bound `i − length <= −2` and no addition. The body of a `predicate` is code, so each of its operations must be proved exact. The value of `result` is drawn right after those of the parameters, before the clauses are read: a clause with an `or` remembers a test, which is a value too, and must not take that number.
+A clause is never run, so reading it makes no value: the values of a signature are its integer, Boolean and optional parameters, in their order, then `result` when it has a range in the facts. A call gives the sides of its arguments and the value of the call in that order, and a return gives the parameters themselves and the value returned. Its offsets are numbers, not operations: `where i + 1 < length` writes the bound `i − length <= −2` and no addition. The body of a `predicate` is code, so each of its operations must be proved exact. The value of `result` is drawn right after those of the parameters, before the clauses are read: a clause with an `or` remembers a test, which is a value too, and must not take that number.
+
+An optional occupies one position for its presence. `call_clauses` takes the side of each argument by the declared parameter type, so an integer given to an optional contributes its presence and the next argument still reaches its own parameter. Only a Boolean argument in a clause or predicate skips saving its test ([section 5.9](#59-a-test-that-the-facts-remember)). A return uses the same `Value::saved` with the written result type.
 
 A clause can name a predicate declared anywhere in the file: the signatures of the predicates are read before the others, and the body of one is checked at the first call that needs its condition. A predicate is a condition written once and copied at each call, so it has a size: a call counts in the nesting of its caller one level for each part of the condition, and the limit of the nesting is also the limit of what a call can copy.
 

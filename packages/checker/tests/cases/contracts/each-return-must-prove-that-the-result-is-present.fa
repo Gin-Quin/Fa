@@ -1,0 +1,17 @@
+function filled = (value: Integer?): Integer?
+	ensures result is not none
+=> {
+	if value is none { return 0 }
+	return value
+}
+
+function broken = (ready: Boolean): Integer?
+	ensures result != none
+=> {
+	if ready { return none } -- error: E-CONTRACT-3
+	1
+}
+
+function unknown = (value: Integer?): Integer?
+	ensures result is not none
+=> value -- error: E-CONTRACT-3

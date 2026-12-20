@@ -1,0 +1,8 @@
+function add = (first: Integer?, second: String?, count: Integer): Integer
+	where first != none and second == none and count > 0
+=> first + count
+
+console.log(add(0, none, 2))
+console.log(add(none, none, 2)) -- error: E-CONTRACT-1
+console.log(add(0, "", 2)) -- error: E-CONTRACT-1
+console.log(add(0, none, 0)) -- error: E-CONTRACT-1

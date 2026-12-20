@@ -29,13 +29,14 @@ impl<'tree> Checker<'tree> {
 	/// Clauses and predicates admit the same expressions, including direct predicate calls.
 	pub fn validate_condition(&mut self, body: &Body, index: usize) -> Option<()> {
 		let refused = syntax::refused_in_contract(self.tree, body, index, |name| {
-			self.function_named(name)
-				.is_some_and(|function| self.functions[function.0 as usize].is_predicate)
+			let function = self.function_named(name)?;
+			let entry = &self.functions[function.0 as usize];
+			(entry.is_predicate && body.lookup(name).is_none()).then(|| entry.parameters())
 		});
 		if let Some(span) = refused {
 			self.error(
 				codes::INVALID_CLAUSE,
-				"A clause or predicate accepts integer and Boolean parameters, literals, comparisons, predicate calls, `not`, `and`, `or` and one constant offset per term, like `i + 1`",
+				"A clause or predicate accepts integers, Booleans, comparisons, predicate calls, `not`, `and`, `or` and one constant offset per term. Test an optional against `none` or pass it to an optional predicate parameter",
 				span,
 			);
 			return None;

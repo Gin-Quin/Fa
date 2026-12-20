@@ -5,8 +5,8 @@
 use fa_parser::nodes::{CompoundOperator, ContractKind, IntegerLiteral, StringPart, WhenBranch};
 use fa_parser::{Name, Node, SourceSpan, TypedSyntaxTree};
 
-use crate::checked::{ArithmeticOperator, ComparisonOperator};
-use crate::scopes::{Body, LocalKind};
+use crate::checked::{ArithmeticOperator, ComparisonOperator, Type};
+use crate::scopes::{Body, LocalKind, LocalState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogicOperator {
@@ -523,13 +523,19 @@ pub fn signature(
 
 /// The first construct outside the condition language. The patterns of `is` other than `none`
 /// still get their ordinary later-level refusal when the expression is checked.
-pub fn refused_in_contract(
+pub fn refused_in_contract<'signature>(
 	tree: &TypedSyntaxTree,
 	body: &Body,
 	index: usize,
-	is_predicate: impl Fn(&str) -> bool,
+	predicate_parameters: impl Fn(&str) -> Option<&'signature [LocalState<'signature>]>,
 ) -> Option<SourceSpan> {
 	let expression = |index| node(tree, ungrouped(tree, index));
+	let parameter_type = |name| body.local(body.lookup(tree.name(name))?)?.value_type;
+	let optional = |name| matches!(parameter_type(name), Some(Type::Optional(_)));
+	let tests_none = |value, pattern| {
+		matches!(expression(pattern), Node::None)
+			&& matches!(expression(value), Node::Identifier { name } if optional(*name))
+	};
 	let offset = |operands: &[usize], addition: bool| {
 		let &[left, right] = operands else {
 			return false;
@@ -543,15 +549,14 @@ pub fn refused_in_contract(
 	let mut pending = vec![index];
 	while let Some(index) = pending.pop() {
 		match expression(index) {
+			Node::Is { left, right, .. } if tests_none(*left, *right) => {}
+			Node::Equal { operands } | Node::NotEqual { operands }
+				if matches!(operands.as_slice(), &[left, right]
+					if tests_none(left, right) || tests_none(right, left)) => {}
 			Node::Identifier { name } => {
-				// Leave an unknown name to the ordinary name diagnostic. An optional has a
-				// place, its presence, which clauses do not test yet.
-				if let Some(parameter) = body.lookup(tree.name(*name))
-					&& (body.facts.read(parameter).is_none()
-						|| body
-							.local(parameter)
-							.and_then(|local| local.value_type)
-							.is_some_and(|value_type| value_type.may_be_none()))
+				// Leave an unknown name to the ordinary name diagnostic.
+				if let Some(value_type) = parameter_type(*name)
+					&& !matches!(value_type, Type::Integer(_) | Type::Boolean)
 				{
 					return Some(span(tree, index));
 				}
@@ -564,15 +569,20 @@ pub fn refused_in_contract(
 				let Node::Identifier { name } = expression(*function) else {
 					return Some(span(tree, index));
 				};
-				let name = tree.name(*name);
-				if body.lookup(name).is_some() || !is_predicate(name) {
+				let Some(expected) = predicate_parameters(tree.name(*name)) else {
 					return Some(span(tree, index));
+				};
+				// Pass a parameter through unchanged. An optional can only pass its presence.
+				// Leave extra arguments to the argument count diagnostic.
+				for (position, &argument) in parameters.iter().enumerate().rev() {
+					let target = expected.get(position).and_then(|local| local.value_type);
+					match expression(argument) {
+						Node::Identifier { name } if !optional(*name) => {}
+						Node::Identifier { .. } | Node::None
+							if matches!(target, None | Some(Type::Optional(_))) => {}
+						_ => pending.push(argument),
+					}
 				}
-				// A parameter passed as it is can have any type: only what the condition
-				// compares is an integer or a Boolean.
-				let compared =
-					|argument: &&usize| !matches!(expression(**argument), Node::Identifier { .. });
-				pending.extend(parameters.iter().rev().filter(compared));
 			}
 			Node::Not { right } => pending.push(*right),
 			Node::And { operands }

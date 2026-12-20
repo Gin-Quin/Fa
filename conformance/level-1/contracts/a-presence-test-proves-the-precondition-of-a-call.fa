@@ -1,0 +1,20 @@
+function add = (value: Integer?, label: String?, count: Integer): Integer
+	where value is not none and none == label and count > 0
+=> value + count
+
+function printSum = (value: Integer?) => {
+	if value != none {
+		console.log(add(value, none, 2))
+	}
+	mutable current = value
+	current = 0
+	console.log(add(current, none, 3))
+}
+
+printSum(40)
+printSum(none)
+console.log(add(-1, none, 1))
+-- prints: 42
+-- prints: 3
+-- prints: 3
+-- prints: 0

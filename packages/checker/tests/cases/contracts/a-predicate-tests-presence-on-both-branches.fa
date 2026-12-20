@@ -1,0 +1,19 @@
+predicate isMissing = (value: Integer?) => value is none
+predicate isPresent = (value: Integer?) => not isMissing(value)
+
+function read = (value: Integer?): Integer where isPresent(value) => value
+function absent = (value: Integer?): None where none == value => value
+
+function show = (value: Integer?) => {
+	if isMissing(value) {
+		console.log(absent(value))
+	} else {
+		console.log(read(value))
+	}
+	if not isMissing(value) and value > 0 {
+		console.log(value + 1)
+	}
+	let missing = isMissing(value)
+	if missing or value < 0 { return }
+	console.log(read(value))
+}

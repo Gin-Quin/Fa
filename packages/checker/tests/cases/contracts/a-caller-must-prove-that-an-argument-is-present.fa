@@ -1,0 +1,14 @@
+function read = (value: Integer?): Integer where value is not none => value
+
+function show = (input: Integer?) => {
+	if input != none {
+		console.log(read(input))
+	}
+	console.log(read(input)) -- error: E-CONTRACT-1
+	mutable current = input
+	current = 0
+	console.log(read(current))
+}
+
+console.log(read(-1))
+console.log(read(none)) -- error: E-CONTRACT-1

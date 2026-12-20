@@ -1,0 +1,14 @@
+function empty = (): String? ensures result is none => none
+function absent = (value: String?): None where value is none => value
+
+function show = (value: String?, ready: Boolean)
+	where value == none or ready
+=> {
+	console.log(value, ready)
+}
+
+console.log(absent(empty()))
+console.log(absent("")) -- error: E-CONTRACT-1
+show("ready", true)
+show(none, false)
+show("early", false) -- error: E-CONTRACT-1

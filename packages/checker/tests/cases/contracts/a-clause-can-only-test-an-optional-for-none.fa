@@ -1,0 +1,22 @@
+function equal = (value: Integer?) where value == 1 => 1 -- error: E-CONTRACT-2
+function absent = (value: Integer) where value == none => 1 -- error: E-CONTRACT-2
+function both = (a: Integer?, b: Integer?) where a == b => a -- error: E-CONTRACT-2
+function positive = (value: Integer?)
+	where value is not none and value > 0 -- error: E-CONTRACT-2
+=> value
+function bad = (): Integer?
+	ensures result is not none
+	ensures result > 0 -- error: E-CONTRACT-2
+=> 1
+predicate enabled = (flag: Boolean?) => flag -- error: E-CONTRACT-2
+predicate small = (value: Integer?) => value != none and value < 10 -- error: E-CONTRACT-2
+
+predicate isPositive = (value: Integer) => value > 0
+predicate isPresent = (value: Integer?) => value is not none
+
+function invalid = (value: Integer?)
+	where value is not none and isPositive(value) -- error: E-CONTRACT-2
+=> value
+function valid = (value: Integer?): Integer where isPresent(value) => value
+predicate invalidTest = (value: Integer?) => isPositive(value) -- error: E-CONTRACT-2
+predicate validTest = (value: Integer?) => isPresent(value)

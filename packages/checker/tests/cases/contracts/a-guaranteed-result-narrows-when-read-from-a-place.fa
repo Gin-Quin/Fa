@@ -1,0 +1,11 @@
+function filled = (x: Integer?): Integer? ensures result is not none => x ?? 0
+
+function next = (x: Integer?): Integer => {
+	let n = filled(x)
+	n + 1
+}
+
+function direct = (x: Integer?): Integer => filled(x) + 1 -- error: E-OPT-1
+
+function read = (value: Integer?): Integer where value is not none => value
+function forwarded = (input: Integer?): Integer => read(filled(input))

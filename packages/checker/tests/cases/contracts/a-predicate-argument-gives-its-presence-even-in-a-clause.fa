@@ -1,0 +1,16 @@
+predicate isMissing = (value: Integer?) => value == none
+predicate accepts = (value: Integer?) => isMissing(none) and not isMissing(0) and not isMissing(value)
+
+function read = (value: Integer?): Integer
+	where not isMissing(0) -- warning: W-BOOL-1
+	where isMissing(none) -- warning: W-BOOL-1
+	where accepts(value)
+=> value
+
+console.log(read(0))
+console.log(read(none)) -- error: E-CONTRACT-1
+
+predicate defined = (flag: Boolean?) => none != (flag)
+function invert = (flag: Boolean?): Boolean where defined(flag) => not flag
+console.log(invert(false))
+console.log(invert(none)) -- error: E-CONTRACT-1

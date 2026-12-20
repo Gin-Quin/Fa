@@ -1,0 +1,21 @@
+function checkPresent = (value: Integer?)
+	ensures value is not none
+=> {
+	assert value is not none
+}
+
+function show = (input: Integer?, replacement: Integer?) => {
+	mutable current = input
+	let original = current
+	checkPresent(current)
+	console.log(current + 1)
+	current = replacement
+	console.log(original + 1)
+	console.log(current + 1) -- error: E-OPT-1
+}
+
+function unchecked = (value: Integer?)
+	ensures value is not none
+=> {
+	if value is none { return } -- error: E-CONTRACT-3
+}

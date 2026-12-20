@@ -10,7 +10,7 @@ use crate::contracts::Clause;
 use crate::expressions::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
 use crate::facts::{Condition, Side};
 use crate::intervals::Interval;
-use crate::scopes::{Body, LocalKind, LoopPass, OffsetRule, ReturnRule};
+use crate::scopes::{Body, LocalKind, LocalState, LoopPass, OffsetRule, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, Parameter, View, later};
 
@@ -29,6 +29,14 @@ pub struct FunctionEntry<'tree> {
 	callees: Vec<usize>,
 	/// The checked function, when its body has no error.
 	pub checked: Option<Function>,
+}
+
+impl<'tree> FunctionEntry<'tree> {
+	pub fn parameters(&self) -> &[LocalState<'tree>] {
+		self.signature
+			.as_ref()
+			.map_or(&[], |signature| &signature.start.locals)
+	}
 }
 
 struct Signature<'tree> {
@@ -489,9 +497,8 @@ impl<'tree> Checker<'tree> {
 			.filter(|entry| entry.signature.is_some())
 			.map(|entry| entry.name);
 		let parameters: Vec<_> = entry
-			.and_then(|entry| entry.signature.as_ref())
 			.into_iter()
-			.flat_map(|signature| &signature.start.locals)
+			.flat_map(FunctionEntry::parameters)
 			.filter_map(|parameter| Some((parameter.name, parameter.value_type?)))
 			.collect();
 		let mut values = Some(Vec::with_capacity(arguments.len()));
@@ -722,8 +729,8 @@ impl<'tree> Checker<'tree> {
 	/// Substitutes the arguments in a predicate, or proves the preconditions of a function
 	/// and learns its guarantees.
 	/// The value of the call is `result`, the value after those of the parameters: a new value
-	/// of the caller, when the function guarantees something and returns an integer or a
-	/// `Boolean`. `None` after reporting a precondition that the call does not prove.
+	/// of the caller when the function has guarantees and its result has a range in the facts.
+	/// `None` after reporting a precondition that the call does not prove.
 	fn call_clauses(
 		&mut self,
 		function: FunctionId,
@@ -745,10 +752,10 @@ impl<'tree> Checker<'tree> {
 			.filter_map(|(value, parameter)| {
 				let parameter = parameter.value_type?;
 				Interval::of_type(parameter)?;
-				Some(if is_code {
-					value.saved(facts, parameter)
-				} else {
+				Some(if parameter == Type::Boolean && !is_code {
 					value.side()
+				} else {
+					value.saved(facts, parameter)
 				})
 			})
 			.collect();

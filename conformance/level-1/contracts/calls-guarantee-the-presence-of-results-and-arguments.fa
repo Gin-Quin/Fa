@@ -1,0 +1,27 @@
+function filled = (value: Integer?): Integer?
+	ensures result is not none
+=> {
+	if value is none { return 0 }
+	return value
+}
+
+function checkPresent = (value: Integer?)
+	ensures value is not none
+=> {
+	assert value is not none
+}
+
+function read = (value: Integer?): Integer where value is not none => value
+
+function show = (input: Integer?, other: Integer?) => {
+	let found = filled(input)
+	checkPresent(other)
+	console.log(found + other)
+}
+
+show(none, 5)
+show(40, 2)
+console.log(read(filled(none)))
+-- prints: 5
+-- prints: 42
+-- prints: 0

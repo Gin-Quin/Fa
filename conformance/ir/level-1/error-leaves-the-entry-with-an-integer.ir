@@ -1,0 +1,10 @@
+-- prints: before
+-- exit: 1
+-- stderr: error: -42
+file "main.fa"
+entry main
+
+function main(): Void throws Int53 {
+	call console.log("before")
+	throw -42
+}

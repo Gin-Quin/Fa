@@ -1,0 +1,27 @@
+-- prints: 42 0
+file "main.fa"
+entry main
+
+function parse(text: String): Int53 throws String {
+	local %0: Boolean = equal(text, "42")
+	if %0 {
+		return 42
+	}
+	throw text
+}
+
+function parse_or_zero(text: String): Int53 {
+	local value: Int53
+	do {
+		value = call parse(text)
+	} catch error: String {
+		value = 0
+	}
+	return value
+}
+
+function main(): Void {
+	local %0: Int53 = call parse_or_zero("42")
+	local %1: Int53 = call parse_or_zero("forty-two")
+	call console.log(%0, %1)
+}

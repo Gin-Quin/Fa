@@ -139,6 +139,11 @@ impl<'text> Parser<'text> {
 		let parameter_count = self.declarations.len();
 		self.require(":")?;
 		let result = self.value_type()?;
+		let errors = if self.consume("throws") {
+			Some(self.value_type()?)
+		} else {
+			None
+		};
 		let body = self.block(0)?;
 		let locals = std::mem::take(&mut self.declarations);
 		Ok(Function {
@@ -146,6 +151,7 @@ impl<'text> Parser<'text> {
 			file: file.into(),
 			parameter_count,
 			result,
+			errors,
 			locals,
 			body,
 		})
@@ -173,7 +179,7 @@ impl<'text> Parser<'text> {
 					.or_insert((LocalId(count), value_type));
 				count += 1;
 			}
-			after_local = name.text == "local";
+			after_local = matches!(name.text, "local" | "catch");
 		}
 		self.tokens = start;
 	}
@@ -353,6 +359,15 @@ impl<'text> Parser<'text> {
 				label: self.label()?,
 				body: self.block(depth + 1)?,
 			}),
+			"do" => {
+				let body = self.block(depth + 1)?;
+				self.require("catch")?;
+				Ok(Statement::Catch {
+					body,
+					error: self.declaration()?,
+					handler: self.block(depth + 1)?,
+				})
+			}
 			_ => self.simple_statement(keyword),
 		}
 	}
@@ -378,6 +393,7 @@ impl<'text> Parser<'text> {
 				Ok(Statement::Return(None))
 			}
 			"return" => Ok(Statement::Return(Some(self.operand()?))),
+			"throw" => Ok(Statement::Throw(self.operand()?)),
 			"stop" => Ok(Statement::Stop {
 				reason: self.take().string()?,
 				location: self.location()?,

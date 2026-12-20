@@ -56,17 +56,19 @@ function %entry(): Void {
 
 ### 2.1 Program
 
-A program has functions and names one of them as its **entry**. The entry holds the top-level statements of the source. It takes no parameter and returns `Void`. Running a program means calling its entry.
+A program has functions and names one of them as its **entry**. The entry holds the top-level statements of the source. It takes no parameter and returns `Void`, and it [may fail](#34-failures). Running a program means calling its entry.
 
 The name of a function written in the source is its identifier: ASCII letters, digits and `_`, not starting with a digit. A name made by the compiler is `%` followed by an identifier or a number, which no identifier of the source can be. Function names are unique in a program.
 
-A name is never one of the words the text form reserves: `if`, `else`, `loop`, `break`, `continue`, `return`, `function`, `or`, `true`, `false`, `none`. Fa reserves them too, so no name of the source is lost.
+A name is never one of the words the text form reserves: `if`, `else`, `loop`, `break`, `continue`, `return`, `function`, `or`, `true`, `false`, `none`, `throw`, `throws`, `do`, `catch`. Fa reserves them too, so no name of the source is lost.
 
 Each function records the source **file** it comes from, for the messages of the runtime checks.
 
 ### 2.2 Function
 
 A function has a name, a file, parameters, a result type, locals and a body. The parameters are its first locals, in order.
+
+A function that may fail also has an **error type**, written `throws` and a type with values after its result type: `function load(path: String): Int53 throws { path: String, code: Int8 } {`. It is the type of the errors that [leave the function](#34-failures). A function that cannot fail writes nothing. The IR asks nothing of this type but to have values: that an error is a member of an `Errors` type is the business of the checker.
 
 A **local** has a name and a type. A local written in the source keeps its name, followed by `.1`, `.2`, … when an inner scope declares the same name again. A temporary made by the lowering is named `%0`, `%1`, … Local names are unique in a function.
 
@@ -226,6 +228,8 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 | Continue | `continue @0` | Start the next round of the enclosing loop that has this label. |
 | Return | `return x`, `return` | Leave the function, with its result when it has one. |
 | Stop | `stop "assertion failed" at 5:3` | [Stop](#33-stops) the program with this reason, at this line and column of the source. |
+| Throw | `throw x`, `throw "empty"` | [Fail](#34-failures) with the operand as the error. It ends its path, as `return` does. |
+| Do … catch | `do { … } catch error: Type { … }` | Run the first block. When it fails, the local `error` receives the error and the second block, the **handler**, runs. |
 
 A loop label is unique in its function. A `while` of the source is a loop that starts with the test and a `break`.
 
@@ -242,7 +246,7 @@ The text form is the language of the tests, of the dumps and of the bug reports.
 
 ```
 program    = { "file" string | "entry" function_name | function }
-function   = "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type block
+function   = "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type [ "throws" type ] block
 parameter  = name ":" type
 block      = "{" { statement } "}"
 statement  = "local" name ":" type [ "=" value ]
@@ -253,6 +257,8 @@ statement  = "local" name ":" type [ "=" value ]
            | "break" label | "continue" label
            | "return" [ operand ]
            | "stop" string "at" number ":" number
+           | "throw" operand
+           | "do" block "catch" name ":" type block
 value      = operand
            | "is" "(" operand "," type ")"
            | "tag" "(" tag [ "," operand ] ")"
@@ -351,6 +357,24 @@ The JavaScript catches these errors around the entry of the program: see the [Ja
 
 A program that ends normally exits with the status 0.
 
+### 3.4 Failures
+
+A **failure** is one more way a block ends, beside `return`, `break` and `continue`. A `throw`, or a call of a function that fails, fails at the place where it stands, with its error.
+
+**A failure goes to the innermost handler, else it leaves the function.** The innermost `do … catch` whose first block holds the statement, at any depth of blocks, receives it: its local `error` receives the error and its handler runs. A statement inside the handler, or inside the first block of an inner `do`, belongs to another one. Without such a statement the error leaves the function, and the call fails in its caller in turn. A call carries no mark: the callee says whether it can fail.
+
+**A `do … catch` is a branch.** The statement completes when either block completes. `return`, `break` and `continue` cross it as they cross an `if`. A failure in the handler is a failure of the place where the statement stands: the handler does not catch its own errors and does not choose among them. To handle a part of them, it tests the error and throws the rest again. `error` is declared by the statement and lives in the handler only. What the first block changed before it failed stays changed.
+
+**A failure is not a stop.** A stop, a limit of the engine and an internal error end the program; no handler catches them, whatever the type of its error.
+
+**An error that leaves the entry ends the program.** What was written stays. The standard error receives `error: ` followed by the text that `to_text` gives the error, and the status is 1.
+
+```
+error: { path = "a.txt", code = 2 }
+```
+
+The interpreter verifies the error as any store: when it enters the `error` of a handler and when it leaves a function, by its `throws` type. A broken proof is an internal error (status 70), which no handler catches either.
+
 ## 4. Validity
 
 The validator checks a program before any engine reads it. It reports every broken rule with the function and the rule. The lowering must never produce an invalid program, so a failure of the validator is a bug of the compiler, not an error of the user.
@@ -358,7 +382,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | Rule | A valid program… |
 | --- | --- |
 | `UniqueFunctionNames` | gives a different name to each function. |
-| `EntryExists` | names an entry that exists, takes no parameter and returns `Void`. |
+| `EntryExists` | names an entry that exists, takes no parameter and returns `Void`. The entry may have an error type. |
 | `UniqueLocalNames` | gives a different name to each local of a function. |
 | `NoVoidLocal` | gives no local the type `Void` or `Never`, so no operand has them either. |
 | `ValidNames` | gives each function and each local a name of the [text form](#27-text-form) that is not a reserved word. |
@@ -370,8 +394,8 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ValidPath` | selects a field, tuple item or member data at every step. An assignment never ends at member data. |
 | `ReadOnlyParameterFields` | never assigns a field through a parameter, at any depth. |
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
-| `UsedInScope` | reads and assigns a local or its fields only after its declaration, inside the block that declares it. |
-| `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning a field reads the local. |
+| `UsedInScope` | reads and assigns a local or its fields only after its declaration, inside the block that declares it. The `error` of a `do … catch` is declared at the start of its handler. |
+| `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning a field reads the local. The first block may fail before or after any of its statements, so a handler starts from what was assigned when the `do … catch` started, and after the statement a local is assigned when both blocks assign it. |
 | `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Records also admit `to_text`. Arithmetic and ordering refuse records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
 | `ResultType` | checks each store by the [rule of types](#23-types). A `record` requires one record shape and one argument per field, checked as for a call. A `tag` requires a destination alternative with the given tag and exactly its data operands. Float arithmetic and `to_float` require a `Float64` alternative. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values). |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on the integer arithmetic operations of [section 2.5](#25-values). |
@@ -382,9 +406,10 @@ The validator checks a program before any engine reads it. It reports every brok
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
 | `BoundedNesting` | nests at most 512 blocks inside one another, the body of the function not counted. |
-| `NothingAfterExit` | writes no statement after one that never completes: a `return`, a `stop`, a `break`, a `continue`, a call of a function that returns `Never`, a loop without `break`, an `if` whose two blocks never complete. A local that every other path assigns counts as assigned after such an `if`. |
+| `NothingAfterExit` | writes no statement after one that never completes: a `return`, a `stop`, a `break`, a `continue`, a `throw`, a call of a function that returns `Never`, a loop without `break`, an `if` or a `do … catch` whose two blocks never complete. A local that every other path assigns counts as assigned after such an `if`. |
 | `ReturnValue` | returns a value that the [rule of types](#23-types) accepts for the result type (an object may have extra fields, a constant must be inside its range or belong to its enumeration), no value from a function that returns `Void`, and never returns from a function that returns `Never`. |
-| `AlwaysReturns` | ends every path of a function that returns a value with a `return` or a `stop`, and never reaches the end of a function that returns `Never`. |
+| `AlwaysReturns` | ends every path of a function that returns a value with a `return`, a `stop` or a `throw`, and never reaches the end of a function that returns `Never`. |
+| `ErrorTypes` | gives an error type with values (never `Void` nor `Never`), and sends the error of each `throw` and of each call of a function that has an error type where the [rule of types](#23-types) accepts it: into the `error` of the innermost `do … catch` whose first block holds the statement, else into the error type of the function. A function without an error type holds no failure that leaves it. |
 
 ## 5. The crate
 
@@ -418,7 +443,7 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 1 | **Places** already cover locals and record fields on both sides of an assignment. Later steps select an array item. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Arrays, literal types, unions with several object alternatives. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
+| 1 | **Places** already cover locals and record fields on both sides of an assignment. Later steps select an array item. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Arrays, literal types, unions with several object alternatives. **Failure** ([done](#34-failures)): a function has an error type, `throw` fails, `do … catch` handles the failures of its first block; next come operations that throw (division, index). Labeled blocks, for `for`. Default arguments as functions the caller calls. |
 | 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
@@ -524,3 +549,16 @@ Decided by Fable on 2026-12-20.
 - **The data occupies one field when present.** The constructor selects its layout by tag. The path names that same slot by tag and can assign below it. A tagged value and its data remain distinct at every store.
 - **The interpreter retains the layout with the value.** The same storage verifies proofs, projects fields and copies on write. For example, selecting circle data on a point reports `internal error: Shape.Point is outside Shape.Circle({ radius: Float64 }) (function main of main.fa)` and exits with status 70. Equality and the [printed form](#25-values) use the retained tag and data.
 - The checker and lowering follow separately. Literal members await literal types. Recursive types and `Errors` are outside this slice.
+
+### Errors
+
+Decided by Fable on 2026-12-20.
+
+- **A function may fail.** After its result type, `throws` and one type with values: the type of the errors that leave the function. A function that cannot fail writes nothing. The IR asks nothing more of the type: a string, an integer, a record or a union are errors in the tests, and that an error is a member of an `Errors` type is the checker's business.
+- **An error is a value like any other.** `throw` takes an operand, a handler stores the error in a local, and the rule of types decides where an error may go, as it decides a store.
+- **A failure is one more way a block ends**, beside `return`, `break` and `continue`. `throw` ends its path as `return` does, and the rules on what follows a `return` apply to it. The interpreter carries a failure in the value that carries a `return`.
+- **The handler is a block.** `do { … } catch error: Type { … }` is a statement of two blocks, which the validator walks as an `if`: the handler starts from the state before the statement, since the first block may fail before or after any of its statements, and after the statement a local is assigned when both blocks assign it. `error` is declared at the start of the handler and lives in it only.
+- **A failure goes to the innermost handler, else it leaves the function.** One rule for `throw` and for a call of a function that fails: its error must go into the `error` of the innermost `do` whose first block holds the statement, or else into the error type of the function. A call carries no mark: `try` is what the checker asks of a call that fails, not a notion of the IR. A handler does not choose among errors: it tests the error and throws the rest again.
+- **The entry may fail.** An error that leaves it ends the program with `error: ` and the text of `to_text`, then the status 1. A stop and an internal error are not errors: no handler catches them.
+- **The interpreter verifies the error as any store**, at the handler and at the exit of a function. Neither the validator nor JavaScript can see a broken proof there.
+- **What is left**: operations that throw (division, index) arrive with row 16, the built-in `Error` type and function types with `throws` later.

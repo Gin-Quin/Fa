@@ -1,0 +1,8 @@
+-- error: 6:10: expected a name, found the reserved word "throw"
+file "test.fa"
+entry main
+function main(): Void {
+	do {
+	} catch throw: String {
+	}
+}

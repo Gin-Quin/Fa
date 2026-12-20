@@ -168,6 +168,7 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		NothingAfterExit,
 		ReturnValue,
 		AlwaysReturns,
+		ErrorTypes,
 	] {
 		for (path, text) in programs(&format!("invalid/{rule}")) {
 			let program =
@@ -190,5 +191,5 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		assert_eq!(reported, rule);
 		covered.insert(reported);
 	}
-	assert_eq!(covered.len(), 28);
+	assert_eq!(covered.len(), 29);
 }

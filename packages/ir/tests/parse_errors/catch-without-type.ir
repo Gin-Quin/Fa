@@ -1,0 +1,8 @@
+-- error: 6:16: expected ":", found "{"
+file "test.fa"
+entry main
+function main(): Void {
+	do {
+	} catch error {
+	}
+}

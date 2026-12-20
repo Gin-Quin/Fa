@@ -1,0 +1,7 @@
+file "test.fa"
+entry main
+
+function main(): Void throws { code: Int8 } {
+	local failure: { message: String } = record("failed")
+	throw failure
+}

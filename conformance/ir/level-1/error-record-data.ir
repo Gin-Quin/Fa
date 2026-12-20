@@ -1,0 +1,24 @@
+-- prints: cannot read a.txt (code 2)
+-- prints: { path = "a.txt", code = 2 }
+file "main.fa"
+entry main
+
+function read(path: String): String throws { path: String, code: Int8 } {
+	local failure: { path: String, code: Int8, retries: Int8 } = record(path, 2, 0)
+	throw failure
+}
+
+function main(): Void {
+	do {
+		local text: String = call read("a.txt")
+		call console.log(text)
+	} catch error: { path: String, code: Int8 } {
+		local %0: String = concatenate("cannot read ", error.path)
+		local %1: String = to_text(error.code)
+		local %2: String = concatenate(%0, " (code ")
+		local %3: String = concatenate(%2, %1)
+		local %4: String = concatenate(%3, ")")
+		call console.log(%4)
+		call console.log(error)
+	}
+}

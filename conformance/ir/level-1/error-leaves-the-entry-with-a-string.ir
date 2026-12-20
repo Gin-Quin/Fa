@@ -1,0 +1,15 @@
+-- prints: before
+-- exit: 1
+-- stderr: error: disk full
+file "main.fa"
+entry main
+
+function save(): Void throws String {
+	throw "disk full"
+}
+
+function main(): Void throws String {
+	call console.log("before")
+	call save()
+	call console.log("never printed")
+}

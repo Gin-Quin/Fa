@@ -1,0 +1,54 @@
+-- prints: 1 2
+-- prints: continue from the first block
+-- prints: continue from the handler
+-- prints: break from the first block
+-- prints: break from the handler
+file "main.fa"
+entry main
+
+function maybe(fails: Boolean): Void throws String {
+	if fails {
+		throw "failed"
+	}
+}
+
+function choose(fails: Boolean): Int53 {
+	do {
+		call maybe(fails)
+		return 1
+	} catch error: String {
+		return 2
+	}
+}
+
+function main(): Void {
+	local %0: Int53 = call choose(false)
+	local %1: Int53 = call choose(true)
+	call console.log(%0, %1)
+	local round: Int53 = 0
+	loop @0 {
+		round = add(round, 1)
+		local fails: Boolean = equal(round, 2)
+		do {
+			call maybe(fails)
+			local first: Boolean = equal(round, 1)
+			if first {
+				call console.log("continue from the first block")
+				continue @0
+			}
+			call console.log("break from the first block")
+			break @0
+		} catch error: String {
+			call console.log("continue from the handler")
+			continue @0
+		}
+	}
+	loop @1 {
+		do {
+			call maybe(true)
+		} catch failure: String {
+			call console.log("break from the handler")
+			break @1
+		}
+	}
+}

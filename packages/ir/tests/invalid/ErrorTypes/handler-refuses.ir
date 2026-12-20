@@ -1,0 +1,9 @@
+file "test.fa"
+entry main
+
+function main(): Void throws Int53 {
+	do {
+		throw 1
+	} catch error: String {
+	}
+}

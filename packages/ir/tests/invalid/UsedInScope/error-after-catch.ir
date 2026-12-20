@@ -1,0 +1,10 @@
+file "test.fa"
+entry main
+
+function main(): Void throws String {
+	do {
+		throw "failed"
+	} catch error: String {
+	}
+	throw error
+}

@@ -112,7 +112,12 @@ fn collect_operands<'program>(block: &'program Block, operands: &mut Vec<&'progr
 				collect_operands(else_block, operands);
 			}
 			Statement::Loop { body, .. } => collect_operands(body, operands),
+			Statement::Catch { body, handler, .. } => {
+				collect_operands(body, operands);
+				collect_operands(handler, operands);
+			}
 			Statement::Return(value) => operands.extend(value),
+			Statement::Throw(operand) => operands.push(operand),
 			Statement::Break(_) | Statement::Continue(_) | Statement::Stop { .. } => {}
 		}
 	}

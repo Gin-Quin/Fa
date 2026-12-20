@@ -1,0 +1,20 @@
+-- exit: 70
+-- stderr: internal error: -1 is outside UInt8 (function main of main.fa)
+file "main.fa"
+entry main
+
+function fail(): Void throws Int53 {
+	throw -1
+}
+
+function main(): Void {
+	do {
+		do {
+			call fail()
+		} catch error: UInt8 {
+			call console.log("never printed")
+		}
+	} catch outer: Int53 {
+		call console.log("never printed")
+	}
+}

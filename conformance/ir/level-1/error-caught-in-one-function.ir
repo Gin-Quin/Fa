@@ -1,0 +1,15 @@
+-- prints: before
+-- prints: caught: empty
+-- prints: after
+file "main.fa"
+entry main
+
+function main(): Void {
+	do {
+		call console.log("before")
+		throw "empty"
+	} catch error: String {
+		call console.log("caught:", error)
+	}
+	call console.log("after")
+}

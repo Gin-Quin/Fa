@@ -1,0 +1,28 @@
+-- prints: attempt 1 failed: busy
+-- prints: attempt 2 failed: busy
+-- prints: connected on attempt 3
+file "main.fa"
+entry main
+
+function connect(attempt: Int53): Int53 throws String {
+	local %0: Boolean = less(attempt, 3)
+	if %0 {
+		throw "busy"
+	}
+	return attempt
+}
+
+function main(): Void {
+	local attempt: Int53 = 0
+	local connected: Int53
+	loop @0 {
+		attempt = add(attempt, 1)
+		do {
+			connected = call connect(attempt)
+			break @0
+		} catch error: String {
+			call console.log("attempt", attempt, "failed:", error)
+		}
+	}
+	call console.log("connected on attempt", connected)
+}

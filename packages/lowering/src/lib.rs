@@ -79,6 +79,7 @@ impl Context<'_> {
 			file: self.file.to_owned(),
 			parameter_count,
 			result: builder.value_type(result),
+			errors: None,
 			locals: builder.locals,
 			body: builder.block,
 		}

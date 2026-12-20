@@ -45,7 +45,14 @@ pub fn run(
 					depth: 0,
 					locals: Vec::new(),
 				};
-				entry.execute().map_or_else(|status| status, |_| 0)
+				match entry.execute() {
+					Ok(Flow::Throw(error)) => {
+						let _ = run.write(Builtin::ConsoleError, format_args!("error: {error}"));
+						1
+					}
+					Ok(_) => 0,
+					Err(status) => status,
+				}
 			})
 			.map(thread::ScopedJoinHandle::join)
 	});
@@ -322,24 +329,30 @@ struct Frame<'run, 'writer> {
 	locals: Vec<Option<Datum<'run>>>,
 }
 
+/// How a block ends. A call ends as its body does: it completes, returns or fails.
 enum Flow<'run> {
 	Completed,
 	Break(Label),
 	Continue(Label),
 	Return(Option<Datum<'run>>),
+	/// A failure, with its error: it ends each block up to the innermost handler.
+	Throw(Datum<'run>),
 }
 
 impl<'run> Frame<'run, '_> {
-	fn execute(mut self) -> Result<Option<Datum<'run>>, i32> {
+	/// The flow that ends the body: it completes, returns or fails, never breaks.
+	fn execute(mut self) -> Result<Flow<'run>, i32> {
 		// The locals are counted as long as the frame lives: deep calls of a function with many
 		// locals run out of memory, never out of the memory of the machine.
 		let bytes = self.function.locals.len() * size_of::<Option<Datum>>();
 		let _locals = self.run.hold(bytes, || ())?;
 		self.locals.resize(self.function.locals.len(), None);
 		match self.block(&self.function.body)? {
-			Flow::Completed => Ok(None),
-			Flow::Return(value) => Ok(value),
-			Flow::Break(_) | Flow::Continue(_) => unreachable!(),
+			Flow::Throw(error) => {
+				let errors = self.function.errors.as_ref().expect("validated failure");
+				Ok(Flow::Throw(self.project(error, errors)?))
+			}
+			flow => Ok(flow),
 		}
 	}
 
@@ -424,10 +437,12 @@ impl<'run> Frame<'run, '_> {
 			Statement::Declare {
 				local,
 				value: Some(value),
-			} => self.store(&Place::from(*local), value)?,
-			Statement::Assign { place, value } => self.store(place, value)?,
+			} => return self.store(&Place::from(*local), value),
+			Statement::Assign { place, value } => return self.store(place, value),
 			Statement::Call(call) => {
-				self.call(call)?;
+				if let failure @ Flow::Throw(_) = self.call(call)? {
+					return Ok(failure);
+				}
 			}
 			Statement::If {
 				condition,
@@ -457,17 +472,38 @@ impl<'run> Frame<'run, '_> {
 				return Ok(Flow::Return(value.transpose()?));
 			}
 			Statement::Stop { reason, location } => return Err(self.stop(reason, *location)),
+			Statement::Throw(operand) => return Ok(Flow::Throw(self.read(operand)?)),
+			Statement::Catch {
+				body,
+				error,
+				handler,
+			} => {
+				let flow = self.block(body)?;
+				let Flow::Throw(value) = flow else {
+					return Ok(flow);
+				};
+				let error_type = &self.function.local(*error).value_type;
+				self.locals[error.index()] = Some(self.project(value, error_type)?);
+				return self.block(handler);
+			}
 		}
 		Ok(Flow::Completed)
 	}
 
-	fn store(&mut self, place: &Place, value: &Value) -> Result<(), i32> {
+	/// A call that fails fails the store, which then changes nothing.
+	fn store(&mut self, place: &Place, value: &Value) -> Result<Flow<'run>, i32> {
 		let target = place.value_type(self.function).expect("validated place");
-		let value = self.evaluate(target, value)?;
+		let value = match value {
+			Value::Call(call) => match self.call(call)? {
+				Flow::Return(Some(value)) => self.project(value, target)?,
+				failure => return Ok(failure),
+			},
+			value => self.evaluate(target, value)?,
+		};
 		let local = place.local.index();
 		if place.path.is_empty() {
 			self.locals[local] = Some(value);
-			return Ok(());
+			return Ok(Flow::Completed);
 		}
 		// The field already holds a value: reading it verifies the records of the path.
 		self.value(place)?;
@@ -482,7 +518,7 @@ impl<'run> Frame<'run, '_> {
 			value_type = &shape.fields[index].value_type;
 		}
 		*destination = value;
-		Ok(())
+		Ok(Flow::Completed)
 	}
 
 	/// Verify the record alternative at every step, for reads and writes alike.
@@ -551,7 +587,7 @@ impl<'run> Frame<'run, '_> {
 		})
 	}
 
-	fn call(&self, call: &Call) -> Result<Option<Datum<'run>>, i32> {
+	fn call(&self, call: &Call) -> Result<Flow<'run>, i32> {
 		let arguments = (call.arguments.iter())
 			.map(|operand| self.read(operand).map(Some))
 			.collect::<Result<Vec<_>, _>>()?;
@@ -577,7 +613,7 @@ impl<'run> Frame<'run, '_> {
 					Ok(())
 				});
 				self.run.write(destination, line)?;
-				Ok(None)
+				Ok(Flow::Completed)
 			}
 		}
 	}
@@ -602,10 +638,7 @@ impl<'run> Frame<'run, '_> {
 						.map(|(operand, field)| self.read_as(operand, &field.value_type)),
 				)?
 			}
-			Value::Call(call) => {
-				let value = self.call(call)?.expect("call returns a value");
-				self.project(value, target)?
-			}
+			Value::Call(_) => unreachable!("a call is stored by `store`"),
 			Value::Unary {
 				operator,
 				operand,

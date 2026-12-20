@@ -78,6 +78,20 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"tagged-data",
 		"tagged-objects",
 		"tagged-mixed",
+		"error-caught-in-one-function",
+		"error-caught-by-callers",
+		"error-record-data",
+		"error-thrown-again",
+		"error-changes-before-failure",
+		"error-jumps",
+		"error-retry-loop",
+		"error-handler-value",
+		"error-leaves-the-entry-with-a-string",
+		"error-leaves-the-entry-with-an-integer",
+		"error-leaves-the-entry-with-a-record",
+		"error-does-not-catch-a-stop",
+		"error-does-not-catch-a-stack-overflow",
+		"error-from-a-never-function",
 	] {
 		let file = format!("{name}.ir");
 		let path = levels

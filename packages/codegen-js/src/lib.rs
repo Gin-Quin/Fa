@@ -22,6 +22,7 @@ pub enum Style {
 /// Generates the JavaScript module of a program that passed `fa_ir::validate`.
 pub fn generate(program: &Program, style: Style) -> Result<String, Unsupported> {
 	unsupported::check(program)?;
+	let program = &translate::with_entry_error(program);
 	let mut module = translate::module(program);
 	if let Style::Presented = style {
 		let present = |function: tree::Function| {

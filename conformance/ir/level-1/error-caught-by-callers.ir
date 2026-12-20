@@ -1,0 +1,41 @@
+-- prints: parse failed with 7
+-- prints: load failed with 7
+-- prints: load parsed
+-- prints: parsed 3
+file "main.fa"
+entry main
+
+function parse(value: Int53): Int53 throws Int53 {
+	local %0: Boolean = greater(value, 5)
+	if %0 {
+		throw value
+	}
+	return value
+}
+
+function load(value: Int53): Int53 throws Int53 {
+	local %0: Int53 = call parse(value)
+	call console.log("load parsed")
+	return %0
+}
+
+function main(): Void {
+	do {
+		local %0: Int53 = call parse(7)
+		call console.log("parsed", %0)
+	} catch error: Int53 {
+		call console.log("parse failed with", error)
+	}
+	do {
+		local %1: Int53 = call load(7)
+		call console.log("loaded", %1)
+	} catch failure: Int53 {
+		call console.log("load failed with", failure)
+	}
+	do {
+		local %2: Int53 = call load(3)
+		call console.log("parsed", %2)
+	} catch other: Int53 {
+		call console.log("never printed")
+	}
+}

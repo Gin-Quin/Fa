@@ -40,6 +40,7 @@ pub enum Rule {
 	NothingAfterExit,
 	ReturnValue,
 	AlwaysReturns,
+	ErrorTypes,
 }
 
 impl Display for Rule {
@@ -130,6 +131,11 @@ impl<'program> Validator<'program, '_> {
 			match step {
 				Step::Statement(statement) => self.statement(statement),
 				Step::Else(_) => self.flow.start_else(),
+				Step::Handler(error) => {
+					self.flow.start_else();
+					self.declare(error);
+					self.flow.assign(error);
+				}
 				Step::End => {
 					self.depth -= 1;
 					self.flow.end();
@@ -179,6 +185,15 @@ impl<'program> Validator<'program, '_> {
 			self.flow.assign(parameter);
 		}
 		self.written_type(&function.result);
+		if let Some(errors) = &function.errors {
+			if !errors.has_values() {
+				self.report(
+					Rule::ErrorTypes,
+					format!("a function cannot throw {errors}"),
+				);
+			}
+			self.written_type(errors);
+		}
 	}
 
 	fn local_type(&mut self, local: &'program Local) {
@@ -324,7 +339,17 @@ impl<'program> Validator<'program, '_> {
 					self.report(Rule::BooleanCondition, "if requires a Boolean");
 				}
 				self.nest();
-				self.flow.start_if();
+				self.flow.start_branch(None);
+			}
+			Statement::Catch { error, .. } => {
+				self.nest();
+				self.flow.start_branch(Some(*error));
+			}
+			Statement::Throw(operand) => {
+				if let Some(given) = self.operand(operand) {
+					self.failure(&given, Some(operand));
+				}
+				self.flow.mark_unreachable();
 			}
 			Statement::Loop { label, .. } => {
 				if !self.labels.insert(*label) {

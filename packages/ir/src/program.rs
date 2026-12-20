@@ -52,6 +52,8 @@ pub struct Function {
 	/// The parameters are the first locals, in order.
 	pub parameter_count: usize,
 	pub result: Type,
+	/// The type of the errors that leave the function, `None` when it cannot fail.
+	pub errors: Option<Type>,
 	pub locals: Vec<Local>,
 	pub body: Block,
 }
@@ -683,6 +685,15 @@ pub enum Statement {
 	Stop {
 		reason: String,
 		location: Location,
+	},
+	/// Fail with the error: it goes to the innermost handler whose first block holds the
+	/// statement, else it leaves the function.
+	Throw(Operand),
+	/// Run `body`; when it fails, `error` receives the error and `handler` runs.
+	Catch {
+		body: Block,
+		error: LocalId,
+		handler: Block,
 	},
 }
 

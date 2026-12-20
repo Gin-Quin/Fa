@@ -1,0 +1,6 @@
+-- error: 6:1: expected an operand, found "}"
+file "test.fa"
+entry main
+function main(): Void throws String {
+	throw
+}

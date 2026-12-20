@@ -1,0 +1,7 @@
+-- error: 7:1: expected "catch", found "}"
+file "test.fa"
+entry main
+function main(): Void {
+	do {
+	}
+}

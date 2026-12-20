@@ -1,0 +1,5 @@
+-- error: 4:30: unknown type "throws"
+file "test.fa"
+entry main
+function main(): Void throws throws {
+}

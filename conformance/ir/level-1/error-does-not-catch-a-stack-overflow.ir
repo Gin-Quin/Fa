@@ -1,0 +1,29 @@
+-- exit: 101
+-- stderr: stop: stack overflow
+file "main.fa"
+entry main
+
+function deep(depth: Int53): Int53 throws String {
+	local %0: Boolean = less(depth, 0)
+	if %0 {
+		throw "negative"
+	}
+	local result: Int53
+	do {
+		local %1: Int53 = add(depth, 1) or stop "Integer" at 7:10
+		result = call deep(%1)
+	} catch error: String {
+		call console.log("never printed")
+		throw error
+	}
+	return result
+}
+
+function main(): Void {
+	do {
+		local %0: Int53 = call deep(0)
+		call console.log(%0)
+	} catch failure: String {
+		call console.log("never printed")
+	}
+}

@@ -1,0 +1,10 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	do {
+		throw "first"
+	} catch error: String {
+		throw error
+	}
+}

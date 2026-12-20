@@ -7,7 +7,7 @@ use fa_ir::{
 	Builtin, FunctionId, Kind, Label, LocalId, Place, Program, Type, field_names, is_tuple,
 };
 
-use crate::helpers;
+use crate::helpers::{self, CAUGHT, FAILURE};
 use crate::names::Names;
 use crate::tree::{
 	Callee, Expression, Function, Helper, Module, Operator, Statement, TemplatePart,
@@ -34,6 +34,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		output: String::new(),
 		helpers: BTreeMap::new(),
 		calls_stop: false,
+		fails: false,
 		function: module.top_level.id,
 		assigned: Vec::new(),
 		loops: Vec::new(),
@@ -69,6 +70,9 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	if printer.calls_stop {
 		sections.push(helpers::stop());
 	}
+	if printer.fails {
+		sections.push(helpers::FAILURE_CLASS.to_string());
+	}
 	if module.catch_limits {
 		sections.push(helpers::LIMIT.to_string());
 	}
@@ -83,6 +87,8 @@ struct Printer<'program> {
 	/// The helpers the program calls, each with whether one of its calls passes bounds.
 	helpers: BTreeMap<Helper, bool>,
 	calls_stop: bool,
+	/// Whether the module throws or catches a failure, which needs the class of failures.
+	fails: bool,
 	/// The function whose statements are printed, with the locals it assigns again and the
 	/// labels of the loops around the current statement.
 	function: FunctionId,
@@ -213,6 +219,35 @@ impl Printer<'_> {
 			Statement::Return(Some(value)) => {
 				let text = format!("return {};", self.expression(value, CONDITIONAL));
 				self.line(&text);
+			}
+			Statement::Throw(value) => {
+				self.fails = true;
+				let value = self.expression(value, CONDITIONAL);
+				self.line(&format!("throw new {FAILURE}({value});"));
+			}
+			Statement::Try {
+				body,
+				error,
+				handler,
+			} => {
+				self.fails = true;
+				self.line("try {");
+				self.block(body);
+				self.line(&format!("}} catch ({CAUGHT}) {{"));
+				self.depth += 1;
+				self.line(&format!("if (!({CAUGHT} instanceof {FAILURE})) {{"));
+				self.line(&format!("\tthrow {CAUGHT};"));
+				self.line("}");
+				let keyword = if self.assigned[error.index()] {
+					"let"
+				} else {
+					"const"
+				};
+				let text = format!("{keyword} {} = {CAUGHT}.value;", self.local(*error));
+				self.line(&text);
+				self.statements(handler);
+				self.depth -= 1;
+				self.line("}");
 			}
 		}
 	}
@@ -372,6 +407,7 @@ impl Printer<'_> {
 				self.calls_stop = true;
 				"$stop"
 			}
+			Callee::Exit => "process.exit",
 			Callee::String => "String",
 			Callee::IsArray => "Array.isArray",
 			Callee::Floor => "Math.floor",

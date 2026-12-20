@@ -40,6 +40,15 @@ pub enum Statement {
 	Break(Label),
 	Continue(Label),
 	Return(Option<Expression>),
+	/// `throw new $Failure(value);`
+	Throw(Expression),
+	/// `try { … } catch ($caught) { … }`: the handler throws again what is not a failure, then
+	/// declares `error` with the value of the failure.
+	Try {
+		body: Vec<Statement>,
+		error: LocalId,
+		handler: Vec<Statement>,
+	},
 }
 
 pub enum Expression {
@@ -111,6 +120,8 @@ pub enum Callee {
 		explicit_bounds: bool,
 	},
 	Stop,
+	/// `process.exit`, after an error that leaves the entry.
+	Exit,
 	/// The global `String`, which converts without any effect.
 	String,
 	IsArray,
@@ -426,18 +437,22 @@ impl Statement {
 	pub fn expression(&self) -> Option<&Expression> {
 		match self {
 			Statement::Declare { value, .. } | Statement::Return(value) => value.as_ref(),
-			Statement::Assign { value, .. } | Statement::Expression(value) => Some(value),
+			Statement::Assign { value, .. }
+			| Statement::Expression(value)
+			| Statement::Throw(value) => Some(value),
 			Statement::If { condition, .. } | Statement::While { condition, .. } => Some(condition),
-			Statement::Break(_) | Statement::Continue(_) => None,
+			Statement::Break(_) | Statement::Continue(_) | Statement::Try { .. } => None,
 		}
 	}
 
 	pub fn expression_mut(&mut self) -> Option<&mut Expression> {
 		match self {
 			Statement::Declare { value, .. } | Statement::Return(value) => value.as_mut(),
-			Statement::Assign { value, .. } | Statement::Expression(value) => Some(value),
+			Statement::Assign { value, .. }
+			| Statement::Expression(value)
+			| Statement::Throw(value) => Some(value),
 			Statement::If { condition, .. } | Statement::While { condition, .. } => Some(condition),
-			Statement::Break(_) | Statement::Continue(_) => None,
+			Statement::Break(_) | Statement::Continue(_) | Statement::Try { .. } => None,
 		}
 	}
 
@@ -449,6 +464,7 @@ impl Statement {
 				..
 			} => vec![then_block, else_block],
 			Statement::While { body, .. } => vec![body],
+			Statement::Try { body, handler, .. } => vec![body, handler],
 			_ => Vec::new(),
 		}
 	}
@@ -461,6 +477,7 @@ impl Statement {
 				..
 			} => vec![then_block, else_block],
 			Statement::While { body, .. } => vec![body],
+			Statement::Try { body, handler, .. } => vec![body, handler],
 			_ => Vec::new(),
 		}
 	}

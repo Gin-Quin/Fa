@@ -1,0 +1,15 @@
+-- prints: before
+-- exit: 101
+-- stderr: stop: assertion failed
+-- stderr:   at main.fa:4:2
+file "main.fa"
+entry main
+
+function main(): Void {
+	do {
+		call console.log("before")
+		stop "assertion failed" at 4:2
+	} catch error: String {
+		call console.log("never printed")
+	}
+}

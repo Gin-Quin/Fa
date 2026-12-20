@@ -85,6 +85,8 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `break @0`, `continue @0` | `break;`, `continue;` when the label is the innermost loop. Otherwise the loop is labeled `loop0:` and the statement names it. |
 | `return x` | `return x;` |
 | `stop "assertion failed" at 5:3` | `$stop("assertion failed", "main.fa:5:3");` |
+| `throw x` | `throw new $Failure(x);`: see [failures](#36-failures) |
+| `do { … } catch error: T { … }` | `try { … } catch ($caught) { … }`: see [failures](#36-failures) |
 | `add`, `subtract` without check | `a + b`, `a - b` |
 | Integer `multiply` without check | `a * b + 0` |
 | Integer `negate` without check | `0 - a` |
@@ -251,6 +253,52 @@ Decided by Fable on 2026-12-20.
 
 The generator accepts every integer type contained in `Int53`. It refuses a local, parameter, field or result whose range extends past either bound, and any constant or enumeration member outside `Int53`, wherever it occurs.
 
+### 3.6 Failures
+
+An error travels as an exception. One constructor of the runtime holds the value: it does not extend `Error`, so a failure captures no stack. A module that throws or catches a failure writes it once, after the helpers. It is a function declaration and not a `class`: a function declaration exists before the first statement of the module runs, as every helper must, and a class declared below the code that throws would not exist yet (Node answers `ReferenceError`, though Bun accepts it).
+
+```js
+function $Failure(value) {
+	this.value = value;
+}
+```
+
+`throw x` is `throw new $Failure(x);`. The error is stored as a `return` stores its result: into the `error` of the innermost handler, or into the caller, so the [sharing rule](#record-sharing) decides whether a record read from a place is copied, and a local thrown counts as returned. A call that fails needs nothing: the exception leaves it.
+
+`do … catch` is a `try` whose handler first throws again everything that is not a failure (a stop, a limit of the host, an error of the host), then reads the value into `error`:
+
+```js
+try {
+	value = parse(text);
+} catch ($caught) {
+	if (!($caught instanceof $Failure)) {
+		throw $caught;
+	}
+	const error = $caught.value;
+	value = 0;
+}
+```
+
+`return`, `break` and `continue` cross a `try` as the IR says. `$Failure` and `$caught` are taken as the helpers are: a local named so takes a `$` more. An inner handler declares its own `$caught`, which hides the outer one only after the outer one was read.
+
+**The entry may fail.** Its statements, or the call `$entry()`, go in a handler that writes `error: ` and the text of the error to the standard error, then exits with the status 1:
+
+```js
+try {
+	console.log("before");
+	save();
+} catch ($caught) {
+	if (!($caught instanceof $Failure)) {
+		throw $caught;
+	}
+	const $error = $caught.value;
+	console.error(`error: ${$error}`);
+	process.exit(1);
+}
+```
+
+The text is the [printed form](#33-statements-and-values) of the error type of the entry, so the handler needs a place of that type: the generator gives the entry one more local, `%error` (`$error`), before it translates. A program that can reach a [limit of the engine](#31-module) keeps its `try` around this one.
+
 ## 4. Presentation
 
 Each rewrite works on the JavaScript tree and keeps the order in which the calls and the checks run.
@@ -406,3 +454,14 @@ Decided by Fable on 2026-12-20.
 - **Number full tags in lexical order across the program.** Function order has no effect. Every named union uses the [same layouts and tests](#33-statements-and-values), including inside a larger union.
 - **Keep the tag with the member.** A data step reads inline object fields or `.value`. A whole inline object leaves the member through a fresh literal that lists the fields. Copies and equality use the record rules for each shared tag.
 - **Print the tag and the held data** by the [IR rules](intermediate-representation.md#tagged-types). The generated text uses the name even though the stored tag is a number.
+
+### Errors
+
+Decided by Fable on 2026-12-20.
+
+- **An error is thrown as an exception**, as the [documentation](../documentation/values/errors.md) says: a call that fails needs no code, and `return`, `break` and `continue` cross a `try` as they cross a block.
+- **One constructor holds the value**, where the documentation speaks of one class per member: the error is already a value of the program, with its own kind tests, equality and printing, so a class per member would be a second representation of the same thing. The class does not extend `Error`, so a failure captures no stack.
+- **A handler throws again what is not a failure** before it reads the value: a stop, a limit of the host and an error of the host are not errors of the program.
+- **A thrown record follows the sharing rule** of a `return`, with the `error` of the handler as its receiver when a handler of the function catches it.
+- **The entry prints its error from its error type** with the printing that exists. That printing reads places, so the generator gives the entry one more local before it translates. A program that may reach a limit of the host keeps the `try` of the limits around the handler of the entry: two `try` statements, one rule each.
+- **What it leaves.** A handler declares `error` even when nothing reads it, and throwing an error again wraps it in a new `$Failure`.

@@ -1,0 +1,28 @@
+-- prints: inner handler: 1
+-- prints: outer handler: 1
+-- prints: caller: 2
+file "main.fa"
+entry main
+
+function check(value: Int53): Void throws Int53 {
+	do {
+		do {
+			throw value
+		} catch inner: Int53 {
+			call console.log("inner handler:", inner)
+			throw inner
+		}
+	} catch outer: Int53 {
+		call console.log("outer handler:", outer)
+		local %0: Int53 = add(outer, 1)
+		throw %0
+	}
+}
+
+function main(): Void {
+	do {
+		call check(1)
+	} catch error: Int53 {
+		call console.log("caller:", error)
+	}
+}

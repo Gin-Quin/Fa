@@ -56,7 +56,8 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 13d | Unions by kind in the checker: `String \| Integer`, a tuple, an object, `is Type` | The unions of 13c | Done on 2026-12-20 ([section 5.20](../checker.md#520-unions)). Written and inferred unions, narrowing and exhaustive matches run on both engines. |
 | 14a | Named unions in the IR and the engines | Tagged alternatives, `tag` and data steps | Implemented on 2026-12-20 in the [IR and interpreter](../intermediate-representation.md#tagged-types) and [JavaScript](../javascript-output.md#tagged-types) |
 | 14b | Named unions in the checker and the lowering | The tagged alternatives of 14a | |
-| 15 | Errors, part 1: `throw`, `throws`, `try`, `catch`, `do … catch` | Failure: handler blocks, exit 1 | |
+| 15a | Errors in the IR and the engines: a function that `throws`, `throw`, `do … catch` | `throws` on a function, `throw`, `do … catch`: a failure ends a block as a `return` does, the handler is a block | Implemented on 2026-12-20 in the [IR and interpreter](../intermediate-representation.md#errors) and [JavaScript](../javascript-output.md#errors): one class of failures in JavaScript, an error that leaves the entry prints `error: ` and its text, status 1 |
+| 15b | Errors in the checker and the lowering: `Errors` types, `throw`, `throws`, `try`, `catch`, `do … catch` | Nothing: `try` is what the checker asks of a call that fails, the IR has no notion of it | |
 | 16 | Errors, part 2: built-in errors, unproven `//` `%%` `**`, narrowing conversions | Operations that throw | |
 | 17a | Enumerations in the IR and the engines | `Type::Enumeration` with integer values | Implemented on 2026-12-20 in the [IR and interpreter](../intermediate-representation.md#enumerations) and [JavaScript](../javascript-output.md#enumerations) |
 | 17b | Enumerations in the checker and the lowering | Nothing | Implemented on 2026-12-20 in the [checker](../checker.md#522-enumerations) and [lowering](../lowering.md#3-expressions) |
@@ -83,7 +84,7 @@ The documentation leaves these open. Each one blocks the slice named, not the on
 | The text of the other stops of this level. [Decided for slice 4](../checker.md#510-for-over-a-range) on 2026-12-20. An open range uses the ordinary integer overflow stop. [Decided for slice 7](../checker.md#512-integer-division-remainder-and-power) on 2026-12-20. Division, remainder and power use the same stop. | — |
 | Are the methods of built-in types (`push`, `toString()`, `isNaN()`, `wrappingAdd`) level 1, when methods are level 2? | 6c, 16, 17b, 20, 22 |
 | Where do `do`, `loop` as a value, `is in`, string operations, `BigInt` and `Percentage` belong? The level table does not name them. | 5, 22, 27 |
-| How does an error that leaves the program print? | 15 |
+| How does an error that leaves the program print? [Decided](../intermediate-representation.md#34-failures) on 2026-12-20. `error: ` and the text `to_text` gives the error, then the status 1. | — |
 | How do built-in errors print? [Named union members](../intermediate-representation.md#tagged-types) print their tag and data. [Enumeration members](../intermediate-representation.md#enumerations) print their names. | 16 |
 | What does an array do before ownership exists (level 3): copy on every store, or refuse what level 3 will refuse? | 18 to 20 |
 | Can an `Int64` above 2^53 pass as an `Integer` on JavaScript? | 25 |

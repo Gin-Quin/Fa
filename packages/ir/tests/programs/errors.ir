@@ -1,0 +1,66 @@
+file "errors.fa"
+entry main
+
+function parse(text: String): Int53 throws String {
+	local %0: Boolean = equal(text, "")
+	if %0 {
+		throw "empty"
+	}
+	throw text
+}
+
+function load(path: String): Int53 throws { path: String, code: Int8 } {
+	local failure: { path: String, code: Int8 } = record(path, 2)
+	throw failure
+}
+
+function either(flag: Boolean): Void throws Int53 | String {
+	if flag {
+		throw 1
+	}
+	throw "two"
+}
+
+function fail(): Never throws String {
+	throw "always"
+}
+
+function retry(): Int53 {
+	local count: Int53 = 0
+	loop @0 {
+		do {
+			local %0: Int53 = call parse("")
+			return %0
+		} catch error: String {
+			count = add(count, 1)
+			local %1: Boolean = less(count, 3)
+			if %1 {
+				continue @0
+			}
+			break @0
+		}
+	}
+	return count
+}
+
+function main(): Void throws String {
+	local value: Int53
+	do {
+		do {
+			value = call load("a.txt")
+		} catch inner: { path: String } {
+			call either(false)
+			value = 0
+		}
+	} catch outer: Int53 | String {
+		do {
+			call fail()
+		} catch last: String {
+			throw last
+		}
+	}
+	call console.log(value)
+	local %0: Int53 = call retry()
+	call console.log(%0)
+	call fail()
+}

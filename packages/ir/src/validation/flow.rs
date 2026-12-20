@@ -24,12 +24,16 @@ struct Parent {
 	control: Control,
 }
 
+/// A `do … catch` is a branch too: its handler may start before any statement of its first block,
+/// so it starts from the state before the statement, as an `else` does.
 enum Control {
 	Branch {
 		/// The locals assigned before the `if`, which is the state at the start of each block.
 		before: Assigned,
 		/// The locals assigned at the end of the `then` block, `None` when it never completes.
 		after_then: Option<Assigned>,
+		/// The error of a `do … catch` while the walk is in its first block.
+		error: Option<LocalId>,
 	},
 	Loop {
 		label: Label,
@@ -93,25 +97,44 @@ impl Flow {
 		});
 	}
 
-	pub fn start_if(&mut self) {
+	/// Enter an `if`, or a `do … catch` that sends the errors of its first block to `error`.
+	pub fn start_branch(&mut self, error: Option<LocalId>) {
 		self.enter(Control::Branch {
 			before: self.assigned.clone(),
 			after_then: None,
+			error,
 		});
 	}
 
+	/// Start the `else` block of an `if` or the handler of a `do … catch`.
 	pub fn start_else(&mut self) {
 		if let Some(Parent {
 			scope_length,
-			control: Control::Branch { before, after_then },
+			control: Control::Branch {
+				before,
+				after_then,
+				error,
+			},
 			..
 		}) = self.parents.last_mut()
 		{
 			self.scope.truncate(*scope_length);
 			let at_then_end = mem::replace(&mut self.assigned, mem::take(before));
 			*after_then = (!self.unreachable).then_some(at_then_end);
+			*error = None;
 			self.unreachable = false;
 		}
+	}
+
+	/// The error of the innermost `do … catch` whose first block holds the current statement.
+	pub fn handler(&self) -> Option<LocalId> {
+		self.parents
+			.iter()
+			.rev()
+			.find_map(|parent| match parent.control {
+				Control::Branch { error, .. } => error,
+				Control::Loop { .. } => None,
+			})
 	}
 
 	pub fn start_loop(&mut self, label: Label) {

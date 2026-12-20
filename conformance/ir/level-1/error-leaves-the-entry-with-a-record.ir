@@ -1,0 +1,15 @@
+-- prints: before
+-- exit: 1
+-- stderr: error: { path = "a.txt", code = 2, reason = none }
+file "main.fa"
+entry main
+
+function main(): Void throws { path: String, code: Int8, reason: String? } {
+	call console.log("before")
+	local failure: { path: String, code: Int8, reason: String?, retries: Int8 } = record("a.txt", 2, none, 3)
+	do {
+		throw failure
+	} catch error: { path: String, code: Int8, reason: String? } {
+		throw error
+	}
+}

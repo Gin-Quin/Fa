@@ -353,6 +353,10 @@ fn replace_constants(block: &mut Block) {
 				replace_constants(else_block);
 			}
 			Statement::Loop { body, .. } => replace_constants(body),
+			Statement::Catch { body, handler, .. } => {
+				replace_constants(body);
+				replace_constants(handler);
+			}
 			_ => {}
 		}
 	}
@@ -379,6 +383,10 @@ fn each_call(block: &mut Block, change: &mut dyn FnMut(&mut Callee)) {
 				each_call(else_block, change);
 			}
 			Statement::Loop { body, .. } => each_call(body, change),
+			Statement::Catch { body, handler, .. } => {
+				each_call(body, change);
+				each_call(handler, change);
+			}
 			_ => {}
 		}
 	}

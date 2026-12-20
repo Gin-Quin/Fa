@@ -1,8 +1,9 @@
 //! What a name of the text form is, for the parser and the validator alike.
 
 /// The words the text form reserves, which no function and no local is named.
-pub(crate) const RESERVED_WORDS: [&str; 11] = [
+pub(crate) const RESERVED_WORDS: [&str; 15] = [
 	"if", "else", "loop", "break", "continue", "return", "function", "or", "true", "false", "none",
+	"throw", "throws", "do", "catch",
 ];
 
 pub(crate) fn is_reserved(text: &str) -> bool {

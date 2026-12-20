@@ -1,0 +1,27 @@
+-- prints: in the handler: 2 { count = 2 }
+-- prints: after: 3 { count = 3 }
+file "main.fa"
+entry main
+
+function fail(): Void throws String {
+	throw "failed"
+}
+
+function main(): Void {
+	local total: Int53 = 0
+	local state: { count: Int53 } = record(0)
+	do {
+		total = 1
+		state.count = 1
+		total = 2
+		state.count = 2
+		call fail()
+		total = 10
+		state.count = 10
+	} catch error: String {
+		call console.log("in the handler:", total, state)
+		total = 3
+		state.count = 3
+	}
+	call console.log("after:", total, state)
+}

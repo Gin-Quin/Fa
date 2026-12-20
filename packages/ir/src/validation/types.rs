@@ -71,6 +71,9 @@ impl Validator<'_, '_> {
 				} else {
 					self.check_operands(&call.arguments);
 				}
+				if let Some(errors) = &function.errors {
+					self.failure(errors, None);
+				}
 				function.result.clone()
 			}
 		};
@@ -80,6 +83,31 @@ impl Validator<'_, '_> {
 			self.report(Rule::CallResult, "a call result must be used");
 		}
 		Some(result)
+	}
+
+	/// An error goes, as a store does, to the error of the innermost handler around the statement,
+	/// else out of the function.
+	pub(super) fn failure(&mut self, given: &Type, operand: Option<&Operand>) {
+		let function = self.function;
+		let destination = match self.flow.handler() {
+			Some(error) => match function.locals.get(error.index()) {
+				Some(local) => Some(&local.value_type),
+				// Reported where the handler declares it.
+				None => return,
+			},
+			None => function.errors.as_ref(),
+		};
+		match destination {
+			None => self.report(
+				Rule::ErrorTypes,
+				format!("nothing receives the error {given}"),
+			),
+			Some(expected) if !fits(expected, given, operand) => self.report(
+				Rule::ErrorTypes,
+				format!("{expected} does not accept the error {given}"),
+			),
+			Some(_) => {}
+		}
 	}
 
 	fn check_operands(&mut self, operands: &[Operand]) {

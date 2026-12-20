@@ -1,0 +1,16 @@
+file "test.fa"
+entry main
+
+function parse(): Int53 throws String {
+	throw "failed"
+}
+
+function main(): Void {
+	local value: Int53
+	do {
+		value = 1
+		value = call parse()
+	} catch error: String {
+		call console.log(value)
+	}
+}

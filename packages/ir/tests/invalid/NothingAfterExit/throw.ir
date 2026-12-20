@@ -1,0 +1,7 @@
+file "test.fa"
+entry main
+
+function main(): Void throws String {
+	throw "failed"
+	call console.log()
+}

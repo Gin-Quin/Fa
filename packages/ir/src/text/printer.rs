@@ -191,7 +191,11 @@ impl Printer<'_> {
 			}
 			write!(output, "{}: {}", parameter.name, parameter.value_type)?;
 		}
-		writeln!(output, "): {} {{", function.result)?;
+		write!(output, "): {}", function.result)?;
+		if let Some(errors) = &function.errors {
+			write!(output, " throws {errors}")?;
+		}
+		writeln!(output, " {{")?;
 		let mut indent = String::from("\t");
 		for step in walk(&function.body) {
 			match step {
@@ -199,7 +203,10 @@ impl Printer<'_> {
 					write!(output, "{indent}")?;
 					self.statement(output, statement)?;
 					writeln!(output)?;
-					if matches!(statement, Statement::If { .. } | Statement::Loop { .. }) {
+					if matches!(
+						statement,
+						Statement::If { .. } | Statement::Loop { .. } | Statement::Catch { .. }
+					) {
 						indent.push('\t');
 					}
 				}
@@ -209,6 +216,15 @@ impl Printer<'_> {
 						writeln!(output, "{indent}}} else {{")?;
 						indent.push('\t');
 					}
+				}
+				Step::Handler(error) => {
+					indent.pop();
+					write!(output, "{indent}}} catch {}", self.name(error))?;
+					if let Some(local) = self.function.locals.get(error.index()) {
+						write!(output, ": {}", local.value_type)?;
+					}
+					writeln!(output, " {{")?;
+					indent.push('\t');
 				}
 				Step::End => {
 					indent.pop();
@@ -244,6 +260,8 @@ impl Printer<'_> {
 			Statement::Stop { reason, location } => {
 				write!(output, "stop {} at {location}", Quoted(reason))
 			}
+			Statement::Throw(operand) => write!(output, "throw {}", self.operand(operand)),
+			Statement::Catch { .. } => output.write_str("do {"),
 		}
 	}
 

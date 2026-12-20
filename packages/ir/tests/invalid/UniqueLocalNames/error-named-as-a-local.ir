@@ -1,0 +1,10 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local error: String = "before"
+	do {
+		throw "failed"
+	} catch error: String {
+	}
+}

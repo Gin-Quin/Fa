@@ -1,0 +1,16 @@
+file "test.fa"
+entry main
+
+function parse(): Int53 throws Int8 {
+	throw 1
+}
+
+function main(): Void {
+	do {
+		do {
+			local value: Int53 = call parse()
+		} catch inner: String {
+		}
+	} catch outer: Int53 {
+	}
+}

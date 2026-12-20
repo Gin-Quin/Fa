@@ -31,6 +31,7 @@ pub fn module(program: &Program) -> tree::Module {
 			returns: false,
 			loops: false,
 			concatenates: false,
+			handler: None,
 		};
 		let body = translator.block(&function.body);
 		functions.push(tree::Function { id, body });
@@ -43,7 +44,7 @@ pub fn module(program: &Program) -> tree::Module {
 		calls.push(translator.calls);
 	}
 	// A `return` cannot stand at the top level, and a call needs a function.
-	let top_level = if entry_returns || incoming[entry.index()] != 0 {
+	let mut top_level = if entry_returns || incoming[entry.index()] != 0 {
 		tree::Function {
 			id: entry,
 			body: vec![tree::Statement::Expression(Expression::Call {
@@ -54,10 +55,61 @@ pub fn module(program: &Program) -> tree::Module {
 	} else {
 		functions.remove(entry.index())
 	};
+	if program.function(entry).errors.is_some() {
+		let body = std::mem::take(&mut top_level.body);
+		top_level.body = vec![report_failure(program.function(entry), body)];
+	}
 	tree::Module {
 		catch_limits: (loops && concatenates) || has_cycle(&calls, incoming),
 		functions,
 		top_level,
+	}
+}
+
+/// A program whose entry may fail gives the entry one more local, the last one: the error that
+/// [`report_failure`] prints.
+pub fn with_entry_error(program: &Program) -> Cow<'_, Program> {
+	let entry = program.function(program.entry);
+	let Some(errors) = &entry.errors else {
+		return Cow::Borrowed(program);
+	};
+	let mut name = String::from("%error");
+	while entry.locals.iter().any(|local| local.name == name) {
+		name.push('_');
+	}
+	let mut program = program.clone();
+	program.functions[program.entry.index()]
+		.locals
+		.push(fa_ir::Local {
+			name,
+			value_type: errors.clone(),
+		});
+	Cow::Owned(program)
+}
+
+/// The top level of an entry that may fail: its statements in a handler that writes the error to
+/// the standard error and exits with the status 1.
+fn report_failure(entry: &fa_ir::Function, body: Vec<tree::Statement>) -> tree::Statement {
+	let error = LocalId(entry.locals.len() as u32 - 1);
+	let mut text = Vec::new();
+	tree::push_text(&mut text, "error: ");
+	let value = Expression::Place(Place::from(error));
+	tree::push_value(
+		&mut text,
+		shown(value, &entry.local(error).value_type, TextContext::Top),
+	);
+	let call =
+		|callee, arguments| tree::Statement::Expression(Expression::Call { callee, arguments });
+	tree::Statement::Try {
+		body,
+		error,
+		handler: vec![
+			call(
+				tree::Callee::Builtin(fa_ir::Builtin::ConsoleError),
+				vec![Expression::Template(text)],
+			),
+			call(tree::Callee::Exit, vec![Expression::Integer(1)]),
+		],
 	}
 }
 
@@ -86,7 +138,12 @@ fn mark_locals(block: &Block, changed: &mut [bool], returned: &mut [bool]) {
 			Statement::Assign { place, .. } if !place.path.is_empty() => {
 				changed[place.local.index()] = true;
 			}
-			Statement::Return(Some(Operand::Place(place))) => returned[place.local.index()] = true,
+			Statement::Return(Some(Operand::Place(place)))
+			| Statement::Throw(Operand::Place(place)) => returned[place.local.index()] = true,
+			Statement::Catch { body, handler, .. } => {
+				mark_locals(body, changed, returned);
+				mark_locals(handler, changed, returned);
+			}
 			Statement::If {
 				then_block,
 				else_block,
@@ -119,6 +176,8 @@ struct Translator<'program> {
 	returns: bool,
 	loops: bool,
 	concatenates: bool,
+	/// The error of the innermost `do … catch` whose first block is being translated.
+	handler: Option<LocalId>,
 }
 
 impl<'program> Translator<'program> {
@@ -179,6 +238,33 @@ impl<'program> Translator<'program> {
 				callee: tree::Callee::Stop,
 				arguments: vec![Expression::String(reason.clone()), self.place(*location)],
 			}),
+			// The error is stored as a `return` stores its value: into the error of the innermost
+			// handler, else into the caller.
+			Statement::Throw(operand) => {
+				let function = self.function;
+				let (receiver, target) = match self.handler {
+					Some(error) => (Receiver::Local(error), &function.local(error).value_type),
+					None => (
+						Receiver::Caller,
+						function.errors.as_ref().expect("validated failure"),
+					),
+				};
+				tree::Statement::Throw(self.store(receiver, target, operand))
+			}
+			Statement::Catch {
+				body,
+				error,
+				handler,
+			} => {
+				let outer = self.handler.replace(*error);
+				let body = self.block(body);
+				self.handler = outer;
+				tree::Statement::Try {
+					body,
+					error: *error,
+					handler: self.block(handler),
+				}
+			}
 		}
 	}
 

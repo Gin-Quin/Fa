@@ -2,9 +2,13 @@
 
 use crate::tree::Helper;
 
-/// The names in the order of [`Helper`], followed by the stops and the handler
-/// of the limits of the engine.
-pub const NAMES: [&str; 12] = [
+/// The class of the failures, and the exception a handler catches.
+pub const FAILURE: &str = "$Failure";
+pub const CAUGHT: &str = "$caught";
+
+/// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
+/// engine and the names of failures.
+pub const NAMES: [&str; 14] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -17,6 +21,8 @@ pub const NAMES: [&str; 12] = [
 	"$overflow",
 	"$stop",
 	"$limit",
+	FAILURE,
+	CAUGHT,
 ];
 
 pub fn name(helper: Helper) -> &'static str {
@@ -70,6 +76,14 @@ pub const LIMIT: &str = r#"function $limit(error) {
 	process.exit(101);
 }
 "#;
+
+/// A failure holds the error, a value of the program. It does not extend `Error`, so throwing it
+/// captures no stack. It is a function and not a `class`: a function declaration is hoisted, so
+/// the top level may throw before the line that declares it, where a class would not exist yet.
+pub const FAILURE_CLASS: &str = "function $Failure(value) {
+	this.value = value;
+}
+";
 
 // JavaScript gives the remainder the sign of the dividend. Adding the divisor
 // only for opposite signs keeps the sum safe. Adding zero removes negative zero.

@@ -1,0 +1,17 @@
+-- prints: caught: unreachable state 3
+file "main.fa"
+entry main
+
+function fail(state: Int53): Never throws String {
+	local %0: String = to_text(state)
+	local %1: String = concatenate("unreachable state ", %0)
+	throw %1
+}
+
+function main(): Void {
+	do {
+		call fail(3)
+	} catch error: String {
+		call console.log("caught:", error)
+	}
+}

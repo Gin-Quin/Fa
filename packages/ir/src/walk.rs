@@ -1,8 +1,10 @@
-use crate::{Block, Statement};
+use crate::{Block, LocalId, Statement};
 
 pub(crate) enum Step<'program> {
 	Statement(&'program Statement),
 	Else(&'program Block),
+	/// The start of the handler of a `do … catch`, which declares its error.
+	Handler(LocalId),
 	End,
 }
 
@@ -28,6 +30,15 @@ pub(crate) fn walk(block: &Block) -> impl Iterator<Item = Step<'_>> {
 			}
 			Statement::Loop { body, .. } => {
 				pending.push((Step::End, statements.clone()));
+				statements = body.statements.iter();
+			}
+			Statement::Catch {
+				body,
+				error,
+				handler,
+			} => {
+				pending.push((Step::End, statements.clone()));
+				pending.push((Step::Handler(*error), handler.statements.iter()));
 				statements = body.statements.iter();
 			}
 			_ => {}

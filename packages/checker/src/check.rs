@@ -8,7 +8,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::functions::FunctionEntry;
-use crate::scopes::{Body, LocalKind, LocalState};
+use crate::scopes::{Body, LocalKind, LocalState, LoopPass};
 use crate::syntax::{self, Later, View, later};
 use crate::{Checked, statements};
 
@@ -23,6 +23,8 @@ pub struct Checker<'tree> {
 	pub depth: usize,
 	/// Whether `E-LIMIT-1` is reported: code beyond the limit is not checked, and reports once.
 	is_too_deep: bool,
+	/// A rehearsal of a loop reports nothing and records no calls.
+	pub loops: LoopPass,
 	/// The function whose body is being checked, which makes the calls.
 	pub caller: Option<usize>,
 	/// The function whose result a call is inferring, which `E-LIMIT-1` names.
@@ -74,6 +76,7 @@ pub fn check(tree: &TypedSyntaxTree, target: Target) -> Checked {
 		top_level_values: Vec::new(),
 		depth: 0,
 		is_too_deep: false,
+		loops: LoopPass::default(),
 		caller: None,
 		inferring: None,
 	};
@@ -96,11 +99,17 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn error(&mut self, code: &'static str, message: impl Into<String>, span: SourceSpan) {
+		if self.loops.rehearsing {
+			return;
+		}
 		self.diagnostics
 			.push(Diagnostic::error(message, span).with_code(code));
 	}
 
 	pub fn warning(&mut self, code: &'static str, message: impl Into<String>, span: SourceSpan) {
+		if self.loops.rehearsing {
+			return;
+		}
 		self.diagnostics
 			.push(Diagnostic::warning(message, span).with_code(code));
 	}
@@ -136,7 +145,7 @@ impl<'tree> Checker<'tree> {
 			self.depth += levels;
 			return true;
 		}
-		if !std::mem::replace(&mut self.is_too_deep, true) {
+		if !self.loops.rehearsing && !std::mem::replace(&mut self.is_too_deep, true) {
 			let advice = match self.inferring {
 				Some(name) => format!(", or write the result type of `{name}`"),
 				None => String::new(),

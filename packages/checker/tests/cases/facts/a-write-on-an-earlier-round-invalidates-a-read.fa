@@ -1,0 +1,15 @@
+function read = (): Integer => 0
+function again = (): Boolean => false
+
+mutable value = read()
+if value >= (if again() {
+	while again() {
+		value = -1
+	}
+	0
+} else {
+	0
+}) {
+	let positive: Integer<min = 0> = value -- error: E-NUM-14
+	console.log(positive)
+}

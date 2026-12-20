@@ -214,6 +214,24 @@ The design is [section 6](#6-facts-and-contracts), sections 6.1 to 6.4 and 6.6, 
 
 **Still missing.** A loop that keeps its facts ([section 6.5](#65-loops)), a value excluded from the middle of an interval (`divisor != 0`), the relations between two places.
 
+### 5.3 Facts in loops
+
+The design is [section 6.5](#65-loops), on intervals. The documentation is [range analysis](../documentation/values/numbers.md#range-analysis) (rule 4) and [joins and loops](../documentation/functions/contracts.md#joins-and-loops). This replaces the rule of sections 2.3 and 5.2 that forgot every `mutable` value.
+
+**Accepted.**
+
+| Construct | Facts |
+| --- | --- |
+| The start of a `while` or a `loop` | Each end of an interval keeps its bound on entry if it holds at the end of the body and at every `continue`. Otherwise it takes the bound of its type. |
+| The body of a `while` | The facts at the start, with the condition true. |
+| After the loop | The join of every `break` and, for a `while`, the condition false. A way never reached does not count. |
+
+With `mutable i = 0` and `while i < 10 { i += 1 }`, the first round loses `i <= 0`. The body keeps `0 <= i <= 9`, so the addition needs no check. After the loop the checker knows `i >= 10`. In `loop { i += 1 }`, the addition can wrap once the upper bound is lost, so the next round loses `i >= 0` too.
+
+**Decided for this slice.** A write on a way back counts after the loop, even if it leaves both bounds unchanged. A value read before the loop then counts by its interval only ([section 6.3](#63-what-an-expression-gives)).
+
+**The checked program.** Its shape stays the same. Only the final pass gives the locals, the statements and the checks on arithmetic.
+
 ## 6. Facts and contracts
 
 The documentation gives the rules: [range analysis](../documentation/values/numbers.md#range-analysis), [narrowing](../documentation/control-flow/conditionals.md#narrowing) and [what the compiler proves](../documentation/functions/contracts.md#what-the-compiler-proves) for a contract. The [contracts proposal](contracts.md) asks for one flow of facts that a branch, a call and a return share, and leaves its representation to decide. This section is that decision. Decided by Fable on 2026-12-20.
@@ -279,7 +297,11 @@ The body being checked holds the facts at the point reached. Checking a statemen
 
 The start of a loop joins the facts that enter it with those of the end of its body and of each `continue`. A bound that is weaker on the way back is **dropped**: the type alone bounds it, and it never returns for that loop. This repeats until no bound drops. The code after the loop joins the facts of every `break` and, for a `while`, of its condition false.
 
-The checker walks an outermost loop in passes. A pass walks the loop once, inner loops included, each loop starting without the bounds it has dropped so far. A pass that drops a bound is thrown away: its diagnostics, its locals and its checked statements. The first pass that drops nothing is the answer. A loop nested 100 deep costs a few passes, where a search for a stable state per loop would double the work at each depth.
+The checker rehearses an outermost loop in passes. Each pass starts with a copy of the body at the entrance and walks the loop once, inner loops included. Each loop starts without the bounds it has dropped so far. The checker joins the end of the body with the `continue` paths before comparing with the start. A bound weakens in that join exactly when it weakens on some way back.
+
+A rehearsal reports nothing and records no calls. A function whose result a call needs to infer has its own walk, so its checked body and diagnostics survive the rehearsal. After the first rehearsal that drops nothing, the checker walks the loop once more on the original body, with diagnostics and calls.
+
+Independent counters nested 100 deep can lose their upper bounds in one pass. A chain of copies can take several passes, one for each copy. So can nested loops when each way back depends on the next loop's condition being false. In both cases each pass visits each loop once.
 
 The bounds dropped by a loop stay dropped for the whole walk of its outermost loop. The documentation does not say whether an inner loop starts again when an outer one drops a bound: this is the reading with a bounded cost, and its result is the same on every compiler that walks in source order.
 

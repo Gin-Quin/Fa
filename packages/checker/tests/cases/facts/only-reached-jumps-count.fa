@@ -1,0 +1,15 @@
+mutable value = 0
+loop {
+	if value < 0 { -- warning: W-BOOL-1
+		value = -1
+		continue
+	}
+	if value > 0 { -- warning: W-BOOL-1
+		value = 300
+		break
+	}
+	value = 7
+	break
+}
+let seven: Integer<min = 7, max = 7> = value
+console.log(seven)

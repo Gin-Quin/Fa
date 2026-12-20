@@ -221,8 +221,9 @@ impl<'tree> Checker<'tree> {
 			let _ = body.declare(text, name.span(), LocalKind::Parameter, Some(value_type));
 		}
 		let caller = self.caller.replace(function);
+		// Inference checks a body once, even when its caller is rehearsing a loop.
+		let loops = std::mem::take(&mut self.loops);
 		let block = statements::function_body(self, &mut body, body_index, wants);
-		self.caller = caller;
 		let result = match (&block, result) {
 			(_, ResultState::Failed) | (None, _) => None,
 			(Some(block), ResultState::Known(expected)) => {
@@ -248,6 +249,8 @@ impl<'tree> Checker<'tree> {
 				body,
 			})
 		});
+		self.caller = caller;
+		self.loops = loops;
 		if let Some(entry) = self.functions.get_mut(function) {
 			entry.checked = checked;
 			if entry.result == ResultState::Pending {
@@ -375,9 +378,10 @@ impl<'tree> Checker<'tree> {
 					return None;
 				}
 				if let Some(function) = self.function_named(text) {
-					if let Some(caller) = self
-						.caller
-						.and_then(|caller| self.functions.get_mut(caller))
+					if !self.loops.rehearsing
+						&& let Some(caller) = self
+							.caller
+							.and_then(|caller| self.functions.get_mut(caller))
 					{
 						caller.callees.push(function.0 as usize);
 					}

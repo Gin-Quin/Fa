@@ -1,0 +1,17 @@
+file "counted_loop.fa"
+entry %entry
+
+function %entry(): Void {
+	local i: Int8 = 0
+	loop @0 {
+		local %0: Boolean = less(i, 10)
+		local %1: Boolean = not(%0)
+		if %1 {
+			break @0
+		}
+		local byte: UInt8 = i
+		call console.log(byte)
+		i = add(i, 1)
+	}
+	call console.log(i)
+}

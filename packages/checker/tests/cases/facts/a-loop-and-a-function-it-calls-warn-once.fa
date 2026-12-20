@@ -1,0 +1,23 @@
+function count = () => {
+	mutable i = 0
+	while i < 10 {
+		let next = advance(i)
+		if i == 0 {
+			console.log(i)
+		}
+		next -- warning: W-DO-1
+		i = next
+	}
+}
+
+function advance = (value: Integer) => if true { -- warning: W-BOOL-1
+	mutable step = 0
+	while step < 1 {
+		step += 1
+	}
+	value + step
+} else {
+	value
+}
+
+count()

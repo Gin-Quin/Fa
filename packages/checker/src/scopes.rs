@@ -1,10 +1,12 @@
 //! The state of the body being checked: its locals, its scopes, the facts at the point
 //! reached, what its `return` expects and the loops around the code.
 
+use std::collections::HashMap;
+
 use fa_parser::SourceSpan;
 
 use crate::checked::{LocalId, Type};
-use crate::facts::{Condition, Facts};
+use crate::facts::{Condition, DroppedBounds, Facts};
 use crate::intervals::Interval;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +16,7 @@ pub enum LocalKind {
 	Mutable,
 }
 
+#[derive(Clone)]
 pub struct LocalState<'tree> {
 	pub name: &'tree str,
 	pub name_span: SourceSpan,
@@ -37,14 +40,31 @@ pub enum ReturnRule {
 	NotWritten,
 }
 
+#[derive(Clone, Default)]
+pub struct Jumps {
+	pub breaks: Option<Facts>,
+	pub continues: Option<Facts>,
+}
+
+/// All the loops in one outermost loop share a pass. A function called for its
+/// inferred result has its own passes.
+#[derive(Default)]
+pub struct LoopPass {
+	/// Indexed by the syntax node of the loop body.
+	pub dropped: HashMap<usize, DroppedBounds>,
+	pub changed: bool,
+	pub rehearsing: bool,
+}
+
+#[derive(Clone)]
 pub struct Body<'tree> {
 	pub locals: Vec<LocalState<'tree>>,
 	scopes: Vec<Vec<LocalId>>,
 	/// What is known of the integer and Boolean locals at the point reached.
 	pub facts: Facts,
 	pub return_rule: ReturnRule,
-	/// The number of loops around the code.
-	pub loop_depth: usize,
+	/// The jumps of the innermost loop body.
+	pub jumps: Option<Jumps>,
 	/// The first `return` without a value, for a function whose result is inferred.
 	pub bare_return: Option<SourceSpan>,
 }
@@ -56,7 +76,7 @@ impl<'tree> Body<'tree> {
 			scopes: vec![Vec::new()],
 			facts: Facts::new(),
 			return_rule,
-			loop_depth: 0,
+			jumps: None,
 			bare_return: None,
 		}
 	}
@@ -125,15 +145,6 @@ impl<'tree> Body<'tree> {
 	pub fn rejoin(&mut self, ways: Option<Facts>) {
 		if let Some(ways) = ways {
 			self.facts.join(ways);
-		}
-	}
-
-	/// The start of a loop, in this slice: every `mutable` value may have been written by an
-	/// earlier round.
-	pub fn forget_mutable_values(&mut self) {
-		let mutable = self.locals.iter().enumerate();
-		for (index, _) in mutable.filter(|(_, local)| local.kind == LocalKind::Mutable) {
-			self.facts.forget(LocalId(index as u32));
 		}
 	}
 

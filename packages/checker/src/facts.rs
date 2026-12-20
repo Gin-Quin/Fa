@@ -3,6 +3,8 @@
 //! bounds against zero are kept for now, as one interval per place: the bounds between two
 //! places come later, behind the same operations.
 
+use std::collections::HashSet;
+
 use crate::checked::LocalId;
 use crate::intervals::Interval;
 
@@ -62,6 +64,59 @@ pub struct Facts {
 	/// Indexed by local: `None` for a local that is not an integer or a Boolean.
 	places: Vec<Option<PlaceFacts>>,
 	is_reached: bool,
+}
+
+/// A bound is identified by its two terms, independently of its maximum.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Term {
+	Zero,
+	Place(LocalId),
+}
+
+/// The bounds a loop has lost on the ways back to its start.
+#[derive(Default)]
+pub struct DroppedBounds(HashSet<(Term, Term)>);
+
+impl DroppedBounds {
+	pub fn apply(&self, start: &mut Facts) {
+		for &(left, right) in &self.0 {
+			if let (Term::Place(place), Term::Zero) = (left, right)
+				&& let Some(facts) = start.place_mut(place)
+			{
+				facts.interval.maximum = facts.range.maximum;
+			}
+			if let (Term::Zero, Term::Place(place)) = (left, right)
+				&& let Some(facts) = start.place_mut(place)
+			{
+				facts.interval.minimum = facts.range.minimum;
+			}
+		}
+	}
+
+	/// Compare the joined ways back with the start. A write on an earlier round also
+	/// invalidates a read from before the loop, even if neither bound changed.
+	pub fn update(&mut self, start: &Facts, back: &Facts, exit: &mut Facts) -> bool {
+		if !back.is_reached {
+			return false;
+		}
+		let before = self.0.len();
+		for (index, (first, last)) in start.places.iter().zip(&back.places).enumerate() {
+			let (Some(first), Some(last)) = (first, last) else {
+				continue;
+			};
+			let place = Term::Place(LocalId(index as u32));
+			if last.interval.maximum > first.interval.maximum {
+				self.0.insert((place, Term::Zero));
+			}
+			if last.interval.minimum < first.interval.minimum {
+				self.0.insert((Term::Zero, place));
+			}
+			if let Some(Some(after)) = exit.places.get_mut(index) {
+				after.writes = after.writes.max(last.writes);
+			}
+		}
+		self.0.len() != before
+	}
 }
 
 impl Side {
@@ -142,6 +197,10 @@ impl Facts {
 		self.places.get(place.0 as usize)?.as_ref()
 	}
 
+	fn place_mut(&mut self, place: LocalId) -> Option<&mut PlaceFacts> {
+		self.places.get_mut(place.0 as usize)?.as_mut()
+	}
+
 	pub fn interval(&self, place: LocalId) -> Option<Interval> {
 		Some(self.place(place)?.interval)
 	}
@@ -154,7 +213,7 @@ impl Facts {
 
 	/// The place is written: it holds any value of its type again.
 	pub fn forget(&mut self, place: LocalId) {
-		if let Some(Some(facts)) = self.places.get_mut(place.0 as usize) {
+		if let Some(facts) = self.place_mut(place) {
 			facts.interval = facts.range;
 			facts.writes += 1;
 		}
@@ -232,7 +291,7 @@ impl Facts {
 		let Some(read) = side.read else {
 			return;
 		};
-		let Some(Some(facts)) = self.places.get_mut(read.place.0 as usize) else {
+		let Some(facts) = self.place_mut(read.place) else {
 			return;
 		};
 		if facts.writes != read.writes {

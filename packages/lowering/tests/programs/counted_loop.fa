@@ -1,0 +1,7 @@
+mutable i: Int8 = 0
+while i < 10 {
+	let byte: UInt8 = i
+	console.log(byte)
+	i += 1
+}
+console.log(i)

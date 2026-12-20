@@ -1,0 +1,7 @@
+-- On the first pass i is 0, so the subtraction looks certain to overflow.
+mutable i = 0
+while i < 10 {
+	let previous: UInt8 = i - 1
+	console.log(previous)
+	i += 1
+}

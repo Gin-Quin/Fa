@@ -1,0 +1,7 @@
+mutable i = 0
+loop {
+	let before: Integer<min = 0> = i -- error: E-NUM-14
+	i += 1
+	let after: Integer<min = 0> = i -- error: E-NUM-14
+	console.log(before, after)
+}

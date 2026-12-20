@@ -8,7 +8,7 @@ use crate::check::{Checker, checked_body};
 use crate::checked::{ArithmeticOperator, Block, Body as CheckedBody, Statement, Type};
 use crate::codes;
 use crate::expressions::{BlockValue, Effects, Value, Wants};
-use crate::scopes::{Body, LocalKind, ReturnRule};
+use crate::scopes::{Body, Jumps, LocalKind, ReturnRule, gather};
 use crate::syntax::{self, View, later};
 
 /// A checked statement, and what running it may do.
@@ -179,8 +179,8 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 		View::While {
 			condition,
 			body: loop_body,
-		} => while_loop(checker, body, condition, loop_body),
-		View::Loop(loop_body) => loop_statement(checker, body, loop_body),
+		} => loop_statement(checker, body, Some(condition), loop_body),
+		View::Loop(loop_body) => loop_statement(checker, body, None, loop_body),
 		View::Break(label) => jump(checker, body, span, true, label),
 		View::Continue => jump(checker, body, span, false, None),
 		View::Return(value) => return_statement(checker, body, span, value),
@@ -214,49 +214,71 @@ fn expression_statement<'tree>(
 	Some((Statement::Expression(value.expression), value.effects))
 }
 
-fn while_loop<'tree>(
-	checker: &mut Checker<'tree>,
-	body: &mut Body<'tree>,
-	condition: usize,
-	loop_body: usize,
-) -> Checked {
-	body.forget_mutable_values();
-	let start = body.facts.clone();
-	let (condition, when_true, when_false) = checker.condition(body, condition, true);
-	body.facts = when_true;
-	body.loop_depth += 1;
-	let block = block(checker, body, loop_body, Wants::Discard);
-	body.loop_depth -= 1;
-	let breaks = block.as_ref().is_some_and(|block| block.effects.breaks);
-	body.facts = if breaks { start } else { when_false };
-	let (condition, block) = (condition?, block?);
-	// a `while` completes when its condition is false; a `break` in it completes it too
-	let effects = condition.effects.then(AN_EFFECT);
-	let statement = Statement::While {
-		condition: condition.expression,
-		body: block.block,
-	};
-	Some((statement, effects))
-}
-
+/// Rehearse the outermost loop until a pass drops nothing. Only the dropped bounds
+/// survive a rehearsal. Inner loops take part in the same pass, even in a condition.
 fn loop_statement<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
+	condition: Option<usize>,
 	loop_body: usize,
 ) -> Checked {
-	body.forget_mutable_values();
-	let start = body.facts.clone();
-	body.loop_depth += 1;
-	let block = block(checker, body, loop_body, Wants::Discard);
-	body.loop_depth -= 1;
-	// a `loop` completes only through a `break` that its body reaches
-	let breaks = block.as_ref().is_some_and(|block| block.effects.breaks);
-	body.facts = start;
-	if !breaks {
-		body.facts.never_reached();
+	if !checker.loops.dropped.is_empty() {
+		return loop_pass(checker, body, condition, loop_body);
 	}
-	let effects = Effects::effect(false, breaks);
+	checker.loops.rehearsing = true;
+	loop {
+		checker.loops.changed = false;
+		loop_pass(checker, &mut body.clone(), condition, loop_body);
+		if !checker.loops.changed {
+			break;
+		}
+	}
+	checker.loops.rehearsing = false;
+	let result = loop_pass(checker, body, condition, loop_body);
+	checker.loops.dropped.clear();
+	result
+}
+
+fn loop_pass<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	condition: Option<usize>,
+	loop_body: usize,
+) -> Checked {
+	let dropped = checker.loops.dropped.entry(loop_body).or_default();
+	dropped.apply(&mut body.facts);
+	let start = body.facts.clone();
+	let (condition, exit) = if let Some(index) = condition {
+		let (condition, when_true, when_false) = checker.condition(body, index, true);
+		body.facts = when_true;
+		(Some(condition), when_false)
+	} else {
+		let mut exit = start.clone();
+		exit.never_reached();
+		(None, exit)
+	};
+	// A jump in the condition belongs to the enclosing loop.
+	let enclosing = body.jumps.replace(Jumps::default());
+	let block = block(checker, body, loop_body, Wants::Discard);
+	let jumps = std::mem::replace(&mut body.jumps, enclosing)?;
+	body.rejoin(jumps.continues);
+	let back = std::mem::replace(&mut body.facts, exit);
+	body.rejoin(jumps.breaks);
+	let dropped = checker.loops.dropped.get_mut(&loop_body)?;
+	checker.loops.changed |= dropped.update(&start, &back, &mut body.facts);
+
 	let block = block?;
+	if let Some(condition) = condition {
+		let condition = condition?;
+		let effects = condition.effects.then(AN_EFFECT);
+		let statement = Statement::While {
+			condition: condition.expression,
+			body: block.block,
+		};
+		return Some((statement, effects));
+	}
+	// a `loop` completes only through a `break` that its body reaches
+	let effects = Effects::effect(false, block.effects.breaks);
 	Some((Statement::Loop { body: block.block }, effects))
 }
 
@@ -449,14 +471,14 @@ fn jump<'tree>(
 	label: Option<usize>,
 ) -> Checked {
 	let keyword = if is_break { "break" } else { "continue" };
-	if body.loop_depth == 0 {
+	let Some(jumps) = &mut body.jumps else {
 		checker.error(
 			codes::OUTSIDE_LOOP,
 			format!("`{keyword}` is only valid inside a loop: use `return` to leave a function"),
 			span,
 		);
 		return None;
-	}
+	};
 	if let Some(label) = label {
 		let is_label = match syntax::view(checker.tree, label) {
 			View::Name(name) => {
@@ -479,13 +501,14 @@ fn jump<'tree>(
 		}
 		return None;
 	}
+	let (statement, ways) = if is_break {
+		(Statement::Break, &mut jumps.breaks)
+	} else {
+		(Statement::Continue, &mut jumps.continues)
+	};
+	gather(ways, body.facts.clone());
 	body.facts.never_reached();
 	let effects = Effects::effect(is_break, false);
-	let statement = if is_break {
-		Statement::Break
-	} else {
-		Statement::Continue
-	};
 	Some((statement, effects))
 }
 

@@ -145,6 +145,39 @@ fn deep_code_under_the_limit_is_accepted() {
 	assert_accepted(&nested_blocks(124, "console.log(1)"));
 }
 
+fn nested_counters(before_inner: &str) {
+	let source = format!(
+		"function skip = (): Boolean => false\n{}{}",
+		format!("mutable i = 0\nwhile i < 10 {{\ni += 1\n{before_inner}\n").repeat(100),
+		"}\n".repeat(100)
+	);
+	let checked = checked(&source);
+	assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+	assert_eq!(checked.program.unwrap().entry.locals.len(), 100);
+}
+
+#[test]
+fn nested_counters_share_the_passes_of_the_outermost_loop() {
+	// Each continue can reach its own loop start even on the first pass, when
+	// none of the inner conditions can be false yet.
+	nested_counters("if skip() { continue }");
+}
+
+#[test]
+fn nested_counters_can_depend_on_the_exit_of_the_inner_loop() {
+	nested_counters("");
+}
+
+#[test]
+fn a_depth_error_survives_the_passes_of_a_loop_once() {
+	assert_refused(&chain(
+		"mutable i = 0\nwhile i < 10 {\ni += 1\n",
+		"1 + ",
+		300,
+		"1\n}",
+	));
+}
+
 #[test]
 fn blocks_and_chains_add_up() {
 	assert_refused(&nested_blocks(

@@ -1,0 +1,11 @@
+-- The guarded increment keeps index non-negative, so each index fits a byte.
+mutable total: UInt8 = 0
+mutable index = 0
+while index < 5 {
+	let byte: UInt8 = index
+	total += byte
+	index += 1
+}
+let done: Integer<min = 5> = index
+console.log(total, done)
+-- prints: 10 5

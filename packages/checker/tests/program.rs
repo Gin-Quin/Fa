@@ -226,6 +226,27 @@ fn no_statement_follows_a_return() {
 }
 
 #[test]
+fn only_the_guarded_increment_can_skip_its_check() {
+	let program = program("mutable i = 0\nwhile i < 10 { i += 1 }\ni = 0\nloop { i += 1 }\n");
+	let statements = &program.entry.block.statements;
+	let Statement::While { body: guarded, .. } = &statements[1] else {
+		panic!("not a while");
+	};
+	let Statement::Loop { body: unguarded } = &statements[3] else {
+		panic!("not a loop");
+	};
+	for (body, expected) in [
+		(guarded, Overflow::Impossible),
+		(unguarded, Overflow::Possible),
+	] {
+		let Statement::Assign { value, .. } = &body.statements[0] else {
+			panic!("not an assignment");
+		};
+		assert_eq!(overflow(value), expected);
+	}
+}
+
+#[test]
 fn no_statement_follows_a_loop_without_break() {
 	let program = program("loop {\n\tconsole.log(1)\n}\nconsole.log(2)\n");
 	assert_eq!(program.entry.block.statements.len(), 1);

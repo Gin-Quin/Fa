@@ -1,0 +1,27 @@
+function stop = (): Boolean => true
+
+mutable i = 0
+while i < 10 {
+	if stop() {
+		i = 4
+		break
+	}
+	i += 1
+}
+let atLeastFour: Integer<min = 4> = i
+let atLeastTen: Integer<min = 10> = i -- error: E-NUM-14
+let four: Integer<max = 4> = i -- error: E-NUM-14
+console.log(atLeastFour, atLeastTen, four)
+
+loop {
+	if stop() {
+		i = 1
+		break
+	}
+	i = 2
+	break
+}
+let either: Integer<min = 1, max = 2> = i
+let one: Integer<max = 1> = i -- error: E-NUM-14
+let two: Integer<min = 2> = i -- error: E-NUM-14
+console.log(either, one, two)

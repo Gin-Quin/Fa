@@ -1,0 +1,12 @@
+function skip = (): Boolean => true
+
+mutable i = 0
+while i < 10 {
+	let byte: UInt8 = i -- error: E-NUM-14
+	if skip() {
+		i = -1
+		continue
+	}
+	console.log(byte)
+	i += 1
+}

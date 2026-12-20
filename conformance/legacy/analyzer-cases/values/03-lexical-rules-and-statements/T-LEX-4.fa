@@ -1,5 +1,0 @@
--- brief: → `3`
-let x = [1, 2, 3]
-	.length
-console.log(x)
--- prints: 3

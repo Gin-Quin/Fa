@@ -1,0 +1,21 @@
+function sum = (items: Array<Integer>): Integer => {
+	mutable total = 0
+	for index in 0..items.length {
+		total += items[index]
+	}
+	total
+}
+
+function maximum = (items: Array<Integer>): Integer where items.length > 0 => {
+	mutable best = items[0]
+	for index in 0..items.length {
+		if items[index] > best {
+			best = items[index]
+		}
+	}
+	best
+}
+
+let scores = [10, 30, 20]
+console.log(sum(scores), maximum(scores), sum([]), maximum([-3, -9]))
+-- prints: 60 30 0 -3

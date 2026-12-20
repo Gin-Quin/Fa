@@ -1,0 +1,33 @@
+predicate inside = (items: Array<Integer>, index: Integer) => index >= 0 and index < items.length
+function read = (items: Array<Integer>, index: UInt8): Integer
+	where index < items.length
+=> items[index]
+
+function show = (items: Array<Integer>, index: Integer) => {
+	let saved = inside(items, index)
+	let duplicate = items
+	if saved {
+		console.log(duplicate[index])
+	}
+	if items.length > 0 {
+		console.log(items[0])
+	}
+	for position in 0..items.length {
+		console.log(duplicate[position])
+	}
+	if index < 0 or index >= items.length {
+		return
+	}
+	console.log(items[index])
+	if index + 1 < items.length {
+		console.log(items[index + 1])
+	}
+}
+
+function at = (index: Integer<min = 0, max = 2>) => [1, 2, 3][index]
+let size: UInt8 = [1, 2].length
+mutable items = [1, 2]
+let original = items
+items = [3, 4, 5]
+console.log(read(items, 2), at(2), original[1], items[2], size)
+show(items, 1)

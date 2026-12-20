@@ -1,0 +1,18 @@
+file "array_literals.fa"
+entry %entry
+
+function %entry(): Void {
+	local empty: Array<Int53> = array()
+	local %0: Array<Int53> = array(1, 2)
+	local %1: Array<Int53> = array(3)
+	local grid: Array<Array<Int53>> = array(%0, %1)
+	local %2: { name: String } = record("Ada")
+	local %3: { name: String } = record("Grace")
+	local users: Array<{ name: String }> = array(%2, %3)
+	local row: Array<Int53> = grid[0]
+	local %4: Int53 = length(row)
+	local %5: Boolean = greater(%4, 1)
+	if %5 {
+		call console.log(row[1], users[0].name, empty)
+	}
+}

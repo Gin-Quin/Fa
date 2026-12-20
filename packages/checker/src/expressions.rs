@@ -22,7 +22,11 @@ impl<'tree> Checker<'tree> {
 			return "no value".to_string();
 		}
 		let name = self.type_name(value_type);
-		let article = if name.starts_with('I') { "an" } else { "a" };
+		let article = if name.starts_with(['I', 'A']) {
+			"an"
+		} else {
+			"a"
+		};
 		format!("{article} `{name}`")
 	}
 
@@ -53,6 +57,7 @@ impl<'tree> Checker<'tree> {
 				}
 			},
 			Type::Object(object) => self.object_name(object),
+			Type::Array(id) => format!("Array<{}>", self.type_name(self.types.item_type(id))),
 			Type::Void => "Void".to_string(),
 			Type::Never => "Never".to_string(),
 		}
@@ -371,6 +376,7 @@ impl<'tree> Checker<'tree> {
 			View::TypedObject { type_name, members } => {
 				self.object_literal(body, Some(type_name), members, span, wants)
 			}
+			View::List(items) => self.array_literal(body, items, span, wants),
 			View::Tuple {
 				items,
 				is_grouped: true,

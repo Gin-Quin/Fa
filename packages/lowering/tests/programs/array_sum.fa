@@ -1,0 +1,8 @@
+function sum = (items: Array<Integer>): Integer => {
+	mutable total = 0
+	for index in 0..items.length {
+		total += items[index]
+	}
+	total
+}
+console.log(sum([1, 2, 3]))

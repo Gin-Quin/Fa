@@ -3,6 +3,6 @@ let b: Range = 1 -- error: E-LEVEL-1
 let c: Pool = 1 -- error: E-LEVEL-1
 let d: Task = 1 -- error: E-LEVEL-1
 let e: Int64 = 1 -- error: E-LEVEL-1
-let f: Array<Integer> = 1 -- error: E-LEVEL-1
+let f: Set<Integer> = 1 -- error: E-LEVEL-1
 let g: Map = 1 -- error: E-LEVEL-1
 let h: console = 1 -- error: TY007

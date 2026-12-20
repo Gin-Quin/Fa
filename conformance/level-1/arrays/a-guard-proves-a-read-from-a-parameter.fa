@@ -1,0 +1,16 @@
+function at = (items: Array<Integer>, index: Integer): Integer? => {
+	if index >= 0 and index < items.length {
+		return items[index]
+	}
+	none
+}
+
+let scores = [10, 20, 30]
+for index in 0..scores.length {
+	console.log(scores[index])
+}
+-- prints: 10
+-- prints: 20
+-- prints: 30
+console.log(at(scores, 2), at(scores, 3), at([], 0))
+-- prints: 30 none none

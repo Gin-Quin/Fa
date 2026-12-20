@@ -56,7 +56,7 @@ pub struct Value {
 	pub expression: Expression,
 	/// When a read leaves a smaller union, tests still address the original positions.
 	pub narrowed_from: Option<Box<(UnionId, Side)>>,
-	/// The interval of an integer, Boolean or union position. `None` means the range of its type.
+	/// The interval of an integer, Boolean, array length or union position. `None` means the range of its type.
 	pub interval: Option<Interval>,
 	/// The immutable value and exact offset, when known.
 	pub origin: Option<Origin>,
@@ -179,7 +179,7 @@ impl Value {
 		own.unwrap_or_else(|| Condition::holds(self.side()))
 	}
 
-	/// The value of an integer or of a Boolean that is a constant.
+	/// The exact value of this side, when known.
 	pub fn constant(&self) -> Option<i128> {
 		self.interval
 			.filter(|interval| interval.minimum == interval.maximum)

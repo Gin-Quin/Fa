@@ -1,0 +1,15 @@
+mutable numbers = [10, 20]
+mutable index = 0
+let pair = [numbers[index], do {
+	index = 1
+	numbers[index]
+}]
+console.log(pair)
+-- prints: [10, 20]
+console.log(numbers[do {
+	console.log("index")
+	numbers = [30]
+	1
+}], numbers)
+-- prints: index
+-- prints: 20 [30]

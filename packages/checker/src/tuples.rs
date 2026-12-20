@@ -112,8 +112,7 @@ impl<'tree> Checker<'tree> {
 		None
 	}
 
-	/// `pair[0]`: the item at a position written as an integer literal, so that its type is
-	/// known. An index of any other value is the index of an array.
+	/// Read the collection before checking the index.
 	pub fn item(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -121,17 +120,27 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let tuple = self.operand(body, target, Wants::Operand)?;
-		self.item_of(tuple, index, span)
+		let value = self.operand(body, target, Wants::Operand)?;
+		self.item_of(body, value, index, span)
 	}
 
-	/// The item of a tuple value at the position written by `index`.
-	pub fn item_of(&mut self, tuple: Value, index: usize, span: SourceSpan) -> Option<Value> {
-		let tuple = self.present(tuple, "[…]")?;
-		let id = match tuple.value_type() {
+	/// A tuple position or a proven array index.
+	pub fn item_of(
+		&mut self,
+		body: &mut Body<'tree>,
+		value: Value,
+		index: usize,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let value = self.present(value, "[…]")?;
+		let id = match value.value_type() {
+			Type::Array(id) => return self.array_item(body, value, id, index, span),
 			Type::Object(id) if self.types.is_tuple(id) => id,
 			_ => {
-				self.later(later("an index of a value that is not a tuple", 1), span);
+				self.later(
+					later("an index of a value that is not a tuple or array", 1),
+					span,
+				);
 				return None;
 			}
 		};
@@ -140,7 +149,7 @@ impl<'tree> Checker<'tree> {
 		let (code, problem) = match syntax::view(self.tree, index) {
 			View::Integer(literal) => match literal.to_i128().map(usize::try_from) {
 				Some(Ok(position)) if position < count => {
-					return Some(self.field_at(tuple, id, position, span));
+					return Some(self.field_at(value, id, position, span));
 				}
 				_ => (
 					codes::INDEX_OUTSIDE,

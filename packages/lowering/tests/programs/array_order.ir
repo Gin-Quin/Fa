@@ -1,0 +1,16 @@
+file "array_order.fa"
+entry %entry
+
+function %entry(): Void {
+	local numbers: Array<Int53> = array(10, 20)
+	local index: Int53 = 0
+	local %0: Int53 = numbers[index]
+	index = 1
+	local pair: Array<Int53> = array(%0, numbers[index])
+	local position: { value: Integer<0, 1> } = record(0)
+	local %1: Integer<0, 1> = position.value
+	local %2: Int53 = numbers[%1]
+	local %3: Array<Int53> = numbers
+	numbers = array(30)
+	call console.log(%2, %3[0], pair)
+}

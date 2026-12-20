@@ -67,6 +67,8 @@ fn equality_condition(checker: &Checker, left: &Value, right: &Value) -> Option<
 		(Type::Union(_), Type::Union(_)) => return None,
 		(Type::Union(union), other) => (left, union, other),
 		(other, Type::Union(union)) => (right, union, other),
+		// Equal lengths do not imply equal items.
+		(Type::Array(_), Type::Array(_)) => return None,
 		_ => {
 			Interval::of_type(left.value_type())?;
 			Interval::of_type(right.value_type())?;

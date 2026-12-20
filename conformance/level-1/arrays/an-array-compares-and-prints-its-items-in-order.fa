@@ -1,0 +1,13 @@
+let names = ["Ada", "Grace"]
+let users = [{ name = "Ada" }, { name = "Grace" }]
+let maybe: Array<Integer?> = [none, 3]
+let mixed = [1, "a"]
+let empty: Array<Integer> = []
+console.log("{names}", names != ["Grace", "Ada"])
+-- prints: ["Ada", "Grace"] true
+console.log(users, users == [{ name = "Ada" }, { name = "Grace" }])
+-- prints: [{ name = "Ada" }, { name = "Grace" }] true
+console.log(maybe, maybe == [none, 3])
+-- prints: [none, 3] true
+console.log("{mixed}", mixed != [2, "a"], empty)
+-- prints: [1, "a"] true []

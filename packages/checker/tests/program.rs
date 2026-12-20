@@ -743,3 +743,11 @@ fn diagnostics_name_complete_unions_and_individual_members() {
 	));
 	assert!(message.starts_with("`Shape.Labelled` is not handled"));
 }
+
+#[test]
+fn an_unproven_index_suggests_the_missing_guard() {
+	let (text, message) =
+		pointed_text("function at = (items: Array<Integer>, index: UInt8) => items[index]");
+	assert_eq!(text, "index");
+	assert!(message.contains("if index < items.length"), "{message}");
+}

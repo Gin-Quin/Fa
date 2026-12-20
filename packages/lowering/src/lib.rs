@@ -11,7 +11,8 @@ use fa_checker::checked::{
 use fa_checker::{SourceMap, SourceSpan};
 use fa_ir::{
 	BinaryOperator, Block, Call, Callee, Constant, Field, Function, FunctionId, Label, Local,
-	LocalId, Location, Operand, Overflow, Place, Program, Range, Statement, UnaryOperator, Value,
+	LocalId, Location, Operand, Overflow, PathStep, Place, Program, Range, Statement,
+	UnaryOperator, Value,
 };
 
 mod order;
@@ -177,6 +178,9 @@ impl Builder<'_> {
 				alternatives.dedup();
 				fa_ir::Type::union(alternatives)
 			}
+			Type::Array(id) => {
+				fa_ir::Type::Array(Box::new(self.value_type(self.context.types.item_type(id))))
+			}
 			Type::Object(object) => {
 				let fields = self.context.types.fields(object).iter();
 				fa_ir::Type::Record(
@@ -314,8 +318,7 @@ impl Builder<'_> {
 			// can change it. Then the ordinary declaration saves its initial value.
 			if let checked::Statement::Declare { local, value } = statement
 				&& self.source[local.0 as usize].is_binding
-				&& let Some(subject) = order::root(value)
-				&& !order::block_writes(block, subject)
+				&& !order::depends_on(value, &|subject| order::block_writes(block, subject))
 			{
 				let place = self.place(value);
 				self.bindings.insert(*local, place);
@@ -575,7 +578,7 @@ impl Builder<'_> {
 	fn before<'later>(
 		&mut self,
 		first: &Expression,
-		later: impl IntoIterator<Item = &'later Expression>,
+		later: impl IntoIterator<Item = &'later Expression> + Clone,
 	) -> Operand {
 		if let ExpressionKind::Template(parts) = &first.kind
 			&& let [TemplatePart::Expression(part)] = parts.as_slice()
@@ -584,18 +587,19 @@ impl Builder<'_> {
 			return self.before(part, later);
 		}
 		self.preserve(first, |local| {
-			later.into_iter().any(|next| order::writes(next, local))
+			later
+				.clone()
+				.into_iter()
+				.any(|next| order::writes(next, local))
 		})
 	}
 
 	fn preserve(
 		&mut self,
 		expression: &Expression,
-		written: impl FnOnce(checked::LocalId) -> bool,
+		written: impl Fn(checked::LocalId) -> bool,
 	) -> Operand {
-		if let Some(local) = order::root(expression)
-			&& written(local)
-		{
+		if order::depends_on(expression, &written) {
 			return self.expression(expression, Destination::Temporary);
 		}
 		self.operand(expression)
@@ -647,7 +651,9 @@ impl Builder<'_> {
 				data.as_ref().map(|value| self.operand(value)),
 			),
 			Object(fields) => self.record(fields),
-			Field { .. } => Value::Use(Operand::Place(self.place(expression))),
+			Array(items) => Value::Array(self.operands(items, false)),
+			Length(array) => unary(UnaryOperator::Length, self.operand(array)),
+			Field { .. } | Index { .. } => Value::Use(Operand::Place(self.place(expression))),
 			Call { callee, arguments } => Value::Call(self.call(*callee, arguments)),
 			Template(parts) => return self.template(parts, destination),
 			Comparison { first, rest } => {
@@ -783,7 +789,7 @@ impl Builder<'_> {
 		place.push_field(record.offset + field);
 	}
 
-	/// The place that a read of a field selects: a field of a local, read where it is, even
+	/// The place that a read selects: a field or item of a local, read where it is, even
 	/// through a union narrowed to a record, or else a field of a temporary.
 	fn place(&mut self, expression: &Expression) -> Place {
 		match &expression.kind {
@@ -791,6 +797,21 @@ impl Builder<'_> {
 			ExpressionKind::Field { object, field } => {
 				let mut place = self.place(object);
 				self.select(&mut place, object.value_type, *field);
+				place
+			}
+			ExpressionKind::Index { array, index } => {
+				let Operand::Place(mut place) = self.before(array, [index.as_ref()]) else {
+					unreachable!("an array is never a constant")
+				};
+				let mut operand = self.operand(index);
+				if matches!(&operand, Operand::Place(place) if !place.path.is_empty()) {
+					operand = self.write(
+						Destination::Temporary,
+						index.value_type,
+						Value::Use(operand),
+					);
+				}
+				place.path.push(PathStep::Index(operand));
 				place
 			}
 			_ => match self.expression(expression, Destination::Temporary) {
@@ -833,23 +854,29 @@ impl Builder<'_> {
 		}
 	}
 
-	fn call(&mut self, callee: checked::Callee, mut remaining: &[Expression]) -> Call {
+	fn call(&mut self, callee: checked::Callee, arguments: &[Expression]) -> Call {
 		use checked::Builtin::*;
 		let callee = match callee {
 			checked::Callee::Function(function) => Callee::Function(FunctionId(function.0)),
 			checked::Callee::Builtin(ConsoleLog) => Callee::Builtin(fa_ir::Builtin::ConsoleLog),
 			checked::Callee::Builtin(ConsoleError) => Callee::Builtin(fa_ir::Builtin::ConsoleError),
 		};
-		let mut arguments = Vec::new();
+		let arguments = self.operands(arguments, matches!(callee, Callee::Builtin(_)));
+		Call { callee, arguments }
+	}
+
+	fn operands(&mut self, mut remaining: &[Expression], printed: bool) -> Vec<Operand> {
+		let mut arguments = Vec::with_capacity(remaining.len());
 		while let Some((first, rest)) = remaining.split_first() {
 			let operand = self.before(first, rest);
-			arguments.push(match callee {
-				Callee::Builtin(_) => self.printed(first.value_type, operand),
-				Callee::Function(_) => operand,
+			arguments.push(if printed {
+				self.printed(first.value_type, operand)
+			} else {
+				operand
 			});
 			remaining = rest;
 		}
-		Call { callee, arguments }
+		arguments
 	}
 
 	fn invert(&mut self, operand: Operand) -> Operand {

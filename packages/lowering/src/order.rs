@@ -8,11 +8,14 @@ pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
 	let changes = |value: &Expression| writes(value, local);
 	match &expression.kind {
 		Integer(_) | Float(_) | Boolean(_) | String(_) | None | Local(_) | Is { .. } => false,
-		Negate { operand, .. } | Not(operand) | ToFloat(operand) | ToInteger(operand) => {
-			changes(operand)
-		}
+		Negate { operand, .. }
+		| Not(operand)
+		| Length(operand)
+		| ToFloat(operand)
+		| ToInteger(operand) => changes(operand),
 		Tag(_, data) => data.as_deref().is_some_and(changes),
 		Field { object, .. } => changes(object),
+		Index { array, index } => changes(array) || changes(index),
 		Object(parts) => parts.iter().any(|part| changes(part.evaluated())),
 		Arithmetic { left, right, .. }
 		| Concatenate { left, right }
@@ -22,7 +25,7 @@ pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
 		Comparison { first, rest } => {
 			changes(first) || rest.iter().any(|(_, value)| changes(value))
 		}
-		Call { arguments, .. } => arguments.iter().any(changes),
+		Call { arguments, .. } | Array(arguments) => arguments.iter().any(changes),
 		Template(parts) => parts
 			.iter()
 			.any(|part| matches!(part, TemplatePart::Expression(value) if changes(value))),
@@ -41,12 +44,19 @@ pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
 	}
 }
 
-/// The local whose place an expression reads: a local, or a field below one.
-pub(super) fn root(expression: &Expression) -> Option<LocalId> {
+/// A place depends on its root local and on any local it uses as an index.
+pub(super) fn depends_on(expression: &Expression, written: &impl Fn(LocalId) -> bool) -> bool {
 	match &expression.kind {
-		ExpressionKind::Local(local) => Some(*local),
-		ExpressionKind::Field { object, .. } => root(object),
-		_ => None,
+		ExpressionKind::Local(local) => written(*local),
+		ExpressionKind::Field { object, .. } => depends_on(object, written),
+		ExpressionKind::Index { array, index } => {
+			depends_on(array, written) || depends_on(index, written)
+		}
+		ExpressionKind::Do(block) => block
+			.result
+			.as_ref()
+			.is_some_and(|result| depends_on(result, written)),
+		_ => false,
 	}
 }
 

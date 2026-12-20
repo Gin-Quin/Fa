@@ -56,13 +56,17 @@ impl Interval {
 		Interval { minimum, maximum }
 	}
 
-	/// The values of an integer or Boolean, or the positions of a union's alternatives.
+	/// Scalar values, array lengths and positions of union alternatives.
 	pub fn of_type(value_type: Type) -> Option<Self> {
 		match value_type {
 			Type::Integer(integer) => Some(Interval::of(integer)),
 			Type::Enumeration(id) => Some(Interval {
 				minimum: id.minimum.into(),
 				maximum: id.maximum.into(),
+			}),
+			Type::Array(_) => Some(Interval {
+				minimum: 0,
+				maximum: 1 << 48,
 			}),
 			Type::Union(union) => Some(Interval {
 				minimum: 0,

@@ -1,0 +1,24 @@
+file "array_sum.fa"
+entry %entry
+
+function sum(items: Array<Int53>): Int53 {
+	local total: Int53 = 0
+	local index: Int53 = 0
+	local %0: Int53 = length(items)
+	loop @0 {
+		local %1: Boolean = less(index, %0)
+		local %2: Boolean = not(%1)
+		if %2 {
+			break @0
+		}
+		total = add(total, items[index]) or stop "Integer" at 4:3
+		index = add(index, 1)
+	}
+	return total
+}
+
+function %entry(): Void {
+	local %0: Array<Int53> = array(1, 2, 3)
+	local %1: Int53 = call sum(%0)
+	call console.log(%1)
+}

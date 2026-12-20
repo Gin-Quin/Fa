@@ -93,6 +93,7 @@ pub enum Type {
 	/// An object: its fields in order, held by [`Types`]. A tuple is an object whose fields are
 	/// named by their positions, `0`, `1`, … ([`Types::is_tuple`]).
 	Object(ObjectId),
+	Array(ArrayId),
 	Tagged(TaggedId),
 	/// The type of an expression that gives no value.
 	Void,
@@ -179,6 +180,10 @@ impl Tagged {
 	}
 }
 
+/// The position of an array's item type in [`Types`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ArrayId(u32);
+
 /// The position of an object type in [`Types`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ObjectId(u32);
@@ -213,7 +218,7 @@ impl Field {
 	}
 }
 
-/// One entry per enumeration, literal, named union member, union or object type.
+/// One entry per enumeration, literal, named union member, union, array or object type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Types {
 	enumerations: Vec<Enumeration>,
@@ -221,6 +226,7 @@ pub struct Types {
 	literals: Vec<String>,
 	unions: Vec<Vec<Type>>,
 	objects: Vec<Vec<Field>>,
+	arrays: Vec<Type>,
 }
 
 /// Only a join can use structural acceptance to combine distinct records.
@@ -248,6 +254,7 @@ impl Types {
 			Type::Integer(_) | Type::Float | Type::Enumeration(_) => Kind::Number,
 			Type::Boolean => Kind::Boolean,
 			Type::String | Type::Literal(_) => Kind::String,
+			Type::Array(_) => Kind::Tuple,
 			Type::Object(id) if self.is_tuple(id) => Kind::Tuple,
 			Type::Object(_) => Kind::Object,
 			Type::Tagged(id) => Kind::Tagged(id),
@@ -321,6 +328,9 @@ impl Types {
 				.any(|&item| self.accepts_with(item, given, integers)),
 			(Type::Integer(expected), Type::Integer(given)) => integers(expected, given),
 			(Type::String, Type::Literal(_)) => true,
+			(Type::Array(expected), Type::Array(given)) => {
+				self.accepts(self.item_type(expected), self.item_type(given))
+			}
 			(Type::Object(expected), Type::Object(given)) => {
 				let tuple = self.is_tuple(expected);
 				if tuple != self.is_tuple(given) {
@@ -416,7 +426,7 @@ impl Types {
 		source: UnionSource,
 	) -> Type {
 		let absorbs = |first, second| match (source, first) {
-			(UnionSource::Written, Type::Object(_)) => first == second,
+			(UnionSource::Written, Type::Object(_) | Type::Array(_)) => first == second,
 			_ => self.accepts(first, second),
 		};
 		let mut alternatives = Vec::new();
@@ -442,6 +452,14 @@ impl Types {
 
 	pub fn alternatives(&self, union: UnionId) -> &[Type] {
 		&self.unions[union.index as usize]
+	}
+
+	pub fn array(&mut self, item: Type) -> Type {
+		Type::Array(ArrayId(position_of(&mut self.arrays, item)))
+	}
+
+	pub fn item_type(&self, array: ArrayId) -> Type {
+		self.arrays[array.0 as usize]
 	}
 
 	/// The identifier of the object type with these fields, in this order.
@@ -697,6 +715,13 @@ pub enum ExpressionKind {
 	Tag(TaggedId, Option<Box<Expression>>),
 	/// An object literal: its parts, in the written order.
 	Object(Vec<ObjectPart>),
+	Array(Vec<Expression>),
+	Length(Box<Expression>),
+	/// An item whose index is proven in bounds.
+	Index {
+		array: Box<Expression>,
+		index: Box<Expression>,
+	},
 	/// A field, tuple item or member data (position zero).
 	Field {
 		object: Box<Expression>,

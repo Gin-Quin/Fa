@@ -579,6 +579,13 @@ impl<'tree> Checker<'tree> {
 	pub fn writable_path(&mut self, expression: &Expression) -> Option<FieldPath> {
 		match &expression.kind {
 			ExpressionKind::Local(_) => Some(Vec::new()),
+			ExpressionKind::Index { .. } | ExpressionKind::Length(_) => {
+				self.later(
+					later("assignment to an array item or length", 1),
+					expression.span,
+				);
+				None
+			}
 			ExpressionKind::Field { object, field } => {
 				let mut path = self.writable_path(object)?;
 				if let Type::Object(id) = object.value_type
@@ -641,9 +648,9 @@ impl<'tree> Checker<'tree> {
 			} else {
 				(checker.operand(body, first, Wants::Operand)?, names)
 			};
-			names
-				.iter()
-				.try_fold(value, |value, &name| checker.step(value, Step::Field(name)))
+			names.iter().try_fold(value, |value, &name| {
+				checker.step(body, value, Step::Field(name))
+			})
 		})
 	}
 
@@ -684,7 +691,7 @@ impl<'tree> Checker<'tree> {
 			let value = checker.local_value(body, local, left_span)?;
 			let value = path
 				.iter()
-				.try_fold(value, |value, &(_, step)| checker.step(value, step))?;
+				.try_fold(value, |value, &(_, step)| checker.step(body, value, step))?;
 			match rest {
 				[] => Some(value),
 				_ => checker.safe_read(body, value, rest),
@@ -711,8 +718,8 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
-	/// One step of a path on a value: the field that a name reads, or an item of a tuple.
-	fn step(&mut self, value: Value, step: Step) -> Option<Value> {
+	/// One step of a path on a value: the field that a name reads, or an item.
+	fn step(&mut self, body: &mut Body<'tree>, value: Value, step: Step) -> Option<Value> {
 		match step {
 			Step::Field(name) => match syntax::view(self.tree, name) {
 				View::Name(name) => self.field(value, name),
@@ -725,7 +732,7 @@ impl<'tree> Checker<'tree> {
 			},
 			Step::Item { index, node } => {
 				let span = SourceSpan::new(value.span().start, self.span(node).end);
-				self.item_of(value, index, span)
+				self.item_of(body, value, index, span)
 			}
 		}
 	}
@@ -737,6 +744,7 @@ impl<'tree> Checker<'tree> {
 		let span = SourceSpan::new(object.span().start, name.span().end);
 		let text = self.text(name);
 		match object.value_type() {
+			Type::Array(_) if text == "length" => return Some(self.length(object, span)),
 			Type::Object(id) => {
 				if let Some((position, _)) = Field::find(self.types.fields(id), text) {
 					return Some(self.field_at(object, id, position, span));

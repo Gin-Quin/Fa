@@ -1,0 +1,16 @@
+function keep = (items: Array<Integer>): Array<Integer>
+	ensures result.length == items.length
+=> items
+
+function first = (items: Array<Integer>): Integer
+	where items.length > 0
+=> items[0]
+
+function test = (items: Array<Integer>, index: Integer) => {
+	let held = keep(items)
+	let valid = 0 <= index and index < items.length
+	if valid {
+		console.log(held[index], first(held))
+	}
+}
+test([10], 0)

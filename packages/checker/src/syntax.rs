@@ -99,6 +99,7 @@ pub enum View<'tree> {
 	},
 	/// `a.b.c`: the first operand is an expression, the others are names.
 	Access(&'tree [usize]),
+	List(&'tree [usize]),
 	/// `(a, b)`, or `a, b` without its parentheses.
 	Tuple {
 		items: &'tree [usize],
@@ -303,6 +304,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			view
 		}
 		Node::Access { operands } if !operands.is_empty() => View::Access(operands),
+		Node::List { items } => View::List(items),
 		Node::Tuple { items } => View::Tuple {
 			items,
 			is_grouped: index != written,
@@ -669,6 +671,11 @@ pub fn refused_in_contract<'signature>(
 					return Some(span(tree, index));
 				}
 			}
+			Node::Access { operands }
+				if let &[base, field] = operands.as_slice()
+					&& let Node::Identifier { name } = expression(base)
+					&& matches!(parameter_type(*name), Some(Type::Array(_)))
+					&& matches!(expression(field), Node::Identifier { name } if tree.name(*name) == "length") => {}
 			Node::Integer(_) | Node::Boolean(_) => {}
 			Node::FunctionCall {
 				function,
@@ -819,7 +826,6 @@ fn later_construct(node: &Node) -> Later {
 	match node {
 		Node::BigInteger(_) => later("a big integer", 1),
 		Node::Percentage { .. } => later("a percentage", 1),
-		Node::List { .. } => later("an array", 1),
 		Node::TuplePattern { .. } => later("a tuple pattern", 1),
 		Node::For {
 			is_compile_time: false,

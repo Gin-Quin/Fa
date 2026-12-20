@@ -1,0 +1,3 @@
+let array = [1, 2, 3]
+let value: Integer<min = 4> = 4
+let x = array[value] -- error: CL060

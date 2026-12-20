@@ -1,0 +1,8 @@
+let empty = [] -- error: CL001
+let mixed = [1, 2.5] -- error: TY040
+let wrong: Array<Integer> = [1, "two"] -- error: E-TYPE-1
+let order = [1] < [2] -- error: E-CMP-2
+let compare = [1] == ["x"] -- error: E-CMP-1
+type Conflict = Tuple<Integer, String> | Array<Integer> -- error: TY040
+type Two = Array<Int8> | Array<Integer> -- error: TY040
+let missing = [console.log("void")] -- error: E-DECL-9

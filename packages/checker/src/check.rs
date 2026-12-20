@@ -317,6 +317,10 @@ impl<'tree> Checker<'tree> {
 			if let ("Optional", [inner]) = (name, arguments) {
 				return self.written_optional(*inner, span);
 			}
+			if let ("Array", [item]) = (name, arguments) {
+				let item = self.written_type(*item, false)?;
+				return Some(self.types.array(item));
+			}
 			if name == "Tuple" {
 				return self.tuple_type(arguments, span);
 			}
@@ -454,6 +458,8 @@ impl<'tree> Checker<'tree> {
 					}
 				}
 				(Type::Object(_), Type::Object(_)) => "both are tuples",
+				(Type::Array(_), Type::Array(_)) => "both are arrays",
+				(Type::Array(_), _) | (_, Type::Array(_)) => "arrays and tuples share a kind",
 				(Type::Integer(_), Type::Integer(_)) => "their ranges overlap",
 				_ => "both are numbers",
 			};

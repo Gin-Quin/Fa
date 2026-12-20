@@ -63,8 +63,9 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 16 | Errors, part 2: built-in errors, unproven `//` `%%` `**`, narrowing conversions | Operations that throw | |
 | 17a | Enumerations in the IR and the engines | `Type::Enumeration` with integer values | Implemented on 2026-12-20 in the [IR and interpreter](../intermediate-representation.md#enumerations) and [JavaScript](../javascript-output.md#enumerations) |
 | 17b | Enumerations in the checker and the lowering | Nothing | Implemented on 2026-12-20 in the [checker](../checker.md#522-enumerations) and [lowering](../lowering.md#3-expressions) |
-| 18a | Arrays in the IR and the engines | `Array<T>`, `array`, `length`, proven index steps, equality and printing | Implemented on 2026-12-20 in the [IR and interpreter](../intermediate-representation.md#arrays) and [JavaScript](../javascript-output.md#arrays) |
-| 18b | Arrays in the checker and the lowering | The arrays of 18a, tests for unproven indices and `get` | |
+| 18a | Arrays in the IR and the engines | `Array<T>`, `array`, `length`, proven index steps, equality and printing | Landed on 2026-12-20 in the [IR and interpreter](../intermediate-representation.md#arrays) and [JavaScript](../javascript-output.md#arrays) |
+| 18b1 | Arrays in the checker and the lowering | Types, literals, lengths, proven reads, equality and printing | Implemented on 2026-12-20 in the [checker](../checker.md#524-arrays) and [lowering](../lowering.md#3-expressions) |
+| 18b2 | Array access and update | Item assignment, negative indices, `get` and an unproven index that throws `IndexError` | |
 | 19 | `for` over an array | Nothing: an index loop | |
 | 20 | Arrays, part 2: `push`, `pop`, `insert`, slicing, `while let` | Built-in array operations | |
 | 21 | `Range` values | Nothing: a built-in record | |
@@ -75,7 +76,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 26 | Tests: `test` blocks and `fa test` | Test entries | |
 | 27 | `BigInt` and `Percentage`, if they belong to this level | Big integers | |
 
-Reasons of the order: the ranges and their facts come first because every later proof uses them (divisors, indices, narrowing). `//` with a proven divisor does not wait for errors. Optionals come before objects (an optional field defaults to `none`) and are the smallest union. `when` starts on simple values and each later type adds its patterns. Errors need records, tags and `when`. Arrays need optionals and errors, and a decision on ownership.
+Reasons of the order: the ranges and their facts come first because every later proof uses them (divisors, indices, narrowing). `//` with a proven divisor does not wait for errors. Optionals come before objects (an optional field defaults to `none`) and are the smallest union. `when` starts on simple values and each later type adds its patterns. Errors need records, tags and `when`. Unproven array reads need errors and `get` needs optionals.
 
 ## Questions to settle
 
@@ -89,6 +90,6 @@ The documentation leaves these open. Each one blocks the slice named, not the on
 | Where do `do`, `loop` as a value, `is in`, string operations, `BigInt` and `Percentage` belong? The level table does not name them. | 5, 22, 27 |
 | How does an error that leaves the program print? [Decided](../intermediate-representation.md#34-failures) on 2026-12-20. `error: ` and the text `to_text` gives the error, then the status 1. | — |
 | How do built-in errors print? [Named union members](../intermediate-representation.md#tagged-types) print their tag and data. [Enumeration members](../intermediate-representation.md#enumerations) print their names. | 16 |
-| What does an array do before ownership exists (level 3): copy on every store, or refuse what level 3 will refuse? | 18 to 20 |
+| What does an array do before ownership exists (level 3): copy on every store, or refuse what level 3 will refuse? [Decided by Fable on 2026-12-20](../checker.md#524-arrays). Every store copies the value. Engines may share storage while no change is observable. Level 3 will ask for `copy` where a second owner appears. | — |
 | Can an `Int64` above 2^53 pass as an `Integer` on JavaScript? | 25 |
 | Do default arguments belong to level 1 or 2? Two design notes disagree. | — |

@@ -1,0 +1,10 @@
+let grid = [[1, 2], [3]]
+let mixed = [1, "a"]
+let union: Array<Integer | String> = mixed
+let heroes = [{ name = "Ada", power = 9 }]
+let people: Array<{ name: String }> = heroes
+let maybe = [1, none, 2]
+if [1] == [2] {
+	console.log("same")
+}
+console.log(grid[0].length, union, maybe, heroes != people)

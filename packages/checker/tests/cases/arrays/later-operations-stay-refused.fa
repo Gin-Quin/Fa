@@ -1,0 +1,16 @@
+mutable scores = [100, 90, 80]
+scores[1] = 95 -- error: E-LEVEL-1
+scores.length = 2 -- error: E-LEVEL-1
+console.log(scores[-1]) -- error: E-LEVEL-1
+console.log(scores.get(1)) -- error: E-LEVEL-1
+console.log(scores[1..2]) -- error: E-LEVEL-1
+scores.push(3) -- error: E-LEVEL-1
+scores.map( -- error: E-LEVEL-1
+	(item) => item -- error: E-LEVEL-1
+)
+for item in scores { -- error: E-LEVEL-1
+	console.log(item)
+}
+let [first, second] = scores -- error: E-LEVEL-1
+let buffer = Array<Integer>.from([1]) -- error: E-LEVEL-1
+let unique: Set<Integer> = [1, 2] -- error: E-LEVEL-1

@@ -430,3 +430,9 @@ fn a_chain_of_signatures_needed_by_defaults_is_bounded() {
 	));
 	assert_refused(&source);
 }
+
+#[test]
+fn nested_array_literals_fit_the_test_thread() {
+	let source = format!("let nested = {}1{}\n", "[".repeat(100), "]".repeat(100));
+	assert_accepted(&source);
+}

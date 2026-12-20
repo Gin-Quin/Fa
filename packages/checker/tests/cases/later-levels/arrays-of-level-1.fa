@@ -1,3 +1,0 @@
-let numbers = [1, 2, 3] -- error: E-LEVEL-1
-let pair = (1, "one")
-console.log(pair[0])

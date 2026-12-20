@@ -1,0 +1,16 @@
+type Scores = Array<Int8>
+function empty = (): Scores => []
+function count = (values: Scores): Integer => values.length
+let bytes: Scores = [1, 2]
+let numbers: Array<Integer> = bytes
+let groups: Array<Scores> = [[], [3]]
+let box: { items: Scores } = { items = [] }
+let pair: Tuple<Boolean, Scores> = (true, [])
+let chosen: Scores | String = []
+let floats: Array<Float> = [1, 2.5]
+let names: Array<{ name: String }> = [{ name = "Ada" }]
+let optional: Array<Integer?> = [none, 3]
+console.log(count([]), empty(), groups, box.items.length, pair[1], chosen, floats)
+console.log(names[0].name, optional, numbers == bytes, "{numbers}")
+let bound: Integer<min = 0, max = 281474976710656> = empty().length
+console.log(bound)

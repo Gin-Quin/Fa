@@ -5,6 +5,11 @@ pub const LATER_LEVEL: &str = "E-LEVEL-1";
 /// Code that nests deeper than `checked::MAXIMUM_DEPTH`.
 pub const DEPTH_LIMIT: &str = "E-LIMIT-1";
 
+/// An empty list literal without an expected array type.
+pub const EMPTY_ARRAY: &str = "CL001";
+/// An index proven outside its array.
+pub const ARRAY_INDEX_OUTSIDE: &str = "CL060";
+
 /// A condition, or an operand of `not`, `and` or `or`, that is not a `Boolean`.
 pub const NOT_BOOLEAN: &str = "E-BOOL-1";
 /// `==`, `!=` or an ordering between values of different types.

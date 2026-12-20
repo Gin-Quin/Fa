@@ -1,0 +1,7 @@
+let empty: Array<Integer> = []
+let grid = [[1, 2], [3]]
+let users = [{ name = "Ada" }, { name = "Grace" }]
+let row = grid[0]
+if row.length > 1 {
+	console.log(row[1], users[0].name, empty)
+}

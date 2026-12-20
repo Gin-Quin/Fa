@@ -180,3 +180,23 @@ What the slices taught:
 - **`??` beside `||` is a syntax error in JavaScript.** The printer ranks `??` below `||`, so each one stands in parentheses inside the other, whatever tree the translator builds.
 
 The workspace passes 736 tests.
+
+## 2026-12-20 — Optionals narrow, records reach the engines
+
+Four slices landed: narrowing of optionals with `??`, records in the IR and the two engines, their equality and printing, and the sharing of records in JavaScript.
+
+**Narrowing.** After `if value is none { return }`, `value + 1` is accepted. A test, an assignment, an early exit, an `assert` and the condition of a `while` all say whether an optional holds a value. `left ?? right` evaluates its right side only when the left side is `none`.
+
+**Records.** `Type::Record` holds named fields in order, `record(a, b)` builds one, and a place, a local with a path of fields, is read and assigned. A record is a value: a copy never sees a later change. Two records compare field by field and print as `{ x = 1, y = 2 }`.
+
+What the slices taught:
+
+- **The presence of an optional is a value the facts already know how to follow.** It is a number between 0 and 1, like a Boolean. Giving an optional that interval was enough for the declarations, the joins, the loops, the tests and the saved tests: `facts.rs` did not change. A read whose presence is proved has the inner type, and every rule about it follows from that type.
+- **A proof is only as good as the place where it is verified.** A `T?` goes where a `T` is expected on the word of the checker, and the interpreter verifies it at the store. The first design of places stopped a path at an optional, so a field of a narrowed optional needed a copy into a local of the inner type: a second name in JavaScript for a read, a copy in and a copy back for an assignment. A field step expects a record, so it now follows the rule of optionals, and the interpreter verifies the presence at the step.
+- **JavaScript copies a record only where a change could be seen.** Copying at every store was correct and wrote `{...point}` where no developer would. Two properties of each local, read from the whole function, decide: whether one of its fields is assigned, and whether a `return` gives it. The rule is sound because of two rules of the IR that came before it: a function never assigns a field through a parameter, and a call never copies its arguments.
+- **A fold must know what it removes.** The presentation folded a temporary into the copy that read it and dropped the copy, which was right while every initializer was a new value. Once an initializer can share, the copy must stay around a place. The review of the first slice saw it before the second slice could break it.
+- **An operand that is a constant or a place can be written twice.** The equality of two records is written in place, `a.x === b.x && a.y === b.y`, with no helper, because reading a field again evaluates nothing. Only the quoting of a string inside a printed record needs one.
+- **A refusal is a special case too.** The validator refused a record without `none` beside `none`, while it let an integer through. Letting any value compare with `none` removed a branch from the validator and a sentence from the design.
+- **The next engineer reads the last slice.** Two faults of the optionals in the checker were found by the engineer of narrowing, reading the code: integer arithmetic written into an optional local, and the arguments of a call matched with the parameters of a clause by the types of the arguments.
+
+The workspace passes 739 tests.

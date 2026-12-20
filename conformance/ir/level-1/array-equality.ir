@@ -1,0 +1,25 @@
+-- prints: true false true false
+-- prints: true true false
+file "main.fa"
+entry main
+
+function main(): Void {
+	local a: Array<Int53> = array(1, 2)
+	local b: Array<Int8> = array(1, 2)
+	local c: Array<Int53> = array(1)
+	local d: Array<Int53> = array(2, 1)
+	local same: Boolean = equal(a, b)
+	local shorter: Boolean = equal(a, c)
+	local order: Boolean = not_equal(a, d)
+	local empty: Array<Int53> = array()
+	local different: Boolean = not_equal(empty, empty)
+	call console.log(same, shorter, order, different)
+	local grid: Array<Array<Int53>> = array(a, b)
+	local other: Array<Array<Int53>>? = array(b, a)
+	local before: Boolean = equal(grid, other)
+	other[1][0] = 3
+	local after: Boolean = not_equal(grid, other)
+	local floats: Array<Float64> = array(NaN)
+	local reflexive: Boolean = equal(floats, floats)
+	call console.log(before, after, reflexive)
+}

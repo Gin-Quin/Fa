@@ -284,11 +284,9 @@ impl Builder<'_> {
 	/// The type of a place: the type of its local, then of each field it selects.
 	fn place_type(&self, place: &Place) -> &fa_ir::Type {
 		let local = &self.locals[place.local.0 as usize].value_type;
-		place.path.iter().fold(local, |current, &position| {
-			match current.field_step(position) {
-				Some((record, index)) => &record.fields[index].value_type,
-				_ => current,
-			}
+		place.path.iter().fold(local, |current, step| {
+			step.resolve(current)
+				.map_or(current, |(_, selected)| selected)
 		})
 	}
 
@@ -748,7 +746,7 @@ impl Builder<'_> {
 			.records()
 			.find(|record| record.kind() == kind)
 			.unwrap();
-		place.path.push(record.offset + field);
+		place.push_field(record.offset + field);
 	}
 
 	/// The place that a read of a field selects: a field of a local, read where it is, even

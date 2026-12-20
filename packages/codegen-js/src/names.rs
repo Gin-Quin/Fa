@@ -80,8 +80,8 @@ fn collect_tags(value_type: &Type, tags: &mut BTreeSet<String>) {
 		if let Kind::Tagged(tag) = record.kind() {
 			tags.insert(tag.into());
 		}
-		for field in record.fields {
-			collect_tags(&field.value_type, tags);
+		for (_, value_type) in record.slots(1) {
+			collect_tags(value_type, tags);
 		}
 	}
 }
@@ -103,7 +103,7 @@ impl Names {
 		let functions: Vec<String> = program
 			.functions
 			.iter()
-			.map(|function| free(&function.name, &taken))
+			.map(|function| free(&function.name, |name| taken.contains(name)))
 			.collect();
 		taken.extend(functions.iter().cloned());
 		let locals = program
@@ -113,7 +113,7 @@ impl Names {
 				function
 					.locals
 					.iter()
-					.map(|local| free(&local.name, &taken))
+					.map(|local| free(&local.name, |name| taken.contains(name)))
 					.collect()
 			})
 			.collect();
@@ -141,6 +141,16 @@ impl Names {
 		&self.functions[function.index()]
 	}
 
+	/// An array comparison can also read a local of the enclosing function.
+	pub fn parameter(&self, function: FunctionId, name: &str, depth: usize) -> String {
+		let name = if depth == 0 {
+			name.into()
+		} else {
+			format!("{name}{depth}")
+		};
+		free(&name, |name| self.locals[function.index()].contains(name))
+	}
+
 	pub fn local(&self, function: FunctionId, local: LocalId) -> &str {
 		&self.locals[function.index()][local.index()]
 	}
@@ -148,12 +158,12 @@ impl Names {
 
 /// `name.1` becomes `name$1` and `%0` becomes `$0`. No identifier of Fa contains `$`, so a name
 /// that meets a taken one is freed by `$` at its end.
-fn free(name: &str, taken: &HashSet<String>) -> String {
+fn free(name: &str, taken: impl Fn(&String) -> bool) -> String {
 	let mut written = match name.strip_prefix('%') {
 		Some(rest) => format!("${rest}"),
 		None => name.replace('.', "$"),
 	};
-	while taken.contains(&written) {
+	while taken(&written) {
 		written.push('$');
 	}
 	written

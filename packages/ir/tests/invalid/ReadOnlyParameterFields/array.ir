@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	return
+}
+
+function edit(items: Array<Int8>): Void {
+	items[0] = 1
+}

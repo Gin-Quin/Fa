@@ -1,0 +1,7 @@
+-- error: 6:21: unknown type ">"
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<>
+}

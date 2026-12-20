@@ -8,7 +8,7 @@ use fa_ir::{
 	Overflow, Place, Program, Range, Statement, Type, UnaryOperator, Value,
 };
 
-use crate::tree::{self, Expression, Helper, Operator};
+use crate::tree::{self, Expression, Helper, Iteration, Operator};
 
 pub fn module(program: &Program) -> tree::Module {
 	let entry = program.entry;
@@ -285,13 +285,12 @@ impl<'program> Translator<'program> {
 				)
 			}
 			Value::Use(operand) => self.store(receiver, target, operand),
-			Value::Record(_) | Value::Tag(..) => {
+			Value::Array(_) | Value::Record(_) | Value::Tag(..) => {
 				let (record, arguments) = value.constructor(target).expect("validated constructor");
 				let fields = record
-					.fields
-					.iter()
+					.slots(arguments.len())
 					.zip(arguments)
-					.map(|(field, operand)| self.store(receiver, &field.value_type, operand))
+					.map(|((_, target), operand)| self.store(receiver, target, operand))
 					.collect();
 				Expression::Object(record.value_type.clone(), fields)
 			}
@@ -332,6 +331,12 @@ impl<'program> Translator<'program> {
 					location,
 				} => self.checked(target, Helper::Negate, vec![value], type_name, *location),
 			},
+			UnaryOperator::Length => {
+				let Expression::Place(place) = value else {
+					unreachable!("array operand")
+				};
+				Expression::Length(place)
+			}
 			UnaryOperator::Not => value.negated(),
 			UnaryOperator::ToFloat => value,
 			UnaryOperator::ToText => {
@@ -434,54 +439,92 @@ impl<'program> Translator<'program> {
 		else {
 			return Expression::binary(operator, left, right);
 		};
-		let left_type = self.place_type(left_place);
-		let right_type = self.place_type(right_place);
+		Self::compare(
+			operator,
+			(left_place, self.place_type(left_place)),
+			(right_place, self.place_type(right_place)),
+		)
+	}
+
+	fn compare(
+		operator: Operator,
+		(left_place, left_type): (&Place, &Type),
+		(right_place, right_type): (&Place, &Type),
+	) -> Expression {
 		let scalar = left_type
 			.shared(right_type)
 			.any(|(member, _)| member.fields().is_none());
-		let mut result = scalar.then(|| {
+		let direct = || {
 			Expression::binary(
 				operator,
 				Expression::Place(left_place.clone()),
 				Expression::Place(right_place.clone()),
 			)
-		});
+		};
+		let mut result = scalar.then(direct);
 		for (first, second) in left_type.shared_records(right_type) {
+			let left = (left_place, left_type, first);
+			let right = (right_place, right_type, second);
 			let (left, right) = if first.value_type.accepts_for_equality(second.value_type) {
-				((left_place, first), (right_place, second))
+				(left, right)
 			} else {
-				((right_place, second), (left_place, first))
+				(right, left)
 			};
-			result = Some(self.record_equality(operator, left, right, result));
+			result = Some(Self::record_equality(operator, left, right, result));
 		}
-		result.unwrap_or_else(|| Expression::binary(operator, left, right))
+		result.unwrap_or_else(direct)
 	}
 
 	/// Read the accepting record's fields only after both kind tests succeed.
 	fn record_equality(
-		&self,
 		operator: Operator,
-		(left, first): (&Place, fa_ir::Record),
-		(right, second): (&Place, fa_ir::Record),
+		(left, left_type, first): (&Place, &Type, fa_ir::Record),
+		(right, right_type, second): (&Place, &Type, fa_ir::Record),
 		otherwise: Option<Expression>,
 	) -> Expression {
 		let equal = operator == Operator::Equal;
 		let kind = first.kind();
 		let mut tests = Vec::new();
 		if otherwise.is_none() {
-			tests.extend(record_guard(left, self.place_type(left), kind, equal));
+			tests.extend(record_guard(left, left_type, kind, equal));
 		}
 		if left != right {
-			tests.extend(record_guard(right, self.place_type(right), kind, equal));
+			tests.extend(record_guard(right, right_type, kind, equal));
+		}
+		if let (Type::Array(left_item), Type::Array(right_item)) =
+			(first.value_type, second.value_type)
+		{
+			tests.push(Expression::binary(
+				operator,
+				Expression::Length(left.clone()),
+				Expression::Length(right.clone()),
+			));
+			let body = Self::compare(
+				operator,
+				(&tree::ITEM.into(), left_item),
+				(&tree::PEER.into(), right_item),
+			);
+			tests.push(Expression::Iterate {
+				place: left.clone(),
+				method: if equal {
+					Iteration::Every(right.clone())
+				} else {
+					Iteration::Some(right.clone())
+				},
+				body: Box::new(body),
+			});
 		}
 		for (index, member) in first.fields.iter().enumerate() {
 			let position = member
 				.position_in(second.fields, index)
 				.expect("validated field");
-			let test = self.equality(
+			let test = Self::compare(
 				operator,
-				field(left, first.offset + index),
-				field(right, second.offset + position),
+				(&field_place(left, first.offset + index), &member.value_type),
+				(
+					&field_place(right, second.offset + position),
+					&second.fields[position].value_type,
+				),
 			);
 			if !matches!(test, Expression::Boolean(_)) {
 				tests.push(test);
@@ -491,15 +534,14 @@ impl<'program> Translator<'program> {
 		let Some(other) = otherwise else {
 			return compared;
 		};
-		let value_type = self.place_type(left);
-		if matches!(value_type.alternatives(), [_, Type::None]) {
+		if matches!(left_type.alternatives(), [_, Type::None]) {
 			Expression::conditional(
 				test_none(left, Operator::Equal),
 				test_none(right, operator),
 				compared,
 			)
 		} else {
-			Expression::conditional(test_kind(left, value_type, kind), compared, other)
+			Expression::conditional(test_kind(left, left_type, kind), compared, other)
 		}
 	}
 
@@ -675,9 +717,13 @@ fn helper_call(helper: Helper, arguments: Vec<Expression>, explicit_bounds: bool
 }
 
 fn field(place: &Place, index: usize) -> Expression {
+	Expression::Place(field_place(place, index))
+}
+
+fn field_place(place: &Place, index: usize) -> Place {
 	let mut field = place.clone();
-	field.path.push(index);
-	Expression::Place(field)
+	field.push_field(index);
+	field
 }
 
 fn record_guard(place: &Place, value_type: &Type, kind: Kind, equal: bool) -> Option<Expression> {
@@ -773,6 +819,7 @@ fn combine(mut tests: Vec<Expression>, equal: bool) -> Expression {
 fn contains_string(value_type: &Type) -> bool {
 	value_type.alternatives().iter().any(|member| match member {
 		Type::String => true,
+		Type::Array(item) => contains_string(item),
 		_ if let Some(fields) = member.fields() => fields
 			.iter()
 			.any(|field| contains_string(&field.value_type)),
@@ -805,7 +852,8 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 	};
 	let plain = *value_type == Type::None
 		|| value_type.alternatives().iter().any(|member| match member {
-			Type::Record(_) | Type::Tagged(_) | Type::Enumeration(_) | Type::None => false,
+			Type::Enumeration(_) | Type::None => false,
+			_ if member.fields().is_some() => false,
 			Type::String => !inside_record,
 			_ => true,
 		});
@@ -868,6 +916,22 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 }
 
 fn record_text(place: &Place, record: fa_ir::Record) -> Expression {
+	if let Type::Array(item) = record.value_type {
+		let body = shown(
+			Expression::Place(tree::ITEM.into()),
+			item,
+			TextContext::Field,
+		);
+		return framed(
+			"[",
+			Expression::Iterate {
+				place: place.clone(),
+				method: Iteration::Join,
+				body: Box::new(body),
+			},
+			"]",
+		);
+	}
 	let fields = record.fields;
 	if let Kind::Tagged(tag) = record.kind() {
 		return match fields.first() {

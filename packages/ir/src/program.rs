@@ -171,6 +171,7 @@ pub enum Type {
 	String,
 	/// An object, or a tuple when the fields are named by their positions: see [`is_tuple`].
 	Record(Vec<Field>),
+	Array(Box<Type>),
 	Tagged(Tagged),
 	/// The type whose only value is `none`.
 	None,
@@ -203,6 +204,22 @@ pub struct Record<'a> {
 }
 
 impl<'a> Record<'a> {
+	/// The destinations of a constructor, one per fixed field or array item.
+	pub fn slots(self, count: usize) -> impl ExactSizeIterator<Item = (&'a str, &'a Type)> {
+		let length = if matches!(self.value_type, Type::Array(_)) {
+			count
+		} else {
+			self.fields.len()
+		};
+		(0..length).map(move |index| match self.value_type {
+			Type::Array(item) => ("item", item.as_ref()),
+			_ => {
+				let field = &self.fields[index];
+				(field.name.as_str(), &field.value_type)
+			}
+		})
+	}
+
 	pub fn step(self, index: usize) -> String {
 		match self.kind() {
 			Kind::Tagged(tag) => format!("[{tag}]"),
@@ -221,6 +238,7 @@ impl Type {
 			Type::Integer(_) | Type::Enumeration(_) | Type::Float64 => Kind::Number,
 			Type::Boolean => Kind::Boolean,
 			Type::String => Kind::String,
+			Type::Array(_) => Kind::Tuple,
 			Type::Record(fields) if is_tuple(field_names(fields)) => Kind::Tuple,
 			Type::Record(_) => Kind::Object,
 			Type::Tagged(member) => Kind::Tagged(&member.tag),
@@ -298,13 +316,21 @@ impl Type {
 		})
 	}
 
-	/// The fields held by one alternative, including the data of a tagged value.
+	/// The fixed fields of an aggregate. An array has only indexed items.
 	pub fn fields(&self) -> Option<&[Field]> {
 		match self {
 			Type::Record(fields) => Some(fields),
+			Type::Array(_) => Some(&[]),
 			Type::Tagged(member) => Some(member.data.as_deref().map_or(&[], std::slice::from_ref)),
 			_ => None,
 		}
+	}
+
+	pub fn array(&self) -> Option<(Record<'_>, &Type)> {
+		self.records().find_map(|record| match record.value_type {
+			Type::Array(item) => Some((record, item.as_ref())),
+			_ => None,
+		})
 	}
 
 	/// A record literal takes its shape from an unambiguous destination.
@@ -380,6 +406,8 @@ impl Type {
 	/// Compare two alternatives of the same kind.
 	fn compatible(&self, other: &Type, accepts: fn(&Type, &Type) -> bool) -> bool {
 		match (self, other) {
+			(Type::Array(left), Type::Array(right)) => accepts(left, right),
+			(Type::Array(_), _) | (_, Type::Array(_)) => false,
 			(Type::Integer(_), Type::Integer(_) | Type::Enumeration(_))
 			| (Type::Enumeration(_), Type::Integer(_)) => true,
 			(left, right)
@@ -441,11 +469,30 @@ impl Range {
 	}
 }
 
-/// A local followed by field positions, resolved by [Type::field_step].
+/// A fixed position in a record or a proven index into an array.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PathStep {
+	Position(usize),
+	Index(Operand),
+}
+
+impl PathStep {
+	pub fn resolve<'a>(&self, current: &'a Type) -> Option<(Record<'a>, &'a Type)> {
+		match self {
+			Self::Position(position) => {
+				let (record, index) = current.field_step(*position)?;
+				Some((record, &record.fields[index].value_type))
+			}
+			Self::Index(_) => current.array(),
+		}
+	}
+}
+
+/// A local followed by field positions and array indices.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
 	pub local: LocalId,
-	pub path: Vec<usize>,
+	pub path: Vec<PathStep>,
 }
 
 impl From<LocalId> for Place {
@@ -458,6 +505,17 @@ impl From<LocalId> for Place {
 }
 
 impl Place {
+	pub fn indices(&self) -> impl Iterator<Item = &Operand> {
+		self.path.iter().filter_map(|step| match step {
+			PathStep::Index(index) => Some(index),
+			PathStep::Position(_) => None,
+		})
+	}
+
+	pub fn push_field(&mut self, position: usize) {
+		self.path.push(PathStep::Position(position));
+	}
+
 	pub fn value_type<'a>(&self, function: &'a Function) -> Option<&'a Type> {
 		self.resolve(function, |_, _| {})
 	}
@@ -471,29 +529,25 @@ impl Place {
 		data.then_some(selected)
 	}
 
-	/// The path after the local name in the IR text.
-	pub fn suffix(&self, function: &Function) -> String {
-		let mut text = String::new();
-		let resolved = self.resolve(function, |record, index| {
-			text.push_str(&record.step(index));
-		});
-		if resolved.is_none() && !self.path.is_empty() {
-			text.push_str(".<missing field>");
-		}
-		text
-	}
-
-	/// Visit each field in order, including member data, and give the final type.
+	/// Visit each step in order and give the final type.
 	pub fn resolve<'a>(
 		&self,
 		function: &'a Function,
-		mut visit: impl FnMut(Record<'a>, usize),
+		visit: impl FnMut(Record<'a>, &PathStep),
 	) -> Option<&'a Type> {
-		let mut current = &function.locals.get(self.local.index())?.value_type;
-		for &index in &self.path {
-			let (record, index) = current.field_step(index)?;
-			visit(record, index);
-			current = &record.fields[index].value_type;
+		self.resolve_from(&function.locals.get(self.local.index())?.value_type, visit)
+	}
+
+	/// Walk the path given its root type, including in an engine's own scope.
+	pub fn resolve_from<'a>(
+		&self,
+		mut current: &'a Type,
+		mut visit: impl FnMut(Record<'a>, &PathStep),
+	) -> Option<&'a Type> {
+		for step in &self.path {
+			let (record, selected) = step.resolve(current)?;
+			visit(record, step);
+			current = selected;
 		}
 		Some(current)
 	}
@@ -548,6 +602,7 @@ pub enum Value {
 	Use(Operand),
 	Is(Operand, Type),
 	Record(Vec<Operand>),
+	Array(Vec<Operand>),
 	Tag(String, Option<Operand>),
 	Unary {
 		operator: UnaryOperator,
@@ -565,9 +620,10 @@ pub enum Value {
 }
 
 impl Value {
-	/// The destination supplies the layout of a record or tagged value.
+	/// The destination supplies the layout of an aggregate.
 	pub fn constructor<'a>(&self, target: &'a Type) -> Option<(Record<'a>, &[Operand])> {
 		match self {
+			Value::Array(items) => Some((target.array()?.0, items)),
 			Value::Record(fields) => Some((target.record()?, fields)),
 			Value::Tag(tag, data) => Some((target.tagged(tag)?, data.as_slice())),
 			_ => None,
@@ -577,6 +633,7 @@ impl Value {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnaryOperator {
+	Length,
 	Negate,
 	Not,
 	ToFloat,

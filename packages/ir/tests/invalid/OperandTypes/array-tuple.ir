@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array()
+	local pair: (Int53, Int53) = record(1, 2)
+	local test: Boolean = equal(items, pair)
+}

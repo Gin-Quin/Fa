@@ -248,6 +248,12 @@ impl<'text> Parser<'text> {
 				self.require(")")?;
 				Ok(Type::Record(fields))
 			}
+			"Array" => {
+				self.require("<")?;
+				let item = self.value_type()?;
+				self.require(">")?;
+				Ok(Type::Array(Box::new(item)))
+			}
 			"Float64" => Ok(Type::Float64),
 			"Boolean" => Ok(Type::Boolean),
 			"String" => Ok(Type::String),
@@ -453,15 +459,39 @@ impl<'text> Parser<'text> {
 				.position
 				.column
 				.saturating_add((written.len() - name.len()) as u32);
-			let Some((index, field)) = field else {
+			if let Some((index, field)) = field {
+				place.push_field(index);
+				current = &field.value_type;
+			} else if let Some(index) = written
+				.strip_prefix('[')
+				.and_then(|text| text.strip_suffix(']'))
+				&& !matches!(current.alternative(Kind::Tuple), Some(Type::Record(_)))
+				&& !index.is_empty()
+				&& !is_tag(index)
+			{
+				place.path.push(PathStep::Index(self.index(token, index)?));
+				if let Some((_, item)) = current.array() {
+					current = item;
+				}
+			} else {
 				return Err(token.error(format!("unknown field {name:?} in {current}")));
 			};
-			place.path.push(index);
 			token.position.column = token.position.column.saturating_add(name.len() as u32);
-			current = &field.value_type;
 			path = rest;
 		}
 		Ok(place)
+	}
+
+	fn index(&self, token: Token, index: &str) -> Parsed<Operand> {
+		if let Ok(number) = index.parse() {
+			return Ok(Operand::Constant(Constant::Integer(number)));
+		}
+		let name = index.strip_prefix('@').unwrap_or(index);
+		let (local, _) = self
+			.locals
+			.get(name)
+			.ok_or_else(|| token.error(format!("unknown index {index:?}")))?;
+		Ok(Operand::Place((*local).into()))
 	}
 
 	fn operand(&mut self) -> Parsed<Operand> {
@@ -562,6 +592,10 @@ impl<'text> Parser<'text> {
 			self.require(")")?;
 			self.reject_stop("a tagged value")?;
 			Ok(Value::Tag(tag.text.into(), operand))
+		} else if name == "array" {
+			let items = self.arguments()?;
+			self.reject_stop("an array")?;
+			Ok(Value::Array(items))
 		} else if name == "record" {
 			let fields = self.arguments()?;
 			self.reject_stop("a record")?;

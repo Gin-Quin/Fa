@@ -69,6 +69,9 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `record(1, none)` for `{ x: Int53, label: String? }` | `{x: 1, label: undefined}` |
 | `record(inner, name)` for `{ inner: …, name: String }` | `{inner, name}`: see below |
 | `record(1, "one")` for the tuple `(Int53, String)` | `[1, "one"]` |
+| `array(1, 2)`, `array()` | `[1, 2]`, `[]` |
+| `length(items)`, `items[index]`, `users[0].name = "Ada"` | `items.length`, `items[index]`, `users[0].name = "Ada";` |
+| A store of an array read from a place | `items` when shared, `[...items]` for a flat copy or `items.map(item => ({...item}))` for flat object items |
 | `tag(Shape.Circle, %0)` with object data | `{$t: 0, radius: 1.5}` for a folded literal, `{$t: 0, ...data}` for a shared object named `data` |
 | `tag(Shape.Labelled, "north")`, `tag(Shape.Point)` | `{$t: 1, value: "north"}`, `{$t: 2}` |
 | `shape[Shape.Circle].radius`, `shape[Shape.Labelled]` | `shape.radius`, `shape.value` |
@@ -97,7 +100,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `none`, a union value | `undefined`, the value itself |
 | `is(value, String)`, `is(value, Int53)`, `is(value, Boolean)` | `typeof value === "string"`, `typeof value === "number"`, `typeof value === "boolean"` |
 | `is(value, None)` | `value === undefined` |
-| `is` on a tuple or an object | `typeof value === "object"` when no other alternative has object representation. See [unions](#unions) and [tagged types](#tagged-types) |
+| `is` on an array, tuple or object | `typeof value === "object"` when no other alternative has object representation. See [unions](#unions) and [tagged types](#tagged-types) |
 | `is(shape, Shape.Point)` | `shape.$t === 2` or `shape?.$t === 2` when `none` is possible |
 | `is(shape, { radius: Float64 })` beside tagged members and `None` | `typeof shape === "object" && shape.$t === undefined` |
 | Copy of a union with an object and a string | `typeof value === "object" ? {...value} : value` |
@@ -107,11 +110,14 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `equal`, `not_equal` on scalars or against `none` | `a === b`, `a !== b`, so `equal(x, none)` is `x === undefined` |
 | `equal(superHuman, human)` for `human: { name: String }` | `human.name === superHuman.name` |
 | `equal`, `not_equal` on records | `a.x === b.x && a.y === b.y`, `a.x !== b.x \|\| a.y !== b.y`, and `a[0] === b[0] && a[1] === b[1]` on tuples |
+| `equal(a, b)` on arrays of integers | `a.length === b.length && a.every((item, index) => item === b[index])` |
+| `not_equal(a, b)` on arrays of integers | `a.length !== b.length \|\| a.some((item, index) => item !== b[index])` |
 | `less`, `less_or_equal`, `greater`, `greater_or_equal` | `a < b`, `a <= b`, `a > b`, `a >= b` |
 | `not` | `!a` |
 | `concatenate` | `a + b` |
 | `to_text` or a console argument on an enumeration | `["red", "green"][color]` or `{0: "pending", 1: "active", 9: "archived"}[status]` |
 | `to_text` on other scalars and scalar unions | `String(a)`, or `a` for a string. A possible `none` first gives `a ?? "none"` |
+| `to_text` or a console argument on an array | `` `[${items.join(", ")}]` `` for integers, `` `[${names.map(item => $quote(item)).join(", ")}]` `` for strings |
 | `to_text` or a console argument on a record | `` `{ x = ${point.x}, y = ${point.y} }` `` or `"{}"`, and `` `(${pair[0]}, ${$quote(pair[1])})` `` for a tuple |
 | `to_text` or a console argument on a tagged value | `` `Shape.Circle { radius = ${circle.radius} }` ``, `` `Shape.Labelled(${$quote(label.value)})` `` or `"Shape.Point"` |
 | `console.log`, `console.error` | `console.log(a, b)`, `console.error(a, b)`, or one template: see below |
@@ -123,17 +129,19 @@ The property `$t` cannot collide with a source field. A member with object data 
 
 A tagged alternative tests its number. Optional chaining protects the read on `undefined`. A scalar's `$t` is `undefined`, so it never matches a number. When a union contains tagged alternatives, an ordinary object requires an absent tag. A possible scalar or `None` adds a preceding `typeof` test. A possible tuple adds `!Array.isArray(value)`, and the tuple itself uses `Array.isArray(value)`.
 
+**An array has the same kind as a tuple.** All tuple tests above also apply to arrays. A proven index uses brackets directly on either side of an assignment. The presentation counts the index local as a read in both places.
+
 **A tuple is an array**, since the IR writes it as a record whose fields are named by their positions (`fa_ir::is_tuple`): the literal lists the items in order, a step is the [path of the IR](intermediate-representation.md#24-operands-and-constants) `pair[0]`, and every rule below on records holds for tuples as it is.
 
 **A record literal lists every field in order.** An absent optional field stays in the object with the value `undefined`. A computed key `["__proto__"]` defines an ordinary field where a bare key would set the prototype. Assigning a field alone leaves the local binding `const`.
 
 **A field named as the local that fills it is written once**, by the printer in both styles: `{inner, name}` for `{inner: inner, name: name}`. JavaScript reads the shorthand `{name}` as `{name: name}`, so the rule is only a matter of text. It applies when the value is the read of a whole local whose JavaScript name is the name of the field: never a copy, a path or a constant, and never the field `__proto__`, which keeps its computed key. A local renamed with `$` never matches, since no field name holds a `$`.
 
-**A record is shared where no change can be seen.** A JavaScript object is shared, a record of the IR is a value, so a store of a record read from a place copies it, except where nobody can see the difference. Before it translates a function, the generator reads two properties of each local from the whole function, whatever the order of the statements: a local is **changed** when one of its fields is assigned somewhere, and **returned** when a `return` gives a place rooted at it. A store of a record read from a place (a declaration or an assignment of a local, a store into a field, an operand of `record` or `tag`, a `return`) then shares or copies:
+**A record is shared where no change can be seen.** A JavaScript object or array is shared, a record of the IR is a value, so a store of a record read from a place copies it, except where nobody can see the difference. Before it translates a function, the generator reads two properties of each local from the whole function, whatever the order of the statements: a local is **changed** when a field or array item below it is assigned somewhere, and **returned** when a `return` gives a place rooted at it. A store of a record read from a place (a declaration or an assignment of a local, a store into a field, an operand of `record`, `array` or `tag`, a `return`) then shares or copies:
 
 ```rust
 match receiver {
-	// A store into a local, or into one of its fields, or an operand of `record` or `tag` for it.
+	// A store into a local, or into one of its fields, or an operand of `record`, `array` or `tag` for it.
 	Receiver::Local(local) => !changed[local] && !returned[local] && !changed[source],
 	Receiver::Caller => !is_parameter(source),
 }
@@ -147,9 +155,13 @@ match receiver {
 
 **A copy follows the receiver's type.** With the same record fields and types in the same order, a spread copies the scalar fields. With different record types the copy lists the receiver's fields by name in its order. Each nested record follows the same rule, as in `{start: {x: line.start.x}, end: {...line.end}}`. The [sharing rule](#record-sharing) also applies across types. Paths, comparisons and printed text use only the fields of the declared type, so the extra fields of a shared value stay invisible.
 
+**An array follows the same sharing rule.** When copying, a spread suffices if no item needs a copy. Otherwise `map` applies the usual store to each item, including nested copies, kind tests and field selection by name. A folded literal copies its operands for their final receiver. A parameter can borrow an array. A returned parameter needs a copy.
+
 **A union copy follows the kinds that can cross the store.** A scalar passes through. Each record takes its usual copy under a kind test. When only a record and `None` can cross, `point && {...point}` preserves absence. When only the record can cross, the copy is `{...point}`. This applies recursively.
 
 **A tagged value follows the same sharing and copy rules.** A copy retains `$t` and copies nested records, as in `{...mark, center: {...mark.center}}`. A step to inline object data adds nothing to the path, so an assignment through it writes the field directly. When a store or argument reads that object whole, the generator makes a literal from its declared fields. This also applies to a return and to the operand of `record` or `tag`. Spreading the member or passing it directly would let a later `is` observe the old tag. Nested fields still follow the receiver's copy rule.
+
+**Array equality checks length first.** Equal lengths let `every` compare the items in order. Inequality uses `some` with the opposite comparison. Each callback uses the same item comparison as a field, including for nested arrays, records and NaN.
 
 **A record comparison reads each field of the accepting type in place.** The two paths use the same name even if the positions differ. Nested fields give paths such as `a.start.x`. An empty record contributes no test, so equality of two empty records gives `true` and inequality gives `false`. A union guards field reads by kind and compares scalars with `===` or `!==`. These tests compare two optional records with one field.
 
@@ -159,6 +171,8 @@ const different = a === undefined ? b !== undefined : b === undefined || a.x !==
 ```
 
 **A tagged value prints its full name.** Object data follows a space. Other data goes between parentheses with the quoting of a record field. When the data itself is a union the held alternative selects the punctuation. The console and `to_text` use the same template, including when a member occurs inside a tuple or object.
+
+**An array prints inside brackets.** A plain number or Boolean uses `join(", ")` directly. Other items first go through `map` with the printed form of a field, including quotes around strings and `"none"` for absence. The resulting template joins surrounding text like any record template.
 
 **A record prints as one template.** It lists the fields of the operand type in order. Nested records contribute their parts directly. An optional record needs a branch, as in `` point === undefined ? "none" : `{ x = ${point.x} }` ``. A string field uses `$quote(item.name)` and an optional string field uses `item.label === undefined ? "none" : $quote(item.label)`. Other optional fields use `?? "none"`.
 
@@ -251,7 +265,7 @@ Decided by Fable on 2026-12-20.
 
 ### 3.5 Refused integers
 
-The generator accepts every integer type contained in `Int53`. It refuses a local, parameter, field or result whose range extends past either bound, and any constant or enumeration member outside `Int53`, wherever it occurs.
+The generator accepts every integer type contained in `Int53`. It refuses a local, parameter, field, array item, error or result whose range extends past either bound, and any constant or enumeration member outside `Int53`, wherever it occurs.
 
 ### 3.6 Failures
 
@@ -413,7 +427,7 @@ Decided by Fable on 2026-12-20.
 
 Decided by Fable on 2026-12-20.
 
-- **A tuple is an array.** The documentation says so, and a JavaScript developer writes `[1, "one"]` and `pair[0]`. The literal, the copy and the printed text ask `fa_ir::is_tuple`; the path is the one of the IR (`fa_ir::step` through `Place::suffix`), so equality and the printed text need no line of their own.
+- **A tuple is an array.** The documentation says so, and a JavaScript developer writes `[1, "one"]` and `pair[0]`. The literal, the copy and the printed text ask `fa_ir::is_tuple`; the path is the one of the IR (`fa_ir::step` through `Place::resolve_from`), so equality and the printed text need no line of their own.
 - **A copy lists the items when one of them needs its own copy.** `{...line, start: {...line.start}}` overrides a field after the spread, which an array literal cannot do, so `[entry[0], {...entry[1]}]` names each item instead. A flat tuple keeps the spread, `[...pair]`, and an optional copy keeps `none` as a record's does: `pair && [...pair]`.
 - **The sharing rule is the one of records**, with no case of its own: it reads locals, not types.
 
@@ -465,3 +479,11 @@ Decided by Fable on 2026-12-20.
 - **A thrown record follows the sharing rule** of a `return`, with the `error` of the handler as its receiver when a handler of the function catches it.
 - **The entry prints its error from its error type** with the printing that exists. That printing reads places, so the generator gives the entry one more local before it translates. A program that may reach a limit of the host keeps the `try` of the limits around the handler of the entry: two `try` statements, one rule each.
 - **What it leaves.** A handler declares `error` even when nothing reads it, and throwing an error again wraps it in a new `$Failure`.
+
+### Arrays
+
+Decided by Fable on 2026-12-20.
+
+- **Use a JavaScript array.** The tuple literal and kind tests already give the right representation. Length and proven indices use the corresponding JavaScript operations directly.
+- **Share by the [record rule](#record-sharing).** An item assignment marks the root as changed. A copy spreads scalar items or maps the item copy over the array.
+- **Compare and print by item type.** The [translation](#33-statements-and-values) applies field equality after a length test and field printing before joining the items. In a callback, an item and its counterpart are places, so both operations can descend through further fields and indices.

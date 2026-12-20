@@ -1,0 +1,32 @@
+-- prints: [1, 7, 3] 11
+file "main.fa"
+entry main
+
+function sum(items: Array<Int53>): Int53 {
+	local total: Int53 = 0
+	local index: Int53 = 0
+	loop @0 {
+		local %0: Int53 = length(items)
+		local %1: Boolean = less(index, %0)
+		local %2: Boolean = not(%1)
+		if %2 {
+			break @0
+		}
+		total = add(total, items[index])
+		index = add(index, 1)
+	}
+	return total
+}
+
+function numbers(): Array<Int53> {
+	local items: Array<Int53> = array(1, 2, 3)
+	return items
+}
+
+function main(): Void {
+	local items: Array<Int53> = call numbers()
+	local %0: Int53 = 1
+	items[%0] = 7
+	local total: Int53 = call sum(items)
+	call console.log(items, total)
+}

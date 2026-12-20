@@ -1,0 +1,30 @@
+-- prints: [1, 2] [9, 2] { items = [1, 5] }
+-- prints: [[1, 2], [1, 2]] [[1, 2], [3, 2]]
+-- prints: [{ x = 1, y = 2 }] [{ x = 6 }] [{ x = 4, y = 2 }]
+file "main.fa"
+entry main
+
+function change(items: Array<Int53>): Array<Int53> {
+	local copy: Array<Int53> = items
+	copy[0] = 9
+	return copy
+}
+
+function main(): Void {
+	local items: Array<Int53> = array(1, 2)
+	local changed: Array<Int53> = call change(items)
+	local box: { items: Array<Int53> } = record(items)
+	box.items[1] = 5
+	call console.log(items, changed, box)
+	local grid: Array<Array<Int53>> = array(items, items)
+	local next: Array<Array<Int53>> = grid
+	next[1][0] = 3
+	call console.log(grid, next)
+	local point: { x: Int53, y: Int53 } = record(1, 2)
+	local points: Array<{ x: Int53, y: Int53 }> = array(point)
+	local view: Array<{ x: Int53 }> = points
+	local copy: Array<{ x: Int53, y: Int53 }> = points
+	view[0].x = 6
+	copy[0].x = 4
+	call console.log(points, view, copy)
+}

@@ -28,12 +28,9 @@ pub fn present(function: &fa_ir::Function, tree: Function) -> Function {
 /// Keep a plain None leaf visible to a later copy, even inside a record.
 fn can_fold(value_type: &Type) -> bool {
 	*value_type != Type::None
-		&& value_type.records().all(|record| {
-			record
-				.fields
-				.iter()
-				.all(|field| can_fold(&field.value_type))
-		})
+		&& value_type
+			.records()
+			.all(|record| record.slots(1).all(|(_, slot)| can_fold(slot)))
 }
 
 /// The presentation of one function, with the reads and the assignments of each local. Every
@@ -67,10 +64,11 @@ impl<'program> Presenter<'program> {
 			{
 				self.depths[local.index()] = value.depth();
 			}
+			let mut reads = Vec::new();
 			if let Statement::Assign { place, .. } = statement {
 				self.assignments[place.local.index()] += 1;
+				crate::tree::read_indices(place, &mut reads);
 			}
-			let mut reads = Vec::new();
 			if let Some(expression) = statement.expression() {
 				expression.reads(&mut reads);
 			}

@@ -6,6 +6,7 @@ use crate::*;
 impl Display for Type {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		match self {
+			Type::Array(item) => write!(output, "Array<{item}>"),
 			Type::Float64 => output.write_str("Float64"),
 			Type::Boolean => output.write_str("Boolean"),
 			Type::String => output.write_str("String"),
@@ -273,7 +274,15 @@ impl Printer<'_> {
 	}
 
 	fn place(&self, place: &Place) -> String {
-		format!("{}{}", self.name(place.local), place.suffix(self.function))
+		let mut text = self.name(place.local);
+		let selected = place.resolve(self.function, |record, step| match step {
+			PathStep::Position(position) => text.push_str(&record.step(position - record.offset)),
+			PathStep::Index(index) => text.push_str(&format!("[{}]", self.operand(index))),
+		});
+		if selected.is_none() && !place.path.is_empty() {
+			text.push_str(".<missing field>");
+		}
+		text
 	}
 
 	fn operand(&self, operand: &Operand) -> String {
@@ -317,6 +326,7 @@ impl Printer<'_> {
 			Value::Is(operand, member) => format!("is({}, {member})", self.operand(operand)),
 			Value::Tag(tag, Some(data)) => format!("tag({tag}, {})", self.operand(data)),
 			Value::Tag(tag, None) => format!("tag({tag})"),
+			Value::Array(items) => format!("array({})", self.arguments(items)),
 			Value::Record(fields) => format!("record({})", self.arguments(fields)),
 			Value::Call(call) => self.call(call),
 			Value::Unary {

@@ -51,7 +51,24 @@ pub enum Statement {
 	},
 }
 
+/// A callback sees only its items, in its own local scope.
+pub const ITEM: LocalId = LocalId(0);
+pub const PEER: LocalId = LocalId(1);
+
+pub enum Iteration {
+	Map,
+	Join,
+	Every(Place),
+	Some(Place),
+}
+
 pub enum Expression {
+	Length(Place),
+	Iterate {
+		place: Place,
+		method: Iteration,
+		body: Box<Expression>,
+	},
 	Place(Place),
 	Tag {
 		place: Place,
@@ -197,16 +214,17 @@ pub fn copied(value: Expression, target: &Type) -> Expression {
 				return Expression::Object(shape, values);
 			};
 			let fields = expected
-				.fields
-				.iter()
+				.slots(values.len())
 				.enumerate()
-				.map(|(index, field)| {
-					let position = field
-						.position_in(given.fields, index)
-						.expect("accepted field");
+				.map(|(index, (_, target))| {
+					let position = expected.fields.get(index).map_or(index, |field| {
+						field
+							.position_in(given.fields, index)
+							.expect("accepted field")
+					});
 					let value = std::mem::replace(&mut values[position], Expression::Undefined);
-					if field.value_type.records().next().is_some() {
-						copied(value, &field.value_type)
+					if target.records().next().is_some() {
+						copied(value, target)
 					} else {
 						value
 					}
@@ -316,6 +334,8 @@ impl Expression {
 	pub fn operands(&self) -> Vec<&Expression> {
 		match self {
 			Expression::Place(_)
+			| Expression::Length(_)
+			| Expression::Iterate { .. }
 			| Expression::Tag { .. }
 			| Expression::TagIdentifier(_)
 			| Expression::Copy { .. }
@@ -349,6 +369,8 @@ impl Expression {
 	pub fn operands_mut(&mut self) -> Vec<&mut Expression> {
 		match self {
 			Expression::Place(_)
+			| Expression::Length(_)
+			| Expression::Iterate { .. }
 			| Expression::Tag { .. }
 			| Expression::TagIdentifier(_)
 			| Expression::Copy { .. }
@@ -382,10 +404,21 @@ impl Expression {
 	/// Every local the expression reads, each time it appears.
 	pub fn reads(&self, found: &mut Vec<LocalId>) {
 		if let Expression::Place(place)
+		| Expression::Length(place)
+		| Expression::Iterate { place, .. }
 		| Expression::Tag { place, .. }
 		| Expression::Copy { place, .. } = self
 		{
 			found.push(place.local);
+			read_indices(place, found);
+		}
+		if let Expression::Iterate {
+			method: Iteration::Every(other) | Iteration::Some(other),
+			..
+		} = self
+		{
+			found.push(other.local);
+			read_indices(other, found);
 		}
 		for operand in self.operands() {
 			operand.reads(found);
@@ -428,6 +461,14 @@ impl Expression {
 					.max()
 					.unwrap_or(0)
 			}
+		}
+	}
+}
+
+pub fn read_indices(place: &Place, found: &mut Vec<LocalId>) {
+	for index in place.indices() {
+		if let fa_ir::Operand::Place(index) = index {
+			found.push(index.local);
 		}
 	}
 }

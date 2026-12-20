@@ -10,7 +10,7 @@ use fa_ir::{
 use crate::helpers::{self, CAUGHT, FAILURE};
 use crate::names::Names;
 use crate::tree::{
-	Callee, Expression, Function, Helper, Module, Operator, Statement, TemplatePart,
+	Callee, Expression, Function, Helper, Iteration, Module, Operator, Statement, TemplatePart,
 };
 
 /// The precedence levels of the operators the output uses, from the loosest.
@@ -39,6 +39,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		assigned: Vec::new(),
 		loops: Vec::new(),
 		depth: 0,
+		callbacks: Vec::new(),
 	};
 	let mut sections = Vec::new();
 	for function in &module.functions {
@@ -95,9 +96,11 @@ struct Printer<'program> {
 	assigned: Vec<bool>,
 	loops: Vec<Label>,
 	depth: usize,
+	/// Callback parameters replace the local scope while printing an array operation.
+	callbacks: Vec<Vec<(String, &'program Type)>>,
 }
 
-impl Printer<'_> {
+impl<'program> Printer<'program> {
 	fn function(&mut self, function: &Function) {
 		self.enter(function);
 		let parameters: Vec<&str> = (0..self.program.function(function.id).parameter_count)
@@ -123,16 +126,95 @@ impl Printer<'_> {
 		self.names.local(self.function, local)
 	}
 
-	fn place(&self, place: &Place) -> String {
-		let mut text = self.local(place.local).to_owned();
+	fn root(&self, local: LocalId) -> (&str, &'program Type) {
+		if let Some(bindings) = self.callbacks.last() {
+			let (name, value_type) = &bindings[local.index()];
+			return (name, value_type);
+		}
+		(
+			self.local(local),
+			&self.program.function(self.function).local(local).value_type,
+		)
+	}
+
+	fn place_type(&self, place: &Place) -> &'program Type {
 		place
-			.resolve(self.program.function(self.function), |record, index| {
-				if !inline_data(record.value_type) {
-					text.push_str(&fa_ir::step(record.fields, index));
+			.resolve_from(self.root(place.local).1, |_, _| {})
+			.expect("validated place")
+	}
+
+	fn place(&self, place: &Place) -> String {
+		let (name, root) = self.root(place.local);
+		let mut text = name.to_owned();
+		place
+			.resolve_from(root, |record, step| match step {
+				fa_ir::PathStep::Position(position) => {
+					if !inline_data(record.value_type) {
+						text.push_str(&fa_ir::step(record.fields, position - record.offset));
+					}
+				}
+				fa_ir::PathStep::Index(index) => {
+					text.push('[');
+					match index {
+						fa_ir::Operand::Place(index) => text.push_str(self.local(index.local)),
+						fa_ir::Operand::Constant(fa_ir::Constant::Integer(number)) => {
+							text.push_str(&number.to_string())
+						}
+						_ => unreachable!("validated index"),
+					}
+					text.push(']');
 				}
 			})
 			.expect("validated place");
 		text
+	}
+
+	fn parameter(&self, name: &str) -> String {
+		self.names
+			.parameter(self.function, name, self.callbacks.len())
+	}
+
+	/// Parenthesize an expression where a leading brace would open a block.
+	fn expression_outside_block(&mut self, value: &Expression) -> String {
+		let text = self.expression(value, CONDITIONAL);
+		if text.starts_with('{') {
+			format!("({text})")
+		} else {
+			text
+		}
+	}
+
+	/// The callback operates on an item and, for comparisons, its peer at the same index.
+	fn iterate(&mut self, place: &Place, method: &Iteration, body: &Expression) -> String {
+		let source = self.place(place);
+		let item = self.place_type(place).array().unwrap().1;
+		if matches!(method, Iteration::Join) && matches!(body, Expression::Place(_)) {
+			return format!(r#"{source}.join(", ")"#);
+		}
+		let parameter = self.parameter("item");
+		let mut bindings = vec![(parameter.clone(), item)];
+		let parameters = match method {
+			Iteration::Every(other) | Iteration::Some(other) => {
+				let index = self.parameter("index");
+				let peer = format!("{}[{index}]", self.place(other));
+				bindings.push((peer, self.place_type(other).array().unwrap().1));
+				format!("({parameter}, {index})")
+			}
+			_ => parameter,
+		};
+		self.callbacks.push(bindings);
+		let text = self.expression_outside_block(body);
+		self.callbacks.pop();
+		let name = match method {
+			Iteration::Join | Iteration::Map => "map",
+			Iteration::Every(_) => "every",
+			Iteration::Some(_) => "some",
+		};
+		let mut call = format!("{source}.{name}({parameters} => {text})");
+		if matches!(method, Iteration::Join) {
+			call.push_str(r#".join(", ")"#);
+		}
+		call
 	}
 
 	fn line(&mut self, text: &str) {
@@ -180,13 +262,8 @@ impl Printer<'_> {
 				self.line(&text);
 			}
 			Statement::Expression(value) => {
-				let text = self.expression(value, CONDITIONAL);
-				// A leading brace would open a block.
-				if text.starts_with('{') {
-					self.line(&format!("({text});"));
-				} else {
-					self.line(&format!("{text};"));
-				}
+				let text = self.expression_outside_block(value);
+				self.line(&format!("{text};"));
 			}
 			Statement::If {
 				condition,
@@ -297,6 +374,12 @@ impl Printer<'_> {
 	fn expression(&mut self, expression: &Expression, minimum: u8) -> String {
 		let (text, precedence) = match expression {
 			Expression::Place(place) => (self.place(place), PRIMARY),
+			Expression::Length(place) => (format!("{}.length", self.place(place)), PRIMARY),
+			Expression::Iterate {
+				place,
+				method,
+				body,
+			} => (self.iterate(place, method, body), PRIMARY),
 			Expression::Tag { place, optional } => {
 				let access = if *optional { "?.$t" } else { ".$t" };
 				(format!("{}{access}", self.place(place)), PRIMARY)
@@ -478,9 +561,7 @@ impl Printer<'_> {
 	}
 
 	fn copy(&mut self, place: &Place, target: &Type) -> (String, u8) {
-		let source_type = place
-			.value_type(self.program.function(self.function))
-			.expect("validated place");
+		let source_type = self.place_type(place);
 		let source = self.place(place);
 		let mut scalar = source_type
 			.shared(target)
@@ -511,11 +592,22 @@ impl Printer<'_> {
 		given: fa_ir::Record,
 		expected: fa_ir::Record,
 	) -> String {
+		if let (Type::Array(source), Type::Array(target)) = (given.value_type, expected.value_type)
+		{
+			if crate::tree::copied_records(source, target).next().is_none() {
+				return format!("[...{}]", self.place(place));
+			}
+			let body = Expression::Copy {
+				place: crate::tree::ITEM.into(),
+				target: target.as_ref().clone(),
+			};
+			return self.iterate(place, &Iteration::Map, &body);
+		}
 		let mut data;
 		let tag = given.value_type.kind();
 		let (place, given, expected) = if inline_data(given.value_type) {
 			data = place.clone();
-			data.path.push(given.offset);
+			data.push_field(given.offset);
 			(
 				&data,
 				given.fields[0].value_type.record().unwrap(),
@@ -544,7 +636,7 @@ impl Printer<'_> {
 				.position_in(source_fields, index)
 				.expect("validated field");
 			let mut path = place.clone();
-			path.path.push(given.offset + position);
+			path.push_field(given.offset + position);
 			let value = if is_record(field) {
 				self.copy(&path, &field.value_type).0
 			} else {

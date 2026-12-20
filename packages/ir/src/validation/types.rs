@@ -65,7 +65,7 @@ impl Validator<'_, '_> {
 						&call.arguments,
 						parameters
 							.iter()
-							.map(|parameter| (&parameter.name, &parameter.value_type)),
+							.map(|parameter| (parameter.name.as_str(), &parameter.value_type)),
 						Rule::CallArguments,
 					);
 				} else {
@@ -119,7 +119,7 @@ impl Validator<'_, '_> {
 	fn arguments<'a>(
 		&mut self,
 		arguments: &[Operand],
-		mut expected: impl ExactSizeIterator<Item = (&'a String, &'a Type)>,
+		mut expected: impl ExactSizeIterator<Item = (&'a str, &'a Type)>,
 		rule: Rule,
 	) {
 		if expected.len() != arguments.len() {
@@ -159,25 +159,20 @@ impl Validator<'_, '_> {
 				}
 				Some(Type::Boolean)
 			}
-			Value::Record(_) | Value::Tag(..) => {
+			Value::Array(_) | Value::Record(_) | Value::Tag(..) => {
 				if let Some((record, arguments)) =
 					target.as_ref().and_then(|target| value.constructor(target))
 				{
-					self.arguments(
-						arguments,
-						record
-							.fields
-							.iter()
-							.map(|field| (&field.name, &field.value_type)),
-						Rule::ResultType,
-					);
+					self.arguments(arguments, record.slots(arguments.len()), Rule::ResultType);
 				} else {
 					if target.is_some() {
 						self.report(Rule::ResultType, "constructor does not match destination");
 					}
 					match value {
 						Value::Tag(_, data) => self.check_operands(data.as_slice()),
-						Value::Record(arguments) => self.check_operands(arguments),
+						Value::Array(arguments) | Value::Record(arguments) => {
+							self.check_operands(arguments)
+						}
 						_ => unreachable!(),
 					}
 				}
@@ -231,6 +226,10 @@ impl Validator<'_, '_> {
 				(true, Output::Exact(Type::Float64))
 			}
 			UnaryOperator::Negate => (given.is_none_or(integer), Output::IntegerArithmetic),
+			UnaryOperator::Length => (
+				given.is_none_or(|given| matches!(given, Type::Array(_))),
+				Output::Exact(Type::Integer(Range::new(0, 1 << 48))),
+			),
 			UnaryOperator::Not => (
 				given.is_none_or(|given| *given == Type::Boolean),
 				Output::Exact(Type::Boolean),

@@ -61,7 +61,8 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 16 | Errors, part 2: built-in errors, unproven `//` `%%` `**`, narrowing conversions | Operations that throw | |
 | 17a | Enumerations in the IR and the engines | `Type::Enumeration` with integer values | Implemented on 2026-12-20 in the [IR and interpreter](../intermediate-representation.md#enumerations) and [JavaScript](../javascript-output.md#enumerations) |
 | 17b | Enumerations in the checker and the lowering | Nothing | Implemented on 2026-12-20 in the [checker](../checker.md#522-enumerations) and [lowering](../lowering.md#3-expressions) |
-| 18 | Arrays, part 1: literals, index, length, `get`, equality, printing | Values on the heap, bound checks | |
+| 18a | Arrays in the IR and the engines | `Array<T>`, `array`, `length`, proven index steps, equality and printing | Implemented on 2026-12-20 in the [IR and interpreter](../intermediate-representation.md#arrays) and [JavaScript](../javascript-output.md#arrays) |
+| 18b | Arrays in the checker and the lowering | The arrays of 18a, tests for unproven indices and `get` | |
 | 19 | `for` over an array | Nothing: an index loop | |
 | 20 | Arrays, part 2: `push`, `pop`, `insert`, slicing, `while let` | Built-in array operations | |
 | 21 | `Range` values | Nothing: a built-in record | |

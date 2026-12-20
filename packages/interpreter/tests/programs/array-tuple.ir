@@ -1,0 +1,9 @@
+-- exit: 70
+-- stderr: internal error: (1, 2) is outside Array<Int8>? (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local pair: (Int8, Int8)? = record(1, 2)
+	local items: Array<Int8>? = pair
+}

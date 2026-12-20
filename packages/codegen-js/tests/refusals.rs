@@ -41,6 +41,8 @@ fn an_integer_constant_outside_int53_is_refused_wherever_it_stands() {
 	let message = "the constant 9007199254740993 in the function `%entry` is outside Int53: JavaScript generation requires integers within Int53";
 	for statement in [
 		"call console.log(9007199254740993)",
+		"local list: Array<Int8> = array() list[9007199254740993] = 0",
+		"local list: Array<Int8> = array() call console.log(list[9007199254740993])",
 		"local %0: Boolean = less(1, 9007199254740993)",
 		"if true {\n\t\tcall console.log(9007199254740993)\n\t}",
 	] {
@@ -108,4 +110,18 @@ fn a_wide_integer_in_member_data_is_refused() {
 	let text = r#"file "main.fa" entry main
 	function main(): Void { local value: { shape: Shape.Length(Int64)? } }"#;
 	assert!(matches!(refusal(text).refused, Refused::Local { .. }));
+}
+
+#[test]
+fn a_wide_integer_in_an_array_is_refused() {
+	let text = r#"file "main.fa" entry main
+	function main(): Void { local value: { items: Array<Int64>? } }"#;
+	assert!(matches!(refusal(text).refused, Refused::Local { .. }));
+}
+
+#[test]
+fn a_wide_integer_in_an_array_error_is_refused() {
+	let text = r#"file "main.fa" entry main
+	function main(): Void throws Array<Int64> { }"#;
+	assert!(matches!(refusal(text).refused, Refused::Errors(_)));
 }

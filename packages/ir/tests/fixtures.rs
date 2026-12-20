@@ -76,7 +76,7 @@ fn path_through_an_integer() -> Program {
 	let fa_ir::Operand::Place(place) = &mut call.arguments[0] else {
 		panic!()
 	};
-	place.path.push(0);
+	place.push_field(0);
 	program
 }
 
@@ -154,6 +154,7 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		ValidTag,
 		ValidPath,
 		ValidRecord,
+		ValidArray,
 		ReadOnlyParameterFields,
 		UsedInScope,
 		AssignedBeforeRead,
@@ -191,5 +192,5 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		assert_eq!(reported, rule);
 		covered.insert(reported);
 	}
-	assert_eq!(covered.len(), 29);
+	assert_eq!(covered.len(), 30);
 }

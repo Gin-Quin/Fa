@@ -453,7 +453,7 @@ fn data_requires_a_member_with_data_at_that_position() {
 		};
 		call.arguments[0] = Operand::Place(fa_ir::Place {
 			local: LocalId(0),
-			path: vec![0],
+			path: vec![fa_ir::PathStep::Position(0)],
 		});
 		check(&program, &[Rule::ValidPath]);
 	}

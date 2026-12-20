@@ -7,7 +7,7 @@ This page specifies the IR of [level 0](compiler-architecture.md#language-levels
 ## 1. Principles
 
 1. **A program is a list of functions, a function is a list of statements.** A statement does one operation. Its operands are constants and places, never other operations. The order of the statements is the order of evaluation.
-2. **Every intermediate value has a name and a type.** The result of an operation goes to a local or one of its fields. No value is hidden inside an expression.
+2. **Every intermediate value has a name and a type.** The result of an operation goes to a local or a place below it. No value is hidden inside an expression.
 3. **Control flow is structured.** A function body is a tree of blocks: `if`, `loop`, `break`, `continue`, `return`. The generated JavaScript keeps this shape.
 4. **A block is a scope.** A local is declared in a block and lives until that block ends. Level 3 destroys the values of a scope at each of its exits.
 5. **Nothing is implied.** A runtime check, a conversion, the target of a `break` are written. An engine never infers one from the types or from the position of a statement.
@@ -84,6 +84,7 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | None | `None` | `none` only |
 | Record | `{ x: Int53, y: Int53 }` | One value per field, in order |
 | Tuple | `(Int53, String)` | A record whose fields are named by their positions `0`, `1`, … |
+| Array | `Array<Int53>`, `Array<{ x: Int53 }?>`, `Array<Array<String>>` | Any number of values of one item type, in order |
 | Tagged | `Shape.Point`, `Shape.Labelled(String)`, `Shape.Circle({ radius: Float64 })` | One named union member, with its data if any |
 | Union | `Int53 \| String`, `Float64 \| { x: Int53 } \| None`, `Int53?` | The values of any one alternative |
 | Void | `Void` | None: only the result type of a function that returns nothing |
@@ -105,7 +106,9 @@ A **tuple** is a record whose fields are named by their positions, `0`, `1`, …
 
 An object accepts another when each expected field finds a field of the same name whose type it accepts. This holds at every depth. The given object can have more fields and its fields can be in another order. Even an optional field must be present, though its value can be `none`. A tuple accepts only a tuple of the same length, item by item. An object never accepts a tuple, even when the object has no fields.
 
-The rule applies to declarations, assignments of locals and fields, operands of `record`, arguments and results. A store keeps just the destination fields in their declared order. For example, storing `{ powers: String, name: String }` in `{ name: String }` keeps only `name`. The interpreter verifies the promises of the retained fields as it selects them. A broken promise reports the offending value and the expected field type.
+An **array** accepts another array when its item type accepts the source item type by the field rule. The item type can be any type with values, including a union. A tuple and an array share a kind but neither accepts the other.
+
+The rule applies to declarations, assignments of locals, fields and items, operands of `record` and `array`, arguments and results. A store keeps just the destination fields in their declared order. For example, storing `{ powers: String, name: String }` in `{ name: String }` keeps only `name`. The interpreter verifies the promises of the retained fields as it selects them. A broken promise reports the offending value and the expected field type.
 
 A **tagged type** has a fully qualified member name and optionally one data type with values. The data can itself be a union or tagged type. Two tagged types are identical when both parts agree. A store requires the same tag and the same presence of data. The destination data type must accept the source data type by the field rule. Crossing between a member and its data requires an explicit constructor or path step.
 
@@ -114,7 +117,7 @@ A **union** has at least two alternatives, one per kind in the following order. 
 1. A number (one integer range, one enumeration or `Float64`)
 2. `Boolean`
 3. `String`
-4. A tuple
+4. An array or a tuple
 5. An object
 6. Tagged alternatives in lexicographic order of their full tags
 7. `None`
@@ -129,11 +132,13 @@ Scalar operations other than equality, `is`, `to_text` and the console calls req
 
 ### 2.4 Operands and constants
 
-An operand is a constant or a **place**. A place is a local followed by a path of zero or more steps, as in `line`, `line.start` or `line.start.x`. A field step selects a field by position in a record. The text writes its name after a dot in an object, its position between brackets in a tuple: `pair[0]`, `line.ends[1].x` (`fa_ir::step`, which JavaScript writes alike). A step through a union selects the object alternative for `.x` and the tuple alternative for `[0]`. The positions in memory count all tuple items before all object fields, so these steps remain distinct. The [union rule](#23-types) applies to both reads and assignments.
+An operand is a constant or a **place**. A place is a local followed by a path of zero or more steps, as in `line`, `line.start` or `line.start.x`. A step is a fixed position or an array index. A field step selects a field by position in a record. The text writes its name after a dot in an object, its position between brackets in a tuple: `pair[0]`, `line.ends[1].x` (`fa_ir::step`, which JavaScript writes alike). A step through a union selects the object alternative for `.x` and the tuple alternative for `[0]`. The positions in memory count all tuple items before all object fields, so these steps remain distinct. The [union rule](#23-types) applies to both reads and assignments.
 
 A data step selects the data of a tagged alternative. For example, `shape[Shape.Circle].radius` reads a float and `label[Shape.Labelled]` reads a string. Positions count tuple items first, then object fields, then one slot per tagged alternative with data in tag order. A lone member with data has position zero. As for a field, the step promises that the value holds the selected alternative. The interpreter verifies the promise on reads and writes. An assignment can pass through a data step, as in `shape[Shape.Circle].radius = 2.0`. To replace the entire data, assign a new tagged value to the containing place.
 
-Reading a place copies its value, including all nested records. After `local second: { count: Int53 } = first`, assigning `second.count` leaves `first.count` unchanged and conversely. This holds for every store, including fields, operands of `record` and returned results. A function can read a record argument without copying it because it cannot assign through the parameter. A store from the parameter still copies. Level 3 adds the other ways to use a value: moving it and borrowing it.
+An **index step** takes a local or constant of integer type, as in `items[index]`, `grid[row][column]`, `users[index].name` or `line.points[0].x`. Brackets select a position on a tuple and an index on an array. A step through a union promises the array alternative. Every index promises `0 <= index < length`. The interpreter verifies both promises on reads and writes. A broken bound gives `internal error: index 3 is outside an array of 3 items (function main of main.fa)` and status 70. There is no indexing from the end in the IR.
+
+Reading a place copies its value, including all nested records and arrays. After `local second: { count: Int53 } = first`, assigning `second.count` leaves `first.count` unchanged and conversely. This holds for every store, including fields, items, operands of `record` and `array`, and returned results. A function can read a record argument without copying it because it cannot assign through the parameter. A store from the parameter still copies. Level 3 adds the other ways to use a value: moving it and borrowing it.
 
 | Constant | Text form | Type |
 | --- | --- | --- |
@@ -155,6 +160,8 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | --- | --- | --- | --- |
 | Use | `x`, `42` | Any type but `Void` and `Never` | The same type |
 | Record | `record(a, b)` | One operand per field of the destination record, in order | A new record |
+| Array | `array(a, b)`, `array()` | Zero or more operands, each fitting the destination array item type by the field rule | A new array |
+| Length | `length(items)` | One plain array | `Integer<0, 281474976710656>` (0 through 2⁴⁸), stored by the integer rule |
 | Tag | `tag(Shape.Circle, %0)`, `tag(Shape.Labelled, "north")`, `tag(Shape.Point)` | One operand for a member with data, zero otherwise | The destination alternative with this tag |
 | Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers or two floats | The kind of the operands |
 | Divide | `divide(a, b)` | Two floats | Float64 |
@@ -177,6 +184,8 @@ A value is one operation. It is the right side of a declaration or of an assignm
 **`is` tests only the kind.** For a tagged alternative this tests the full tag. For `x: Int8 | String`, `is(x, Int8)` tests for a number. `is(x, Int53)` is invalid because the type must match an alternative exactly. For `y: Enum { red, blue } | String`, `is(y, Enum { red, blue })` tests for a number in the same way. No range, membership or field check runs.
 
 **Unions compare by their shared kinds.** At least one kind must be shared, and every shared pair must compare under its usual rule. Two integer ranges compare, but an integer and a float cannot compare even when both unions also contain `String`. Two values are equal if they hold the same kind and their contents compare equal. Thus `Int53?` and `String?` can be equal only when both hold `none`. Either operand of type `None` can always compare with the other.
+
+**Two arrays compare equal** when they have the same length and their items compare equal in order. Item types follow the record field comparison rule at every depth, including for `not_equal`.
 
 **Two tagged values compare equal** when they hold the same tag and their data compares equal. The shared-kind rule above applies to both equality operators. For example, two values of `Shape.Circle({ radius: Float64 }) | Shape.Point` holding different members compare unequal.
 
@@ -209,6 +218,8 @@ Two records are equal when all the selected fields are equal. The empty object c
 
 A record prints the fields of the operand type in their declared order as `{ x = 1, y = 2 }`, or `{}` when empty. Each field uses its own printed form, including nested records. Inside a record a string has double quotes. A backslash, double quote, line feed, carriage return, tab and null character become `\\`, `\"`, `\n`, `\r`, `\t` and `\0` respectively. Every other character stays as it is. Thus `{ name = "none", point = { x = 1 }, label = none }` distinguishes a string from an absent value. A tuple prints its items in order between parentheses, separated by `, `, each as a field prints: `(1, "one", (2, none), { x = 3 })`.
 
+An array prints its items as fields between brackets, separated by `, `, as in `[]`, `[1, 2, 3]` or `["Ada", "Grace"]`. This form also applies inside another value.
+
 A tagged value prints its full tag everywhere. Object data follows a space, as in `Shape.Circle { radius = 1.5 }`. Other data prints as a field in parentheses, as in `Shape.Labelled("north")`, `Id.User(12)` and `Shape.Pair((1, "one"))`. A member without data prints just `Shape.Point`.
 
 For a float, `to_text` and both console calls give JavaScript's `String(value)`. Both zeros print as `0`. Other finite values use the shortest digits that read back as the same value, choosing the closest decimal and breaking ties toward the even last digit. A magnitude from 10⁻⁶ inclusive to 10²¹ exclusive prints in decimal without a trailing `.0` (`2`, `0.30000000000000004`). Other magnitudes use a signed exponent (`1.5e-7`, `1e+21`). The remaining values print as `NaN`, `Infinity` and `-Infinity`.
@@ -220,7 +231,7 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 | Statement | Text form | Meaning |
 | --- | --- | --- |
 | Declare | `local x: Type = value`, `local x: Type` | The local starts to exist in the current block, with a value or without one. |
-| Assign | `x = value`, `line.start.x = value` | Evaluate the value, then replace only the designated place. A field assignment requires a local that already holds a value. |
+| Assign | `x = value`, `line.start.x = value` | Evaluate the value, then replace only the designated place. A field or item assignment requires a local that already holds a value. |
 | Call | `call name(a, b)` | Call a function whose result is `Void`, or `Never`: then the call never completes. |
 | If | `if c { … } else { … }` | Run one of the two blocks. `c` is a Boolean operand. An empty `else` is not written. |
 | Loop | `loop @0 { … }` | Run the block again and again. Only a `break` targeting this loop resumes execution just after it. |
@@ -262,20 +273,23 @@ statement  = "local" name ":" type [ "=" value ]
 value      = operand
            | "is" "(" operand "," type ")"
            | "tag" "(" tag [ "," operand ] ")"
+           | "array" "(" [ operand { "," operand } ] ")"
+           | "length" "(" operand ")"
            | "record" "(" [ operand { "," operand } ] ")"
            | operation "(" operand { "," operand } ")" [ overflow ]
            | "call" callee "(" [ operand { "," operand } ] ")"
 overflow   = "or" "stop" string "at" number ":" number
-place      = name { "." identifier | "[" ( number | tag ) "]" }
+place      = name { "." identifier | "[" ( integer | [ "@" ] name | tag ) "]" }
 operand    = [ "@" ] place | integer | float | "true" | "false" | "none" | string
 float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infinity" | "-Infinity"
 exponent   = "e" [ "+" | "-" ] number
 type       = alternative { "|" alternative }
-alternative = ( named_type | enumeration | record_type | tuple_type | tagged ) { "?" }
+alternative = ( named_type | enumeration | array_type | record_type | tuple_type | tagged ) { "?" }
 tagged     = tag [ "(" type ")" ]
 tag        = identifier "." identifier { "." identifier }
 enumeration = "Enum" "{" [ identifier { "," identifier } | pinned { "," pinned } ] "}"
 pinned     = identifier "=" integer
+array_type = "Array" "<" type ">"
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
 field      = identifier ":" type
@@ -350,7 +364,7 @@ A limit is the engine's own and is not a rule of the language. A conformance pro
 
 | Engine | Stack | Memory |
 | --- | --- | --- |
-| Interpreter | 20,000 open blocks, the body of a function included: a call nested in ten blocks costs eleven levels. | 128 MiB of live strings, record field slots and locals of the open calls. A string or record allocation is counted once until its last holder drops it. A write to a shared record counts each new allocation along the path. The locals of a call are counted while it runs. The stop comes before the allocation. |
+| Interpreter | 20,000 open blocks, the body of a function included: a call nested in ten blocks costs eleven levels. | 128 MiB of live strings, record field slots, array item slots and locals of the open calls. A string, record or array allocation is counted once until its last holder drops it. A write to a shared record or array counts each new allocation along the path. The locals of a call are counted while it runs. The stop comes before the allocation. |
 | JavaScript | The host throws a `RangeError` (`Maximum call stack size exceeded`). | The host throws a `RangeError` (`Out of memory`): Bun does it for a string longer than 2^31 − 1. |
 
 The JavaScript catches these errors around the entry of the program: see the [JavaScript output](javascript-output.md). An engine that the system ends before it can answer (the kernel kills a process that asks too much) gives no stop: the limits above are there so that it does not happen in the interpreter.
@@ -391,13 +405,14 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ValidUnion` | gives a union at least two alternatives with values, each a single kind in strictly increasing [kind order](#23-types). This rejects nested unions in memory, repeated tags even with different data, repeated kinds (including `T??` and `None?`), `Void` and `Never`. |
 | `ValidTag` | gives a tag at least two nonreserved identifiers joined by dots and gives its data, if present, a valid type with values. |
 | `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct source identifiers, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). The same rules apply inside each field type. |
-| `ValidPath` | selects a field, tuple item or member data at every step. An assignment never ends at member data. |
-| `ReadOnlyParameterFields` | never assigns a field through a parameter, at any depth. |
+| `ValidArray` | gives the array a valid item type with values. |
+| `ValidPath` | selects a field, tuple item, array item or member data at every step. An array index is a local or a constant. The validator trusts the bound proof. An assignment never ends at member data. |
+| `ReadOnlyParameterFields` | never assigns a field or item through a parameter, at any depth. |
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
-| `UsedInScope` | reads and assigns a local or its fields only after its declaration, inside the block that declares it. The `error` of a `do … catch` is declared at the start of its handler. |
-| `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning a field reads the local. The first block may fail before or after any of its statements, so a handler starts from what was assigned when the `do … catch` started, and after the statement a local is assigned when both blocks assign it. |
-| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Records also admit `to_text`. Arithmetic and ordering refuse records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
-| `ResultType` | checks each store by the [rule of types](#23-types). A `record` requires one record shape and one argument per field, checked as for a call. A `tag` requires a destination alternative with the given tag and exactly its data operands. Float arithmetic and `to_float` require a `Float64` alternative. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values). |
+| `UsedInScope` | reads and assigns a local, its fields or items only after its declaration, inside the block that declares it. The `error` of a `do … catch` is declared at the start of its handler. |
+| `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning below a local reads it. An index local is read on both sides of assignments. The first block may fail before or after any of its statements, so a handler starts from what was assigned when the `do … catch` started, and after the statement a local is assigned when both blocks assign it. |
+| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices require an integer and `length` requires a plain array. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
+| `ResultType` | checks each store by the [rule of types](#23-types). A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires an array alternative and checks each argument against its item type. A `tag` requires a destination alternative with the given tag and exactly its data operands. Float arithmetic and `to_float` require a `Float64` alternative. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values). |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never a union. |
 | `KnownCallee` | calls functions that exist. |
@@ -424,7 +439,7 @@ The validator checks a program before any engine reads it. It reports every brok
 
 **The parser resolves the names.** A use above the declaration in the text is accepted by the parser and reported by the validator (`UsedInScope`). A name that no parameter and no `local` statement of the function gives, a callee that no function of the text has and an entry that names no function are errors of the parser.
 
-Each parameter and each `local` statement makes one local, in the order of the text. When two locals have the same name, the name designates the first, and the validator reports `UniqueLocalNames`. Functions follow the same rule with `UniqueFunctionNames`. A path the parser cannot resolve is a parse error. The validator checks field positions even for programs built directly in memory.
+Each parameter and each `local` statement makes one local, in the order of the text. When two locals have the same name, the name designates the first, and the validator reports `UniqueLocalNames`. Functions follow the same rule with `UniqueFunctionNames`. An unknown field, tag or index local is a parse error. An integer index on a scalar parses for `ValidPath` to reject. The validator checks field positions even for programs built directly in memory.
 
 **Some broken rules cannot be written in the text form**: an identifier outside its table, a local declared twice, never or out of order, a name the text form cannot write. The validator reports an identifier of a local outside its table under `UsedInScope`, one of a function under `KnownCallee`, the entry under `EntryExists`, and a number of parameters above the number of locals under `DeclaredInOrder`. The tests of these cases change a parsed program.
 
@@ -443,7 +458,7 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 1 | **Places** already cover locals and record fields on both sides of an assignment. Later steps select an array item. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Arrays, literal types, unions with several object alternatives. **Failure** ([done](#34-failures)): a function has an error type, `throw` fails, `do … catch` handles the failures of its first block; next come operations that throw (division, index). Labeled blocks, for `for`. Default arguments as functions the caller calls. |
+| 1 | **Places** already cover locals, record fields and array items on both sides of an assignment. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Array methods, literal types, unions with several object alternatives. **Failure** ([done](#34-failures)): a function has an error type, `throw` fails, `do … catch` handles the failures of its first block; next come operations that throw (division, index). Labeled blocks, for `for`. Default arguments as functions the caller calls. |
 | 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
@@ -464,8 +479,8 @@ Decided by Fable on 2026-12-20, from the [audit of the previous implementation](
 Decided by Fable on 2026-12-20:
 
 - **A proven integer goes to a narrower type without an operation.** A `narrow` operation would be written by the lowering from the same types the validator reads, so it would prove nothing. The check that matters is the interpreter's, at each store, argument and result. A constant stays strict, because its value is known.
-- **A contract leaves nothing in the IR.** The `where` and `ensures` clauses of the [contracts](../documentation/functions/contracts.md) are proved by the [checker](checker.md#6-facts-and-contracts) and erased, and a `predicate` is lowered as a function like another. No instruction, no argument and no saved value exists for a clause, so no engine learns what a contract is. What a proof changes is what the IR already says: an operation without `or stop`, a division without a check, and later an index without a check.
-- **An operation without a check is a promise, and the interpreter verifies every promise.** The checker proves, the validator and the other engines trust, and the interpreter checks each value where a promise could be broken: an integer or an optional that enters a local, a parameter or a result, a divisor or an exponent, and later a plain index. A broken promise is an internal error (status 70), so a wrong proof of the checker fails the conformance programs on the reference engine before it can corrupt a native one. This is the independent check that the [contracts proposal](contracts.md#integration-and-acceptance) asks for, without a second reader of the clauses.
+- **A contract leaves nothing in the IR.** The `where` and `ensures` clauses of the [contracts](../documentation/functions/contracts.md) are proved by the [checker](checker.md#6-facts-and-contracts) and erased, and a `predicate` is lowered as a function like another. No instruction, no argument and no saved value exists for a clause, so no engine learns what a contract is. What a proof changes is what the IR already says: an operation without `or stop`, a division without a check, and an index without a check.
+- **An operation without a check is a promise, and the interpreter verifies every promise.** The checker proves, the validator and the other engines trust, and the interpreter checks each value where a promise could be broken: an integer or an optional that enters a local, a parameter or a result, a divisor or an exponent, and a plain index. A broken promise is an internal error (status 70), so a wrong proof of the checker fails the conformance programs on the reference engine before it can corrupt a native one. This is the independent check that the [contracts proposal](contracts.md#integration-and-acceptance) asks for, without a second reader of the clauses.
 - **`Never` is a result type, beside `Void`**: `function %fail(): Never {`. A call of such a function is a statement and ends its path, as `return` and `stop` do. The body of such a function never reaches its end and holds no `return`, and no local has the type. The validator checks it all from the shape of the body, without any proof of the checker, so the interpreter has no promise to verify. The JavaScript needs nothing new: the function is an ordinary function, and nothing follows its calls.
 - **A failed `assert` says `assertion failed` and its place, nothing more.** The place names the `assert`. The text of the condition and the values of its sides would bring source text and the printing of every type into each engine, for a message that a developer reads next to the line itself. `stop` takes a reason so that the next stops of the language need no new statement.
 
@@ -562,3 +577,13 @@ Decided by Fable on 2026-12-20.
 - **The entry may fail.** An error that leaves it ends the program with `error: ` and the text of `to_text`, then the status 1. A stop and an internal error are not errors: no handler catches them.
 - **The interpreter verifies the error as any store**, at the handler and at the exit of a function. Neither the validator nor JavaScript can see a broken proof there.
 - **What is left**: operations that throw (division, index) arrive with row 16, the built-in `Error` type and function types with `throws` later.
+
+### Arrays
+
+Decided by Fable on 2026-12-20.
+
+- **One item type and one kind shared with tuples.** `Array<T>` accepts arrays by the field rule. A union can contain only one array or tuple. The usual kind test handles `is(value, Array<Int53>)`.
+- **The destination supplies the item type.** The same constructor walk feeds every operand to its slot, including zero operands for `array()`. The unary operation `length` gives an integer.
+- **Every index is proven.** A place holds positions and indices. The interpreter verifies the selected alternative and the bounds before entering an item. The lowering will normalize negative indices and write tests for unproven indices, with a throw on failure or `none` for `get`.
+- **An array is a value.** The interpreter stores and meters item slots like record fields, shares the allocation and copies along a written path. A change of item type projects and verifies each item. Equality compares lengths and ordered contents. Both consoles and `to_text` use the same bracketed form and field quoting.
+- The checker and lowering follow in 18b. Methods, slices, iteration, references and other collections follow separately.

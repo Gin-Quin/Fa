@@ -22,6 +22,7 @@ pub enum Rule {
 	ValidUnion,
 	ValidTag,
 	ValidRecord,
+	ValidArray,
 	ValidPath,
 	ReadOnlyParameterFields,
 	DeclaredInOrder,
@@ -242,6 +243,12 @@ impl<'program> Validator<'program, '_> {
 				self.written_type(data);
 			}
 		}
+		if let Type::Array(item) = value_type {
+			if !item.has_values() {
+				self.report(Rule::ValidArray, format!("invalid array item type {item}"));
+			}
+			self.written_type(item);
+		}
 		if let Type::Record(fields) = value_type {
 			// A tuple names its fields by their positions, an object by distinct identifiers.
 			let tuple = is_tuple(field_names(fields));
@@ -460,6 +467,16 @@ impl<'program> Validator<'program, '_> {
 				Rule::ReadOnlyParameterFields,
 				format!("cannot assign a field of parameter {:?}", local.name),
 			);
+		}
+		for index in place.indices() {
+			if matches!(index, Operand::Place(place) if !place.path.is_empty()) {
+				self.report(Rule::ValidPath, "index must be a local or constant");
+			} else if self
+				.operand(index)
+				.is_some_and(|given| !matches!(given, Type::Integer(_)))
+			{
+				self.report(Rule::OperandTypes, "index requires an integer");
+			}
 		}
 		let value_type = place.value_type(self.function);
 		if writing && place.data_type(self.function).is_some() {

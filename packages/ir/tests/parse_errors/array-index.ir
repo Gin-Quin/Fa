@@ -1,0 +1,8 @@
+-- error: 7:24: unknown field "[]" in Array<Int8>
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int8> = array()
+	call console.log(items[])
+}

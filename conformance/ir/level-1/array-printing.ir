@@ -1,0 +1,28 @@
+-- prints: ["Ada", "Grace"]
+-- prints: names = ["Ada", "Grace"]
+-- stderr: ["Ada", "Grace"] []
+-- prints: { names = ["Ada", "Grace"] } ([], none) none
+-- prints: [1, "two", none, "%s"] true
+-- prints: true [Data.Names(["Ada", "Grace"])] Ada
+file "main.fa"
+entry main
+
+function main(): Void {
+	local names: Array<String> = array("Ada", "Grace")
+	call console.log(names)
+	local %0: String = to_text(names)
+	local %1: String = concatenate("names = ", %0)
+	call console.log(%1)
+	local empty: Array<Int53> = array()
+	call console.error(names, empty)
+	local box: { names: Array<String>? } = record(names)
+	local absent: Array<String>? = none
+	local pair: (Array<Int53>, Array<String>?) = record(empty, absent)
+	call console.log(box, pair, absent)
+	local values: Array<Int53 | String | None> = array(1, "two", none, "%s")
+	call console.log(values, true)
+	local data: Data.Names(Array<String>) = tag(Data.Names, names)
+	local choice: Array<Data.Names(Array<String>)> | { x: Int53 } = array(data)
+	local test: Boolean = is(choice, Array<Data.Names(Array<String>)>)
+	call console.log(test, choice, choice[0][Data.Names][0])
+}

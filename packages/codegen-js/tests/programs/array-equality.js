@@ -1,0 +1,18 @@
+const a = [1, 2];
+const b = [1, 2];
+const c = [1];
+const d = [2, 1];
+const same = a.length === b.length && a.every((item, index) => item === b[index]);
+const shorter = a.length === c.length && a.every((item, index) => item === c[index]);
+const order = a.length !== d.length || a.some((item, index) => item !== d[index]);
+const empty = [];
+const different = empty.length !== empty.length || empty.some((item, index) => item !== empty[index]);
+console.log(same, shorter, order, different);
+const grid = [a, b];
+const other = [[...b], [...a]];
+const before = other !== undefined && grid.length === other.length && grid.every((item, index) => item.length === other[index].length && item.every((item1, index1) => item1 === other[index][index1]));
+other[1][0] = 3;
+const after = other === undefined || grid.length !== other.length || grid.some((item, index) => item.length !== other[index].length || item.some((item1, index1) => item1 !== other[index][index1]));
+const floats = [NaN];
+const reflexive = floats.length === floats.length && floats.every((item, index) => item === floats[index]);
+console.log(before, after, reflexive);

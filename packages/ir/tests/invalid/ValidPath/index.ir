@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local number: Int53 = 1
+	call console.log(number[0])
+}

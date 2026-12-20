@@ -19,6 +19,7 @@ pub enum Refused {
 		value_type: Type,
 	},
 	Result(Type),
+	Errors(Type),
 	/// An integer constant, outside the safe integers.
 	Constant(i128),
 }
@@ -35,6 +36,9 @@ impl Display for Unsupported {
 				output,
 				"the result of the function `{function}` has the type {value_type}"
 			)?,
+			Refused::Errors(value_type) => {
+				write!(output, "the function `{function}` throws {value_type}")?
+			}
 			Refused::Constant(value) => write!(
 				output,
 				"the constant {value} in the function `{function}` is outside Int53"
@@ -60,6 +64,11 @@ fn refused(function: &Function) -> Option<Refused> {
 	if outside_int53(&function.result) {
 		return Some(Refused::Result(function.result.clone()));
 	}
+	if let Some(errors) = &function.errors
+		&& outside_int53(errors)
+	{
+		return Some(Refused::Errors(errors.clone()));
+	}
 	if let Some(local) = function
 		.locals
 		.iter()
@@ -72,16 +81,22 @@ fn refused(function: &Function) -> Option<Refused> {
 	}
 	let mut operands = Vec::new();
 	collect_operands(&function.body, &mut operands);
-	operands.into_iter().find_map(|operand| match operand {
+	operands.into_iter().find_map(refused_operand)
+}
+
+fn refused_operand(operand: &Operand) -> Option<Refused> {
+	match operand {
+		Operand::Place(place) => place.indices().find_map(refused_operand),
 		Operand::Constant(Constant::Integer(value)) if !Range::INT53.contains(*value) => {
 			Some(Refused::Constant(*value))
 		}
 		_ => None,
-	})
+	}
 }
 
 fn outside_int53(value_type: &Type) -> bool {
 	match value_type {
+		Type::Array(item) => outside_int53(item),
 		Type::Union(types) => types.iter().any(outside_int53),
 		Type::Integer(range) => !Range::INT53.includes(*range),
 		Type::Enumeration(members) => members
@@ -100,7 +115,10 @@ fn collect_operands<'program>(block: &'program Block, operands: &mut Vec<&'progr
 			Statement::Declare { value, .. } => value
 				.iter()
 				.for_each(|value| value_operands(value, operands)),
-			Statement::Assign { value, .. } => value_operands(value, operands),
+			Statement::Assign { place, value } => {
+				operands.extend(place.indices());
+				value_operands(value, operands);
+			}
 			Statement::Call(call) => operands.extend(&call.arguments),
 			Statement::If {
 				condition,
@@ -130,7 +148,7 @@ fn value_operands<'program>(value: &'program Value, operands: &mut Vec<&'program
 		}
 		Value::Binary { left, right, .. } => operands.extend([left, right]),
 		Value::Tag(_, data) => operands.extend(data),
-		Value::Record(fields) => operands.extend(fields),
+		Value::Array(fields) | Value::Record(fields) => operands.extend(fields),
 		Value::Call(call) => operands.extend(&call.arguments),
 	}
 }

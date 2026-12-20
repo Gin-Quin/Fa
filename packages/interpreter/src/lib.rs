@@ -11,7 +11,7 @@ use std::thread;
 
 use fa_ir::{
 	BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Kind, Label, Location,
-	Member, Operand, Overflow, Place, Program, Statement, Type, UnaryOperator, Value,
+	Member, Operand, Overflow, PathStep, Place, Program, Statement, Type, UnaryOperator, Value,
 };
 
 const MAXIMUM_DEPTH: usize = 20_000;
@@ -180,6 +180,9 @@ impl PartialEq for Datum<'_> {
 			(Self::Record(left, first), Self::Record(right, second))
 				if self.kind() == other.kind() =>
 			{
+				if matches!(left, Type::Array(_)) {
+					return first.value == second.value;
+				}
 				let (left, right, first, second) = if left.accepts_for_equality(right) {
 					(left, right, first, second)
 				} else {
@@ -290,22 +293,23 @@ impl Datum<'_> {
 				Some(data) => write!(output, "({})", data.quoted()),
 			};
 		}
-		let fields = shape.fields().unwrap();
-		if fields.is_empty() {
-			return output.write_str("{}");
-		}
-		let tuple = fa_ir::is_tuple(fa_ir::field_names(fields));
-		output.write_str(if tuple { "(" } else { "{ " })?;
-		for (index, (field, value)) in fields.iter().zip(&record.value).enumerate() {
+		let (open, close, names) = match shape {
+			Type::Array(_) => ("[", "]", None),
+			Type::Record(fields) if fields.is_empty() => return output.write_str("{}"),
+			Type::Record(fields) if fa_ir::is_tuple(fa_ir::field_names(fields)) => ("(", ")", None),
+			_ => ("{ ", " }", shape.fields()),
+		};
+		output.write_str(open)?;
+		for (index, value) in record.value.iter().enumerate() {
 			if index > 0 {
 				output.write_str(", ")?;
 			}
-			if !tuple {
-				write!(output, "{} = ", field.name)?;
+			if let Some(fields) = names {
+				write!(output, "{} = ", fields[index].name)?;
 			}
 			value.quoted().fmt(output)?;
 		}
-		output.write_str(if tuple { ")" } else { " }" })
+		output.write_str(close)
 	}
 
 	fn compare(&self, other: &Self, test: fn(Ordering) -> bool) -> bool {
@@ -370,14 +374,23 @@ impl<'run> Frame<'run, '_> {
 		let member = expected.alternative(value.kind());
 		match (&value, member) {
 			(Datum::Record(source, record), Some(shape)) => {
-				let fields = shape.fields().unwrap();
-				let given = source.fields().unwrap();
-				if fields == given {
+				if shape == *source {
 					return Ok(value);
 				}
 				if !shape.accepts(source) {
 					return Err(self.outside(&value, expected));
 				}
+				if let Type::Array(item) = shape {
+					return self.record(
+						shape,
+						record
+							.value
+							.iter()
+							.map(|value| self.project(value.clone(), item)),
+					);
+				}
+				let fields = shape.fields().unwrap();
+				let given = source.fields().unwrap();
 				return self.record(
 					shape,
 					fields.iter().enumerate().map(|(index, field)| {
@@ -505,37 +518,51 @@ impl<'run> Frame<'run, '_> {
 			self.locals[local] = Some(value);
 			return Ok(Flow::Completed);
 		}
-		// The field already holds a value: reading it verifies the records of the path.
-		self.value(place)?;
+		// Verify the entire path before detaching shared storage.
+		let mut positions = Vec::with_capacity(place.path.len());
+		self.value(place, |index| positions.push(index))?;
 		let mut destination = self.locals[local].as_mut().expect("verified path");
-		let mut value_type = &self.function.locals[local].value_type;
-		for &position in &place.path {
-			let (shape, index) = value_type.field_step(position).expect("verified path");
+		for index in positions {
 			let Datum::Record(_, record) = destination else {
 				unreachable!("verified path")
 			};
 			destination = &mut self.run.make_mut(record)?[index];
-			value_type = &shape.fields[index].value_type;
 		}
 		*destination = value;
 		Ok(Flow::Completed)
 	}
 
-	/// Verify the record alternative at every step, for reads and writes alike.
-	fn value(&self, place: &Place) -> Result<&Datum<'run>, i32> {
+	/// Verify the alternative and bounds at every step, for reads and writes alike.
+	fn value(&self, place: &Place, mut visit: impl FnMut(usize)) -> Result<&Datum<'run>, i32> {
 		let local = place.local.index();
 		let mut value = self.locals[local].as_ref().expect("assigned before read");
 		let mut value_type = &self.function.locals[local].value_type;
-		for &position in &place.path {
-			let (shape, index) = value_type.field_step(position).expect("validated path");
+		for step in &place.path {
+			let (shape, selected) = step.resolve(value_type).expect("validated path");
 			let Datum::Record(actual, record) = value else {
 				return Err(self.outside(value, shape.value_type));
 			};
 			if actual.kind() != shape.value_type.kind() {
 				return Err(self.outside(value, shape.value_type));
 			}
+			let index = match step {
+				PathStep::Position(position) => position - shape.offset,
+				PathStep::Index(operand) => {
+					let Datum::Integer(index, _) = self.read(operand)? else {
+						unreachable!("validated index")
+					};
+					let length = record.value.len();
+					if !(0..length as i128).contains(&index) {
+						return Err(self.internal_error(format_args!(
+							"index {index} is outside an array of {length} items"
+						)));
+					}
+					index as usize
+				}
+			};
+			visit(index);
 			value = &record.value[index];
-			value_type = &shape.fields[index].value_type;
+			value_type = selected;
 		}
 		Ok(value)
 	}
@@ -550,7 +577,7 @@ impl<'run> Frame<'run, '_> {
 			Operand::Constant(Constant::String(string)) => {
 				return self.text(string.len(), || string.clone());
 			}
-			Operand::Place(place) => self.value(place)?.clone(),
+			Operand::Place(place) => self.value(place, |_| {})?.clone(),
 		})
 	}
 
@@ -628,14 +655,14 @@ impl<'run> Frame<'run, '_> {
 				Boolean(Some(self.read(operand)?.kind()) == member.kind())
 			}
 			Value::Use(operand) => self.read_as(operand, target)?,
-			Value::Record(_) | Value::Tag(..) => {
+			Value::Array(_) | Value::Record(_) | Value::Tag(..) => {
 				let (shape, operands) = value.constructor(target).expect("validated constructor");
 				self.record(
 					shape.value_type,
 					operands
 						.iter()
-						.zip(shape.fields)
-						.map(|(operand, field)| self.read_as(operand, &field.value_type)),
+						.zip(shape.slots(operands.len()))
+						.map(|(operand, (_, target))| self.read_as(operand, target)),
 				)?
 			}
 			Value::Call(_) => unreachable!("a call is stored by `store`"),
@@ -646,6 +673,9 @@ impl<'run> Frame<'run, '_> {
 			} => match (operator, self.read(operand)?) {
 				(Negate, Integer(value, _)) => self.integer_result(target, -value, overflow)?,
 				(Negate, Float64(value)) => Float64(-value),
+				(Length, Record(_, items)) => {
+					self.integer_result(target, items.value.len() as i128, overflow)?
+				}
 				(Not, Boolean(value)) => Boolean(!value),
 				(ToFloat, Integer(value, _)) => Float64(value as f64),
 				(ToText, text @ Text(_)) => text,

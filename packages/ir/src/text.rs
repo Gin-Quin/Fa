@@ -44,6 +44,7 @@ macro_rules! OperationNames {
 }
 
 OperationNames!(UnaryOperator,
+ Length => "length",
 	Negate => "negate",
 	Not => "not",
 	ToFloat => "to_float",

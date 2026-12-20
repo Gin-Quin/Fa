@@ -132,6 +132,9 @@ pub(super) fn tokenize(text: &str) -> Vec<Token<'_>> {
 				character.is_ascii_alphanumeric() || matches!(character, '_' | '.' | '[' | ']')
 			}) {
 				let next = characters.next();
+				if next == Some('[') && characters.as_str().starts_with(['%', '-', '@']) {
+					characters.next();
+				}
 				if next == Some('e')
 					&& (first.is_ascii_digit() || first == '-')
 					&& characters.as_str().starts_with(['-', '+'])

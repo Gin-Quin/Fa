@@ -1,0 +1,24 @@
+-- prints: true [{ x = 1 }] [{ x = 2 }] [{ x = 3 }] [{ x = 1, y = 9 }]
+-- prints: [red, green] [0, 1]
+file "main.fa"
+entry main
+
+function copy(items: Array<{ x: Int53 }>): Array<{ x: Int53 }> {
+	return items
+}
+
+function main(): Void {
+	local point: { x: Int53, y: Int53 } = record(1, 9)
+	local item: Array<{ x: Int53, y: Int53 }> = array(point)
+	local view: Array<{ x: Int53 }> = item
+	local %0: Array<{ x: Int53, y: Int53 }> = array(point)
+	local edited: Array<{ x: Int53 }> = %0
+	local same: Boolean = equal(edited, item)
+	edited[0].x = 2
+	local other: Array<{ x: Int53 }>? = call copy(view)
+	other[0].x = 3
+	call console.log(same, view, edited, other, item)
+	local numbers: Array<Int53> = array(0, 1)
+	local colors: Array<Enum { red, green }> = numbers
+	call console.log(colors, numbers)
+}

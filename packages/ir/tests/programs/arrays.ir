@@ -1,0 +1,33 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local index.1: Int8 = 0
+	local %0: UInt8 = 1
+	local items: Array<Int53> = array(index.1, 2)
+	items[%0] = items[0]
+	items[0] = items[index.1]
+	local grid: Array<Array<Int8>> = array(items)
+	grid[0][%0] = 4
+	local count: Integer<0, 281474976710656> = length(grid[0])
+	local point: { x: Int53 } = record(1)
+	local line: { points: Array<{ x: Int53 }?> }
+	local points: Array<{ x: Int53 }?> = array(point, none)
+	line = record(points)
+	line.points[0].x = 2
+	local pair: (String, Array<Int53>) = record("a", items)
+	local pairs: Array<(String, Array<Int53>)> = array(pair)
+	local tag: Data.Items(Array<Int53>) = tag(Data.Items, items)
+	local tags: Array<Data.Items(Array<Int53>)> = array(tag)
+	tags[0][Data.Items][0] = pairs[0][1][0]
+	local choice: Array<Int53> | { x: Int53 } = array(1)
+	local test: Boolean = is(choice, Array<Int53>)
+	local maybe: Array<Int53>? = choice
+	local same: Boolean = equal(choice, maybe)
+	local empty: Array<Array<String>> = array()
+	local mixed: Array<Int8 | String> = array(1, "two")
+	local colors: Array<Enum { red, green }> = array(0, 1)
+	local bits: Array<Boolean> = array(true, false)
+	local floats: Array<Float64> = array(1.0, NaN)
+	local absent: Array<None> = array(none)
+}

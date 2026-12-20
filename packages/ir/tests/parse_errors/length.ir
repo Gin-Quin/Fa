@@ -1,0 +1,7 @@
+-- error: 6:18: expected 1 operand for length, found 0
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int8 = length()
+}

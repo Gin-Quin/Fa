@@ -4,5 +4,5 @@ let level = readInt8()
 let last = if level < 0 { level } else if level > 0 { 0 } else { 1 }
 let middle = if level < 0 { 0 } else if level > 0 { level } else { 1 }
 let tooLarge = if level < 0 { level } else if level > 0 { 0 } else { 500 } -- error: E-NUM-14
-let computed = if level < 0 { level } else if level > 0 { 1 + 1 } else { 0 } -- error: E-IF-2
+let computed = if level < 0 { level } else if level > 0 { 1 + 1 } else { 0 }
 console.log(last, middle, tooLarge, computed)

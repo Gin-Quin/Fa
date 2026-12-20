@@ -1,0 +1,4 @@
+function i8 = (): Int8 => 1
+function u8 = (): UInt8 => 1
+function ready = (): Boolean => true
+let x = if ready() { i8() } else { u8() } -- error: TY040

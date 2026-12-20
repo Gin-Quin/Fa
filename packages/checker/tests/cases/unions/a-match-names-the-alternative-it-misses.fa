@@ -1,0 +1,20 @@
+function missing = (value: Integer | String | None) => when value is { -- error: E-WHEN-1
+	Integer => 1
+	none => 2
+}
+function absent = (value: Integer | String | None) => when value is { -- error: E-WHEN-1
+	Integer | String => 1
+}
+function impossible = (value: Integer | String) => when value is {
+	Boolean => 1 -- error: E-WHEN-3
+	else => 0
+}
+function covered = (value: Integer | String | Boolean) => when value is {
+	true | false => 1
+	Boolean => 2 -- warning: W-WHEN-1
+	Integer => 3
+	1..4 => 4 -- warning: W-WHEN-1
+	String => 5
+	"yes" => 6 -- warning: W-WHEN-1
+	else => 7 -- warning: W-WHEN-2
+}

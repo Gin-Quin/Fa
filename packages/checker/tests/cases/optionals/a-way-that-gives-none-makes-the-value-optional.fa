@@ -24,6 +24,6 @@ function join = (ready: Boolean, limit: Integer) => {
 	let narrow = if ready { pick(true, 1) } else { 100 }
 	let wider = if ready { pick(true, 1) } else { 300 } -- error: E-NUM-6
 	let both: None = if ready { none } else { none }
-	let mixed = if ready { find(true) } else { "text" } -- error: E-LEVEL-1
+	let mixed = if ready { find(true) } else { "text" }
 	console.log(checked, byte, text, ratio, joined, narrow, wider, both, mixed)
 }

@@ -7,7 +7,7 @@ function read(): Int53? {
 
 function %entry(): Void {
 	local %0: Int53? = call read()
-	local %1: Boolean = not_equal(%0, none)
+	local %1: Boolean = is(%0, Int53)
 	if %1 {
 		local %2: Int53 = %0
 		%1 = less_or_equal(0, %2)

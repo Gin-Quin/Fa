@@ -1,6 +1,0 @@
--- warning: WTY002
--- brief: ✓ un-11: WTY002 only (warning) → "always"
--- context: declarations reused from un-10
-let n = 3
-if n is Integer { console.log("always") }
--- prints: "always"

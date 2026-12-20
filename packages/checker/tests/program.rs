@@ -676,10 +676,19 @@ fn an_incomplete_match_names_the_first_gap() {
 }
 
 #[test]
-fn an_optional_string_still_needs_an_else() {
+fn a_missing_string_alternative_is_named() {
 	let (_, message) =
 		pointed_text(r#"function f = (text: String?) => when text is { none => 0, "yes" => 1 }"#);
-	assert_eq!(message, "A `String?` always needs an `else` branch");
+	assert!(message.starts_with("`String` is not handled"));
+}
+
+#[test]
+fn diagnostics_put_none_last_and_name_a_conflict() {
+	let (_, message) = pointed_text("function f = (value: None | String | Integer) => value + 1");
+	assert!(message.contains("`Integer | String | None`"), "{message}");
+	let (_, message) = pointed_text("type Number = Float | Integer");
+	assert!(message.contains("both are numbers"), "{message}");
+	assert!(message.contains("named union"), "{message}");
 }
 
 #[test]

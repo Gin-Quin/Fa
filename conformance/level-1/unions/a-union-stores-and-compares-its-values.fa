@@ -1,0 +1,11 @@
+type Value = Integer | String | None
+function pass = (value: String | Integer): Value => value
+let number: Value = pass(3)
+let text: Value = pass("3")
+let empty: Value = none
+console.log(number, text, empty, "{text}")
+console.log(number == 3, text == "3", number == text, text != empty)
+console.log(pass(3) == number, empty == none)
+-- prints: 3 3 none 3
+-- prints: true true false true
+-- prints: true true

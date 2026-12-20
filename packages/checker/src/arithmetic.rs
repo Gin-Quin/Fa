@@ -5,8 +5,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	ArithmeticOperator, Expression, ExpressionKind, IntegerBase, IntegerType, Overflow, Target,
-	Type,
+	ArithmeticOperator, Expression, ExpressionKind, IntegerBase, IntegerType, Kind, Overflow,
+	Target, Type,
 };
 use crate::codes;
 use crate::facts::{Condition, Origin, Proof, Side};
@@ -117,7 +117,7 @@ impl<'tree> Checker<'tree> {
 		operands: &[&Expression],
 		span: SourceSpan,
 	) -> Option<IntegerType> {
-		match self.wanted(wants) {
+		match self.wanted(wants, Kind::Number) {
 			Wants::Type(Type::Integer(expected)) => return Some(expected),
 			Wants::Operand | Wants::Discard => return Some(self.integer()),
 			_ => {}

@@ -1,2 +1,0 @@
-let value = 3
-let matched = value is Integer -- error: E-LEVEL-1

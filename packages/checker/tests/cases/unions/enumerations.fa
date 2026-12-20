@@ -1,0 +1,18 @@
+type Color = Enum { red = 2, blue = 7 }
+type Light = Enum { red = 2 }
+type Mixed = Color | Integer -- error: TY040
+type Signals = Color | Light -- error: TY040
+function missing = (value: Color | String) => when value is { -- error: E-WHEN-1
+	String => 1
+	Color.red => 2
+}
+function wrong = (value: Color | String) => when value is {
+	Light.red => 1 -- error: E-WHEN-3
+	2 => 2 -- error: E-WHEN-3
+	else => 3
+}
+function complete = (value: Color | String | None) => when value is {
+	String => value
+	none => "absent"
+	Color.red | Color.blue => Integer(value)
+}

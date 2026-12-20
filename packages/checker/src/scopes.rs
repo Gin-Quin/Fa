@@ -203,7 +203,12 @@ impl<'tree> Body<'tree> {
 		if kind == LocalKind::Parameter
 			&& let Some(range) = value_type.and_then(Interval::of_type)
 		{
-			self.facts.declare(local, range, Side::within(range));
+			self.facts.declare(
+				local,
+				range,
+				Side::within(range),
+				matches!(value_type, Some(Type::Union(_))),
+			);
 		}
 		Ok(local)
 	}

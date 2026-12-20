@@ -1,0 +1,19 @@
+type Point = { x: Integer }
+type Pair = Tuple<Boolean, String>
+type Value = Int8 | Boolean | String | Point | Pair | None
+function show = (value: Value) => {
+	console.log(value, value is Integer, value is Boolean, value is String, value is Point, value is Pair, value is None)
+}
+function describe = (value: Value) => {
+	if value is Integer { console.log(value + 1) }
+	if value is Point { console.log(value.x) }
+	if value is Pair { console.log(value[1]) }
+}
+mutable item: Value = { x = 1 }
+if item is Point {
+	item.x += 2
+}
+console.log(item)
+type Either = Integer | String
+function accepts = (value: Integer | String | Boolean) => value is Either
+function same = (left: Point | Integer, right: Point | Float) => left is Point and right is Point and left == right

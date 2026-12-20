@@ -1,0 +1,60 @@
+file "union_tests.fa"
+entry %entry
+
+function show(value: Int8 | Boolean | String | (Boolean, String) | { x: Int53 } | None): Void {
+	local %0: Boolean = is(value, Int8)
+	local %1: Boolean = is(value, Boolean)
+	local %2: Boolean = is(value, String)
+	local %3: Boolean = is(value, { x: Int53 })
+	local %4: Boolean = is(value, (Boolean, String))
+	local %5: Boolean = equal(value, none)
+	call console.log(value, %0, %1, %2, %3, %4, %5)
+}
+
+function describe(value: Int8 | Boolean | String | (Boolean, String) | { x: Int53 } | None): Void {
+	local %0: Boolean = is(value, Int8)
+	if %0 {
+		local %1: Int8 = value
+		local %2: Int53 = add(%1, 1)
+		call console.log(%2)
+	}
+	local %3: Boolean = is(value, { x: Int53 })
+	if %3 {
+		call console.log(value.x)
+	}
+	local %4: Boolean = is(value, (Boolean, String))
+	if %4 {
+		call console.log(value[1])
+	}
+}
+
+function accepts(value: Int53 | Boolean | String): Boolean {
+	local %0: Boolean = is(value, Int53)
+	local %1: Boolean = not(%0)
+	if %1 {
+		%0 = is(value, String)
+	}
+	return %0
+}
+
+function same(left: Int53 | { x: Int53 }, right: Float64 | { x: Int53 }): Boolean {
+	local %0: Boolean = is(left, { x: Int53 })
+	if %0 {
+		%0 = is(right, { x: Int53 })
+	}
+	if %0 {
+		local %1: { x: Int53 } = left
+		%0 = equal(%1, right)
+	}
+	return %0
+}
+
+function %entry(): Void {
+	local %0: { x: Int53 } = record(1)
+	local item: Int8 | Boolean | String | (Boolean, String) | { x: Int53 } | None = %0
+	local %1: Boolean = is(item, { x: Int53 })
+	if %1 {
+		item.x = add(item.x, 2) or stop "Integer" at 14:2
+	}
+	call console.log(item)
+}

@@ -1,0 +1,2 @@
+let n = 5
+let y = n is Integer -- warning: W-CMP-1

@@ -1,0 +1,12 @@
+let value = 3
+let matched = value is Integer -- warning: W-CMP-1
+console.log(value is String) -- error: E-CMP-7
+console.log(value is not Integer) -- error: E-CMP-7
+console.log(value is not String) -- warning: W-CMP-1
+let kind = when 3 is { Integer => 0 }
+function check = (number: Int8 | String) => {
+	console.log(number is Boolean) -- error: E-CMP-7
+	console.log(number is Integer | String) -- warning: W-CMP-1
+	console.log(number is Unknown) -- error: TY007
+}
+function partial = (number: Integer | String) => number is Int8 -- error: E-LEVEL-1

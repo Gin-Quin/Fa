@@ -1,0 +1,11 @@
+type Point = { x: Integer }
+function useValue = (value: String | Integer, flag: Boolean | String | None, record: Point | Tuple<Integer, Boolean>) => {
+	console.log(value + 1) -- error: E-NAR-1
+	console.log(-value) -- error: E-NAR-1
+	console.log(value < 3) -- error: E-NAR-1
+	console.log("yes" + value) -- error: E-NAR-1
+	console.log(record.x) -- error: E-NAR-1
+	console.log(record[0]) -- error: E-NAR-1
+	console.log(not flag) -- error: E-NAR-1
+	if flag {} -- error: E-BOOL-1
+}

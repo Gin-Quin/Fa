@@ -1,0 +1,2 @@
+function ready = (): Boolean => true
+let x = if ready() { 1 } else { 0.5 } -- error: TY040

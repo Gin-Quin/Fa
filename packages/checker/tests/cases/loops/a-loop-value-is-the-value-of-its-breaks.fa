@@ -48,7 +48,7 @@ function adapts = (level: Int8): Int8 => {
 function overlap = (first: Int8, second: UInt8) => {
 	let value = loop {
 		if first > 0 {
-			break first -- error: E-IF-2
+			break first -- error: TY040
 		}
 		break second
 	}
@@ -57,7 +57,7 @@ function overlap = (first: Int8, second: UInt8) => {
 function mixed = (flag: Boolean) => {
 	let value = loop {
 		if flag {
-			break 1 -- error: E-LEVEL-1
+			break 1
 		}
 		break "one"
 	}

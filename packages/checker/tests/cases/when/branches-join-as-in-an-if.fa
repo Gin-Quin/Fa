@@ -3,7 +3,7 @@ function choose = (flag: Boolean, left: Int8, right: UInt8): Integer => when fla
 	false => right
 }
 function overlap = (flag: Boolean, left: Int8, right: UInt8) => when flag is {
-	true => left -- error: E-IF-2
+	true => left -- error: TY040
 	false => right
 }
 function adapt = (flag: Boolean, number: Int8) => when flag is { true => number, false => 0 }

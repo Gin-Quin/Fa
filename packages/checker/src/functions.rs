@@ -503,21 +503,7 @@ impl<'tree> Checker<'tree> {
 			.flat_map(FunctionEntry::parameters)
 			.filter_map(|parameter| Some((parameter.name, parameter.value_type?)))
 			.collect();
-		let mut values = Some(Vec::with_capacity(arguments.len()));
-		let mut effects = Effects::NONE;
-		for (position, &argument) in arguments.iter().enumerate() {
-			let wants = parameters
-				.get(position)
-				.map_or(Wants::Operand, |&(_, expected)| Wants::Type(expected));
-			let value = self.argument(body, argument, wants, callee);
-			match (value, &mut values) {
-				(Some(value), Some(values)) => {
-					effects = effects.then(value.effects);
-					values.push(value);
-				}
-				_ => values = None,
-			}
-		}
+		let (values, effects) = self.arguments(body, arguments, &parameters, callee);
 		let called = match callee? {
 			Callee::Builtin(_) => Some((Type::Void, CallFact::Result(None))),
 			Callee::Function(function) => {
@@ -535,6 +521,32 @@ impl<'tree> Checker<'tree> {
 			body.facts.never_reached();
 		}
 		Some(Value::new(kind, value_type, span).called(result, effects))
+	}
+
+	/// Keep the argument values off the recursive path through predicate bodies.
+	fn arguments(
+		&mut self,
+		body: &mut Body<'tree>,
+		arguments: &[usize],
+		parameters: &[(&str, Type)],
+		callee: Option<Callee>,
+	) -> (Option<Vec<Value>>, Effects) {
+		let mut values = Some(Vec::with_capacity(arguments.len()));
+		let mut effects = Effects::NONE;
+		for (position, &argument) in arguments.iter().enumerate() {
+			let wants = parameters
+				.get(position)
+				.map_or(Wants::Operand, |&(_, expected)| Wants::Type(expected));
+			let value = self.argument(body, argument, wants, callee);
+			match (value, &mut values) {
+				(Some(value), Some(values)) => {
+					effects = effects.then(value.effects);
+					values.push(value);
+				}
+				_ => values = None,
+			}
+		}
+		(values, effects)
 	}
 
 	fn conversion(

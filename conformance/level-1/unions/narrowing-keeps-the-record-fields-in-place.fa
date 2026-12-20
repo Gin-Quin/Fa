@@ -1,0 +1,18 @@
+type Point = { x: Integer }
+type Pair = Tuple<Boolean, Point>
+type Value = Pair | Point | String
+mutable item: Value = (true, { x = 1 })
+if item is Pair {
+	item[1].x += 2
+	console.log(item[1].x)
+}
+-- prints: 3
+function same = (left: Point | Integer, right: Point | Float) => {
+	if left is Point and right is Point {
+		console.log(left == right)
+	}
+}
+same({ x = 2 }, { x = 2 })
+same({ x = 2 }, { x = 3 })
+-- prints: true
+-- prints: false

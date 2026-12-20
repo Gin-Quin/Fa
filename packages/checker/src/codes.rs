@@ -52,8 +52,6 @@ pub const UNHANDLED_ERROR: &str = "E-ERR-3";
 
 /// An `if` used as a value without `else`.
 pub const IF_WITHOUT_ELSE: &str = "E-IF-1";
-/// An `if` value without an expected type whose branches have two integer types that overlap.
-pub const OVERLAPPING_BRANCHES: &str = "E-IF-2";
 /// A branch without a value where the `if` gives one.
 pub const BRANCH_WITHOUT_VALUE: &str = "E-IF-3";
 
@@ -189,6 +187,10 @@ pub const MISPLACED_ELSE: &str = "E-WHEN-8";
 pub const COVERED_BRANCH: &str = "W-WHEN-1";
 /// Earlier branches cover the whole type.
 pub const REDUNDANT_ELSE: &str = "W-WHEN-2";
+/// An operation needs a single alternative.
+pub const NEEDS_NARROWING: &str = "E-NAR-1";
+/// Two alternatives cannot be distinguished at run time.
+pub const INDISTINGUISHABLE: &str = "TY040";
 
 /// Only some members have explicit values.
 pub const PARTLY_PINNED: &str = "TY081";

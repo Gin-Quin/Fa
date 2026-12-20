@@ -1,0 +1,51 @@
+file "union_branches.fa"
+entry %entry
+
+function choose(number: Int53, flag: Boolean): Int53 | String {
+	local %0: Int53 | String
+	if flag {
+		local %1: Int53 = add(number, 1) or stop "Integer" at 1:65
+		%0 = %1
+	} else {
+		%0 = "unknown"
+	}
+	return %0
+}
+
+function describe(value: Int53 | Boolean | String): String {
+	local %0: Boolean = is(value, Int53)
+	local %1: String
+	if %0 {
+		local %2: Int53 = value
+		local %3: Int53 = add(%2, 1) or stop "Integer" at 3:22
+		local %4: String = to_text(%3)
+		%1 = concatenate("number ", %4)
+	} else {
+		local %5: Boolean = is(value, String)
+		local %6: String
+		if %5 {
+			local %7: String = value
+			%6 = concatenate("text ", %7)
+		} else {
+			local %8: Boolean = value
+			local %9: String
+			if %8 {
+				%9 = "yes"
+			} else {
+				%9 = "no"
+			}
+			%6 = %9
+		}
+		%1 = %6
+	}
+	return %1
+}
+
+function %entry(): Void {
+	local %0: Int53 | String = call choose(2, true)
+	local %1: String = call describe(%0)
+	local %2: Int53 | String = call choose(3, false)
+	local %3: String = call describe(%2)
+	local %4: String = call describe(true)
+	call console.log(%1, %3, %4)
+}

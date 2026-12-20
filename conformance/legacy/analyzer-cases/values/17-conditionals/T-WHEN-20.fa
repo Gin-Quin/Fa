@@ -1,6 +1,0 @@
--- error: E-WHEN-1
--- brief: ⇒ E-WHEN-1 (`String` not handled)
-let foo: Integer | String = 3
-let r = when foo is {
-Integer => "integer"
-}

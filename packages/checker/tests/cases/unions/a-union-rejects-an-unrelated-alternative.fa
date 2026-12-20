@@ -1,0 +1,5 @@
+let number: Int8 | Boolean = 200 -- error: E-NUM-6
+let first: Integer | String = "value"
+let second: Boolean | String = first -- error: E-TYPE-1
+console.log(first == true) -- error: E-CMP-1
+function compare = (other: Boolean | String, value: Integer | String) => other != value -- error: E-CMP-1

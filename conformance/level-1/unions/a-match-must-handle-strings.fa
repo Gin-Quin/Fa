@@ -1,0 +1,4 @@
+let foo: Integer | String = 3
+let r = when foo is { -- error: E-WHEN-1
+Integer => "integer"
+}

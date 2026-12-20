@@ -168,8 +168,10 @@ impl<'tree> Checker<'tree> {
 			)
 		});
 		let mut leaving = None;
-		if let Some(left) = &left {
-			body.split(&left.side().at_position(0), true, &mut leaving);
+		if let Some(left) = &left
+			&& let Type::Union(union) = left.value_type()
+		{
+			body.split(&left.holds(self, union, Type::None), true, &mut leaving);
 		}
 		let right = self.operand(body, right, wants);
 		body.rejoin(leaving);

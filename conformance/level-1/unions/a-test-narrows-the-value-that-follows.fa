@@ -1,0 +1,16 @@
+function describe = (value: String | Integer): String => {
+	if value is String {
+		return "string " + value
+	}
+	"number {value}"
+}
+console.log(describe("hello"), describe(3))
+-- prints: string hello number 3
+mutable current: Integer | String = 1
+while current is Integer {
+	console.log(current + 1)
+	current = "finished"
+}
+console.log(current + "!")
+-- prints: 2
+-- prints: finished!

@@ -1,0 +1,19 @@
+function change = (other: Integer | String) => {
+	mutable value: String | Integer = 2
+	while value is Integer {
+		console.log(value + 1)
+		value = other
+		console.log(value + 1) -- error: E-NAR-1
+		value = "done"
+		console.log(value + "!")
+	}
+	console.log(value + ".")
+}
+function assign = (source: String | Boolean) => {
+	mutable item: Integer | Boolean | String = 1
+	item = source
+	let either: Boolean | String = item
+	console.log(either)
+	item = 4
+	console.log(item + 1)
+}

@@ -1,3 +1,0 @@
--- error: TY040
--- Optional fields tell nothing apart: the unions page asks for "a required field".
-type Labelled = { name: String, label: String? } | { name: String, note: String? }

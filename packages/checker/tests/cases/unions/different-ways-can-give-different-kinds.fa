@@ -1,0 +1,7 @@
+function choose = (flag: Boolean, number: Integer | String) => if flag { number } else { true }
+function mixed = (flag: Boolean) => if flag { 1 } else { 0.5 } -- error: TY040
+function ratio = (flag: Boolean): Float | Boolean => if flag { 1 } else { 0.5 }
+function joined = (value: String | Integer | None) => value ?? true
+function defaulted = (value: Int8 | String | None): Int8 | String => value ?? 2
+function widen = (flag: Boolean, first: Int8 | String, second: Integer | Boolean) => if flag { first } else { second }
+function annotated = (flag: Boolean, first: Int8, second: UInt8): Integer => if flag { first } else { second }

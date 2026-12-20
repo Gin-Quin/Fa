@@ -1,0 +1,2 @@
+type Direction = "north" | "south" -- error: E-LEVEL-1
+type Ranges = Integer<max = 0> | Integer<min = 1> -- error: E-LEVEL-1

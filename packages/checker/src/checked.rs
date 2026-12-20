@@ -6,6 +6,8 @@
 
 use fa_parser::SourceSpan;
 
+use crate::intervals::Interval;
+
 /// No block and no expression of a checked program nests deeper than this. A chain counts one
 /// level per link, as it nests: per operator of `a + b < c`, per `if` of `else if`. Every later
 /// stage walks the checked program with plain recursion and relies on this bound.
@@ -192,7 +194,95 @@ pub struct Types {
 	objects: Vec<Vec<Field>>,
 }
 
+/// Only a join can use structural acceptance to combine distinct records.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnionSource {
+	Written,
+	Join,
+}
+
+/// Kinds that can be told apart at run time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+	Number,
+	Boolean,
+	String,
+	Tuple,
+	Object,
+	None,
+}
+
 impl Types {
+	pub(crate) fn kind(&self, value_type: Type) -> Option<Kind> {
+		Some(match value_type {
+			Type::Integer(_) | Type::Float | Type::Enumeration(_) => Kind::Number,
+			Type::Boolean => Kind::Boolean,
+			Type::String => Kind::String,
+			Type::Object(id) if self.is_tuple(id) => Kind::Tuple,
+			Type::Object(_) => Kind::Object,
+			Type::None => Kind::None,
+			_ => return None,
+		})
+	}
+
+	pub(crate) fn members<'a>(&'a self, value_type: &'a Type) -> &'a [Type] {
+		match value_type {
+			Type::Union(union) => self.alternatives(*union),
+			_ => std::slice::from_ref(value_type),
+		}
+	}
+
+	pub(crate) fn alternative(&self, value_type: Type, kind: Kind) -> Option<Type> {
+		self.members(&value_type)
+			.iter()
+			.copied()
+			.find(|&item| self.kind(item) == Some(kind))
+	}
+
+	/// Whether every value of the given type goes where the expected type is wanted.
+	/// A field has no fact beyond its type. Defaults and readonly belong to the written type.
+	pub(crate) fn accepts(&self, expected: Type, given: Type) -> bool {
+		self.accepts_with(expected, given, |expected, given| {
+			Interval::of(expected).contains(Interval::of(given))
+		})
+	}
+
+	/// Comparisons accept any two integer ranges. Fields still compare by their types.
+	pub(crate) fn accepts_with(
+		&self,
+		expected: Type,
+		given: Type,
+		integers: fn(IntegerType, IntegerType) -> bool,
+	) -> bool {
+		match (expected, given) {
+			_ if expected == given => true,
+			(_, Type::Union(union)) => self
+				.alternatives(union)
+				.iter()
+				.all(|&item| self.accepts_with(expected, item, integers)),
+			(Type::Union(union), _) => self
+				.alternatives(union)
+				.iter()
+				.any(|&item| self.accepts_with(item, given, integers)),
+			(Type::Integer(expected), Type::Integer(given)) => integers(expected, given),
+			(Type::Object(expected), Type::Object(given)) => {
+				let tuple = self.is_tuple(expected);
+				if tuple != self.is_tuple(given) {
+					return false;
+				}
+				let expected = self.fields(expected);
+				let given = self.fields(given);
+				(!tuple || expected.len() == given.len())
+					&& expected.iter().all(|field| {
+						Field::find(given, &field.name).is_some_and(|(_, other)| {
+							self.accepts(field.value_type, other.value_type)
+						})
+					})
+			}
+			_ => false,
+		}
+	}
+
 	pub(crate) fn add_enumeration(&mut self, enumeration: Enumeration) -> Type {
 		let id = EnumerationId {
 			index: self.enumerations.len() as u32,
@@ -220,16 +310,28 @@ impl Types {
 
 	/// Flatten and order the alternatives. No values give `Never`, one alternative gives itself.
 	pub fn union(&mut self, types: impl IntoIterator<Item = Type>) -> Type {
+		self.normalized_union(types, UnionSource::Written)
+	}
+
+	pub(crate) fn normalized_union(
+		&mut self,
+		types: impl IntoIterator<Item = Type>,
+		source: UnionSource,
+	) -> Type {
+		let absorbs = |first, second| match (source, first) {
+			(UnionSource::Written, Type::Object(_)) => first == second,
+			_ => self.accepts(first, second),
+		};
 		let mut alternatives = Vec::new();
 		for value_type in types {
-			match value_type {
-				Type::Union(union) => alternatives.extend_from_slice(self.alternatives(union)),
-				Type::Never | Type::Void => {}
-				other => alternatives.push(other),
+			for &item in self.members(&value_type) {
+				if item.has_values() && !alternatives.iter().any(|&other| absorbs(other, item)) {
+					alternatives.retain(|&other| !absorbs(item, other));
+					alternatives.push(item);
+				}
 			}
 		}
 		alternatives.sort_unstable();
-		alternatives.dedup();
 		match alternatives.as_slice() {
 			[] => Type::Never,
 			[only] => *only,
@@ -423,7 +525,7 @@ pub enum Statement {
 	/// selects in turn.
 	Assign {
 		local: LocalId,
-		path: Vec<usize>,
+		path: Vec<(Type, usize)>,
 		value: Expression,
 	},
 	/// An expression whose value is not used.
@@ -486,6 +588,11 @@ pub enum ExpressionKind {
 	Template(Vec<TemplatePart>),
 	/// A read of a local, narrowed to the alternatives the facts leave possible.
 	Local(LocalId),
+	/// Whether the local holds this alternative of its declared union.
+	Is {
+		local: LocalId,
+		alternative: Type,
+	},
 	/// An object literal: its parts, in the written order.
 	Object(Vec<ObjectPart>),
 	/// A read of the field at this position of an object.

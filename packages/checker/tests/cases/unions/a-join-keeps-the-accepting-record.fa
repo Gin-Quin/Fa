@@ -1,0 +1,19 @@
+type Label = { name: String }
+type Detail = { name: String, age: Integer }
+function choose = (flag: Boolean, label: Label, detail: Detail) => {
+	let selected = if flag { label } else { detail }
+	let matched = when flag is { true => detail, false => label }
+	let found = loop {
+		if flag { break detail }
+		break label
+	}
+	console.log(selected.name, matched.name, found.name)
+}
+function fallback = (detail: Detail?, label: Label) => {
+	let selected = detail ?? label
+	console.log(selected.name)
+}
+function pair = (flag: Boolean, small: Tuple<Int8, String>, wide: Tuple<Integer, String>) => {
+	let selected = if flag { small } else { wide }
+	console.log(selected[0])
+}

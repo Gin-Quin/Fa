@@ -5,7 +5,7 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, Field, MAXIMUM_DEPTH, ObjectId, ObjectPart, Type,
+	Expression, ExpressionKind, Field, Kind, MAXIMUM_DEPTH, ObjectId, ObjectPart, Type,
 };
 use crate::codes;
 use crate::scopes::{Body, Rehearsal, ReturnRule};
@@ -237,7 +237,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let expected = match written {
 			Some(written) => Some(self.literal_type(written)?),
-			None => match self.wanted(wants) {
+			None => match self.wanted(wants, Kind::Object) {
 				Wants::Type(Type::Object(object)) if !self.types.is_tuple(object) => Some(object),
 				_ => None,
 			},
@@ -563,7 +563,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Each step from the root of an assigned place must be writable.
-	pub fn writable_path(&mut self, expression: &Expression) -> Option<Vec<usize>> {
+	pub fn writable_path(&mut self, expression: &Expression) -> Option<Vec<(Type, usize)>> {
 		match &expression.kind {
 			ExpressionKind::Local(_) => Some(Vec::new()),
 			ExpressionKind::Field { object, field } => {
@@ -583,7 +583,7 @@ impl<'tree> Checker<'tree> {
 					);
 					return None;
 				}
-				path.push(*field);
+				path.push((object.value_type, *field));
 				Some(path)
 			}
 			_ => None,
@@ -673,7 +673,7 @@ impl<'tree> Checker<'tree> {
 		};
 		self.nested(span, 1, |checker| {
 			checker.held(body, left, span, |checker, body, local| {
-				let test = checker.pattern_presence(body, local, false, left_span)?;
+				let test = checker.alternative_test(body, local, Type::None, left_span)?;
 				let mut leaving = None;
 				body.split(&test.condition(), false, &mut leaving);
 				let read = read(checker, body, local);

@@ -4,13 +4,12 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, IntegerType, Statement, Type};
+use crate::checked::{ExpressionKind, Kind, Statement, Type, UnionSource};
 use crate::codes;
 use crate::facts::Facts;
-use crate::intervals::Interval;
 use crate::scopes::{Body, OffsetRule, gather};
 use crate::statements;
-use crate::syntax::{self, View, later};
+use crate::syntax::{self, View};
 use crate::values::{BlockValue, ConditionOf, Effects, Value, Wants, Way, known};
 
 impl<'tree> Checker<'tree> {
@@ -219,44 +218,17 @@ impl<'tree> Checker<'tree> {
 			(None, _) => (second.value_type, second.interval),
 			(Some(Type::Void), _) => return self.way_without_value(first.span),
 			(_, Some(Type::Void)) => return self.way_without_value(second.span),
-			(Some(Type::Integer(first_type)), Some(Type::Integer(second_type))) => {
-				let ways = [(first, second_type), (second, first_type)];
-				let integer = self.join_integers(ways, wants, span)?;
-				let interval = known(first.interval, Type::Integer(first_type))
-					.hull(known(second.interval, Type::Integer(second_type)));
-				(Some(Type::Integer(integer)), Some(interval))
-			}
-			// Join the values other than `none`, then add `None` with an unknown position.
-			(Some(first_type), Some(second_type))
-				if first_type.may_be_none() || second_type.may_be_none() =>
-			{
+			(Some(left), Some(right)) => {
 				let value_type = match wants.value() {
-					// each way went where the optional is expected
-					Wants::Type(expected) if expected.may_be_none() => expected,
-					_ => {
-						let first = Way {
-							value_type: self.without_none(first_type),
-							..first
-						};
-						let second = Way {
-							value_type: self.without_none(second_type),
-							..second
-						};
-						let joined = self.join(first, second, wants)?;
-						self.optional(joined.value_type())
-					}
-				};
-				(Some(value_type), None)
-			}
-			(Some(first), Some(second)) => {
-				let value_type = match self.wanted(wants) {
 					Wants::Type(expected) => expected,
-					_ => self.accepting_type(first, second).or_else(|| {
-						self.later(later("a union of two types", 1), span);
-						None
-					})?,
+					_ => self.inferred_union(first, second, span)?,
 				};
-				(Some(value_type), None)
+				let interval = if matches!(value_type, Type::Integer(_)) {
+					Some(known(first.interval, left).hull(known(second.interval, right)))
+				} else {
+					None
+				};
+				(Some(value_type), interval)
 			}
 		};
 		Some(Way {
@@ -267,37 +239,25 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
-	/// The type of two ways that give two integer types: the type expected, or else the type of
-	/// the way that is not a literal, which the literal must fit. Each way comes with the type of
-	/// the other one.
-	fn join_integers(
-		&mut self,
-		ways: [(Way, IntegerType); 2],
-		wants: Wants,
-		span: SourceSpan,
-	) -> Option<IntegerType> {
-		if let Wants::Type(Type::Integer(expected)) = self.wanted(wants) {
-			return Some(expected);
-		}
-		for (way, other) in ways {
-			if way.is_literal {
+	/// An integer literal adapts to the integer alternative of the other way.
+	fn inferred_union(&mut self, first: Way, second: Way, span: SourceSpan) -> Option<Type> {
+		for (way, other) in [(first, second), (second, first)] {
+			if way.is_literal
+				&& matches!(way.value_type(), Type::Integer(_))
+				&& let Some(Type::Integer(integer)) =
+					self.types.alternative(other.value_type(), Kind::Number)
+			{
 				let interval = known(way.interval, way.value_type());
-				let fits = self.fits(way.span, true, interval, other, OffsetRule::Checked);
-				return fits.then_some(other);
+				return self
+					.fits(way.span, true, interval, integer, OffsetRule::Checked)
+					.then_some(other.value_type());
 			}
 		}
-		let [(_, second), (_, first)] = ways;
-		if Interval::of(first).is_disjoint(Interval::of(second)) {
-			self.later(later("a union of two types", 1), span);
-		} else {
-			let message = format!(
-				"The values are {} and {}, whose ranges overlap: write the type of the value",
-				self.describe(Type::Integer(first)),
-				self.describe(Type::Integer(second))
-			);
-			self.error(codes::OVERLAPPING_BRANCHES, message, span);
-		}
-		None
+		self.union(
+			[first.value_type(), second.value_type()],
+			UnionSource::Join,
+			span,
+		)
 	}
 
 	fn way_without_value(&mut self, span: SourceSpan) -> Option<Way> {

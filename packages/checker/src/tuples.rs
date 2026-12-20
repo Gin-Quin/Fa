@@ -4,7 +4,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Field, ObjectPart, Type};
+use crate::checked::{ExpressionKind, Field, Kind, ObjectPart, Type};
 use crate::codes;
 use crate::scopes::Body;
 use crate::syntax::{self, View, later};
@@ -44,7 +44,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
-		let expected = match self.wanted(wants) {
+		let expected = match self.wanted(wants, Kind::Tuple) {
 			Wants::Type(Type::Object(tuple))
 				if self.types.is_tuple(tuple) && self.types.fields(tuple).len() == items.len() =>
 			{

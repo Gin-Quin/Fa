@@ -3,7 +3,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ComparisonOperator, ExpressionKind, Type};
+use crate::checked::{ComparisonOperator, ExpressionKind, Kind, Type};
 use crate::codes;
 use crate::facts::{Condition, Side};
 use crate::intervals::Interval;
@@ -75,7 +75,7 @@ fn equality_condition(checker: &Checker, left: &Value, right: &Value) -> Option<
 				.or_else(|| Some(Condition::equal(left.side(), right.side())));
 		}
 	};
-	let position = value.side().at_position(checker.position(union, other));
+	let position = value.holds(checker, union, other);
 	if other == Type::None {
 		return Some(position);
 	}
@@ -97,12 +97,9 @@ fn known_boolean(known: &Value, other: &Value) -> Option<Condition> {
 
 impl<'tree> Checker<'tree> {
 	/// One type must accept the other, except that integers of any ranges compare.
-	pub fn comparable(&mut self, first: Type, second: Type) -> bool {
-		self.accepting_type(first, second).is_some()
-			|| matches!(
-				(self.without_none(first), self.without_none(second)),
-				(Some(Type::Integer(_)), Some(Type::Integer(_)))
-			)
+	pub fn comparable(&self, first: Type, second: Type) -> bool {
+		self.types.accepts_with(first, second, |_, _| true)
+			|| self.types.accepts_with(second, first, |_, _| true)
 	}
 
 	/// A chain of comparisons; `a == b` is a chain of one.
@@ -137,10 +134,9 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		// an integer literal in a chain of floats, optional or not, is a float
-		if values
-			.iter()
-			.any(|value| self.without_none(value.value_type()) == Some(Type::Float))
-		{
+		if values.iter().any(|value| {
+			self.types.alternative(value.value_type(), Kind::Number) == Some(Type::Float)
+		}) {
 			values = values
 				.into_iter()
 				.map(|value| self.adapted(value, Type::Float))

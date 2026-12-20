@@ -1,0 +1,38 @@
+function choose = (number: Integer, flag: Boolean) => if flag { number } else { "unknown" }
+function describe = (value: Integer | String | Boolean): String => when value is {
+	Integer => "number {value + 1}"
+	String => "text " + value
+	Boolean => if value { "yes" } else { "no" }
+}
+console.log(describe(choose(2, true)), describe(choose(3, false)), describe(true))
+-- prints: number 3 text unknown yes
+function read = (value: String | Integer | None) => when value is {
+	none => false
+	..0 => "negative"
+	0.. => value + 1
+	String => value + "!"
+}
+console.log(read(none), read(-1), read(3), read("yes"))
+-- prints: false negative 4 yes!
+type Either = Integer | String
+function pass = (value: Either) => console.log(value)
+function select = (value: Integer | Boolean | String) => {
+	if value is Either {
+		pass(value)
+	} else {
+		console.log(not value)
+	}
+}
+select(2)
+select("word")
+select(false)
+-- prints: 2
+-- prints: word
+-- prints: true
+function fallback = (value: Integer | String | None) => value ?? true
+function stop = (flag: Boolean) => loop {
+	if flag { break 2 }
+	break "stop"
+}
+console.log(fallback(3), fallback("here"), fallback(none), stop(true), stop(false))
+-- prints: 3 here true 2 stop

@@ -705,6 +705,7 @@ pub fn refused_in_contract<'signature>(
 				pending.push(*left);
 				for alternative in alternatives(tree, *right) {
 					match pattern(tree, alternative) {
+						Pattern::Type => return Some(span(tree, alternative)),
 						Pattern::Range(bounds) => {
 							pending.extend(bounds.iter().map(|bound| match *bound {
 								Bound::Start(index) | Bound::End(index, _) => index,
@@ -909,6 +910,7 @@ pub enum Bound {
 }
 
 pub enum Pattern {
+	Type,
 	ImplicitMember(Name),
 	Member(usize),
 	None,
@@ -938,9 +940,11 @@ pub fn pattern(tree: &TypedSyntaxTree, index: usize) -> Pattern {
 		Node::Access { operands } if let &[first, _] = operands.as_slice() => {
 			Pattern::Member(first)
 		}
-		Node::Identifier { .. } | Node::Access { .. } => {
-			Pattern::Later(later("a type or member pattern", 1))
-		}
+		Node::Identifier { .. }
+		| Node::GenericApplication { .. }
+		| Node::Optional { .. }
+		| Node::Members { .. } => Pattern::Type,
+		Node::Access { .. } => Pattern::Later(later("a member pattern", 1)),
 		_ => Pattern::Later(later("this pattern", 1)),
 	}
 }

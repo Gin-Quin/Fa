@@ -1,0 +1,44 @@
+type Either = Integer | String
+type Value = Either | Boolean
+function accept = (item: Either) => console.log(item)
+function handle = (value: Value) => {
+	if value is Either {
+		accept(value)
+	} else {
+		console.log(not value)
+	}
+	if value is Integer or value is String {
+		accept(value)
+	}
+	if value is not Boolean and value is not String {
+		console.log(value + 1)
+	}
+	if value is Boolean { return }
+	if value is Integer {
+		console.log(value + 1)
+	} else {
+		console.log(value + "!")
+	}
+}
+function check = (number: Int8 | Boolean | None) => {
+	if number is Integer { return }
+	if number == none { return }
+	console.log(not number)
+}
+function saved = (value: Value) => {
+	let text = value is String
+	if text { console.log(value + "!") }
+}
+function covered = (value: Value) => {
+	if value is true | false { return }
+	accept(value)
+}
+function compare = (value: Int8 | String) => {
+	if value == 1 { console.log(value + 1) }
+}
+function tuple = (value: Tuple<Integer, String> | Boolean) => {
+	if value is Tuple<Integer, String> { console.log(value[0]) }
+}
+function maybe = (value: Integer | String | None) => {
+	if value is Integer? { console.log(value ?? 0) }
+}

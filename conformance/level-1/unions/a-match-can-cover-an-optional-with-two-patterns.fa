@@ -1,4 +1,3 @@
--- brief: ✓ un-18: when exhaustive over an optional → "none"
 function show = (maybe: Integer?) => when maybe is {
 	Integer => "some"
 	none => "none"

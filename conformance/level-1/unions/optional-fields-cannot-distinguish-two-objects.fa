@@ -1,0 +1,1 @@
+type Labelled = { name: String, label: String? } | { name: String, note: String? } -- error: TY040

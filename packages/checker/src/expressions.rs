@@ -6,7 +6,7 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	ExpressionKind, Field, IntegerBase, IntegerType, LocalId, Target, TemplatePart, Type, UnionId,
+	ExpressionKind, IntegerBase, IntegerType, Kind, LocalId, Target, TemplatePart, Type, UnionId,
 };
 use crate::codes;
 use crate::intervals::Interval;
@@ -36,11 +36,15 @@ impl<'tree> Checker<'tree> {
 			Type::None => "None".to_string(),
 			Type::Union(union) => match self.types.alternatives(union) {
 				[Type::None, inner] => format!("{}?", self.type_name(*inner)),
-				alternatives => alternatives
-					.iter()
-					.map(|&item| self.type_name(item))
-					.collect::<Vec<_>>()
-					.join(" | "),
+				alternatives => {
+					let mut names = alternatives.to_vec();
+					names.sort_by_key(|item| *item == Type::None);
+					names
+						.iter()
+						.map(|&item| self.type_name(item))
+						.collect::<Vec<_>>()
+						.join(" | ")
+				}
 			},
 			Type::Object(object) => self.object_name(object),
 			Type::Void => "Void".to_string(),
@@ -48,18 +52,29 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// What the place wants of a value, besides the guarantees, where a `T` goes where a `T?` is
-	/// expected as it goes where a `T` is.
-	pub fn wanted(&mut self, wants: Wants) -> Wants {
+	/// A literal or operation takes its expected type from its own kind.
+	pub fn wanted(&self, wants: Wants, kind: Kind) -> Wants {
 		match wants.value() {
-			Wants::Type(expected) => Wants::Type(self.without_none(expected).unwrap_or(expected)),
+			Wants::Type(expected) => {
+				Wants::Type(self.types.alternative(expected, kind).unwrap_or(expected))
+			}
 			wants => wants,
 		}
 	}
 
-	/// Refuses an operand that may be `none`: no operation reads through an optional yet.
 	pub fn present(&mut self, value: &Value, operator: &str) -> Option<()> {
-		if !value.value_type().may_be_none() {
+		let actual = value.value_type();
+		if let Type::Union(union) = actual {
+			if !matches!(self.types.alternatives(union), [Type::None, _]) {
+				let message = format!(
+					"{} can hold any of `{}`: narrow it with `is` before using `{operator}`",
+					self.subject(value.span()),
+					self.type_name(actual)
+				);
+				self.error(codes::NEEDS_NARROWING, message, value.span());
+				return None;
+			}
+		} else if actual != Type::None {
 			return Some(());
 		}
 		// `.` has a safe form, `?.`, which reads only a value that is there
@@ -136,71 +151,25 @@ impl<'tree> Checker<'tree> {
 		Some(value)
 	}
 
-	/// Whether every value of the given type goes where the expected type is wanted.
-	/// A field has no fact beyond its type. Defaults and readonly belong to the written type.
-	fn accepts(&self, expected: Type, given: Type) -> bool {
-		match (expected, given) {
-			_ if expected == given => true,
-			(_, Type::Union(union)) => self
-				.types
-				.alternatives(union)
-				.iter()
-				.all(|&alternative| self.accepts(expected, alternative)),
-			(Type::Union(union), _) => self.accepting_position(union, given).is_some(),
-			(Type::Integer(expected), Type::Integer(given)) => {
-				Interval::of(expected).contains(Interval::of(given))
-			}
-			(Type::Object(expected), Type::Object(given)) => {
-				let tuple = self.types.is_tuple(expected);
-				if tuple != self.types.is_tuple(given) {
-					return false;
-				}
-				let expected = self.types.fields(expected);
-				let given = self.types.fields(given);
-				(!tuple || expected.len() == given.len())
-					&& expected.iter().all(|field| {
-						Field::find(given, &field.name).is_some_and(|(_, other)| {
-							self.accepts(field.value_type, other.value_type)
-						})
-					})
-			}
-			_ => false,
-		}
-	}
-
-	fn accepting_position(&self, union: UnionId, given: Type) -> Option<usize> {
-		self.types
-			.alternatives(union)
-			.iter()
-			.position(|&alternative| self.accepts(alternative, given))
-	}
-
 	/// An already checked value. An integer can fit by its interval or compare
 	/// with an integer of another range even when its type alone is too wide.
 	pub fn position(&self, union: UnionId, given: Type) -> i128 {
-		let alternatives = self.types.alternatives(union);
-		self.accepting_position(union, given)
-			.or_else(|| {
-				alternatives.iter().position(|alternative| {
-					matches!((alternative, given), (Type::Integer(_), Type::Integer(_)))
-				})
-			})
+		let kind = self.types.kind(given);
+		self.types
+			.alternatives(union)
+			.iter()
+			.position(|&item| self.types.kind(item) == kind)
 			.expect("a checked value has an alternative") as i128
-	}
-
-	/// The type that accepts the other, preferring the first when both do.
-	pub fn accepting_type(&self, first: Type, second: Type) -> Option<Type> {
-		if self.accepts(first, second) {
-			Some(first)
-		} else {
-			self.accepts(second, first).then_some(second)
-		}
 	}
 
 	/// An integer has its own interval, which even its type can fail to contain in a clause.
 	fn goes_into(&mut self, body: &Body<'tree>, value: &Value, expected: Type) -> bool {
 		let actual = value.value_type();
-		let target = self.without_none(expected).unwrap_or(expected);
+		let target = self
+			.types
+			.kind(actual)
+			.and_then(|kind| self.types.alternative(expected, kind))
+			.unwrap_or(expected);
 		let (code, message) = match (target, actual) {
 			(Type::Integer(target), Type::Integer(_)) => {
 				let is_literal = matches!(value.expression.kind, ExpressionKind::Integer(_));
@@ -216,15 +185,16 @@ impl<'tree> Checker<'tree> {
 					format!("`{name}` is not a field of the expected type"),
 				)
 			}
-			_ if self.accepts(expected, actual) => return true,
-			(_, Type::None) if matches!(value.expression.kind, ExpressionKind::None) => (
-				codes::NONE_NOT_ACCEPTED,
-				format!(
-					"Expected {} here, which is never `none`: write the type `{}?` to accept it",
-					self.describe(target),
-					self.type_name(target)
-				),
-			),
+			_ if self.types.accepts(expected, actual) => return true,
+			(_, Type::None) if matches!(value.expression.kind, ExpressionKind::None) => {
+				let optional = self.optional(expected);
+				let message = format!(
+					"Expected {} here, which is never `none`: write the type `{}` to accept it",
+					self.describe(expected),
+					self.type_name(optional)
+				);
+				(codes::NONE_NOT_ACCEPTED, message)
+			}
 			_ if actual.may_be_none() && !expected.may_be_none() => (
 				codes::MAY_BE_NONE,
 				format!(
@@ -453,7 +423,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
-		if self.wanted(wants) == Wants::Type(Type::Float) {
+		if self.wanted(wants, Kind::Number) == Wants::Type(Type::Float) {
 			return self.float_literal(literal.magnitude, literal.is_negative, span);
 		}
 		let value = self.integer_literal(literal, span)?;
@@ -519,7 +489,8 @@ impl<'tree> Checker<'tree> {
 	pub fn adapted(&mut self, value: Value, other: Type) -> Option<Value> {
 		match value.expression.kind {
 			ExpressionKind::Integer(number)
-				if other == Type::Float && matches!(value.value_type(), Type::Integer(_)) =>
+				if self.types.alternative(other, Kind::Number) == Some(Type::Float)
+					&& matches!(value.value_type(), Type::Integer(_)) =>
 			{
 				self.float_literal(number.unsigned_abs(), number < 0, value.span())
 			}
@@ -600,6 +571,9 @@ impl<'tree> Checker<'tree> {
 				.collect();
 			if possible.len() != alternatives.len() {
 				value.expression.value_type = self.types.union(possible);
+				if matches!(value.value_type(), Type::Union(_)) {
+					value.narrowed_from = Some(Box::new((union, side)));
+				}
 				return Some(value);
 			}
 		}

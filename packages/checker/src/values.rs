@@ -54,6 +54,8 @@ pub enum CallFact {
 #[derive(Clone)]
 pub struct Value {
 	pub expression: Expression,
+	/// When a read leaves a smaller union, tests still address the original positions.
+	pub narrowed_from: Option<Box<(UnionId, Side)>>,
 	/// The interval of an integer, Boolean or union position. `None` means the range of its type.
 	pub interval: Option<Interval>,
 	/// The immutable value and exact offset, when known.
@@ -91,6 +93,7 @@ impl Value {
 
 	pub fn new(kind: ExpressionKind, value_type: Type, span: SourceSpan) -> Self {
 		Value {
+			narrowed_from: None,
 			expression: Expression {
 				kind,
 				value_type,
@@ -101,6 +104,15 @@ impl Value {
 			condition: None,
 			effects: Effects::NONE,
 		}
+	}
+
+	pub fn holds(&self, checker: &Checker, union: UnionId, item: Type) -> Condition {
+		let (source, side) = self
+			.narrowed_from
+			.as_deref()
+			.copied()
+			.unwrap_or((union, self.side()));
+		side.at_position(checker.position(source, item))
 	}
 
 	/// The value as a side of a bound.

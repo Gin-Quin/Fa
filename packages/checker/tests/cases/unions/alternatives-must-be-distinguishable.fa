@@ -1,0 +1,4 @@
+type Number = Integer | Float -- error: TY040
+type Overlap = Int8 | UInt8 -- error: TY040
+type Pairs = Tuple<String, Integer> | Tuple<Boolean, Boolean> -- error: TY040
+type Labels = { name: String, note: String? } | { name: String, label: String? } -- error: TY040

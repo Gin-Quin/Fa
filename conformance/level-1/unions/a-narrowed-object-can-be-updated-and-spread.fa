@@ -1,0 +1,17 @@
+type Point = { x: Integer }
+type Pair = Tuple<Boolean, String>
+function show = (value: Point | Pair | None) => {
+	mutable item = value
+	if item is Point {
+		item .= { x = 3 }
+		let point = { ...item }
+		console.log(point.x)
+	}
+	if item is not Pair { console.log(item?.x ?? 0) }
+}
+show({ x = 1 })
+show(none)
+show((true, "pair"))
+-- prints: 3
+-- prints: 3
+-- prints: 0

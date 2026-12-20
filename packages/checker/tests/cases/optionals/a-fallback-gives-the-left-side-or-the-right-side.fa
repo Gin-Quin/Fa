@@ -14,7 +14,7 @@ function fallbacks = (key: Integer) => {
 	console.log(narrow, wide, chained + 1, float * 2.0)
 	let tooLarge = byte(key) ?? 300 -- error: E-NUM-6
 	let refused: Int8 = find(key) ?? 1 -- error: E-TYPE-1
-	let mixed = find(key) ?? "none" -- error: E-LEVEL-1
+	let mixed = find(key) ?? "none"
 	console.log(tooLarge, refused, mixed)
 }
 fallbacks(1)

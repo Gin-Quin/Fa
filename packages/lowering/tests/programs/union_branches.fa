@@ -1,0 +1,7 @@
+function choose = (number: Integer, flag: Boolean) => if flag { number + 1 } else { "unknown" }
+function describe = (value: Integer | String | Boolean): String => when value is {
+	Integer => "number {value + 1}"
+	String => "text " + value
+	Boolean => if value { "yes" } else { "no" }
+}
+console.log(describe(choose(2, true)), describe(choose(3, false)), describe(true))

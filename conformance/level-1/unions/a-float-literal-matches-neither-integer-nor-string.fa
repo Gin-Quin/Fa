@@ -1,0 +1,2 @@
+let value: String | Integer = 1
+console.log(value is 1.5) -- error: E-CMP-7

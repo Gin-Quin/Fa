@@ -339,7 +339,7 @@ fn counter<'tree>(
 		None => body.temporary(range.span, integer)?,
 	};
 	body.facts
-		.declare(local, Interval::bounds(checker.target), start.side());
+		.declare(local, Interval::bounds(checker.target), start.side(), false);
 	Some(Counter {
 		local,
 		effects: start
@@ -381,12 +381,13 @@ pub fn loop_expression<'tree>(
 		wants => BreakValue::Given(wants),
 	};
 	let repetition = Repetition::Forever(break_value);
-	let (_, block, value) = repeat(checker, body, &repetition, loop_body)?;
-	let effects = Effects::effect(false, block.effects.breaks);
-	let kind = ExpressionKind::Loop { body: block.block };
-	let value_type = value.map_or(Type::Void, |value| value.value_type());
-	let interval = value.and_then(|value| value.interval());
-	Some(Value::new(kind, value_type, span).with(interval, effects))
+	repeat(checker, body, &repetition, loop_body).map(|(_, block, value)| {
+		let effects = Effects::effect(false, block.effects.breaks);
+		let kind = ExpressionKind::Loop { body: block.block };
+		let value_type = value.map_or(Type::Void, |value| value.value_type());
+		let interval = value.and_then(|value| value.interval());
+		Value::new(kind, value_type, span).with(interval, effects)
+	})
 }
 
 /// Rehearse the outermost loop until its facts stabilize. Only the loop decisions
@@ -582,7 +583,8 @@ pub fn initialize(
 			Some(Type::Union(_)) => Side::within(range),
 			_ => value.saved(checker, &mut body.facts, place),
 		};
-		body.facts.declare(local, range, side);
+		body.facts
+			.declare(local, range, side, matches!(place, Type::Union(_)));
 	}
 	let effects = value.effects.then(AN_EFFECT);
 	(
@@ -701,14 +703,14 @@ fn update<'tree>(
 	let object = checker.object_of(&target, ".=")?;
 	checker.nested(span, 1, |checker| {
 		let fields = checker.updated_fields(body, object, members)?;
-		let paths: Vec<Option<Vec<usize>>> = fields
+		let paths: Vec<_> = fields
 			.iter()
 			.map(|(position, value)| {
 				let field = checker.field_at(target.clone(), object, *position, value.span());
 				checker.writable_path(&field.expression)
 			})
 			.collect();
-		let paths: Vec<Vec<usize>> = paths.into_iter().collect::<Option<_>>()?;
+		let paths: Vec<_> = paths.into_iter().collect::<Option<_>>()?;
 		let mut statements = Vec::with_capacity(2 * fields.len());
 		let mut assignments = Vec::with_capacity(fields.len());
 		let mut effects = Effects::NONE;
@@ -746,7 +748,7 @@ fn update<'tree>(
 /// What an assignment changes: a `mutable` local, or a field below one.
 struct AssignedPlace {
 	local: LocalId,
-	path: Vec<usize>,
+	path: Vec<(Type, usize)>,
 	value_type: Type,
 	/// The read of a field, which a compound assignment and an update use.
 	read: Option<Value>,

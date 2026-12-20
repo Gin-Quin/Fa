@@ -1,0 +1,28 @@
+function label = (value: Integer | String | None) => when value is {
+	none => "empty"
+	..0 => "negative"
+	0.. => "other"
+	else => value + "!"
+}
+function choose = (value: String | Boolean | Integer) => when value is {
+	false => 0
+	true => 1
+	String => value + "!"
+	else => value + 1
+}
+function full = (value: String | Integer | None) => when value is {
+	"stop" | none => "stop"
+	Integer => value + 1
+	String => value + "!"
+}
+function partial = (value: Integer | Boolean | String) => when value is {
+	Integer | String => value
+	Boolean => not value
+}
+function narrowed = (value: Boolean | Integer | String) => {
+	if value is Boolean { return }
+	when value is {
+		Integer => console.log(value + 1)
+		String => console.log(value + "!")
+	}
+}

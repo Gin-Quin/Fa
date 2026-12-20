@@ -1,0 +1,18 @@
+type Color = Enum { red = 2, blue = 7 }
+function describe = (value: Color | String) => when value is {
+	Color.red => "warm"
+	Color.blue => "cool"
+	else => value + "!"
+}
+function show = (value: Color | String) => {
+	console.log(value, value == .red, describe(value))
+	if value is Color { console.log(Integer(value)) }
+}
+show(.red)
+show(Color.blue)
+show("blue")
+-- prints: red true warm
+-- prints: 2
+-- prints: blue false cool
+-- prints: 7
+-- prints: blue false blue!

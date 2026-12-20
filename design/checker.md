@@ -142,6 +142,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-LOOP-11` | `break` without a value in a `loop` used as a value. | Documented |
 | `E-LOOP-12` | `break` or `continue` outside a loop. | Documented |
 | `E-LOOP-14` | `break` followed by a name that is not a value, a function nor a name of the prelude: a label. | Documented |
+| `E-NAR-1` | An operation, field or index needs one alternative. The message names the union and suggests testing with `is`. A single type with `None` keeps `E-OPT-1`, a condition keeps `E-BOOL-1`. | Documented |
 | `E-NUM-7` | An integer literal outside −2^63 to 2^63 − 1. | Documented |
 | `E-NUM-8` | A float literal that rounds to infinity, or an integer literal that the expected float type cannot represent exactly. | Documented |
 | `E-NUM-10` | An operation whose result is always outside −2^63 to 2^63 − 1. | Documented |
@@ -190,6 +191,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `FN061` | A parameter without a type. | Documented |
 | `FN064` | A call of a value that is not a function. | New |
 | `TY007` | A type name that does not exist, or a name of the prelude of level 0 that is not a type (`console`). | Documented |
+| `TY040` | Two remaining alternatives of a written or inferred union cannot be distinguished. The message explains why and suggests a named union. | Documented |
 | `TY081` | Only some members have explicit values. | Legacy |
 | `TY082` | Two members have the same integer value. | Legacy |
 | `TY083` | A member value is negative or is not an integer literal. | Legacy |
@@ -226,7 +228,7 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 | Arithmetic without an expected type | The result has the base type of its operands: the one whose range contains the others. The operands are the values of the whole expression, so `a + b + c` takes the base type of `a`, `b` and `c`. A literal operand adapts to the other operands and contributes its exact value; an expression made of literals only gives an `Integer`. |
 | An operand of another arithmetic operation, a printed value, a part of a template, a dropped value | An intermediate result: it is checked against `Integer` only, whatever the types of its operands. |
 | Comparisons | Between any two integers, on their exact values. |
-| An `if` used as a value without an expected type | The documented join: a literal branch adapts to the other branches, wherever it stands in an `else if` chain; two integer types whose ranges overlap are refused. |
+| An `if` used as a value without an expected type | A literal branch adapts to the other branches. Overlapping ranges require one to contain the other ([section 5.20](#520-unions)). |
 
 **Still refused with `E-LEVEL-1`.** `Int64`, `UInt64`, `Int128`, `UInt128` (slice 25), a bound that is not a literal, the conversion calls like `Int8(value)` (slice 16), the constants of a type like `Int8.maxValue`, the methods of integers. `type` aliases arrived with [section 5.18](#518-types-and-objects).
 
@@ -239,7 +241,7 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 - **The rules of flow come with the next slice**, [section 5.2](#52-facts-in-branches): a guard proves a range (`if a >= 0 and a <= 255 { let positive: UInt8 = a }`).
 - **A value that goes to no place of its own uses the exact result.** The documentation says it of a comparison. A printed value, a part of a template and a dropped value are the same case: `console.log(a + b)` with two `Int8` writes 200 and does not stop, because no `Int8` receives the sum. Only a value that gets a name, a parameter or a result has a type to fit.
 - **The base type comes from every value of the expression.** `a + b + c` with an `Int8`, a `UInt8` and an `Int16` is an `Int16`: the intermediate results are exact, so only the type of the whole expression is chosen. Folding from the left would refuse it at `a + b`.
-- **Only a literal branch adapts in an `if`**, as the documentation says: `if ready { 1 + 1 } else { level }` with `level: Int8` gets `E-IF-2`.
+- **Only a literal branch adapts in an `if`**, as the documentation says: `if ready { 1 + 1 } else { level }` with `level: Int8` gives `Integer` since [section 5.20](#520-unions).
 - **A bound equal to the bound of the type refined is not part of the type.** `Int16<min = -32768>` is `Int16`, and a stop prints it so.
 - **A bound outside ±(2^53 − 1) on `Integer` is `E-NUM-19`** on JavaScript, and accepted for native code.
 - **The messages leave out the advice that does not work yet.** “`c` may not fit in an `Int8`” gains “narrow it with a test first” with the flow rules (section 5.2), and “convert it with `Int8(c)`” with the conversions.
@@ -252,7 +254,7 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 | `E-NUM-15` | Arithmetic without an expected type on two integer types of which neither contains the other. | Documented |
 | `E-NUM-10` | Also an arithmetic result always outside the range of the type it is checked against: “200 doesn't fit in an `Int8`”. | Documented |
 | `E-NUM-19` | Also a bound of `Integer<…>` outside ±(2^53 − 1) on JavaScript but inside the native bounds. | Documented |
-| `E-IF-2` | An `if` value without an expected type whose branches give two integer types that overlap, neither a literal. Two that do not overlap form a union, refused with `E-LEVEL-1`. | Documented |
+| `E-IF-2` | Formerly reported for overlapping integer branches. Since [section 5.20](#520-unions) the join takes the containing type or reports `TY040`. | Superseded |
 
 ### 5.2 Facts in branches
 
@@ -487,7 +489,7 @@ The documentation is [`do`](../documentation/control-flow/do.md), [`loop` as an 
 | --- | --- |
 | `do { … }` | An expression whose value is the value of its block, with its type and its interval. It is part of the body around it: its own scope, the facts that flow in and out, and `return`, `break`, `continue` acting on the function or the loop around. The expected type goes down to its last expression, as for a branch. Used as a statement, its value is not wanted, and its own statements warn. |
 | `let x = do { let a = 1 }`, `let y = do { }` | `E-DO-1`: a value is wanted where the block gives none. |
-| `loop { … }` used as a value | Its type is the join of the values of its `break`s, by the rule and the code of the branches of an `if`: each is checked against the expected type when there is one, a literal adapts to the others, two overlapping integer types are `E-IF-2`. Its interval is the join of their intervals. |
+| `loop { … }` used as a value | Its type joins the values of its `break`s as an `if` joins its branches. Each value is checked against the expected type when there is one. Otherwise a literal adapts to the others and the union must be valid ([section 5.20](#520-unions)). Its interval is the join of their intervals. |
 | `break value` | Gives the value of the innermost `loop`. Without a value in a `loop` used as a value: `E-LOOP-11`. With a value in a `for` or a `while`: `E-LOOP-7`. In a `loop` used as a statement: `W-LOOP-1`, the value is computed, then dropped. |
 | `for` or `while` used as a value | `E-LOOP-6`: they may run zero times. |
 | A `loop` used as a value without any `break` | It never completes, like an `if` whose two branches leave: `Checker::completing` refuses it where a value is needed, with `E-LEVEL-1` (“a value that never exists (`Never`)”), which [section 5.13](#513-never) keeps. |
@@ -652,7 +654,7 @@ The documentation is [optionals](../documentation/values/optionals.md) down to "
 
 **The checked program.** `Checker::optional` builds the union of `None` and `T`. `ExpressionKind::None` is the literal. The [lowering](lowering.md#3-expressions) writes a plain store for either alternative.
 
-**Where an optional takes the path of any other value.** `Checker::typed` checks the value through `goes_into`, then `fits` for an integer. `Checker::wanted` gives the expected type without `None` to literals, arithmetic and joins of integers. A join strips `None` from each way, joins what remains and adds `None` back.
+**Where an optional takes the path of any other value.** `Checker::typed` checks the value through `goes_into`, then `fits` for an integer. `Checker::wanted` selects the expected alternative by kind for literals and arithmetic. A join forms the union of the ways ([section 5.20](#520-unions)).
 
 **Decided by Fable on 2026-12-20.**
 
@@ -733,19 +735,19 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 | `"y" \| "yes"` | Alternatives in source order. The first match skips the rest. |
 | `none` | Matches the single value of `None`, including in an alternative such as `none \| 0`. |
 | A subject of type `T?` | A literal other than `none` or a range tests the value of type `T` only if present. A local narrows as in an `if`. |
-| `else` | Last. Required for a string or a float. For integers and Booleans the patterns alone can cover all possible values. |
+| `else` | Last. Required for a string or a float unless a type pattern covers it. For integers and Booleans the patterns alone can cover all possible values. |
 
 **Refused.**
 
 | Construct | Code |
 | --- | --- |
-| A missing case, even in a statement | `E-WHEN-1` names the first gap, like `5` or `101..`, or asks for `else` on a string or a float |
+| A missing case, even in a statement | `E-WHEN-1` names the first gap, like `5` or `101..`, or names the missing type |
 | `300` on an `Int8`, a string on an integer, an empty or disjoint literal range, a range on a float | `E-WHEN-3` |
 | A noninteger bound | The diagnostic of the ordering, like `E-CMP-1` for a string or `E-NUM-11` for a float |
 | A tuple pattern, an `else` before another branch | `E-WHEN-5`, `E-WHEN-8` |
 | A guard, `else as`, a missing subject | The parser reports `E-WHEN-4`, `E-WHEN-6`, `E-WHEN-7` |
 | `none` on a subject whose type on entry excludes it, or a value pattern on `None` | `E-WHEN-3` |
-| A type pattern or a member pattern outside [enumerations](#522-enumerations), a binding with `as` | `E-LEVEL-1` |
+| A member pattern outside [enumerations](#522-enumerations), a binding with `as` | `E-LEVEL-1` |
 | A `when` in a clause or predicate | `E-CONTRACT-2` |
 
 **The checked program.** [A statement on a local](../packages/lowering/tests/programs/when_statement.ir) is an `If` chain. [A value on a call](../packages/lowering/tests/programs/when_value.ir) is a `Do` block with a declaration and the chain as its result. A branch without braces goes through the same block checker as a block of one item. Nothing changes in the lowering, the IR or the engines.
@@ -762,11 +764,11 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 
 **Optional subjects (12b). Decided by Fable on 2026-12-20.**
 
-- **`none` is `subject is none`.** Both use `none_test`. In [the matching branch](../packages/lowering/tests/programs/when_optional_local.ir) a local has type `None`. After the test fails, later branches and the `else` read the inner type.
-- **A value pattern tests presence first.** Until `none` is handled, `subject is not none` starts the same `and` chain as the literal comparison or range bounds. The bounds run only for a present value. Alternatives keep their `or`, so `none | 0` leaves both possibilities in the branch. Generated tests give no constant-test diagnostics.
-- **Coverage adds one value.** `none_remaining` starts true if the read on entry can be `none`. The first `none` clears it. The existing sets cover the inner type in full because the optional's interval describes presence. A `Boolean?` needs `none`, `true` and `false`, an `Integer?` can use `none`, `..0` and `0..`, and a `String?` needs `else`. A missing `none` gives “`none` is not handled” (`E-WHEN-1`). A second `none` warns `W-WHEN-1`, and an `else` after all values including `none` warns `W-WHEN-2`.
+- **`none` is `subject is none`.** Both compare with `none`. In [the matching branch](../packages/lowering/tests/programs/when_optional_local.ir) a local has type `None`. After the test fails, later branches and the `else` read the inner type.
+- **A value pattern requires a present value.** [Section 5.20](#520-unions) uses equality for literals and a kind test before range bounds. Alternatives keep their `or`, so `none | 0` leaves both possibilities in the branch. Generated tests give no constant-test diagnostics.
+- **Coverage adds one value.** The set for `None` starts with `none` and the first match empties it. The other sets cover their types in full because the optional's interval describes presence. A `Boolean?` needs `none`, `true` and `false`. An `Integer?` can use `none`, `..0` and `0..`. A missing `none` gives “`none` is not handled” (`E-WHEN-1`). A second `none` warns `W-WHEN-1`, and an `else` after all values including `none` warns `W-WHEN-2`.
 - **[A call](../packages/lowering/tests/programs/when_optional_call.ir) or any other nonlocal subject** initializes the same unnamed local once, with its optional type. The facts narrow it like a named local.
-- **The type on entry decides which patterns are possible.** A proved present subject needs only its inner values and refuses `none` with `E-WHEN-3`. Enumeration members follow in [section 5.22](#522-enumerations). Other member patterns, type patterns and bindings with `as` still wait.
+- **The type on entry decides which patterns are possible.** A proved present subject needs only its inner values and refuses `none` with `E-WHEN-3`. Type patterns arrived in [section 5.20](#520-unions). Enumeration members follow in [section 5.22](#522-enumerations). Other member patterns and bindings with `as` still wait.
 
 **Decided while building it.**
 
@@ -795,7 +797,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 | A tuple pattern | `E-WHEN-5` |
 | A subject without a value | `E-DECL-9` |
 | In a clause: a string or float literal, `none` in an alternative, a subject that is not a name, an optional subject with a value pattern | `E-CONTRACT-2` |
-| A type pattern or a member pattern outside [enumerations](#522-enumerations), a binding with `as`, `is in` | `E-LEVEL-1` |
+| A member pattern outside [enumerations](#522-enumerations), a binding with `as`, `is in` | `E-LEVEL-1` |
 
 **The checked program.** Nothing new: `score is 0..60` is `0 <= score and score < 60`, and JavaScript writes `0 <= score && score < 60`. A subject that is not a local is a `Do` block that declares it and gives the test, as for `when`.
 
@@ -818,7 +820,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 - **`E-WHEN-5` says "A pattern is never a tuple"**, for both constructs.
 - **The diagnostics of a branch of `when` run after its test**, in `branch_outcomes`, off the path of the recursion through a bound such as `(when … ).. =>`: the nested `when` of the depth tests fits the 2 MB test thread again only that way. `pattern_test` leaves in `Patterns` whether the pattern added values, so that it returns a plain value.
 
-**Still missing.** Type patterns, member patterns outside [enumerations](#522-enumerations), bindings with `as`, and static values as patterns. A stored range is `is in`. A redundant alternative of `is` (`maybe is none | none`) is not reported: `W-WHEN-1` speaks of a branch. A subject that is not a local loses the condition of the test outside its `Do` block, so `if f() is 0..5` decided by what `f` ensures does not warn `W-BOOL-1`; facts about what an optional holds wait with section 5.16.
+**Still missing.** Member patterns outside [enumerations](#522-enumerations), bindings with `as`, and static values as patterns. A stored range is `is in`. A redundant alternative of `is` (`maybe is none | none`) is not reported: `W-WHEN-1` speaks of a branch. A subject that is not a local loses the condition of the test outside its `Do` block, so `if f() is 0..5` decided by what `f` ensures does not warn `W-BOOL-1`; facts about what an optional holds wait with section 5.16.
 
 ### 5.18 Types and objects
 
@@ -852,7 +854,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 
 **Refused.** A missing or incompatible field in an existing value gives `E-TYPE-1`. A literal with an extra field gives `E-OBJ-1`. Two objects where neither type accepts the other give `E-CMP-1` for equality and still need a union (`E-LEVEL-1`) for an inferred join. An object that is never `none` beside `none` gives `E-CMP-1`. Ordering objects gives `E-CMP-2`.
 
-**The checked program.** `Type::Object(ObjectId)` names the fields of the type, in `Types`. Each field keeps its name, type, `readonly` flag and the syntax index of any default. The checker alone uses that index. `Checker::accepts` checks a type against another recursively. `goes_into` asks it for a value, and `accepting_type` asks it in both directions for comparisons and joins. A declared name leaves no trace: it is resolved to its type. `ExpressionKind::Object` holds its parts in the written order: each value with the position of its field in the type, each spread with its source and the pairs of the position of a field in the source and in the type, followed by defaults and implicit `none` values as ordinary values. `ExpressionKind::Field` reads a field of an expression by its position. `Statement::Assign` names a local and a path of positions, empty for the local itself. The [lowering](lowering.md#3-expressions) writes `record(…)` in the order of the type and reads or assigns a field as a place of its local.
+**The checked program.** `Type::Object(ObjectId)` names the fields of the type, in `Types`. Each field keeps its name, type, `readonly` flag and the syntax index of any default. The checker alone uses that index. `Types::accepts` checks a type against another recursively. `goes_into` asks it for a value. Comparisons and joins check acceptance in both directions. A declared name leaves no trace: it is resolved to its type. `ExpressionKind::Object` holds its parts in the written order: each value with the position of its field in the type, each spread with its source and the pairs of the position of a field in the source and in the type, followed by defaults and implicit `none` values as ordinary values. `ExpressionKind::Field` reads a field of an expression by its position. `Statement::Assign` names a local and a path of record types and field positions, empty for the local itself. The [lowering](lowering.md#3-expressions) writes `record(…)` in the order of the type and reads or assigns a field as a place of its local.
 
 **Where an object takes the path of any other value.** A literal checks each value through `Checker::operand` and `Checker::typed`, as an argument; a field written without a type goes through `Checker::named`, the rule of a declaration. A field read goes through `Checker::present`, the refusal of an operand that may be `none`, so narrowing is the one of a local read. An assignment of a field checks its target as a read, then its value as an assignment of a local of that type, and a compound assignment reads the field it computes from as any compound assignment reads its local. Joins, `none`, optionals of objects and the facts of their presence need no line of their own: `Interval::of_type` gives an object no interval. A declared name and a written type go through `Checker::written_type`. A comparison of objects goes through `Checker::compared` and its rule `comparable`, printing through the checks of any printed value, and the shorthand is a `Member::Field` whose value is its own name, checked by `given_field` as any value. None of the three has a line of its own in the checker nor in the lowering.
 
@@ -995,12 +997,24 @@ The documentation is [anonymous unions](../documentation/types/unions.md#anonymo
 - **The facts.** A union place names the position of its alternative, counting from zero. For the union of `None` and `T`, 0 means `none` and 1 means a `T` ([section 5.16](#516-narrowing-and-)).
 - **A read.** For each position `p` in the interval, `Checker::local_value` calls `prove_condition` on “the position is `p`”. The read gives the union of the alternatives that survive this test (`Always` or `Unknown`). A [remembered test](#59-a-test-that-the-facts-remember) can exclude a middle position. A narrowed value is known by its type only.
 - **A write or test.** `Value::saved` gives one alternative its exact position, the same union its own side, another union the interval spanning its alternatives in the destination. Equality with a single-value alternative tests its position. Both `== none` and `is none` take this path.
-- **What goes where.** `Checker::accepts` checks every alternative of a given union against the expected type. An expected union accepts a value when one of its alternatives accepts it.
-- **Today.** Only the union of `None` and one other type is available. Diagnostics write `T?` for all four spellings in [section 5.15](#515-optionals). The lowering passes the alternatives to `fa_ir::Type::union`, which orders them for the IR.
+- **What goes where.** `Types::accepts` checks every alternative of a given union against the expected type. An expected union accepts a value when one of its alternatives accepts it.
 
-**Decided while building it.** When every position stays the same through a widening, the interval keeps its origin. After assigning an `Int8?` to an `Integer?`, a test of the first still narrows the second.
+**Unions by kind (13d). Decided by Fable on 2026-12-20.**
 
-**Still missing.** Other written unions get one `E-LEVEL-1`. String literal types and their unions, narrowing and exhaustive matches wait for 13b. Unions by kind, including tuples and objects, and `is Type` wait for 13d.
+1. **Written alternatives.** The kinds are number (one integer type, `Float` or an enumeration), Boolean, string, tuple, object and `None`. After flattening, an integer type absorbs any range it contains, so `Int8 | Integer` gives `Integer`. Repeated types count once, including `Point | Point` and `{ x: Integer } | { x: Integer }`. A written union never absorbs a distinct object or tuple. Two distinct objects or two distinct tuples give `TY040` and a proposal to use a named union, even if one accepts the other. This includes `{ name: String } | { name: String, age: Integer }`. Distinguishing objects by fields waits for a later slice. Overlapping integer ranges that both remain give `TY040`. Disjoint ranges give `E-LEVEL-1`.
+2. **Names.** Diagnostics put `None` last, as in `Integer | String | None`, and write a pair with `None` as `T?`.
+3. **Positions.** A write, a test and a read follow the rules above for any number of alternatives. A literal or arithmetic operation gets the expected alternative of its kind. This also supplies the fields of an object literal and the item types of a tuple.
+4. **Type patterns.** `value is T` matches the alternatives that `T` accepts. The two outcomes narrow the local, including through `is not`, saved tests, early exits and loops. A test decided by the type gives `W-CMP-1` or `E-CMP-7`, including on a plain value. A type that would test part of a union alternative, such as `Int8` on `Integer | String`, gets `E-LEVEL-1`. An integer range remains a value pattern.
+5. **The checked test.** `ExpressionKind::Is` holds the local and its exact alternative. An alias that accepts several alternatives gives the same short-circuit `or` as a list of patterns. Testing `None` uses equality with `none`.
+6. **Coverage.** [`when`](#517-when) and `is` share `pattern_test`. Each alternative starts with all its values. A type pattern covers it at once. Integer ranges and literals remove intervals, including 0 and 1 for Booleans. An enumeration starts with only its declared member values in the same integer set. String and float literals compare by value for repeated branches. A literal uses equality directly. A range tests the integer alternative before evaluating its bounds. A missing alternative gives `E-WHEN-1`, and a repeated branch warns `W-WHEN-1`. An `else` handles what remains.
+7. **Operations.** Printing, stores, arguments and results take unions. For equality one type must accept the other, with the usual exception for integer ranges. Arithmetic, ordering, concatenation, field access, indexing and Boolean operations need narrowing first (`E-NAR-1`, `E-OPT-1` or `E-BOOL-1`).
+8. **Two ways.** Without an expected type, `if`, `when`, `loop` and `??` keep the [accepting type](#518-types-and-objects) for two objects or two tuples, preferring the first in a tie. The two objects in point 1 therefore join to `{ name: String }`. Different kinds form a union. A way that never completes contributes nothing. Integer literals still adapt to the other integer alternative. `Int8` with `Int16` gives `Int16`, and `Int8` with `UInt8` gives `TY040`. An annotation can give both ways a common type. The left way of `??` contributes every alternative except `None`.
+9. **[Lowering](lowering.md#3-expressions).** A scalar operand narrowed to one alternative goes through a store. A narrowed object or tuple keeps its place for field and item reads and writes.
+10. **Still missing.** Literal types and their unions, several surviving object alternatives, common fields, bindings with `as`, named unions and further tests in contracts. A type pattern in a clause or predicate gives `E-CONTRACT-2`. Only locals and parameters keep a narrowing across reads.
+
+**Decided while building it.** A read narrowed to a smaller union keeps the original side and positions for subsequent tests. A join remembers an excluded interior position when both paths exclude it. Otherwise `value is Integer or value is String` on `Integer | Boolean | String` would put `Boolean` back between the two positions. When literals or ranges finish an alternative, the condition also records that its remaining values match. A write to a different union keeps the origin when all positions stay the same, and otherwise keeps the interval spanning the destination positions.
+
+**Written unions and joins. Decided by Fable on 2026-12-20.** `Types::normalized_union` shares flattening, ordering and duplicate removal. `UnionSource::Written` compares records for identity. `UnionSource::Join` uses structural acceptance in both directions, as decided in 9c3b.
 
 ### 5.21 Safe access
 
@@ -1030,7 +1044,7 @@ The documentation is [optionals](../documentation/values/optionals.md) ("Safe ac
 
 **The checked program.** Nothing new. `user?.name` is an `ExpressionKind::If` whose condition is `user == none`, the comparison that `is none` and `??` build, whose first block gives `none` and whose second reads the path on `user`, narrowed by the test as any read after a test. A left side that is not a local is a `Do` block that declares an unnamed local first. A second `?.` is the same `if` inside the second block, on the step read. The [lowering](lowering.md#3-expressions) does not change.
 
-**Where it takes the path of other code.** `syntax::view` gives a chain that a `?.` starts one `View::SafeAccess`: the parser nests `user?.address.city` as a read of `city` on `user?.address`, and `a?.b?.c` as one node, so the view walks the chain from its end down to its last node of `?.`, whose left side is the code before it. `Checker::held` holds `left` once, as it holds the subject of `when` and `is`. `pattern_presence` builds the test, `Body::split` and `Body::rejoin` give the read its narrowing, as `??` does for its right side. Each step is `Checker::step`, which `a.b.c` uses too: the field of `Checker::field` and the item of `Checker::item_of`, each after `Checker::present`. The refusal of a value that is not optional is `Checker::optional_operand`, shared with `??`. The type is `Checker::optional` of the path.
+**Where it takes the path of other code.** `syntax::view` gives a chain that a `?.` starts one `View::SafeAccess`: the parser nests `user?.address.city` as a read of `city` on `user?.address`, and `a?.b?.c` as one node, so the view walks the chain from its end down to its last node of `?.`, whose left side is the code before it. `Checker::held` holds `left` once, as it holds the subject of `when` and `is`. `alternative_test` builds the test, `Body::split` and `Body::rejoin` give the read its narrowing, as `??` does for its right side. Each step is `Checker::step`, which `a.b.c` uses too: the field of `Checker::field` and the item of `Checker::item_of`, each after `Checker::present`. The refusal of a value that is not optional is `Checker::optional_operand`, shared with `??`. The type is `Checker::optional` of the path.
 
 **Decided by Fable on 2026-12-20.**
 
@@ -1058,7 +1072,7 @@ The documentation covers [enumerations](../documentation/types/enumerations.md),
 **Accepted and refused. Decided by Fable on 2026-12-20.**
 
 - **A declaration creates a type.** Only a `type` declaration can define an enumeration. Each `type Color = Enum { red, green, blue }` gives `Types` a new entry with the declared name and the members in order. A second declaration with the same members gives another type. `type Tint = Color` names the first. Members have distinct names. Their values are either their positions from zero or distinct non-negative integer literals written on every member.
-- **A member has the type of its enumeration.** `Color.red` and `Tint.red` give a `Color`. A value has no such field (`color.red` gives `E-OBJ-5`). A declaration, assignment, parameter, result, field, default or tuple item that expects a `Color` or `Color?` accepts `.red`. Either side of `==` or `!=` can supply that expectation to the other.
+- **A member has the type of its enumeration.** `Color.red` and `Tint.red` give a `Color`. A value has no such field (`color.red` gives `E-OBJ-5`). A declaration, assignment, parameter, result, field, default or tuple item that expects a `Color` or a union containing `Color` accepts `.red`. Either side of `==` or `!=` can supply that expectation to the other.
 - **The facts see an integer.** `EnumerationId` gives `Interval::of_type` the smallest interval containing every member. A member is an `ExpressionKind::Integer` with its exact interval and the enumeration type. Parameters, copies, assignments, joins, early exits and loop rehearsals use the ordinary facts.
 - **Equality compares values of the same enumeration**, optional or present. It learns the same bounds as integer equality. An optional still tracks the position of its alternative. Arithmetic and ordering require an explicit integer conversion.
 - **A pattern always names the type.** `Color.red` in a `when` or after `is` takes the literal path, including in an alternative. The comparison must be possible by type. An integer or a member of another enumeration gives `E-WHEN-3` or the decided test of [section 5.17](#517-when). Coverage starts with the `IntegerSet` of actual member values, so gaps between pinned values need no branch. The first uncovered integer names the missing member, as in “`Color.blue` is not handled”.
@@ -1069,7 +1083,7 @@ The documentation covers [enumerations](../documentation/types/enumerations.md),
 
 **Decided while building it.** An empty definition and an anonymous one give `E-TYPE-1`. Repeated names use `E-DECL-2`. Pinned literals obey the target's `Integer` bounds. An unknown member or a missing qualifier uses `TY084`. A local can shadow a type in an access. The parser recognizes the leading dot of an expression after `return`, `break` and `??`.
 
-**Still missing. Decided by Fable on 2026-12-20.** A member as a type, `members`, `toString()`, `parse`, unions with other kinds and `Fields` wait. A clause or predicate can test an optional enumeration against `none` and pass parameters through. A direct test of a member remains outside the condition language (`E-CONTRACT-2`).
+**Still missing. Decided by Fable on 2026-12-20.** A member as a type, `members`, `toString()`, `parse` and `Fields` wait. A clause or predicate can test an optional enumeration against `none` and pass parameters through. A direct test of a member remains outside the condition language (`E-CONTRACT-2`).
 
 ## 6. Facts and contracts
 

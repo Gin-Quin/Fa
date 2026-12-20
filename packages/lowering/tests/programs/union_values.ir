@@ -1,0 +1,23 @@
+file "union_values.fa"
+entry %entry
+
+function pass(value: Int53 | String): Int53 | String | None {
+	return value
+}
+
+function %entry(): Void {
+	local number: Int53 | String | None = call pass(3)
+	local text: Int53 | String | None = call pass("3")
+	local empty: Int53 | String | None = none
+	local %0: String = to_text(text)
+	call console.log(number, text, empty, %0)
+	local %1: Boolean = equal(number, 3)
+	local %2: Boolean = equal(text, "3")
+	local %3: Boolean = equal(number, text)
+	local %4: Boolean = not_equal(text, empty)
+	call console.log(%1, %2, %3, %4)
+	local %5: Int53 | String | None = call pass(3)
+	local %6: Boolean = equal(%5, number)
+	local %7: Boolean = equal(empty, none)
+	call console.log(%6, %7)
+}

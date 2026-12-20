@@ -1,0 +1,2 @@
+let v: Integer | String = 1
+let n = v + 1 -- error: E-NAR-1

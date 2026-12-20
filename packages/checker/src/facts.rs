@@ -159,6 +159,8 @@ impl Condition {
 
 #[derive(Clone, Copy)]
 struct Place {
+	/// A finite set of alternatives. A join can keep holes between positions.
+	positions: bool,
 	/// The range of its type: what a loop leaves of an end that it drops.
 	range: Interval,
 	origin: Origin,
@@ -350,9 +352,16 @@ impl Facts {
 			.unwrap_or_else(|| self.fresh(side.interval))
 	}
 
-	pub fn declare(&mut self, place: LocalId, range: Interval, initial: Side) {
+	pub fn declare(&mut self, place: LocalId, range: Interval, initial: Side, positions: bool) {
 		let origin = self.origin(initial);
-		self.name(place, Place { range, origin });
+		self.name(
+			place,
+			Place {
+				range,
+				origin,
+				positions,
+			},
+		);
 	}
 
 	fn name(&mut self, place: LocalId, named: Place) {
@@ -573,6 +582,12 @@ impl Facts {
 			.collect()
 	}
 
+	fn excludes(&self, place: LocalId, position: i128) -> bool {
+		let side = self.read(place).unwrap();
+		!side.interval.contains(Interval::exact(position))
+			|| self.decision(&side.at_position(position)) == Some(false)
+	}
+
 	pub fn join(&mut self, other: Facts) {
 		if self.is_reached != other.is_reached {
 			if other.is_reached {
@@ -613,8 +628,17 @@ impl Facts {
 						.hull(other.interval_of(second.origin)),
 				)
 			};
-			let range = first.range;
-			joined.name(place, Place { range, origin });
+			joined.name(place, Place { origin, ..first });
+			if first.positions {
+				let side = joined.read(place).unwrap();
+				// The hull can include a position neither way allows, for example
+				// the middle of three alternatives after testing the two ends.
+				for position in side.interval.minimum + 1..side.interval.maximum {
+					if self.excludes(place, position) && other.excludes(place, position) {
+						joined.keep(&side.at_position(position), 0);
+					}
+				}
+			}
 		}
 
 		// Every retained bound holds on both paths, so the hulls are already tight.
@@ -720,21 +744,24 @@ impl Facts {
 
 	/// The outcomes of a condition that an equal remembered test decides: the facts already hold
 	/// the outcome reached, and the other one is never reached.
-	fn decided(&self, condition: &Condition) -> Option<(Facts, Facts)> {
+	fn decision(&self, condition: &Condition) -> Option<bool> {
 		if self.tests.by_condition.is_empty() {
 			return None;
 		}
 		let key = self.key(condition, &mut 0)?;
 		let value = self.tests.by_condition.get(&key)?;
 		let interval = self.intervals[value];
-		if interval.minimum != interval.maximum {
-			return None;
-		}
+		(interval.minimum == interval.maximum).then_some(interval.minimum == 1)
+	}
+
+	fn decided(&self, condition: &Condition) -> Option<(Facts, Facts)> {
+		let holds = self.decision(condition)?;
 		let mut never = self.clone();
 		never.never_reached();
-		Some(match interval.minimum {
-			1 => (self.clone(), never),
-			_ => (never, self.clone()),
+		Some(if holds {
+			(self.clone(), never)
+		} else {
+			(never, self.clone())
 		})
 	}
 
@@ -903,7 +930,7 @@ mod tests {
 		}
 
 		fn parameter(&mut self, place: LocalId, range: Interval) {
-			self.declare(place, range, Side::within(range));
+			self.declare(place, range, Side::within(range), false);
 		}
 
 		/// A write of a value known by the type of the place only.
@@ -1715,7 +1742,7 @@ mod tests {
 			facts.parameter(LocalId(index), between(0, 100));
 		}
 		let best = LocalId(count);
-		facts.declare(best, between(0, 100), place(&facts, LocalId(0)));
+		facts.declare(best, between(0, 100), place(&facts, LocalId(0)), false);
 		for index in 1..count {
 			let value = place(&facts, LocalId(index));
 			let condition = Condition::at_most(place(&facts, best), value, -1);

@@ -1,0 +1,14 @@
+type Value = String | Int8
+type Wide = None | Integer | Value
+let number: Int8 | Integer = 500
+let text: Value = "yes"
+let small: Value = 4
+let absent: Wide = none
+let wider: Wide = text
+let other: Value? = small
+let ratio: Float | Boolean = 2
+type Point = { x: Float, y: Int8? }
+type Pair = Tuple<Float, Boolean>
+let point: Point | Pair | String = { x = 1 }
+let pair: Pair | Point = (1, true)
+console.log(number + 1, wider, other, absent, ratio == 2, point, pair)

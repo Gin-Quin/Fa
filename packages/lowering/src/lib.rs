@@ -256,7 +256,7 @@ impl Builder<'_> {
 		Operand::Place(place)
 	}
 
-	/// Integer arithmetic needs a non-optional destination for its range check. A record
+	/// Integer arithmetic needs an integer destination for its range check. A record
 	/// constructor needs its own fields in order before a store can select them by name.
 	fn needs_temporary(&self, destination: &Destination, value_type: Type, value: &Value) -> bool {
 		let arithmetic = matches!(value, Value::Binary { .. } | Value::Unary { .. })
@@ -272,7 +272,7 @@ impl Builder<'_> {
 			_ => return false,
 		};
 		if arithmetic {
-			target.has_none()
+			matches!(target, fa_ir::Type::Union(_))
 		} else {
 			let literal = self.value_type(value_type);
 			target.record().map(|record| record.fields)
@@ -319,10 +319,10 @@ impl Builder<'_> {
 				self.expression(value, destination);
 			}
 			Assign { local, path, value } => {
-				let place = Place {
-					local: self.binding(*local),
-					path: path.clone(),
-				};
+				let mut place = Place::from(self.binding(*local));
+				for &(object, field) in path {
+					self.select(&mut place, object, field);
+				}
 				self.expression(value, Destination::Assign(place));
 			}
 			Expression(expression) => {
@@ -595,14 +595,17 @@ impl Builder<'_> {
 				f64::from_bits(*bits),
 			)))),
 			ToInteger(operand) => {
-				let value = Value::Use(self.operand(operand));
-				return self.write(destination.stored(), expression.value_type, value);
+				return self.integer_conversion(operand, destination, expression.value_type);
 			}
 			ToFloat(operand) => unary(UnaryOperator::ToFloat, self.operand(operand)),
 			Boolean(boolean) => Value::Use(Operand::Constant(Constant::Boolean(*boolean))),
 			String(text) => string(text),
 			None => Value::Use(Operand::Constant(Constant::None)),
 			Local(local) => return self.read(*local, expression.value_type, destination),
+			Is { local, alternative } => Value::Is(
+				Operand::Place(self.binding(*local).into()),
+				self.value_type(*alternative),
+			),
 			Negate { operand, overflow } => Value::Unary {
 				operator: UnaryOperator::Negate,
 				operand: self.operand(operand),
@@ -613,20 +616,7 @@ impl Builder<'_> {
 				left,
 				right,
 				overflow,
-			} => Value::Binary {
-				operator: match operator {
-					ArithmeticOperator::Add => BinaryOperator::Add,
-					ArithmeticOperator::Subtract => BinaryOperator::Subtract,
-					ArithmeticOperator::Multiply => BinaryOperator::Multiply,
-					ArithmeticOperator::Divide => BinaryOperator::Divide,
-					ArithmeticOperator::FloorDivide => BinaryOperator::FloorDivide,
-					ArithmeticOperator::FloorRemainder => BinaryOperator::FloorRemainder,
-					ArithmeticOperator::Power => BinaryOperator::Power,
-				},
-				left: self.before(left, [right.as_ref()]),
-				right: self.operand(right),
-				overflow: self.overflow(*overflow, expression),
-			},
+			} => self.arithmetic(*operator, left, right, self.overflow(*overflow, expression)),
 			Concatenate { left, right } => binary(
 				BinaryOperator::Concatenate,
 				self.before(left, [right.as_ref()]),
@@ -639,7 +629,7 @@ impl Builder<'_> {
 			Template(parts) => return self.template(parts, destination),
 			Comparison { first, rest } => {
 				let left = self.before(first, rest.iter().map(|(_, next)| next));
-				return self.comparison(left, rest, destination);
+				return self.comparison(left, first.value_type, rest, destination);
 			}
 			And { left, right } => return self.logic(left, right, false, destination),
 			Or { left, right } => return self.logic(left, right, true, destination),
@@ -669,9 +659,42 @@ impl Builder<'_> {
 		self.write(destination, expression.value_type, value)
 	}
 
+	fn integer_conversion(
+		&mut self,
+		operand: &Expression,
+		destination: Destination,
+		value_type: Type,
+	) -> Operand {
+		let value = Value::Use(self.operand(operand));
+		self.write(destination.stored(), value_type, value)
+	}
+
+	fn arithmetic(
+		&mut self,
+		operator: ArithmeticOperator,
+		left: &Expression,
+		right: &Expression,
+		overflow: Overflow,
+	) -> Value {
+		Value::Binary {
+			operator: match operator {
+				ArithmeticOperator::Add => BinaryOperator::Add,
+				ArithmeticOperator::Subtract => BinaryOperator::Subtract,
+				ArithmeticOperator::Multiply => BinaryOperator::Multiply,
+				ArithmeticOperator::Divide => BinaryOperator::Divide,
+				ArithmeticOperator::FloorDivide => BinaryOperator::FloorDivide,
+				ArithmeticOperator::FloorRemainder => BinaryOperator::FloorRemainder,
+				ArithmeticOperator::Power => BinaryOperator::Power,
+			},
+			left: self.before(left, [right]),
+			right: self.operand(right),
+			overflow,
+		}
+	}
+
 	/// A read of a local. A narrowed read that an operation reads goes into a local of its type:
 	/// the store that the interpreter verifies. An object is only compared or printed, which
-	/// accept an optional record: it goes where it is expected as the place it is.
+	/// accept a union containing a record: it goes where it is expected as the place it is.
 	fn read(
 		&mut self,
 		local: checked::LocalId,
@@ -698,10 +721,10 @@ impl Builder<'_> {
 			let operand = self.before(part.evaluated(), rest.iter().map(ObjectPart::evaluated));
 			match (part, operand) {
 				(ObjectPart::Value(position, _), operand) => operands.push((*position, operand)),
-				(ObjectPart::Spread(_, fields), Operand::Place(source)) => {
+				(ObjectPart::Spread(object, fields), Operand::Place(source)) => {
 					operands.extend(fields.iter().map(|&(from, to)| {
 						let mut field = source.clone();
-						field.path.push(from);
+						self.select(&mut field, object.value_type, from);
 						(to, Operand::Place(field))
 					}));
 				}
@@ -715,14 +738,25 @@ impl Builder<'_> {
 		Value::Record(operands.into_iter().map(|(_, operand)| operand).collect())
 	}
 
+	/// A path through a union counts tuple items before object fields.
+	fn select(&self, place: &mut Place, object: Type, field: usize) {
+		let kind = self.value_type(object).kind().unwrap();
+		let record = self
+			.place_type(place)
+			.records()
+			.find(|record| record.kind() == kind)
+			.unwrap();
+		place.path.push(record.offset + field);
+	}
+
 	/// The place that a read of a field selects: a field of a local, read where it is, even
-	/// through an optional that the checker proved present, or else a field of a temporary.
+	/// through a union narrowed to a record, or else a field of a temporary.
 	fn place(&mut self, expression: &Expression) -> Place {
 		match &expression.kind {
 			ExpressionKind::Local(local) => self.binding(*local).into(),
 			ExpressionKind::Field { object, field } => {
 				let mut place = self.place(object);
-				place.path.push(*field);
+				self.select(&mut place, object.value_type, *field);
 				place
 			}
 			_ => match self.expression(expression, Destination::Temporary) {
@@ -842,23 +876,54 @@ impl Builder<'_> {
 		Operand::Place(local.into())
 	}
 
+	/// Two narrowed records can share another kind whose alternatives cannot
+	/// compare (Point | Integer and Point | Float). Store one proof first.
+	fn needs_record_proof(&self, left: &Place, right: &Place) -> bool {
+		let first = self.place_type(left);
+		let second = self.place_type(right);
+		matches!(first, fa_ir::Type::Union(_))
+			&& matches!(second, fa_ir::Type::Union(_))
+			&& !first.accepts_for_equality(second)
+			&& !second.accepts_for_equality(first)
+	}
+
 	fn comparison(
 		&mut self,
-		left: Operand,
+		mut left: Operand,
+		left_type: Type,
 		rest: &[(ComparisonOperator, Expression)],
 		destination: Destination,
 	) -> Operand {
 		let Some(((operator, expression), remaining)) = rest.split_first() else {
 			return left;
 		};
-		let right = self.before(expression, remaining.iter().map(|(_, next)| next));
+		let mut right = self.before(expression, remaining.iter().map(|(_, next)| next));
+		if let (Operand::Place(first), Operand::Place(second)) = (&left, &right)
+			&& self.needs_record_proof(first, second)
+		{
+			let (operand, narrowed) = if matches!(left_type, Type::Object(_)) {
+				(&mut left, left_type)
+			} else {
+				(&mut right, expression.value_type)
+			};
+			*operand = self.write(
+				Destination::Temporary,
+				narrowed,
+				Value::Use(operand.clone()),
+			);
+		}
 		let value = binary(comparison_operator(*operator), left, right.clone());
 		let result = self.write(destination, Type::Boolean, value);
 		if !remaining.is_empty()
 			&& let Operand::Place(place) = &result
 		{
 			self.when(result.clone(), |builder| {
-				builder.comparison(right, remaining, Destination::Assign(place.clone()));
+				builder.comparison(
+					right,
+					expression.value_type,
+					remaining,
+					Destination::Assign(place.clone()),
+				);
 			});
 		}
 		result

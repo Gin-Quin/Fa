@@ -1,7 +1,6 @@
--- brief: → `integer`
 let foo: Integer | String = 3
 console.log(when foo is {
-Integer => "integer"
-String => "string"
+	Integer => "integer"
+	String => "string"
 })
 -- prints: integer

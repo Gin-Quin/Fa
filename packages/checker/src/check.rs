@@ -4,11 +4,12 @@
 use fa_parser::{Diagnostic, Name, Node, SourceSpan, TypedSyntaxTree};
 
 use crate::checked::{
-	Body as CheckedBody, IntegerBase, IntegerType, Local, MAXIMUM_DEPTH, Program, Target, Type,
-	Types,
+	Body as CheckedBody, Field, IntegerBase, IntegerType, Kind, Local, MAXIMUM_DEPTH, Program,
+	Target, Type, Types, UnionSource,
 };
 use crate::codes;
 use crate::functions::FunctionEntry;
+use crate::intervals::Interval;
 use crate::objects::DeclaredType;
 use crate::scopes::{Body, LocalKind, LocalState, LoopPass, Rehearsal, ReturnRule};
 use crate::syntax::{self, Later, View, later};
@@ -374,7 +375,6 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// Only a union with `None` and one other type is available at this step.
 	fn written_union(
 		&mut self,
 		operands: &[usize],
@@ -399,12 +399,66 @@ impl<'tree> Checker<'tree> {
 			}
 			types.push(value_type);
 		}
-		let value_type = self.types.union(types);
-		match value_type {
-			Type::Union(union) if union.length != 2 || !value_type.may_be_none() => refused(self),
+		match self.union(types, UnionSource::Written, span)? {
 			Type::Never if !is_result => refused(self),
-			_ => Some(value_type),
+			value_type => Some(value_type),
 		}
+	}
+
+	/// Written alternatives and inferred ones must be distinguishable after normalization.
+	pub fn union(
+		&mut self,
+		types: impl IntoIterator<Item = Type>,
+		source: UnionSource,
+		span: SourceSpan,
+	) -> Option<Type> {
+		let value_type = self.types.normalized_union(types, source);
+		let members = self.types.members(&value_type);
+		for (index, &first) in members.iter().enumerate() {
+			let kind = self.types.kind(first);
+			let Some(&second) = members[..index]
+				.iter()
+				.find(|&&other| self.types.kind(other) == kind)
+			else {
+				continue;
+			};
+			let reason = match (first, second) {
+				(Type::Integer(a), Type::Integer(b))
+					if Interval::of(a).is_disjoint(Interval::of(b)) =>
+				{
+					self.later(later("a union of disjoint ranges", 1), span);
+					return None;
+				}
+				(Type::Object(a), Type::Object(b)) if kind == Some(Kind::Object) => {
+					let distinct = |a, b| {
+						self.types.fields(a).iter().any(|field| {
+							!field.value_type.may_be_none()
+								&& Field::find(self.types.fields(b), &field.name).is_none()
+						})
+					};
+					if distinct(a, b) && distinct(b, a) {
+						if source == UnionSource::Join {
+							self.later(later("a union distinguished by fields", 1), span);
+							return None;
+						}
+						"distinguishing objects by their fields is not supported yet"
+					} else {
+						"each object needs a required field the other lacks"
+					}
+				}
+				(Type::Object(_), Type::Object(_)) => "both are tuples",
+				(Type::Integer(_), Type::Integer(_)) => "their ranges overlap",
+				_ => "both are numbers",
+			};
+			let message = format!(
+				"Cannot distinguish `{}` from `{}`: {reason}. Use a named union",
+				self.type_name(second),
+				self.type_name(first)
+			);
+			self.error(codes::INDISTINGUISHABLE, message, span);
+			return None;
+		}
+		Some(value_type)
 	}
 
 	/// `T?` and `Optional<T>`, where `T` has values.

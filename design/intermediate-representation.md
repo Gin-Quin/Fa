@@ -1,0 +1,253 @@
+# Intermediate representation
+
+The intermediate representation (IR) is the only thing an engine reads. The [lowering](compiler-architecture.md#pipeline) writes into it every answer about the meaning of a program, so that the interpreter, the JavaScript generator and the native engine cannot answer differently.
+
+This page specifies the IR of [level 0](compiler-architecture.md#language-levels) and says what each later level adds. The crate is `fa-ir` (`packages/ir`).
+
+## 1. Principles
+
+1. **A program is a list of functions, a function is a list of statements.** A statement does one operation. Its operands are constants and locals, never other operations. The order of the statements is the order of evaluation.
+2. **Every intermediate value has a name and a type.** The result of an operation goes to a local. No value is hidden inside an expression.
+3. **Control flow is structured.** A function body is a tree of blocks: `if`, `loop`, `break`, `continue`, `return`. The generated JavaScript keeps this shape.
+4. **A block is a scope.** A local is declared in a block and lives until that block ends. Level 3 destroys the values of a scope at each of its exits.
+5. **Nothing is implied.** A runtime check, a conversion, the target of a `break` are written. An engine never infers one from the types or from the position of a statement.
+6. **The IR depends on the target.** The lowering knows the target. The bounds of an `Integer` are those of the target, written in the types.
+
+A program in its text form:
+
+```
+file "main.fa"
+entry %entry
+
+function fib(n: Int53): Int53 {
+	local %0: Boolean = less(n, 2)
+	if %0 {
+		return n
+	}
+	local %1: Int53 = subtract(n, 1) or stop "Integer" at 5:6
+	local %2: Int53 = call fib(%1)
+	local %3: Int53 = subtract(n, 2) or stop "Integer" at 5:19
+	local %4: Int53 = call fib(%3)
+	local %5: Int53 = add(%2, %4) or stop "Integer" at 5:2
+	return %5
+}
+
+function %entry(): Void {
+	local i: Int53 = 0
+	loop @0 {
+		local %0: Boolean = less(i, 10)
+		local %1: Boolean = not(%0)
+		if %1 {
+			break @0
+		}
+		local %2: String = to_text(i)
+		local %3: String = concatenate("fib(", %2)
+		local %4: String = concatenate(%3, ") = ")
+		local %5: Int53 = call fib(i)
+		local %6: String = to_text(%5)
+		local %7: String = concatenate(%4, %6)
+		call console.log(%7)
+		i = add(i, 1) or stop "Integer" at 11:6
+	}
+}
+```
+
+## 2. Structure
+
+### 2.1 Program
+
+A program has functions and names one of them as its **entry**. The entry holds the top-level statements of the source. It takes no parameter and returns `Void`. Running a program means calling its entry.
+
+The name of a function written in the source is its identifier. A name made by the compiler starts with `%`, which no identifier contains. Function names are unique in a program.
+
+Each function records the source **file** it comes from, for the messages of the runtime checks.
+
+### 2.2 Function
+
+A function has a name, a file, parameters, a result type, locals and a body. The parameters are its first locals, in order.
+
+A **local** has a name and a type. A local written in the source keeps its name, followed by `.1`, `.2`, … when an inner scope declares the same name again. A temporary made by the lowering is named `%0`, `%1`, … Local names are unique in a function.
+
+### 2.3 Types
+
+| Type | Text form | Values |
+| --- | --- | --- |
+| Integer | `Integer<minimum, maximum>` | The integers of the range, bounds included |
+| Boolean | `Boolean` | `true`, `false` |
+| String | `String` | A sequence of UTF-16 code units |
+| Void | `Void` | None: only the result type of a function that returns nothing |
+
+An integer type is a range. The text form names the usual ranges: `Int8`, `Int16`, `Int32`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, and `Int53` for −(2^53 − 1) to 2^53 − 1, the `Integer` of the JavaScript targets. The printer always uses the name when a range has one.
+
+A value of an integer type can go where a wider range is expected. The reverse needs an operation that checks it (level 1).
+
+### 2.4 Operands and constants
+
+An operand is a constant or a local. Reading a local copies its value. Level 3 adds the other ways to use a value: moving it and borrowing it.
+
+| Constant | Text form | Type |
+| --- | --- | --- |
+| Integer | `42`, `-7` | Any integer type that contains it |
+| Boolean | `true`, `false` | `Boolean` |
+| String | `"text"` | `String` |
+
+A string constant uses the escapes `\\`, `\"`, `\n`, `\r`, `\t`, `\0` and `\u{…}` with one to six hexadecimal digits. The printer writes a backslash, a double quote, a line feed, a carriage return, a tab and a null character with these escapes, and every other control character with `\u{…}`.
+
+### 2.5 Values
+
+A value is one operation. It is the right side of a declaration or of an assignment.
+
+| Value | Text form | Operands | Result |
+| --- | --- | --- | --- |
+| Use | `x`, `42` | Any type but `Void` | The same type |
+| Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers | Integer |
+| Negate | `negate(a)` | An integer | Integer |
+| Not | `not(a)` | A Boolean | Boolean |
+| Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Two integers, two Booleans or two strings | Boolean |
+| Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers or two strings | Boolean |
+| Concatenate | `concatenate(a, b)` | Two strings | String |
+| To text | `to_text(a)` | An integer, a Boolean or a string | String |
+| Call | `call name(a, b)` | The parameters of the function | Its result, which is not `Void` |
+
+**Integer arithmetic is exact.** `add`, `subtract`, `multiply` and `negate` compute the mathematical result, then compare it with the range of the local that receives it. The operation says what happens outside the range.
+
+| Text form | Outside the range |
+| --- | --- |
+| `add(a, b)` | Cannot happen: the lowering proved it. No check is generated. |
+| `add(a, b) or stop "Integer" at 5:6` | The program [stops](#33-stops). The text is the name of the type in the source, then the line and the column of the operation. |
+| `add(a, b) or wrap` | The result wraps around the range (level 1, release builds). |
+
+**Strings compare by UTF-16 code unit.** `less("\u{10000}", "\u{FFFF}")` is true, because the first code unit of U+10000 is `D800`.
+
+**To text** gives the decimal digits of an integer with a leading `-` when it is negative, `true` or `false` for a Boolean, and the string itself for a string.
+
+There is no `and`, no `or` and no conditional value. Each one is an `if` that assigns a local, because its right side is evaluated only on one path.
+
+### 2.6 Statements
+
+| Statement | Text form | Meaning |
+| --- | --- | --- |
+| Declare | `local x: Type = value`, `local x: Type` | The local starts to exist in the current block, with a value or without one. |
+| Assign | `x = value` | The local takes a new value. |
+| Call | `call name(a, b)` | Call a function whose result is `Void`. |
+| If | `if c { … } else { … }` | Run one of the two blocks. `c` is a Boolean operand. An empty `else` is not written. |
+| Loop | `loop @0 { … }` | Run the block again and again. Only `break` and `return` leave it. |
+| Break | `break @0` | Leave the enclosing loop that has this label. |
+| Continue | `continue @0` | Start the next round of the enclosing loop that has this label. |
+| Return | `return x`, `return` | Leave the function, with its result when it has one. |
+
+A loop label is unique in its function. A `while` of the source is a loop that starts with the test and a `break`.
+
+A call names a function of the program or a **built-in**. Built-ins are a closed list, never a string that an engine compares.
+
+| Built-in | Text form | Arguments | Effect |
+| --- | --- | --- | --- |
+| Console log | `call console.log(a, b)` | Any number of integers, Booleans and strings | Writes the text of each argument, separated by one space and followed by a line feed, to the standard output |
+| Console error | `call console.error(a, b)` | The same | The same, to the standard error |
+
+### 2.7 Text form
+
+The text form is the language of the tests, of the dumps and of the bug reports. Printing a program then parsing the text gives the same program.
+
+```
+program    = { "file" string | "entry" name | function }
+function   = "function" name "(" [ parameter { "," parameter } ] ")" ":" type block
+parameter  = name ":" type
+block      = "{" { statement } "}"
+statement  = "local" name ":" type [ "=" value ]
+           | name "=" value
+           | "call" callee "(" [ operand { "," operand } ] ")"
+           | "if" operand block [ "else" block ]
+           | "loop" label block
+           | "break" label | "continue" label
+           | "return" [ operand ]
+value      = operand
+           | operation "(" operand { "," operand } ")" [ overflow ]
+           | "call" callee "(" [ operand { "," operand } ] ")"
+overflow   = "or" "stop" string "at" number ":" number | "or" "wrap"
+operand    = name | integer | "true" | "false" | string
+type       = "Boolean" | "String" | "Void" | "Integer" "<" integer "," integer ">" | range name
+name       = identifier [ "." number ] | "%" ( identifier | number )
+label      = "@" number
+callee     = name | "console.log" | "console.error"
+```
+
+A `file` line applies to the functions after it. A comment starts with `--` and ends with the line. One statement stands on one line, indented with one tab per block. An empty block is `{` then `}` on the next line.
+
+## 3. Meaning
+
+### 3.1 Running a function
+
+The statements of a block run in order. A local declared without a value has no value until an assignment gives it one. A local declared in the block of a loop is new at each round.
+
+### 3.2 Output
+
+`console.log` and `console.error` write UTF-8. A code unit that is half of a surrogate pair without its other half is written as U+FFFD.
+
+### 3.3 Stops
+
+A stop ends the program. The engine writes two lines to the standard error, then exits with the status 101. No statement runs after it.
+
+```
+stop: integer overflow: 9007199254740992 doesn't fit in Integer
+  at main.fa:5:6
+```
+
+The first line holds the exact mathematical result and the type name of the operation. The second holds the file of the function, then the line and the column of the operation. An engine that computes with rounded numbers computes this result again exactly to print it.
+
+A program that ends normally exits with the status 0.
+
+## 4. Validity
+
+The validator checks a program before any engine reads it. It reports every broken rule with the function and the rule. The lowering must never produce an invalid program, so a failure of the validator is a bug of the compiler, not an error of the user.
+
+| Rule | A valid program… |
+| --- | --- |
+| `UniqueFunctionNames` | gives a different name to each function. |
+| `EntryExists` | names an entry that exists, takes no parameter and returns `Void`. |
+| `UniqueLocalNames` | gives a different name to each local of a function. |
+| `NoVoidLocal` | gives no local the type `Void`. |
+| `ValidRange` | gives each integer type a minimum that is not above its maximum. |
+| `DeclaredOnce` | declares each local that is not a parameter exactly once, and declares no parameter. |
+| `UsedInScope` | reads and assigns a local only after its declaration, inside the block that declares it. |
+| `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. |
+| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. |
+| `ResultType` | puts each value into a local whose type can hold it. A constant is in the range of its integer type. |
+| `OverflowOnArithmeticOnly` | writes `or stop` and `or wrap` only on `add`, `subtract`, `multiply` and `negate`. |
+| `BooleanCondition` | tests a Boolean in each `if`. |
+| `KnownCallee` | calls functions that exist. |
+| `CallArguments` | gives each call the number and the types of arguments its callee takes. |
+| `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void`. |
+| `UniqueLabels` | gives a different label to each loop of a function. |
+| `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
+| `NothingAfterExit` | writes no statement after one that never completes: a `return`, a `break`, a `continue`, a loop without `break`, an `if` whose two blocks never complete. |
+| `ReturnValue` | returns a value of the result type, and no value from a function that returns `Void`. |
+| `AlwaysReturns` | ends every path of a function that returns a value with a `return`. |
+
+## 5. What the later levels add
+
+The IR grows by addition. These four properties of level 0 never change, because everything below relies on them.
+
+- A call is a statement or the whole right side of one, so a failure, a suspension or a destruction can be attached to it.
+- Every value has a named, typed local.
+- A block is a scope, and a declaration belongs to a block.
+- Every jump names its target.
+
+| Level | Addition |
+| --- | --- |
+| 1 | **Places**: a field, an item or a payload of a local, on both sides of an assignment. Floats, sized integers, checked conversions, division. Objects, tuples, arrays, unions with a test of the member. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
+| 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
+| 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
+| 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
+| 6 | The read and the write of an observed place as statements. `watch` and `derived` as closures. |
+
+## 6. Decisions
+
+Decided by Fable on 2026-12-20, from the [audit of the previous implementation](compiler-architecture.md#why-a-rebuild).
+
+- **One operation per statement, no expression trees.** The interpreter, the validator and the ownership analysis stay small, and the order of evaluation is the order of the lines. The JavaScript generator folds a temporary used once back into its use, which is a choice of presentation: it changes the text, never the order.
+- **Only the primitive loop.** `while` and `for` are a `loop` with a `break`. The JavaScript generator recognizes the shape to write a `while`. One more statement kind would have to be understood by every engine and every analysis.
+- **Integer types are ranges.** The language defines them so, and it lets one check serve every width. An engine chooses the storage from the range: a number or a `BigInt` in JavaScript, a machine width natively.
+- **The IR is lowered for a target.** The bounds of `Integer` differ between JavaScript and native code, and the documentation checks a program per target. The interpreter follows the IR it is given, so it stops where the target would.
+- **`console.log` takes several arguments.** It maps to the same call in JavaScript. Without arguments it writes an empty line, like JavaScript; the documentation does not say it.
+- **The stop message carries the type name of the source**, because the documentation shows it (`doesn't fit in UInt8`) and the IR type only knows the range.

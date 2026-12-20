@@ -1,0 +1,11 @@
+-- prints: 42 -42 0 0
+file "main.fa"
+entry main
+
+function main(): Void {
+	local sum: Int8 = add(40, 2)
+	local difference: Int8 = subtract(0, sum)
+	local product: Integer<0, 0> = multiply(difference, 0)
+	local opposite: UInt8 = negate(product)
+	call console.log(sum, difference, product, opposite)
+}

@@ -1,6 +1,5 @@
-//! What the JavaScript of level 0 refuses: the integers outside `Int53`. The wider ones are
-//! `BigInt` values and the narrower ones need their own bounds in the helpers: both arrive at
-//! level 1.
+//! JavaScript numbers represent every integer in `Int53` exactly. Refuse any type whose
+//! range extends outside it and any constant outside it, even in an unused function.
 
 use std::fmt::{self, Display, Formatter};
 
@@ -20,7 +19,7 @@ pub enum Refused {
 		value_type: Type,
 	},
 	Result(Type),
-	/// An integer constant, which a number would round.
+	/// An integer constant, outside the safe integers.
 	Constant(i128),
 }
 
@@ -41,7 +40,7 @@ impl Display for Unsupported {
 				"the constant {value} in the function `{function}` is outside Int53"
 			)?,
 		}
-		output.write_str(": the JavaScript of level 0 writes only the integers of Int53")
+		output.write_str(": JavaScript generation requires integers within Int53")
 	}
 }
 
@@ -58,15 +57,14 @@ pub fn check(program: &Program) -> Result<(), Unsupported> {
 }
 
 fn refused(function: &Function) -> Option<Refused> {
-	let is_other_integer =
-		|value_type: Type| matches!(value_type, Type::Integer(range) if range != Range::INT53);
-	if is_other_integer(function.result) {
+	let outside_int53 = |value_type: Type| matches!(value_type, Type::Integer(range) if !Range::INT53.includes(range));
+	if outside_int53(function.result) {
 		return Some(Refused::Result(function.result));
 	}
 	if let Some(local) = function
 		.locals
 		.iter()
-		.find(|local| is_other_integer(local.value_type))
+		.find(|local| outside_int53(local.value_type))
 	{
 		return Some(Refused::Local {
 			name: local.name.clone(),

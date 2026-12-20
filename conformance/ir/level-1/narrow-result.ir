@@ -1,0 +1,19 @@
+-- prints: 127
+-- exit: 101
+-- stderr: stop: integer overflow: 128 doesn't fit in Int8
+-- stderr:   at sum.fa:5:6
+file "main.fa"
+entry main
+
+function main(): Void {
+	local %0: Int53 = call sum(126, 1)
+	call console.log(%0)
+	local %1: Int53 = call sum(127, 1)
+	call console.log(%1)
+}
+
+file "sum.fa"
+function sum(left: Int8, right: Int8): Int8 {
+	local %0: Int8 = add(left, right) or stop "Int8" at 5:6
+	return %0
+}

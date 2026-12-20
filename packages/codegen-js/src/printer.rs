@@ -1,7 +1,7 @@
 //! The text of the JavaScript tree: tabs, semicolons, double quotes, braces always, and the
 //! parentheses the precedence needs.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use fa_ir::{Builtin, FunctionId, Label, LocalId, Program};
 
@@ -27,7 +27,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		program,
 		names,
 		output: String::new(),
-		helpers: BTreeSet::new(),
+		helpers: BTreeMap::new(),
 		function: module.top_level.id,
 		assigned: Vec::new(),
 		loops: Vec::new(),
@@ -42,14 +42,11 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	printer.statements(&module.top_level.body);
 	sections.push(std::mem::take(&mut printer.output));
 	if !printer.helpers.is_empty() {
-		printer.helpers.insert(Helper::Overflow);
+		for (helper, calls) in printer.helpers {
+			sections.push(helpers::text(helper, calls));
+		}
+		sections.push(helpers::OVERFLOW.to_string());
 	}
-	sections.extend(
-		printer
-			.helpers
-			.iter()
-			.map(|helper| helpers::text(*helper).to_string()),
-	);
 	sections.retain(|section| !section.is_empty());
 	sections.join("\n")
 }
@@ -58,8 +55,8 @@ struct Printer<'program> {
 	program: &'program Program,
 	names: &'program Names,
 	output: String,
-	/// The helpers the printed code calls, written at the end of the module.
-	helpers: BTreeSet<Helper>,
+	/// The calls each helper must accept.
+	helpers: BTreeMap<Helper, helpers::Calls>,
 	/// The function whose statements are printed, with the locals it assigns again and the
 	/// labels of the loops around the current statement.
 	function: FunctionId,
@@ -266,8 +263,14 @@ impl Printer<'_> {
 			Callee::Function(function) => self.names.function(function),
 			Callee::Builtin(Builtin::ConsoleLog) => "console.log",
 			Callee::Builtin(Builtin::ConsoleError) => "console.error",
-			Callee::Helper(helper) => {
-				self.helpers.insert(helper);
+			Callee::Helper {
+				helper,
+				explicit_bounds,
+			} => {
+				self.helpers
+					.entry(helper)
+					.or_default()
+					.record(explicit_bounds);
 				helpers::name(helper)
 			}
 			Callee::String => "String",

@@ -1,0 +1,33 @@
+-- prints: false true
+-- prints: score=200
+-- exit: 101
+-- stderr: stop: integer overflow: 9007199254740993 doesn't fit in Integer
+-- stderr:   at main.fa:20:7
+file "main.fa"
+entry main
+
+function main(): Void {
+	local both: Boolean = false
+	if both {
+		local %0: Int8 = add(127, 1) or stop "Int8" at 4:3
+		both = equal(%0, 0)
+	}
+	local either: Boolean = true
+	local %1: Boolean = not(either)
+	if %1 {
+		local %2: Int8 = negate(-128) or stop "Int8" at 8:3
+		either = equal(%2, 0)
+	}
+	call console.log(both, either)
+	local %3: Integer<0, 200>
+	if either {
+		%3 = add(199, 1) or stop "Score" at 12:3
+	} else {
+		%3 = subtract(0, 1) or stop "Score" at 14:3
+	}
+	local %4: String = to_text(%3)
+	local %5: String = concatenate("score=", %4)
+	call console.log(%5)
+	local %6: Int53 = add(9007199254740991, 2) or stop "Integer" at 20:7
+	call console.log(%6)
+}

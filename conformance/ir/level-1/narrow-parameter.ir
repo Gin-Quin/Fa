@@ -1,0 +1,20 @@
+-- prints: 200
+-- exit: 101
+-- stderr: stop: integer overflow: 201 doesn't fit in Score
+-- stderr:   at score.fa:8:3
+file "main.fa"
+entry main
+
+function main(): Void {
+	local initial: Integer<0, 200> = 199
+	call increment(initial, 1)
+	call console.log(initial)
+}
+
+file "score.fa"
+function increment(score: Integer<0, 200>, step: Int53): Void {
+	score = add(score, step) or stop "Score" at 6:3
+	call console.log(score)
+	score = add(score, step) or stop "Score" at 8:3
+	call console.log(score)
+}

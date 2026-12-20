@@ -2,8 +2,8 @@
 //! statement per statement of the IR.
 
 use fa_ir::{
-	BinaryOperator, Block, Builtin, Call, Callee, Constant, FunctionId, Location, Operand,
-	Overflow, Program, Statement, Type, UnaryOperator, Value,
+	BinaryOperator, Block, Builtin, Call, Callee, Constant, FunctionId, LocalId, Location, Operand,
+	Overflow, Program, Range, Statement, Type, UnaryOperator, Value,
 };
 
 use crate::tree::{self, Expression, Helper, Operator};
@@ -85,11 +85,11 @@ impl Translator<'_> {
 		match statement {
 			Statement::Declare { local, value } => tree::Statement::Declare {
 				local: *local,
-				value: value.as_ref().map(|value| self.value(value)),
+				value: value.as_ref().map(|value| self.value(*local, value)),
 			},
 			Statement::Assign { local, value } => tree::Statement::Assign {
 				local: *local,
-				value: self.value(value),
+				value: self.value(*local, value),
 			},
 			Statement::Call(call) => tree::Statement::Expression(self.call(call)),
 			Statement::If {
@@ -114,25 +114,31 @@ impl Translator<'_> {
 		}
 	}
 
-	fn value(&self, value: &Value) -> Expression {
+	fn value(&self, local: LocalId, value: &Value) -> Expression {
 		match value {
 			Value::Use(operand) => self.operand(operand),
 			Value::Unary {
 				operator,
 				operand,
 				overflow,
-			} => self.unary(*operator, operand, overflow),
+			} => self.unary(local, *operator, operand, overflow),
 			Value::Binary {
 				operator,
 				left,
 				right,
 				overflow,
-			} => self.binary(*operator, left, right, overflow),
+			} => self.binary(local, *operator, left, right, overflow),
 			Value::Call(call) => self.call(call),
 		}
 	}
 
-	fn unary(&self, operator: UnaryOperator, operand: &Operand, overflow: &Overflow) -> Expression {
+	fn unary(
+		&self,
+		local: LocalId,
+		operator: UnaryOperator,
+		operand: &Operand,
+		overflow: &Overflow,
+	) -> Expression {
 		let value = self.operand(operand);
 		match operator {
 			UnaryOperator::Negate => match overflow {
@@ -143,7 +149,7 @@ impl Translator<'_> {
 				Overflow::Stop {
 					type_name,
 					location,
-				} => self.checked(Helper::Negate, vec![value], type_name, *location),
+				} => self.checked(local, Helper::Negate, vec![value], type_name, *location),
 			},
 			UnaryOperator::Not => Expression::Not(Box::new(value)),
 			UnaryOperator::ToText if self.is_string(operand) => value,
@@ -156,6 +162,7 @@ impl Translator<'_> {
 
 	fn binary(
 		&self,
+		local: LocalId,
 		operator: BinaryOperator,
 		left: &Operand,
 		right: &Operand,
@@ -173,7 +180,7 @@ impl Translator<'_> {
 				BinaryOperator::Subtract => Helper::Subtract,
 				_ => Helper::Multiply,
 			};
-			return self.checked(helper, vec![left, right], type_name, *location);
+			return self.checked(local, helper, vec![left, right], type_name, *location);
 		}
 		let operator = match operator {
 			BinaryOperator::Add => Operator::Add,
@@ -194,10 +201,10 @@ impl Translator<'_> {
 		Expression::binary(operator, left, right)
 	}
 
-	/// A call of the helper that runs the operation and stops the program outside the safe
-	/// integers, with the type name and the place for the message.
+	/// The destination gives the bounds. The source type name is only for the message.
 	fn checked(
 		&self,
+		local: LocalId,
 		helper: Helper,
 		mut arguments: Vec<Expression>,
 		type_name: &str,
@@ -209,8 +216,19 @@ impl Translator<'_> {
 		);
 		arguments.push(Expression::String(type_name.to_string()));
 		arguments.push(Expression::String(place));
+		let Type::Integer(range) = self.function.local(local).value_type else {
+			unreachable!("arithmetic requires an integer destination");
+		};
+		let explicit_bounds = range != Range::INT53;
+		if explicit_bounds {
+			arguments.push(Expression::Integer(range.minimum));
+			arguments.push(Expression::Integer(range.maximum));
+		}
 		Expression::Call {
-			callee: tree::Callee::Helper(helper),
+			callee: tree::Callee::Helper {
+				helper,
+				explicit_bounds,
+			},
 			arguments,
 		}
 	}

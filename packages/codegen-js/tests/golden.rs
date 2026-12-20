@@ -19,17 +19,23 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 	let mut programs = support::programs(folder());
 	assert!(!programs.is_empty(), "no program in {}", folder().display());
 	// These goldens also pin evaluation order in programs shared with the interpreter.
-	let corpus = folder().join("../../../../conformance/ir/level-0");
+	let levels = fa_conformance::ir_levels();
 	for name in [
 		"check-before-conditional",
 		"call-before-short-circuit",
 		"call-before-loop",
+		"narrow-branches",
+		"narrow-result",
+		"narrow-product",
+		"narrow-unchecked",
 	] {
 		let file = format!("{name}.ir");
-		programs.push((
-			folder().join(&file),
-			fs::read_to_string(corpus.join(file)).unwrap(),
-		));
+		let path = levels
+			.iter()
+			.map(|level| level.join(&file))
+			.find(|path| path.is_file())
+			.unwrap_or_else(|| panic!("missing shared program {file}"));
+		programs.push((folder().join(file), fs::read_to_string(path).unwrap()));
 	}
 	let update = env::var_os("UPDATE_GOLDEN").is_some_and(|value| value == "1");
 	let mut failures = Vec::new();

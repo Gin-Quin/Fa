@@ -1,0 +1,11 @@
+-- exit: 101
+-- stderr: stop: integer overflow: 999999998000000001 doesn't fit in Count
+-- stderr:   at main.fa:9:4
+file "main.fa"
+entry main
+
+function main(): Void {
+	local number: Int32 = 999999999
+	local %0: UInt8 = multiply(number, number) or stop "Count" at 9:4
+	call console.log("unreachable")
+}

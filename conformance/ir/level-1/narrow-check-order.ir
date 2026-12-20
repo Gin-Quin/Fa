@@ -1,0 +1,11 @@
+-- exit: 101
+-- stderr: stop: integer overflow: 128 doesn't fit in First
+-- stderr:   at main.fa:3:8
+file "main.fa"
+entry main
+
+function main(): Void {
+	local %0: Int8 = add(127, 1) or stop "First" at 3:8
+	local %1: UInt8 = subtract(0, 1) or stop "Second" at 4:8
+	call console.log(%1, %0)
+}

@@ -56,18 +56,20 @@ const STEPS: usize = 6144;
 
 #[test]
 fn a_long_chain_of_checked_additions_folds_in_bounded_groups() {
-	let mut body = String::from("local %0: Int53 = 0\n");
-	for i in 0..STEPS {
-		writeln!(
-			body,
-			"local %{}: Int53 = add(%{i}, 1) or stop \"Integer\" at 1:1",
-			i + 1
-		)
-		.unwrap();
+	for integer in ["Int53", "Int16"] {
+		let mut body = format!("local %0: {integer} = 0\n");
+		for i in 0..STEPS {
+			writeln!(
+				body,
+				"local %{}: {integer} = add(%{i}, 1) or stop \"{integer}\" at 1:1",
+				i + 1
+			)
+			.unwrap();
+		}
+		writeln!(body, "call console.log(%{STEPS})").unwrap();
+		let javascript = check(integer, &body, &format!("{STEPS}\n"), "");
+		assert_eq!(javascript.matches("const $").count(), STEPS / 128);
 	}
-	writeln!(body, "call console.log(%{STEPS})").unwrap();
-	let javascript = check("add", &body, &format!("{STEPS}\n"), "");
-	assert_eq!(javascript.matches("const $").count(), STEPS / 128);
 }
 
 #[test]

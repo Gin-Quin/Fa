@@ -1,4 +1,4 @@
-//! The JavaScript the generator writes, as a tree: only what the output of level 0 uses.
+//! The JavaScript the generator writes, as a tree: only what the output uses.
 
 use fa_ir::{Builtin, FunctionId, Label, LocalId};
 
@@ -84,7 +84,10 @@ pub enum Operator {
 pub enum Callee {
 	Function(FunctionId),
 	Builtin(Builtin),
-	Helper(Helper),
+	Helper {
+		helper: Helper,
+		explicit_bounds: bool,
+	},
 	/// The global `String`, which converts without any effect.
 	String,
 }
@@ -96,7 +99,6 @@ pub enum Helper {
 	Subtract,
 	Multiply,
 	Negate,
-	Overflow,
 }
 
 pub enum TemplatePart {

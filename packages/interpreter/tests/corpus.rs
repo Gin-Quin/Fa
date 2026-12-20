@@ -5,21 +5,23 @@ use fa_conformance::Run;
 
 #[test]
 fn the_interpreter_runs_every_shared_program() {
-	check_folder("../../conformance/ir/level-0");
+	for folder in fa_conformance::ir_levels() {
+		check_folder(&folder);
+	}
 }
 
 #[test]
-fn the_interpreter_respects_each_integer_range() {
-	check_folder("tests/programs");
+fn the_interpreter_runs_programs_with_integers_beyond_int53() {
+	check_folder(Path::new("tests/programs"));
 }
 
-fn check_folder(folder: &str) {
+fn check_folder(folder: &Path) {
 	let mut paths: Vec<_> = fs::read_dir(folder)
 		.unwrap()
 		.map(|entry| entry.unwrap().path())
 		.filter(|path| path.extension().is_some_and(|extension| extension == "ir"))
 		.collect();
-	assert!(!paths.is_empty(), "no programs in {folder}");
+	assert!(!paths.is_empty(), "no programs in {}", folder.display());
 	paths.sort();
 	for path in paths {
 		check_program(&path);

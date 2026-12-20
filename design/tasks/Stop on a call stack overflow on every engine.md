@@ -8,9 +8,10 @@ tags: [compiler, interpreter, javascript, tests]
 
 # Stop on a call stack overflow on every engine
 
-The documentation says that a program [stops](../../documentation/values/errors.md#stops) when the call stack overflows. It gives the exit status, 101, and not the text of the reason.
+The documentation says that a program [stops](../../documentation/values/errors.md#stops) when the call stack overflows, with the status 101.
 
-- The interpreter has a provisional limit on the depth of the calls, with its own message.
-- The JavaScript output does nothing: the engine throws a `RangeError`, and the program exits with another status.
+Decided by Fable on 2026-12-20, in the [intermediate representation](../intermediate-representation.md#33-stops): one line, `stop: stack overflow`, without a place.
 
-Decide the reason text and where it is detected in JavaScript, write it in the [intermediate representation](../intermediate-representation.md#33-stops) and in the [JavaScript output](../javascript-output.md), then admit `conformance/legacy/programs/stack-overflow.fa` at level 0.
+- Interpreter: the message loses its place and takes the decided text.
+- JavaScript: the [entry catches the `RangeError` of the host](../javascript-output.md#31-module) when the program holds a cycle of calls.
+- Admit `conformance/legacy/programs/stack-overflow.fa` at level 0, run by both engines.

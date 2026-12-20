@@ -209,9 +209,28 @@ The first line holds the exact mathematical result and the type name of the oper
 
 The status says what the program did, whether or not the message could be written: a stop is 101 and an internal error is 70 even when the standard error is closed.
 
-**The call stack overflows** when calls nest too deep. The engine writes `stop: call stack overflow`, then `  at main.fa` with the file of the function it was entering, and exits with the status 101: a call has no line and no column in the IR. The depth an engine accepts is its own limit, not a rule of the language. The interpreter counts the open blocks, the body of a function included, so a call nested in ten blocks costs eleven levels. No conformance program comes near a limit. The JavaScript does not give this stop yet: see the task [Stop on a call stack overflow on every engine](tasks/Stop%20on%20a%20call%20stack%20overflow%20on%20every%20engine.md).
+**The limits of the engine.** Two stops come from the engine and not from an operation of the program:
 
-**Running out of memory** is a stop in the documentation and is not one yet on any engine: the system ends the process. See the task [Stop when memory runs out on every engine](tasks/Stop%20when%20memory%20runs%20out%20on%20every%20engine.md).
+```
+stop: stack overflow
+```
+
+when calls nest deeper than the engine accepts, and
+
+```
+stop: out of memory
+```
+
+when the values of the program need more memory than the engine accepts. Each one is a single line on the standard error, then the status 101. There is no place: where the limit is reached depends on the engine, not on the program, so no two engines could agree on it.
+
+A limit is the engine's own and is not a rule of the language. A conformance program reaches one without depending on its value: it recurses or grows a string without end.
+
+| Engine | Stack | Memory |
+| --- | --- | --- |
+| Interpreter | 20,000 open blocks, the body of a function included: a call nested in ten blocks costs eleven levels. | 128 MiB of live strings, counted when a string is created and given back when its last holder drops it. The stop comes before the allocation. |
+| JavaScript | The host throws a `RangeError` (`Maximum call stack size exceeded`). | The host throws a `RangeError` (`Out of memory`): Bun does it for a string longer than 2^31 − 1. |
+
+The JavaScript catches these errors around the entry of the program: see the [JavaScript output](javascript-output.md). An engine that the system ends before it can answer (the kernel kills a process that asks too much) gives no stop: the limits above are there so that it does not happen in the interpreter.
 
 A program that ends normally exits with the status 0.
 
@@ -288,6 +307,7 @@ Decided by Fable on 2026-12-20, from the [audit of the previous implementation](
 
 - **One operation per statement, no expression trees.** The interpreter, the validator and the ownership analysis stay small, and the order of evaluation is the order of the lines. The JavaScript generator folds a temporary used once back into its use, which is a choice of presentation: it changes the text, never the order.
 - **Only the primitive loop.** `while` and `for` are a `loop` with a `break`. The JavaScript generator recognizes the shape to write a `while`. One more statement kind would have to be understood by every engine and every analysis.
+- **A limit of the engine stops without a place.** `stop: stack overflow` and `stop: out of memory` are one line each. The place where a stack or a memory runs out depends on the limit of the engine, and JavaScript could only know it by counting every call, which the output must not pay. The text `stack overflow` is the one of the previous implementation (its decision D-26), which the conformance program already expects.
 - **Integer types are ranges.** The language defines them so, and it lets one check serve every width. An engine chooses the storage from the range: a number or a `BigInt` in JavaScript, a machine width natively.
 - **The IR is lowered for a target.** The bounds of `Integer` differ between JavaScript and native code, and the documentation checks a program per target. The interpreter follows the IR it is given, so it stops where the target would.
 - **`console.log` takes several arguments.** It maps to the same call in JavaScript. Without arguments it writes an empty line, like JavaScript; the documentation does not say it.

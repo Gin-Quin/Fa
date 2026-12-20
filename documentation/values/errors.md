@@ -249,7 +249,9 @@ stop: integer overflow: 300 doesn't fit in UInt8
   at main.fa:12:7
 ```
 
-Then it ends the program with the exit code `101`. It is not an error: Fa code can't catch it, throw it or declare it, and there is no panic that can be caught. In a test, a stop fails the test, and the test runner goes on with the next test file.
+When the call stack overflows or memory runs out, the reason is `stack overflow` or `out of memory` and there is no source location: where it happens depends on the limits of the engine that runs the program, not on the program.
+
+Then a stop ends the program with the exit code `101`. It is not an error: Fa code can't catch it, throw it or declare it, and there is no panic that can be caught. In a test, a stop fails the test, and the test runner goes on with the next test file.
 
 ```fa
 let byte: UInt8 = x + y -- stops the program if the result exceeds 255

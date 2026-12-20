@@ -1,15 +1,20 @@
 ---
-status: backlog
+status: todo
 priority: P2
-milestone: beta
+milestone: alpha
 area: Compiler
 tags: [compiler, interpreter, javascript, native]
 ---
 
 # Stop when memory runs out on every engine
 
-The [documentation](../../documentation/values/errors.md) says that a program that runs out of memory stops, with the status 101. No engine does it: the interpreter aborts on a failed allocation, and Bun ends with its own error.
+The [documentation](../../documentation/values/errors.md#stops) says that a program that runs out of memory stops, with the status 101. A program of level 0 reaches it by doubling a string in a loop.
 
-A program of level 0 can already reach it by doubling a string in a loop. Decide the text of the stop and how each engine detects the failure, then add the program to the conformance of its level.
+On 2026-12-20 a generated program did exactly that (`u += u` 27 times in three nested loops, then `console.log(u)`): the interpreter asked for tens of gigabytes and the kernel killed the session of the lead, twice.
 
-On 2026-12-20 a generated program did exactly that (`u += u` 27 times in three nested loops, then `console.log(u)`): the interpreter asked for tens of gigabytes and the kernel killed the session of the lead, twice. Until an engine stops by itself, a generated program runs alone in a process under `ulimit -v`. The priority moved from `P3` to `P2` for that reason.
+Decided by Fable on 2026-12-20, in the [intermediate representation](../intermediate-representation.md#33-stops): one line, `stop: out of memory`, without a place.
+
+- Interpreter: a meter of the live strings with a limit of 128 MiB, checked before each allocation. The same meter will count the heap values of level 1.
+- JavaScript: the [entry catches the `RangeError` of the host](../javascript-output.md#31-module) when the program builds strings and repeats.
+- A conformance program at level 0 that doubles a string without end, run by both engines.
+- Native: at level 4, with the allocator of that engine.

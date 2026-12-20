@@ -35,7 +35,7 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 
 Everything else the parser accepts gets one `E-LEVEL-1` error that names the construct and its level. The checker gives the refused expression no type and reports nothing more about it.
 
-The main ones: floats, `/`, `//`, `%%`, `**`, sized and ranged integers, objects, arrays, tuples, type declarations, unions, optionals, `when`, `for`, `throws`, `try`, `catch`, tests (level 1); generics, methods, destructuring, default and named arguments, function values and lambdas, functions declared inside a block, a function that reads a top-level value, `import`, `export` (level 2); `use`, `copy`, references (level 3); `async`, `await`, `start` (level 5); a name that starts with `@` (level 7).
+The main ones: floats, `/`, `//`, `%%`, `**`, the integers that [section 5.1](#51-sized-and-ranged-integers) still refuses (`Int64`, `UInt64`, `Int128`, `UInt128`, conversions, constants and methods of integers), objects, arrays, tuples, type declarations, unions, optionals, `when`, `for`, `throws`, `try`, `catch`, tests (level 1); generics, methods, destructuring, default and named arguments, function values and lambdas, functions declared inside a block, a function that reads a top-level value, `import`, `export` (level 2); `use`, `copy`, references (level 3); `async`, `await`, `start` (level 5); a name that starts with `@` (level 7).
 
 A name with a meaning of its own is refused as an ordinary name: `self` as a parameter (methods, level 2), a name that starts with `#` (private members, level 1).
 
@@ -47,13 +47,13 @@ The documentation gives [five rules](../documentation/values/numbers.md#range-an
 | --- | --- |
 | A literal | Its exact value |
 | A value declared with `let` | The interval of the expression that initialized it |
-| A `mutable` value, a parameter, the result of a call | The bounds of its type |
+| A `mutable` value, a parameter, the result of a call | The range of its type |
 | `+`, `-`, `*`, prefix `-` | Interval arithmetic on the exact results |
 | An `if` used as a value | The smallest interval that holds both results |
 
-An operation whose interval is inside the bounds of `Integer` has no check. One whose interval is entirely outside is an error. Any other is checked at run time.
+An operation whose interval is inside the range of the type it is checked against (`Integer` at level 0, [section 5.1](#51-sized-and-ranged-integers) for the others) has no check. One whose interval is entirely outside is an error. Any other is checked at run time, and the interval after it is the part inside the range.
 
-The intervals after an assignment, in the branches of a condition and through a loop (rules 2, 4 and 5) arrive at level 1 with the ranged types. Until then, level 0 accepts a program that these rules refuse, and checks at run time an operation that they prove.
+The intervals after an assignment, in the branches of a condition and through a loop (rules 2, 4 and 5) arrive with the next slice of level 1. Until then, the checker accepts a program that these rules refuse, checks at run time an operation that they prove, and refuses a value that only they prove to fit.
 
 ### 2.4 Decided for level 0
 
@@ -81,12 +81,12 @@ The checker first reads the signature of every top-level function, so that a cal
 | Module | Decides |
 | --- | --- |
 | `syntax.rs` | The shape of each node, after removing its groups, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
-| `check.rs` | The entry point, the state shared by all bodies (functions, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types, and the checked program at the end. |
+| `check.rs` | The entry point, the state shared by all bodies (functions, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers included), and the checked program at the end. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `statements.rs` | Blocks, declarations, assignments, loops, `break`, `continue`, `return`, and the statements a block never reaches, which are checked and left out. |
-| `expressions.rs` | The type, the interval and the effects of each expression, and `if`, as a statement or as a value, in one walk. |
+| `expressions.rs` | The type, the interval and the effects of each expression, the type each arithmetic result is checked against, whether an integer fits the type expected, and `if`, as a statement or as a value, in one walk. |
 | `scopes.rs` | The state of one body: locals, scopes, the rule of its `return`, the number of loops around the code. |
-| `intervals.rs` | The table of section 2.3 and the overflow verdict of each operation. |
+| `intervals.rs` | The table of section 2.3 and the overflow verdict of each operation against a range. |
 | `codes.rs` | The diagnostic codes, one line each. |
 
 Every checked expression comes with its effects: whether it has an effect, whether it can reach a `break` of the innermost loop, and whether it completes. A block adds up the effects of the statements it reaches, so that a `loop` completes only when its body reaches a `break`, and a dropped value without effect gets `W-DO-1`. Where the type is expected (a written type, a parameter, a result), it is passed down, and each branch of an `if` is checked against it.
@@ -155,8 +155,8 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 | `Integer<min = a, max = b>`, and the same on a sized type | `min` and `max` are integer literals, with or without a minus sign, each optional. The range is inside the range of the type it refines, and its minimum is not above its maximum. |
 | A value where an integer type is expected | Accepted when its interval (section 2.3) is inside the range of the type. A literal is accepted when its value is. |
 | Arithmetic where an integer type is expected | Its exact result is checked against that type: an interval inside the range has no check, one entirely outside is an error, any other is checked at run time. |
-| Arithmetic without an expected type | The result has the base type of its operands: the one whose range contains the other. A literal operand adapts to the other operand and contributes its exact value. |
-| An operand of another arithmetic operation | An intermediate result: it is checked against `Integer` only, whatever the types of its operands. |
+| Arithmetic without an expected type | The result has the base type of its operands: the one whose range contains the others. The operands are the values of the whole expression, so `a + b + c` takes the base type of `a`, `b` and `c`. A literal operand adapts to the other operands and contributes its exact value; an expression made of literals only gives an `Integer`. |
+| An operand of another arithmetic operation, a printed value, a part of a template | An intermediate result: it is checked against `Integer` only, whatever the types of its operands. |
 | Comparisons | Between any two integers, on their exact values. |
 | An `if` used as a value without an expected type | The documented join: a literal branch adapts to the other branch; two integer types whose ranges overlap are refused. |
 
@@ -169,6 +169,12 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 - **An intermediate result is checked against the `Integer` of the target.** The documentation says that an intermediate result only has to fit in an `Int64`. On JavaScript a number is exact up to 2^53 − 1 only, so the product of two `Int32` is checked against that bound and stops with the name `Integer`.
 - **An invalid range is an error** (`E-NUM-13`): a minimum above the maximum, or a bound outside the type refined. The documentation makes an empty range the type `Never` where a bound is computed from a generic parameter, which level 2 brings.
 - **The rules of flow come with the next slice.** A `mutable` value, a parameter and the result of a call still have the interval of their type, as at level 0. A program that needs a guard to prove a range (`if a >= 0 { let positive: UInt8 = a }`) is refused until then.
+- **A value that goes to no place of its own uses the exact result.** The documentation says it of a comparison. A printed value and a part of a template are the same case: `console.log(a + b)` with two `Int8` writes 200 and does not stop, because no `Int8` receives the sum. Only a value that gets a name, a parameter or a result has a type to fit.
+- **The base type comes from every value of the expression.** `a + b + c` with an `Int8`, a `UInt8` and an `Int16` is an `Int16`: the intermediate results are exact, so only the type of the whole expression is chosen. Folding from the left would refuse it at `a + b`.
+- **Only a literal branch adapts in an `if`**, as the documentation says: `if ready { 1 + 1 } else { level }` with `level: Int8` gets `E-IF-2`.
+- **A bound equal to the bound of the type refined is not part of the type.** `Int16<min = -32768>` is `Int16`, and a stop prints it so.
+- **A bound outside ±(2^53 − 1) on `Integer` is `E-NUM-19`** on JavaScript, and accepted for native code.
+- **The messages leave out the advice that does not work yet.** “`c` may not fit in an `Int8`” gains “narrow it” with the flow rules and “convert it with `Int8(c)`” with the conversions.
 
 | Code | Condition | Origin |
 | --- | --- | --- |
@@ -176,3 +182,6 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 | `E-NUM-13` | An invalid ranged type. | Documented |
 | `E-NUM-14` | A value that is not arithmetic (a name, a call) whose interval is not inside the type expected. | Documented |
 | `E-NUM-15` | Arithmetic without an expected type on two integer types of which neither contains the other. | Documented |
+| `E-NUM-10` | Also an arithmetic result always outside the range of the type it is checked against: “200 doesn't fit in an `Int8`”. | Documented |
+| `E-NUM-19` | Also a bound of `Integer<…>` outside ±(2^53 − 1) on JavaScript but inside the native bounds. | Documented |
+| `E-IF-2` | An `if` value without an expected type whose branches give two integer types that overlap, neither a literal. Two that do not overlap form a union, refused with `E-LEVEL-1`. | Documented |

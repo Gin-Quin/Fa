@@ -1,0 +1,19 @@
+function readInt8 = (): Int8 => 1
+function readInt16 = (): Int16 => 1
+function takeByte = (value: UInt8): UInt8 => value
+function narrow = (value: Int16): Int8 => value -- error: E-NUM-14
+function widen = (value: Int8): Int16 => value
+
+let a: Int8 = readInt8()
+let c: Int16 = readInt16()
+let wide: Int16 = a
+let byte: UInt8 = a -- error: E-NUM-14
+let f: Int8 = c -- error: E-NUM-14
+let fromCall: Int8 = readInt16() -- error: E-NUM-14
+let three = 3
+let known: UInt8 = three
+mutable foo: Integer<max = 100> = 0
+mutable bar: Integer<max = 200> = 0
+foo = bar -- error: E-NUM-14
+let argument = takeByte(a) -- error: E-NUM-14
+console.log(wide, byte, f, fromCall, known, foo, argument, narrow(1), widen(a))

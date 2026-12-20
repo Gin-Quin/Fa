@@ -1,7 +1,7 @@
-//! Range analysis of level 0 (`design/checker.md` section 2.3): an interval per integer
-//! expression, and the verdict on each arithmetic operation.
+//! Range analysis (`design/checker.md` section 2.3): an interval per integer expression, and
+//! the verdict on each arithmetic operation against the type its result goes to.
 
-use crate::checked::{ArithmeticOperator, Target};
+use crate::checked::{ArithmeticOperator, IntegerType, Target};
 
 /// Every integer the expression can give, bounds included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +35,12 @@ impl Interval {
 		Interval { minimum, maximum }
 	}
 
+	/// Every integer of the type.
+	pub fn of(integer: IntegerType) -> Self {
+		let (minimum, maximum) = integer.range();
+		Interval { minimum, maximum }
+	}
+
 	/// The smallest interval that holds both.
 	pub fn hull(self, other: Interval) -> Self {
 		Interval {
@@ -62,23 +68,23 @@ impl Interval {
 // The operands are always inside the bounds of a target, at most 2^63 in magnitude, so every
 // exact result below fits in an `i128`.
 
-/// The interval of `-operand`.
-pub fn negate(operand: Interval, target: Target) -> Verdict {
+/// The interval of `-operand`, checked against `range`.
+pub fn negate(operand: Interval, range: Interval) -> Verdict {
 	verdict(
 		Interval {
 			minimum: -operand.maximum,
 			maximum: -operand.minimum,
 		},
-		target,
+		range,
 	)
 }
 
-/// The interval of `left operator right`.
+/// The interval of `left operator right`, checked against `range`.
 pub fn arithmetic(
 	operator: ArithmeticOperator,
 	left: Interval,
 	right: Interval,
-	target: Target,
+	range: Interval,
 ) -> Verdict {
 	let exact = match operator {
 		ArithmeticOperator::Add => Interval {
@@ -102,23 +108,23 @@ pub fn arithmetic(
 			}
 		}
 	};
-	verdict(exact, target)
+	verdict(exact, range)
 }
 
-fn verdict(exact: Interval, target: Target) -> Verdict {
-	let bounds = Interval::bounds(target);
-	if bounds.contains(exact) {
+fn verdict(exact: Interval, range: Interval) -> Verdict {
+	if range.contains(exact) {
 		Verdict::Impossible(exact)
-	} else if bounds.is_disjoint(exact) {
+	} else if range.is_disjoint(exact) {
 		Verdict::Certain(exact)
 	} else {
-		Verdict::Possible(exact.intersection(bounds))
+		Verdict::Possible(exact.intersection(range))
 	}
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::checked::IntegerBase;
 
 	const JAVASCRIPT_MAXIMUM: i128 = (1 << 53) - 1;
 
@@ -132,9 +138,23 @@ mod tests {
 			ArithmeticOperator::Add,
 			Interval::exact(1),
 			Interval::exact(2),
-			Target::JavaScript,
+			Interval::bounds(Target::JavaScript),
 		);
 		assert_eq!(verdict, Verdict::Impossible(Interval::exact(3)));
+	}
+
+	#[test]
+	fn a_result_is_checked_against_the_range_of_its_type() {
+		let int8 = Interval::of(IntegerBase::Int8.whole(Target::Native));
+		let verdict = arithmetic(ArithmeticOperator::Add, int8, int8, int8);
+		assert_eq!(verdict, Verdict::Possible(int8));
+		let verdict = arithmetic(
+			ArithmeticOperator::Add,
+			Interval::exact(100),
+			Interval::exact(100),
+			int8,
+		);
+		assert_eq!(verdict, Verdict::Certain(Interval::exact(200)));
 	}
 
 	#[test]
@@ -143,7 +163,7 @@ mod tests {
 			ArithmeticOperator::Multiply,
 			between(-2, 3),
 			between(-5, 4),
-			Target::Native,
+			Interval::bounds(Target::Native),
 		);
 		assert_eq!(verdict, Verdict::Impossible(between(-15, 12)));
 	}
@@ -154,7 +174,7 @@ mod tests {
 			ArithmeticOperator::Subtract,
 			between(0, 10),
 			between(1, 5),
-			Target::Native,
+			Interval::bounds(Target::Native),
 		);
 		assert_eq!(verdict, Verdict::Impossible(between(-5, 9)));
 	}
@@ -165,7 +185,7 @@ mod tests {
 			ArithmeticOperator::Add,
 			Interval::bounds(Target::JavaScript),
 			Interval::exact(1),
-			Target::JavaScript,
+			Interval::bounds(Target::JavaScript),
 		);
 		assert_eq!(
 			verdict,
@@ -179,7 +199,7 @@ mod tests {
 			ArithmeticOperator::Add,
 			Interval::exact(JAVASCRIPT_MAXIMUM),
 			Interval::exact(1),
-			Target::JavaScript,
+			Interval::bounds(Target::JavaScript),
 		);
 		assert_eq!(
 			verdict,
@@ -191,7 +211,7 @@ mod tests {
 	fn negating_the_smallest_native_integer_overflows() {
 		let smallest = Interval::exact(i64::MIN as i128);
 		assert_eq!(
-			negate(smallest, Target::Native),
+			negate(smallest, Interval::bounds(Target::Native)),
 			Verdict::Certain(Interval::exact(-(i64::MIN as i128)))
 		);
 	}
@@ -199,7 +219,7 @@ mod tests {
 	#[test]
 	fn the_largest_products_fit_in_the_computation() {
 		let bounds = Interval::bounds(Target::Native);
-		let verdict = arithmetic(ArithmeticOperator::Multiply, bounds, bounds, Target::Native);
+		let verdict = arithmetic(ArithmeticOperator::Multiply, bounds, bounds, bounds);
 		assert_eq!(verdict, Verdict::Possible(bounds));
 	}
 

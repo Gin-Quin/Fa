@@ -1,0 +1,14 @@
+function readInt8 = (): Int8 => 1
+function readInt16 = (): Int16 => 1
+function readLow = (): Integer<min = 0, max = 5> => 1
+function readHigh = (): Integer<min = 10, max = 20> => 10
+
+let level = readInt8()
+let other = readInt16()
+let adapted = if level > 0 { level } else { 0 }
+let tooLarge = if level > 0 { level } else { 500 } -- error: E-NUM-6
+let overlapping = if level > 0 { level } else { other } -- error: E-IF-2
+let expected: Int16 = if level > 0 { level } else { other }
+let checked: Int8 = if level > 0 { level } else { other } -- error: E-NUM-14
+let union = if level > 0 { readLow() } else { readHigh() } -- error: E-LEVEL-1
+console.log(adapted, tooLarge, overlapping, expected, checked, union)

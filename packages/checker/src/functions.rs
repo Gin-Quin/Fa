@@ -7,7 +7,7 @@ use fa_parser::{Name, SourceSpan};
 use crate::check::{Checker, checked_body};
 use crate::checked::{Builtin, Callee, ExpressionKind, Function, FunctionId, Type};
 use crate::codes;
-use crate::expressions::{Effects, Value, Wants, describe};
+use crate::expressions::{Effects, Value, Wants};
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, Parameter, View, later};
@@ -268,7 +268,7 @@ impl<'tree> Checker<'tree> {
 			codes::MISSING_RESULT,
 			format!(
 				"This function gives {}, but its end gives none: end it with a value or a `return`",
-				describe(expected)
+				self.describe(expected)
 			),
 			SourceSpan::new(end.saturating_sub(1), end),
 		);
@@ -282,7 +282,7 @@ impl<'tree> Checker<'tree> {
 					codes::MISSING_RESULT,
 					format!(
 						"This `return` gives no value, but the function gives {}: write the result type and `return` a value",
-						describe(inferred)
+						self.describe(inferred)
 					),
 					span,
 				);
@@ -316,7 +316,7 @@ impl<'tree> Checker<'tree> {
 		for (position, &argument) in arguments.iter().enumerate() {
 			let wants = parameters
 				.get(position)
-				.map_or(Wants::Value, |&expected| Wants::Type(expected));
+				.map_or(Wants::Operand, |&expected| Wants::Type(expected));
 			let value = self.argument(body, argument, wants, callee);
 			match (value, &mut values) {
 				(Some(value), Some(values)) => {

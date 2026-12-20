@@ -1,0 +1,10 @@
+function step = (a: Int8, b: Int16, c: Int32, d: UInt8, e: UInt16, f: UInt32) => {
+	let nextA: Int8 = a + 1
+	let nextB: Int16 = b + 1
+	let nextC: Int32 = c + 1
+	let nextD: UInt8 = d + 1
+	let nextE: UInt16 = e + 1
+	let nextF: UInt32 = f + 1
+	console.log(nextA, nextB, nextC, nextD, nextE, nextF)
+}
+step(-128, -32_768, -2_147_483_648, 0, 0, 0)

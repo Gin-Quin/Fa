@@ -1,0 +1,14 @@
+let int8: Int8 = -128
+let int8Maximum: Int8 = 127
+let int16: Int16 = -32_768
+let int16Maximum: Int16 = 32_767
+let int32: Int32 = -2_147_483_648
+let int32Maximum: Int32 = 2_147_483_647
+let uint8: UInt8 = 0
+let uint8Maximum: UInt8 = 255
+let uint16: UInt16 = 0
+let uint16Maximum: UInt16 = 65_535
+let uint32: UInt32 = 0
+let uint32Maximum: UInt32 = 4_294_967_295
+console.log(int8, int8Maximum, int16, int16Maximum, int32, int32Maximum)
+console.log(uint8, uint8Maximum, uint16, uint16Maximum, uint32, uint32Maximum)

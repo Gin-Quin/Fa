@@ -1,0 +1,5 @@
+function combine = (a: Int32, b: Int32): Int32 => {
+	let difference: Int32 = a * b - a * b
+	return (a + b) - b + difference
+}
+console.log(combine(2_147_483_647, 2_147_483_647))

@@ -1,0 +1,12 @@
+function show = (value: Int8) => console.log(value)
+
+function shift = (start: UInt8) => show(start - 100)
+
+shift(227)
+-- prints: 127
+shift(0)
+-- prints: -100
+shift(228)
+-- exit: 101
+-- stderr: stop: integer overflow: 128 doesn't fit in Int8
+-- stderr:   at an-argument-is-checked-against-its-parameter.fa:3:41

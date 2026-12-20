@@ -71,11 +71,103 @@ pub struct Local {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
-	Integer,
+	Integer(IntegerType),
 	Boolean,
 	String,
 	/// The type of an expression that gives no value.
 	Void,
+}
+
+/// An integer type: a range, and the type it refines. Two integer types are the same type when
+/// they have the same base and the same range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct IntegerType {
+	pub base: IntegerBase,
+	pub minimum: i64,
+	pub maximum: i64,
+}
+
+/// The integer types that a range refines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum IntegerBase {
+	Integer,
+	Int8,
+	Int16,
+	Int32,
+	UInt8,
+	UInt16,
+	UInt32,
+}
+
+impl IntegerBase {
+	pub const ALL: [IntegerBase; 7] = [
+		IntegerBase::Integer,
+		IntegerBase::Int8,
+		IntegerBase::Int16,
+		IntegerBase::Int32,
+		IntegerBase::UInt8,
+		IntegerBase::UInt16,
+		IntegerBase::UInt32,
+	];
+
+	pub fn name(self) -> &'static str {
+		match self {
+			IntegerBase::Integer => "Integer",
+			IntegerBase::Int8 => "Int8",
+			IntegerBase::Int16 => "Int16",
+			IntegerBase::Int32 => "Int32",
+			IntegerBase::UInt8 => "UInt8",
+			IntegerBase::UInt16 => "UInt16",
+			IntegerBase::UInt32 => "UInt32",
+		}
+	}
+
+	/// The whole type, without refinement. Only the range of `Integer` depends on the target.
+	pub fn whole(self, target: Target) -> IntegerType {
+		let (minimum, maximum) = match self {
+			IntegerBase::Integer => {
+				let (minimum, maximum) = target.integer_bounds();
+				(minimum as i64, maximum as i64)
+			}
+			IntegerBase::Int8 => (i8::MIN.into(), i8::MAX.into()),
+			IntegerBase::Int16 => (i16::MIN.into(), i16::MAX.into()),
+			IntegerBase::Int32 => (i32::MIN.into(), i32::MAX.into()),
+			IntegerBase::UInt8 => (0, u8::MAX.into()),
+			IntegerBase::UInt16 => (0, u16::MAX.into()),
+			IntegerBase::UInt32 => (0, u32::MAX.into()),
+		};
+		IntegerType {
+			base: self,
+			minimum,
+			maximum,
+		}
+	}
+}
+
+impl IntegerType {
+	/// Every integer of the type, bounds included.
+	pub fn range(self) -> (i128, i128) {
+		(self.minimum.into(), self.maximum.into())
+	}
+
+	/// The name a stop prints, as the documentation writes the type: `Int8`,
+	/// `Integer<min = 0, max = 200>`. A bound of the base is not written.
+	pub fn name(self, target: Target) -> String {
+		let whole = self.base.whole(target);
+		let bounds: Vec<String> = [
+			("min", self.minimum, whole.minimum),
+			("max", self.maximum, whole.maximum),
+		]
+		.into_iter()
+		.filter(|(_, bound, base)| bound != base)
+		.map(|(name, bound, _)| format!("{name} = {bound}"))
+		.collect();
+		if bounds.is_empty() {
+			self.base.name().to_string()
+		} else {
+			format!("{}<{}>", self.base.name(), bounds.join(", "))
+		}
+	}
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -196,7 +288,7 @@ pub enum ComparisonOperator {
 	GreaterOrEqual,
 }
 
-/// Whether the exact result of an arithmetic operation can be outside the bounds of its type.
+/// Whether the exact result of an arithmetic operation can be outside the range of its type.
 /// A result that is always outside is an error of the program, so it is never in a checked
 /// program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

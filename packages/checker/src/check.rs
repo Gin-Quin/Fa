@@ -3,7 +3,9 @@
 
 use fa_parser::{Diagnostic, Name, Node, SourceSpan, TypedSyntaxTree};
 
-use crate::checked::{Body as CheckedBody, Local, MAXIMUM_DEPTH, Program, Target, Type};
+use crate::checked::{
+	Body as CheckedBody, IntegerBase, IntegerType, Local, MAXIMUM_DEPTH, Program, Target, Type,
+};
 use crate::codes;
 use crate::functions::FunctionEntry;
 use crate::scopes::{Body, LocalKind, LocalState};
@@ -54,6 +56,13 @@ pub fn prelude_level(name: &str) -> Option<u8> {
 		.iter()
 		.find(|(_, names)| names.split_whitespace().any(|prelude| prelude == name))
 		.map(|(level, _)| *level)
+}
+
+/// The integer type that this name writes, if any.
+fn integer_base(name: &str) -> Option<IntegerBase> {
+	IntegerBase::ALL
+		.into_iter()
+		.find(|base| base.name() == name)
 }
 
 pub fn check(tree: &TypedSyntaxTree, target: Target) -> Checked {
@@ -236,6 +245,11 @@ impl<'tree> Checker<'tree> {
 	/// The type written at `index`. `Void` is accepted only where `allow_void` says so.
 	pub fn written_type(&mut self, index: usize, allow_void: bool) -> Option<Type> {
 		let span = self.span(index);
+		if let Some((name, arguments)) = syntax::generic_type(self.tree, index)
+			&& let Some(base) = integer_base(self.text(name))
+		{
+			return self.ranged(base, arguments, span).map(Type::Integer);
+		}
 		let name = match syntax::view(self.tree, index) {
 			View::Name(name) => self.text(name),
 			View::Invalid => return None,
@@ -248,8 +262,10 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 		};
+		if let Some(base) = integer_base(name) {
+			return Some(Type::Integer(base.whole(self.target)));
+		}
 		match name {
-			"Integer" => Some(Type::Integer),
 			"Boolean" => Some(Type::Boolean),
 			"String" => Some(Type::String),
 			"Void" if allow_void => Some(Type::Void),
@@ -273,6 +289,71 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 		}
+	}
+
+	/// `Base<min = a, max = b>`: each bound is an optional literal inside the range of the base,
+	/// and the minimum is not above the maximum.
+	fn ranged(
+		&mut self,
+		base: IntegerBase,
+		arguments: &[usize],
+		span: SourceSpan,
+	) -> Option<IntegerType> {
+		let whole = base.whole(self.target);
+		let (mut minimum, mut maximum) = (None, None);
+		for &index in arguments {
+			let argument = syntax::named_argument(self.tree, index);
+			let argument_span = self.span(index);
+			let bound = match argument.map(|(name, _)| self.text(name)) {
+				Some("min") if minimum.is_none() => &mut minimum,
+				Some("max") if maximum.is_none() => &mut maximum,
+				_ => {
+					let message = format!(
+						"A ranged integer takes `min = …` and `max = …`, once each, like `{}<min = 0, max = 9>`",
+						base.name()
+					);
+					self.error(codes::INVALID_RANGE, message, argument_span);
+					return None;
+				}
+			};
+			let Some((_, Some(literal))) = argument else {
+				self.later(later("a bound that is not a literal", 2), argument_span);
+				return None;
+			};
+			let value = literal.to_i64();
+			*bound = value.filter(|value| (whole.minimum..=whole.maximum).contains(value));
+			if bound.is_none() {
+				// only `Integer` has other bounds on JavaScript
+				let (code, host) = match (base, value) {
+					(IntegerBase::Integer, Some(_)) => {
+						(codes::OUTSIDE_JAVASCRIPT_BOUNDS, " on JavaScript")
+					}
+					_ => (codes::INVALID_RANGE, ""),
+				};
+				let message = format!(
+					"{literal} is outside the range of `{}`, which holds {} to {}{host}",
+					base.name(),
+					whole.minimum,
+					whole.maximum
+				);
+				self.error(code, message, argument_span);
+				return None;
+			}
+		}
+		let ranged = IntegerType {
+			base,
+			minimum: minimum.unwrap_or(whole.minimum),
+			maximum: maximum.unwrap_or(whole.maximum),
+		};
+		if ranged.minimum > ranged.maximum {
+			let message = format!(
+				"This range is empty: its minimum {} is above its maximum {}",
+				ranged.minimum, ranged.maximum
+			);
+			self.error(codes::INVALID_RANGE, message, span);
+			return None;
+		}
+		Some(ranged)
 	}
 
 	/// Reports the parameters and the local values never read. Called only for a body checked

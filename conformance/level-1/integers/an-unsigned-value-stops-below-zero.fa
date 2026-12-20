@@ -1,0 +1,9 @@
+mutable count: UInt8 = 1
+count -= 1
+console.log(count)
+-- prints: 0
+count -= 1
+console.log("never")
+-- exit: 101
+-- stderr: stop: integer overflow: -1 doesn't fit in UInt8
+-- stderr:   at an-unsigned-value-stops-below-zero.fa:5:1

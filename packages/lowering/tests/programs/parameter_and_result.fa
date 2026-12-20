@@ -1,0 +1,6 @@
+function half = (value: Int8): Int8 => value
+function double = (value: Int8): Int8 => value * 2
+function widen = (value: Int8): Int16 => value * 2
+mutable small: UInt8 = 100
+small -= 1
+console.log(half(small + 1), double(small - 50), widen(small - 200))

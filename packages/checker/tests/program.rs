@@ -3,7 +3,7 @@
 use fa_checker::check;
 use fa_checker::checked::{
 	ArithmeticOperator, Callee, ComparisonOperator, Expression, ExpressionKind, FunctionId,
-	LocalId, Overflow, Program, Statement, Target, TemplatePart, Type,
+	IntegerBase, LocalId, Overflow, Program, Statement, Target, TemplatePart, Type,
 };
 
 fn program_for(source: &str, target: Target) -> Program {
@@ -21,6 +21,10 @@ fn program_for(source: &str, target: Target) -> Program {
 
 fn program(source: &str) -> Program {
 	program_for(source, Target::JavaScript)
+}
+
+fn javascript_integer() -> Type {
+	Type::Integer(IntegerBase::Integer.whole(Target::JavaScript))
 }
 
 /// The value of the top-level statement at `position`, a declaration or an assignment.
@@ -77,7 +81,7 @@ fn a_compound_assignment_assigns_the_operation_on_the_local() {
 	assert_eq!(*operator, ArithmeticOperator::Add);
 	assert_eq!(local(left), LocalId(0));
 	assert_eq!(integer(right), 2);
-	assert_eq!(value.value_type, Type::Integer);
+	assert_eq!(value.value_type, javascript_integer());
 }
 
 #[test]
@@ -139,7 +143,7 @@ fn the_last_expression_of_a_block_body_is_its_result() {
 	);
 	let function = &program.functions[0];
 	assert_eq!(function.parameter_count, 1);
-	assert_eq!(function.result, Type::Integer);
+	assert_eq!(function.result, javascript_integer());
 	assert_eq!(function.body.block.statements.len(), 1);
 	let result = function.body.block.result.as_deref().expect("a result");
 	assert_eq!(local(result), LocalId(1));
@@ -149,7 +153,7 @@ fn the_last_expression_of_a_block_body_is_its_result() {
 fn an_expression_body_is_the_result_of_its_block() {
 	let program = program("function answer = () => 42\nconsole.log(answer())\n");
 	let function = &program.functions[0];
-	assert_eq!(function.result, Type::Integer);
+	assert_eq!(function.result, javascript_integer());
 	assert!(function.body.block.statements.is_empty());
 	assert_eq!(
 		integer(function.body.block.result.as_deref().expect("a result")),
@@ -266,15 +270,63 @@ fn a_refused_async_function_points_at_its_declaration() {
 }
 
 #[test]
-fn a_ranged_integer_is_named_with_its_level() {
-	let (text, message) = pointed_text("let x: Integer<min = 0> = 1\n");
-	assert_eq!(text, "Integer<min = 0>");
+fn an_integer_type_is_named_as_the_documentation_writes_it() {
+	let source = "let a: Int8 = 1\nlet b: Integer<min = 0> = 1\nlet c: UInt8<max = 100> = 1\nlet d: Int16<min = -32768> = 1\nconsole.log(a, b, c, d)\n";
+	for target in [Target::JavaScript, Target::Native] {
+		let program = program_for(source, target);
+		let names: Vec<String> = program
+			.entry
+			.locals
+			.iter()
+			.map(|local| match local.value_type {
+				Type::Integer(integer) => integer.name(target),
+				other => panic!("not an integer: {other:?}"),
+			})
+			.collect();
+		assert_eq!(
+			names,
+			["Int8", "Integer<min = 0>", "UInt8<max = 100>", "Int16"]
+		);
+	}
+}
+
+#[test]
+fn a_bound_beyond_the_javascript_integers_is_refused_only_on_javascript() {
+	let source = "let big: Integer<max = 9007199254740992> = 1\nconsole.log(big)\n";
+	let (text, message) = pointed_text(source);
+	assert_eq!(text, "max = 9007199254740992");
 	assert!(
-		message.contains("ranged integer") && message.contains("level 1"),
+		message.contains("outside the range of `Integer`"),
 		"{message}"
 	);
-	let (_, message) = pointed_text("let x: (Integer)<min = 0> = 1\n");
-	assert!(message.contains("ranged integer"), "{message}");
+	let native = program_for(source, Target::Native);
+	let Type::Integer(big) = native.entry.locals[0].value_type else {
+		panic!("not an integer");
+	};
+	assert_eq!(big.name(Target::Native), "Integer<max = 9007199254740992>");
+}
+
+#[test]
+fn an_arithmetic_result_has_the_type_it_is_checked_against() {
+	let source = "function read = (): Int8 => 1\nlet a = read()\nlet wide: Int16 = a + a\nlet same = a + a\nlet total = a + a + a\nconsole.log(wide, same, total, a * a > 0)\n";
+	let program = program(source);
+	let int8 = Type::Integer(IntegerBase::Int8.whole(Target::JavaScript));
+	let int16 = Type::Integer(IntegerBase::Int16.whole(Target::JavaScript));
+	let wide = value_of(&program, 1);
+	assert_eq!(
+		(wide.value_type, overflow(wide)),
+		(int16, Overflow::Impossible)
+	);
+	let same = value_of(&program, 2);
+	assert_eq!(
+		(same.value_type, overflow(same)),
+		(int8, Overflow::Possible)
+	);
+	let ExpressionKind::Arithmetic { left, .. } = &value_of(&program, 3).kind else {
+		panic!("not arithmetic");
+	};
+	assert_eq!(left.value_type, javascript_integer());
+	assert_eq!(overflow(left), Overflow::Impossible);
 }
 
 #[test]

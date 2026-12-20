@@ -1,4 +1,4 @@
-//! Every case file under `tests/cases` and every conformance program of level 0 announces its
+//! Every case file under `tests/cases` and every conformance program announces its
 //! diagnostics in trailing comments (`-- error: CODE`, `-- warning: CODE`). The checker must
 //! report exactly those, on those lines, and give a checked program when the case announces no
 //! error.
@@ -68,15 +68,14 @@ fn differences(path: &Path) -> Vec<String> {
 	lines
 }
 
-fn assert_folder_reports_what_it_announces(folder: &str) {
-	let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(folder);
-	let cases = fa_conformance::programs(&folder);
+fn assert_folder_reports_what_it_announces(folder: &Path) {
+	let cases = fa_conformance::programs(folder);
 	assert!(!cases.is_empty(), "no case file under {}", folder.display());
 	let mut failures = Vec::new();
 	for case in &cases {
 		let lines = differences(case);
 		if !lines.is_empty() {
-			let name = case.strip_prefix(&folder).unwrap_or(case).display();
+			let name = case.strip_prefix(folder).unwrap_or(case).display();
 			failures.push(format!("{name}\n  {}", lines.join("\n  ")));
 		}
 	}
@@ -91,10 +90,12 @@ fn assert_folder_reports_what_it_announces(folder: &str) {
 
 #[test]
 fn every_case_reports_exactly_the_diagnostics_it_announces() {
-	assert_folder_reports_what_it_announces("tests/cases");
+	assert_folder_reports_what_it_announces(Path::new("tests/cases"));
 }
 
 #[test]
-fn every_conformance_program_of_level_0_reports_exactly_the_diagnostics_it_announces() {
-	assert_folder_reports_what_it_announces("../../conformance/level-0");
+fn every_conformance_program_reports_exactly_the_diagnostics_it_announces() {
+	for level in fa_conformance::levels() {
+		assert_folder_reports_what_it_announces(&level);
+	}
 }

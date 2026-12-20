@@ -195,7 +195,7 @@ let product = a * b -- an Integer, known to be between 0 and 50
 The range of a result is checked against the type it goes to:
 
 - When the result is assigned to an annotated value, or passed where a type is expected, its range is checked against that type, as described in [overflow](#overflow).
-- An unannotated value gets the **base type** of its operands: `let s = x + y` with two `Int8` operands is an `Int8`, checked at runtime when the result range doesn't fit. The base type of a ranged integer is the type it refines (`Integer` for `Integer<min = 0>`). When the operands have different base types, the result gets the one whose range contains the other (`Int8 + Int32` is an `Int32`, `Int64 + Integer` an `Int64`); when neither does (`Int8 + UInt8`), annotate the result. A comparison or a `/` uses the exact result and needs no annotation.
+- An unannotated value gets the **base type** of its operands: `let s = x + y` with two `Int8` operands is an `Int8`, checked at runtime when the result range doesn't fit. The base type of a ranged integer is the type it refines (`Integer` for `Integer<min = 0>`). When the operands have different base types, the result gets the one whose range contains the other (`Int8 + Int32` is an `Int32`, `Int64 + Integer` an `Int64`); when neither does (`Int8 + UInt8`), annotate the result. A comparison, a `/`, a printed value or a value written in a template uses the exact result and needs no annotation.
 - A literal operand contributes its exact value, even when it doesn't fit the other operand's type: `a + 1000` with `a: Int8` is valid in `let total: Integer = a + 1000`.
 - The value also keeps the computed range as a fact (see [inferred types](/values/declaring-values#inferred-types)), as long as it isn't mutated.
 

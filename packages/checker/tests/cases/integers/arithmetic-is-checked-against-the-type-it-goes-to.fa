@@ -1,0 +1,17 @@
+function readInt8 = (): Int8 => 1
+function sum = (a: Int8, b: Int8): Int16 => a + b
+
+let a: Int8 = readInt8()
+let b: Int8 = readInt8()
+let c: Int16 = a + b
+let d: Int8 = a + b
+let e: Int8 = 100 + 100 -- error: E-NUM-10
+let total: Integer = a + 1000
+let tooLarge = a + 1000 -- error: E-NUM-10
+let average: Int8 = a + b - b
+let negated: Int8 = -a
+let alwaysNegative: UInt8 = -(5) -- error: E-NUM-10
+mutable counter: UInt8 = 0
+counter += 1
+counter -= 300 -- error: E-NUM-10
+console.log(c, d, e, total, tooLarge, average, negated, alwaysNegative, counter, sum(a, b))

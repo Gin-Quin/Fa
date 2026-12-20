@@ -1,0 +1,15 @@
+-- A value that goes to no place of its own uses the exact result: no `Int8` receives these sums.
+function show = (a: Int8, b: Int8) => {
+	console.log(a + b, "{a + b}", a + b > 150)
+	let sum = a + b
+	console.log(sum)
+}
+
+show(100, 27)
+-- prints: 127 127 false
+-- prints: 127
+show(100, 100)
+-- prints: 200 200 true
+-- exit: 101
+-- stderr: stop: integer overflow: 200 doesn't fit in Int8
+-- stderr:   at a-printed-sum-is-exact.fa:4:12

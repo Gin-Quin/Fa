@@ -1,0 +1,9 @@
+function increment = (value: Int8): Int8 => value + 1
+
+console.log(increment(126))
+-- prints: 127
+console.log(increment(127))
+console.log("never")
+-- exit: 101
+-- stderr: stop: integer overflow: 128 doesn't fit in Int8
+-- stderr:   at a-stop-names-the-sized-type.fa:1:45

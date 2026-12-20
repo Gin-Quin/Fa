@@ -1,0 +1,13 @@
+file "unannotated_sum.fa"
+entry %entry
+
+function sum(a: Int8, b: Int8): Void {
+	local total: Int8 = add(a, b) or stop "Int8" at 2:14
+	local %0: Int53 = add(total, 1000)
+	local shifted: Int8 = subtract(%0, 1000)
+	call console.log(total, shifted)
+}
+
+function %entry(): Void {
+	call sum(100, 27)
+}

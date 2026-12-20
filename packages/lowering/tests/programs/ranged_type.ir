@@ -1,0 +1,13 @@
+file "ranged_type.fa"
+entry %entry
+
+function grow(level: Integer<0, 200>, count: Integer<0, 9007199254740991>): Void {
+	local next: Integer<0, 200> = add(level, 1) or stop "Integer<min = 0, max = 200>" at 2:42
+	local more: Integer<0, 9007199254740991> = add(count, 1) or stop "Integer<min = 0>" at 3:31
+	local wide: Int53 = level
+	call console.log(next, more, wide)
+}
+
+function %entry(): Void {
+	call grow(200, 0)
+}

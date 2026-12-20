@@ -6,8 +6,8 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	ArithmeticOperator, Block, ComparisonOperator, Expression, ExpressionKind, Overflow, Statement,
-	Target, TemplatePart, Type,
+	ArithmeticOperator, Block, ComparisonOperator, Expression, ExpressionKind, IntegerBase,
+	IntegerType, Overflow, Statement, Target, TemplatePart, Type,
 };
 use crate::codes;
 use crate::intervals::{self, Interval, Verdict};
@@ -136,21 +136,65 @@ pub enum Wants {
 	Any,
 	/// A value of any type.
 	Value,
+	/// A value of any type that goes to no place of its own: an operator computes with it, or it
+	/// is printed or written in a template. Arithmetic there is an intermediate result, checked
+	/// against `Integer` only.
+	Operand,
 	/// A value of this type.
 	Type(Type),
 }
 
-/// `an Integer`, `a Boolean`, …
-pub fn describe(value_type: Type) -> &'static str {
-	match value_type {
-		Type::Integer => "an `Integer`",
-		Type::Boolean => "a `Boolean`",
-		Type::String => "a `String`",
-		Type::Void => "no value",
+/// The interval of an integer value: the one known, or else the range of its type.
+fn known(interval: Option<Interval>, value_type: Type) -> Interval {
+	match (interval, value_type) {
+		(Some(interval), _) => interval,
+		(None, Type::Integer(integer)) => Interval::of(integer),
+		(None, _) => Interval::exact(0),
 	}
 }
 
+/// The range of the base type of the operands of an arithmetic expression, or `None` when they
+/// are all literals, which adapt to the other operands.
+fn base_range(expression: &Expression, target: Target) -> Option<Interval> {
+	match &expression.kind {
+		ExpressionKind::Integer(_) => None,
+		ExpressionKind::Negate { operand, .. } => base_range(operand, target),
+		ExpressionKind::Arithmetic { left, right, .. } => {
+			match (base_range(left, target), base_range(right, target)) {
+				(Some(left), Some(right)) => Some(left.hull(right)),
+				(left, right) => left.or(right),
+			}
+		}
+		_ => match expression.value_type {
+			Type::Integer(integer) => Some(Interval::of(integer.base.whole(target))),
+			_ => None,
+		},
+	}
+}
+
+/// Whether two values can be compared: two integers always are.
+fn comparable(first: Type, second: Type) -> bool {
+	first == second || matches!((first, second), (Type::Integer(_), Type::Integer(_)))
+}
+
 impl<'tree> Checker<'tree> {
+	/// `an Integer`, `a UInt8`, `a Boolean`, …
+	pub fn describe(&self, value_type: Type) -> String {
+		let name = match value_type {
+			Type::Integer(integer) => integer.name(self.target),
+			Type::Boolean => "Boolean".to_string(),
+			Type::String => "String".to_string(),
+			Type::Void => return "no value".to_string(),
+		};
+		let article = if name.starts_with('I') { "an" } else { "a" };
+		format!("{article} `{name}`")
+	}
+
+	/// `Integer` on the target.
+	fn integer(&self) -> IntegerType {
+		IntegerBase::Integer.whole(self.target)
+	}
+
 	/// Checks an expression, one level deeper, and its type when one is expected.
 	pub fn value(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
 		self.checked_value(body, index, wants, false)
@@ -176,18 +220,69 @@ impl<'tree> Checker<'tree> {
 			&& !(accepts_void && value.value_type() == Type::Void)
 			&& value.value_type() != expected
 		{
+			if let (Type::Integer(expected), Type::Integer(_)) = (expected, value.value_type()) {
+				return self
+					.fits(&value.expression, value.interval, expected)
+					.then_some(value);
+			}
 			self.error(
 				codes::TYPE_MISMATCH,
 				format!(
 					"Expected {} here, but this is {}",
-					describe(expected),
-					describe(value.value_type())
+					self.describe(expected),
+					self.describe(value.value_type())
 				),
 				value.span(),
 			);
 			return None;
 		}
 		Some(value)
+	}
+
+	/// Whether an integer value goes where `expected` is: its interval must be inside the range.
+	/// Arithmetic never comes here: it is checked against the type expected.
+	fn fits(
+		&mut self,
+		expression: &Expression,
+		interval: Option<Interval>,
+		expected: IntegerType,
+	) -> bool {
+		let interval = known(interval, expression.value_type);
+		let range = Interval::of(expected);
+		if range.contains(interval) {
+			return true;
+		}
+		let span = expression.span;
+		let (code, subject, [be, fit, exceed]) = match expression.kind {
+			ExpressionKind::Integer(value) => (
+				codes::LITERAL_DOES_NOT_FIT,
+				value.to_string(),
+				["is", "doesn't fit", "exceeds"],
+			),
+			_ => {
+				let text = self.tree.source.get(span.start..span.end);
+				let subject = format!("`{}`", text.unwrap_or("this value"));
+				(
+					codes::MAY_NOT_FIT,
+					subject,
+					["may be", "may not fit", "may exceed"],
+				)
+			}
+		};
+		let is_below = interval.minimum < range.minimum;
+		// a value that may be negative says so; a whole type is named; a ranged one gives the
+		// bound it breaks
+		let is_ranged = expected != expected.base.whole(self.target);
+		let problem = match (is_below, is_ranged) {
+			(true, _) if expected.minimum == 0 && code == codes::MAY_NOT_FIT => {
+				format!("{be} negative")
+			}
+			(_, false) => format!("{fit} in {}", self.describe(Type::Integer(expected))),
+			(true, true) => format!("{be} less than the minimum value of {}", expected.minimum),
+			(false, true) => format!("{exceed} the maximum value of {}", expected.maximum),
+		};
+		self.error(code, format!("{subject} {problem}"), span);
+		false
 	}
 
 	/// Checks an expression whose value is used: it must complete.
@@ -225,10 +320,10 @@ impl<'tree> Checker<'tree> {
 		match syntax::view(self.tree, index) {
 			View::Template(parts) => self.template(body, parts, span),
 			View::Name(name) => self.name(body, name, span),
-			View::Negate(operand) => self.negate(body, operand, span),
+			View::Negate(operand) => self.negate(body, operand, span, wants),
 			View::Not(operand) => self.not(body, operand, span),
 			View::Arithmetic { operator, operands } => {
-				self.arithmetic(body, operator, operands, span)
+				self.arithmetic(body, operator, operands, span, wants)
 			}
 			View::Comparison {
 				operands,
@@ -294,18 +389,23 @@ impl<'tree> Checker<'tree> {
 		Some(Value::new(kind, Type::Boolean, span).with(None, effects))
 	}
 
-	/// `a + b + c`, folded from the left: each operator nests one level deeper.
+	/// `a + b + c`, folded from the left: each operator nests one level deeper. Only the last
+	/// operation gives the result that `wants` checks; the others are intermediate.
 	fn arithmetic(
 		&mut self,
 		body: &mut Body<'tree>,
 		operator: ArithmeticOperator,
 		operands: &[usize],
 		span: SourceSpan,
+		wants: Wants,
 	) -> Option<Value> {
 		self.nested(span, operands.len() - 1, |checker| {
 			let mut values = checker.operands(body, operands)?.into_iter();
-			let first = values.next()?;
-			let value = values.try_fold(first, |left, right| checker.binary(operator, left, right));
+			let (first, last) = (values.next()?, values.next_back()?);
+			let left = values.try_fold(first, |left, right| {
+				checker.binary(operator, left, right, Wants::Operand)
+			})?;
+			let value = checker.binary(operator, left, last, wants);
 			value.map(|value| value.at(span))
 		})
 	}
@@ -337,9 +437,8 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let kind = ExpressionKind::Integer(value);
-		Some(
-			Value::new(kind, Type::Integer, span).with(Some(Interval::exact(value)), Effects::NONE),
-		)
+		let value_type = Type::Integer(self.integer());
+		Some(Value::new(kind, value_type, span).with(Some(Interval::exact(value)), Effects::NONE))
 	}
 
 	fn template(
@@ -367,7 +466,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn interpolated(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
-		let value = self.operand(body, index, Wants::Value)?;
+		let value = self.operand(body, index, Wants::Operand)?;
 		if value.value_type() == Type::Void {
 			self.error(
 				codes::INTERPOLATE_VOID,
@@ -398,73 +497,114 @@ impl<'tree> Checker<'tree> {
 		)
 	}
 
-	/// The interval of an integer value.
-	fn interval(&self, value: &Value) -> Interval {
-		value.interval.unwrap_or(Interval::bounds(self.target))
-	}
-
 	fn negate(
 		&mut self,
 		body: &mut Body<'tree>,
 		operand: usize,
 		span: SourceSpan,
+		wants: Wants,
 	) -> Option<Value> {
-		let operand = self.operand(body, operand, Wants::Value)?;
-		if operand.value_type() != Type::Integer {
+		let operand = self.operand(body, operand, Wants::Operand)?;
+		if !matches!(operand.value_type(), Type::Integer(_)) {
 			self.not_a_number(&operand, "`-`");
 			return None;
 		}
-		let verdict = intervals::negate(self.interval(&operand), self.target);
-		let (overflow, interval) = self.overflow(verdict, span)?;
+		let destination = self.destination(wants, &[&operand.expression], span)?;
+		let exact = known(operand.interval, operand.value_type());
+		let verdict = intervals::negate(exact, Interval::of(destination));
+		let (overflow, interval) = self.overflow(verdict, destination, span)?;
 		let effects = operand.effects;
 		let kind = ExpressionKind::Negate {
 			operand: Box::new(operand.expression),
 			overflow,
 		};
-		Some(Value::new(kind, Type::Integer, span).with(Some(interval), effects))
+		Some(Value::new(kind, Type::Integer(destination), span).with(Some(interval), effects))
+	}
+
+	/// The type an arithmetic result is checked against: the integer type expected, `Integer`
+	/// for an intermediate result, or else the base type of its operands, the one whose range
+	/// contains the others.
+	fn destination(
+		&mut self,
+		wants: Wants,
+		operands: &[&Expression],
+		span: SourceSpan,
+	) -> Option<IntegerType> {
+		match wants {
+			Wants::Type(Type::Integer(expected)) => return Some(expected),
+			Wants::Operand => return Some(self.integer()),
+			_ => {}
+		}
+		let operands = operands.iter();
+		let Some(hull) = operands
+			.filter_map(|operand| base_range(operand, self.target))
+			.reduce(Interval::hull)
+		else {
+			return Some(self.integer());
+		};
+		let base = IntegerBase::ALL
+			.into_iter()
+			.map(|base| base.whole(self.target))
+			.find(|whole| Interval::of(*whole) == hull);
+		if base.is_none() {
+			self.error(
+				codes::MIXED_INTEGER_TYPES,
+				"These integers have types of which none contains the others: write the type of the result, like `let total: Int16 = …`",
+				span,
+			);
+		}
+		base
 	}
 
 	/// The verdict of an operation, or an error when it always overflows.
-	fn overflow(&mut self, verdict: Verdict, span: SourceSpan) -> Option<(Overflow, Interval)> {
+	fn overflow(
+		&mut self,
+		verdict: Verdict,
+		destination: IntegerType,
+		span: SourceSpan,
+	) -> Option<(Overflow, Interval)> {
 		let interval = match verdict {
 			Verdict::Impossible(interval) => return Some((Overflow::Impossible, interval)),
 			Verdict::Possible(interval) => return Some((Overflow::Possible, interval)),
 			Verdict::Certain(interval) => interval,
 		};
-		let (code, bounds) = if interval.is_disjoint(Interval::bounds(Target::Native)) {
-			(codes::CERTAIN_OVERFLOW, "−2^63 to 2^63 − 1")
-		} else {
+		// only `Integer` has other bounds on JavaScript
+		let is_javascript_only = destination.base == IntegerBase::Integer
+			&& interval.is_disjoint(Interval::bounds(self.target))
+			&& !interval.is_disjoint(Interval::bounds(Target::Native));
+		let (code, note) = if is_javascript_only {
 			(
 				codes::OUTSIDE_JAVASCRIPT_BOUNDS,
-				"±(2^53 − 1) on JavaScript",
+				", which holds ±(2^53 − 1) on JavaScript",
+			)
+		} else {
+			(codes::CERTAIN_OVERFLOW, "")
+		};
+		let destination = self.describe(Type::Integer(destination));
+		let message = if interval.minimum == interval.maximum {
+			format!("{} doesn't fit in {destination}{note}", interval.minimum)
+		} else {
+			format!(
+				"This always overflows: its result is between {} and {}, outside {destination}{note}",
+				interval.minimum, interval.maximum
 			)
 		};
-		self.error(
-			code,
-			format!(
-				"This always overflows: its result is between {} and {}, outside the `Integer` bounds {bounds}",
-				interval.minimum, interval.maximum
-			),
-			span,
-		);
+		self.error(code, message, span);
 		None
 	}
 
 	fn not_a_number(&mut self, operand: &Value, operator: &str) {
-		self.error(
-			codes::NOT_NUMBER,
-			format!(
-				"{operator} works on integers, but this is {}",
-				describe(operand.value_type())
-			),
-			operand.span(),
+		let message = format!(
+			"{operator} works on integers, but this is {}",
+			self.describe(operand.value_type())
 		);
+		self.error(codes::NOT_NUMBER, message, operand.span());
 	}
 
-	/// The values of several operands.
+	/// The values of several operands of an operator.
 	pub fn operands(&mut self, body: &mut Body<'tree>, operands: &[usize]) -> Option<Vec<Value>> {
 		self.each(body, operands, |checker, body, operand| {
-			checker.operand(body, operand, Wants::Value)
+			checker.operand(body, operand, Wants::Operand)
 		})
 	}
 
@@ -486,32 +626,37 @@ impl<'tree> Checker<'tree> {
 		values
 	}
 
-	/// `left operator right`, on two integers or, for `+`, on two strings.
+	/// `left operator right`, on two integers or, for `+`, on two strings. `wants` says what
+	/// the integer result is checked against.
 	pub fn binary(
 		&mut self,
 		operator: ArithmeticOperator,
 		left: Value,
 		right: Value,
+		wants: Wants,
 	) -> Option<Value> {
 		let span = SourceSpan::new(left.span().start, right.span().end);
 		let effects = left.effects.then(right.effects);
 		let (left_type, right_type) = (left.value_type(), right.value_type());
 		match (left_type, right_type, operator) {
-			(Type::Integer, Type::Integer, _) => {
+			(Type::Integer(_), Type::Integer(_), _) => {
+				let operands = [&left.expression, &right.expression];
+				let destination = self.destination(wants, &operands, span)?;
 				let verdict = intervals::arithmetic(
 					operator,
-					self.interval(&left),
-					self.interval(&right),
-					self.target,
+					known(left.interval, left_type),
+					known(right.interval, right_type),
+					Interval::of(destination),
 				);
-				let (overflow, interval) = self.overflow(verdict, span)?;
+				let (overflow, interval) = self.overflow(verdict, destination, span)?;
 				let kind = ExpressionKind::Arithmetic {
 					operator,
 					left: Box::new(left.expression),
 					right: Box::new(right.expression),
 					overflow,
 				};
-				Some(Value::new(kind, Type::Integer, span).with(Some(interval), effects))
+				let value_type = Type::Integer(destination);
+				Some(Value::new(kind, value_type, span).with(Some(interval), effects))
 			}
 			(Type::String, Type::String, ArithmeticOperator::Add) => {
 				let kind = ExpressionKind::Concatenate {
@@ -531,7 +676,7 @@ impl<'tree> Checker<'tree> {
 					codes::CONCATENATE_NOT_STRING,
 					format!(
 						"`+` joins two strings, but this is {}: write it in a template, like \"text {{value}}\"",
-						describe(other.value_type())
+						self.describe(other.value_type())
 					),
 					other.span(),
 				);
@@ -543,7 +688,7 @@ impl<'tree> Checker<'tree> {
 					ArithmeticOperator::Subtract => "`-`",
 					ArithmeticOperator::Multiply => "`*`",
 				};
-				let wrong = if left_type == Type::Integer {
+				let wrong = if matches!(left_type, Type::Integer(_)) {
 					&right
 				} else {
 					&left
@@ -605,11 +750,11 @@ impl<'tree> Checker<'tree> {
 			}
 			if let Some(unordered) = values
 				.iter()
-				.find(|value| !matches!(value.value_type(), Type::Integer | Type::String))
+				.find(|value| !matches!(value.value_type(), Type::Integer(_) | Type::String))
 			{
 				let message = format!(
 					"{} has no order: only integers and strings are compared with `<`",
-					describe(unordered.value_type())
+					self.describe(unordered.value_type())
 				);
 				self.error(codes::NOT_ORDERED, message, span);
 				return None;
@@ -617,12 +762,12 @@ impl<'tree> Checker<'tree> {
 		}
 		if let Some(other) = values
 			.iter()
-			.find(|value| value.value_type() != first_type || first_type == Type::Void)
+			.find(|value| !comparable(value.value_type(), first_type) || first_type == Type::Void)
 		{
 			let message = format!(
 				"This compares {} with {}: compare two values of the same type",
-				describe(first_type),
-				describe(other.value_type())
+				self.describe(first_type),
+				self.describe(other.value_type())
 			);
 			self.error(codes::INCOMPATIBLE_COMPARISON, message, span);
 			return None;
@@ -685,7 +830,7 @@ impl<'tree> Checker<'tree> {
 				codes::NOT_BOOLEAN,
 				format!(
 					"Expected a `Boolean`, found {}: nothing else is true or false, compare it instead, like `count > 0`",
-					describe(value.value_type())
+					self.describe(value.value_type())
 				),
 				value.span(),
 			);
@@ -740,6 +885,11 @@ impl<'tree> Checker<'tree> {
 			last_else = else_body;
 		}
 		let span = self.span(index);
+		// an `if` is never an intermediate result: its value has a type
+		let wants = match wants {
+			Wants::Operand => Wants::Value,
+			wants => wants,
+		};
 		self.nested(span, links.len().saturating_sub(1), |checker| {
 			checker.if_chain(body, &links, last_else, wants)
 		})
@@ -778,7 +928,7 @@ impl<'tree> Checker<'tree> {
 			}
 			None => None,
 		};
-		self.build_if(links, branches, else_branch, last_else)
+		self.build_if(links, branches, else_branch, last_else, wants)
 	}
 
 	fn if_branch(
@@ -800,6 +950,7 @@ impl<'tree> Checker<'tree> {
 		branches: Vec<(Option<Value>, Option<BlockValue>)>,
 		else_branch: Option<Option<BlockValue>>,
 		last_else: Option<usize>,
+		wants: Wants,
 	) -> Option<Value> {
 		let mut else_branch = else_branch
 			.map(|branch| branch.ok_or(()))
@@ -812,8 +963,8 @@ impl<'tree> Checker<'tree> {
 				else_branch = Some(inner.into_block());
 			}
 			let (condition, then_branch) = (condition?, then_branch?);
-			let (value_type, interval) =
-				self.join(&then_branch, else_branch.as_ref(), then_body, else_body)?;
+			let branches = (&then_branch, else_branch.as_ref());
+			let (value_type, interval) = self.join(branches, then_body, else_body, wants)?;
 			let else_effects = else_branch.as_ref().map(|branch| branch.effects);
 			let effects = Effects::effect(
 				then_branch.effects.breaks || else_effects.is_some_and(|effects| effects.breaks),
@@ -837,10 +988,10 @@ impl<'tree> Checker<'tree> {
 	/// The type and the interval of an `if`, from the values of the branches that complete.
 	fn join(
 		&mut self,
-		then_branch: &BlockValue,
-		else_branch: Option<&BlockValue>,
+		(then_branch, else_branch): (&BlockValue, Option<&BlockValue>),
 		then_body: usize,
 		else_body: Option<usize>,
+		wants: Wants,
 	) -> Option<(Type, Option<Interval>)> {
 		let (Some(else_branch), Some(else_body)) = (else_branch, else_body) else {
 			return Some((Type::Void, None));
@@ -860,12 +1011,54 @@ impl<'tree> Checker<'tree> {
 			(None, None) => Some((Type::Void, None)),
 			(Some(Type::Void), Some(_)) => self.branch_without_value(then_body),
 			(Some(_), Some(Type::Void)) => self.branch_without_value(else_body),
+			(Some(Type::Integer(first)), Some(Type::Integer(second))) => {
+				let branches = [(then_branch, second), (else_branch, first)];
+				let integer = self.join_integers(branches, wants, then_body, else_body)?;
+				let interval = known(then_branch.interval, then_branch.value_type)
+					.hull(known(else_branch.interval, else_branch.value_type));
+				Some((Type::Integer(integer), Some(interval)))
+			}
 			(Some(_), Some(_)) => {
 				let span = SourceSpan::new(self.span(then_body).start, self.span(else_body).end);
 				self.later(later("a union of two types", 1), span);
 				None
 			}
 		}
+	}
+
+	/// The type of an `if` whose branches give two integer types: the type expected, or else
+	/// the type of the branch that is not a literal, which the literal must fit. Each branch
+	/// comes with the type of the other one.
+	fn join_integers(
+		&mut self,
+		branches: [(&BlockValue, IntegerType); 2],
+		wants: Wants,
+		then_body: usize,
+		else_body: usize,
+	) -> Option<IntegerType> {
+		if let Wants::Type(Type::Integer(expected)) = wants {
+			return Some(expected);
+		}
+		for (branch, other) in branches {
+			if let Some(literal) = &branch.block.result
+				&& let ExpressionKind::Integer(_) = literal.kind
+			{
+				return self.fits(literal, branch.interval, other).then_some(other);
+			}
+		}
+		let [(_, second), (_, first)] = branches;
+		let span = SourceSpan::new(self.span(then_body).start, self.span(else_body).end);
+		if Interval::of(first).is_disjoint(Interval::of(second)) {
+			self.later(later("a union of two types", 1), span);
+		} else {
+			let message = format!(
+				"The branches give {} and {}, whose ranges overlap: write the type of the value",
+				self.describe(Type::Integer(first)),
+				self.describe(Type::Integer(second))
+			);
+			self.error(codes::OVERLAPPING_BRANCHES, message, span);
+		}
+		None
 	}
 
 	fn branch_without_value(&mut self, branch: usize) -> Option<(Type, Option<Interval>)> {

@@ -35,8 +35,11 @@ fn lowered(source: &str, file: &str, target: Target, golden: bool) -> Option<Str
 
 #[test]
 fn every_accepted_program_lowers_to_valid_intermediate_representation_on_each_target() {
-	for folder in ["../checker/tests/cases", "../../conformance/level-0"] {
-		let files = programs(Path::new(folder));
+	let mut folders = fa_conformance::levels();
+	folders.push("../checker/tests/cases".into());
+	for folder in folders {
+		let files = programs(&folder);
+		let folder = folder.display();
 		for target in [Target::JavaScript, Target::Native] {
 			let accepted = files
 				.iter()

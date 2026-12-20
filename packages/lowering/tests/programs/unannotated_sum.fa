@@ -1,0 +1,6 @@
+function sum = (a: Int8, b: Int8) => {
+	let total = a + b
+	let shifted = total + 1000 - 1000
+	console.log(total, shifted)
+}
+sum(100, 27)

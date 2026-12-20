@@ -1,0 +1,16 @@
+file "sized_types.fa"
+entry %entry
+
+function step(a: Int8, b: Int16, c: Int32, d: UInt8, e: UInt16, f: UInt32): Void {
+	local nextA: Int8 = add(a, 1) or stop "Int8" at 2:20
+	local nextB: Int16 = add(b, 1) or stop "Int16" at 3:21
+	local nextC: Int32 = add(c, 1) or stop "Int32" at 4:21
+	local nextD: UInt8 = add(d, 1) or stop "UInt8" at 5:21
+	local nextE: UInt16 = add(e, 1) or stop "UInt16" at 6:22
+	local nextF: UInt32 = add(f, 1) or stop "UInt32" at 7:22
+	call console.log(nextA, nextB, nextC, nextD, nextE, nextF)
+}
+
+function %entry(): Void {
+	call step(-128, -32768, -2147483648, 0, 0, 0)
+}

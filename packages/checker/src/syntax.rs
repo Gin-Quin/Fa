@@ -248,17 +248,44 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 		Node::Continue => View::Continue,
 		Node::Return { expression } => View::Return(*expression),
 		Node::Function { name, .. } => View::Function(*name),
-		Node::GenericApplication { target, .. } if is_named(tree, *target, "Integer") => {
-			View::Later(later("a ranged integer", 1), None)
-		}
 		Node::Invalid => View::Invalid,
 		Node::Placeholder => View::Placeholder,
 		other => View::Later(later_construct(other), declared_name(other)),
 	}
 }
 
-fn is_named(tree: &TypedSyntaxTree, index: usize, text: &str) -> bool {
-	matches!(node(tree, ungrouped(tree, index)), Node::Identifier { name } if tree.name(*name) == text)
+/// `Name<arguments>`, a generic type applied to its arguments, like `Integer<min = 0>`.
+pub fn generic_type(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, &[usize])> {
+	let Node::GenericApplication { target, arguments } = node(tree, ungrouped(tree, index)) else {
+		return None;
+	};
+	match node(tree, ungrouped(tree, *target)) {
+		Node::Identifier { name } => Some((*name, arguments)),
+		_ => None,
+	}
+}
+
+/// An argument `name = value` of a generic type: the name, and the value when it is an integer
+/// literal.
+pub fn named_argument(
+	tree: &TypedSyntaxTree,
+	index: usize,
+) -> Option<(Name, Option<IntegerLiteral>)> {
+	let Node::Assignment {
+		name,
+		type_expression: None,
+		expression: Some(value),
+	} = node(tree, index)
+	else {
+		return None;
+	};
+	let Node::Identifier { name } = node(tree, *name) else {
+		return None;
+	};
+	match node(tree, ungrouped(tree, *value)) {
+		Node::Integer(literal) => Some((*name, Some(*literal))),
+		_ => Some((*name, None)),
+	}
 }
 
 fn arithmetic(operator: ArithmeticOperator, operands: &[usize]) -> View<'_> {

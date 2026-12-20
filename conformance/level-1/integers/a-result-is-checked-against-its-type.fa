@@ -1,0 +1,12 @@
+function double = (value: Int16): Int16 => value * 2
+
+function widen = (value: Int8): Int16 => value * 2
+
+console.log(widen(127), widen(-128))
+-- prints: 254 -256
+console.log(double(-16_384))
+-- prints: -32768
+console.log(double(16_384))
+-- exit: 101
+-- stderr: stop: integer overflow: 32768 doesn't fit in Int16
+-- stderr:   at a-result-is-checked-against-its-type.fa:1:44

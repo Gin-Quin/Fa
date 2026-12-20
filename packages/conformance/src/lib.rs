@@ -102,17 +102,26 @@ fn key_and_value(comment: &str) -> Option<(&str, &str)> {
 	is_key.then(|| (key, value.strip_prefix(' ').unwrap_or(value)))
 }
 
+/// Every level of the Fa programs, sorted by path.
+pub fn levels() -> Vec<PathBuf> {
+	level_folders("../../conformance")
+}
+
 /// Every level of the shared IR corpus, sorted by path.
 pub fn ir_levels() -> Vec<PathBuf> {
-	let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/ir");
-	let mut levels: Vec<_> = fs::read_dir(root)
+	level_folders("../../conformance/ir")
+}
+
+fn level_folders(root: &str) -> Vec<PathBuf> {
+	let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(root);
+	let mut levels: Vec<_> = fs::read_dir(&root)
 		.unwrap()
 		.map(|entry| entry.unwrap())
 		.filter(|entry| entry.file_name().to_string_lossy().starts_with("level-"))
 		.map(|entry| entry.path())
 		.filter(|path| path.is_dir())
 		.collect();
-	assert!(!levels.is_empty(), "no shared IR levels");
+	assert!(!levels.is_empty(), "no level in {}", root.display());
 	levels.sort();
 	levels
 }

@@ -1,0 +1,7 @@
+function grow = (level: Integer<min = 0, max = 200>, count: Integer<min = 0>) => {
+	let next: Integer<min = 0, max = 200> = level + 1
+	let more: Integer<min = 0> = count + 1
+	let wide: Integer = level
+	console.log(next, more, wide)
+}
+grow(200, 0)

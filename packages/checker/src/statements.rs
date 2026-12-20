@@ -9,7 +9,7 @@ use crate::checked::{
 	ArithmeticOperator, Block, Body as CheckedBody, ExpressionKind, Statement, Type,
 };
 use crate::codes;
-use crate::expressions::{BlockValue, Effects, Value, Wants, describe};
+use crate::expressions::{BlockValue, Effects, Value, Wants};
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax::{self, View, later};
 
@@ -293,7 +293,10 @@ fn declaration<'tree>(
 		}
 		!is_void && written != Some(None)
 	});
-	let value_type = value.as_ref().map(Value::value_type);
+	// a written type may be wider than the type of the value
+	let value_type = value
+		.as_ref()
+		.map(|value| written.flatten().unwrap_or(value.value_type()));
 	// a `mutable` value can change: only a `let` keeps the interval of its value
 	let interval = value.as_ref().and_then(|value| value.interval);
 	let interval = interval.filter(|_| kind == LocalKind::Let);
@@ -321,21 +324,19 @@ fn assignment<'tree>(
 	let local_type = local.and_then(|local| body.local(local)?.value_type);
 	let operator = operator.map(|operator| compound_operator(checker, index, operator));
 	let wants = match (operator, local_type) {
+		(Some(_), _) => Wants::Operand,
 		(None, Some(local_type)) => Wants::Type(local_type),
 		_ => Wants::Value,
 	};
 	let value = checker.operand(body, value, wants);
-	let (local, value) = (local?, value?);
+	let (local, value, local_type) = (local?, value?, local_type?);
 	let value = match operator {
 		None => value,
 		Some(operator) => {
 			body.mark_read(local);
-			let target = Value::new(
-				ExpressionKind::Local(local),
-				local_type?,
-				checker.span(target),
-			);
-			checker.binary(operator?, target, value)?
+			let span = checker.span(target);
+			let target = Value::new(ExpressionKind::Local(local), local_type, span);
+			checker.binary(operator?, target, value, Wants::Type(local_type))?
 		}
 	};
 	let effects = value.effects.then(AN_EFFECT);
@@ -513,7 +514,7 @@ fn return_statement<'tree>(
 				codes::MISSING_RESULT,
 				format!(
 					"This function gives {}: write the value after `return`",
-					describe(expected)
+					checker.describe(expected)
 				),
 				span,
 			);

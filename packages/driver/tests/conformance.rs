@@ -1,4 +1,4 @@
-//! Every program of `conformance/level-0/` on every engine: the reference interpreter, and
+//! Every program of `conformance/level-N/` on every engine: the reference interpreter, and
 //! Bun for the JavaScript of both styles. The tests of the checker compare the diagnostics
 //! one by one; here a program that announces an error must only give no program.
 
@@ -10,18 +10,17 @@ use fa_conformance::{Run, run_with_bun};
 use fa_driver::{Severity, Target, compile, interpret};
 
 #[test]
-fn every_program_of_level_0_does_what_it_announces_on_every_engine() {
-	let folder = Path::new(concat!(
-		env!("CARGO_MANIFEST_DIR"),
-		"/../../conformance/level-0"
-	));
-	let programs = fa_conformance::programs(folder);
-	assert!(!programs.is_empty(), "no program in {}", folder.display());
+fn every_program_does_what_it_announces_on_every_engine() {
+	let mut programs = Vec::new();
+	for level in fa_conformance::levels() {
+		let found = fa_conformance::programs(&level);
+		assert!(!found.is_empty(), "no program in {}", level.display());
+		programs.extend(found);
+	}
 	let mut failures = Vec::new();
 	for path in &programs {
 		if let Err(message) = check(path) {
-			let name = path.strip_prefix(folder).unwrap_or(path).display();
-			failures.push(format!("{name}: {message}"));
+			failures.push(format!("{}: {message}", path.display()));
 		}
 	}
 	assert!(

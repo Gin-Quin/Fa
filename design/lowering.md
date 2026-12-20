@@ -17,13 +17,17 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | --- | --- |
 | A function | A function of the same name, in the order of the source |
 | The top-level statements | The function `%entry`, last |
-| A parameter, a `let`, a `mutable` | A local of the same name. When the function already has a local of this name, the next ones are `name.1`, `name.2`, … in the order of their declaration. |
-| An intermediate result | A temporary `%0`, `%1`, … numbered in the order of creation in the function, declared in the block that computes it |
+| A parameter, a `let`, a `mutable` | A local of the same name and of the type of its declaration. When the function already has a local of this name, the next ones are `name.1`, `name.2`, … in the order of their declaration. |
+| An intermediate result | A temporary `%0`, `%1`, … of the type of its expression, numbered in the order of creation in the function, declared in the block that computes it |
 | A loop | A label `@0`, `@1`, … numbered in the order of the source in the function |
 | `Integer` | `Int53` for JavaScript, `Int64` for native code |
+| `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32` | The range of the same name |
+| `Integer<min = a, max = b>`, `Int8<…>`, … | `Integer<a, b>`; a bound not written is the bound of the type refined, so `Integer<min = 0>` is `Integer<0, 9007199254740991>` for JavaScript |
 | `Boolean`, `String`, no result | `Boolean`, `String`, `Void` |
 
 A local enters the IR when its declaration is lowered. A declaration that the checker removed because it can never run gives none.
+
+The type of a declared local can be wider than the type of its value: `let wide: Int16 = a`, with `a: Int8`, copies `a` into an `Int16`, which the IR accepts. The type of an arithmetic expression is the type the checker checked its result against, so its temporary or the local that receives it has that range, and an intermediate result is an `Int53` or an `Int64`.
 
 ## 3. Expressions
 
@@ -41,7 +45,7 @@ Each expression becomes statements, then an operand that holds its value.
 | `f(a, b)` with a result | `local %0: T = call f(a, b)` | `%0` |
 | `f(a, b)` without result | `call f(a, b)` | None |
 
-An arithmetic operation that the checker marks as possibly overflowing ends with `or stop "Integer" at line:column`. The place is the first character of the expression, both numbers counted from 1.
+An arithmetic operation that the checker marks as possibly overflowing ends with `or stop "Name" at line:column`. The name is the type of the expression as the documentation writes it (`Integer`, `Int8`, `Integer<min = 0, max = 200>`). The place is the first character of the expression, both numbers counted from 1.
 
 **An operand that a later operand assigns** is read into a temporary first. Only an `if` used as a value can hold an assignment, so the case is rare.
 

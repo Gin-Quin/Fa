@@ -1,0 +1,9 @@
+let small: UInt8 = 300 -- error: E-NUM-6
+let negative: UInt8 = -1 -- error: E-NUM-6
+let below: Int8 = -129 -- error: E-NUM-6
+let above: Int32 = 2_147_483_648 -- error: E-NUM-6
+let unsigned: UInt32 = 4_294_967_296 -- error: E-NUM-6
+mutable value: Integer<min = 20> = 20
+value = 10 -- error: E-NUM-6
+let bounded: Integer<max = 200> = 201 -- error: E-NUM-6
+console.log(value, bounded)

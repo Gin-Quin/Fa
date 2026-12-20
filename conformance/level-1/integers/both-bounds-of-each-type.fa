@@ -1,0 +1,29 @@
+-- Each sized type holds both of its bounds, written or computed.
+function signed = (int8: Int8, int16: Int16, int32: Int32) => {
+	let int8Low: Int8 = int8 - 1
+	let int16Low: Int16 = int16 - 1
+	let int32Low: Int32 = int32 - 1
+	console.log(int8Low, int16Low, int32Low)
+	console.log(-int8Low - 1, -int16Low - 1, -int32Low - 1)
+}
+
+function unsigned = (uint8: UInt8, uint16: UInt16, uint32: UInt32) => {
+	let uint8High: UInt8 = uint8 + 1
+	let uint16High: UInt16 = uint16 + 1
+	let uint32High: UInt32 = uint32 + 1
+	console.log(uint8High, uint16High, uint32High)
+	console.log(uint8High - 255, uint16High - 65_535, uint32High - 4_294_967_295)
+}
+
+signed(-127, -32_767, -2_147_483_647)
+-- prints: -128 -32768 -2147483648
+-- prints: 127 32767 2147483647
+unsigned(254, 65_534, 4_294_967_294)
+-- prints: 255 65535 4294967295
+-- prints: 0 0 0
+
+let int8: Int8 = 127
+let uint32: UInt32 = 4_294_967_295
+let ranged: Integer<min = -5, max = 5> = -5
+console.log(int8, uint32, ranged)
+-- prints: 127 4294967295 -5

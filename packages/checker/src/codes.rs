@@ -1,4 +1,4 @@
-//! The diagnostic codes of level 0. `design/checker.md` lists where each one comes from.
+//! The diagnostic codes. `design/checker.md` lists where each one comes from.
 
 /// A construct of a later level of the language.
 pub const LATER_LEVEL: &str = "E-LEVEL-1";
@@ -30,6 +30,8 @@ pub const RETURN_OUTSIDE_FUNCTION: &str = "E-DO-2";
 
 /// An `if` used as a value without `else`.
 pub const IF_WITHOUT_ELSE: &str = "E-IF-1";
+/// An `if` value without an expected type whose branches have two integer types that overlap.
+pub const OVERLAPPING_BRANCHES: &str = "E-IF-2";
 /// A branch without a value where the `if` gives one.
 pub const BRANCH_WITHOUT_VALUE: &str = "E-IF-3";
 
@@ -38,10 +40,18 @@ pub const OUTSIDE_LOOP: &str = "E-LOOP-12";
 /// `break` followed by a label.
 pub const LABELED_BREAK: &str = "E-LOOP-14";
 
+/// An integer literal that does not fit the type expected.
+pub const LITERAL_DOES_NOT_FIT: &str = "E-NUM-6";
 /// An integer literal outside the bounds of `Integer`.
 pub const LITERAL_TOO_LARGE: &str = "E-NUM-7";
-/// An arithmetic result that is always outside the bounds of `Integer`.
+/// An arithmetic result that is always outside the range of its type.
 pub const CERTAIN_OVERFLOW: &str = "E-NUM-10";
+/// A ranged integer type whose bounds are wrong.
+pub const INVALID_RANGE: &str = "E-NUM-13";
+/// A value that is not arithmetic, not proven to fit the integer type expected.
+pub const MAY_NOT_FIT: &str = "E-NUM-14";
+/// Arithmetic without an expected type on integer types of which none contains the others.
+pub const MIXED_INTEGER_TYPES: &str = "E-NUM-15";
 /// An arithmetic operator on a value that is not a number.
 pub const NOT_NUMBER: &str = "E-NUM-18";
 /// On JavaScript, an integer that is always outside ±(2^53 − 1).

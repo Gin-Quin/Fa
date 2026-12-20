@@ -1,0 +1,19 @@
+function readInt8 = (): Int8 => 1
+function readUInt8 = (): UInt8 => 1
+function readInt32 = (): Int32 => 1
+function increment = (value: Int8) => value + 1
+
+let a: Int8 = readInt8()
+let u: UInt8 = readUInt8()
+let w: Int32 = readInt32()
+let small = a + a
+let notByte: UInt8 = small -- error: E-NUM-14
+let mixed = a + w
+let notInt8: Int8 = mixed -- error: E-NUM-14
+let unsignedAndSigned = a + u -- error: E-NUM-15
+let widest = a + u + w
+let annotated: Int16 = a + u
+let ranged: Integer<min = 0, max = 10> = 5
+let refined = ranged * ranged
+let nextOne: UInt8 = increment(a) -- error: E-NUM-14
+console.log(small, notByte, mixed, notInt8, unsignedAndSigned, widest, annotated, refined, nextOne)

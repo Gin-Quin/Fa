@@ -19,12 +19,8 @@ mod order;
 /// Lowers a checked program. `file` is the name written in the IR and in the messages of the
 /// runtime checks; `source_map` gives the line and the column of a span.
 pub fn lower(program: &checked::Program, file: &str, source_map: &SourceMap) -> Program {
-	let integer = match program.target {
-		Target::JavaScript => Range::INT53,
-		Target::Native => Range::INT64,
-	};
 	let context = Context {
-		integer,
+		target: program.target,
 		source_map,
 		file,
 	};
@@ -43,7 +39,7 @@ pub fn lower(program: &checked::Program, file: &str, source_map: &SourceMap) -> 
 }
 
 struct Context<'source> {
-	integer: Range,
+	target: Target,
 	source_map: &'source SourceMap,
 	file: &'source str,
 }
@@ -105,7 +101,10 @@ enum Destination {
 impl Builder<'_> {
 	fn value_type(&self, value_type: Type) -> fa_ir::Type {
 		match value_type {
-			Type::Integer => fa_ir::Type::Integer(self.context.integer),
+			Type::Integer(integer) => {
+				let (minimum, maximum) = integer.range();
+				fa_ir::Type::Integer(Range::new(minimum, maximum))
+			}
 			Type::Boolean => fa_ir::Type::Boolean,
 			Type::String => fa_ir::Type::String,
 			Type::Void => fa_ir::Type::Void,
@@ -128,17 +127,18 @@ impl Builder<'_> {
 	}
 
 	// Only emitted declarations get a local. Dead declarations can still have checked identifiers.
+	// A declared local has the type of its declaration, which may be wider than its value.
 	fn local(&mut self, destination: Destination, value_type: Type) -> LocalId {
 		let local = LocalId(self.locals.len() as u32);
-		let name = match destination {
+		let (name, value_type) = match destination {
 			Destination::Declare(source, name) => {
 				self.bindings.insert(source, local);
-				name
+				(name, self.source[source.0 as usize].value_type)
 			}
 			_ => {
 				let name = format!("%{}", self.temporary_count);
 				self.temporary_count += 1;
-				name
+				(name, value_type)
 			}
 		};
 		let value_type = self.value_type(value_type);
@@ -370,8 +370,11 @@ impl Builder<'_> {
 		}
 		let start = expression.span.start;
 		let (line, column) = self.context.source_map.line_col(start).unwrap_or_default();
+		let Type::Integer(integer) = expression.value_type else {
+			return Overflow::Impossible;
+		};
 		Overflow::Stop {
-			type_name: "Integer".into(),
+			type_name: integer.name(self.context.target),
 			location: Location {
 				line: (line + 1) as u32,
 				column: (column + 1) as u32,

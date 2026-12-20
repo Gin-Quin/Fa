@@ -1,0 +1,17 @@
+-- Only the final result is checked against its type: `a + b` may leave the range of an `Int8`.
+function back = (a: Int8, b: Int8): Int8 => a + b - b
+
+function sum = (a: Int8, b: Int8) => {
+	let total = a + b
+	let shifted = total + 1000 - 1000
+	console.log(total, shifted)
+}
+
+console.log(back(127, 127), back(-128, -128))
+-- prints: 127 -128
+sum(100, 27)
+-- prints: 127 127
+sum(100, 28)
+-- exit: 101
+-- stderr: stop: integer overflow: 128 doesn't fit in Int8
+-- stderr:   at an-intermediate-result-does-not-stop.fa:5:14

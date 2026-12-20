@@ -1,0 +1,17 @@
+file "intermediate.fa"
+entry %entry
+
+function combine(a: Int32, b: Int32): Int32 {
+	local %0: Int64 = multiply(a, b)
+	local %1: Int64 = multiply(a, b)
+	local difference: Int32 = subtract(%0, %1) or stop "Int32" at 2:26
+	local %2: Int64 = add(a, b)
+	local %3: Int64 = subtract(%2, b)
+	local %4: Int32 = add(%3, difference) or stop "Int32" at 3:9
+	return %4
+}
+
+function %entry(): Void {
+	local %0: Int32 = call combine(2147483647, 2147483647)
+	call console.log(%0)
+}

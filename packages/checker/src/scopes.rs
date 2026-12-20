@@ -147,7 +147,7 @@ mod tests {
 	}
 
 	fn declare<'tree>(body: &mut Body<'tree>, name: &'tree str) -> Result<LocalId, LocalId> {
-		body.declare(name, span(), LocalKind::Let, Some(Type::Integer), None)
+		body.declare(name, span(), LocalKind::Let, Some(Type::Boolean), None)
 	}
 
 	#[test]

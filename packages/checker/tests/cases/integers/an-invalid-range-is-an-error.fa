@@ -1,0 +1,8 @@
+let empty: Integer<min = 5, max = 1> = 3 -- error: E-NUM-13
+let wide: Int8<max = 300> = 1 -- error: E-NUM-13
+let unsigned: UInt8<min = -1> = 0 -- error: E-NUM-13
+let twice: Integer<min = 0, min = 1> = 1 -- error: E-NUM-13
+let unknown: Integer<low = 0> = 1 -- error: E-NUM-13
+let positional: Integer<0> = 1 -- error: E-NUM-13
+let beyondJavaScript: Integer<max = 9_007_199_254_740_992> = 1 -- error: E-NUM-19
+let beyondNative: Integer<max = 9_223_372_036_854_775_808> = 1 -- error: E-NUM-13

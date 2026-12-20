@@ -1,0 +1,13 @@
+-- `T?` and `Optional<T>` are one type, and `T??` is `T?`.
+let short: Integer? = 1
+let long: Optional<Integer> = short
+let twice: Integer?? = long
+let nested: Optional<Integer?> = twice
+let back: Integer? = nested
+let absent: None = none
+let optionalNone: None? = absent
+let fromNone: Integer? = optionalNone
+console.log(back, fromNone)
+let empty: Void? = none -- error: E-OPT-9
+function never = (): Never? => none -- error: E-OPT-9
+let union: Integer | None = 1 -- error: E-LEVEL-1

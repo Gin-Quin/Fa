@@ -40,8 +40,17 @@ pub enum View<'tree> {
 	Float(f64),
 	Boolean(bool),
 	String(&'tree str),
+	/// `none`.
+	None,
 	Template(&'tree [StringPart]),
 	Name(Name),
+	/// `T?`, a type.
+	Optional(usize),
+	/// `value is none`, or `value is not none` when `negated`.
+	IsNone {
+		value: usize,
+		negated: bool,
+	},
 	Negate(usize),
 	Not(usize),
 	/// `a + b + c`, folded from the left.
@@ -173,6 +182,16 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 		Node::Number(value) => View::Float(*value),
 		Node::Boolean(value) => View::Boolean(*value),
 		Node::StringLiteral(text) => View::String(text),
+		Node::None => View::None,
+		Node::Optional { value } => View::Optional(*value),
+		Node::Is {
+			left,
+			right,
+			negated,
+		} if matches!(node(tree, ungrouped(tree, *right)), Node::None) => View::IsNone {
+			value: *left,
+			negated: *negated,
+		},
 		Node::StringTemplate { parts } => View::Template(parts),
 		Node::Identifier { name } => match marked_name(tree.name(*name)) {
 			Some(later) => View::Later(later, None),
@@ -460,8 +479,8 @@ pub fn signature(
 	}
 }
 
-/// The first construct outside the condition language. Fields and `is` still
-/// get their ordinary later-level refusal when the expression is checked.
+/// The first construct outside the condition language. Fields and the patterns of `is` other
+/// than `none` still get their ordinary later-level refusal when the expression is checked.
 pub fn refused_in_contract(
 	tree: &TypedSyntaxTree,
 	body: &Body,
@@ -516,7 +535,8 @@ pub fn refused_in_contract(
 			| Node::NotEqual { operands } => pending.extend(operands.iter().rev()),
 			Node::Add { operands } if offset(operands, true) => pending.extend(operands),
 			Node::Subtract { operands } if offset(operands, false) => pending.extend(operands),
-			Node::Access { .. } | Node::Is { .. } | Node::Invalid => {}
+			Node::Is { left, .. } => pending.push(*left),
+			Node::Access { .. } | Node::Invalid => {}
 			_ => return Some(span(tree, index)),
 		}
 	}
@@ -564,7 +584,7 @@ fn later_construct(node: &Node) -> Later {
 		Node::Tuple { .. } | Node::TuplePattern { .. } => later("a tuple", 1),
 		Node::Members { .. } | Node::MemberIndex { .. } => later("an object", 1),
 		Node::Index { .. } => later("an index `[…]`", 1),
-		Node::OptionalAccess { .. } | Node::Optional { .. } | Node::None => later("an optional", 1),
+		Node::OptionalAccess { .. } => later("`?.`", 1),
 		Node::Fallback { .. } => later("`??`", 1),
 		Node::ImplicitMember { .. } => later("an enumeration member", 1),
 		Node::When { .. } => later("`when`", 1),

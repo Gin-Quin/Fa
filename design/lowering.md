@@ -25,6 +25,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32` | The range of the same name |
 | `Integer<min = a, max = b>`, `Int8<…>`, … | `Integer<a, b>`; a bound not written is the bound of the type refined, so `Integer<min = 0>` is `Integer<0, 9007199254740991>` for JavaScript |
 | `Boolean`, `String`, no result, `Never` | `Boolean`, `String`, `Void`, `Never` |
+| `T?`, `Optional<T>`, `None` | `T?` with the IR type of `T`, read from the store of the checked program, and `None`: `Int8?`, `Int53?`, `Float64?` |
 
 A local enters the IR when its declaration is lowered. A declaration that the checker removed because it can never run gives none.
 
@@ -58,6 +59,8 @@ An arithmetic operation that the checker marks as possibly overflowing ends with
 The [proof of the divisor or exponent](checker.md#512-integer-division-remainder-and-power) leaves no test in the IR. The [average of two bytes](../packages/lowering/tests/programs/floor_divide.ir) and a [decimal digit](../packages/lowering/tests/programs/floor_remainder.ir) fit their destinations. The [square of a byte](../packages/lowering/tests/programs/power.ir) can overflow and carries `or stop`. The checker has already turned each compound assignment into an assignment of the same operation.
 
 **[Floats](checker.md#514-floats).** A literal that adapted to a float is already a float constant. Its bits preserve `-0.0`. The [arithmetic and template](../packages/lowering/tests/programs/floats.ir) use the same operations as for integers, with `Float64` locals and no `or stop`. A [comparison chain](../packages/lowering/tests/programs/float_chain.ir) uses the same conditional blocks. The checked operands of [integer division](../packages/lowering/tests/programs/divide.ir) each carry the conversion of `Float(integer)`, so each becomes a `to_float` in source order before the `divide`. A conversion of a float to itself leaves no operation.
+
+**[Optionals](checker.md#515-optionals).** `none` is the constant `none`. A `T` or a `none` that goes where a `T?` is expected is a plain store, as an integer that goes into a narrower range: `local latest: Int53? = 3`, then `latest = none`, with no operation that wraps it ([example](../packages/lowering/tests/programs/optional_parameters.ir)). `==`, `!=`, `is none` and `is not none` are `equal` and `not_equal` on the optional and its other operand ([example](../packages/lowering/tests/programs/optional_equality.ir)). A template gives a part that is an optional to `to_text`, a `String?` included, and the console calls take it as it is. The local of an `if` or a `loop` value whose ways give a value and `none` has the optional type ([example](../packages/lowering/tests/programs/optional_join.ir)). An `is not none` that is always true is a `do` block: the value it tests is evaluated, which writes nothing for a local, then `true`.
 
 **An operand that a later operand assigns** is read into a temporary first. Only an `if`, a `do` or a `loop` used as a value can hold an assignment ([example](../packages/lowering/tests/programs/do_order.ir)), so the case is rare.
 

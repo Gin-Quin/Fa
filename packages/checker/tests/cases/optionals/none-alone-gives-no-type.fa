@@ -1,0 +1,7 @@
+function choose = (ready: Boolean) => {
+	let other = if ready { none } else { none } -- error: E-DECL-11
+}
+mutable best = none -- error: E-DECL-11
+let typed: None = none
+let maybe: Integer? = none
+console.log(typed, maybe)

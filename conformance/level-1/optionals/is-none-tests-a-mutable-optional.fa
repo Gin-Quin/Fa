@@ -1,7 +1,6 @@
--- brief: → `0`
 mutable sum: Integer? = none
 if sum is none {
-sum = 0
+	sum = 0
 }
 console.log(sum)
 -- prints: 0

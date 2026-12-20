@@ -1,0 +1,17 @@
+file "optional_equality.fa"
+entry %entry
+
+function compare(count: Int53?, byte: UInt8?, ratio: Float64?, plain: Int53): Void {
+	local %0: Boolean = equal(count, plain)
+	local %1: Boolean = not_equal(count, byte)
+	local %2: Boolean = equal(ratio, 1.0)
+	local %3: Boolean = equal(count, none)
+	call console.log(%0, %1, %2, %3)
+	local %4: Boolean = equal(count, none)
+	local %5: Boolean = not_equal(byte, none)
+	call console.log(%4, %5, true)
+}
+
+function %entry(): Void {
+	call compare(1, none, 1.5, 2)
+}

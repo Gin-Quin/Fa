@@ -1,0 +1,5 @@
+function compare = (count: Integer?, byte: UInt8?, ratio: Float?, plain: Integer) => {
+	console.log(count == plain, count != byte, ratio == 1, count == none)
+	console.log(count is none, byte is not none, plain is not none) -- warning: W-CMP-1
+}
+compare(1, none, 1.5, 2)

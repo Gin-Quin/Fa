@@ -1,0 +1,2 @@
+let n = 5
+if n is none { } -- error: E-CMP-7

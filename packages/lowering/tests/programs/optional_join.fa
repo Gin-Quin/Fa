@@ -1,0 +1,14 @@
+function find = (ready: Boolean): Integer? => if ready { 5 } else { none }
+function last = (limit: Integer): Int8? => {
+	mutable index = 0
+	return loop {
+		index += 1
+		if index > limit {
+			break none
+		}
+		if index == 4 {
+			break 4
+		}
+	}
+}
+console.log(find(true), last(2))

@@ -1,0 +1,14 @@
+function find = (): Integer? => none
+let count: Integer? = find()
+let plain = 5
+let absent: None = none
+console.log(count is none, count is not none, find() is none)
+let never = plain is none -- error: E-CMP-7
+let always = plain is not none -- warning: W-CMP-1
+let alwaysNone = absent is none -- warning: W-CMP-1
+let neverValue = absent is not none -- error: E-CMP-7
+if plain is not none { -- warning: W-CMP-1
+	console.log(always, alwaysNone)
+}
+let literal = count is 1 -- error: E-LEVEL-1
+let range = count is 0..9 -- error: E-LEVEL-1

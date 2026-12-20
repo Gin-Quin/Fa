@@ -13,6 +13,8 @@ pub const INCOMPATIBLE_COMPARISON: &str = "E-CMP-1";
 pub const NOT_ORDERED: &str = "E-CMP-2";
 /// A chain of comparisons that mixes directions.
 pub const MIXED_CHAIN: &str = "E-CMP-3";
+/// A test that is never true, like `is none` on a value that is never `none`.
+pub const NEVER_MATCHES: &str = "E-CMP-7";
 
 /// A call that does not prove a precondition.
 pub const UNPROVED_PRECONDITION: &str = "E-CONTRACT-1";
@@ -35,6 +37,8 @@ pub const NOT_MUTABLE: &str = "E-DECL-3";
 pub const VOID_VALUE: &str = "E-DECL-9";
 /// A declaration without a value.
 pub const NO_INITIALIZER: &str = "E-DECL-10";
+/// A declaration without a written type whose value gives no type, like `none`.
+pub const NO_TYPE: &str = "E-DECL-11";
 
 /// A `do` block without a value where a value is wanted.
 pub const DO_WITHOUT_VALUE: &str = "E-DO-1";
@@ -96,6 +100,13 @@ pub const INTERPOLATE_VOID: &str = "E-STR-11";
 /// A printed expression without a value.
 pub const PRINT_VOID: &str = "E-STR-12";
 
+/// A value that may be `none` where `none` is not accepted, or that an operation reads.
+pub const MAY_BE_NONE: &str = "E-OPT-1";
+/// The literal `none` where `none` is not accepted.
+pub const NONE_NOT_ACCEPTED: &str = "E-OPT-2";
+/// `Void?` or `Never?`: an optional of a type without values.
+pub const OPTIONAL_WITHOUT_VALUES: &str = "E-OPT-9";
+
 /// An empty group `()` used as a value.
 pub const EMPTY_GROUP: &str = "E-TUP-1";
 /// A value whose type is not the expected one.
@@ -124,6 +135,8 @@ pub const UNKNOWN_TYPE: &str = "TY007";
 
 /// A condition that is a literal `true` or `false`.
 pub const CONSTANT_CONDITION: &str = "W-BOOL-1";
+/// A test that is always true, like `is not none` on a value that is never `none`.
+pub const ALWAYS_MATCHES: &str = "W-CMP-1";
 /// A local value or a parameter that is never read.
 pub const UNUSED_VALUE: &str = "W-DECL-2";
 /// A value computed without effect, then dropped.

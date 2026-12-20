@@ -1,0 +1,20 @@
+function count = (value: Integer): Integer => value
+function maybe = (): Integer? => none
+let found: Integer? = 1
+let absent: None = none
+let plain: Integer = found -- error: E-OPT-1
+let literal: Integer = none -- error: E-OPT-2
+let fromNone: String = absent -- error: E-OPT-1
+mutable total = 0
+total = found -- error: E-OPT-1
+total = none -- error: E-OPT-2
+console.log(count(found)) -- error: E-OPT-1
+console.log(count(none)) -- error: E-OPT-2
+function give = (): Integer => maybe() -- error: E-OPT-1
+function leave = (): Integer => {
+	return none -- error: E-OPT-2
+}
+let text: String? = 1 -- error: E-TYPE-1
+let flag: Boolean? = found -- error: E-TYPE-1
+let nothing: None = found -- error: E-TYPE-1
+let number: None = 1 -- error: E-TYPE-1

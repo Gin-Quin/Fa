@@ -1,0 +1,1 @@
+mutable x = none -- error: E-DECL-11

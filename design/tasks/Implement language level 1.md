@@ -36,7 +36,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 6c | `Float32`, float `//` `%%` `**`, constants and methods of floats | `Float32` and further float operations | |
 | 7 | Integer `//`, `%%`, `**` with a proven divisor and exponent | Three operations with `or stop` | Landed on 2026-12-20 ([section 5.12](../checker.md#512-integer-division-remainder-and-power)) |
 | 8a | Optionals in the IR and the engines | `None`, `T?`, the constant `none`, `equal` with `none` | Landed on 2026-12-20 ([section 2.3](../intermediate-representation.md#23-types)) |
-| 8b | Optionals in the checker and the lowering, without narrowing: `T?`, `Optional<T>`, `none`, what goes where, the type of two branches, `==`, `is none`, printing | Nothing | |
+| 8b | Optionals in the checker and the lowering, without narrowing: `T?`, `Optional<T>`, `none`, what goes where, the type of two branches, `==`, `is none`, printing | Nothing | Implemented on 2026-12-20 ([section 5.15](../checker.md#515-optionals)) |
 | 8c | Narrowing: a test, an assignment and an early exit say whether an optional holds a value; `??` | Nothing | |
 | 8d | Optionals in clauses: `where value is not none`, `ensures result is not none`, predicates | Nothing | |
 | 9a | Records in the IR and the engines: the type, `record(…)`, a field read and assigned in place, value semantics | Records and places | |

@@ -1,0 +1,39 @@
+function integers = (count: Integer?, byte: UInt8?) => {
+	console.log(count == 0, count != 0, count == byte, count != byte, count == none, none != byte)
+}
+integers(0, 0)
+integers(none, 0)
+integers(none, none)
+integers(-1, 255)
+-- prints: true false true false false true
+-- prints: false true false true true true
+-- prints: false true true false true false
+-- prints: false true false true false true
+function floats = (ratio: Float?, other: Float?) => {
+	console.log(ratio == other, ratio != other, ratio == 0, ratio == none)
+}
+let nan = 0.0 / 0.0
+floats(nan, nan)
+floats(-0.0, 0.0)
+floats(none, 0.0)
+floats(none, none)
+-- prints: false true false false
+-- prints: true false true false
+-- prints: false true false true
+-- prints: true false false true
+function texts = (text: String?) => {
+	console.log(text == "", text == "none", text == none)
+}
+texts("")
+texts("none")
+texts(none)
+-- prints: true false false
+-- prints: false true false
+-- prints: false false true
+function zeros = (count: Integer?, flag: Boolean?) => {
+	console.log(count == 0, flag == false, count is none, flag is not none)
+}
+zeros(0, false)
+zeros(none, none)
+-- prints: true true false true
+-- prints: false false true false

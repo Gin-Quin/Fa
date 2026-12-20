@@ -1,0 +1,2 @@
+let n = 5
+if n is not none { } -- warning: W-CMP-1

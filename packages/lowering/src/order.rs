@@ -7,7 +7,7 @@ pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
 	use ExpressionKind::*;
 	let changes = |value: &Expression| writes(value, local);
 	match &expression.kind {
-		Integer(_) | Float(_) | Boolean(_) | String(_) | Local(_) => false,
+		Integer(_) | Float(_) | Boolean(_) | String(_) | None | Local(_) => false,
 		Negate { operand, .. } | Not(operand) | ToFloat(operand) => changes(operand),
 		Arithmetic { left, right, .. }
 		| Concatenate { left, right }

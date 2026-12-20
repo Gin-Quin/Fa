@@ -31,6 +31,8 @@ impl Target {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
 	pub target: Target,
+	/// The types that other types hold, which [`Type::Optional`] names.
+	pub types: Types,
 	/// The functions, in the order of the source.
 	pub functions: Vec<Function>,
 	/// The top-level statements, in the order of the source.
@@ -76,6 +78,10 @@ pub enum Type {
 	Float,
 	Boolean,
 	String,
+	/// The type whose only value is `none`.
+	None,
+	/// `T?`: the values of `T`, which is never an optional nor `None`, and `none`.
+	Optional(TypeId),
 	/// The type of an expression that gives no value.
 	Void,
 	/// The result of a function that never returns, and the type of a call of it: it never
@@ -91,6 +97,38 @@ impl Type {
 	/// Whether a value of this type can exist: every type but `Void` and `Never`.
 	pub fn has_values(self) -> bool {
 		!matches!(self, Type::Void | Type::Never)
+	}
+
+	/// Whether a value of this type can be `none`.
+	pub fn may_be_none(self) -> bool {
+		matches!(self, Type::None | Type::Optional(_))
+	}
+}
+
+/// The position of a type in [`Types`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TypeId(u32);
+
+/// The types that other types hold, each once: two types that hold one are the same type exactly
+/// when they are equal.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Types(Vec<Type>);
+
+impl Types {
+	/// The identifier of a type, which the store holds from then on.
+	pub fn add(&mut self, value_type: Type) -> TypeId {
+		let position = match self.0.iter().position(|held| *held == value_type) {
+			Some(position) => position,
+			None => {
+				self.0.push(value_type);
+				self.0.len() - 1
+			}
+		};
+		TypeId(position as u32)
+	}
+
+	pub fn get(&self, id: TypeId) -> Type {
+		self.0[id.0 as usize]
 	}
 }
 
@@ -256,6 +294,7 @@ pub enum ExpressionKind {
 	ToFloat(Box<Expression>),
 	Boolean(bool),
 	String(String),
+	None,
 	/// A string with expressions: each part becomes text in the written order, then they are
 	/// joined.
 	Template(Vec<TemplatePart>),

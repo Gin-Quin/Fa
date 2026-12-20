@@ -1,0 +1,20 @@
+function lastEven = (limit: Integer): Integer? => {
+	mutable last: Integer? = none
+	for value in 0..limit {
+		if value %% 2 == 0 {
+			last = value
+		}
+	}
+	return last
+}
+mutable seen: String? = none
+mutable index = 0
+while index < 3 {
+	if seen == none {
+		seen = "first"
+	} else {
+		seen = none
+	}
+	index += 1
+}
+console.log(lastEven(5), seen)

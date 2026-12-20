@@ -21,6 +21,7 @@ mod order;
 pub fn lower(program: &checked::Program, file: &str, source_map: &SourceMap) -> Program {
 	let context = Context {
 		target: program.target,
+		types: &program.types,
 		source_map,
 		file,
 	};
@@ -40,6 +41,7 @@ pub fn lower(program: &checked::Program, file: &str, source_map: &SourceMap) -> 
 
 struct Context<'source> {
 	target: Target,
+	types: &'source checked::Types,
 	source_map: &'source SourceMap,
 	file: &'source str,
 }
@@ -131,6 +133,11 @@ impl Builder<'_> {
 			Type::Float => fa_ir::Type::Float64,
 			Type::Boolean => fa_ir::Type::Boolean,
 			Type::String => fa_ir::Type::String,
+			Type::None => fa_ir::Type::None,
+			Type::Optional(inner) => {
+				let inner = self.value_type(self.context.types.get(inner));
+				fa_ir::Type::Optional(Box::new(inner))
+			}
 			Type::Void => fa_ir::Type::Void,
 			Type::Never => fa_ir::Type::Never,
 		}
@@ -503,6 +510,7 @@ impl Builder<'_> {
 			ToFloat(operand) => unary(UnaryOperator::ToFloat, self.operand(operand)),
 			Boolean(boolean) => Value::Use(Operand::Constant(Constant::Boolean(*boolean))),
 			String(text) => string(text),
+			None => Value::Use(Operand::Constant(Constant::None)),
 			Local(local) => Value::Use(Operand::Local(self.binding(*local))),
 			Negate { operand, overflow } => Value::Unary {
 				operator: UnaryOperator::Negate,
@@ -558,7 +566,7 @@ impl Builder<'_> {
 			}
 			Loop { body } => {
 				let local = self.result(destination, expression.value_type);
-				self.repetition(None, body, Some(local));
+				self.repetition(Option::None, body, Some(local));
 				return Operand::Local(local);
 			}
 		};

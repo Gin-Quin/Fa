@@ -1,0 +1,5 @@
+function present = (value: Integer?) where value is not none => 1 -- error: E-CONTRACT-2
+function equal = (value: Integer?) where value == 1 => 1 -- error: E-CONTRACT-2
+function absent = (value: Integer) where value == none => 1 -- error: E-CONTRACT-2
+function found = (): Integer? ensures result != none => 1 -- error: E-CONTRACT-2
+predicate missing = (value: Integer?) => value is none -- error: E-CONTRACT-2

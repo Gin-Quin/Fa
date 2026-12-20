@@ -1,0 +1,12 @@
+function find = (key: String): Integer? => {
+	if key == "none" {
+		return none
+	}
+	return 1
+}
+function first = (value: String?, _fallback: Boolean?): String? => value
+function check = (key: String): Boolean? => if key == "yes" { true } else { none }
+mutable latest: Float? = 0.5
+latest = none
+latest = 2
+console.log(find("a"), first("a", true), first(none, none), check("no"), latest)

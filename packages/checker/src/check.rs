@@ -5,6 +5,7 @@ use fa_parser::{Diagnostic, Name, Node, SourceSpan, TypedSyntaxTree};
 
 use crate::checked::{
 	Body as CheckedBody, IntegerBase, IntegerType, Local, MAXIMUM_DEPTH, Program, Target, Type,
+	Types,
 };
 use crate::codes;
 use crate::functions::FunctionEntry;
@@ -15,6 +16,8 @@ use crate::{Checked, statements};
 pub struct Checker<'tree> {
 	pub tree: &'tree TypedSyntaxTree,
 	pub target: Target,
+	/// The types that optionals hold.
+	pub types: Types,
 	pub diagnostics: Vec<Diagnostic>,
 	pub functions: Vec<FunctionEntry<'tree>>,
 	/// The names of the values declared at the top level, which a function can't read yet.
@@ -79,6 +82,7 @@ pub fn check(tree: &TypedSyntaxTree, target: Target) -> Checked {
 	let mut checker = Checker {
 		tree,
 		target,
+		types: Types::default(),
 		diagnostics: Vec::new(),
 		functions: Vec::new(),
 		top_level_values: Vec::new(),
@@ -262,12 +266,17 @@ impl<'tree> Checker<'tree> {
 	/// function: elsewhere `Never` is refused with its level.
 	pub fn written_type(&mut self, index: usize, is_result: bool) -> Option<Type> {
 		let span = self.span(index);
-		if let Some((name, arguments)) = syntax::generic_type(self.tree, index)
-			&& let Some(base) = integer_base(self.text(name))
-		{
-			return self.ranged(base, arguments, span).map(Type::Integer);
+		if let Some((name, arguments)) = syntax::generic_type(self.tree, index) {
+			let name = self.text(name);
+			if let Some(base) = integer_base(name) {
+				return self.ranged(base, arguments, span).map(Type::Integer);
+			}
+			if let ("Optional", [inner]) = (name, arguments) {
+				return self.written_optional(*inner, span);
+			}
 		}
 		let name = match syntax::view(self.tree, index) {
+			View::Optional(inner) => return self.written_optional(inner, span),
 			View::Name(name) => self.text(name),
 			View::Invalid => return None,
 			View::Later(later, _) => {
@@ -288,6 +297,7 @@ impl<'tree> Checker<'tree> {
 		match name {
 			"Boolean" => Some(Type::Boolean),
 			"String" => Some(Type::String),
+			"None" => Some(Type::None),
 			"Void" if is_result => Some(Type::Void),
 			"Never" if is_result => Some(Type::Never),
 			"Void" => {
@@ -311,6 +321,37 @@ impl<'tree> Checker<'tree> {
 				}
 				None
 			}
+		}
+	}
+
+	/// `T?` and `Optional<T>`, where `T` has values.
+	fn written_optional(&mut self, inner: usize, span: SourceSpan) -> Option<Type> {
+		let inner = self.written_type(inner, true)?;
+		if !inner.has_values() {
+			let message = format!(
+				"`{}` has no value, so it can't be optional",
+				self.type_name(inner)
+			);
+			self.error(codes::OPTIONAL_WITHOUT_VALUES, message, span);
+			return None;
+		}
+		Some(self.optional(inner))
+	}
+
+	/// The optional of a type, in its normal form: `T?` is `T?` and `None?` is `None`.
+	pub fn optional(&mut self, value_type: Type) -> Type {
+		match value_type {
+			Type::Optional(_) | Type::None => value_type,
+			_ => Type::Optional(self.types.add(value_type)),
+		}
+	}
+
+	/// The type of the values other than `none`, or nothing for `None`.
+	pub fn without_none(&self, value_type: Type) -> Option<Type> {
+		match value_type {
+			Type::Optional(inner) => Some(self.types.get(inner)),
+			Type::None => None,
+			_ => Some(value_type),
 		}
 	}
 
@@ -404,6 +445,7 @@ impl<'tree> Checker<'tree> {
 		let program = match (has_errors, functions, entry) {
 			(false, Some(functions), Some(entry)) => Some(Program {
 				target: self.target,
+				types: self.types,
 				functions,
 				entry,
 			}),

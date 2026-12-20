@@ -1,0 +1,15 @@
+let count: Integer? = 1
+let byte: UInt8? = 2
+let ratio: Float? = 0.5
+let flag: Boolean? = true
+let text: String? = "a"
+let absent: None = none
+console.log(count == 42, count != byte, byte == none, none == count, absent == none)
+console.log(ratio == 1, 1 != ratio, ratio == 0.5, flag == true, text != "none")
+console.log(count == 1.0) -- error: E-NUM-11
+console.log(count == ratio) -- error: E-NUM-11
+console.log(count == "1") -- error: E-CMP-1
+console.log(text == flag) -- error: E-CMP-1
+console.log(5 == none) -- error: E-CMP-1
+console.log(absent == 5) -- error: E-CMP-1
+console.log("text" != none) -- error: E-CMP-1

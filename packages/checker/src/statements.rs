@@ -557,7 +557,17 @@ fn declaration<'tree>(
 				value.span(),
 			);
 		}
-		!is_void && written != Some(None)
+		let has_no_type = value.value_type() == Type::None && written.is_none();
+		if has_no_type {
+			checker.error(
+				codes::NO_TYPE,
+				format!(
+					"`none` gives no type to `{text}`: write the type, like `{keyword} {text}: Integer? = none`"
+				),
+				value.span(),
+			);
+		}
+		!is_void && !has_no_type && written != Some(None)
 	});
 	// a written type may be wider than the type of the value
 	let value_type = value

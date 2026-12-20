@@ -1,0 +1,8 @@
+function digit = (value: Integer): Integer<min = 0, max = 9>? => {
+	if 0 <= value <= 9 {
+		return value
+	}
+	return none
+}
+function unproved = (value: Integer): Integer<min = 0, max = 9>? => value -- error: E-NUM-14
+console.log(digit(5))

@@ -1,0 +1,16 @@
+function show = (count: Integer?, byte: UInt8?, ratio: Float?, flag: Boolean?, text: String?) => {
+	console.log(count, byte, ratio, flag, text)
+	console.error("{count} {byte} {ratio} {flag} {text}")
+}
+show(-7, 255, 0.5, false, "text")
+show(none, none, none, none, none)
+show(0, 0, -0.0, true, "none")
+let absent: None = none
+console.log(absent, "[{absent}]")
+-- prints: -7 255 0.5 false text
+-- prints: none none none none none
+-- prints: 0 0 0 true none
+-- prints: none [none]
+-- stderr: -7 255 0.5 false text
+-- stderr: none none none none none
+-- stderr: 0 0 0 true none

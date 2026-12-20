@@ -1,0 +1,10 @@
+let ratio: Float? = 1
+let byte: UInt8? = 255
+let small: Int8? = -128
+let digit: Integer<min = 0, max = 9>? = 9
+let big: Int8? = 200 -- error: E-NUM-6
+let negative: UInt8? = -1 -- error: E-NUM-6
+let inexact: Float? = 9007199254740993 -- error: E-NUM-8
+let sum: Int8? = 100 + 27
+let overflow: Int8? = 100 + 28 -- error: E-NUM-10
+console.log(ratio, byte, small, digit, sum)

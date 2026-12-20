@@ -1,0 +1,25 @@
+function lastMultiple = (limit: Integer, divisor: Integer<min = 1>): Integer? => {
+	mutable last: Integer? = none
+	for value in 1..limit {
+		if value %% divisor == 0 {
+			last = value
+		}
+	}
+	return last
+}
+console.log(lastMultiple(10, 3), lastMultiple(2, 5))
+-- prints: 9 none
+function firstAbove = (limit: Integer): Int8? => {
+	mutable index = 0
+	return loop {
+		index += 1
+		if index > 100 {
+			break none
+		}
+		if index * index > limit {
+			break 7
+		}
+	}
+}
+console.log(firstAbove(10), firstAbove(100000))
+-- prints: 7 none

@@ -1,0 +1,12 @@
+function digit = (value: Integer): Integer<min = 0, max = 9>? => {
+	if 0 <= value <= 9 {
+		return value
+	}
+	return none
+}
+function name = (value: Integer): String? => if value == 1 { "one" } else { none }
+console.log(digit(7), digit(10), digit(-1), name(1), name(2))
+-- prints: 7 none none one none
+let found = digit(3)
+console.log(found == 3, found is none)
+-- prints: true false

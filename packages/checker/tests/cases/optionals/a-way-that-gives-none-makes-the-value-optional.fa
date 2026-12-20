@@ -1,0 +1,29 @@
+function find = (ready: Boolean): Integer? => if ready { 5 } else { none }
+function pick = (ready: Boolean, small: Int8): Int8? => if ready { small } else { none }
+function join = (ready: Boolean, limit: Integer) => {
+	let found = if ready { 5 } else { none }
+	let checked: Integer? = found
+	let byte: Int8? = if ready { 5 } else { none }
+	mutable index = 0
+	let block = do {
+		index += 1
+		if ready { none } else { "few" }
+	}
+	let text: String? = block
+	let last = loop {
+		index += 1
+		if index > limit {
+			break none
+		}
+		if index == 4 {
+			break 4.5
+		}
+	}
+	let ratio: Float? = last
+	let joined = if ready { find(true) } else { 3 }
+	let narrow = if ready { pick(true, 1) } else { 100 }
+	let wider = if ready { pick(true, 1) } else { 300 } -- error: E-NUM-6
+	let both: None = if ready { none } else { none }
+	let mixed = if ready { find(true) } else { "text" } -- error: E-LEVEL-1
+	console.log(checked, byte, text, ratio, joined, narrow, wider, both, mixed)
+}

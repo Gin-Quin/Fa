@@ -1,0 +1,9 @@
+function describe = (count: Int8?, ratio: Float?): String? => {
+	if count == none {
+		return none
+	}
+	return "{count} {ratio}"
+}
+mutable latest: Integer? = 3
+latest = none
+console.log(describe(1, 2), describe(none, none), latest)

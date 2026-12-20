@@ -356,11 +356,6 @@ impl ComparisonOperator {
 	}
 }
 
-/// Whether two values can be compared: two integers always are.
-fn comparable(first: Type, second: Type) -> bool {
-	first == second || matches!((first, second), (Type::Integer(_), Type::Integer(_)))
-}
-
 /// What `left operator right` says: bounds between two integers or two Booleans, nothing for
 /// other values. `a != b` is the negation of `a == b`.
 fn comparison_condition(
@@ -414,9 +409,44 @@ impl<'tree> Checker<'tree> {
 			Type::Float => "Float".to_string(),
 			Type::Boolean => "Boolean".to_string(),
 			Type::String => "String".to_string(),
+			Type::None => "None".to_string(),
+			Type::Optional(inner) => format!("{}?", self.type_name(self.types.get(inner))),
 			Type::Void => "Void".to_string(),
 			Type::Never => "Never".to_string(),
 		}
+	}
+
+	/// What the place wants of a value, besides the guarantees, where a `T` goes where a `T?` is
+	/// expected as it goes where a `T` is.
+	fn wanted(&self, wants: Wants) -> Wants {
+		match wants.value() {
+			Wants::Type(expected) => Wants::Type(self.without_none(expected).unwrap_or(expected)),
+			wants => wants,
+		}
+	}
+
+	/// Whether two values can be compared: two integers always are, a value that may be `none`
+	/// with one of the type of its other values, and `none` with a value that may be `none`.
+	fn comparable(&self, first: Type, second: Type) -> bool {
+		match (self.without_none(first), self.without_none(second)) {
+			(Some(first), Some(second)) => {
+				first == second || matches!((first, second), (Type::Integer(_), Type::Integer(_)))
+			}
+			_ => first.may_be_none() && second.may_be_none(),
+		}
+	}
+
+	/// Refuses an operand that may be `none`: no operation reads through an optional yet.
+	fn present(&mut self, value: &Value, operator: &str) -> Option<()> {
+		if !value.value_type().may_be_none() {
+			return Some(());
+		}
+		let message = format!(
+			"{} may be `none`, and `{operator}` needs a value",
+			self.subject(value.span())
+		);
+		self.error(codes::MAY_BE_NONE, message, value.span());
+		None
 	}
 
 	/// `Integer` on the target.
@@ -460,31 +490,9 @@ impl<'tree> Checker<'tree> {
 		if let Wants::Type(expected) = wants.value()
 			&& value.effects.completes
 			&& !(accepts_void && is_void)
+			&& !self.goes_into(body, &value, expected)
 		{
-			let fits = match (expected, value.value_type()) {
-				// An exact offset in a clause can exceed even its own type.
-				(Type::Integer(expected), Type::Integer(_)) => {
-					let is_literal = matches!(value.expression.kind, ExpressionKind::Integer(_));
-					let interval = known(value.interval, value.value_type());
-					self.fits(value.span(), is_literal, interval, expected, body.offsets)
-				}
-				_ if value.value_type() == expected => true,
-				_ => {
-					let expected = self.describe(expected);
-					let actual = self.describe(value.value_type());
-					let message = match value.expression.kind {
-						ExpressionKind::Arithmetic { .. } | ExpressionKind::Negate { .. } => {
-							format!("The result is {actual}, not {expected}")
-						}
-						_ => format!("Expected {expected} here, but this is {actual}"),
-					};
-					self.error(codes::TYPE_MISMATCH, message, value.span());
-					false
-				}
-			};
-			if !fits {
-				return None;
-			}
+			return None;
 		}
 		let hands_down = matches!(
 			value.expression.kind,
@@ -495,6 +503,67 @@ impl<'tree> Checker<'tree> {
 			self.prove_guarantees(body, Some(returned), value.span());
 		}
 		Some(value)
+	}
+
+	/// Whether a value goes where `expected` is. A `T` goes where a `T?` is expected as it goes
+	/// where a `T` is, `none` goes where any optional is, and a `U?` where a `T?` is when every
+	/// `U` is a `T`.
+	fn goes_into(&mut self, body: &Body<'tree>, value: &Value, expected: Type) -> bool {
+		let actual = value.value_type();
+		let target = if actual.may_be_none() {
+			expected
+		} else {
+			self.without_none(expected).unwrap_or(expected)
+		};
+		let message = match (target, actual) {
+			// An exact offset in a clause can exceed even its own type.
+			(Type::Integer(target), Type::Integer(_)) => {
+				let is_literal = matches!(value.expression.kind, ExpressionKind::Integer(_));
+				let interval = known(value.interval, actual);
+				return self.fits(value.span(), is_literal, interval, target, body.offsets);
+			}
+			_ if actual == target => return true,
+			(Type::Optional(_), Type::None) => return true,
+			(Type::Optional(_), Type::Optional(_)) => {
+				let inner = (self.without_none(target), self.without_none(actual));
+				if let (Some(Type::Integer(target)), Some(Type::Integer(actual))) = inner
+					&& Interval::of(target).contains(Interval::of(actual))
+				{
+					return true;
+				}
+				None
+			}
+			(_, Type::None) if matches!(value.expression.kind, ExpressionKind::None) => Some((
+				codes::NONE_NOT_ACCEPTED,
+				format!(
+					"Expected {} here, which is never `none`: write the type `{}?` to accept it",
+					self.describe(target),
+					self.type_name(target)
+				),
+			)),
+			_ if actual.may_be_none() && !target.may_be_none() => Some((
+				codes::MAY_BE_NONE,
+				format!(
+					"{} may be `none`, but {} is expected here",
+					self.subject(value.span()),
+					self.describe(target)
+				),
+			)),
+			_ => None,
+		};
+		let (code, message) = message.unwrap_or_else(|| {
+			let expected = self.describe(expected);
+			let actual = self.describe(actual);
+			let message = match value.expression.kind {
+				ExpressionKind::Arithmetic { .. } | ExpressionKind::Negate { .. } => {
+					format!("The result is {actual}, not {expected}")
+				}
+				_ => format!("Expected {expected} here, but this is {actual}"),
+			};
+			(codes::TYPE_MISMATCH, message)
+		});
+		self.error(code, message, value.span());
+		false
 	}
 
 	/// Whether an integer value goes where `expected` is: its interval must be inside the range.
@@ -589,6 +658,7 @@ impl<'tree> Checker<'tree> {
 				operands,
 				operators,
 			} => self.comparison(body, operands, operators, span),
+			View::IsNone { value, negated } => self.is_none(body, value, negated, span),
 			View::Logic { operator, operands } => self.logic(body, operator, operands, span),
 			View::Call { callee, arguments } => self.call(body, index, callee, arguments),
 			View::If { .. } => self.if_expression(body, index, wants),
@@ -630,6 +700,7 @@ impl<'tree> Checker<'tree> {
 					span,
 				));
 			}
+			View::None => return Some(Value::new(ExpressionKind::None, Type::None, span)),
 			View::Invalid => return None,
 			View::EmptyGroup => {
 				self.error(
@@ -649,6 +720,7 @@ impl<'tree> Checker<'tree> {
 			}
 			View::Later(later, _) => later,
 			View::Access(_) => later("a field or a method used as a value", 1),
+			View::Optional(_) => later("an optional type used as a value", 1),
 			View::Function { .. } => later("a function declared inside a block", 2),
 			View::For(_) | View::While { .. } => {
 				self.error(
@@ -665,7 +737,9 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn not(&mut self, body: &mut Body<'tree>, operand: usize, span: SourceSpan) -> Option<Value> {
-		let operand = self.boolean(body, operand)?;
+		let operand = self.operand(body, operand, Wants::Value)?;
+		self.present(&operand, "not")?;
+		let operand = self.as_boolean(operand)?;
 		let condition = Condition::Not(Box::new(operand.condition()));
 		let kind = ExpressionKind::Not(Box::new(operand.expression));
 		let mut value = Value::new(kind, Type::Boolean, span).with(None, operand.effects);
@@ -707,7 +781,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
-		if wants.value() == Wants::Type(Type::Float) {
+		if self.wanted(wants) == Wants::Type(Type::Float) {
 			return self.float_literal(literal.magnitude, literal.is_negative, span);
 		}
 		let native = Interval::bounds(Target::Native);
@@ -852,6 +926,7 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		let operand = self.operand(body, operand, Wants::Operand)?;
+		self.present(&operand, "-")?;
 		let (value_type, overflow, interval) = match operand.value_type() {
 			Type::Float => (Type::Float, Overflow::Impossible, None),
 			Type::Integer(_) => {
@@ -883,7 +958,7 @@ impl<'tree> Checker<'tree> {
 		operands: &[&Expression],
 		span: SourceSpan,
 	) -> Option<IntegerType> {
-		match wants.value() {
+		match self.wanted(wants) {
 			Wants::Type(Type::Integer(expected)) => return Some(expected),
 			Wants::Operand | Wants::Discard => return Some(self.integer()),
 			_ => {}
@@ -1035,7 +1110,7 @@ impl<'tree> Checker<'tree> {
 		let converted = |value: &Value| {
 			let span = value.span();
 			let source = self.tree.source.get(span.start..span.end).unwrap_or("…");
-			if value.value_type() == Type::Float {
+			if self.without_none(value.value_type()) == Some(Type::Float) {
 				source.to_owned()
 			} else {
 				format!("Float({source})")
@@ -1063,6 +1138,8 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		use ArithmeticOperator::*;
+		self.present(&left, operator.symbol())?;
+		self.present(&right, operator.symbol())?;
 		let mut left = self.adapted(left, right.value_type())?;
 		let mut right = self.adapted(right, left.value_type())?;
 		let span = SourceSpan::new(left.span().start, right.span().end);
@@ -1190,9 +1267,22 @@ impl<'tree> Checker<'tree> {
 		operators: &[ComparisonOperator],
 		span: SourceSpan,
 	) -> Option<Value> {
-		let mut values = self.compared_operands(body, operands, operators)?;
-		// an integer literal in a chain of floats is a float
-		if values.iter().any(|value| value.value_type() == Type::Float) {
+		let values = self.compared_operands(body, operands, operators)?;
+		self.compared(values, operators, span)
+	}
+
+	/// The chain of comparisons of checked operands.
+	fn compared(
+		&mut self,
+		mut values: Vec<Value>,
+		operators: &[ComparisonOperator],
+		span: SourceSpan,
+	) -> Option<Value> {
+		// an integer literal in a chain of floats, optional or not, is a float
+		if values
+			.iter()
+			.any(|value| self.without_none(value.value_type()) == Some(Type::Float))
+		{
 			values = values
 				.into_iter()
 				.map(|value| self.adapted(value, Type::Float))
@@ -1226,6 +1316,9 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
+			for value in &values {
+				self.present(value, operators[0].symbol())?;
+			}
 			if let Some(unordered) = values
 				.iter()
 				.find(|value| !value.value_type().is_number() && value.value_type() != Type::String)
@@ -1239,10 +1332,11 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		if let Some(position) = values.iter().position(|value| {
-			!comparable(value.value_type(), first_type) || first_type == Type::Void
+			!self.comparable(value.value_type(), first_type) || first_type == Type::Void
 		}) {
 			let other = &values[position];
-			if first_type.is_number() && other.value_type().is_number() {
+			let is_number = |value_type| self.without_none(value_type).is_some_and(Type::is_number);
+			if is_number(first_type) && is_number(other.value_type()) {
 				self.mixed_numbers(
 					&values[position - 1],
 					operators[position - 1].symbol(),
@@ -1283,6 +1377,49 @@ impl<'tree> Checker<'tree> {
 		let mut value = Value::new(kind, Type::Boolean, span).with(None, effects);
 		value.condition = condition;
 		Some(value)
+	}
+
+	/// `value is none` is `value == none`, and `is not none` is `!=`. On a value that is never
+	/// `none`, or always, the test is decided: never true is an error, always true a warning, and
+	/// its value is then `true` once the value is evaluated.
+	fn is_none(
+		&mut self,
+		body: &mut Body<'tree>,
+		value: usize,
+		negated: bool,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let value = self.operand(body, value, Wants::Operand)?;
+		if let Type::Optional(_) = value.value_type() {
+			let operator = if negated {
+				ComparisonOperator::NotEqual
+			} else {
+				ComparisonOperator::Equal
+			};
+			let none = Value::new(ExpressionKind::None, Type::None, span);
+			return self.compared(vec![value, none], &[operator], span);
+		}
+		let is_always_none = value.value_type() == Type::None;
+		let reason = if is_always_none {
+			"is always `none`"
+		} else {
+			"is never `none`"
+		};
+		let subject = self.subject(value.span());
+		if is_always_none == negated {
+			let message = format!("{subject} {reason}, so this test is never true");
+			self.error(codes::NEVER_MATCHES, message, span);
+			return None;
+		}
+		let message = format!("{subject} {reason}, so this test is always true: remove it");
+		self.warning(codes::ALWAYS_MATCHES, message, span);
+		let effects = value.effects;
+		let always = Value::new(ExpressionKind::Boolean(true), Type::Boolean, span);
+		let block = Block {
+			statements: vec![Statement::Expression(value.expression)],
+			result: Some(Box::new(always.expression)),
+		};
+		Some(Value::new(ExpressionKind::Do(block), Type::Boolean, span).with(None, effects))
 	}
 
 	/// The operands of a chain of comparisons. One after the second runs only when the
@@ -1374,11 +1511,20 @@ impl<'tree> Checker<'tree> {
 	/// An expression that must be a `Boolean`.
 	pub fn boolean(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
 		let value = self.operand(body, index, Wants::Value)?;
+		self.as_boolean(value)
+	}
+
+	fn as_boolean(&mut self, value: Value) -> Option<Value> {
 		if value.value_type() != Type::Boolean {
+			let advice = if value.value_type().may_be_none() {
+				"test it instead, like `value is not none`"
+			} else {
+				"compare it instead, like `count > 0`"
+			};
 			self.error(
 				codes::NOT_BOOLEAN,
 				format!(
-					"Expected a `Boolean`, found {}: nothing else is true or false, compare it instead, like `count > 0`",
+					"Expected a `Boolean`, found {}: nothing else is true or false, {advice}",
 					self.describe(value.value_type())
 				),
 				value.span(),
@@ -1606,6 +1752,28 @@ impl<'tree> Checker<'tree> {
 					.hull(known(second.interval, Type::Integer(second_type)));
 				(Some(Type::Integer(integer)), Some(interval))
 			}
+			// the optional of what the other values give together
+			(Some(first_type), Some(second_type))
+				if first_type.may_be_none() || second_type.may_be_none() =>
+			{
+				let value_type = match wants.value() {
+					// each way went where the optional is expected
+					Wants::Type(expected) if expected.may_be_none() => expected,
+					_ => {
+						let first = Way {
+							value_type: self.without_none(first_type),
+							..first
+						};
+						let second = Way {
+							value_type: self.without_none(second_type),
+							..second
+						};
+						let joined = self.join(first, second, wants)?;
+						self.optional(joined.value_type())
+					}
+				};
+				(Some(value_type), None)
+			}
 			_ => {
 				self.later(later("a union of two types", 1), span);
 				return None;
@@ -1628,7 +1796,7 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 		span: SourceSpan,
 	) -> Option<IntegerType> {
-		if let Wants::Type(Type::Integer(expected)) = wants.value() {
+		if let Wants::Type(Type::Integer(expected)) = self.wanted(wants) {
 			return Some(expected);
 		}
 		for (way, other) in ways {

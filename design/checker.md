@@ -8,7 +8,7 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 
 1. **One shape per meaning.** `a += 1` is an assignment of `a + 1`. `a == b` is a chain of one comparison. A group `(a)` disappears. The lowering never sees two forms of the same thing.
 2. **Every name is an identifier.** A use of a value holds a `LocalId`, a call holds a `FunctionId` or a built-in. No later stage looks a name up.
-3. **Every expression has its type**, and every arithmetic operation says whether its result can overflow.
+3. **Every expression has its type**, and every arithmetic operation says whether its result can overflow. A type that holds another names it in the store of the program, `Types`, which holds each such type once: `Integer?` is `Optional` of the place of `Integer` there ([section 5.15](#515-optionals)), and the lowering reads the store to write the type.
 4. **No dead code.** A block holds no statement after one that never completes by its kind (`return`, `break`, `continue`, a `loop` without `break`, a call of a function of type `Never`, an `if` or a `do` whose blocks never complete). The checker checks such a statement, warns `W-DO-2` on the first one of the block, then leaves it out.
 5. **A program with an error has no checked program.** The lowering never has to doubt its input.
 6. **Bounded depth.** No block and no expression nests deeper than `MAXIMUM_DEPTH` (256). A chain of operands, of comparisons or of `else if` counts one level per link, as the checked program nests it: `n` operands are `n − 1` levels, and the operands one more. Code beyond the bound gets `E-LIMIT-1`, which asks to split it. Every later stage walks the checked program with plain recursion and relies on this bound, and the checker respects it in its own walk.
@@ -81,7 +81,7 @@ The checker first reads the signature of every top-level function, so that a cal
 | Module | Decides |
 | --- | --- |
 | `syntax.rs` | The shape of each node, after removing its groups, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
-| `check.rs` | The entry point, the state shared by all bodies (functions, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers included), and the checked program at the end. |
+| `check.rs` | The entry point, the state shared by all bodies (functions, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers and optionals included), the store of the types that optionals hold and the optional of a type, and the checked program at the end. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
 | `statements.rs` | Blocks, declarations, assignments, loops (a `loop` as a statement or as a value), `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked, warned about and left out. |
@@ -107,6 +107,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-CMP-1` | `==`, `!=` or a comparison between two types. | Documented |
 | `E-CMP-2` | An ordering on a `Boolean` (it is checked before `E-CMP-1`). | Documented |
 | `E-CMP-3` | A chain that mixes directions. The parser reports chained `==` and `!=` with the same code. | Documented |
+| `E-CMP-7` | `is none` on a value that is never `none`, or `is not none` on a value of type `None`: the test is never true. | Documented |
 | `E-CONTRACT-1` | A call where a precondition is false or the facts do not prove it. | Decided |
 | `E-CONTRACT-2` | A construct outside the condition language of a clause or predicate. | Decided |
 | `E-CONTRACT-3` | A return where a guarantee is false or the facts do not prove it. | Decided |
@@ -117,6 +118,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-DECL-3` | An assignment to a `let`, a parameter or a function. | Documented |
 | `E-DECL-9` | A value without type (`Void`) given a name, or `Void` written as the type of a value. | Documented |
 | `E-DECL-10` | A declaration without a value. | Documented |
+| `E-DECL-11` | A declaration without a written type whose value has the type `None`: `mutable best = none`. | Documented |
 | `E-DO-1` | A `do` block without a value where a value is wanted. | Documented |
 | `E-DO-2` | `return` at the top level. | Documented |
 | `E-ERR-3` | An operation can throw `DivisionByZero` or `ArithmeticError` and nothing handles it. | Documented |
@@ -136,6 +138,9 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-NUM-18` | Arithmetic on a value that is not a number, except `+` with a string. | Documented |
 | `E-NUM-19` | On JavaScript, a literal or a result always outside ±(2^53 − 1) but inside the range of its type on native code. | Documented |
 | `E-OBJ-5` | A member of `console` other than `log` and `error`. | Documented |
+| `E-OPT-1` | A value that may be `none` where `none` is not accepted, or an operand that may be `none` of an arithmetic operation, an ordering, `not`, a prefix `-`, `+` on strings or a compound assignment. | Documented |
+| `E-OPT-2` | The literal `none` where `none` is not accepted. | Documented |
+| `E-OPT-9` | `Void?` or `Never?`. | Documented |
 | `E-RNG-3` | A range without a start as the iterable of a `for`. | Decided |
 | `E-STR-7` | `+` between a string and a value that is not a string. | Documented |
 | `E-STR-11` | An interpolated expression without a value. | Documented |
@@ -151,6 +156,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `FN061` | A parameter without a type. | Documented |
 | `FN064` | A call of a value that is not a function. | New |
 | `TY007` | A type name that does not exist, or a name of the prelude of level 0 that is not a type (`console`). | Documented |
+| `W-CMP-1` | `is not none` on a value that is never `none`, or `is none` on a value of type `None`: the test is always true. | Documented |
 | `W-BOOL-1` | A condition of `if`, `while`, `assert`, `where` or `ensures` that the facts decide, a literal `true` or `false` included ([section 5.2](#52-facts-in-branches)). | Documented |
 | `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_`. A top-level value is a module value, never reported. | Documented |
 | `W-DO-1` | A value computed without effect, then dropped: an expression statement, or the end of a block whose value is dropped. | Documented |
@@ -571,6 +577,64 @@ The documentation is [numbers](../documentation/values/numbers.md#floats) and [a
 **Known limits.** Beside a float operand, an integer literal beyond the range of `Integer` on the target (2^53 on JavaScript) is refused as an integer (`E-NUM-19`, `E-NUM-7`) where the documentation lets it adapt: `ratio * 9007199254740992` is written `ratio * 9007199254740992.0`.
 
 **Still missing.** `Float32`, float floor division, remainder and power, constants like `Float.maxValue` and methods like `isNaN()` (slice 6c).
+
+### 5.15 Optionals
+
+The documentation is [optionals](../documentation/values/optionals.md) down to "Testing for none", [equality and `is`](../documentation/operations/logical.md#equality) and [inferred types](../documentation/values/declaring-values.md#inferred-types). The IR is the one of [optionals](intermediate-representation.md#optionals).
+
+**Accepted.**
+
+| Construct | Rule |
+| --- | --- |
+| `T?`, `Optional<T>`, `None` | Written types. `T??` and `Optional<T?>` are `T?`, `None?` is `None`. `T` is an integer, `Float`, `Boolean` or `String`. |
+| `none` | A literal of type `None`. |
+| A `T` or `none` where a `T?` is expected | A declaration with a type, an assignment, an argument, a `return`, a result, a branch, a `break`: the value is checked against `T` as if `T` were expected, so `let ratio: Float? = 1` holds `1.0`, `let small: Int8? = 200` is `E-NUM-6` and a proved integer fits a ranged optional. |
+| A `U?` where a `T?` is expected | When every `U` is a `T` by types alone: `Integer<min = 0, max = 9>?` goes into `Integer?`, not the reverse. |
+| Two ways of an `if`, a `do` or a `loop` value | When one gives `none` or an optional, the optional of what the other values give together: `if found { 5 } else { none }` is an `Integer?`, two `none` give `None`. With an expected type, that type. |
+| `==`, `!=` | An optional beside its inner type or beside another optional whose inner type compares, `none` beside an optional or `None`. An integer literal adapts beside an optional float. |
+| `value is none`, `value is not none` | `value == none` and `value != none`, the same node. |
+| `console.log`, `console.error`, a template | Print the value of an optional, or `none`. |
+
+**Refused.**
+
+| Construct | Code |
+| --- | --- |
+| A value that may be `none` where `none` is not accepted | `E-OPT-1`, and `E-OPT-2` for the literal `none` |
+| An operand that may be `none` of arithmetic, an ordering, `not`, a prefix `-`, `+` on strings, a compound assignment | `E-OPT-1` |
+| An optional as a condition (`if`, `while`, `assert`, `and`, `or`) | `E-BOOL-1`, which names the type |
+| `5 == none`, `"text" != none` | `E-CMP-1`, as `"text" == 5` |
+| An optional integer beside a float | `E-NUM-11` |
+| `is none` on a value that is never `none`, `is not none` on a `None` | `E-CMP-7`. The other way round, the test is always true: `W-CMP-1`, and its value is `true` once the value is evaluated |
+| `let best = none` | `E-DECL-11` |
+| `Void?`, `Never?` | `E-OPT-9` |
+| `T \| None`, `??`, `?.`, `is` with another pattern | `E-LEVEL-1` |
+
+**The checked program.** `Type` stays `Copy` and gains `None` and `Optional(TypeId)`. The inner type lives in `Program::types`, a store that holds each type once, so two optionals are the same type exactly when they are equal. It holds a type and reads it back, nothing more; objects, tuples and arrays will share it. `Checker::optional` is the one function that builds the optional of a type, in the normal form. `ExpressionKind::None` is the literal. A `T` that goes into a `T?` is stored as it is: no node wraps it, and the lowering writes a plain store, which the interpreter verifies ([lowering](lowering.md#3-expressions)).
+
+**Where an optional takes the path of any other value.** Declarations, assignments, arguments, results and branches go through `Checker::typed`, which checks the inner type through the same code as a plain value (`goes_into`, then `fits` for an integer). The literal, the destination of arithmetic and the join of two integer ways read the expected type through `Checker::wanted`, which gives the inner type of an optional. `is none` builds its two operands and goes through the comparison of `==`. A join strips `none` from each way and joins what remains with the join of plain values. The facts treat an optional like a string: no interval, no place, no condition, so a loop rehearses it as any other value.
+
+**Decided by Fable on 2026-12-20.**
+
+- **The types.** `checked::Type` stays `Copy`, and the inner type of an optional lives in a store of the checker, `Types`, which the lowering reads to build the tree of the IR. The normal form is `T` or `T?`: `T??` is `T?` and `None?` is `None`. `Void?` and `Never?` are `E-OPT-9`.
+- **Written types.** `T?` and `Optional<T>` are the same type, and `None` is a type. `T | None` waits for unions (slice 13).
+- **`none` is a literal of type `None`.** A declaration without a written type whose value has the type `None` is `E-DECL-11`.
+- **What goes where.** A `T` and `none` go where a `T?` is expected, and the value is checked against `T` exactly as if `T` were expected. A `U?` goes where a `T?` is expected when `U` goes into `T` by types alone: the next task gives facts to what an optional holds. A value that may be `none` where `none` is not accepted is `E-OPT-1`, the literal `none` there is `E-OPT-2`, and any other mismatch keeps `E-TYPE-1` with the optional named in the message.
+- **Nothing reads through an optional yet.** Operations refuse an optional operand with `E-OPT-1`, conditions with `E-BOOL-1`. Narrowing and `??` are slice 8c.
+- **The type of two ways** is the optional of what the other values give together, and two `none` give `None`.
+- **Equality** takes two operands when one goes where the other is expected. A value that is never `none` compared with `none` is `E-CMP-1`. A comparison of an optional gives no fact, as for floats, and an optional never joins a chain of order comparisons.
+- **`is none` and `is not none`** are `== none` and `!= none`. A test that is never true is `E-CMP-7`, one that is always true `W-CMP-1`.
+- **Printing** writes the value or `none`.
+- **Nothing else knows optionals yet**: no interval, no fact, no condition of a contract (a clause that tests an optional is `E-CONTRACT-2`), no `?.`, no `for`.
+
+**Decided while building it.**
+
+- **A test that is always true is `do { value; true }`.** The value is still evaluated, for its effects, and the test is the constant. The checked program gives it no interval, so an `if` on it reports `W-CMP-1` alone and not `W-BOOL-1` too: one problem, one diagnostic.
+- **An operand of type `None` counts as one that may be `none`**: `"a" + none` and `let count: Integer = absent`, with `absent: None`, are `E-OPT-1`; only the literal is `E-OPT-2`.
+- **`not` refuses an optional with `E-OPT-1`** and `and`, `or` with `E-BOOL-1`, as the decision says, though both read a Boolean: `not` is an operation, `and` and `or` are conditions.
+- **A join with an expected optional type takes that type.** Each way has already gone where it is expected, and an `Integer` literal joined with `none` would otherwise give an `Integer?` that a `UInt8?` refuses by types alone.
+- **The clauses test the operand of `is`.** `where value is not none` on an optional parameter is `E-CONTRACT-2` by the rule of its name, and on an integer parameter the test is checked like any other.
+
+**Still missing.** Narrowing, `??` (slice 8c), optionals in clauses (8d), `?.` (slice 10), `T | None` (slice 13), `when` on optionals (slice 12), and the patterns of `is` other than `none`.
 
 ## 6. Facts and contracts
 

@@ -1,0 +1,8 @@
+function integers = (value: Integer) => "{value is 3} {value is -1} {value is not 3}"
+function booleans = (flag: Boolean) => "{flag is true} {flag is not true}"
+function floats = (ratio: Float) => "{ratio is 0.5} {ratio is 1} {ratio is 0.0}"
+function strings = (name: String) => "{name is "ready"} {name is not "ready"}"
+console.log(integers(3), integers(-1), integers(4)) -- prints: true false false false true true false false true
+console.log(booleans(true), booleans(false)) -- prints: true false false true
+console.log(floats(0.5), floats(1.0), floats(-0.0)) -- prints: true false false false true false false false true
+console.log(strings("ready"), strings("Ready")) -- prints: true false false true

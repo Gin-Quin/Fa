@@ -1,0 +1,12 @@
+function describe = (count: Integer, flag: Boolean, ratio: Float, name: String) => {
+	console.log(count is 3, count is -1, count is not 0)
+	console.log(flag is true, flag is not false)
+	console.log(ratio is 0.5, ratio is 1, ratio is not -0.0)
+	console.log(name is "ready", name is not "")
+}
+function narrow = (byte: UInt8) => {
+	if byte is 300 { -- error: E-CMP-7
+		console.log("never")
+	}
+	console.log(byte is not 300) -- warning: W-CMP-1
+}

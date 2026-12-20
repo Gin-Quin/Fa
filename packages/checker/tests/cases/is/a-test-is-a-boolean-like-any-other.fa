@@ -1,0 +1,17 @@
+function small = (value: Integer) => {
+	let inside = value is 0..10
+	if inside {
+		let byte: UInt8 = value
+		console.log(byte)
+	}
+	assert value is not ..0
+	let positive: Integer<min = 0> = value
+	mutable step = value
+	while step is 0..100 {
+		step += 1
+	}
+	console.log(positive, not (value is 3), value is 1 and inside, value is 2 or value is 3)
+}
+function called = (): Integer => 4
+console.log(called() is 0..5, called() is not 4 | 6)
+console.log(console.log("x") is none) -- error: E-DECL-9

@@ -1,0 +1,17 @@
+function digit = (value: Integer) where value is 0..10 => value
+function enabled = (flag: Boolean) where flag is true => flag
+function bounded = (value: Integer, limit: Integer) where value is 0..limit => value
+function clamp = (value: Integer): Integer ensures result is 0.. => if value < 0 { 0 } else { value }
+predicate small = (value: Integer) => value is 0..10
+function narrow = (value: Integer) => {
+	if small(value) {
+		let byte: UInt8 = value
+		console.log(byte, digit(value))
+	}
+}
+console.log(digit(3), enabled(true), bounded(1, 2), clamp(-4))
+console.log(digit(10)) -- error: E-CONTRACT-1
+function word = (text: String) where text is "a" => text -- error: E-CONTRACT-2
+function shifted = (value: Integer) where value + 1 is 0..5 => value -- error: E-CONTRACT-2
+function contents = (maybe: Integer?) where maybe is 0 => 1 -- error: E-CONTRACT-2
+function either = (maybe: Integer?) where maybe is none | 0 => 1 -- error: E-CONTRACT-2

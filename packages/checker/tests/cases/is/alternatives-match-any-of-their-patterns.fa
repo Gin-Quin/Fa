@@ -1,0 +1,12 @@
+function describe = (answer: String, count: Integer, maybe: Integer?, flag: Boolean?) => {
+	console.log(answer is "y" | "yes", answer is not "n" | "no")
+	console.log(count is 0 | 10..20 | ..-5, count is not 1 | 2)
+	console.log(maybe is none | 0, maybe is not none | 0, maybe is 0 | none, flag is true | none)
+	console.log(count is "yes" | 1) -- error: E-CMP-7
+	console.log(count is "yes" | none) -- error: E-CMP-7
+	console.log(flag is true | false | none) -- warning: W-CMP-1
+}
+function both = (flag: Boolean) => {
+	console.log(flag is true | false) -- warning: W-CMP-1
+	console.log(flag is not true | false) -- error: E-CMP-7
+}

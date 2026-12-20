@@ -1,4 +1,3 @@
--- brief: → `true`
 let answer = "yes"
 console.log(answer is "y" | "yes")
 -- prints: true

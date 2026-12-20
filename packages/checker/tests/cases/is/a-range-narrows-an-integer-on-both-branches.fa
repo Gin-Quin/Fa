@@ -1,0 +1,24 @@
+function grade = (score: Integer) => {
+	if score is 0..60 {
+		let failing: Integer<min = 0, max = 59> = score
+		console.log(failing)
+	} else if score is not ..=100 {
+		let above: Integer<min = 101> = score
+		console.log(above)
+	} else {
+		let wide: Integer<min = 0, max = 59> = score -- error: E-NUM-14
+	}
+}
+function percent = (value: Integer) => {
+	if value is not 0..=100 {
+		return
+	}
+	let byte: UInt8 = value
+	console.log(byte)
+}
+function single = (value: Integer) => {
+	if value is 7 {
+		let seven: Integer<min = 7, max = 7> = value
+		console.log(seven)
+	}
+}

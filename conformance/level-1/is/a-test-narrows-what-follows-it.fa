@@ -1,0 +1,24 @@
+type Point = { x: Integer, y: Integer }
+function toByte = (value: Integer): UInt8 => {
+	if value is not 0..=255 {
+		return 0
+	}
+	value
+}
+function grow = (value: Integer): Int8 => {
+	let small = value is 0..100
+	if small {
+		return value + 27
+	}
+	-1
+}
+function width = (point: Point?): Integer => {
+	if point is none {
+		return 0
+	}
+	point.x
+}
+function height = (point: Point?): Integer => if point is not none { point.y } else { -1 }
+console.log(toByte(-1), toByte(200), toByte(256)) -- prints: 0 200 0
+console.log(grow(100), grow(99)) -- prints: -1 126
+console.log(width(Point { x = 3, y = 4 }), width(none), height(Point { x = 3, y = 4 }), height(none)) -- prints: 3 0 4 -1

@@ -21,11 +21,26 @@ impl<'tree> Checker<'tree> {
 		let operand = self.operand(body, operand, Wants::Value)?;
 		self.present(&operand, "not")?;
 		let operand = self.as_boolean(operand)?;
+		Some(Self::negation(operand).at(span))
+	}
+
+	/// The negation of a Boolean: `not (a == b)` is `a != b`, and `not (a != b)` is `a == b`.
+	pub fn negation(operand: Value) -> Value {
 		let condition = Condition::Not(Box::new(operand.condition()));
-		let kind = ExpressionKind::Not(Box::new(operand.expression));
+		let span = operand.span();
+		let mut expression = operand.expression;
+		let kind = if let ExpressionKind::Comparison { rest, .. } = &mut expression.kind
+			&& let [(operator, _)] = rest.as_mut_slice()
+			&& let Some(opposite) = operator.opposite_equality()
+		{
+			*operator = opposite;
+			expression.kind
+		} else {
+			ExpressionKind::Not(Box::new(expression))
+		};
 		let mut value = Value::new(kind, Type::Boolean, span).with(None, operand.effects);
 		value.condition = Some(condition);
-		Some(value)
+		value
 	}
 
 	pub fn logic(

@@ -1,0 +1,11 @@
+function exclusive = (value: Integer) => value is 0..60
+function inclusive = (value: Integer) => value is 90..=100
+function below = (value: Integer) => value is ..0
+function up = (value: Integer) => value is ..=0
+function from = (value: Integer) => value is 18..
+function outside = (value: Integer) => value is not 0..=100
+console.log(exclusive(-1), exclusive(0), exclusive(59), exclusive(60)) -- prints: false true true false
+console.log(inclusive(89), inclusive(90), inclusive(100), inclusive(101)) -- prints: false true true false
+console.log(below(-1), below(0), up(0), up(1)) -- prints: true false true false
+console.log(from(17), from(18)) -- prints: false true
+console.log(outside(-1), outside(0), outside(100), outside(101)) -- prints: true false false true

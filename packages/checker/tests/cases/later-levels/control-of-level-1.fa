@@ -1,2 +1,2 @@
 let value = 3
-let matched = value is 3 -- error: E-LEVEL-1
+let matched = value is Integer -- error: E-LEVEL-1

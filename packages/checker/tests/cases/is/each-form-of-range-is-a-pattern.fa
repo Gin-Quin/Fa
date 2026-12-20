@@ -1,0 +1,9 @@
+function describe = (score: Integer, limit: Integer) => {
+	console.log(score is 0..60, score is 90..=100, score is ..0, score is ..=0, score is 1..)
+	console.log(score is not 0..60, score is not 1.., score is 0..limit, score is (limit + 1)..)
+	console.log(score is ..) -- warning: W-CMP-1
+	console.log(score is not ..) -- error: E-CMP-7
+	console.log(score is 5..5) -- error: E-CMP-7
+	console.log(score is 0..1.5) -- error: E-NUM-11
+}
+function floats = (ratio: Float) => ratio is 0..1 -- error: E-CMP-7

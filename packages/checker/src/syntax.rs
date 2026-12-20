@@ -46,9 +46,10 @@ pub enum View<'tree> {
 	Name(Name),
 	/// `T?`, a type.
 	Optional(usize),
-	/// `value is none`, or `value is not none` when `negated`.
-	IsNone {
+	/// `value is pattern`, or `value is not pattern` when `negated`.
+	Is {
 		value: usize,
+		pattern: usize,
 		negated: bool,
 	},
 	Negate(usize),
@@ -218,8 +219,9 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			left,
 			right,
 			negated,
-		} if matches!(node(tree, ungrouped(tree, *right)), Node::None) => View::IsNone {
+		} => View::Is {
 			value: *left,
+			pattern: *right,
 			negated: *negated,
 		},
 		Node::StringTemplate { parts } => View::Template(parts),
@@ -550,8 +552,8 @@ pub fn signature(
 	}
 }
 
-/// The first construct outside the condition language. The patterns of `is` other than `none`
-/// still get their ordinary later-level refusal when the expression is checked.
+/// The first construct outside the condition language. A pattern of a later level that a clause
+/// does not refuse still gets its ordinary later-level refusal when the expression is checked.
 pub fn refused_in_contract<'signature>(
 	tree: &TypedSyntaxTree,
 	body: &Body,
@@ -621,7 +623,22 @@ pub fn refused_in_contract<'signature>(
 			| Node::NotEqual { operands } => pending.extend(operands.iter().rev()),
 			Node::Add { operands } if offset(operands, true) => pending.extend(operands),
 			Node::Subtract { operands } if offset(operands, false) => pending.extend(operands),
-			Node::Is { left, .. } => pending.push(*left),
+			// The comparisons that a pattern stands for, on a name read once.
+			Node::Is { left, right, .. }
+				if matches!(expression(*left), Node::Identifier { .. }) =>
+			{
+				pending.push(*left);
+				for alternative in alternatives(tree, *right) {
+					match pattern(tree, alternative) {
+						Pattern::Range(bounds) => {
+							pending.extend(bounds.iter().map(|bound| match *bound {
+								Bound::Start(index) | Bound::End(index, _) => index,
+							}))
+						}
+						_ => pending.push(alternative),
+					}
+				}
+			}
 			Node::Invalid => {}
 			_ => return Some(span(tree, index)),
 		}

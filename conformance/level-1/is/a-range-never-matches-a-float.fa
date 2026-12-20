@@ -1,0 +1,2 @@
+let f = 1.5
+if f is 0..2 { } -- error: E-CMP-7

@@ -1,0 +1,26 @@
+function count = (maybe: Integer?) => {
+	if maybe is 0..5 {
+		console.log(maybe + 1)
+	} else {
+		console.log(maybe + 1) -- error: E-OPT-1
+	}
+	if maybe is not 1 | 2 {
+		return
+	}
+	let present: Integer = maybe
+	console.log(present)
+}
+function greet = (name: String?) => {
+	if name is "Ana" | "Bo" {
+		console.log(name + "!")
+	}
+	if name is none | "" {
+		return
+	}
+	console.log(name + "?")
+}
+function absent = (maybe: Integer?) => {
+	if maybe is none {
+		console.log(maybe is 3) -- error: E-CMP-7
+	}
+}

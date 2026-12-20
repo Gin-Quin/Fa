@@ -1,4 +1,3 @@
--- brief: → `true true 0`
 let sum: Integer? = 0
 console.log(sum is 0, sum is not none, sum ?? 10)
 -- prints: true true 0

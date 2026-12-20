@@ -1,0 +1,18 @@
+function digit = (score: Integer) => {
+	if score < 0 or score > 9 {
+		return
+	}
+	if score is 0..60 { -- warning: W-BOOL-1
+		console.log("always")
+	}
+	if score is not 0..60 { -- warning: W-BOOL-1
+		console.log("never")
+	}
+	let saved = score is 0..60
+	if score is 3 | 20 {
+		console.log(saved)
+	}
+}
+function ranged = (score: Integer<min = 0, max = 9>) => {
+	console.log(score is 0..60) -- warning: W-CMP-1
+}

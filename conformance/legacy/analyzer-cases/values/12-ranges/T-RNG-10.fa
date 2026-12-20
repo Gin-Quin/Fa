@@ -1,4 +1,0 @@
--- brief: → `Invalid`
-let score = 150
-if score is not 0..=100 { console.log("Invalid") }
--- prints: Invalid

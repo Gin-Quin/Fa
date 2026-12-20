@@ -1,0 +1,6 @@
+let value = 3
+let typed = value is Integer -- error: E-LEVEL-1
+let member = value is Color.red -- error: E-LEVEL-1
+let inside = value is in [1, 2] -- error: E-LEVEL-1
+let pair = value is (1, 2) -- error: E-WHEN-5
+function clause = (number: Integer) where number is Integer => number -- error: E-LEVEL-1

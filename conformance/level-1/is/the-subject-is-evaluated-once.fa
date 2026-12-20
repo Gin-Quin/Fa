@@ -1,0 +1,14 @@
+function traced = (value: Integer): Integer => {
+	console.log("evaluated")
+	value
+}
+function found = (value: Integer): Integer? => {
+	console.log("searched")
+	if value > 0 { value } else { none }
+}
+console.log(traced(5) is 1 | 3..6) -- prints: evaluated
+-- prints: true
+console.log(found(4) is not 0..4) -- prints: searched
+-- prints: true
+console.log(found(0) is none | 7) -- prints: searched
+-- prints: true

@@ -10,5 +10,7 @@ let neverValue = absent is not none -- error: E-CMP-7
 if plain is not none { -- warning: W-CMP-1
 	console.log(always, alwaysNone)
 }
-let literal = count is 1 -- error: E-LEVEL-1
-let range = count is 0..9 -- error: E-LEVEL-1
+let literal = count is 1
+let range = count is 0..9
+console.log(3 is none) -- error: E-CMP-7
+console.log(3 is not none) -- warning: W-CMP-1

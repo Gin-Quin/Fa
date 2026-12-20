@@ -1,0 +1,8 @@
+function answer = (text: String) => text is "y" | "yes"
+function empty = (maybe: Integer?) => maybe is none | 0
+function small = (maybe: Integer?) => maybe is 1..3 | 10
+function other = (maybe: Integer?) => maybe is not none | 0
+console.log(answer("y"), answer("yes"), answer("no")) -- prints: true true false
+console.log(empty(none), empty(0), empty(1)) -- prints: true true false
+console.log(small(none), small(0), small(1), small(2), small(3), small(10)) -- prints: false false true true false true
+console.log(other(none), other(0), other(5)) -- prints: false false true

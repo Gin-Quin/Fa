@@ -1,5 +1,5 @@
-//! A `when` supplies the tests of an `if` chain. The same walk checks each
-//! pattern and takes the values it covers out of the subject type.
+//! Patterns: the test of a pattern on a subject, which a branch of `when` and `is` both build,
+//! and the values that the patterns cover. A `when` supplies these tests to an `if` chain.
 
 use fa_parser::SourceSpan;
 use fa_parser::nodes::{WhenBranch, WhenBranchPattern};
@@ -8,6 +8,7 @@ use crate::branches::ChainEnd;
 use crate::check::Checker;
 use crate::checked::{ComparisonOperator, ExpressionKind, LocalId, Type};
 use crate::codes;
+use crate::facts::Facts;
 use crate::integer_set::IntegerSet;
 use crate::intervals::Interval;
 use crate::scopes::Body;
@@ -25,6 +26,10 @@ struct Patterns {
 	remaining: Option<IntegerSet>,
 	strings: Vec<String>,
 	floats: Vec<f64>,
+	/// Whether the last test of a pattern adds values to what earlier tests cover.
+	adds_values: bool,
+	/// The alternatives that the subject type excludes: each caller words its own diagnostic.
+	impossible: Vec<SourceSpan>,
 }
 
 #[derive(Clone, Copy)]
@@ -35,6 +40,26 @@ enum Test {
 }
 
 impl Patterns {
+	fn new(checker: &Checker, local: LocalId, subject_type: Type) -> Patterns {
+		let value_type = checker.without_none(subject_type).unwrap_or(Type::None);
+		Patterns {
+			local,
+			subject_type,
+			value_type,
+			none_remaining: subject_type.may_be_none(),
+			remaining: Interval::of_type(value_type).map(IntegerSet::new),
+			strings: Vec::new(),
+			floats: Vec::new(),
+			adds_values: false,
+			impossible: Vec::new(),
+		}
+	}
+
+	fn exclude(&mut self, span: SourceSpan) -> Option<(Value, bool)> {
+		self.impossible.push(span);
+		None
+	}
+
 	/// `None` as a result means an impossible pattern. A nonliteral bound
 	/// can match any remaining value but takes none away.
 	fn cover(&mut self, interval: Option<Interval>) -> Option<bool> {
@@ -129,25 +154,105 @@ impl<'tree> Checker<'tree> {
 		if self.parser_reported(span) {
 			return None;
 		}
+		self.held_subject(body, subject, span, "a `when`", |checker, body, local| {
+			checker.when_chain(body, local, branches, span, wants)
+		})
+	}
+
+	/// `value is pattern`, and its negation `value is not pattern`. A pattern that the type of
+	/// the value excludes, or that covers the type, decides the test: never true is an error,
+	/// always true a warning, and its value is then `true` once the value is evaluated.
+	pub fn is_expression(
+		&mut self,
+		body: &mut Body<'tree>,
+		value: usize,
+		pattern: usize,
+		negated: bool,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let value_span = self.span(value);
+		self.held_subject(body, value, span, "`is`", |checker, body, local| {
+			let subject = checker.local_value(body, local, span)?;
+			let mut patterns = Patterns::new(checker, local, subject.value_type());
+			let test = checker.pattern_test(body, &mut patterns, pattern);
+			let alternatives = syntax::alternatives(checker.tree, pattern).len();
+			let matches = match patterns.impossible.len() {
+				count if count == alternatives => false,
+				0 if test.is_some() && patterns.is_empty() => true,
+				0 => {
+					let test = test?.at(span);
+					return Some(if negated { Self::negation(test) } else { test });
+				}
+				_ => {
+					for span in patterns.impossible {
+						checker.impossible_pattern(
+							patterns.subject_type,
+							codes::NEVER_MATCHES,
+							span,
+						);
+					}
+					return None;
+				}
+			};
+			let subject = checker.subject(value_span);
+			checker.decided_test(subject, patterns.subject_type, matches, negated, span)
+		})
+	}
+
+	/// A test that the type of its subject decides. The value has no interval, so that an `if`
+	/// on it reports this diagnostic alone.
+	fn decided_test(
+		&mut self,
+		subject: String,
+		subject_type: Type,
+		matches: bool,
+		negated: bool,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let message = format!(
+			"{subject} is {}, which {} matches this pattern",
+			self.describe(subject_type),
+			if matches { "always" } else { "never" },
+		);
+		if matches == negated {
+			let message = format!("{message}, so this test is never true");
+			self.error(codes::NEVER_MATCHES, message, span);
+			return None;
+		}
+		let message = format!("{message}, so this test is always true: remove it");
+		self.warning(codes::ALWAYS_MATCHES, message, span);
+		Some(Value::new(
+			ExpressionKind::Boolean(true),
+			Type::Boolean,
+			span,
+		))
+	}
+
+	/// Checks `test` on the subject, evaluated once: a local is read under its own name, so the
+	/// facts of the test are about that local, and any other value is held in an unnamed local
+	/// first.
+	fn held_subject(
+		&mut self,
+		body: &mut Body<'tree>,
+		subject: usize,
+		span: SourceSpan,
+		construct: &str,
+		test: impl FnOnce(&mut Self, &mut Body<'tree>, LocalId) -> Option<Value>,
+	) -> Option<Value> {
 		let subject = self.operand(body, subject, Wants::Value)?;
 		if subject.value_type() == Type::Void {
-			self.error(
-				codes::VOID_VALUE,
-				"The subject of a `when` must give a value",
-				subject.span(),
-			);
+			let message = format!("The subject of {construct} must give a value");
+			self.error(codes::VOID_VALUE, message, subject.span());
 			return None;
 		}
 		if let ExpressionKind::Local(local) = subject.expression.kind {
-			return self.when_chain(body, local, branches, span, wants);
+			return test(self, body, local);
 		}
 		body.open_scope();
 		let result = self.nested(span, 1, |checker| {
 			let local = body.temporary(subject.span(), subject.value_type())?;
 			let (declaration, effects) = statements::initialize(body, local, subject, None);
-			let mut block = checker
-				.when_chain(body, local, branches, span, wants)?
-				.into_block();
+			let mut block = test(checker, body, local)?.into_block();
 			block.prepend(declaration, effects);
 			Some(block.into_value(span))
 		});
@@ -186,21 +291,11 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let subject = self.local_value(body, local, span)?;
-		let subject_type = subject.value_type();
-		let value_type = self.without_none(subject_type).unwrap_or(Type::None);
-		let mut patterns = Patterns {
-			local,
-			subject_type,
-			value_type,
-			none_remaining: subject_type.may_be_none(),
-			remaining: Interval::of_type(value_type).map(IntegerSet::new),
-			strings: Vec::new(),
-			floats: Vec::new(),
-		};
+		let mut patterns = Patterns::new(self, local, subject.value_type());
 		let value = self.nested(span, links.len().saturating_sub(1), |checker| {
 			checker.if_chain(body, &links, end, wants, |checker, body, index| {
 				let test = checker.pattern_test(body, &mut patterns, index);
-				checker.outcomes(body, test, ConditionOf::When)
+				checker.branch_outcomes(body, &mut patterns, test)
 			})
 		});
 		if value.is_none() && !branches.is_empty() {
@@ -221,6 +316,33 @@ impl<'tree> Checker<'tree> {
 		value.map(|value| value.at(span))
 	}
 
+	/// The outcomes of the test of a branch, whose pattern must add values to what earlier
+	/// branches cover. It runs after the test, off the path of the recursion through the
+	/// patterns, so that deep code keeps small frames.
+	fn branch_outcomes(
+		&mut self,
+		body: &Body,
+		patterns: &mut Patterns,
+		test: Option<Value>,
+	) -> (Option<Value>, Facts, Facts) {
+		for span in std::mem::take(&mut patterns.impossible) {
+			self.impossible_pattern(patterns.subject_type, codes::IMPOSSIBLE_PATTERN, span);
+		}
+		if let Some(test) = &test
+			&& !patterns.adds_values
+		{
+			self.warning(
+				codes::COVERED_BRANCH,
+				"Earlier branches already handle every pattern of this branch",
+				test.span(),
+			);
+		}
+		self.outcomes(body, test, ConditionOf::When)
+	}
+
+	/// The one test of a pattern on the subject: its alternatives joined with `or`. It says in
+	/// `patterns` whether they add values to what earlier tests cover, and leaves there the
+	/// alternatives that the subject type excludes, without a diagnostic.
 	fn pattern_test(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -229,7 +351,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let alternatives = syntax::alternatives(self.tree, index);
 		let span = self.span(index);
-		let mut adds_values = false;
+		patterns.adds_values = false;
 		// One comparison under a chain of n - 1 alternatives.
 		let test = self.nested(span, alternatives.len(), |checker| {
 			checker.logic_chain(
@@ -239,18 +361,11 @@ impl<'tree> Checker<'tree> {
 				span,
 				|checker, body, index| {
 					let (test, adds) = checker.pattern(body, patterns, index)?;
-					adds_values |= adds;
+					patterns.adds_values |= adds;
 					Some(test)
 				},
 			)
 		})?;
-		if !adds_values {
-			self.warning(
-				codes::COVERED_BRANCH,
-				"Earlier branches already handle every pattern of this branch",
-				span,
-			);
-		}
 		Some(test.at(span))
 	}
 
@@ -273,11 +388,11 @@ impl<'tree> Checker<'tree> {
 				let tests = bounds.into_iter().map(Test::Bound).collect();
 				self.value_pattern(body, patterns, tests, span)
 			}
-			Pattern::None | Pattern::Range(_) => self.impossible_pattern(patterns, span),
+			Pattern::None | Pattern::Range(_) => patterns.exclude(span),
 			Pattern::Tuple => {
 				self.error(
 					codes::TUPLE_PATTERN,
-					"A `when` has no tuple patterns: test the parts separately",
+					"A pattern is never a tuple: test the parts separately",
 					span,
 				);
 				None
@@ -289,19 +404,13 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	fn impossible_pattern(
-		&mut self,
-		patterns: &Patterns,
-		span: SourceSpan,
-	) -> Option<(Value, bool)> {
-		let message = format!(
-			"This pattern cannot match {}",
-			self.describe(patterns.subject_type)
-		);
-		self.error(codes::IMPOSSIBLE_PATTERN, message, span);
-		None
+	fn impossible_pattern(&mut self, subject_type: Type, code: &'static str, span: SourceSpan) {
+		let message = format!("This pattern cannot match {}", self.describe(subject_type));
+		self.error(code, message, span);
 	}
 
+	/// `subject is none`, or `subject is not none` when `present`: a comparison with `none` on
+	/// an optional, and a constant on a value that is never `none`, or always.
 	fn pattern_presence(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -310,7 +419,17 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let subject = self.local_value(body, local, span)?;
-		self.none_test(subject, present, span)
+		if !matches!(subject.value_type(), Type::Optional(_)) {
+			let is_none = subject.value_type() == Type::None;
+			return Some(Value::boolean(is_none != present, span));
+		}
+		let operator = if present {
+			ComparisonOperator::NotEqual
+		} else {
+			ComparisonOperator::Equal
+		};
+		let none = Value::new(ExpressionKind::None, Type::None, span);
+		self.compared(vec![subject, none], &[operator], span)
 	}
 
 	/// Presence, when needed, is the first operand of the same `and` as the bounds.
@@ -347,7 +466,7 @@ impl<'tree> Checker<'tree> {
 		// another alternative makes the final branch exhaustive.
 		test.effects.has_effect |= range.is_none();
 		let Some(adds) = literal_coverage.or_else(|| patterns.cover(range)) else {
-			return self.impossible_pattern(patterns, span);
+			return patterns.exclude(span);
 		};
 		Some((test, adds))
 	}
@@ -363,7 +482,7 @@ impl<'tree> Checker<'tree> {
 		let literal = self.operand(body, index, Wants::Operand)?;
 		let literal = self.adapted(literal, patterns.value_type)?;
 		let Some(adds) = patterns.literal(&literal) else {
-			return self.impossible_pattern(patterns, span);
+			return patterns.exclude(span);
 		};
 		let test = self.compared(vec![subject, literal], &[ComparisonOperator::Equal], span)?;
 		Some((test, adds))

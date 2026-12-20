@@ -275,7 +275,11 @@ impl<'tree> Checker<'tree> {
 				operands,
 				operators,
 			} => self.comparison(body, operands, operators, span),
-			View::IsNone { value, negated } => self.is_none(body, value, negated, span),
+			View::Is {
+				value,
+				pattern,
+				negated,
+			} => self.is_expression(body, value, pattern, negated, span),
 			View::Logic { operator, operands } => self.logic(body, operator, operands, span),
 			View::Fallback(operands) => self.fallback(body, operands, span, wants),
 			View::Call { callee, arguments } => self.call(body, index, callee, arguments),

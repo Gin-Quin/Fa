@@ -1,4 +1,3 @@
--- brief: → `true false true`
 let status = "ready"
 console.log(status is "ready", status is not "ready", status is "a" | "ready")
 -- prints: true false true

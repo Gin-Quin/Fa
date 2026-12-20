@@ -48,6 +48,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 11b | Tuples in the checker and the lowering: `Tuple<…>`, `(a, b)`, `pair[0]` with a literal index, assignment of an item, equality, printing, destructuring if level 1 has it | Nothing | Landed on 2026-12-20 ([section 5.19](../checker.md#519-tuples)): a tuple type is an object type whose fields are named by their positions; destructuring stays at level 2 |
 | 12a | `when` on integers, Booleans, floats and strings, with literal patterns, ranges and alternatives | Nothing beyond `if` chains | Landed on 2026-12-20 ([section 5.17](../checker.md#517-when)) |
 | 12b | `when` on optionals and the `none` pattern | Nothing beyond `if` chains | Landed on 2026-12-20 ([section 5.17](../checker.md#517-when)) |
+| 12c | `is` takes every pattern that `when` takes: literals, ranges, alternatives, `none` | Nothing beyond comparisons | Done on 2026-12-20 ([section 5.17](../checker.md#517-when)): one function builds the test of a pattern for a branch of `when` and for `is` |
 | 13 | Literal types and anonymous unions | Union values by kind | |
 | 14 | Named unions | Tagged unions | |
 | 15 | Errors, part 1: `throw`, `throws`, `try`, `catch`, `do … catch` | Failure: handler blocks, exit 1 | |

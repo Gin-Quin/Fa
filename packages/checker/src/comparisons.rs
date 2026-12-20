@@ -1,10 +1,9 @@
-//! Comparisons: chains of comparisons and `is none`, and the conditions that they give the
-//! facts.
+//! Comparisons: chains of comparisons, and the conditions that they give the facts.
 
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{Block, ComparisonOperator, ExpressionKind, Statement, Type};
+use crate::checked::{ComparisonOperator, ExpressionKind, Type};
 use crate::codes;
 use crate::facts::{Condition, Side};
 use crate::intervals::Interval;
@@ -20,6 +19,16 @@ impl ComparisonOperator {
 			Self::LessOrEqual => "<=",
 			Self::Greater => ">",
 			Self::GreaterOrEqual => ">=",
+		}
+	}
+
+	/// `!=` for `==` and the reverse. An ordering has no opposite: with a float NaN, `a < b`
+	/// and `a >= b` are both false.
+	pub fn opposite_equality(self) -> Option<Self> {
+		match self {
+			Self::Equal => Some(Self::NotEqual),
+			Self::NotEqual => Some(Self::Equal),
+			_ => None,
 		}
 	}
 }
@@ -236,60 +245,6 @@ impl<'tree> Checker<'tree> {
 		let mut value = Value::new(kind, Type::Boolean, span).with(None, effects);
 		value.condition = condition;
 		Some(value)
-	}
-
-	/// `value is none` is `value == none`, and `is not none` is `!=`. On a value that is never
-	/// `none`, or always, the test is decided: never true is an error, always true a warning, and
-	/// its value is then `true` once the value is evaluated.
-	pub fn is_none(
-		&mut self,
-		body: &mut Body<'tree>,
-		value: usize,
-		negated: bool,
-		span: SourceSpan,
-	) -> Option<Value> {
-		let value = self.operand(body, value, Wants::Operand)?;
-		if let Type::Optional(_) = value.value_type() {
-			return self.none_test(value, negated, span);
-		}
-		let is_always_none = value.value_type() == Type::None;
-		let reason = if is_always_none {
-			"is always `none`"
-		} else {
-			"is never `none`"
-		};
-		let subject = self.subject(value.span());
-		if is_always_none == negated {
-			let message = format!("{subject} {reason}, so this test is never true");
-			self.error(codes::NEVER_MATCHES, message, span);
-			return None;
-		}
-		let message = format!("{subject} {reason}, so this test is always true: remove it");
-		self.warning(codes::ALWAYS_MATCHES, message, span);
-		let effects = value.effects;
-		let always = Value::new(ExpressionKind::Boolean(true), Type::Boolean, span);
-		let block = Block {
-			statements: vec![Statement::Expression(value.expression)],
-			result: Some(Box::new(always.expression)),
-		};
-		Some(Value::new(ExpressionKind::Do(block), Type::Boolean, span).with(None, effects))
-	}
-
-	/// A written presence test on an optional, or a test supplied by a pattern.
-	pub fn none_test(&mut self, value: Value, negated: bool, span: SourceSpan) -> Option<Value> {
-		if !matches!(value.value_type(), Type::Optional(_)) {
-			return Some(Value::boolean(
-				(value.value_type() == Type::None) != negated,
-				span,
-			));
-		}
-		let operator = if negated {
-			ComparisonOperator::NotEqual
-		} else {
-			ComparisonOperator::Equal
-		};
-		let none = Value::new(ExpressionKind::None, Type::None, span);
-		self.compared(vec![value, none], &[operator], span)
 	}
 
 	/// The operands of a chain of comparisons. One after the second runs only when the

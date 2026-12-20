@@ -90,10 +90,10 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `values.rs` | What checking an expression gives: its type, its interval, its condition and its effects, a block as a value, one way to a joined value, and what the place of an expression wants of it. |
 | `expressions.rs` | The dispatch over the kinds of expression, whether a value goes where a type is expected (an integer: whether it fits), literals, templates, names, and the read of a local narrowed by the facts. |
 | `arithmetic.rs` | Negation and the arithmetic operators, the type each result is checked against, the overflow verdict, and the divisor and exponent that the facts must prove valid. |
-| `comparisons.rs` | Chains of comparisons and `is none`, with the facts through a chain and the condition each comparison gives. |
-| `logic.rs` | `not`, `and`, `or` and `??`, with the facts through each, and the condition of an `if`, a `while`, an `assert` or a clause, with its two outcomes. |
+| `comparisons.rs` | Chains of comparisons, with the facts through a chain and the condition each comparison gives. |
+| `logic.rs` | `not` (the one negation of a Boolean), `and`, `or` and `??`, with the facts through each, and the condition of an `if`, a `while`, an `assert` or a clause, with its two outcomes. |
 | `branches.rs` | `do` blocks, `if`, as a statement or as a value, in one walk, and the join of the values of several ways. |
-| `when.rs` | The tests that patterns supply to an `if` chain and the values they cover. |
+| `when.rs` | The test of a pattern on a subject held once, which a branch of `when` and `is` both build, the values that patterns cover, and the `if` chain of a `when`. |
 | `integer_set.rs` | A set of integers held as sorted, disjoint intervals. |
 | `scopes.rs` | The state of one body: locals, scopes, the facts at the point reached, the rule of its `return`, the number of loops around the code. |
 | `facts.rs` | The facts of section 6: the value that each place names, the interval of each value and the bounds stated between two values, conditions, and the operations learn, prove, write and join, the two outcomes of a condition and what a loop keeps from one rehearsal to the next. |
@@ -116,7 +116,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-CMP-1` | `==`, `!=` or a comparison between two types. | Documented |
 | `E-CMP-2` | An ordering on a `Boolean` (it is checked before `E-CMP-1`). | Documented |
 | `E-CMP-3` | A chain that mixes directions. The parser reports chained `==` and `!=` with the same code. | Documented |
-| `E-CMP-7` | `is none` on a value that is never `none`, or `is not none` on a value of type `None`: the test is never true. | Documented |
+| `E-CMP-7` | An `is` test that the type of its subject decides as never true: `is none` on a value that is never `none`, `name is 0..5` on a `String`, `is not none` on a `None`, `flag is not true \| false`; and an alternative of `is` that the type excludes. | Documented |
 | `E-CONTRACT-1` | A call where a precondition is false or the facts do not prove it. | Decided |
 | `E-CONTRACT-2` | A construct outside the condition language of a clause or predicate. | Decided |
 | `E-CONTRACT-3` | A return where a guarantee is false or the facts do not prove it. | Decided |
@@ -169,9 +169,9 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-TUP-5` | Values separated by commas outside parentheses: `let pair = 1, 2`. | New |
 | `E-TYPE-1` | A value whose type is not the written one: declaration, assignment, argument, result, `return`. | Documented |
 | `E-WHEN-1` | A `when` leaves a possible value unhandled. | Documented |
-| `E-WHEN-3` | A pattern cannot match any value of the subject type. | Documented |
+| `E-WHEN-3` | A pattern of a `when` cannot match any value of the subject type. | Documented |
 | `E-WHEN-4` | A guard after a pattern. | Parser |
-| `E-WHEN-5` | A tuple pattern. | Documented |
+| `E-WHEN-5` | A tuple pattern, in a `when` or after `is`. | Documented |
 | `E-WHEN-6` | A binding on `else`. | Parser |
 | `E-WHEN-7` | A `when` without a subject. | Parser |
 | `E-WHEN-8` | An `else` before another branch. | Documented |
@@ -184,7 +184,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `FN061` | A parameter without a type. | Documented |
 | `FN064` | A call of a value that is not a function. | New |
 | `TY007` | A type name that does not exist, or a name of the prelude of level 0 that is not a type (`console`). | Documented |
-| `W-CMP-1` | `is not none` on a value that is never `none`, or `is none` on a value of type `None`: the test is always true. | Documented |
+| `W-CMP-1` | An `is` test that the type of its subject decides as always true: `is not none` on a value that is never `none`, `is none` on a `None`, `count is not "yes"` on an integer, `flag is true \| false`. | Documented |
 | `W-BOOL-1` | A condition of `if`, `while`, `assert`, `where` or `ensures` that the facts decide, a literal `true` or `false` included ([section 5.2](#52-facts-in-branches)). | Documented |
 | `W-OBJ-1` | A declaration or a field that writes its type, then a literal that writes it again: `let origin: Point = Point { … }`. | Documented |
 | `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_`. A top-level value is a module value, never reported. | Documented |
@@ -359,7 +359,7 @@ With `length: Integer<min = 0>`, the test `i < length - 1` proves `where i + 1 <
 
 **Decided for this slice.** The signature keeps the body with its parameters declared and its clauses learned. Checking the function starts from a copy. At a call the offset of an argument adds to the offset in the clause. An argument without a value in the facts contributes its interval alone. A Boolean comparison is a remembered test ([section 5.9](#59-a-test-that-the-facts-remember)). A later argument that writes a place leaves the earlier read intact.
 
-**Still missing.** A clause kept as written proves only an equal clause: `where a > 0 or b > 0` proves the same clause and not `where b > 0 or a > 0` ([section 5.9](#59-a-test-that-the-facts-remember)). Clauses on lambdas and function types, fields, `length`, patterns of `is` other than `none` and named constants stay at their later levels.
+**Still missing.** A clause kept as written proves only an equal clause: `where a > 0 or b > 0` proves the same clause and not `where b > 0 or a > 0` ([section 5.9](#59-a-test-that-the-facts-remember)). Clauses on lambdas and function types, fields, `length`, type and member patterns of `is` and named constants stay at their later levels.
 
 ### 5.7 `ensures`
 
@@ -623,7 +623,7 @@ The documentation is [optionals](../documentation/values/optionals.md) down to "
 | A `U?` where a `T?` is expected | When every `U` is a `T` by types alone: `Integer<min = 0, max = 9>?` goes into `Integer?`, not the reverse. |
 | Two ways of an `if`, a `do` or a `loop` value | When one gives `none` or an optional, the optional of what the other values give together: `if found { 5 } else { none }` is an `Integer?`, two `none` give `None`. With an expected type, that type. |
 | `==`, `!=` | An optional beside its inner type or beside another optional whose inner type compares, `none` beside an optional or `None`. An integer literal adapts beside an optional float. |
-| `value is none`, `value is not none` | `value == none` and `value != none`, the same node. |
+| `value is none`, `value is not none` | `value == none` and `value != none`, the same node, built by the test of the `none` pattern ([section 5.17](#517-when)). |
 | `console.log`, `console.error`, a template | Print the value of an optional, or `none`. |
 
 **Refused.**
@@ -635,14 +635,14 @@ The documentation is [optionals](../documentation/values/optionals.md) down to "
 | An optional as a condition (`if`, `while`, `assert`, `and`, `or`) | `E-BOOL-1`, which names the type |
 | `5 == none`, `"text" != none` | `E-CMP-1`, as `"text" == 5` |
 | An optional integer beside a float | `E-NUM-11` |
-| `is none` on a value that is never `none`, `is not none` on a `None` | `E-CMP-7`. The other way round, the test is always true: `W-CMP-1`, and its value is `true` once the value is evaluated |
+| `is none` on a value that is never `none`, `is not none` on a `None` | `E-CMP-7`. The other way round, the test is always true: `W-CMP-1`, and its value is `true` once the value is evaluated ([section 5.17](#517-when)) |
 | `let best = none` | `E-DECL-11` |
 | `Void?`, `Never?` | `E-OPT-9` |
-| `T \| None`, `?.`, `is` with another pattern | `E-LEVEL-1` (`??` arrived with [section 5.16](#516-narrowing-and-)) |
+| `T \| None`, `?.` | `E-LEVEL-1` (`??` arrived with [section 5.16](#516-narrowing-and-), the other patterns of `is` with [section 5.17](#517-when)) |
 
 **The checked program.** `Type` stays `Copy` and gains `None` and `Optional(TypeId)`. The inner type lives in `Program::types`, a store that holds each type once, so two optionals are the same type exactly when they are equal. It holds a type and reads it back, nothing more; objects, tuples and arrays will share it. `Checker::optional` is the one function that builds the optional of a type, in the normal form. `ExpressionKind::None` is the literal. A `T` that goes into a `T?` is stored as it is: no node wraps it, and the lowering writes a plain store, which the interpreter verifies ([lowering](lowering.md#3-expressions)).
 
-**Where an optional takes the path of any other value.** Declarations, assignments, arguments, results and branches go through `Checker::typed`, which checks the inner type through the same code as a plain value (`goes_into`, then `fits` for an integer). The literal, the destination of arithmetic and the join of two integer ways read the expected type through `Checker::wanted`, which gives the inner type of an optional. `is none` builds its two operands and goes through the comparison of `==`. A join strips `none` from each way and joins what remains with the join of plain values. The facts treat an optional like a string: no interval, no place, no condition, so a loop rehearses it as any other value. [Section 5.16](#516-narrowing-and-) gives the place of an optional its presence.
+**Where an optional takes the path of any other value.** Declarations, assignments, arguments, results and branches go through `Checker::typed`, which checks the inner type through the same code as a plain value (`goes_into`, then `fits` for an integer). The literal, the destination of arithmetic and the join of two integer ways read the expected type through `Checker::wanted`, which gives the inner type of an optional. `is none` is the test of the `none` pattern, which goes through the comparison of `==`. A join strips `none` from each way and joins what remains with the join of plain values. The facts treat an optional like a string: no interval, no place, no condition, so a loop rehearses it as any other value. [Section 5.16](#516-narrowing-and-) gives the place of an optional its presence.
 
 **Decided by Fable on 2026-12-20.**
 
@@ -659,13 +659,13 @@ The documentation is [optionals](../documentation/values/optionals.md) down to "
 
 **Decided while building it.**
 
-- **A test that is always true is `do { value; true }`.** The value is still evaluated, for its effects, and the test is the constant. The checked program gives it no interval, so an `if` on it reports `W-CMP-1` alone and not `W-BOOL-1` too: one problem, one diagnostic.
+- **A test that is always true is `do { value; true }`.** The value is still evaluated, for its effects, and the test is the constant. The checked program gives it no interval, so an `if` on it reports `W-CMP-1` alone and not `W-BOOL-1` too: one problem, one diagnostic. Since [section 5.17](#517-when) a value that is not a local is held in an unnamed local first, and the test is the constant `true` after it.
 - **An operand of type `None` counts as one that may be `none`**: `"a" + none` and `let count: Integer = absent`, with `absent: None`, are `E-OPT-1`; only the literal is `E-OPT-2`.
 - **`not` refuses an optional with `E-OPT-1`** and `and`, `or` with `E-BOOL-1`, as the decision says, though both read a Boolean: `not` is an operation, `and` and `or` are conditions.
 - **A join with an expected optional type takes that type.** Each way has already gone where it is expected, and an `Integer` literal joined with `none` would otherwise give an `Integer?` that a `UInt8?` refuses by types alone.
 - **The clauses test the operand of `is`.** At 8b the name of an optional parameter was refused. [Section 5.16](#516-narrowing-and-) admits tests of its presence.
 
-**Still missing.** `?.` (slice 10), `T | None` (slice 13), `when` on optionals (slice 12), and the patterns of `is` other than `none`. Narrowing and `??` are [section 5.16](#516-narrowing-and-).
+**Still missing.** `?.` (slice 10), `T | None` (slice 13), `when` on optionals (slice 12). The other patterns of `is` arrived with [section 5.17](#517-when). Narrowing and `??` are [section 5.16](#516-narrowing-and-).
 
 ### 5.16 Narrowing and `??`
 
@@ -715,7 +715,7 @@ The documentation is [optionals](../documentation/values/optionals.md) ("Narrowi
 
 **Still missing.** Only a read of a place narrows. Even with `ensures result is not none`, `filled(x) + 1` gets `E-OPT-1`. The checker accepts `let n = filled(x)` followed by `n + 1`. A call can already pass its result directly to an optional parameter that requires presence.
 
-Facts about what an optional holds (`if maybe == 42`, then `maybe` is 42), `?.`, `when` and the other patterns of `is` remain for later slices. A call that may replace the place ends a narrowing in the documentation; at this level an argument is a copy, so no call ends one.
+Facts about what an optional holds (`if maybe == 42` or `if maybe is 0..5`, then `maybe` is 42 or below 5) and `?.` remain for later slices; `when` and the other patterns of `is` are [section 5.17](#517-when), where a value pattern proves the optional present. A call that may replace the place ends a narrowing in the documentation; at this level an argument is a copy, so no call ends one.
 
 ### 5.17 `when`
 
@@ -774,7 +774,49 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 - **A subject of type `None`**, including an optional proved absent, is covered by `none` alone. When several cases are missing, the message names `none` first.
 - **A covered value pattern still checks against the inner type.** After `..` leaves only `none`, the right side of the next presence test is unreachable. Its generated comparisons still check their operands against the inner type.
 
-**Still missing.** Type and member patterns, bindings with `as`, and static values as patterns. A stored range and `is` with a range are separate work.
+**`is` with every pattern of `when` (12c).** The documentation is [pattern matching with `is`](../documentation/operations/logical.md#pattern-matching-with-is), [`is` versus `==`](../documentation/operations/logical.md#is-versus-), [the tests that narrow](../documentation/control-flow/conditionals.md#tests-that-narrow) and [matching a range](../documentation/values/ranges.md#matching-a-range).
+
+| Construct | Rule |
+| --- | --- |
+| `value is pattern` | The patterns of `when`: a literal, `none`, a range, alternatives of these. The test that a branch of `when` on `value` builds, a `Boolean` with its condition: a condition of `if`, `while`, `assert`, an operand of `and`, `or`, `not`, a value saved in a `let`. |
+| `value is not pattern` | `not (value is pattern)`; `not (a == b)` is written `a != b`, so `is not none` stays `!= none`. |
+| A local subject | Read under its own name: the facts of the test are about that local, so `score is 0..60` narrows `score`, `maybe is 0..5` proves `maybe` present, on both branches and after an early exit. |
+| Any other subject | Held in an unnamed local first, as for `when`: `find() is none \| 0` calls `find` once. |
+| A clause or a predicate | `name is pattern`, where `name` is a parameter or `result` and each alternative is an integer or Boolean literal or a range whose bounds the condition language takes: the comparisons it stands for. |
+
+| Refused | Code |
+| --- | --- |
+| A test that the type of the subject decides as never true: every alternative excluded (`3 is none`, `name is 0..5` on a `String`, a range on a float), or the type covered under `is not` (`flag is not true \| false`) | `E-CMP-7` |
+| The same decided as always true (`3 is not none`, `flag is true \| false`, `absent is none`, `byte is 0..` on a `UInt8`) | `W-CMP-1`, and the value is `true` after the subject |
+| One alternative excluded among others (`count is "yes" \| 1`) | `E-CMP-7` on that alternative |
+| A test that the facts decide | `W-BOOL-1` where it is a condition, once for the whole test |
+| A tuple pattern | `E-WHEN-5` |
+| A subject without a value | `E-DECL-9` |
+| In a clause: a string or float literal, `none` in an alternative, a subject that is not a name, an optional subject with a value pattern | `E-CONTRACT-2` |
+| A type or member pattern, a binding with `as`, `is in` | `E-LEVEL-1` |
+
+**The checked program.** Nothing new: `score is 0..60` is `0 <= score and score < 60`, and JavaScript writes `0 <= score && score < 60`. A subject that is not a local is a `Do` block that declares it and gives the test, as for `when`.
+
+**Decided by Fable on 2026-12-20.**
+
+- **`value is pattern` is the test that a `when` on `value` builds for that pattern**, and `is not` its negation. `pattern_test` in [`when.rs`](../packages/checker/src/when.rs) builds it, and a branch of `when` and `is` both call it: the code of `is none` that stood apart is gone, with the same checked program for a local subject.
+- **The subject is evaluated once.** `held_subject` reads a local under its own name and holds any other value in an unnamed local, for `when` and for `is`.
+- **A pattern that the type of the subject excludes**: `pattern_test` leaves the excluded alternatives to its caller. `when` reports `E-WHEN-3`; `is` keeps the two diagnostics of `is none`, `E-CMP-7` for never true and `W-CMP-1` for always true, each once.
+- **A test that the facts decide** warns as the condition written by hand warns, once, for the whole test.
+- **The value of `is` is a `Boolean`** like any other.
+- **In a clause or a predicate**, a literal or a range of literals is accepted: the condition language admits the comparisons it stands for with no new mechanism. A subject other than a name would need an unnamed local, a new mechanism, and keeps its refusal.
+- **Not in this task**: type and member patterns, a binding with `as`, `is in`.
+
+**Decided while building it.**
+
+- **A pattern that covers the whole type decides the test too**, by the same coverage that warns `W-WHEN-2` in a `when`: `flag is true | false` and `byte is 0..` on a `UInt8` are always true (`W-CMP-1`), as `n is Integer` is in the documentation. The decision by the type wins over the facts: `score is 0..60` warns `W-CMP-1` on an `Integer<min = 0, max = 9>`, `W-BOOL-1` on an `Integer` that the facts know between 0 and 9.
+- **An alternative excluded among others is an error under `is not` too**: it is code that never matches, as `E-WHEN-3` is in a `when`. Only a pattern excluded as a whole decides the test.
+- **`not` writes `not (a == b)` as `a != b`** and the reverse, for written code too. An ordering keeps its `not`: with a float NaN, `a < b` and `a >= b` are both false.
+- **A decided test on a local is the constant `true`** with no interval: reading a local has no effect, so `do { local; true }` was not needed.
+- **`E-WHEN-5` says "A pattern is never a tuple"**, for both constructs.
+- **The diagnostics of a branch of `when` run after its test**, in `branch_outcomes`, off the path of the recursion through a bound such as `(when … ).. =>`: the nested `when` of the depth tests fits the 2 MB test thread again only that way. `pattern_test` leaves in `Patterns` whether the pattern added values, so that it returns a plain value.
+
+**Still missing.** Type and member patterns, bindings with `as`, and static values as patterns. A stored range is `is in`. A redundant alternative of `is` (`maybe is none | none`) is not reported: `W-WHEN-1` speaks of a branch. A subject that is not a local loses the condition of the test outside its `Do` block, so `if f() is 0..5` decided by what `f` ensures does not warn `W-BOOL-1`; facts about what an optional holds wait with section 5.16.
 
 ### 5.18 Types and objects
 

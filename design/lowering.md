@@ -1,0 +1,129 @@
+# Lowering
+
+The lowering turns a [checked program](checker.md) into the [intermediate representation](intermediate-representation.md) (IR). It decides the order of evaluation, every temporary, every conversion and every runtime check. It decides nothing about the validity of the program: the checker did, and its answers are in the tree.
+
+The crate is `fa-lowering` (`packages/lowering`). It reads the checked program and never the syntax tree. Its result always passes the validator of the IR: a failure there is a bug of the lowering.
+
+## 1. Principles
+
+1. **The order of the source is the order of the statements.** Operands are evaluated from left to right, each one once.
+2. **A constant and a local are used where they are.** Only the result of an operation or of a call needs a temporary.
+3. **The last operation writes to the value the source names.** In `let total = a + b`, the addition goes to `total`, not to a temporary copied into it.
+4. **No optimization.** `1 + 2` is an `add`. The lowering never folds, never removes and never reorders.
+
+## 2. Names and types
+
+| Source | IR |
+| --- | --- |
+| A function | A function of the same name, in the order of the source |
+| The top-level statements | The function `%entry`, last |
+| A parameter, a `let`, a `mutable` | A local of the same name. When the function already has a local of this name, the next ones are `name.1`, `name.2`, … in the order of their declaration. |
+| An intermediate result | A temporary `%0`, `%1`, … numbered in the order of creation in the function, declared in the block that computes it |
+| A loop | A label `@0`, `@1`, … numbered in the order of the source in the function |
+| `Integer` | `Int53` for JavaScript, `Int64` for native code |
+| `Boolean`, `String`, no result | `Boolean`, `String`, `Void` |
+
+## 3. Expressions
+
+Each expression becomes statements, then an operand that holds its value.
+
+| Expression | Statements | Operand |
+| --- | --- | --- |
+| A literal | None | The constant |
+| A value | None | The local |
+| `-a` | `local %0: Int53 = negate(a)` | `%0` |
+| `a + b`, `a - b`, `a * b` | `local %0: Int53 = add(a, b)` | `%0` |
+| `a + b` on strings | `local %0: String = concatenate(a, b)` | `%0` |
+| `a == b`, `a < b` | `local %0: Boolean = equal(a, b)` | `%0` |
+| `not a` | `local %0: Boolean = not(a)` | `%0` |
+| `f(a, b)` with a result | `local %0: T = call f(a, b)` | `%0` |
+| `f(a, b)` without result | `call f(a, b)` | None |
+
+An arithmetic operation that the checker marks as possibly overflowing ends with `or stop "Integer" at line:column`. The place is the first character of the expression, both numbers counted from 1.
+
+**A chain of comparisons** tests each link only when the previous one is true. The middle operand is evaluated once.
+
+```
+-- a < b() <= c
+local %0: Int53 = call b()
+local %1: Boolean = less(a, %0)
+if %1 {
+	%1 = less_or_equal(%0, c)
+}
+```
+
+**`and` and `or`** evaluate their right side on one path only.
+
+```
+-- a and b()                        -- a or b()
+local %0: Boolean = a               local %0: Boolean = a
+if %0 {                             local %1: Boolean = not(%0)
+	%0 = call b()                   if %1 {
+}                                   	%0 = call b()
+                                    }
+```
+
+**A template** evaluates its parts in the written order. Each part that is not a string becomes text with `to_text` as soon as it is evaluated, then joins what precedes with `concatenate`. A template with one string part is that part. An empty template is `""`.
+
+```
+-- "fib({i}) = {fib(i)}"
+local %0: String = to_text(i)
+local %1: String = concatenate("fib(", %0)
+local %2: String = concatenate(%1, ") = ")
+local %3: Int53 = call fib(i)
+local %4: String = to_text(%3)
+local %5: String = concatenate(%2, %4)
+```
+
+**An `if` used as a value** declares a local without value, and each block assigns its result. A block that never completes assigns nothing.
+
+```
+-- if c { 1 } else { 2 }
+local %0: Int53
+if c {
+	%0 = 1
+} else {
+	%0 = 2
+}
+```
+
+## 4. Statements
+
+| Statement | IR |
+| --- | --- |
+| `let x = value`, `mutable x = value` | The statements of the value, whose last operation declares `x`: `local x: Int53 = add(a, b)` |
+| `x = value` | The statements of the value, whose last operation assigns `x` |
+| An expression | Its statements. A result that nobody reads still gets its temporary. |
+| `if c { … } else { … }` | `if c { … } else { … }` |
+| `loop { … }` | `loop @0 { … }` |
+| `while c { … }` | `loop @0 { local %0: Boolean = not(c)`, `if %0 { break @0 }`, then the body `}` |
+| `break`, `continue` | `break @0`, `continue @0` with the label of the innermost loop |
+| `return value` | The statements of the value, then `return operand` |
+| The result of the body of a function | The same as `return value` |
+
+A function that returns nothing and the entry end without `return`.
+
+**Writing to the named value.** A declaration receives the last operation of its value directly, whatever the value: an `if`, an `and`, an `or` or a chain use the declared local in place of their temporary, because the value cannot read a local that does not exist yet.
+
+An assignment receives it directly only when the value is one operation. An `if`, an `and`, an `or` or a chain goes through a temporary, then `x = %0`: the value may read `x` after its first step wrote it.
+
+```
+-- flag = other and flag
+local %0: Boolean = other
+if %0 {
+	%0 = flag
+}
+flag = %0
+```
+
+## 5. Tests
+
+A test is a Fa program and the IR text expected for it, for one target. The harness also checks that every result passes the validator, on every program the checker accepts in its own cases and in the [conformance programs](../conformance/README.md).
+
+## 6. Decisions
+
+Decided by Fable on 2026-12-20.
+
+- **`while` and `or` negate their test with `not`**, then use an `if` without `else`. The other form, an empty block followed by an `else`, saves one statement and reads worse.
+- **No constant folding in the lowering.** A dump shows what the source says, and the engines must run every operation anyway.
+- **A temporary for a result that nobody reads.** One rule for every call that returns a value. The JavaScript generator drops the name.

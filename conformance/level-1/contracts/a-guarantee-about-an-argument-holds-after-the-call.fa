@@ -1,0 +1,17 @@
+function checkSmall = (value: Integer)
+	ensures 0 <= value <= 200
+=> {
+	assert 0 <= value <= 200
+}
+
+function next = (value: Integer): UInt8 => {
+	checkSmall(value)
+	value + 1
+}
+
+console.log(next(41))
+console.log(next(254))
+-- prints: 42
+-- exit: 101
+-- stderr: stop: assertion failed
+-- stderr:   at a-guarantee-about-an-argument-holds-after-the-call.fa:4:2

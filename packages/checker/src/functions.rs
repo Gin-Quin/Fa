@@ -8,8 +8,8 @@ use crate::check::{Checker, checked_body};
 use crate::checked::{Builtin, Callee, ExpressionKind, Function, FunctionId, Type};
 use crate::codes;
 use crate::contracts::Clause;
-use crate::expressions::{Effects, Value, Wants};
-use crate::facts::Facts;
+use crate::expressions::{ConditionOf, Effects, Value, Wants};
+use crate::facts::{Facts, Side};
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind, LoopPass, ReturnRule};
 use crate::statements;
@@ -34,6 +34,7 @@ pub struct FunctionEntry<'tree> {
 struct Signature<'tree> {
 	start: Body<'tree>,
 	preconditions: Vec<Clause>,
+	guarantees: Vec<Clause>,
 	body: usize,
 }
 
@@ -139,14 +140,68 @@ impl<'tree> Checker<'tree> {
 		if is_refused {
 			return None;
 		}
-		let preconditions = self.preconditions(&mut start, signature.preconditions)?;
+		let preconditions =
+			self.clauses(&mut start, signature.preconditions, ConditionOf::Where)?;
+		let guarantees = match signature.postconditions.first() {
+			Some(&(span, _)) => {
+				let mut reading = start.clone();
+				self.declare_result(&mut reading, result, span)?;
+				let guarantees =
+					self.clauses(&mut reading, signature.postconditions, ConditionOf::Ensures)?;
+				// a parameter read only by a guarantee is used
+				for (parameter, read) in start.locals.iter_mut().zip(&reading.locals) {
+					parameter.is_read |= read.is_read;
+				}
+				guarantees
+			}
+			None => Vec::new(),
+		};
 		Some((
 			Signature {
 				start,
 				preconditions,
+				guarantees,
 				body: signature.body,
 			},
 			result,
+		))
+	}
+
+	/// Declares `result` after the parameters, for the guarantees of a function that returns a
+	/// value of a written type: its value is the next one, the one a call gives after its
+	/// arguments. A parameter can't take its name.
+	fn declare_result(
+		&mut self,
+		body: &mut Body<'tree>,
+		result: ResultState,
+		span: SourceSpan,
+	) -> Option<()> {
+		let clash = match result {
+			ResultState::Known(result) if result != Type::Void => body
+				.declare("result", span, LocalKind::Parameter, Some(result))
+				.err(),
+			_ => body.lookup("result"),
+		};
+		let Some(parameter) = clash else {
+			return Some(());
+		};
+		let span = body.local(parameter)?.name_span;
+		self.error(
+			codes::DECLARED_TWICE,
+			"`result` is the value that the function returns in an `ensures`: give this parameter another name",
+			span,
+		);
+		None
+	}
+
+	/// The name, the number of parameters and the guarantees of the function being checked.
+	pub fn guarantees(&self) -> Option<(&'tree str, usize, &[Clause])> {
+		let entry = self.functions.get(self.caller?)?;
+		let signature = entry.signature.as_ref()?;
+		Some((
+			entry.name,
+			signature.start.locals.len(),
+			&signature.guarantees,
 		))
 	}
 
@@ -218,7 +273,7 @@ impl<'tree> Checker<'tree> {
 		let parameter_count = body.locals.len();
 		let wants = match body.return_rule {
 			ReturnRule::Written(Type::Void) => Wants::Discard,
-			ReturnRule::Written(result) => Wants::Type(result),
+			ReturnRule::Written(result) => Wants::Result(result),
 			_ if matches!(syntax::view(self.tree, body_index), View::Block(_)) => Wants::Discard,
 			_ => Wants::Any,
 		};
@@ -226,6 +281,11 @@ impl<'tree> Checker<'tree> {
 		// Inference checks a body once, even when its caller is rehearsing a loop.
 		let loops = std::mem::take(&mut self.loops);
 		let block = statements::function_body(self, &mut body, body_index, wants);
+		// an end without a value returns too, when it is reached
+		if !matches!(wants, Wants::Result(_)) && body.facts.is_reached() {
+			let end = self.span(body_index).end;
+			self.prove_guarantees(&body, None, SourceSpan::new(end.saturating_sub(1), end));
+		}
 		let result = match (&block, result) {
 			(_, ResultState::Failed) | (None, _) => None,
 			(Some(block), ResultState::Known(expected)) => {
@@ -330,19 +390,24 @@ impl<'tree> Checker<'tree> {
 				_ => values = None,
 			}
 		}
-		let value_type = match callee? {
-			Callee::Builtin(_) => Some(Type::Void),
-			Callee::Function(function) => {
-				self.function_call(function, span, arguments, &body.facts, values.as_deref())
-			}
+		let called = match callee? {
+			Callee::Builtin(_) => Some((Type::Void, None)),
+			Callee::Function(function) => self.function_call(
+				function,
+				span,
+				arguments,
+				&mut body.facts,
+				values.as_deref(),
+			),
 		};
 		let kind = ExpressionKind::Call {
 			callee: callee?,
 			arguments: values?.into_iter().map(|value| value.expression).collect(),
 		};
-		let mut value = Value::new(kind, value_type?, span);
+		let (value_type, result) = called?;
+		let mut value = Value::new(kind, value_type, span);
 		value.effects = effects.then(Effects::effect(false, true));
-		Some(value)
+		Some(value.named(result))
 	}
 
 	fn argument(
@@ -448,16 +513,17 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// Check the argument count and preconditions before inferring the result if needed.
-	/// A refused function reports nothing more.
+	/// Check the argument count and preconditions, learn the guarantees, then infer the result
+	/// if needed. The result type comes with the value of the call when the guarantees make
+	/// one. A refused function reports nothing more.
 	fn function_call(
 		&mut self,
 		function: FunctionId,
 		span: SourceSpan,
 		arguments: &[usize],
-		facts: &Facts,
+		facts: &mut Facts,
 		values: Option<&[Value]>,
-	) -> Option<Type> {
+	) -> Option<(Type, Option<Side>)> {
 		let entry = self.functions.get(function.0 as usize)?;
 		let (name, result, is_checked) = (entry.name, entry.result, entry.is_checked);
 		let signature = entry.signature.as_ref()?;
@@ -478,27 +544,10 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		if !signature.preconditions.is_empty()
-			&& let Some(values) = values
-		{
-			// Only integer and Boolean parameters receive values in the signature's facts.
-			let sides: Vec<_> = values
-				.iter()
-				.filter(|value| Interval::of_type(value.value_type()).is_some())
-				.map(Value::side)
-				.collect();
-			let errors: Vec<_> = signature
-				.preconditions
-				.iter()
-				.filter_map(|clause| clause.failure(self.tree, name, facts, &sides))
-				.collect();
-			if !errors.is_empty() {
-				for message in errors {
-					self.error(codes::UNPROVED_PRECONDITION, message, span);
-				}
-				return None;
-			}
-		}
+		let value = match values {
+			Some(values) => self.call_clauses(function, facts, values, span)?,
+			None => None,
+		};
 		if result == ResultState::Pending && !is_checked {
 			// one level deeper: a chain of inferred functions nests like code
 			let inferring = self.inferring.replace(name);
@@ -511,9 +560,51 @@ impl<'tree> Checker<'tree> {
 		// an inferred result still pending is on a cycle of calls: its call stays silent, and
 		// the function gets `EFF020` at the end
 		match self.functions.get(function.0 as usize)?.result {
-			ResultState::Known(result) => Some(result),
+			ResultState::Known(result) => Some((result, value)),
 			ResultState::Pending | ResultState::Failed => None,
 		}
+	}
+
+	/// Proves the preconditions with the values of the arguments, then learns the guarantees.
+	/// The value of the call is `result`, the value after those of the parameters: a new value
+	/// of the caller, when the function guarantees something and returns an integer or a
+	/// `Boolean`. `None` after reporting a precondition that the call does not prove.
+	fn call_clauses(
+		&mut self,
+		function: FunctionId,
+		facts: &mut Facts,
+		values: &[Value],
+		span: SourceSpan,
+	) -> Option<Option<Side>> {
+		let entry = self.functions.get(function.0 as usize)?;
+		let (name, signature) = (entry.name, entry.signature.as_ref()?);
+		// Only integer and Boolean parameters receive values in the signature's facts.
+		let mut sides: Vec<_> = values
+			.iter()
+			.filter(|value| Interval::of_type(value.value_type()).is_some())
+			.map(Value::side)
+			.collect();
+		let failures: Vec<_> = signature
+			.preconditions
+			.iter()
+			.filter_map(|clause| clause.failure(self.tree, facts, &sides))
+			.collect();
+		if !failures.is_empty() {
+			self.report(failures, name, ConditionOf::Where, span);
+			return None;
+		}
+		let mut value = None;
+		if let ReturnRule::Written(result) = signature.start.return_rule
+			&& let Some(range) = Interval::of_type(result)
+			&& !signature.guarantees.is_empty()
+		{
+			value = Some(facts.new_value(range));
+			sides.extend(value);
+		}
+		for clause in &signature.guarantees {
+			*facts = clause.learned(facts, &sides);
+		}
+		Some(value.map(|side| facts.resolve(side)))
 	}
 }
 

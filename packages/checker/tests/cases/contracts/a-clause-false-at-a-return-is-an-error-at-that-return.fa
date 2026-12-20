@@ -1,0 +1,8 @@
+function positive = (value: Integer): Integer
+	ensures result > 0
+=> {
+	if value > 0 { return value }
+	-1 -- error: E-CONTRACT-3
+}
+
+console.log(positive(2))

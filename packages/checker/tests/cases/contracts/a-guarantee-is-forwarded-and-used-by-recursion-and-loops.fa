@@ -1,0 +1,30 @@
+function natural = (value: Integer): Integer
+	ensures result >= 0
+=> if value < 0 { 0 } else { value }
+
+function forwarded = (value: Integer): Integer
+	ensures result >= 0
+=> natural(value)
+
+function steps = (n: Integer): Integer
+	where n >= 0
+	ensures result >= 0
+=> {
+	if n == 0 { return 0 }
+	let rest = steps(n - 1)
+	if rest > 1000 { return rest }
+	rest + 1
+}
+
+function total = (limit: Integer<min = 0, max = 10>) => {
+	mutable index = 0
+	while index < limit {
+		let value: Integer<min = 0> = natural(index - 5)
+		console.log(value)
+		index += 1
+	}
+}
+
+console.log(forwarded(-1))
+console.log(steps(4))
+total(10)

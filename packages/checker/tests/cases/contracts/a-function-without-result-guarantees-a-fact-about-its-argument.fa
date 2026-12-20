@@ -1,0 +1,28 @@
+function checkPositive = (value: Integer)
+	ensures value > 0
+=> {
+	assert value > 0
+}
+
+function unchecked = (value: Integer)
+	ensures value > 0
+=> {
+	console.log(value)
+} -- error: E-CONTRACT-3
+
+function early = (value: Integer)
+	ensures value > 0
+=> {
+	if value > 0 { return }
+	return -- error: E-CONTRACT-3
+}
+
+function show = (value: Integer) => {
+	checkPositive(value)
+	let positive: Integer<min = 1> = value
+	console.log(positive)
+}
+
+show(1)
+unchecked(1)
+early(1)

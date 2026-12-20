@@ -109,8 +109,9 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-CMP-3` | A chain that mixes directions. The parser reports chained `==` and `!=` with the same code. | Documented |
 | `E-CONTRACT-1` | A call where a precondition is false or the facts do not prove it. | Decided |
 | `E-CONTRACT-2` | A construct outside the condition language of a clause. | Decided |
+| `E-CONTRACT-3` | A return where a guarantee is false or the facts do not prove it. | Decided |
 | `E-DECL-1` | A name that nothing declares. | Documented |
-| `E-DECL-2` | A name declared twice in one scope, a parameter given twice, a top-level value named like a function. | Documented |
+| `E-DECL-2` | A name declared twice in one scope, a parameter given twice, a top-level value named like a function, a parameter named `result` on a function with an `ensures`. | Documented |
 | `E-DECL-3` | An assignment to a `let`, a parameter or a function. | Documented |
 | `E-DECL-9` | A value without type (`Void`) given a name, or `Void` written as the type of a value. | Documented |
 | `E-DECL-10` | A declaration without a value. | Documented |
@@ -137,7 +138,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `FN061` | A parameter without a type. | Documented |
 | `FN064` | A call of a value that is not a function. | New |
 | `TY007` | A type name that does not exist, or a name of the prelude of level 0 that is not a type (`console`). | Documented |
-| `W-BOOL-1` | A condition of `if`, `while`, `assert` or `where` that the facts decide, a literal `true` or `false` included ([section 5.2](#52-facts-in-branches)). | Documented |
+| `W-BOOL-1` | A condition of `if`, `while`, `assert`, `where` or `ensures` that the facts decide, a literal `true` or `false` included ([section 5.2](#52-facts-in-branches)). | Documented |
 | `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_`. A top-level value is a module value, never reported. | Documented |
 | `W-DO-1` | A value computed without effect, then dropped: an expression statement, or the end of a block whose value is dropped. | Documented |
 
@@ -305,7 +306,35 @@ With `length: Integer<min = 0>`, the test `i < length - 1` proves `where i + 1 <
 
 **Decided for this slice.** The signature keeps the body with its parameters declared and its clauses learned. Checking the function starts from a copy. At a call the offset of an argument adds to the offset in the clause. An argument without a value in the facts contributes its interval alone, including a Boolean comparison. A later argument that writes a place leaves the earlier read intact.
 
-**Still missing.** A join can lose the alternatives of an `or`, so the same clause in a caller need not prove it. Keeping tests as written comes later. `ensures`, `predicate`, clauses on lambdas and function types, fields, `length`, `is` and named constants stay at their later levels.
+**Still missing.** A join can lose the alternatives of an `or`, so the same clause in a caller need not prove it. Keeping tests as written comes later. `predicate`, clauses on lambdas and function types, fields, `length`, `is` and named constants stay at their later levels.
+
+### 5.7 `ensures`
+
+The design is [section 6.7](#67-contracts), the mirror of [section 5.6](#56-where). The documentation is [after a call](../documentation/functions/contracts.md#after-a-call), [signatures](../documentation/functions/contracts.md#signatures) and [what the compiler proves](../documentation/functions/contracts.md#what-the-compiler-proves).
+
+**Accepted.**
+
+| Construct | Rule |
+| --- | --- |
+| An `ensures` on a function of the file | Read after the `where` clauses, in a copy of the body of the signature where `result` is declared after the parameters with the written result type. Each clause knows the `where` clauses and the earlier `ensures`. The copy is dropped: the body of the function does not see `result`. A parameter read only by an `ensures` counts as used. |
+| A condition | The language of [section 5.6](#56-where), with `result`. |
+| A clause the facts decide | `W-BOOL-1` advises removing a redundant clause or tells that no return can satisfy it. |
+| A value that the function returns | The value of a `return`, the final expression, and each arm of an `if` that is itself returned. Each guarantee is proved with the parameters for themselves and the value for `result`. The `if` proves nothing itself. Otherwise `E-CONTRACT-3` at that value. |
+| A `return` without value, the end of a body without value | When the function has no result value, each guarantee is proved there, when that point is reached. |
+| A call | After the `where` clauses are proved, the value of the call is a new value of the caller, known by its result type, when the function has guarantees and returns an integer or a `Boolean`. Each guarantee is learned with the sides of the arguments and that value. A value named by the call keeps what was learned. |
+
+With `maximum` of the documentation, `let count: Integer<min = 0> = maximum(0, input)` needs no check: the call learns `result >= 0`.
+
+**The checked program.** Its shape stays the same. A guarantee leaves no expression or statement. The [lowering example](../packages/lowering/tests/programs/ensures.ir) shows the addition after the call without a stop.
+
+**Decided for this slice.**
+
+- **`result` exists only where the documentation gives it.** An `ensures` that names `result` on a function without a written result type, or with `Void`, gets `E-DECL-1`: no `result` is declared. A parameter named `result` on a function with an `ensures` gets `E-DECL-2`, with or without a result value, and a local of the body can still take the name.
+- **The expected type carries the leaf.** `Wants::Result` is the expected type of a returned value: an `if` hands it to its arms, a block to its last expression, and any other expression proves the guarantees once it has its type. A value with a type error proves nothing more.
+- **The messages mirror `E-CONTRACT-1`.** “This return does not prove `ensures result >= 0`, which `natural` guarantees: test it first or `assert` it”, and “This return breaks …: it is always false here”. The end of a body without value points at its closing brace.
+- **A call that guarantees nothing makes no value**, and a call of a function whose result is inferred learns its guarantees about the arguments only: it has no `result`.
+
+**Still missing.** The facts of a true `or` are a join: `ensures result == a or result == b` teaches a caller the interval that holds both, and not the alternative. `old`, `new`, `mutates`, optionals, fields, `predicate` and clauses on lambdas and function types stay at their later levels.
 
 ## 6. Facts and contracts
 
@@ -364,7 +393,7 @@ The body being checked holds the facts at the point reached. Checking a statemen
 
 | Construct | Facts |
 | --- | --- |
-| A parameter, the result of a call | The range of its type. |
+| A parameter, the result of a call | The range of its type. The result of a call of a function with guarantees is a new value, about which the call learns them. |
 | `let`, `mutable`, an assignment | The place names the value of the expression: the same value plus a constant for a copy or an exact offset (`x += 1` included), a new value with the interval of the expression otherwise. |
 | `if` | The condition gives two sets of facts. Each block starts with its own, and their ends are joined. |
 | `return`, `break`, `continue`, a `loop` without `break` | The code after it is not reached, so the join after an early exit keeps the other path alone. |
@@ -398,12 +427,13 @@ A signature is the types of a function and two lists of conditions: its `where` 
 | --- | --- |
 | The signature | A body that holds the parameters reads each `where` like an `assert`: a clause is typed like any condition, and the next one is read knowing it. The signature keeps each condition, and that body. |
 | The start of the body | A copy of the body of the signature: the parameters are the same values, and the clauses are already learned. |
-| Each `return`, the final expression, the end of a block without value | Prove each `ensures`, with `result` standing for the value returned. A returned `if` is proved branch by branch, each with its own facts. |
+| The signature, after its `where` | A copy of that body, where `result` is declared after the parameters, reads each `ensures` the same way. The signature keeps each condition. |
+| Each `return`, the final expression, the end of a function without result value when it is reached | Prove each `ensures`, with `result` standing for the value returned. A returned `if` is proved branch by branch, each with its own facts. |
 | A call, once its arguments are bound | Prove each `where`, with the side of each argument in place of the value of its parameter: the false outcome of the condition is never reached. One that is not proved is an error at the call. |
-| After the call | Learn each `ensures` about the value of the call and the arguments. |
+| After the call | Learn each `ensures` about the arguments and the value of the call, which is a new value of the caller. |
 | A `predicate` | A function of result `Boolean` whose signature also holds the condition of its body. A call of it is an ordinary call that gives this condition, with the arguments in place of the parameters, where a call of a function gives a Boolean that says nothing. In a clause, it gives the condition and no call. |
 
-A clause is never run. Its offsets are numbers, not operations: `where i + 1 < length` writes the bound `i − length <= −2` and no addition. The body of a `predicate` is code, so each of its operations must be proved exact.
+A clause is never run, so reading it makes no value: the values of a signature are its integer and Boolean parameters, in their order, then `result`. A call gives the sides of its arguments and the value of the call in that order, and a return gives the parameters themselves and the value returned. Its offsets are numbers, not operations: `where i + 1 < length` writes the bound `i − length <= −2` and no addition. The body of a `predicate` is code, so each of its operations must be proved exact.
 
 ### 6.8 What the later stages receive
 

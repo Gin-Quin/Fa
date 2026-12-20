@@ -1,0 +1,29 @@
+function maximum = (a: Integer, b: Integer): Integer
+	ensures result >= a
+	ensures result >= b
+	ensures result == a or result == b
+=> if a < b { b } else { a }
+
+function count = (input: Integer): Integer<min = 0> => maximum(0, input)
+
+function declared = (input: Integer) => {
+	let count: Integer<min = 0> = maximum(0, input)
+	console.log(count)
+}
+
+function related = (input: Integer, other: Integer) => {
+	let larger = maximum(input, other)
+	assert larger >= other -- warning: W-BOOL-1
+	assert larger < input -- warning: W-BOOL-1
+	console.log(larger)
+}
+
+function unknown = (input: Integer) => {
+	let count: Integer<min = 0> = input -- error: E-NUM-14
+	console.log(count)
+}
+
+console.log(count(-3))
+declared(-3)
+related(1, 2)
+unknown(1)

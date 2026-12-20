@@ -1,0 +1,22 @@
+function clamped = (value: Integer): Integer
+	ensures 0 <= result <= 100
+=> {
+	if value < 0 { return 0 }
+	if value > 100 {
+		return 100
+	}
+	value
+}
+
+function careless = (value: Integer): Integer
+	ensures 0 <= result <= 100
+=> {
+	if value < 0 { return 0 }
+	if value > 100 {
+		return value -- error: E-CONTRACT-3
+	}
+	value
+}
+
+console.log(clamped(150))
+console.log(careless(150))

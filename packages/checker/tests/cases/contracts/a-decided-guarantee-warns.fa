@@ -1,0 +1,12 @@
+function small = (value: UInt8): UInt8
+	ensures result >= 0 -- warning: W-BOOL-1
+	ensures result > 300 -- warning: W-BOOL-1
+=> value -- error: E-CONTRACT-3
+
+function known = (value: Integer): Integer
+	where value > 0
+	ensures value > 0 -- warning: W-BOOL-1
+=> value
+
+console.log(small(1))
+console.log(known(1))

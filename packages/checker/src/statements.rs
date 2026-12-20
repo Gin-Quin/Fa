@@ -546,10 +546,14 @@ fn return_statement<'tree>(
 	value: Option<usize>,
 ) -> Checked {
 	let wants = match body.return_rule {
-		ReturnRule::Written(expected) if expected != Type::Void => Wants::Type(expected),
+		ReturnRule::Written(expected) if expected != Type::Void => Wants::Result(expected),
 		_ => Wants::Value,
 	};
 	let checked = value.map(|value| checker.operand(body, value, wants));
+	// a function with a result proves its guarantees at the value returned
+	if value.is_none() && wants == Wants::Value {
+		checker.prove_guarantees(body, None, span);
+	}
 	body.facts.never_reached();
 	let leaves = Effects::effect(false, false);
 	match (body.return_rule, checked) {

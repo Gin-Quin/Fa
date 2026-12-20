@@ -18,6 +18,8 @@ pub const MIXED_CHAIN: &str = "E-CMP-3";
 pub const UNPROVED_PRECONDITION: &str = "E-CONTRACT-1";
 /// A construct outside the condition language of a contract.
 pub const INVALID_CLAUSE: &str = "E-CONTRACT-2";
+/// A return that does not prove a guarantee.
+pub const UNPROVED_GUARANTEE: &str = "E-CONTRACT-3";
 
 /// A name that is not declared.
 pub const UNDECLARED: &str = "E-DECL-1";

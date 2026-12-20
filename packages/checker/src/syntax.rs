@@ -335,11 +335,12 @@ fn declared_name(node: &Node) -> Option<Name> {
 	}
 }
 
-/// A function declaration with its preconditions in source order.
+/// A function declaration with its clauses, each kind in source order.
 pub struct Signature<'tree> {
 	pub parameters: &'tree [usize],
 	pub result_type: Option<usize>,
 	pub preconditions: Vec<(SourceSpan, usize)>,
+	pub postconditions: Vec<(SourceSpan, usize)>,
 	pub body: usize,
 }
 
@@ -364,16 +365,15 @@ pub fn signature(
 	let Node::ArrowFunction { signature, body } = arrow else {
 		return refuse("a function declared with another function", 2);
 	};
-	let mut preconditions = Vec::new();
+	let (mut preconditions, mut postconditions) = (Vec::new(), Vec::new());
 	for &clause in &signature.clauses {
-		let Node::ContractClause {
-			kind: ContractKind::Where,
-			condition,
-		} = node(tree, clause)
-		else {
-			return refuse("an `ensures` clause", 1);
-		};
-		preconditions.push((span(tree, clause), *condition));
+		if let Node::ContractClause { kind, condition } = node(tree, clause) {
+			let clauses = match kind {
+				ContractKind::Where => &mut preconditions,
+				ContractKind::Ensures => &mut postconditions,
+			};
+			clauses.push((span(tree, clause), *condition));
+		}
 	}
 	if *is_async || signature.is_async {
 		refuse("an `async` function", 5)
@@ -391,6 +391,7 @@ pub fn signature(
 		Ok(Signature {
 			parameters: &signature.parameters,
 			preconditions,
+			postconditions,
 			result_type: signature.return_type_expression,
 			body: *body,
 		})

@@ -1,0 +1,18 @@
+function natural = (value: Integer): Integer
+	where value >= 0
+	ensures result >= 0
+=> value
+
+function successor = (value: Integer): Integer
+	where value < 100
+	ensures result == value + 1
+=> value + 1
+
+function wrong = (value: Integer): Integer
+	where value < 100
+	ensures result == value + 1
+=> value -- error: E-CONTRACT-3
+
+console.log(natural(3))
+console.log(successor(3))
+console.log(wrong(3))

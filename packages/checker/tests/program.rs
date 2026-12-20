@@ -576,3 +576,21 @@ fn a_failed_precondition_quotes_the_clause_and_points_at_the_call() {
 		"This call breaks `where i >= 0`, which `next` asks for: it is always false here"
 	);
 }
+
+#[test]
+fn a_failed_guarantee_quotes_the_clause_and_points_at_the_return() {
+	let signature = "function natural = (_i: Integer): Integer ensures result >= 0 =>";
+	let (text, message) = pointed_text(&format!("{signature} _i\n"));
+	assert_eq!(text, "_i");
+	assert_eq!(
+		message,
+		"This return does not prove `ensures result >= 0`, which `natural` guarantees: test it first or `assert` it"
+	);
+
+	let (text, message) = pointed_text(&format!("{signature} {{\n\treturn -1\n}}\n"));
+	assert_eq!(text, "-1");
+	assert_eq!(
+		message,
+		"This return breaks `ensures result >= 0`, which `natural` guarantees: it is always false here"
+	);
+}

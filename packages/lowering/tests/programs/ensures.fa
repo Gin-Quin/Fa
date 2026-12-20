@@ -1,0 +1,7 @@
+function percent = (value: Integer): Integer
+	ensures 0 <= result <= 100
+=> if value < 0 { 0 } else if value > 100 { 100 } else { value }
+
+function next = (value: Integer): Integer => percent(value) + 1
+
+console.log(next(150))

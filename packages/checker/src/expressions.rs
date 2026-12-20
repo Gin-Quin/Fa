@@ -87,6 +87,15 @@ impl Value {
 		}
 	}
 
+	/// The value that the facts know as `side`, when they know one.
+	pub fn named(mut self, side: Option<Side>) -> Self {
+		if let Some(side) = side {
+			self.interval = Some(side.interval);
+			self.origin = side.origin;
+		}
+		self
+	}
+
 	/// What a `Boolean` says when it is true: its own condition, or else that it is 1.
 	pub fn condition(&self) -> Condition {
 		let own = self.condition.clone();
@@ -175,6 +184,19 @@ pub enum Wants {
 	Operand,
 	/// A value of this type.
 	Type(Type),
+	/// A value of this type that the function returns: each value that an `if` does not hand
+	/// to its arms proves the guarantees of the function.
+	Result(Type),
+}
+
+impl Wants {
+	/// What the place wants of a value, besides the guarantees.
+	fn value(self) -> Wants {
+		match self {
+			Wants::Result(expected) => Wants::Type(expected),
+			wants => wants,
+		}
+	}
 }
 
 /// Where the condition appears, for the advice when the facts decide it.
@@ -184,6 +206,7 @@ pub enum ConditionOf {
 	While,
 	Assert,
 	Where,
+	Ensures,
 }
 
 /// The interval of an integer or a `Boolean`: the one known, or else the range of its type.
@@ -289,26 +312,51 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let span = self.span(index);
 		let value = self.nested(span, 1, |checker| checker.expression(body, index, wants))?;
-		if let Wants::Type(expected) = wants
+		self.typed(body, value, wants, accepts_void)
+	}
+
+	/// The value, when it has the type expected. A value that the function returns, unless an
+	/// `if` hands it to its arms, proves the guarantees of the function.
+	fn typed(
+		&mut self,
+		body: &Body<'tree>,
+		value: Value,
+		wants: Wants,
+		accepts_void: bool,
+	) -> Option<Value> {
+		let is_void = value.value_type() == Type::Void;
+		if let Wants::Type(expected) = wants.value()
 			&& value.effects.completes
-			&& !(accepts_void && value.value_type() == Type::Void)
+			&& !(accepts_void && is_void)
 			&& value.value_type() != expected
 		{
-			if let (Type::Integer(expected), Type::Integer(_)) = (expected, value.value_type()) {
-				return self
-					.fits(&value.expression, value.interval, expected)
-					.then_some(value);
+			let fits = match (expected, value.value_type()) {
+				(Type::Integer(expected), Type::Integer(_)) => {
+					self.fits(&value.expression, value.interval, expected)
+				}
+				_ => {
+					self.error(
+						codes::TYPE_MISMATCH,
+						format!(
+							"Expected {} here, but this is {}",
+							self.describe(expected),
+							self.describe(value.value_type())
+						),
+						value.span(),
+					);
+					false
+				}
+			};
+			if !fits {
+				return None;
 			}
-			self.error(
-				codes::TYPE_MISMATCH,
-				format!(
-					"Expected {} here, but this is {}",
-					self.describe(expected),
-					self.describe(value.value_type())
-				),
-				value.span(),
-			);
-			return None;
+		}
+		if matches!(wants, Wants::Result(_))
+			&& value.effects.completes
+			&& !is_void
+			&& !matches!(value.expression.kind, ExpressionKind::If { .. })
+		{
+			self.prove_guarantees(body, Some(value.side()), value.span());
 		}
 		Some(value)
 	}
@@ -624,7 +672,7 @@ impl<'tree> Checker<'tree> {
 		operands: &[&Expression],
 		span: SourceSpan,
 	) -> Option<IntegerType> {
-		match wants {
+		match wants.value() {
 			Wants::Type(Type::Integer(expected)) => return Some(expected),
 			Wants::Operand | Wants::Discard => return Some(self.integer()),
 			_ => {}
@@ -1033,6 +1081,8 @@ impl<'tree> Checker<'tree> {
 				(ConditionOf::Assert, false) => "the program always stops here",
 				(ConditionOf::Where, true) => "remove this `where` clause",
 				(ConditionOf::Where, false) => "no call can satisfy this `where` clause",
+				(ConditionOf::Ensures, true) => "remove this `ensures` clause",
+				(ConditionOf::Ensures, false) => "no return can satisfy this `ensures` clause",
 				_ => "remove the test",
 			};
 			self.warning(
@@ -1086,7 +1136,7 @@ impl<'tree> Checker<'tree> {
 		last_else: Option<usize>,
 		wants: Wants,
 	) -> Option<Value> {
-		let needs_else = matches!(wants, Wants::Value | Wants::Type(_));
+		let needs_else = matches!(wants.value(), Wants::Value | Wants::Type(_));
 		let branch_wants = if last_else.is_none() && !needs_else {
 			Wants::Discard
 		} else {
@@ -1217,7 +1267,7 @@ impl<'tree> Checker<'tree> {
 		then_body: usize,
 		else_body: usize,
 	) -> Option<IntegerType> {
-		if let Wants::Type(Type::Integer(expected)) = wants {
+		if let Wants::Type(Type::Integer(expected)) = wants.value() {
 			return Some(expected);
 		}
 		for (branch, other) in branches {

@@ -1,0 +1,17 @@
+function maximum = (a: Integer, b: Integer): Integer
+	ensures result >= a
+	ensures result >= b
+	ensures result == a or result == b
+=> if a < b { b } else { a }
+
+function swapped = (a: Integer, b: Integer): Integer
+	ensures result >= a
+	ensures result >= b
+=> if a < b {
+	a -- error: E-CONTRACT-3
+} else {
+	b -- error: E-CONTRACT-3
+}
+
+console.log(maximum(1, 2))
+console.log(swapped(1, 2))

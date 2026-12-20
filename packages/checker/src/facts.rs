@@ -225,6 +225,14 @@ impl Facts {
 		Origin { value, offset: 0 }
 	}
 
+	/// A new value known by its interval: the value of a call that guarantees something of it.
+	pub fn new_value(&mut self, interval: Interval) -> Side {
+		Side {
+			interval,
+			origin: Some(self.fresh(interval)),
+		}
+	}
+
 	fn origin(&mut self, side: Side) -> Origin {
 		self.resolve(side)
 			.origin
@@ -269,7 +277,9 @@ impl Facts {
 		}
 	}
 
-	fn resolve(&self, side: Side) -> Side {
+	/// The side with the interval that the facts give it now, or its interval alone when they no
+	/// longer know its value.
+	pub fn resolve(&self, side: Side) -> Side {
 		match side.origin {
 			Some(origin) if self.intervals.contains_key(&origin.value) => Side {
 				interval: self.interval_of(origin),

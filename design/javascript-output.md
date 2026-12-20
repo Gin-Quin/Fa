@@ -71,6 +71,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `loop @0 { … }` | `while (true) { … }` |
 | `break @0`, `continue @0` | `break;`, `continue;` when the label is the innermost loop. Otherwise the loop is labeled `loop0:` and the statement names it. |
 | `return x` | `return x;` |
+| `stop "assertion failed" at 5:3` | `$stop("assertion failed", "main.fa:5:3");` |
 | `add`, `subtract` without check | `a + b`, `a - b` |
 | `multiply` without check | `a * b + 0` |
 | `negate` without check | `0 - a` |
@@ -95,13 +96,32 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 
 ### 3.4 Checks and stops
 
+A `stop` statement calls `$stop` with the reason as written and the place in the source file of the function. Like a `return`, it ends its block. The call can stand at the top level.
+
+```js
+function $stop(reason, place) {
+	console.error(`stop: ${reason}\n  at ${place}`);
+	process.exit(101);
+}
+```
+
+In a module with both a `stop` statement and checked arithmetic, `$overflow` gives the same helper the reason for the stop.
+
+```js
+function $overflow(exact, type, place) {
+	$stop(`integer overflow: ${exact} doesn't fit in ${type}`, place);
+}
+```
+
+When only arithmetic can stop the program at a source location, the printer puts the body of `$stop` directly in `$overflow`.
+
 An operation without `or stop` is written without a check: the proof that it fits is the checker's, and only the interpreter verifies it.
 
 An operation with `or stop` checks the inclusive range of the local receiving the result, on declaration or assignment. The type name on the operation is for the message alone. For example, an addition into `Integer<0, 200>` can say `or stop "Score"`. The call is `$add(score, step, "Score", "main.fa:5:6", 0, 200)`.
 
 The helper computes with numbers. Every integer in the destination range is exact, and rounding a result outside the safe integers cannot bring it back inside. On failure the helper recomputes the exact result with `BigInt` for the [two lines of the stop](intermediate-representation.md#33-stops). The program exits with status 101.
 
-A helper has two forms. When all checked additions in the module go to `Int53`, the generator writes the original helper.
+An arithmetic helper has two forms. Here all checked additions go to `Int53` and the module has no `stop` statement.
 
 ```js
 function $add(left, right, type, place) {

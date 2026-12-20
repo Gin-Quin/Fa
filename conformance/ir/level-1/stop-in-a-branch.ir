@@ -1,0 +1,21 @@
+-- prints: before
+-- exit: 101
+-- stderr: stop: expected "é" at 100%
+-- stderr:   at check.fa:8:13
+file "main.fa"
+entry main
+
+function main(): Void {
+	call console.log("before")
+	local result: Int53 = call check(false)
+	call console.log(result)
+}
+
+file "check.fa"
+function check(valid: Boolean): Int53 {
+	if valid {
+		return 1
+	} else {
+		stop "expected \"é\" at 100%" at 8:13
+	}
+}

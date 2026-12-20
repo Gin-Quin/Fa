@@ -1,0 +1,22 @@
+-- prints: 1
+-- exit: 101
+-- stderr: stop: assertion failed
+-- stderr:   at main.fa:5:3
+file "main.fa"
+entry main
+
+function %stop(number: Int53): Int53 {
+	local %0: Boolean = greater(number, 0)
+	if %0 {
+		return number
+	}
+	stop "assertion failed" at 5:3
+}
+
+function main(): Void {
+	local %0: Int53 = call %stop(1)
+	call console.log(%0)
+	local %1: Int53 = subtract(1, 1) or stop "Integer" at 9:8
+	local %2: Int53 = call %stop(%1)
+	call console.log(%2)
+}

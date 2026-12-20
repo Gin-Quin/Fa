@@ -1,15 +1,16 @@
-//! Helpers for arithmetic and the limits of the engine.
+//! Helpers for arithmetic, stops and the limits of the engine.
 
 use crate::tree::Helper;
 
-/// The names in the order of [`Helper`], followed by the shared arithmetic stop and the handler
+/// The names in the order of [`Helper`], followed by the stops and the handler
 /// of the limits of the engine.
-pub const NAMES: [&str; 6] = [
+pub const NAMES: [&str; 7] = [
 	"$add",
 	"$subtract",
 	"$multiply",
 	"$negate",
 	"$overflow",
+	"$stop",
 	"$limit",
 ];
 
@@ -17,11 +18,33 @@ pub fn name(helper: Helper) -> &'static str {
 	NAMES[helper as usize]
 }
 
-pub const OVERFLOW: &str = "function $overflow(exact, type, place) {
-	console.error(`stop: integer overflow: ${exact} doesn't fit in ${type}\\n  at ${place}`);
-	process.exit(101);
+/// When only arithmetic can stop, the reporting code goes directly in `$overflow`.
+pub fn overflow(calls_stop: bool) -> String {
+	let reason = "integer overflow: ${exact} doesn't fit in ${type}";
+	if !calls_stop {
+		return report("$overflow(exact, type, place)", reason);
+	}
+	format!(
+		"function $overflow(exact, type, place) {{
+	$stop(`{reason}`, place);
+}}
+"
+	)
 }
-";
+
+pub fn stop() -> String {
+	report("$stop(reason, place)", "${reason}")
+}
+
+fn report(signature: &str, reason: &str) -> String {
+	format!(
+		"function {signature} {{
+	console.error(`stop: {reason}\\n  at ${{place}}`);
+	process.exit(101);
+}}
+"
+	)
+}
 
 pub const LIMIT: &str = r#"function $limit(error) {
 	if (!(error instanceof RangeError)) {

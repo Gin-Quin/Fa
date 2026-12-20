@@ -42,6 +42,12 @@ impl Display for Quoted<'_> {
 	}
 }
 
+impl Display for Location {
+	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		write!(output, "{}:{}", self.line, self.column)
+	}
+}
+
 impl Display for Overflow {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		if let Self::Stop {
@@ -49,13 +55,7 @@ impl Display for Overflow {
 			location,
 		} = self
 		{
-			write!(
-				output,
-				" or stop {} at {}:{}",
-				Quoted(type_name),
-				location.line,
-				location.column
-			)?;
+			write!(output, " or stop {} at {location}", Quoted(type_name))?;
 		}
 		Ok(())
 	}
@@ -163,6 +163,9 @@ impl Printer<'_> {
 			Statement::Continue(label) => write!(output, "continue @{}", label.0),
 			Statement::Return(None) => output.write_str("return"),
 			Statement::Return(Some(operand)) => write!(output, "return {}", self.operand(operand)),
+			Statement::Stop { reason, location } => {
+				write!(output, "stop {} at {location}", Quoted(reason))
+			}
 		}
 	}
 

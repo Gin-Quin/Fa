@@ -1,0 +1,6 @@
+-- error: 6:1: expected an unsigned 32-bit number, found "}"
+file "test.fa"
+entry main
+function main(): Void {
+	stop "oops" at 5:
+}

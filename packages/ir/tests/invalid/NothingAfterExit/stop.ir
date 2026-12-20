@@ -1,0 +1,7 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	stop "assertion failed" at 5:3
+	call console.log()
+}

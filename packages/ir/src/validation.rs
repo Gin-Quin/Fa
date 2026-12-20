@@ -267,8 +267,9 @@ impl<'program> Validator<'program, '_> {
 			}
 			Statement::Return(value) => {
 				self.return_value(value.as_ref());
-				self.flow.return_from_function();
+				self.flow.mark_unreachable();
 			}
+			Statement::Stop { .. } => self.flow.mark_unreachable(),
 		}
 	}
 

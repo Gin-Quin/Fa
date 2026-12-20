@@ -90,6 +90,7 @@ pub enum Callee {
 		helper: Helper,
 		explicit_bounds: bool,
 	},
+	Stop,
 	/// The global `String`, which converts without any effect.
 	String,
 }

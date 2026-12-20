@@ -1,0 +1,22 @@
+file "test.fa"
+entry main
+
+function number(ready: Boolean): Int8 {
+	if ready {
+		return 7
+	} else {
+		stop "expected \"ready\"" at 5:3
+	}
+}
+
+function main(): Void {
+	local stop: Boolean
+	stop = false
+	local result: Int8
+	if stop {
+		stop "assertion failed" at 9:2
+	} else {
+		result = call number(true)
+	}
+	call console.log(result)
+}

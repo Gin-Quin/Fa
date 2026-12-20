@@ -103,7 +103,7 @@ fn collect_operands<'program>(block: &'program Block, operands: &mut Vec<&'progr
 			}
 			Statement::Loop { body, .. } => collect_operands(body, operands),
 			Statement::Return(value) => operands.extend(value),
-			Statement::Break(_) | Statement::Continue(_) => {}
+			Statement::Break(_) | Statement::Continue(_) | Statement::Stop { .. } => {}
 		}
 	}
 }

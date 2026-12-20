@@ -1,0 +1,6 @@
+-- error: 5:7: expected a string, found "at"
+file "test.fa"
+entry main
+function main(): Void {
+	stop at 5:3
+}

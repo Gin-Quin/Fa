@@ -282,6 +282,10 @@ impl<'text> Parser<'text> {
 				Ok(Statement::Return(None))
 			}
 			"return" => Ok(Statement::Return(Some(self.operand()?))),
+			"stop" => Ok(Statement::Stop {
+				reason: self.take().string()?,
+				location: self.location()?,
+			}),
 			"" => Err(keyword.expected("\"}\"")),
 			_ => Err(keyword.expected("a statement")),
 		}
@@ -410,15 +414,18 @@ impl<'text> Parser<'text> {
 			return Ok(Overflow::Impossible);
 		}
 		self.require("stop")?;
-		let type_name = self.take().string()?;
+		Ok(Overflow::Stop {
+			type_name: self.take().string()?,
+			location: self.location()?,
+		})
+	}
+
+	fn location(&mut self) -> Parsed<Location> {
 		self.require("at")?;
 		let line = self.number()?;
 		self.require(":")?;
 		let column = self.number()?;
-		Ok(Overflow::Stop {
-			type_name,
-			location: Location { line, column },
-		})
+		Ok(Location { line, column })
 	}
 }
 

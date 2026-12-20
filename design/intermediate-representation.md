@@ -134,7 +134,7 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 | Assign | `x = value` | The local takes a new value. |
 | Call | `call name(a, b)` | Call a function whose result is `Void`. |
 | If | `if c { … } else { … }` | Run one of the two blocks. `c` is a Boolean operand. An empty `else` is not written. |
-| Loop | `loop @0 { … }` | Run the block again and again. Only `break` and `return` leave it. |
+| Loop | `loop @0 { … }` | Run the block again and again. Only a `break` targeting this loop resumes execution just after it. |
 | Break | `break @0` | Leave the enclosing loop that has this label. |
 | Continue | `continue @0` | Start the next round of the enclosing loop that has this label. |
 | Return | `return x`, `return` | Leave the function, with its result when it has one. |

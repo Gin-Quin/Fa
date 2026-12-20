@@ -1,0 +1,11 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+}
+
+function number(): Int8 {
+	if true {
+		stop "assertion failed" at 5:3
+	}
+}

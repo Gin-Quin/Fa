@@ -124,7 +124,15 @@ impl Translator<'_> {
 				self.returns = true;
 				tree::Statement::Return(value.as_ref().map(|value| self.operand(value)))
 			}
+			Statement::Stop { reason, location } => tree::Statement::Expression(Expression::Call {
+				callee: tree::Callee::Stop,
+				arguments: vec![Expression::String(reason.clone()), self.place(*location)],
+			}),
 		}
+	}
+
+	fn place(&self, location: Location) -> Expression {
+		Expression::String(format!("{}:{location}", self.function.file))
 	}
 
 	fn value(&mut self, local: LocalId, value: &Value) -> Expression {
@@ -226,12 +234,8 @@ impl Translator<'_> {
 		type_name: &str,
 		location: Location,
 	) -> Expression {
-		let place = format!(
-			"{}:{}:{}",
-			self.function.file, location.line, location.column
-		);
 		arguments.push(Expression::String(type_name.to_string()));
-		arguments.push(Expression::String(place));
+		arguments.push(self.place(location));
 		let Type::Integer(range) = self.function.local(local).value_type else {
 			unreachable!("arithmetic requires an integer destination");
 		};

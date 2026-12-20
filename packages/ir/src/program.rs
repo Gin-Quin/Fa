@@ -261,4 +261,8 @@ pub enum Statement {
 	Break(Label),
 	Continue(Label),
 	Return(Option<Operand>),
+	Stop {
+		reason: String,
+		location: Location,
+	},
 }

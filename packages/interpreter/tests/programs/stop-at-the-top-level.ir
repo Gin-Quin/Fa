@@ -1,0 +1,9 @@
+-- exit: 101
+-- stderr: stop: assertion failed
+-- stderr:   at main.fa:5:3
+file "main.fa"
+entry main
+
+function main(): Void {
+	stop "assertion failed" at 5:3
+}

@@ -1,0 +1,33 @@
+-- prints: before
+-- prints: inside 1
+-- prints: inside 2
+-- stderr: checking
+-- exit: 101
+-- stderr: stop: expected "one"
+-- stderr:   at check.fa:12:7
+file "main.fa"
+entry main
+
+function main(): Void {
+	call console.log("before")
+	local number: Int53 = 1
+	loop @0 {
+		call check(number)
+		number = add(number, 1)
+		local done: Boolean = greater(number, 2)
+		if done {
+			break @0
+		}
+	}
+	call console.log("after")
+}
+
+file "check.fa"
+function check(number: Int53): Void {
+	call console.log("inside", number)
+	local wrong: Boolean = not_equal(number, 1)
+	if wrong {
+		call console.error("checking")
+		stop "expected \"one\"" at 12:7
+	}
+}

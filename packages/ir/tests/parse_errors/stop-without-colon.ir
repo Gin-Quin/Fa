@@ -1,0 +1,6 @@
+-- error: 5:19: expected ":", found "3"
+file "test.fa"
+entry main
+function main(): Void {
+	stop "oops" at 5 3
+}

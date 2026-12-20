@@ -10,8 +10,8 @@ use std::rc::Rc;
 use std::thread;
 
 use fa_ir::{
-	BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Label, LocalId, Operand,
-	Overflow, Program, Statement, Type, UnaryOperator, Value,
+	BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Label, LocalId, Location,
+	Operand, Overflow, Program, Statement, Type, UnaryOperator, Value,
 };
 
 const MAXIMUM_DEPTH: usize = 20_000;
@@ -266,6 +266,7 @@ impl<'run> Frame<'run, '_> {
 				let value = value.as_ref().map(|operand| self.read(operand));
 				return Ok(Flow::Return(value.transpose()?));
 			}
+			Statement::Stop { reason, location } => return Err(self.stop(reason, *location)),
 		}
 		Ok(Flow::Completed)
 	}
@@ -380,12 +381,17 @@ impl<'run> Frame<'run, '_> {
 			&& let Type::Integer(range) = self.function.local(local).value_type
 			&& !range.contains(result)
 		{
-			return Err(self.run.stop(format_args!(
-				"integer overflow: {result} doesn't fit in {type_name}\n  at {}:{}:{}",
-				self.function.file, location.line, location.column
-			)));
+			let reason = format_args!("integer overflow: {result} doesn't fit in {type_name}");
+			return Err(self.stop(reason, *location));
 		}
 		Ok(Datum::Integer(result))
+	}
+
+	fn stop(&self, reason: impl Display, location: Location) -> i32 {
+		self.run.stop(format_args!(
+			"{reason}\n  at {}:{location}",
+			self.function.file
+		))
 	}
 }
 

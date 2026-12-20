@@ -1,0 +1,6 @@
+-- error: 5:14: expected "at", found "5"
+file "test.fa"
+entry main
+function main(): Void {
+	stop "oops" 5:3
+}

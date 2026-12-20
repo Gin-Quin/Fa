@@ -12,7 +12,7 @@ pub(super) struct Flow {
 	scope: Vec<LocalId>,
 	parents: Vec<Parent>,
 	assigned: Assigned,
-	/// The code after this point is never reached: a jump or a return came before it.
+	/// No path reaches the next statement.
 	unreachable: bool,
 }
 
@@ -81,7 +81,7 @@ impl Flow {
 		!self.unreachable
 	}
 
-	pub fn return_from_function(&mut self) {
+	pub fn mark_unreachable(&mut self) {
 		self.unreachable = true;
 	}
 

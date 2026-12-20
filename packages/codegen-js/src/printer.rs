@@ -28,6 +28,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		names,
 		output: String::new(),
 		helpers: BTreeMap::new(),
+		calls_stop: false,
 		function: module.top_level.id,
 		assigned: Vec::new(),
 		loops: Vec::new(),
@@ -55,7 +56,10 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		for (helper, bounded) in printer.helpers {
 			sections.push(helpers::text(helper, bounded));
 		}
-		sections.push(helpers::OVERFLOW.to_string());
+		sections.push(helpers::overflow(printer.calls_stop));
+	}
+	if printer.calls_stop {
+		sections.push(helpers::stop());
 	}
 	if module.catch_limits {
 		sections.push(helpers::LIMIT.to_string());
@@ -70,6 +74,7 @@ struct Printer<'program> {
 	output: String,
 	/// The helpers the program calls, each with whether one of its calls passes bounds.
 	helpers: BTreeMap<Helper, bool>,
+	calls_stop: bool,
 	/// The function whose statements are printed, with the locals it assigns again and the
 	/// labels of the loops around the current statement.
 	function: FunctionId,
@@ -282,6 +287,10 @@ impl Printer<'_> {
 			} => {
 				*self.helpers.entry(helper).or_default() |= explicit_bounds;
 				helpers::name(helper)
+			}
+			Callee::Stop => {
+				self.calls_stop = true;
+				"$stop"
 			}
 			Callee::String => "String",
 		};

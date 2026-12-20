@@ -200,3 +200,27 @@ What the slices taught:
 - **The next engineer reads the last slice.** Two faults of the optionals in the checker were found by the engineer of narrowing, reading the code: integer arithmetic written into an optional local, and the arguments of a call matched with the parameters of a clause by the types of the arguments.
 
 The workspace passes 739 tests.
+
+## 2026-12-20 — `when`, objects and tuples reach the language
+
+Seven slices landed: `when` on values and on optionals, object types with their literals, fields, equality and printing, the presence of an optional in contracts, and tuples in the IR and the two engines.
+
+**`when`.** `when status is { "ready" => …, "done" | "failed" => …, else => … }` matches literals, ranges, alternatives and `none`. A missing value is an error that names it (`` `5` is not handled ``), and a branch that adds nothing is a warning.
+
+**Objects.** `type Point = { x: Integer, y: Integer }`, `Point { x = 3, y = 4 }`, `point.x`, `line.start.x += 1` on a `mutable`, `{ name, age }` for `{ name = name, age = age }`. An object is a value: a changed copy leaves the original. Two objects compare deeply and print as `{ x = 3, y = 4 }`.
+
+**Contracts.** `where value is not none` and `ensures result is not none` are proved and learned like the other clauses.
+
+**Tuples.** The IR and both engines run `(Int53, String)`, `pair[0]` and `(1, "one")`. JavaScript writes arrays.
+
+What the slices taught:
+
+- **A new construct that is an old one written differently needs nothing below the checker.** A `when` is an `if` chain: its literal is `subject == literal`, its range two comparisons joined by `and`, its alternatives an `or`. The facts, the joins, the lowering, the IR and the engines did not change, and a branch narrows exactly as the `if` written by hand does. The only new knowledge is coverage: a set of integers that each pattern takes from.
+- **A new kind of value should take the path of the others, and the review should count the lines where it does not.** Objects in the checker go through the rule of an argument for a field of a literal, the rule of a declaration for a field without a type, the refusal of an optional operand for a field read. Equality and printing then needed no code: the checker lifted two refusals, 24 lines fewer than before.
+- **Naming is enough to make a second type out of the first.** A tuple is a record whose fields are named `0`, `1`, …. Places, value semantics, equality, the promises that the interpreter verifies and the sharing rule of JavaScript apply as they are. Only the written forms differ, each at the one place where the form of a record is written: the type, a step of a path, the printed value, the array of JavaScript.
+- **The presence of an optional reached the contracts with the rule of an `if`.** A clause tests an optional parameter against `none` by the same condition. An argument contributes its presence, so a plain value proves `where value is not none` and `none` refutes it.
+- **Only a read of a place narrows, and that leaves two gaps.** With `ensures result is not none`, `find(1) + 1` is still refused, where `let found = find(1)` then `found + 1` is accepted. A field of an optional field is not narrowed either: only a local has a place in the facts. Both wait for a general rule rather than a patch.
+- **An engineer who stops is worth more than one who works around.** The engineer of structural records was told to stop if a shared object could be seen. It stopped on the first program, with five lines of IR: the presented JavaScript folded a temporary literal into its copy and dropped the copy, though the literal still held a record shared with another local. The defect was on `main` since the sharing rule, with identical types too, and no test showed it. The copy of a literal now goes to each record that it holds.
+- **A large file is split when nobody is in it.** `expressions.rs` had grown to 2,055 lines. It was cut into six modules by theme in one move, in the minutes when no task touched the checker, and checked by a diff that shows moved lines only.
+
+The workspace passes 746 tests.

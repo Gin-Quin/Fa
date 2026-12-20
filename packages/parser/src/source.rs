@@ -13,23 +13,29 @@ impl SourceSpan {
 #[derive(Debug, Clone)]
 pub struct SourceMap {
 	pub line_starts: Vec<usize>,
+	/// The offset of each byte that continues a character of several bytes, in order.
+	continuations: Vec<usize>,
 }
 
 impl SourceMap {
 	pub fn new(text: &str) -> Self {
 		let mut line_starts = vec![0];
+		let mut continuations = Vec::new();
 		for (index, byte) in text.bytes().enumerate() {
 			if byte == b'\n' {
 				line_starts.push(index + 1);
+			} else if byte & 0b1100_0000 == 0b1000_0000 {
+				continuations.push(index);
 			}
 		}
-		SourceMap { line_starts }
+		SourceMap {
+			line_starts,
+			continuations,
+		}
 	}
 
-	pub fn from_line_starts(line_starts: Vec<usize>) -> Self {
-		SourceMap { line_starts }
-	}
-
+	/// The line and the column of a byte offset, both counted from 0. A column counts
+	/// characters: a letter with an accent is one column, whatever its number of bytes.
 	pub fn line_col(&self, offset: usize) -> Option<(usize, usize)> {
 		let line_index = match self.line_starts.binary_search(&offset) {
 			Ok(index) => index,
@@ -37,7 +43,10 @@ impl SourceMap {
 			Err(index) => index - 1,
 		};
 		let line_start = *self.line_starts.get(line_index)?;
-		Some((line_index, offset.saturating_sub(line_start)))
+		let continuations_before =
+			|offset: usize| self.continuations.partition_point(|&byte| byte < offset);
+		let continuations = continuations_before(offset) - continuations_before(line_start);
+		Some((line_index, offset - line_start - continuations))
 	}
 
 	pub fn span_to_line_col(&self, span: SourceSpan) -> Option<((usize, usize), (usize, usize))> {

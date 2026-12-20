@@ -79,3 +79,13 @@ fn second_error_at_the_same_position_is_dropped() {
 	let tree = parse("let 1 = 2");
 	assert_eq!(tree.diagnostics.len(), 1);
 }
+
+#[test]
+fn a_column_counts_characters_and_not_bytes() {
+	let map = SourceMap::new("é = \"日本\" + x\nñ");
+	// `x` follows three characters of two or three bytes each
+	assert_eq!(map.line_col("é = \"日本\" + ".len()), Some((0, 11)));
+	assert_eq!(map.line_col("é".len()), Some((0, 1)));
+	// the next line starts again at zero
+	assert_eq!(map.line_col("é = \"日本\" + x\nñ".len()), Some((1, 1)));
+}

@@ -1,0 +1,10 @@
+-- The column of a stop counts characters: `é`, `日` and `本` are one column each.
+function join = (text: String, value: Integer): String => "{text} {value}"
+let value = largest()
+console.log(join("é", value))
+-- prints: é 9007199254740991
+console.log(join("é日本", value + 1))
+-- exit: 101
+-- stderr: stop: integer overflow: 9007199254740992 doesn't fit in Integer
+-- stderr:   at a-place-counts-characters.fa:6:25
+function largest = (): Integer => 9_007_199_254_740_991

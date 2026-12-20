@@ -239,18 +239,21 @@ impl Datum<'_> {
 		if fields.is_empty() {
 			return output.write_str("{}");
 		}
-		output.write_str("{ ")?;
+		let tuple = fa_ir::is_tuple(fa_ir::field_names(fields));
+		output.write_str(if tuple { "(" } else { "{ " })?;
 		for (index, (field, value)) in fields.iter().zip(&record.value).enumerate() {
 			if index > 0 {
 				output.write_str(", ")?;
 			}
-			write!(output, "{} = ", field.name)?;
+			if !tuple {
+				write!(output, "{} = ", field.name)?;
+			}
 			match value {
 				Self::Text(text) => fa_ir::quoted_string(&text.value).fmt(output)?,
 				other => other.show(output, Some(&field.value_type))?,
 			}
 		}
-		output.write_str(" }")
+		output.write_str(if tuple { ")" } else { " }" })
 	}
 
 	fn compare(&self, other: &Self, test: fn(Ordering) -> bool) -> bool {

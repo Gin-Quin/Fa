@@ -1,0 +1,29 @@
+file "main.fa"
+entry main
+
+function divide(a: Int53, b: Integer<1, 100>): (Int53, Int53) {
+	local %0: Int53 = floor_divide(a, b)
+	local %1: Int53 = floor_remainder(a, b)
+	local result: (Int53, Int53) = record(%0, %1)
+	return result
+}
+
+function main(): Void {
+	local pair: (Int53, String) = record(1, "one")
+	local first: Int53 = pair[0]
+	pair[1] = "two"
+	local point: { x: Int53, y: Int53 } = record(3, 4)
+	local entry: (String, { x: Int53, y: Int53 }) = record("origin", point)
+	entry[1].x = 5
+	local line: { name: String, ends: ((Int53, Int53), (Int53, Int53)?)? } = record("diagonal", none)
+	local start: (Int53, Int53) = record(0, 0)
+	local inner: ((Int53, Int53), (Int53, Int53)?) = record(start, start)
+	line.ends = inner
+	line.ends[1][0] = 7
+	local start.1: (Int53, Int53) = line.ends[0]
+	local x: Int53 = start.1[1]
+	local maybe: (Int53, Boolean?)? = none
+	local same: Boolean = equal(maybe, none)
+	local quotient: (Int53, Int53) = call divide(17, 5)
+	call console.log(first, x, same, quotient, entry)
+}

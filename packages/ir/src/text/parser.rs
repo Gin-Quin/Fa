@@ -211,6 +211,23 @@ impl<'text> Parser<'text> {
 				}
 				Ok(Type::Record(fields))
 			}
+			// A tuple is the record whose fields are named by their positions. One item parses,
+			// for the validator to refuse it (`ValidRecord`).
+			"(" => {
+				let mut fields = Vec::new();
+				loop {
+					let value_type = self.value_type()?;
+					fields.push(Field {
+						name: fields.len().to_string(),
+						value_type,
+					});
+					if !self.consume(",") {
+						break;
+					}
+				}
+				self.require(")")?;
+				Ok(Type::Record(fields))
+			}
 			"Float64" => Ok(Type::Float64),
 			"Boolean" => Ok(Type::Boolean),
 			"String" => Ok(Type::String),
@@ -341,13 +358,14 @@ impl<'text> Parser<'text> {
 		// A numeric suffix belongs to the local name, as in point.1.x.
 		let end = token
 			.text
-			.match_indices('.')
+			.match_indices(['.', '['])
 			.map(|(index, _)| index)
-			.find(|index| {
-				!token.text[index + 1..].starts_with(|first: char| first.is_ascii_digit())
+			.find(|&index| {
+				token.text[index..].starts_with('[')
+					|| !token.text[index + 1..].starts_with(|first: char| first.is_ascii_digit())
 			})
 			.unwrap_or(token.text.len());
-		let (name, path) = token.text.split_at(end);
+		let (name, mut path) = token.text.split_at(end);
 		let (local, mut current) = self
 			.locals
 			.get(name)
@@ -355,21 +373,30 @@ impl<'text> Parser<'text> {
 			.ok_or_else(|| token.error(format!("unknown local {name:?}")))?;
 		let mut place = Place::from(local);
 		token.position.column = token.position.column.saturating_add(end as u32);
-		for name in path.split('.').skip(1) {
-			token.position.column = token.position.column.saturating_add(1);
+		// Each step is written as `step` writes it: `.x` into an object, `[0]` into a tuple.
+		while !path.is_empty() {
+			let length = path[1..]
+				.find(['.', '['])
+				.map_or(path.len(), |index| index + 1);
+			let (written, rest) = path.split_at(length);
 			let field = match current.present() {
-				Some(Type::Record(fields)) => fields
-					.iter()
-					.enumerate()
-					.find(|(_, field)| field.name == name),
+				Some(Type::Record(fields)) => (0..fields.len())
+					.find(|&index| step(fields, index) == written)
+					.map(|index| (index, &fields[index])),
 				_ => None,
 			};
+			let name = written.strip_prefix('.').unwrap_or(written);
+			token.position.column = token
+				.position
+				.column
+				.saturating_add((written.len() - name.len()) as u32);
 			let Some((index, field)) = field else {
 				return Err(token.error(format!("unknown field {name:?} in {current}")));
 			};
 			place.path.push(index);
 			token.position.column = token.position.column.saturating_add(name.len() as u32);
 			current = &field.value_type;
+			path = rest;
 		}
 		Ok(place)
 	}
@@ -395,7 +422,7 @@ impl<'text> Parser<'text> {
 				Constant::Float64(Float64::new(value))
 			}
 			_ if numeric => Constant::Integer(self.integer()?),
-			text if token.is_name() || is_reserved(text) || text.contains('.') => {
+			text if token.is_name() || is_reserved(text) || text.contains(['.', '[']) => {
 				return Ok(Operand::Place(self.place()?));
 			}
 			_ => return Err(token.expected("an operand")),

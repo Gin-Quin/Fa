@@ -1,0 +1,51 @@
+-- Two tuples are equal when each pair of items is: a float item follows IEEE 754 (`NaN` is unequal
+-- to itself, the two zeros are equal), a nested tuple compares item by item, and an optional
+-- tuple equals `none` only when it is absent.
+-- prints: true false
+-- prints: false true
+-- prints: false true
+-- prints: true false
+-- prints: false true
+-- prints: true false
+-- prints: false true
+-- prints: true false true
+-- prints: false true false
+file "tuples.fa"
+entry main
+
+function compare(a: (Int8, String, (Float64, Boolean)), b: (Int53, String, (Float64, Boolean))): Void {
+	local same: Boolean = equal(a, b)
+	local different: Boolean = not_equal(a, b)
+	call console.log(same, different)
+}
+
+function optional(a: (Int53, String)?, b: (Int53, String)): Void {
+	local same: Boolean = equal(a, b)
+	local missing: Boolean = equal(a, none)
+	local present: Boolean = not_equal(none, a)
+	call console.log(same, missing, present)
+}
+
+function main(): Void {
+	local inner: (Float64, Boolean) = record(0.0, true)
+	local a: (Int8, String, (Float64, Boolean)) = record(1, "one", inner)
+	local b: (Int53, String, (Float64, Boolean)) = record(1, "one", inner)
+	call compare(a, b)
+	b[0] = 2
+	call compare(a, b)
+	b[0] = 1
+	b[1] = "two"
+	call compare(a, b)
+	b[1] = "one"
+	b[2][0] = -0.0
+	call compare(a, b)
+	b[2][1] = false
+	call compare(a, b)
+	b[2][1] = true
+	call compare(a, a)
+	a[2][0] = NaN
+	call compare(a, a)
+	local pair: (Int53, String) = record(1, "one")
+	call optional(pair, pair)
+	call optional(none, pair)
+}

@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local pair: (Int8, Int8) = record(1, 2)
+	local triple: (Int8, Int8, Int8) = record(1, 2, 3)
+	local result: Boolean = equal(pair, triple)
+}

@@ -1,0 +1,9 @@
+-- exit: 70
+-- stderr: internal error: none is outside (Int53, Int53) (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local line: ((Int53, Int53)?, Int53) = record(none, 0)
+	call console.log(line[0][1])
+}

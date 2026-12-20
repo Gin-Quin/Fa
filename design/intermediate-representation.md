@@ -80,6 +80,7 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | String | `String` | A sequence of Unicode characters, compared by UTF-16 code unit |
 | None | `None` | `none` only |
 | Record | `{ x: Int53, y: Int53 }` | One value per field, in order |
+| Tuple | `(Int53, String)` | A record whose fields are named by their positions `0`, `1`, … |
 | Optional | `T?`, as in `Int53?`, `Integer<0, 9>?`, `Float64?` | The values of `T` and `none`. `T` is an integer, `Float64`, `Boolean`, `String` or a record. |
 | Void | `Void` | None: only the result type of a function that returns nothing |
 | Never | `Never` | None: only the result type of a function that never returns. A call of it ends its path, as `return` and `stop` do. |
@@ -92,6 +93,8 @@ A value of an integer type can go where any integer type is expected: a declarat
 
 A record holds its fields in order. Each field has a unique source identifier and a type with values. A record can contain other records, as in `{ name: String, position: { x: Int53, y: Int53 } }`. It can have optional fields and can itself be optional, as in `{ name: String? }?`.
 
+A **tuple** is a record whose fields are named by their positions, `0`, `1`, … in order, with at least two items, as in `(Int53, { x: Int53 }?)`. A field of an object is named by an identifier, which never starts with a digit, so the names of a record say which of the two it is (`fa_ir::is_tuple`). Every rule of records applies to tuples as it is; only the written forms differ: the type, a step of a place, the printed value.
+
 A record goes where another is expected when both have the same field names in the same order and each expected field accepts the given field. The interpreter verifies the promises of every field whenever a record enters a local, a field, a parameter or a result. A broken promise reports the offending value and the expected field type.
 
 The rule for optionals applies at the same places. A `T` and a `none` go where a `T?` is expected. A `T?` goes where a `T`, another `T?` or `None` is expected: the checker proved what it holds, the validator trusts it, and the interpreter verifies it at each store, argument and result, where it verifies a range. A `none` that enters a type without `none`, or a value that enters `None`, is an internal error: `internal error: none is outside Int53 (function main of main.fa)`, `internal error: 5 is outside None (function main of main.fa)`, status 70. The inner types follow the rule of the integers, and a constant stays strict: `none` goes only where `None` or an optional is expected, and `10` does not go to `Integer<0, 9>?`.
@@ -100,7 +103,7 @@ No operation wraps a value in an optional or takes it out: an optional is the va
 
 ### 2.4 Operands and constants
 
-An operand is a constant or a **place**. A place is a local followed by a path of zero or more fields, as in `line`, `line.start` or `line.start.x`. Each step selects a field by position in a record. The text writes its name. A step also selects a field of an optional record: the checker proved the record present, the validator trusts it, and the interpreter verifies it at each step, as it verifies a store (`internal error: none is outside { x: Int53 } (function main of main.fa)`).
+An operand is a constant or a **place**. A place is a local followed by a path of zero or more fields, as in `line`, `line.start` or `line.start.x`. Each step selects a field by position in a record. The text writes its name after a dot in an object, its position between brackets in a tuple: `pair[0]`, `line.ends[1].x` (`fa_ir::step`, which JavaScript writes alike). A step also selects a field of an optional record: the checker proved the record present, the validator trusts it, and the interpreter verifies it at each step, as it verifies a store (`internal error: none is outside { x: Int53 } (function main of main.fa)`).
 
 Reading a place copies its value, including all nested records. After `local second: { count: Int53 } = first`, assigning `second.count` leaves `first.count` unchanged and conversely. This holds for every store, including fields, operands of `record` and returned results. A function can read a record argument without copying it because it cannot assign through the parameter. A store from the parameter still copies. Level 3 adds the other ways to use a value: moving it and borrowing it.
 
@@ -162,7 +165,7 @@ The [checker](checker.md#512-integer-division-remainder-and-power) promises the 
 
 **To text** gives the decimal digits of an integer with a leading `-` when it is negative, `true` or `false` for a Boolean, the string itself for a string, and `none` for `none`. An optional gives the text of its value.
 
-A record prints in field order as `{ x = 1, y = 2 }`, or `{}` when empty. Each field uses its own printed form, including nested records. Inside a record a string has double quotes. A backslash, double quote, line feed, carriage return, tab and null character become `\\`, `\"`, `\n`, `\r`, `\t` and `\0` respectively. Every other character stays as it is. Thus `{ name = "none", point = { x = 1 }, label = none }` distinguishes a string from an absent value.
+A record prints in field order as `{ x = 1, y = 2 }`, or `{}` when empty. Each field uses its own printed form, including nested records. Inside a record a string has double quotes. A backslash, double quote, line feed, carriage return, tab and null character become `\\`, `\"`, `\n`, `\r`, `\t` and `\0` respectively. Every other character stays as it is. Thus `{ name = "none", point = { x = 1 }, label = none }` distinguishes a string from an absent value. A tuple prints its items in order between parentheses, separated by `, `, each as a field prints: `(1, "one", (2, none), { x = 3 })`.
 
 For a float, `to_text` and both console calls give JavaScript's `String(value)`. Both zeros print as `0`. Other finite values use the shortest digits that read back as the same value, choosing the closest decimal and breaking ties toward the even last digit. A magnitude from 10⁻⁶ inclusive to 10²¹ exclusive prints in decimal without a trailing `.0` (`2`, `0.30000000000000004`). Other magnitudes use a signed exponent (`1.5e-7`, `1e+21`). The remaining values print as `NaN`, `Infinity` and `-Infinity`.
 
@@ -213,12 +216,13 @@ value      = operand
            | operation "(" operand { "," operand } ")" [ overflow ]
            | "call" callee "(" [ operand { "," operand } ] ")"
 overflow   = "or" "stop" string "at" number ":" number
-place      = name { "." identifier }
+place      = name { "." identifier | "[" number "]" }
 operand    = [ "@" ] place | integer | float | "true" | "false" | "none" | string
 float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infinity" | "-Infinity"
 exponent   = "e" [ "+" | "-" ] number
-type       = ( named_type | record_type ) { "?" }
+type       = ( named_type | record_type | tuple_type ) { "?" }
 record_type = "{" [ field { "," field } ] "}"
+tuple_type = "(" type { "," type } ")"
 field      = identifier ":" type
 named_type = "Float64" | "Boolean" | "String" | "None" | "Void" | "Never" | "Integer" "<" integer "," integer ">" | range name
 name       = identifier [ "." number ] | "%" ( identifier | number )
@@ -229,7 +233,7 @@ callee     = function_name | "console.log" | "console.error"
 
 An `identifier` is ASCII letters, digits and `_`, not starting with a digit. A `number` is decimal digits, an `integer` a number with an optional `-` before it. A `string` stands on one line, with the escapes of [constants](#24-operands-and-constants).
 
-A place is one token. In `point.1.x` the local is `point.1` and the field is `x`. In an operand, `@` explicitly marks a place read. The printer uses it only for `@NaN` and `@Infinity`, so a function may use both a named float constant and a local of the same name.
+A place is one token, its brackets included. In `point.1.x` the local is `point.1` and the field is `x`: a dot followed by digits stays the suffix of a local name. In `pair.1[0]` the local is `pair.1` and the step selects the first item. A tuple type of one item parses, for the validator to refuse it. In an operand, `@` explicitly marks a place read. The printer uses it only for `@NaN` and `@Infinity`, so a function may use both a named float constant and a local of the same name.
 
 A `file` line applies to the functions after it. A comment starts with `--` and ends with the line. A statement whose second word is `=` is an assignment, so a local can be named `local`, `call`, `file` or `entry`. One statement stands on one line, indented with one tab per block. An empty block is `{` then `}` on the next line.
 
@@ -309,7 +313,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ValidNames` | gives each function and each local a name of the [text form](#27-text-form) that is not a reserved word. |
 | `ValidRange` | gives each integer type a minimum that is not above its maximum, and keeps every bound and every integer constant between −2^63 and 2^63 − 1. |
 | `ValidOptional` | gives an optional the inner type `Integer`, `Float64`, `Boolean`, `String` or a record: no `T??`, no `None?`, no `Void?`. |
-| `ValidRecord` | gives each field a distinct source identifier in its record and a type with values. The same rules apply inside each field type. |
+| `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct source identifiers, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). The same rules apply inside each field type. |
 | `ValidPath` | selects an existing field of a record, or of an optional record, at each step of a place. |
 | `ReadOnlyParameterFields` | never assigns a field through a parameter, at any depth. |
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
@@ -428,3 +432,11 @@ Decided by Fable on 2026-12-20.
 - **Equality follows the fields.** The validator uses the same traversal of names and types as a store. At each field it applies the equality rule, which also lets any value compare with `none`.
 - **One printed form for `to_text` and both consoles.** Records use Fa notation. Only strings inside records take quotes and the six [escapes](#25-values). The IR text form additionally escapes other control characters.
 - **The interpreter compares values and prints with the operand type.** The values already hold the fields in order. Only printing needs the names. The console streams the text. For `to_text` the interpreter counts the bytes before allocating, since several fields can share one large string.
+
+### Tuples
+
+Decided by Fable on 2026-12-20.
+
+- **A tuple is a record whose fields are named by their positions**, `0`, `1`, … in order. A field of an object is named by an identifier of the source, which never starts with a digit, so the names say which of the two a record is, and no new type nor flag is needed. `ValidRecord` refuses positions out of order, positions that start at `1`, positions mixed with identifiers, and a tuple of one item: the language has no empty tuple and no tuple of one item. `fa_ir::is_tuple` tells a tuple from an object, and every writer asks it.
+- **Everything else of records applies as it is.** A tuple is not an object, since the names differ, and two tuples agree item by item. `record(a, b)` takes its shape from the destination. Places, paths through an optional tuple, the promises the interpreter verifies, the memory it counts, the copies and the sharing rule of JavaScript, equality item by item, a tuple inside an object and an object inside a tuple: none has a line of its own.
+- **Only the written forms differ**, each where the form of a record is written: the type `(Int53, String)` in the text, a step `pair[0]` (`fa_ir::step`, which the parser reads back and both printers write), the printed value `(1, "one")` in the interpreter and in JavaScript. A dot followed by digits stays the suffix of a local name, so `pair.0` names a local, never an item.

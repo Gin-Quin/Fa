@@ -1,0 +1,70 @@
+-- A tuple is a value: each store of a tuple read from a place copies it, at every depth, through
+-- a call and its result, inside and around an object, and in each round of a loop.
+-- prints: 1 2
+-- prints: 2 3 4
+-- prints: 5 6 7 8
+-- prints: 1 8 9 10 2
+-- prints: none
+-- prints: (1, 2) (12, 2)
+-- prints: 1 2
+-- prints: 2 3
+-- prints: 3 4
+file "tuples.fa"
+entry main
+
+function swapped(pair: (Int53, Int53)): (Int53, Int53) {
+	local result: (Int53, Int53) = record(pair[1], pair[0])
+	return result
+}
+
+function shifted(pair: (Int53, Int53)): (Int53, Int53) {
+	local next: (Int53, Int53) = pair
+	next[0] = add(next[0], 1)
+	return next
+}
+
+function main(): Void {
+	local first: (Int53, Int53) = record(1, 0)
+	local second: (Int53, Int53) = first
+	second[0] = 2
+	call console.log(first[0], second[0])
+	local same: (Int53, Int53) = call swapped(first)
+	local next: (Int53, Int53) = call shifted(first)
+	first[1] = 2
+	same[0] = 3
+	next[0] = 4
+	call console.log(first[1], same[0], next[0])
+	local point: { x: Int53, y: Int53 } = record(5, 6)
+	local entry: (String, { x: Int53, y: Int53 }) = record("point", point)
+	local box: { pair: (Int53, Int53), label: String } = record(first, "box")
+	local copy: (String, { x: Int53, y: Int53 }) = entry
+	copy[1].x = 7
+	box.pair[0] = 8
+	call console.log(entry[1].x, entry[1].y, copy[1].x, box.pair[0])
+	local nested: ((Int53, Int53), { pair: (Int53, Int53), label: String }) = record(first, box)
+	local other: ((Int53, Int53), { pair: (Int53, Int53), label: String }) = nested
+	other[0][0] = 9
+	other[1].pair[0] = 10
+	box.pair[1] = 11
+	call console.log(nested[0][0], nested[1].pair[0], other[0][0], other[1].pair[0], nested[1].pair[1])
+	local maybe: (Int53, Int53)? = none
+	local kept: (Int53, Int53)? = maybe
+	call console.log(kept)
+	maybe = first
+	kept = maybe
+	kept[0] = 12
+	call console.log(maybe, kept)
+	local counter: (Int53, Int53) = record(0, 0)
+	local previous: (Int53, Int53)
+	loop @0 {
+		local %0: Boolean = less(counter[0], 3)
+		local %1: Boolean = not(%0)
+		if %1 {
+			break @0
+		}
+		previous = counter
+		counter[0] = add(counter[0], 1)
+		previous[0] = add(previous[0], 2)
+		call console.log(counter[0], previous[0])
+	}
+}

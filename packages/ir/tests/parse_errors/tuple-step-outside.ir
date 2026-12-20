@@ -1,0 +1,7 @@
+-- error: 6:23: unknown field "[2]" in (Int53, String)
+file "main.fa"
+entry main
+function main(): Void {
+	local pair: (Int53, String) = record(1, "one")
+	call console.log(pair[2])
+}

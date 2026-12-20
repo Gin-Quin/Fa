@@ -212,10 +212,18 @@ impl<'program> Validator<'program, '_> {
 			);
 		}
 		if let Some(Type::Record(fields)) = value_type.present() {
+			// A tuple names its fields by their positions, an object by distinct identifiers.
+			let tuple = is_tuple(field_names(fields));
+			if tuple && fields.len() < 2 {
+				self.report(
+					Rule::ValidRecord,
+					format!("{value_type} is a tuple of one item"),
+				);
+			}
 			let mut names = HashSet::new();
 			for field in fields {
 				let name = &field.name;
-				if !identifier(name) || is_reserved(name) || !names.insert(name) {
+				if !tuple && (!identifier(name) || is_reserved(name) || !names.insert(name)) {
 					self.report(
 						Rule::ValidRecord,
 						format!("invalid or duplicate field {name:?}"),

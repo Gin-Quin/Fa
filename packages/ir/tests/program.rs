@@ -113,6 +113,29 @@ fn duplicate_names_resolve_to_the_first_definition() {
 }
 
 #[test]
+fn a_tuple_names_its_items_by_their_positions_from_zero_in_order() {
+	for names in [["1", "0"], ["1", "2"], ["0", "x"], ["x", "1"]] {
+		let mut program = parse(
+			r#"file "main.fa" entry main function main(): Void {
+			local pair: (Int53, Int53)
+		}"#,
+		)
+		.unwrap();
+		let fa_ir::Type::Record(fields) = &mut program.functions[0].locals[0].value_type else {
+			panic!()
+		};
+		for (field, name) in fields.iter_mut().zip(names) {
+			field.name = name.into();
+		}
+		// Each field that is neither a position in order nor an identifier is reported.
+		let digits = names
+			.iter()
+			.filter(|name| name.starts_with(char::is_numeric));
+		check(&program, &vec![Rule::ValidRecord; digits.count()]);
+	}
+}
+
+#[test]
 fn ranges_and_escapes_have_a_single_printed_spelling() {
 	let program = parse(
 		r#"file "x" entry main function main(): Void {

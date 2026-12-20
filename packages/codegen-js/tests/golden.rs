@@ -54,6 +54,10 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"record-fallback-copies",
 		"negated-comparisons",
 		"record-shorthand-fields",
+		"tuple-copies",
+		"tuple-sharing",
+		"tuple-equality",
+		"tuple-printing",
 	] {
 		let file = format!("{name}.ir");
 		let path = levels

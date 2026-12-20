@@ -68,8 +68,11 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `x = value` | `x = value;` |
 | `record(1, none)` for `{ x: Int53, label: String? }` | `{x: 1, label: undefined}` |
 | `record(inner, name)` for `{ inner: …, name: String }` | `{inner, name}`: see below |
+| `record(1, "one")` for the tuple `(Int53, String)` | `[1, "one"]` |
 | `line.start.x`, `point.x = 2` | `line.start.x`, `point.x = 2;` |
+| `pair[0]`, `line.ends[1].x = 2` | `pair[0]`, `line.ends[1].x = 2;` |
 | A store of a record read from a place | `point` where no change can be seen (see below), otherwise `{...point}`, `{...line, start: {...line.start}}`, or `point && {...point}` when both sides can be `none` |
+| A store of a tuple read from a place | `pair` where no change can be seen, otherwise `[...pair]`, every item listed when one is a record or a tuple (`[entry[0], {...entry[1]}]`), or `pair && [...pair]` when both sides can be `none` |
 | A record argument, a record result read from a place | `show(point);`, `return point;`, or `return {...point};` for a parameter |
 | `call f(a, b)` | `f(a, b);` |
 | `if c { … } else { … }` | `if (c) { … } else { … }` |
@@ -86,14 +89,16 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Float constant | The IR spelling, including `-0.0`, `NaN`, `Infinity` and `-Infinity` |
 | `add`, `subtract`, `multiply`, `negate` with `or stop` | `$add(a, b, "Integer", "main.fa:5:6")`, with the bounds appended for a narrower destination, and likewise `$subtract`, `$multiply`, `$negate` |
 | `equal`, `not_equal` on scalars or against `none` | `a === b`, `a !== b`, so `equal(x, none)` is `x === undefined` |
-| `equal`, `not_equal` on records | `a.x === b.x && a.y === b.y`, `a.x !== b.x \|\| a.y !== b.y` |
+| `equal`, `not_equal` on records | `a.x === b.x && a.y === b.y`, `a.x !== b.x \|\| a.y !== b.y`, and `a[0] === b[0] && a[1] === b[1]` on tuples |
 | `less`, `less_or_equal`, `greater`, `greater_or_equal` | `a < b`, `a <= b`, `a > b`, `a >= b` |
 | `not` | `!a` |
 | `concatenate` | `a + b` |
 | `to_text` on scalars | `String(a)`; `a` for a string. An optional is first written `a ?? "none"`: see below |
-| `to_text` or a console argument on a record | `` `{ x = ${point.x}, y = ${point.y} }` `` or `"{}"` |
+| `to_text` or a console argument on a record | `` `{ x = ${point.x}, y = ${point.y} }` `` or `"{}"`, and `` `(${pair[0]}, ${$quote(pair[1])})` `` for a tuple |
 | `console.log`, `console.error` | `console.log(a, b)`, `console.error(a, b)`, or one template: see below |
 | An integer, a Boolean, a string constant | `42`, `-7`, `true`, `"text"` with the escapes of JavaScript. A null character before a digit is `\x00`, because strict code reads `\01` as an octal escape. |
+
+**A tuple is an array**, since the IR writes it as a record whose fields are named by their positions (`fa_ir::is_tuple`): the literal lists the items in order, a step is the [path of the IR](intermediate-representation.md#24-operands-and-constants) `pair[0]`, and every rule below on records holds for tuples as it is.
 
 **A record literal lists every field in order.** An absent optional field stays in the object with the value `undefined`. A computed key `["__proto__"]` defines an ordinary field where a bare key would set the prototype. Assigning a field alone leaves the local binding `const`.
 
@@ -285,7 +290,7 @@ Decided by Fable on 2026-12-20.
 
 A record becomes an object literal in field order, including `undefined` for absent optional fields. A path uses the field names directly on either side of an assignment. The same `Int53` limit applies at every depth in the record type.
 
-JavaScript objects share storage on assignment. To preserve [record value semantics](intermediate-representation.md#records), the translator makes the copy decision in `Translator::store`. A declaration, assignment to a local or field, operand of `record` or return copies a record read from a place, unless the [sharing rule](#record-sharing) shows that no change can be seen. A spread copies the scalar fields. Each nested record gets its own spread in the same literal. An optional uses `value && {...value}` to preserve absence when its receiver can be `none`. A call borrows its arguments because the callee cannot write through them. Its result already belongs to the caller.
+JavaScript objects share storage on assignment. To preserve [record value semantics](intermediate-representation.md#records), the translator makes the copy decision in `Translator::store`. A declaration, assignment to a local or field, operand of `record` or return copies a record read from a place, unless the [sharing rule](#record-sharing) shows that no change can be seen. A spread copies the scalar fields. Each nested record gets its own spread in the same literal. The spread of an array cannot be overridden, so a tuple copy is `[...pair]` when no item is a record, and otherwise lists every item, each nested record or tuple copied: `[entry[0], {...entry[1]}]`. An optional uses `value && {...value}` to preserve absence when its receiver can be `none`. A call borrows its arguments because the callee cannot write through them. Its result already belongs to the caller.
 
 The tree keeps a copy as one node until printing. Folding a whole single-use temporary into a copy removes the copy around an initializer that is already a new value (an object, a call, a copy) and keeps it around a place, on each side of a conditional. A literal can thus appear inside another literal, and a call runs once even if the result has several nested records. The same rules for order and number of reads apply as for other temporaries.
 
@@ -316,6 +321,14 @@ Decided by Fable on 2026-12-20.
 - **The negation of an equality is the other equality**, in the presentation for the same reason: only a fold puts an equality under a `!`. Orderings keep their `!` because of `NaN`.
 - **Shorthand fields are printed**, in both styles: the shorthand is a spelling of the same object literal, like `else if` is a spelling of the same `if`.
 - **What it leaves.** A test written `undefined === p` is not recognized: the translation always puts the place on the left. A conditional whose test is a named local (`const missing = p === undefined;`) stays a conditional, since its test does not fold.
+
+### Tuples
+
+Decided by Fable on 2026-12-20.
+
+- **A tuple is an array.** The documentation says so, and a JavaScript developer writes `[1, "one"]` and `pair[0]`. The literal, the copy and the printed text ask `fa_ir::is_tuple`; the path is the one of the IR (`fa_ir::step` through `Place::suffix`), so equality and the printed text need no line of their own.
+- **A copy lists the items when one of them needs its own copy.** `{...line, start: {...line.start}}` overrides a field after the spread, which an array literal cannot do, so `[entry[0], {...entry[1]}]` names each item instead. A flat tuple keeps the spread, `[...pair]`, and an optional copy keeps `none` as a record's does: `pair && [...pair]`.
+- **The sharing rule is the one of records**, with no case of its own: it reads locals, not types.
 
 ### Bounds on checked operations
 

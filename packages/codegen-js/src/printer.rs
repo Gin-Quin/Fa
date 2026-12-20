@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use fa_ir::{Builtin, FunctionId, Label, LocalId, Place, Program, Type};
+use fa_ir::{
+	Builtin, FunctionId, Label, LocalId, Place, Program, Type, field_names, is_tuple, step,
+};
 
 use crate::helpers;
 use crate::names::Names;
@@ -268,6 +270,13 @@ impl Printer<'_> {
 				};
 				(text, precedence)
 			}
+			Expression::Object(fields) if is_tuple(fields.iter().map(|(name, _)| name)) => {
+				let items: Vec<_> = fields
+					.iter()
+					.map(|(_, value)| self.expression(value, CONDITIONAL))
+					.collect();
+				(format!("[{}]", items.join(", ")), PRIMARY)
+			}
 			Expression::Object(fields) => {
 				// `{name}` when the value is the local of that name, which only a computed key
 				// `["__proto__"]` cannot be.
@@ -394,9 +403,10 @@ impl Printer<'_> {
 	}
 }
 
-/// A spread copies all scalar fields. Override each record with its own copy. The receiver
-/// decides whether a copy must keep `none`: where it cannot be `none`, the checker proved the
-/// record present.
+/// A spread copies all scalar fields. Override each record with its own copy: an object names it
+/// after the spread, and a tuple, whose spread cannot be overridden, lists every item. The
+/// receiver decides whether a copy must keep `none`: where it cannot be `none`, the checker
+/// proved the record present.
 fn copy_record(source: &str, source_type: &Type, target: &Type) -> String {
 	// A value of the type `None` is `undefined`: there is nothing to copy.
 	let Some(Type::Record(source_fields)) = source_type.present() else {
@@ -405,19 +415,31 @@ fn copy_record(source: &str, source_type: &Type, target: &Type) -> String {
 	let Some(Type::Record(fields)) = target.present() else {
 		unreachable!("copy into a record")
 	};
-	let mut entries = vec![format!("...{source}")];
-	for (source_field, field) in source_fields.iter().zip(fields) {
-		if matches!(field.value_type.present(), Some(Type::Record(_))) {
-			let path = format!("{source}.{}", field.name);
-			let copy = copy_record(&path, &source_field.value_type, &field.value_type);
-			entries.push(property(&field.name, copy));
+	let path = |index| format!("{source}{}", step(fields, index));
+	let copies: Vec<Option<String>> = (source_fields.iter().zip(fields).enumerate())
+		.map(|(index, (source_field, field))| {
+			matches!(field.value_type.present(), Some(Type::Record(_)))
+				.then(|| copy_record(&path(index), &source_field.value_type, &field.value_type))
+		})
+		.collect();
+	let copy = if !is_tuple(field_names(fields)) {
+		let mut entries = vec![format!("...{source}")];
+		for (field, copy) in fields.iter().zip(copies) {
+			entries.extend(copy.map(|copy| property(&field.name, copy)));
 		}
-	}
-	let object = format!("{{{}}}", entries.join(", "));
-	if may_be_none(source_type, target) {
-		format!("{source} && {object}")
+		format!("{{{}}}", entries.join(", "))
+	} else if copies.iter().all(Option::is_none) {
+		format!("[...{source}]")
 	} else {
-		object
+		let items: Vec<String> = (copies.into_iter().enumerate())
+			.map(|(index, copy)| copy.unwrap_or_else(|| path(index)))
+			.collect();
+		format!("[{}]", items.join(", "))
+	};
+	if may_be_none(source_type, target) {
+		format!("{source} && {copy}")
+	} else {
+		copy
 	}
 }
 

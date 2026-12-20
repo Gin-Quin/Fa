@@ -606,18 +606,21 @@ fn record_text(place: &Place, fields: &[fa_ir::Field]) -> Expression {
 	if fields.is_empty() {
 		return Expression::String("{}".into());
 	}
+	let tuple = fa_ir::is_tuple(fa_ir::field_names(fields));
 	let mut parts = Vec::new();
-	tree::push_text(&mut parts, "{ ");
+	tree::push_text(&mut parts, if tuple { "(" } else { "{ " });
 	for (index, member) in fields.iter().enumerate() {
 		if index > 0 {
 			tree::push_text(&mut parts, ", ");
 		}
-		tree::push_text(&mut parts, &format!("{} = ", member.name));
+		if !tuple {
+			tree::push_text(&mut parts, &format!("{} = ", member.name));
+		}
 		tree::push_value(
 			&mut parts,
 			shown(field(place, index), &member.value_type, true),
 		);
 	}
-	tree::push_text(&mut parts, " }");
+	tree::push_text(&mut parts, if tuple { ")" } else { " }" });
 	Expression::Template(parts)
 }

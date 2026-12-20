@@ -1,0 +1,37 @@
+-- Where no change can be seen, the JavaScript shares the array and writes no copy: a view of a
+-- nested tuple, a tuple built in the function and returned, a tuple read from an object, and a
+-- parameter given to a local that nothing changes.
+-- prints: 1 2
+-- prints: 17 5 3 2
+-- prints: 3 4
+-- prints: 6
+file "tuples.fa"
+entry main
+
+function divide(a: Int53, b: Integer<1, 100>): (Int53, Int53) {
+	local %0: Int53 = floor_divide(a, b)
+	local %1: Int53 = floor_remainder(a, b)
+	local result: (Int53, Int53) = record(%0, %1)
+	return result
+}
+
+function shown(pair: (Int53, Int53)): Void {
+	local view: (Int53, Int53) = pair
+	call console.log(view[0], view[1])
+}
+
+function main(): Void {
+	local %0: (Int53, Int53) = record(1, 2)
+	local %1: (Int53, Int53) = record(3, 4)
+	local both: ((Int53, Int53), (Int53, Int53)) = record(%0, %1)
+	local first: (Int53, Int53) = both[0]
+	call console.log(first[0], first[1])
+	local result: (Int53, Int53) = call divide(17, 5)
+	call console.log(17, 5, result[0], result[1])
+	local box: { pair: (Int53, Int53) } = record(both[1])
+	local pair: (Int53, Int53) = box.pair
+	call shown(pair)
+	local six: (Int53, Int53) = record(6, 0)
+	local entry: (String, (Int53, Int53)) = record("six", six)
+	call console.log(entry[1][0])
+}

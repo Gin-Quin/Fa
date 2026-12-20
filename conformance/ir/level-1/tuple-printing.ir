@@ -1,0 +1,31 @@
+-- A tuple prints its items in order between parentheses, each as a field of an object prints: a
+-- string quoted and escaped, a nested tuple or object in its own form, an absent item `none`.
+-- prints: (1, -0.5, true, "one", none)
+-- prints: pair = ((1, "Ana \"%s\" \\ \n\r\t\0 é ` ${x}"), { at = (2, 3), label = "none" })
+-- prints: before (1, 0) 2 after
+-- prints: none (4, 5)
+-- stderr: (NaN, none)
+file "tuples.fa"
+entry main
+
+function show(maybe: (Int53, Int53)?, pair: (Int53, Int53)): Void {
+	call console.log(maybe, pair)
+}
+
+function main(): Void {
+	local items: (Int53, Float64, Boolean, String, String?) = record(1, -0.5, true, "one", none)
+	call console.log(items)
+	local name: (Int53, String) = record(1, "Ana \"%s\" \\ \n\r\t\0 é ` ${x}")
+	local at: (Int53, Int53) = record(2, 3)
+	local place: { at: (Int53, Int53), label: String? } = record(at, "none")
+	local pair: ((Int53, String), { at: (Int53, Int53), label: String? }) = record(name, place)
+	local %0: String = to_text(pair)
+	local %1: String = concatenate("pair = ", %0)
+	call console.log(%1)
+	local zero: (Int53, Float64) = record(1, -0.0)
+	call console.log("before", zero, 2, "after")
+	local four: (Int53, Int53) = record(4, 5)
+	call show(none, four)
+	local strange: (Float64, Boolean?) = record(NaN, none)
+	call console.error(strange)
+}

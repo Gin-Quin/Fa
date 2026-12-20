@@ -12,6 +12,16 @@ impl Display for Type {
 			Type::Void => output.write_str("Void"),
 			Type::Never => output.write_str("Never"),
 			Type::None => output.write_str("None"),
+			Type::Record(fields) if is_tuple(field_names(fields)) => {
+				output.write_str("(")?;
+				for (index, field) in fields.iter().enumerate() {
+					if index > 0 {
+						output.write_str(", ")?;
+					}
+					write!(output, "{}", field.value_type)?;
+				}
+				output.write_str(")")
+			}
 			Type::Record(fields) => {
 				output.write_str("{")?;
 				for (index, field) in fields.iter().enumerate() {

@@ -43,7 +43,8 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 9b | Records in the engines: equality and printing; JavaScript shares a record where no change can be seen | `equal`, `not_equal`, `to_text` and the console on records | Landed on 2026-12-20: [equality and printing](../intermediate-representation.md#record-equality-and-printing) in both engines, [record sharing](../javascript-output.md#record-sharing) in JavaScript |
 | 9c | Objects in the checker and the lowering, part 1: types, literals, fields, defaults, equality, printing | Nothing | First part done on 2026-12-20 ([section 5.18](../checker.md#518-types-and-objects)): `type` declarations, object types, literals, fields read and assigned. Left: equality, printing, an object where one with other fields is expected, defaults |
 | 10 | Objects, part 2: spreads, `.=`, `readonly`, `?.` | Nothing | |
-| 11 | Tuples | Positional records | |
+| 11a | Tuples in the IR and the engines: the type, steps by position, value semantics, equality, printing, arrays in JavaScript | Nothing new: a tuple is a record whose fields are named by their positions | Landed on 2026-12-20 ([tuples](../intermediate-representation.md#tuples)): `(Int53, String)`, `pair[0]`, `(1, "one")` printed, `[1, "one"]` and `[...pair]` in JavaScript |
+| 11b | Tuples in the checker and the lowering: `Tuple<…>`, `(a, b)`, `pair[0]` with a literal index, assignment of an item, equality, printing, destructuring if level 1 has it | Nothing | |
 | 12a | `when` on integers, Booleans, floats and strings, with literal patterns, ranges and alternatives | Nothing beyond `if` chains | Landed on 2026-12-20 ([section 5.17](../checker.md#517-when)) |
 | 12b | `when` on optionals and the `none` pattern | Nothing beyond `if` chains | Landed on 2026-12-20 ([section 5.17](../checker.md#517-when)) |
 | 13 | Literal types and anonymous unions | Union values by kind | |

@@ -80,6 +80,30 @@ pub struct Field {
 	pub value_type: Type,
 }
 
+/// Whether the record whose fields have these names is a tuple: its fields are named by their
+/// positions, `0`, `1`, … in order. The field of an object is named by an identifier of the
+/// source, which never starts with a digit, so the names alone tell a tuple from an object, and a
+/// record without fields is an object. Every form written differently for a tuple asks here.
+pub fn is_tuple<Name: AsRef<str>>(names: impl IntoIterator<Item = Name>) -> bool {
+	let mut names = names.into_iter().enumerate().peekable();
+	names.peek().is_some() && names.all(|(position, name)| name.as_ref() == position.to_string())
+}
+
+/// The names of the fields, for [`is_tuple`].
+pub fn field_names(fields: &[Field]) -> impl Iterator<Item = &str> {
+	fields.iter().map(|field| field.name.as_str())
+}
+
+/// The text of a step into the field `index` of a record, after the place it follows: `.x` into
+/// an object, `[0]` into a tuple. The text form and JavaScript write a path alike.
+pub fn step(fields: &[Field], index: usize) -> String {
+	if is_tuple(field_names(fields)) {
+		format!("[{index}]")
+	} else {
+		format!(".{}", fields[index].name)
+	}
+}
+
 /// A type is a tree: it prints without its program, and two types are equal when they are
 /// written alike.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -88,6 +112,7 @@ pub enum Type {
 	Float64,
 	Boolean,
 	String,
+	/// An object, or a tuple when the fields are named by their positions: see [`is_tuple`].
 	Record(Vec<Field>),
 	/// The type whose only value is `none`.
 	None,
@@ -218,15 +243,14 @@ impl From<LocalId> for Place {
 
 impl Place {
 	pub fn value_type<'a>(&self, function: &'a Function) -> Option<&'a Type> {
-		self.resolve(function, |_| {})
+		self.resolve(function, |_, _| {})
 	}
 
 	/// The path after the local name, shared by the IR and JavaScript printers.
 	pub fn suffix(&self, function: &Function) -> String {
 		let mut text = String::new();
-		let resolved = self.resolve(function, |field| {
-			text.push('.');
-			text.push_str(&field.name);
+		let resolved = self.resolve(function, |fields, index| {
+			text.push_str(&step(fields, index));
 		});
 		if resolved.is_none() && !self.path.is_empty() {
 			text.push_str(".<missing field>");
@@ -237,7 +261,7 @@ impl Place {
 	fn resolve<'a>(
 		&self,
 		function: &'a Function,
-		mut visit: impl FnMut(&Field),
+		mut visit: impl FnMut(&[Field], usize),
 	) -> Option<&'a Type> {
 		let mut current = &function.locals.get(self.local.index())?.value_type;
 		for &index in &self.path {
@@ -245,7 +269,7 @@ impl Place {
 				return None;
 			};
 			let field = fields.get(index)?;
-			visit(field);
+			visit(fields, index);
 			current = &field.value_type;
 		}
 		Some(current)

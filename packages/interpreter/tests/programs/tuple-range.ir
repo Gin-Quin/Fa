@@ -1,0 +1,13 @@
+-- exit: 70
+-- stderr: internal error: 300 is outside UInt8 (function show of main.fa)
+file "main.fa"
+entry main
+
+function show(pair: (String, UInt8)): Void {
+	call console.log(pair[1])
+}
+
+function main(): Void {
+	local pair: (String, Int53) = record("item", 300)
+	call show(pair)
+}

@@ -1,0 +1,17 @@
+type Box = { size = initial() + 1 }
+function show = () => {
+	let initial = 10
+	for index in 0..initial {
+		console.log(index, Box {})
+	}
+}
+function initial = () => seed()
+function seed = () => 2
+show()
+function explicit = (): Integer => 42
+type Message = { value = explicit() }
+function display = () => {
+	let explicit = "hidden" -- warning: W-DECL-2
+	console.log(Message {})
+}
+display()

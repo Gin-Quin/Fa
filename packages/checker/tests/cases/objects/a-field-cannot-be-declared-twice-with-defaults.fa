@@ -1,0 +1,1 @@
+type Repeated = { x = 1, readonly x = 2 } -- error: E-DECL-2

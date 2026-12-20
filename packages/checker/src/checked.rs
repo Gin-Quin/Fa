@@ -121,10 +121,12 @@ pub struct ObjectId(u32);
 pub struct Field {
 	pub name: String,
 	pub value_type: Type,
+	pub readonly: bool,
+	/// The syntax node of the default expression, used only while checking literals.
+	pub(crate) default: Option<usize>,
 }
 
-/// The types that other types hold and the object types, each once: two types that hold one,
-/// and two object types, are the same type exactly when they are equal.
+/// The types that other types hold and the object types, each once, including defaults and `readonly`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Types {
 	held: Vec<Type>,
@@ -132,6 +134,27 @@ pub struct Types {
 }
 
 impl Types {
+	/// Stores copy values. Defaults and `readonly` belong to the written type and do not
+	/// affect the values it can hold.
+	pub(crate) fn same_values(&self, first: Type, second: Type) -> bool {
+		match (first, second) {
+			_ if first == second => true,
+			(Type::Optional(first), Type::Optional(second)) => {
+				self.same_values(self.get(first), self.get(second))
+			}
+			(Type::Object(first), Type::Object(second)) => {
+				let first = self.fields(first);
+				let second = self.fields(second);
+				first.len() == second.len()
+					&& first.iter().zip(second).all(|(left, right)| {
+						left.name == right.name
+							&& self.same_values(left.value_type, right.value_type)
+					})
+			}
+			_ => false,
+		}
+	}
+
 	/// The identifier of a type, which the store holds from then on.
 	pub fn add(&mut self, value_type: Type) -> TypeId {
 		TypeId(position_of(&mut self.held, value_type))

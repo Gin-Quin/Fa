@@ -1,0 +1,3 @@
+type A = { b = B {} }
+type B = { a = A {} } -- error: E-LEVEL-1
+function size = (box: { width = size({ width = 1 }) }): Integer => box.width -- error: E-LEVEL-1

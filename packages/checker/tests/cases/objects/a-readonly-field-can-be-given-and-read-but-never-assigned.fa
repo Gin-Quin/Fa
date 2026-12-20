@@ -1,0 +1,11 @@
+type Account = { readonly balance: Integer = 0, label = "cash" }
+type Ledger = { readonly account: Account, other: Account }
+mutable ledger = Ledger { account = { balance = 12 }, other = {} }
+console.log(ledger.account.balance)
+ledger.account = {} -- error: E-OBJ-10
+ledger.account.label = "card" -- error: E-OBJ-10
+ledger.other.balance += 1 -- error: E-OBJ-10
+ledger.other.label = "cash"
+mutable account = Account {}
+account.balance = 12 -- error: E-OBJ-10
+account.balance += 1 -- error: E-OBJ-10

@@ -1,0 +1,13 @@
+type Broken = { count: Integer = "wrong" } -- error: E-TYPE-1
+let first = Broken {}
+let second = Broken {}
+type TooLarge = { level: UInt8 = 256 } -- error: E-NUM-6
+type Missing = { field = none } -- error: E-DECL-11
+type Empty = { value = console.log(1) } -- error: E-DECL-9
+type Warning = { flag = if true { 1 } else { 2 } } -- warning: W-BOOL-1
+console.log(Warning {}, Warning {})
+type Unused = { size = do {
+	let unused = 1 -- warning: W-DECL-2
+	2
+} }
+console.log(Unused {}, Unused {})

@@ -4,9 +4,9 @@
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
-use crate::checked::{Expression, ExpressionKind, Field, LocalId, ObjectId, Type};
+use crate::checked::{Expression, ExpressionKind, Field, MAXIMUM_DEPTH, ObjectId, Type};
 use crate::codes;
-use crate::scopes::Body;
+use crate::scopes::{Body, Rehearsal, ReturnRule};
 use crate::syntax::{self, Member, View, later};
 use crate::values::{Effects, Value, Wants};
 
@@ -82,7 +82,9 @@ impl<'tree> Checker<'tree> {
 			Resolution::Pending => {
 				declared.state = Resolution::Resolving;
 				let value = declared.value;
-				let value_type = self.nested(span, 1, |checker| checker.written_type(value, false));
+				let value_type = self.once(None, |checker| {
+					checker.nested(span, 1, |checker| checker.written_type(value, false))
+				});
 				self.declared_types[position].state = Resolution::Done(value_type);
 				value_type
 			}
@@ -91,40 +93,76 @@ impl<'tree> Checker<'tree> {
 
 	/// `{ x: Integer, y: Integer }`: each field once, with a type that has values.
 	pub fn object_type(&mut self, members: &[usize]) -> Option<Type> {
-		let mut fields = Some(Vec::with_capacity(members.len()));
+		let mut fields = Vec::with_capacity(members.len());
+		let mut valid = true;
 		for &member in members {
-			let field = self.written_field(member);
-			match (field, &mut fields) {
-				(Some(field), Some(fields)) => fields.push(field),
-				_ => fields = None,
+			match self.written_field(member, &fields) {
+				Some(field) => fields.push(field),
+				None => valid = false,
 			}
 		}
-		Some(Type::Object(self.types.add_object(fields?)))
+		valid.then(|| Type::Object(self.types.add_object(fields)))
 	}
 
-	fn written_field(&mut self, member: usize) -> Option<Field> {
+	fn written_field(&mut self, member: usize, fields: &[Field]) -> Option<Field> {
 		let span = self.span(member);
-		let (name, type_expression) = match syntax::member(self.tree, member) {
+		let (name, type_expression, default, readonly) = match syntax::member(self.tree, member) {
 			Member::Field {
 				name,
-				type_expression: Some(type_expression),
-				value: None,
-			} => (name, type_expression),
-			Member::Field { .. } => {
-				self.later(later("a default value of a field", 1), span);
-				return None;
-			}
+				type_expression,
+				value,
+				readonly,
+			} => (name, type_expression, value, readonly),
 			Member::Later(construct) => {
 				self.later(construct, span);
 				return None;
 			}
 			Member::Invalid => return None,
 		};
-		let value_type = self.written_type(type_expression, false)?;
+		let text = self.text(name);
+		if fields.iter().any(|field| field.name == text) {
+			self.error(
+				codes::DECLARED_TWICE,
+				format!("The field `{text}` is already declared: give this field another name"),
+				name.span(),
+			);
+			return None;
+		}
+		let written = type_expression.map(|index| self.written_type(index, false));
+		let value_type = match default {
+			None => written??,
+			Some(index) => {
+				let mut body = Body::new(ReturnRule::FieldDefault);
+				let caller = self.caller.take();
+				let checked = self.nested(span, 1, |checker| {
+					checker.field_initializer(&mut body, text, index, written)
+				});
+				self.caller = caller;
+				let (_, value_type) = checked?;
+				self.report_unused(&body);
+				value_type
+			}
+		};
 		Some(Field {
-			name: self.text(name).to_string(),
+			name: text.to_string(),
 			value_type,
+			default,
+			readonly,
 		})
+	}
+
+	/// A field that supplies its own type, in a literal or through a default.
+	fn field_initializer(
+		&mut self,
+		body: &mut Body<'tree>,
+		name: &str,
+		index: usize,
+		written: Option<Option<Type>>,
+	) -> Option<(Value, Type)> {
+		let wants = written.flatten().map_or(Wants::Value, Wants::Type);
+		let value = self.operand_or_void(body, index, wants)?;
+		self.written_twice(written, index, &value);
+		self.named(value, written, name, name)
 	}
 
 	/// `{ x: Integer, y: Integer }`: an object type is named by its fields.
@@ -164,8 +202,8 @@ impl<'tree> Checker<'tree> {
 
 	/// An object literal, after its written type or where an object type is expected: exactly
 	/// the fields of the type, each once, in any order. Without a type, the fields in the
-	/// written order, each with the type of its value. The values are evaluated in the written
-	/// order.
+	/// written order, each with the type of its value. Written values run first, followed by
+	/// omitted defaults in field order.
 	pub fn object_literal(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -190,14 +228,12 @@ impl<'tree> Checker<'tree> {
 			effects: Effects::NONE,
 		};
 		for &member in members {
-			let given = self.given_field(body, member, &mut literal);
-			match (given, &mut literal.given) {
-				(Some(given), Some(values)) => values.push(given),
-				_ => literal.given = None,
+			if self.given_field(body, member, &mut literal).is_none() {
+				literal.given = None;
 			}
 		}
 		let object = match expected {
-			Some(object) => self.missing_fields(object, &mut literal, span)?,
+			Some(object) => self.missing_fields(body, object, &mut literal, span)?,
 			None => self.types.add_object(literal.fields),
 		};
 		let kind = ExpressionKind::Object(literal.given?);
@@ -241,13 +277,18 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		member: usize,
 		literal: &mut Literal<'tree>,
-	) -> Option<(usize, Expression)> {
+	) -> Option<()> {
 		let span = self.span(member);
 		let (name, type_expression, value) = match syntax::member(self.tree, member) {
+			Member::Field { readonly: true, .. } => {
+				self.later(later("`readonly` in an object literal", 1), span);
+				return None;
+			}
 			Member::Field {
 				name,
 				type_expression,
 				value: Some(value),
+				..
 			} => (name, type_expression, value),
 			Member::Field { name, .. } => {
 				let text = self.text(name);
@@ -292,59 +333,53 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		let written = type_expression.map(|written| self.written_type(written, false));
-		let wants = written
-			.flatten()
-			.or(field.map(|(_, field_type)| field_type))
-			.map_or(Wants::Value, Wants::Type);
 		let (position, checked) = match field {
 			Some((position, field_type)) => {
 				literal.positions.push(position);
-				let value = self.operand(body, value, wants)?;
-				(
-					position,
-					self.typed(body, value, Wants::Type(field_type), false)?,
-				)
+				let wants = Wants::Type(written.flatten().unwrap_or(field_type));
+				let checked = self.operand(body, value, wants)?;
+				let checked = self.typed(body, checked, Wants::Type(field_type), false)?;
+				self.written_twice(written, value, &checked);
+				(position, checked)
 			}
 			None => {
-				let value = self.operand_or_void(body, value, wants)?;
-				let (value, value_type) = self.named(value, written, text, text)?;
+				let (value, value_type) = self.field_initializer(body, text, value, written)?;
 				literal.fields.push(Field {
 					name: text.to_string(),
 					value_type,
+					default: None,
+					readonly: false,
 				});
 				(literal.fields.len() - 1, value)
 			}
 		};
-		self.written_twice(written, value, &checked);
-		literal.effects = literal.effects.then(checked.effects);
-		Some((position, checked.expression))
+		literal.give(position, checked);
+		Some(())
 	}
 
-	/// The fields of the type that the literal leaves out: an optional one is `none`, as the
-	/// documentation says, and any other one is missing.
+	/// After the written values, take defaults in field order, then `none` for an
+	/// optional field without one.
 	fn missing_fields(
 		&mut self,
+		body: &mut Body<'tree>,
 		object: ObjectId,
 		literal: &mut Literal<'tree>,
 		span: SourceSpan,
 	) -> Option<ObjectId> {
 		let mut missing = Vec::new();
-		for (position, field) in self.types.fields(object).iter().enumerate() {
+		for (position, field) in literal.expected.take()?.into_iter().enumerate() {
 			if literal.positions.contains(&position) {
 				continue;
 			}
-			if field.value_type.may_be_none() {
-				let none = Expression {
-					kind: ExpressionKind::None,
-					value_type: Type::None,
-					span,
-				};
-				if let Some(given) = &mut literal.given {
-					given.push((position, none));
-				}
+			let value = if let Some(index) = field.default {
+				self.default_value(body, index, field.value_type)?
+			} else if field.value_type.may_be_none() {
+				Value::new(ExpressionKind::None, Type::None, span)
 			} else {
 				missing.push(format!("`{}`", field.name));
-			}
+				continue;
+			};
+			literal.give(position, value);
 		}
 		if missing.is_empty() {
 			return Some(object);
@@ -356,6 +391,62 @@ impl<'tree> Checker<'tree> {
 		);
 		self.error(codes::MISSING_FIELD, message, span);
 		None
+	}
+
+	/// Recheck in the literal's body. A loop inside a default has its own passes:
+	/// two literals can use the same syntax node with different locals.
+	fn default_value(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		value_type: Type,
+	) -> Option<Value> {
+		let span = self.span(index);
+		if body.expanded_defaults >= MAXIMUM_DEPTH {
+			self.error(
+				codes::DEPTH_LIMIT,
+				format!(
+					"This field expands more than {MAXIMUM_DEPTH} defaults: give some fields explicit values"
+				),
+				span,
+			);
+			return None;
+		}
+		let loops = std::mem::take(&mut self.loops);
+		self.loops.rehearsing = loops.rehearsing.or(Some(Rehearsal::Default));
+		let value = self.nested(span, 1, |checker| {
+			body.expanding_default(|body| checker.operand(body, index, Wants::Type(value_type)))
+		});
+		self.loops = loops;
+		value
+	}
+
+	/// Each step from the root of an assigned place must be writable.
+	pub fn writable_path(&mut self, expression: &Expression) -> Option<Vec<usize>> {
+		match &expression.kind {
+			ExpressionKind::Local(_) => Some(Vec::new()),
+			ExpressionKind::Field { object, field } => {
+				let mut path = self.writable_path(object)?;
+				let Type::Object(id) = object.value_type else {
+					return None;
+				};
+				let member = &self.types.fields(id)[*field];
+				if member.readonly {
+					self.error(
+						codes::READONLY_FIELD,
+						format!(
+							"The field `{}` is readonly: give it a value in the literal",
+							member.name
+						),
+						expression.span,
+					);
+					return None;
+				}
+				path.push(*field);
+				Some(path)
+			}
+			_ => None,
+		}
 	}
 
 	/// `a.b.c`: each name reads a field of the object before it. Each step after the first
@@ -427,16 +518,11 @@ struct Literal<'tree> {
 	effects: Effects,
 }
 
-/// The local and the positions of the fields that a read of a place selects, or nothing for any
-/// other expression.
-pub fn place(expression: &Expression) -> Option<(LocalId, Vec<usize>)> {
-	match &expression.kind {
-		ExpressionKind::Local(local) => Some((*local, Vec::new())),
-		ExpressionKind::Field { object, field } => {
-			let (local, mut path) = place(object)?;
-			path.push(*field);
-			Some((local, path))
+impl Literal<'_> {
+	fn give(&mut self, position: usize, value: Value) {
+		self.effects = self.effects.then(value.effects);
+		if let Some(given) = &mut self.given {
+			given.push((position, value.expression));
 		}
-		_ => None,
 	}
 }

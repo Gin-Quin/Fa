@@ -10,7 +10,7 @@ use crate::checked::{
 use crate::codes;
 use crate::functions::FunctionEntry;
 use crate::objects::DeclaredType;
-use crate::scopes::{Body, LocalKind, LocalState, LoopPass};
+use crate::scopes::{Body, LocalKind, LocalState, LoopPass, Rehearsal, ReturnRule};
 use crate::syntax::{self, Later, View, later};
 use crate::{Checked, statements};
 
@@ -28,7 +28,7 @@ pub struct Checker<'tree> {
 	/// How deep the code being checked nests: see [`Checker::nested`].
 	pub depth: usize,
 	/// Whether `E-LIMIT-1` is reported: code beyond the limit is not checked, and reports once.
-	is_too_deep: bool,
+	limit_reported: bool,
 	/// A rehearsal of a loop reports nothing and records no calls.
 	pub loops: LoopPass,
 	/// The function whose body is being checked, which makes the calls.
@@ -91,7 +91,7 @@ pub fn check(tree: &TypedSyntaxTree, target: Target) -> Checked {
 		functions: Vec::new(),
 		top_level_values: Vec::new(),
 		depth: 0,
-		is_too_deep: false,
+		limit_reported: false,
 		loops: LoopPass::default(),
 		caller: None,
 		inferring: None,
@@ -115,7 +115,12 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn error(&mut self, code: &'static str, message: impl Into<String>, span: SourceSpan) {
-		if self.loops.rehearsing {
+		match self.loops.rehearsing {
+			Some(Rehearsal::Loop) => return,
+			Some(Rehearsal::Default) if code != codes::DEPTH_LIMIT => return,
+			_ => {}
+		}
+		if code == codes::DEPTH_LIMIT && std::mem::replace(&mut self.limit_reported, true) {
 			return;
 		}
 		self.diagnostics
@@ -123,7 +128,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn warning(&mut self, code: &'static str, message: impl Into<String>, span: SourceSpan) {
-		if self.loops.rehearsing {
+		if self.loops.rehearsing.is_some() {
 			return;
 		}
 		self.diagnostics
@@ -137,6 +142,20 @@ impl<'tree> Checker<'tree> {
 			format!("{construct} is not available yet (language level {level})"),
 			span,
 		);
+	}
+
+	/// A declaration needed on demand is checked only once, even if a loop rehearsal
+	/// needs it first. Its calls and loops are its own. The next pass sees its result.
+	pub fn once<T>(&mut self, caller: Option<usize>, check: impl FnOnce(&mut Self) -> T) -> T {
+		let caller = std::mem::replace(&mut self.caller, caller);
+		let loops = std::mem::take(&mut self.loops);
+		let result = check(self);
+		self.caller = caller;
+		self.loops = LoopPass {
+			changed: true,
+			..loops
+		};
+		result
 	}
 
 	/// Runs `check` on code that nests `levels` deeper, or refuses the code when it would pass
@@ -161,16 +180,14 @@ impl<'tree> Checker<'tree> {
 			self.depth += levels;
 			return true;
 		}
-		if !self.loops.rehearsing && !std::mem::replace(&mut self.is_too_deep, true) {
-			let advice = match self.inferring {
-				Some(name) => format!(", or write the result type of `{name}`"),
-				None => String::new(),
-			};
-			let message = format!(
-				"This code nests deeper than {MAXIMUM_DEPTH} levels: split it into smaller parts{advice}"
-			);
-			self.error(codes::DEPTH_LIMIT, message, span);
-		}
+		let advice = match self.inferring {
+			Some(name) => format!(", or write the result type of `{name}`"),
+			None => String::new(),
+		};
+		let message = format!(
+			"This code nests deeper than {MAXIMUM_DEPTH} levels: split it into smaller parts{advice}"
+		);
+		self.error(codes::DEPTH_LIMIT, message, span);
 		false
 	}
 
@@ -243,8 +260,9 @@ impl<'tree> Checker<'tree> {
 	pub fn unknown_name(&mut self, body: &Body<'tree>, name: &str, span: SourceSpan) {
 		let declaration = self
 			.top_level_value(name)
+			.filter(|_| body.return_rule != ReturnRule::FieldDefault)
 			.map(|declaration| declaration.span());
-		let is_top_level = body.return_rule == crate::scopes::ReturnRule::TopLevel;
+		let is_top_level = body.return_rule == ReturnRule::TopLevel;
 		match (prelude_level(name), declaration) {
 			(Some(0), _) => {
 				let construct = "a name of the prelude used as a value (level 0 only calls `console.log` and `console.error`)";
@@ -260,11 +278,15 @@ impl<'tree> Checker<'tree> {
 			(_, Some(_)) if !is_top_level => {
 				self.later(later("reading a top-level value in a function", 2), span);
 			}
-			_ => self.error(
-				codes::UNDECLARED,
-				format!("`{name}` is not declared: declare it with `let` or `mutable` first"),
-				span,
-			),
+			_ => {
+				let advice = if body.return_rule == ReturnRule::FieldDefault {
+					"a default value reads no local and no other field"
+				} else {
+					"declare it with `let` or `mutable` first"
+				};
+				let message = format!("`{name}` is not declared: {advice}");
+				self.error(codes::UNDECLARED, message, span);
+			}
 		}
 	}
 
@@ -283,7 +305,9 @@ impl<'tree> Checker<'tree> {
 		}
 		let name = match syntax::view(self.tree, index) {
 			View::Optional(inner) => return self.written_optional(inner, span),
-			View::Object(members) => return self.object_type(members),
+			View::Object(members) => {
+				return self.nested(span, 1, |checker| checker.object_type(members));
+			}
 			View::Name(name) => self.text(name),
 			View::Invalid => return None,
 			View::Later(later, _) => {

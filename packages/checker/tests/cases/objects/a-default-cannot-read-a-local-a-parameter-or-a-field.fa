@@ -1,0 +1,9 @@
+let size = 10
+type Box = { width = size } -- error: E-DECL-1
+type Point = { x = 1, y = x } -- error: E-DECL-1
+function make = (count: Integer) => {
+	let label = "label"
+	let a: { x = count } = {} -- error: E-DECL-1
+	let b: { y = label } = {} -- error: E-DECL-1
+	console.log(a, b, label, count)
+}

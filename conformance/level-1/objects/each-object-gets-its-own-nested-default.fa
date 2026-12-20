@@ -1,0 +1,8 @@
+type Point = { x = 1, y = 2 }
+type Line = { start: Point = {}, end = Point { x = 3 } }
+mutable first = Line {}
+first.start.x = 9
+first.end.y = 4
+let second: Line = {}
+console.log(first, second)
+-- prints: { start = { x = 9, y = 2 }, end = { x = 3, y = 4 } } { start = { x = 1, y = 2 }, end = { x = 3, y = 2 } }

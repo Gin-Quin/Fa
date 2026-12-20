@@ -139,7 +139,7 @@ impl<'tree> Checker<'tree> {
 				let interval = known(value.interval, actual);
 				return self.fits(value.span(), is_literal, interval, target, body.offsets);
 			}
-			_ if actual == target => return true,
+			_ if self.types.same_values(actual, target) => return true,
 			(Type::Optional(_), Type::None) => return true,
 			(Type::Optional(_), Type::Optional(_)) => {
 				let inner = (self.without_none(target), self.without_none(actual));

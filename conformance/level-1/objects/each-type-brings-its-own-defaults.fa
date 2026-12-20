@@ -1,0 +1,10 @@
+type Settings = { host = "localhost", port = 80 }
+type Remote = { readonly host = "example.org", port = 443 }
+let custom: Settings = { port = 8080 }
+let remote = Remote {}
+mutable duplicate: Settings = remote
+console.log(custom, remote, duplicate == remote)
+-- prints: { host = "localhost", port = 8080 } { host = "example.org", port = 443 } true
+duplicate = {}
+console.log(duplicate)
+-- prints: { host = "localhost", port = 80 }

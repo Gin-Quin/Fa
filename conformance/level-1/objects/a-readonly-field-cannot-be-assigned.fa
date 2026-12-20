@@ -1,5 +1,3 @@
--- error: E-OBJ-10
--- brief: ⇒ E-OBJ-10
 type A = { readonly balance: Integer = 0 }
 mutable a = A {}
-a.balance = 1000
+a.balance = 1000 -- error: E-OBJ-10

@@ -1,0 +1,17 @@
+file "object_defaults.fa"
+entry %entry
+
+function seconds(): Int53 {
+	return 30
+}
+
+function port(): Int53 {
+	return 8080
+}
+
+function %entry(): Void {
+	local %0: Int53 = call port()
+	local %1: Int53 = call seconds()
+	local server: { host: String, port: Int53, timeout: Int53 } = record("localhost", %0, %1)
+	call console.log(server)
+}

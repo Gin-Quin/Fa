@@ -1,0 +1,5 @@
+type Server = { host = "localhost", port: Integer, timeout = seconds() }
+function seconds = (): Integer => 30
+function port = (): Integer => 8080
+let server: Server = { port = port() }
+console.log(server)

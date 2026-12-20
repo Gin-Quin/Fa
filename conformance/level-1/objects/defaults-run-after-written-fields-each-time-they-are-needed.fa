@@ -1,0 +1,15 @@
+type Row = { first = mark(1), middle: Integer, last = mark(3) }
+function mark = (value: Integer): Integer => {
+	console.log(value)
+	value
+}
+console.log(Row { middle = mark(2) })
+-- prints: 2
+-- prints: 1
+-- prints: 3
+-- prints: { first = 1, middle = 2, last = 3 }
+console.log(Row { last = mark(4), middle = mark(5) })
+-- prints: 4
+-- prints: 5
+-- prints: 1
+-- prints: { first = 1, middle = 5, last = 4 }

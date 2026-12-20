@@ -1,0 +1,11 @@
+type X = { width = compute() }
+function compute = () => do {
+	for 0..1 {
+		other()
+		let a: Later = {}
+		console.log(a)
+	}
+	1
+}
+function other = (): Unknown => 1 -- error: TY007
+type Later = { foo: Integer = "abc" } -- error: E-TYPE-1

@@ -605,6 +605,7 @@ pub fn refused_in_contract<'signature>(
 /// value.
 pub enum Member {
 	Field {
+		readonly: bool,
 		name: Name,
 		type_expression: Option<usize>,
 		value: Option<usize>,
@@ -614,17 +615,23 @@ pub enum Member {
 }
 
 pub fn member(tree: &TypedSyntaxTree, index: usize) -> Member {
+	let (index, readonly) = match node(tree, index) {
+		Node::Readonly { right } => (*right, true),
+		_ => (index, false),
+	};
 	match node(tree, index) {
 		Node::Assignment {
 			name,
 			type_expression,
 			expression,
 		} => match node(tree, *name) {
-			Node::Identifier { name } => field(tree, *name, *type_expression, *expression),
+			Node::Identifier { name } => {
+				field(tree, readonly, *name, *type_expression, *expression)
+			}
 			Node::Invalid => Member::Invalid,
 			_ => Member::Later(later("a computed field name", 1)),
 		},
-		Node::Identifier { name } => field(tree, *name, None, Some(index)),
+		Node::Identifier { name } => field(tree, readonly, *name, None, Some(index)),
 		Node::Function { .. } => Member::Later(later("a method", 2)),
 		Node::Invalid => Member::Invalid,
 		other => Member::Later(later_construct(other)),
@@ -633,6 +640,7 @@ pub fn member(tree: &TypedSyntaxTree, index: usize) -> Member {
 
 fn field(
 	tree: &TypedSyntaxTree,
+	readonly: bool,
 	name: Name,
 	type_expression: Option<usize>,
 	value: Option<usize>,
@@ -640,6 +648,7 @@ fn field(
 	match marked_name(tree.name(name)) {
 		Some(later) => Member::Later(later),
 		None => Member::Field {
+			readonly,
 			name,
 			type_expression,
 			value,

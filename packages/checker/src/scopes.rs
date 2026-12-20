@@ -35,6 +35,8 @@ pub struct LocalState<'tree> {
 pub enum ReturnRule {
 	/// The top level, which has no `return`.
 	TopLevel,
+	/// A field default has no enclosing function or module values.
+	FieldDefault,
 	/// A function with a written result type or a predicate with its fixed Boolean result.
 	Written(Type),
 	/// A function whose result type is not written: `return` has no value.
@@ -73,6 +75,14 @@ impl Jumps {
 	}
 }
 
+/// Both walks repeat code. Only a loop will be checked again at the same depth and
+/// with the same caller.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Rehearsal {
+	Loop,
+	Default,
+}
+
 /// All the loops in one outermost loop share a pass. A function called for its
 /// inferred result has its own passes.
 #[derive(Default)]
@@ -81,7 +91,7 @@ pub struct LoopPass {
 	pub found: HashMap<usize, LoopFacts>,
 	/// Whether the pass changed what the next one reads: loop facts changed or a result was inferred.
 	pub changed: bool,
-	pub rehearsing: bool,
+	pub rehearsing: Option<Rehearsal>,
 }
 
 impl LoopPass {
@@ -107,6 +117,8 @@ pub enum OffsetRule {
 pub struct Body<'tree> {
 	pub locals: Vec<LocalState<'tree>>,
 	scopes: Vec<Vec<LocalId>>,
+	/// Number of defaults expanded inside one omitted field, including nested literals.
+	pub expanded_defaults: usize,
 	/// What is known of the integer and Boolean locals at the point reached.
 	pub facts: Facts,
 	pub offsets: OffsetRule,
@@ -122,12 +134,31 @@ impl<'tree> Body<'tree> {
 		Body {
 			locals: Vec::new(),
 			scopes: vec![Vec::new()],
+			expanded_defaults: 0,
 			facts: Facts::new(),
 			offsets: OffsetRule::Checked,
 			return_rule,
 			jumps: None,
 			bare_return: None,
 		}
+	}
+
+	/// A default sees none of the surrounding names. Its locals belong to this body,
+	/// but their unused warnings were already checked at the field.
+	pub fn expanding_default<T>(&mut self, check: impl FnOnce(&mut Self) -> T) -> T {
+		let scopes = std::mem::replace(&mut self.scopes, vec![Vec::new()]);
+		let start = self.locals.len();
+		let outermost = self.expanded_defaults == 0;
+		self.expanded_defaults += 1;
+		let result = check(self);
+		if outermost {
+			self.expanded_defaults = 0;
+		}
+		self.scopes = scopes;
+		for local in &mut self.locals[start..] {
+			local.is_read = true;
+		}
+		result
 	}
 
 	pub fn open_scope(&mut self) {

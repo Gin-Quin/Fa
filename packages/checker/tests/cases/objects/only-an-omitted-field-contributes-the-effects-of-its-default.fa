@@ -1,0 +1,4 @@
+type Counter = { count = initial() }
+function initial = () => 1
+Counter {}
+Counter { count = 2 } -- warning: W-DO-1

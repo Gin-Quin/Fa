@@ -1,0 +1,13 @@
+type Settings = { port = 80, host = "localhost", retries: UInt8 = 3, ratio: Float = 1, note: String? = "ready" }
+type Server = { settings: Settings = {} }
+function port = (settings: Settings): Integer => settings.port
+function settings = (): Settings => {
+	return {}
+}
+mutable custom: Settings = { port = 8080, note = none }
+custom = {}
+custom.port = 1000
+custom.host = "example.org"
+let server: Server = { settings = {} }
+let maybe: Settings? = {}
+console.log(port({}), settings(), server, maybe, custom, Settings {}, Server {})

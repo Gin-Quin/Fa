@@ -1,6 +1,6 @@
 # Checker
 
-The checker reads the syntax tree once. It resolves every name, gives every expression its type and reports what is wrong. Its result is the **checked program** ([`checked.rs`](../packages/checker/src/checked.rs)): the only thing the [lowering](compiler-architecture.md#pipeline) reads.
+The checker reads the syntax tree. It resolves every name, gives every expression its type and reports what is wrong. Its result is the **checked program** ([`checked.rs`](../packages/checker/src/checked.rs)): the only thing the [lowering](compiler-architecture.md#pipeline) reads.
 
 The crate is `fa-checker` (`packages/checker`). The language is specified in [`documentation/`](../documentation/README.md): this page only says which part of it each level accepts, and what the documentation leaves open.
 
@@ -76,13 +76,13 @@ The documentation forbids assigning a value while an expression still holds it: 
 
 ## 3. Structure
 
-The checker first finds the types that the file declares and resolves each, in the order of the file, so that a type can be used above its declaration ([section 5.18](#518-types-and-objects)). It then reads the signature of every top-level function, so that a call can come before the declaration, and those of the predicates before the others, so that a clause can name any of them. It then checks each body once, in the order of the file, or earlier: a call of a function without a written result, or of a predicate, whose body is not checked yet checks that body there, one level deeper (a long chain of such functions ends with `E-LIMIT-1`, which tells to write a result type). A call of a function whose inferred result is still being checked has no type and reports nothing; a call of a function with a known result (written, or `Void` for a block body) always has its type. Every resolved call is recorded, dead code included, and at the end every function with an inferred result that reaches itself through these calls gets `EFF020`, even when its inference succeeded through a written result. Each call met without a result while its body is checked lies on such a cycle, so no result is lost silently. Last, the checker checks the top-level statements.
+The checker finds the types and functions of the file, reads the predicate signatures, resolves the declared types and reads the remaining signatures. A default can need a signature or an inferred result earlier, just as a signature can need a type declared later ([section 5.18](#518-types-and-objects)). A declaration is checked once, even when a loop rehearsal needs it first. The checker reads each body once, in the order of the file, or earlier: a call of a function without a written result, or of a predicate, whose body is not checked yet checks that body there, one level deeper (a long chain of such functions ends with `E-LIMIT-1`, which tells to write a result type). A call of a function whose inferred result is still being checked has no type and reports nothing; a call of a function with a known result (written, or `Void` for a block body) always has its type. Every resolved call is recorded, dead code included, and at the end every function with an inferred result that reaches itself through these calls gets `EFF020`, even when its inference succeeded through a written result. Each call met without a result while its body is checked lies on such a cycle, so no result is lost silently. Last, the checker checks the top-level statements.
 
 | Module | Decides |
 | --- | --- |
 | `syntax.rs` | The shape of each node, after removing its groups, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
 | `check.rs` | The entry point, the state shared by all bodies (functions, declared types, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers, optionals, object types and declared names included), the store of the types that optionals hold and the optional of a type, and the checked program at the end. |
-| `objects.rs` | The types declared with `type` and their resolution, object types, object literals, the read of a field, the call of an object type, and the refusal of an object where a value is printed. |
+| `objects.rs` | The types declared with `type` and their resolution, object types, object literals, the read of a field, the call of an object type, defaults and writable paths. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
 | `statements.rs` | Blocks, declarations, the type that a value gives to a name or a field, assignments of a local or of a field, loops (a `loop` as a statement or as a value), `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked, warned about and left out. |
@@ -110,7 +110,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | Code | Condition | Origin |
 | --- | --- | --- |
 | `E-LEVEL-1` | A construct of a later level; the message names it and its level. This includes a name starting with `@` or `#`, a `self` parameter, a declaration that takes a name of the prelude, a name of the prelude of a later level, a name of the prelude used as a value (level 0 only calls `console.log` and `console.error`), and a top-level value used above its declaration or in a function. | Architecture rule 5 |
-| `E-LIMIT-1` | Code that nests deeper than `MAXIMUM_DEPTH` (rule 6): “This code nests deeper than 256 levels: split it into smaller parts”, followed, inside a chain of inferred results, by “or write the result type of `f`”. Reported once per file. | New |
+| `E-LIMIT-1` | Code that nests deeper than `MAXIMUM_DEPTH` (rule 6): “This code nests deeper than 256 levels: split it into smaller parts”, followed, inside a chain of inferred results, by “or write the result type of `f`”. Expanding more than 256 defaults for one omitted field also reaches this limit. Reported once per file. | New |
 | `E-BOOL-1` | A condition, or an operand of `not`, `and`, `or`, that is not a `Boolean`. | Documented |
 | `E-CMP-1` | `==`, `!=` or a comparison between two types. | Documented |
 | `E-CMP-2` | An ordering on a `Boolean` (it is checked before `E-CMP-1`). | Documented |
@@ -147,10 +147,11 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-NUM-18` | Arithmetic on a value that is not a number, except `+` with a string. | Documented |
 | `E-NUM-19` | On JavaScript, a literal or a result always outside ±(2^53 − 1) but inside the range of its type on native code. | Documented |
 | `E-OBJ-1` | A field of an object literal that its type does not have. | Documented |
-| `E-OBJ-2` | An object literal without a field of its type that is not optional. | Documented |
+| `E-OBJ-2` | An object literal omits a required field with no default. | Documented |
 | `E-OBJ-3` | A field given twice in an object literal. | Documented |
 | `E-OBJ-5` | A field that an object does not have, or a member of `console` other than `log` and `error`. | Documented |
 | `E-OBJ-6` | An object type called like a function: `Point(3, 4)`. | Documented |
+| `E-OBJ-10` | An assignment to a `readonly` field or through one. | Documented |
 | `E-OPT-1` | A value that may be `none` where `none` is not accepted, or an operand that may be `none` of an arithmetic operation, an ordering, `not`, a prefix `-`, `+` on strings or a compound assignment. | Documented |
 | `E-OPT-2` | The literal `none` where `none` is not accepted. | Documented |
 | `E-OPT-6` | `??` after a value that is not an optional by its type, narrowing included: never `none`, or always (`None`). | Documented |
@@ -771,7 +772,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 
 ### 5.18 Types and objects
 
-The documentation is [objects](../documentation/values/objects.md) (the top, "Anonymous objects" without the spread, "Accessing object fields", "Declaring an object type", "Creating an object", "Comparing objects"), [equality](../documentation/operations/logical.md#equality), [template strings](../documentation/values/strings.md#template-strings) (how a composite value prints), [declaring types](../documentation/types/declaring-types.md) ("Declaring types", "Anonymous types", "Type aliases", "Creating values of a type") and [structural typing](../documentation/advanced/structural-typing.md) (the top, "Object literals have exactly the expected fields"). The IR is the one of [records](intermediate-representation.md#records).
+The documentation is [objects](../documentation/values/objects.md) (the top, "Anonymous objects" without the spread, "Accessing object fields", "Declaring an object type", "Creating an object", "Readonly fields", "Comparing objects"), [equality](../documentation/operations/logical.md#equality), [template strings](../documentation/values/strings.md#template-strings) (how a composite value prints), [declaring types](../documentation/types/declaring-types.md) ("Declaring types", "Anonymous types", "Type aliases", "Creating values of a type") and [structural typing](../documentation/advanced/structural-typing.md) (the top, "What is compared", "Object literals have exactly the expected fields"). The IR is the one of [records](intermediate-representation.md#records).
 
 **Accepted.**
 
@@ -779,10 +780,12 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 | --- | --- |
 | `type Name = T` at the top level | `Name` is `T`: `type UserId = Integer` makes one type of the two. A type is found whatever the order of the declarations, by a value, a function or another type. |
 | `{ x: Integer, y: Integer }` | An object type, written anywhere a type is written: its fields in the written order, each once (`E-DECL-2`), each with a type that has values. |
-| Two object types with the same fields in the same order | One type, whatever their names: a `Human` goes where an `Animal` is expected. |
-| `Point { x = 0, y = 0 }`, or `{ x = 0, y = 0 }` where a `Point` or a `Point?` is expected | A declaration with a type, an assignment, an argument, a result, a `return`, a branch, a field. Exactly the fields of the type, each once, in any order: an unknown field is `E-OBJ-1`, a field given twice `E-OBJ-3`, a missing field `E-OBJ-2`, except a field whose type accepts `none`, which is `none`. Each value goes into its field as an argument into its parameter: a literal adapts, a proved integer fits a range, a `T` and `none` go into a `T?`. A field may write its type too (`x: Int8 = 1`): the value goes into that type, then into the field. |
+| Two object types with the same fields in the same order | The same values, even with different defaults or `readonly` fields. A `Human` goes where an `Animal` is expected. |
+| `Point { x = 0, y = 0 }`, or `{ x = 0, y = 0 }` where a `Point` or a `Point?` is expected | A declaration with a type, an assignment, an argument, a result, a `return`, a branch, a field. Exactly the fields of the type, each once, in any order: an unknown field is `E-OBJ-1`, a field given twice `E-OBJ-3`, a missing field `E-OBJ-2` unless it has a default or accepts `none`. Each value goes into its field as an argument into its parameter: a literal adapts, a proved integer fits a range, a `T` and `none` go into a `T?`. A field may write its type too (`x: Int8 = 1`): the value goes into that type, then into the field. |
 | `{ count = 1 }` without a type | The fields in the written order, each with the type that a declaration without a type gives its value (`{ count: Integer }`), or the type it writes (`{ count: Int8 = 1 }`). `none` without a type is `E-DECL-11`, a value without type `E-DECL-9`, a field without a value `E-DECL-10`. |
-| The values of a literal | Evaluated in the written order, whatever the order of the type. |
+| `type Settings = { port = 80, host: String? = "localhost" }` | The default supplies the widened type of `port` and must fit the written type of `host`. An explicit `none` replaces the default. |
+| The values of a literal | Written values in source order, then missing values in field order. An omitted field takes its default if it has one, otherwise `none` if its type allows it. |
+| `readonly balance: Integer = 0` | A literal may give `balance` and a read may use it. Assigning to or through it on a mutable object gives `E-OBJ-10`, including compound assignment. |
 | `let origin: Point = Point { … }` | `W-OBJ-1`, at the type written again, and the same for a field that writes its type. |
 | `object.field`, `line.start.x` | The field, on any expression of an object type, through several levels. A name that is not a field is `E-OBJ-5`. Through a value that may be `none`, `E-OPT-1`, so a local narrowed by `is not none` lets it through. A field read has the type of the field and no fact. |
 | `object.field = value`, `line.start.x += 1` | On a `mutable` local, the root of the path, narrowed or not: the value goes into the field as into a local of that type. A field of a `let` or of a parameter is `E-DECL-4`. It changes no fact. |
@@ -792,11 +795,13 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 | `line == other`, `maybe != origin`, `maybe == none` | Two objects compare when they compare as any two values: the same object type, optional or not on either side, and an optional object with `none`. Two objects of other fields or another order, and an object never `none` beside `none`, are `E-CMP-1`; `<` and the other orders are `E-CMP-2`. The comparison is deep: the IR compares the records. It gives the facts of any comparison: the presence of an optional, never the fields. |
 | `console.log(point)`, `"{point}"` | An object is printed as any value, as the IR prints a record: `{ x = 1, y = 2 }`, fields in the order of the type, strings quoted, `none` for an absent field or object. |
 
-**Refused with `E-LEVEL-1`.** A type that holds itself, directly or through other types or names (“a recursive type”, level 3), once, where the cycle closes. A generic type and a `type` inside a block (level 2). A default value of a field, also `{ x }` in a type, which is `{ x = x }`; `readonly`, a method, a `#private` field, a spread, `.=`. A type used as a value, a conversion to an alias of an integer type. A field in a clause is `E-CONTRACT-2`. An object where an object type with other fields, or another order, is expected is the plain `E-TYPE-1`.
+**Refused with `E-LEVEL-1`.** A type that holds itself, directly or through other types or names (“a recursive type”, level 3), once, where the cycle closes. A generic type and a `type` inside a block (level 2). A `readonly` modifier in a value literal, a method, a `#private` field, a spread, `.=` and `?.`. A type used as a value, a conversion to an alias of an integer type. A field in a clause is `E-CONTRACT-2`. An object where an object type with other fields, or another order, is expected is the plain `E-TYPE-1`.
 
-**The checked program.** `Type::Object(ObjectId)` names the fields of the type, a list of names and types, in `Types`, which holds each list once: two object types are the same type exactly when they are equal. A declared name leaves no trace: it is resolved to its type. `ExpressionKind::Object` holds the values in the written order, each with the position of its field in the type, the `none` of each optional field left out last. `ExpressionKind::Field` reads a field of an expression by its position. `Statement::Assign` names a local and a path of positions, empty for the local itself. The [lowering](lowering.md#3-expressions) writes `record(…)` in the order of the type and reads or assigns a field as a place of its local.
+**The checked program.** `Type::Object(ObjectId)` names the fields of the type, in `Types`. Each field keeps its name, type, `readonly` flag and the syntax index of any default. The checker alone uses that index. `Types::same_values` compares the names and types in order, recursively through objects and optionals, for stores, comparisons and joins. A declared name leaves no trace: it is resolved to its type. `ExpressionKind::Object` holds the values in the written order, each with the position of its field in the type, followed by defaults and implicit `none` values as ordinary expressions. `ExpressionKind::Field` reads a field of an expression by its position. `Statement::Assign` names a local and a path of positions, empty for the local itself. The [lowering](lowering.md#3-expressions) writes `record(…)` in the order of the type and reads or assigns a field as a place of its local.
 
 **Where an object takes the path of any other value.** A literal checks each value through `Checker::operand` and `Checker::typed`, as an argument; a field written without a type goes through `Checker::named`, the rule of a declaration. A field read goes through `Checker::present`, the refusal of an operand that may be `none`, so narrowing is the one of a local read. An assignment of a field checks its target as a read, then its value as an assignment of a local of that type, and a compound assignment reads the field it computes from as any compound assignment reads its local. Joins, `none`, optionals of objects and the facts of their presence need no line of their own: `Interval::of_type` gives an object no interval. A declared name and a written type go through `Checker::written_type`. A comparison of objects goes through `Checker::compared` and its rule `comparable`, printing through the checks of any printed value, and the shorthand is a `Member::Field` whose value is its own name, checked by `given_field` as any value. None of the three has a line of its own in the checker nor in the lowering.
+
+**Checking defaults.** At the field, `Checker::field_initializer` checks the expression in an empty body with the same rule as a field of an anonymous literal. An untyped field goes through `Checker::named`. At an omission, `Body::expanding_default` hides the enclosing scopes while keeping the body's locals and facts. Each use gets its own locals, loop passes and effects. The same rehearsal mechanism that silences a loop silences the repeated diagnostics. The use still records calls in its function and counts towards the depth limit. A surrounding loop rehearsal stays silent throughout.
 
 **Where it leaves it.** A field has no place in the facts: a field read is known by its type, and an assignment of a field writes no fact. A narrowed read of an object is not copied by the lowering.
 
@@ -814,9 +819,21 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 - **The shorthand `{ name }` is `{ name = name }`**, read as any read of the name, mixed freely with the other fields, with or without a type. Decided by Fable on 2026-12-20.
 - **The lowering** writes the record, a place for a field of a local, a temporary first for any other expression, and an assignment of a place. A path crosses an optional record that the checker proved present: an object narrowed from an optional is the place it is, read, assigned, stored, passed or returned.
 
+**Defaults and readonly fields. Decided by Fable on 2026-12-20.**
+
+- **Defaults belong to the written type.** The expected type supplies them at declarations, assignments, arguments, results and fields. Different defaults give different entries in `Types` and the same record layout.
+- **Evaluate each omitted default at creation**, after the written values, in the order of the type. An optional field takes its default before `none`. A supplied field skips its default.
+- **A default sees the file's functions and types.** An enclosing local, parameter or another field is unknown (`E-DECL-1`). Check the default once where written, against its annotation if present, and silently again at each use.
+- **Refuse a cycle of defaults** where the literal closes it.
+- **A readonly field protects its entire value.** Only a method of its type may change it. Every store here copies, so writability does not affect what goes where.
+- **Spreads, `.=`, `?.`, methods, private fields and block-local type declarations** keep their later-level diagnostics.
+
 **Decided while building it.**
 
-- **A field of an optional type may be left out of a literal: it is `none`.** The documentation says so twice (“An optional field without a default value is `none`”, and “A literal can leave out a field … whose type accepts `none`”). The lead's point listed a missing field as an error; only a field that does not accept `none` is.
+- **Cycles use the existing recursive type check** (`E-LEVEL-1`), including a call that needs the signature being resolved. Signatures, written object types and defaults each add a level to the depth of a check. Like a predicate condition, a default can double in size at each step. An omitted field that expands more than `MAXIMUM_DEPTH` defaults gets `E-LIMIT-1`.
+- **A join of two types holding the same values keeps the first type**, as for equal types. An annotation on the destination still determines its defaults and writability.
+
+- **An optional field without a default may be left out.** Its value is `none`.
 - **`W-OBJ-1` is a declaration or a field that writes its type, then a typed literal**: the case the documentation shows. A literal that writes its type where a parameter or a result gives it is not warned: the documentation writes `(start: Integer): Counter => Counter { … }`, since a body after `=>` that starts with `{` is a block.
 - **A name of the source is not kept for messages**: a type is named by its fields, and an alias of an integer by the integer type.
 - **A literal after a type that is not an object type** (`UserId { … }`, with `type UserId = Integer`) is `E-TYPE-1`.
@@ -824,10 +841,10 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 - **A call of a declared type** is the conversion of the type it names (`Float` today), `E-OBJ-6` for an object type, and a later level for an alias of an integer type, as `Int8(value)`.
 - **A chain of names nests like code.** Resolving a declared type that names another goes one level deeper, so a chain of aliases longer than `MAXIMUM_DEPTH` ends with `E-LIMIT-1`, as a chain of inferred results does.
 - **A field assigned marks its local read**: its target is checked as a read, which keeps one path for the narrowing of the root.
-- **`{ x }` in an object type is a default value**, `x = x`, and keeps the refusal of defaults: the shorthand is one form wherever braces hold fields, and the documentation lets a default go without a type.
+- **`{ x }` in an object type is the default `x = x`**. The name on the right follows the usual scope rule for a default.
 - **An object that is never `none` beside `none` is `E-CMP-1`**, as an `Integer` beside `none` is, and not the warning of `is none`: “an object beside `none`” in the decision reads as an optional object.
 
-**Still missing.** A field of an optional field is not narrowed (`if line.start is not none { line.start.x }` is `E-OPT-1`): only a local has a place in the facts. An object where one with other fields or another order is expected (the copy that narrows), and so a comparison of two such objects, defaults, `readonly`, methods, private fields, spreads, `.=`, `?.`, generic types and fields in clauses.
+**Still missing.** A field of an optional field is not narrowed (`if line.start is not none { line.start.x }` is `E-OPT-1`): only a local has a place in the facts. An object where one with other fields or another order is expected (the copy that narrows), and so a comparison of two such objects, methods, private fields, spreads, `.=`, `?.`, generic types and fields in clauses.
 
 ## 6. Facts and contracts
 

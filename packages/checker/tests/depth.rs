@@ -370,3 +370,40 @@ fn nested_matches_fit_the_test_thread() {
 		assert!(deepest >= 30, "{open}: {deepest}");
 	}
 }
+
+#[test]
+fn the_depth_of_a_default_counts_at_the_literal() {
+	assert_refused(&chain(
+		"type Box = { value = 1 + 2 + 3 }\nlet result = ",
+		"1 + ",
+		MAXIMUM_DEPTH - 3,
+		"Box {}.value",
+	));
+}
+
+#[test]
+fn a_default_cannot_double_its_expansion_at_each_step() {
+	let mut source = String::from("type T0 = { value = 0 }\n");
+	for position in 1..=12 {
+		let previous = position - 1;
+		source.push_str(&format!(
+			"type T{position} = {{ left = T{previous} {{}}, right = T{previous} {{}} }}\n"
+		));
+	}
+	assert_refused(&source);
+}
+
+#[test]
+fn a_chain_of_signatures_needed_by_defaults_is_bounded() {
+	let mut source = String::new();
+	for position in 0..MAXIMUM_DEPTH {
+		source.push_str(&format!(
+			"function f{position} = (x: {{ a = f{}({{}}) }}): Integer => x.a\n",
+			position + 1
+		));
+	}
+	source.push_str(&format!(
+		"function f{MAXIMUM_DEPTH} = (_x: {{}}): Integer => 1\n"
+	));
+	assert_refused(&source);
+}

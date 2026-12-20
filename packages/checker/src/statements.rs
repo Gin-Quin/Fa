@@ -12,8 +12,7 @@ use crate::checked::{
 use crate::codes;
 use crate::facts::{Condition, Facts, Side};
 use crate::intervals::Interval;
-use crate::objects;
-use crate::scopes::{Body, BreakValue, Jumps, LocalKind, ReturnRule, gather};
+use crate::scopes::{Body, BreakValue, Jumps, LocalKind, Rehearsal, ReturnRule, gather};
 use crate::syntax::{self, View, later};
 use crate::values::{BlockValue, ConditionOf, Effects, Value, Wants, Way};
 
@@ -419,7 +418,7 @@ fn rehearse<'tree>(
 	repetition: &Repetition,
 	loop_body: usize,
 ) {
-	checker.loops.rehearsing = true;
+	let previous = checker.loops.rehearsing.replace(Rehearsal::Loop);
 	loop {
 		checker.loops.changed = false;
 		loop_pass(checker, &mut body.clone(), repetition, loop_body);
@@ -427,7 +426,7 @@ fn rehearse<'tree>(
 			break;
 		}
 	}
-	checker.loops.rehearsing = false;
+	checker.loops.rehearsing = previous;
 }
 
 impl Repetition<'_> {
@@ -758,7 +757,7 @@ fn assigned_place<'tree>(
 		}
 		(LocalKind::Mutable, true) => {
 			let read = checker.operand(body, target, Wants::Operand)?;
-			let (_, path) = objects::place(&read.expression)?;
+			let path = checker.writable_path(&read.expression)?;
 			return Some(AssignedPlace {
 				local,
 				path,
@@ -936,7 +935,7 @@ fn return_statement<'tree>(
 	body.facts.never_reached();
 	let leaves = Effects::effect(false, false);
 	match (body.return_rule, checked) {
-		(ReturnRule::TopLevel, _) => {
+		(ReturnRule::TopLevel | ReturnRule::FieldDefault, _) => {
 			checker.error(
 				codes::RETURN_OUTSIDE_FUNCTION,
 				"`return` is only valid in a function: the top level gives no result",

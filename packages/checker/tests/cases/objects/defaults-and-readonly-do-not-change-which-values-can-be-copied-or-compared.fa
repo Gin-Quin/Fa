@@ -1,0 +1,9 @@
+type Low = { readonly value = 0 }
+type High = { value = 10 }
+mutable duplicate: High = Low {}
+duplicate.value += 1
+let fixed: Low = High {}
+let maybe: { inner: Low? }? = { inner = fixed }
+let other: { inner: High? }? = maybe
+let chosen = if duplicate == fixed { High {} } else { Low {} }
+console.log(other == maybe, chosen)

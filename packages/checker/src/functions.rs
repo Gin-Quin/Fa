@@ -9,7 +9,7 @@ use crate::codes;
 use crate::contracts::Clause;
 use crate::facts::{Condition, Side};
 use crate::intervals::Interval;
-use crate::scopes::{Body, LocalKind, LocalState, LoopPass, OffsetRule, ReturnRule};
+use crate::scopes::{Body, LocalKind, LocalState, OffsetRule, Rehearsal, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, Parameter, View, later};
 use crate::values::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
@@ -53,23 +53,22 @@ struct Signature<'tree> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ResultState {
 	Known(Type),
-	/// Given by the body, which is not checked yet, or is being checked.
+	/// The signature can be needed early, when a field default calls the function.
+	Unread(usize),
+	/// Reading the signature or inferring the result from the body.
 	Pending,
 	/// The result can't be known: the error is already reported.
 	Failed,
 }
 
 impl<'tree> Checker<'tree> {
-	/// Reserve the function numbers in file order and find the declared types, then resolve
-	/// the types. A clause can call any predicate, so read all predicate signatures before the
-	/// signatures that can have clauses.
+	/// Reserve function numbers in file order. Read predicate signatures first for clauses.
+	/// A default can need another signature while resolving the types.
 	pub fn check_functions(&mut self, statements: &'tree [usize]) {
-		let mut declarations = Vec::new();
 		for &statement in statements {
 			match syntax::view(self.tree, statement) {
 				View::Function { name, is_predicate } => {
-					self.declare_function(name, is_predicate);
-					declarations.push(statement);
+					self.declare_function(name, is_predicate, statement);
 				}
 				View::TypeDeclaration {
 					name,
@@ -82,13 +81,14 @@ impl<'tree> Checker<'tree> {
 				_ => {}
 			}
 		}
-		self.resolve_types();
-		for predicates in [true, false] {
-			for (function, &statement) in declarations.iter().enumerate() {
-				if self.functions[function].is_predicate == predicates {
-					self.read_function(function, statement);
-				}
+		for function in 0..self.functions.len() {
+			if self.functions[function].is_predicate {
+				self.read_function(function);
 			}
+		}
+		self.resolve_types();
+		for function in 0..self.functions.len() {
+			self.read_function(function);
 		}
 		for function in 0..self.functions.len() {
 			self.check_function(function);
@@ -120,7 +120,7 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	fn declare_function(&mut self, name: Name, is_predicate: bool) {
+	fn declare_function(&mut self, name: Name, is_predicate: bool, statement: usize) {
 		let text = self.text(name);
 		if self.function_named(text).is_some() || self.declared_type(text).is_some() {
 			self.error(
@@ -134,7 +134,7 @@ impl<'tree> Checker<'tree> {
 			declaration: name,
 			is_predicate,
 			signature: None,
-			result: ResultState::Failed,
+			result: ResultState::Unread(statement),
 			is_inferred: false,
 			is_checked: false,
 			callees: Vec::new(),
@@ -142,20 +142,32 @@ impl<'tree> Checker<'tree> {
 		});
 	}
 
-	fn read_function(&mut self, function: usize, statement: usize) {
+	fn read_function(&mut self, function: usize) {
+		let ResultState::Unread(statement) = self.functions[function].result else {
+			return;
+		};
+		self.functions[function].result = ResultState::Pending;
+		self.once(None, |checker| checker.read_signature(function, statement));
+	}
+
+	fn read_signature(&mut self, function: usize, statement: usize) {
 		let entry = &self.functions[function];
+		let span = entry.declaration.span();
 		let is_predicate = entry.is_predicate;
 		let refused = self.refused_name(entry.declaration, false);
 		if let Some(later) = refused {
-			self.later(later, entry.declaration.span());
+			self.later(later, span);
 		}
-		if let Some((signature, result)) = self.signature(statement, is_predicate)
-			&& refused.is_none()
+		if let Some((signature, result)) = self.nested(span, 1, |checker| {
+			checker.signature(statement, is_predicate)
+		}) && refused.is_none()
 		{
 			let entry = &mut self.functions[function];
 			entry.signature = Some(signature);
 			entry.result = result;
 			entry.is_inferred = result == ResultState::Pending;
+		} else {
+			self.functions[function].result = ResultState::Failed;
 		}
 	}
 
@@ -342,6 +354,11 @@ impl<'tree> Checker<'tree> {
 		if std::mem::replace(&mut entry.is_checked, true) {
 			return;
 		}
+		self.once(Some(function), |checker| checker.check_body(function));
+	}
+
+	fn check_body(&mut self, function: usize) {
+		let entry = &self.functions[function];
 		let Some(signature) = &entry.signature else {
 			return;
 		};
@@ -354,9 +371,6 @@ impl<'tree> Checker<'tree> {
 			ResultState::Known(result) if result.has_values() => Wants::Result(result),
 			_ => Wants::Any,
 		};
-		let caller = self.caller.replace(function);
-		// Inference checks a body once, even when its caller is rehearsing a loop.
-		let loops = std::mem::take(&mut self.loops);
 		let block = if is_predicate {
 			self.predicate_body(function, &mut body, body_index)
 		} else {
@@ -370,7 +384,7 @@ impl<'tree> Checker<'tree> {
 			.as_ref()
 			.is_some_and(|block| !block.effects.completes && body.bare_return.is_none());
 		let result = match (&block, result) {
-			(_, ResultState::Failed) | (None, _) => None,
+			(_, ResultState::Unread(_) | ResultState::Failed) | (None, _) => None,
 			(Some(_), ResultState::Known(Type::Never) | ResultState::Pending) if never_returns => {
 				Some(Type::Never)
 			}
@@ -405,12 +419,6 @@ impl<'tree> Checker<'tree> {
 				body,
 			})
 		});
-		self.caller = caller;
-		// A rehearsal that infers a result is not the last one: the next pass reads that result.
-		self.loops = LoopPass {
-			changed: true,
-			..loops
-		};
 		if let Some(entry) = self.functions.get_mut(function) {
 			entry.checked = checked;
 			if entry.result == ResultState::Pending {
@@ -605,12 +613,24 @@ impl<'tree> Checker<'tree> {
 					return None;
 				}
 				if let Some(function) = self.function_named(text) {
-					if !self.loops.rehearsing
+					let position = function.0 as usize;
+					self.read_function(position);
+					let entry = &self.functions[position];
+					// A default cannot depend on the signature or inferred result
+					// that is waiting for its own type.
+					if entry.result == ResultState::Pending
+						&& (entry.signature.is_none()
+							|| (entry.is_checked && self.caller.is_none()))
+					{
+						self.later(later("a recursive type", 3), span);
+						return None;
+					}
+					if self.loops.rehearsing != Some(Rehearsal::Loop)
 						&& let Some(caller) = self
 							.caller
 							.and_then(|caller| self.functions.get_mut(caller))
 					{
-						caller.callees.push(function.0 as usize);
+						caller.callees.push(position);
 					}
 					return Some(Callee::Function(function));
 				}
@@ -719,7 +739,7 @@ impl<'tree> Checker<'tree> {
 		// the function gets `EFF020` at the end
 		match self.functions.get(function.0 as usize)?.result {
 			ResultState::Known(result) => Some((result, fact)),
-			ResultState::Pending | ResultState::Failed => None,
+			ResultState::Unread(_) | ResultState::Pending | ResultState::Failed => None,
 		}
 	}
 

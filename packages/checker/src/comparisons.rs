@@ -99,7 +99,8 @@ impl<'tree> Checker<'tree> {
 	fn comparable(&self, first: Type, second: Type) -> bool {
 		match (self.without_none(first), self.without_none(second)) {
 			(Some(first), Some(second)) => {
-				first == second || matches!((first, second), (Type::Integer(_), Type::Integer(_)))
+				self.types.same_values(first, second)
+					|| matches!((first, second), (Type::Integer(_), Type::Integer(_)))
 			}
 			_ => first.may_be_none() && second.may_be_none(),
 		}

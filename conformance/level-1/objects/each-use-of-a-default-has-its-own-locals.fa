@@ -1,0 +1,16 @@
+type Sample = { size = do {
+	mutable amount = 0
+	while amount < 3 {
+		amount += 1
+	}
+	amount
+} }
+function read = () => {
+	let amount = 5
+	for index in 0..2 {
+		console.log(amount, index, Sample {}, Sample {})
+	}
+}
+read()
+-- prints: 5 0 { size = 3 } { size = 3 }
+-- prints: 5 1 { size = 3 } { size = 3 }

@@ -142,6 +142,8 @@ pub const FIELD_GIVEN_TWICE: &str = "E-OBJ-3";
 pub const UNKNOWN_MEMBER: &str = "E-OBJ-5";
 /// An object type called like a function: `Point(3, 4)`.
 pub const CONSTRUCTOR_CALL: &str = "E-OBJ-6";
+/// An assignment to or through a readonly field.
+pub const READONLY_FIELD: &str = "E-OBJ-10";
 /// A type name that does not exist.
 pub const UNKNOWN_TYPE: &str = "TY007";
 

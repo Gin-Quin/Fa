@@ -1,0 +1,4 @@
+type TooSmall = { count = positive(0) } -- error: E-CONTRACT-1
+type Enough = { count = positive(1) }
+function positive = (number: Integer): Integer where number > 0 => number
+console.log(Enough {})

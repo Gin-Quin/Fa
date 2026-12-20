@@ -87,7 +87,9 @@ fn outside_int53(value_type: &Type) -> bool {
 		Type::Enumeration(members) => members
 			.iter()
 			.any(|member| !Range::INT53.contains(member.value)),
-		Type::Record(fields) => fields.iter().any(|field| outside_int53(&field.value_type)),
+		_ if let Some(fields) = value_type.fields() => {
+			fields.iter().any(|field| outside_int53(&field.value_type))
+		}
 		_ => false,
 	}
 }
@@ -122,6 +124,7 @@ fn value_operands<'program>(value: &'program Value, operands: &mut Vec<&'program
 			operands.push(operand)
 		}
 		Value::Binary { left, right, .. } => operands.extend([left, right]),
+		Value::Tag(_, data) => operands.extend(data),
 		Value::Record(fields) => operands.extend(fields),
 		Value::Call(call) => operands.extend(&call.arguments),
 	}

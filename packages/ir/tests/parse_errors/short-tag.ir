@@ -1,0 +1,6 @@
+-- error: 5:29: expected a tag, found "Point"
+file "main.fa"
+entry main
+function main(): Void {
+	local x: Shape.Point = tag(Point)
+}

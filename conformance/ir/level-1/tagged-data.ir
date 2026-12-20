@@ -1,0 +1,30 @@
+-- prints: Data.Pair((1, "one")) Data.Name(none) Data.Color(green) Data.Item("two") Outer.Box(Id.User(12))
+-- prints: Data.Pair((2, "one")) Data.Pair((1, "one"))
+-- prints: Drawing.Mark { center = { x = 1 } } Drawing.Mark { center = { x = 3 } } { x = 1 }
+-- prints: true false
+file "main.fa"
+entry main
+
+function main(): Void {
+	local tuple: (Int53, String) = record(1, "one")
+	local pair: Data.Pair((Int53, String)) = tag(Data.Pair, tuple)
+	local name: Data.Name(String?) = tag(Data.Name, none)
+	local color: Data.Color(Enum { red, green }) = tag(Data.Color, 1)
+	local item: Data.Item(Int53 | String) = tag(Data.Item, "two")
+	local id: Id.User(Int53) = tag(Id.User, 12)
+	local nested: Outer.Box(Id.User(Int53)) = tag(Outer.Box, id)
+	call console.log(pair, name, color, item, nested)
+	local copy: Data.Pair((Int53, String)) = pair
+	copy[Data.Pair][0] = 2
+	call console.log(copy, pair)
+	local center: { x: Int53 } = record(1)
+	local %0: { center: { x: Int53 } } = record(center)
+	local mark: Drawing.Mark({ center: { x: Int53 } }) = tag(Drawing.Mark, %0)
+	local changed: Drawing.Mark({ center: { x: Int53 } }) = mark
+	changed[Drawing.Mark].center.x = 3
+	call console.log(mark, changed, center)
+	local value: Drawing.Empty | Drawing.Mark({ center: { x: Int53 } }) | Id.Guest | Id.User(Int53) = id
+	local user: Boolean = is(value, Id.User(Int53))
+	local empty: Boolean = is(value, Drawing.Empty)
+	call console.log(user, empty)
+}

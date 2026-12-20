@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+function main(): Void {
+	local id: Id.User(Int53) = tag(Id.User, 1)
+	local x: Int53 = add(id, 1)
+}

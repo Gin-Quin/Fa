@@ -151,6 +151,8 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		ValidRange,
 		ValidEnumeration,
 		ValidUnion,
+		ValidTag,
+		ValidPath,
 		ValidRecord,
 		ReadOnlyParameterFields,
 		UsedInScope,
@@ -188,5 +190,5 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		assert_eq!(reported, rule);
 		covered.insert(reported);
 	}
-	assert_eq!(covered.len(), 27);
+	assert_eq!(covered.len(), 28);
 }

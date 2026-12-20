@@ -1,0 +1,47 @@
+-- prints: false true false false
+-- prints: false false true false
+-- prints: false false false true
+-- prints: true false false false
+-- prints: true false false false
+-- prints: true false false false
+-- prints: true false false false
+-- prints: Other.Round { radius = 1.5 }
+-- prints: false true
+file "main.fa"
+entry main
+
+function test(value: { radius: Float64 } | Shape.Circle({ radius: Float64 }) | Shape.Point | None): Void {
+	local object: Boolean = is(value, { radius: Float64 })
+	local circle: Boolean = is(value, Shape.Circle({ radius: Float64 }))
+	local point: Boolean = is(value, Shape.Point)
+	local absent: Boolean = is(value, None)
+	call console.log(object, circle, point, absent)
+}
+
+function data(shape: Shape.Circle({ radius: Float64 })): { radius: Float64 } {
+	return shape[Shape.Circle]
+}
+
+function main(): Void {
+	local radius: { radius: Float64 } = record(1.5)
+	local circle: Shape.Circle({ radius: Float64 }) = tag(Shape.Circle, radius)
+	local point: Shape.Point = tag(Shape.Point)
+	call test(circle)
+	call test(point)
+	call test(none)
+	local object: { radius: Float64 } = circle[Shape.Circle]
+	local value: { radius: Float64 } | Shape.Circle({ radius: Float64 }) | Shape.Point | None = object
+	call test(value)
+	call test(circle[Shape.Circle])
+	local result: { radius: Float64 } = call data(circle)
+	call test(result)
+	local wrapper: { inner: { radius: Float64 } } = record(circle[Shape.Circle])
+	call test(wrapper.inner)
+	local round: Other.Round({ radius: Float64 }) = tag(Other.Round, circle[Shape.Circle])
+	call console.log(round)
+	local scalar: Int53 | Shape.Point | None = 1
+	local first: Boolean = is(scalar, Shape.Point)
+	scalar = point
+	local second: Boolean = is(scalar, Shape.Point)
+	call console.log(first, second)
+}

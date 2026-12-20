@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::ParseError;
 use super::tokens::{Token, tokenize};
-use crate::names::{is_function_name, is_reserved};
+use crate::names::{is_function_name, is_reserved, is_tag};
 use crate::*;
 
 type Parsed<Output> = Result<Output, ParseError>;
@@ -256,6 +256,16 @@ impl<'text> Parser<'text> {
 				self.require(">")?;
 				Ok(Type::Integer(Range::new(minimum, maximum)))
 			}
+			tag if is_tag(tag) => {
+				let data = if self.consume("(") {
+					let data = self.value_type()?;
+					self.require(")")?;
+					Some(data)
+				} else {
+					None
+				};
+				Ok(Type::Tagged(Tagged::new(tag.into(), data)))
+			}
 			name => Range::NAMED
 				.into_iter()
 				.find(|(candidate, _)| *candidate == name)
@@ -406,16 +416,20 @@ impl<'text> Parser<'text> {
 			.ok_or_else(|| token.error(format!("unknown local {name:?}")))?;
 		let mut place = Place::from(local);
 		token.position.column = token.position.column.saturating_add(end as u32);
-		// Each step is written as `step` writes it: `.x` into an object, `[0]` into a tuple.
+		// Dots inside brackets belong to a tag.
 		while !path.is_empty() {
-			let length = path[1..]
-				.find(['.', '['])
-				.map_or(path.len(), |index| index + 1);
+			let length = if path.starts_with('[') {
+				path.find(']').map_or(path.len(), |index| index + 1)
+			} else {
+				path[1..]
+					.find(['.', '['])
+					.map_or(path.len(), |index| index + 1)
+			};
 			let (written, rest) = path.split_at(length);
 			let field = current.records().find_map(|record| {
 				let fields = record.fields;
 				(0..fields.len())
-					.find(|&index| step(fields, index) == written)
+					.find(|&index| record.step(index) == written)
 					.map(|index| (record.offset + index, &fields[index]))
 			});
 			let name = written.strip_prefix('.').unwrap_or(written);
@@ -522,6 +536,16 @@ impl<'text> Parser<'text> {
 			self.require(")")?;
 			self.reject_stop("a kind test")?;
 			Ok(Value::Is(operand, member))
+		} else if name == "tag" {
+			self.require("(")?;
+			let tag = self.take();
+			if !is_tag(tag.text) {
+				return Err(tag.expected("a tag"));
+			}
+			let operand = self.consume(",").then(|| self.operand()).transpose()?;
+			self.require(")")?;
+			self.reject_stop("a tagged value")?;
+			Ok(Value::Tag(tag.text.into(), operand))
 		} else if name == "record" {
 			let fields = self.arguments()?;
 			self.reject_stop("a record")?;

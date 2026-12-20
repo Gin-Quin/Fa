@@ -46,6 +46,13 @@ impl Display for Type {
 				}
 				output.write_str(" }")
 			}
+			Type::Tagged(member) => {
+				output.write_str(&member.tag)?;
+				if let Some(data) = member.data() {
+					write!(output, "({data})")?;
+				}
+				Ok(())
+			}
 			Type::Union(types) => {
 				if let [member, Type::None] = types.as_slice() {
 					return write!(output, "{member}?");
@@ -290,6 +297,8 @@ impl Printer<'_> {
 		match value {
 			Value::Use(operand) => self.operand(operand),
 			Value::Is(operand, member) => format!("is({}, {member})", self.operand(operand)),
+			Value::Tag(tag, Some(data)) => format!("tag({tag}, {})", self.operand(data)),
+			Value::Tag(tag, None) => format!("tag({tag})"),
 			Value::Record(fields) => format!("record({})", self.arguments(fields)),
 			Value::Call(call) => self.call(call),
 			Value::Unary {

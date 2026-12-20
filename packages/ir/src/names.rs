@@ -41,3 +41,10 @@ pub(crate) fn identifier(text: &str) -> bool {
 fn number(text: &str) -> bool {
 	!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
+
+pub(crate) fn is_tag(text: &str) -> bool {
+	text.contains('.')
+		&& text
+			.split('.')
+			.all(|part| identifier(part) && !is_reserved(part))
+}

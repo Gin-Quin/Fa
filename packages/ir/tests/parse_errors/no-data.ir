@@ -1,0 +1,7 @@
+-- error: 6:20: unknown field "[Shape.Point]" in Shape.Point
+file "main.fa"
+entry main
+function main(): Void {
+	local x: Shape.Point = tag(Shape.Point)
+	call console.log(x[Shape.Point])
+}

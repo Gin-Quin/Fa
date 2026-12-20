@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+function main(): Void {
+	local x: Shape.Point? = none
+	local y: Boolean = is(x, Shape.Other)
+}

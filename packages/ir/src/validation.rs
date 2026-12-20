@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};
 
-use crate::names::{identifier, is_function_name, is_local_name, is_reserved};
+use crate::names::{identifier, is_function_name, is_local_name, is_reserved, is_tag};
 use crate::walk::{Step, walk};
 use crate::*;
 
@@ -20,6 +20,7 @@ pub enum Rule {
 	ValidRange,
 	ValidEnumeration,
 	ValidUnion,
+	ValidTag,
 	ValidRecord,
 	ValidPath,
 	ReadOnlyParameterFields,
@@ -216,6 +217,14 @@ impl<'program> Validator<'program, '_> {
 			}
 			for member in types {
 				self.written_type(member);
+			}
+		}
+		if let Type::Tagged(member) = value_type {
+			if !is_tag(&member.tag) || member.data().is_some_and(|data| !data.has_values()) {
+				self.report(Rule::ValidTag, format!("invalid tagged type {value_type}"));
+			}
+			if let Some(data) = member.data() {
+				self.written_type(data);
 			}
 		}
 		if let Type::Record(fields) = value_type {
@@ -428,6 +437,9 @@ impl<'program> Validator<'program, '_> {
 			);
 		}
 		let value_type = place.value_type(self.function);
+		if writing && place.data_type(self.function).is_some() {
+			self.report(Rule::ValidPath, "cannot assign member data directly");
+		}
 		if value_type.is_none() {
 			self.report(
 				Rule::ValidPath,

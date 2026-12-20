@@ -740,7 +740,8 @@ impl Builder<'_> {
 
 	/// A path through a union counts tuple items before object fields.
 	fn select(&self, place: &mut Place, object: Type, field: usize) {
-		let kind = self.value_type(object).kind().unwrap();
+		let object = self.value_type(object);
+		let kind = object.kind().unwrap();
 		let record = self
 			.place_type(place)
 			.records()

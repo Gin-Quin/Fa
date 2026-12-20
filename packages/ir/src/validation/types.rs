@@ -131,8 +131,10 @@ impl Validator<'_, '_> {
 				}
 				Some(Type::Boolean)
 			}
-			Value::Record(arguments) => {
-				if let Some(record) = target.as_ref().and_then(Type::record) {
+			Value::Record(_) | Value::Tag(..) => {
+				if let Some((record, arguments)) =
+					target.as_ref().and_then(|target| value.constructor(target))
+				{
 					self.arguments(
 						arguments,
 						record
@@ -143,9 +145,13 @@ impl Validator<'_, '_> {
 					);
 				} else {
 					if target.is_some() {
-						self.report(Rule::ResultType, "record requires a record destination");
+						self.report(Rule::ResultType, "constructor does not match destination");
 					}
-					self.check_operands(arguments);
+					match value {
+						Value::Tag(_, data) => self.check_operands(data.as_slice()),
+						Value::Record(arguments) => self.check_operands(arguments),
+						_ => unreachable!(),
+					}
 				}
 				return;
 			}

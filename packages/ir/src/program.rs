@@ -133,6 +133,31 @@ pub fn values_are_positions(members: &[Member]) -> bool {
 		.all(|(index, member)| member.value == index as i128)
 }
 
+/// A named union member. Its data occupies one field, when present.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Tagged {
+	pub tag: String,
+	data: Option<Box<Field>>,
+}
+
+impl Tagged {
+	pub fn new(tag: String, data: Option<Type>) -> Self {
+		Self {
+			tag,
+			data: data.map(|value_type| {
+				Box::new(Field {
+					name: "value".into(),
+					value_type,
+				})
+			}),
+		}
+	}
+
+	pub fn data(&self) -> Option<&Type> {
+		self.data.as_ref().map(|field| &field.value_type)
+	}
+}
+
 /// A type is a tree: it prints without its program, and two types are equal when they are
 /// written alike.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -144,9 +169,10 @@ pub enum Type {
 	String,
 	/// An object, or a tuple when the fields are named by their positions: see [`is_tuple`].
 	Record(Vec<Field>),
+	Tagged(Tagged),
 	/// The type whose only value is `none`.
 	None,
-	/// Alternatives in kind order, with at most one of each kind.
+	/// Alternatives in kind order, with at most one of each kind (including its tag).
 	Union(Vec<Type>),
 	/// Only the result of a function that returns nothing.
 	Void,
@@ -156,12 +182,13 @@ pub enum Type {
 
 /// The order of alternatives in a union. Integers, enumerations and floats share one kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Kind {
+pub enum Kind<'a> {
 	Number,
 	Boolean,
 	String,
 	Tuple,
 	Object,
+	Tagged(&'a str),
 	None,
 }
 
@@ -173,20 +200,28 @@ pub struct Record<'a> {
 	pub offset: usize,
 }
 
-impl Record<'_> {
-	pub fn kind(self) -> Kind {
+impl<'a> Record<'a> {
+	pub fn step(self, index: usize) -> String {
+		match self.kind() {
+			Kind::Tagged(tag) => format!("[{tag}]"),
+			_ => step(self.fields, index),
+		}
+	}
+
+	pub fn kind(self) -> Kind<'a> {
 		self.value_type.kind().expect("record kind")
 	}
 }
 
 impl Type {
-	pub fn kind(&self) -> Option<Kind> {
+	pub fn kind(&self) -> Option<Kind<'_>> {
 		Some(match self {
 			Type::Integer(_) | Type::Enumeration(_) | Type::Float64 => Kind::Number,
 			Type::Boolean => Kind::Boolean,
 			Type::String => Kind::String,
 			Type::Record(fields) if is_tuple(field_names(fields)) => Kind::Tuple,
 			Type::Record(_) => Kind::Object,
+			Type::Tagged(member) => Kind::Tagged(&member.tag),
 			Type::None => Kind::None,
 			Type::Union(_) | Type::Void | Type::Never => return None,
 		})
@@ -219,7 +254,7 @@ impl Type {
 		if alternatives.len() == 1 {
 			return alternatives.pop().unwrap();
 		}
-		alternatives.sort_by_key(Type::kind);
+		alternatives.sort_by(|left, right| left.kind().cmp(&right.kind()));
 		Type::Union(alternatives)
 	}
 
@@ -240,20 +275,17 @@ impl Type {
 		self.alternatives().contains(&Type::None)
 	}
 
-	pub fn alternative(&self, kind: Kind) -> Option<&Type> {
+	pub fn alternative(&self, kind: Kind<'_>) -> Option<&Type> {
 		self.alternatives()
 			.iter()
 			.find(|member| member.kind() == Some(kind))
 	}
 
-	/// A path numbers all the fields in alternative order. When both records occur,
-	/// tuple items come first, so [0] and .x can never select the same position.
+	/// A path numbers tuple items, object fields and member data in alternative order.
 	pub fn records(&self) -> impl Iterator<Item = Record<'_>> {
 		let mut offset = 0;
 		self.alternatives().iter().filter_map(move |member| {
-			let Type::Record(fields) = member else {
-				return None;
-			};
+			let fields = member.fields()?;
 			let start = offset;
 			offset += fields.len();
 			Some(Record {
@@ -264,11 +296,27 @@ impl Type {
 		})
 	}
 
+	/// The fields held by one alternative, including the data of a tagged value.
+	pub fn fields(&self) -> Option<&[Field]> {
+		match self {
+			Type::Record(fields) => Some(fields),
+			Type::Tagged(member) => Some(member.data.as_deref().map_or(&[], std::slice::from_ref)),
+			_ => None,
+		}
+	}
+
 	/// A record literal takes its shape from an unambiguous destination.
 	pub fn record(&self) -> Option<Record<'_>> {
-		let mut records = self.records();
+		let mut records = self
+			.records()
+			.filter(|record| matches!(record.value_type, Type::Record(_)));
 		let first = records.next()?;
 		records.next().is_none().then_some(first)
+	}
+
+	pub fn tagged(&self, tag: &str) -> Option<Record<'_>> {
+		self.records()
+			.find(|record| record.kind() == Kind::Tagged(tag))
 	}
 
 	pub fn field_step(&self, position: usize) -> Option<(Record<'_>, usize)> {
@@ -332,8 +380,10 @@ impl Type {
 		match (self, other) {
 			(Type::Integer(_), Type::Integer(_) | Type::Enumeration(_))
 			| (Type::Enumeration(_), Type::Integer(_)) => true,
-			(Type::Record(expected), Type::Record(given)) => {
-				(!is_tuple(field_names(expected)) || expected.len() == given.len())
+			(left, right)
+				if let (Some(expected), Some(given)) = (left.fields(), right.fields()) =>
+			{
+				(left.kind() == Some(Kind::Object) || expected.len() == given.len())
 					&& expected.iter().enumerate().all(|(index, field)| {
 						field.position_in(given, index).is_some_and(|position| {
 							accepts(&field.value_type, &given[position].value_type)
@@ -410,11 +460,20 @@ impl Place {
 		self.resolve(function, |_, _| {})
 	}
 
-	/// The path after the local name, shared by the IR and JavaScript printers.
+	/// The selected data type only when the last step enters a tagged member.
+	pub fn data_type<'a>(&self, function: &'a Function) -> Option<&'a Type> {
+		let mut data = false;
+		let selected = self.resolve(function, |record, _| {
+			data = matches!(record.kind(), Kind::Tagged(_));
+		})?;
+		data.then_some(selected)
+	}
+
+	/// The path after the local name in the IR text.
 	pub fn suffix(&self, function: &Function) -> String {
 		let mut text = String::new();
-		let resolved = self.resolve(function, |fields, index| {
-			text.push_str(&step(fields, index));
+		let resolved = self.resolve(function, |record, index| {
+			text.push_str(&record.step(index));
 		});
 		if resolved.is_none() && !self.path.is_empty() {
 			text.push_str(".<missing field>");
@@ -422,18 +481,17 @@ impl Place {
 		text
 	}
 
-	fn resolve<'a>(
+	/// Visit each field in order, including member data, and give the final type.
+	pub fn resolve<'a>(
 		&self,
 		function: &'a Function,
-		mut visit: impl FnMut(&[Field], usize),
+		mut visit: impl FnMut(Record<'a>, usize),
 	) -> Option<&'a Type> {
 		let mut current = &function.locals.get(self.local.index())?.value_type;
 		for &index in &self.path {
 			let (record, index) = current.field_step(index)?;
-			let fields = record.fields;
-			let field = &fields[index];
-			visit(fields, index);
-			current = &field.value_type;
+			visit(record, index);
+			current = &record.fields[index].value_type;
 		}
 		Some(current)
 	}
@@ -488,6 +546,7 @@ pub enum Value {
 	Use(Operand),
 	Is(Operand, Type),
 	Record(Vec<Operand>),
+	Tag(String, Option<Operand>),
 	Unary {
 		operator: UnaryOperator,
 		operand: Operand,
@@ -501,6 +560,17 @@ pub enum Value {
 	},
 	/// A call of a function that returns a value.
 	Call(Call),
+}
+
+impl Value {
+	/// The destination supplies the layout of a record or tagged value.
+	pub fn constructor<'a>(&self, target: &'a Type) -> Option<(Record<'a>, &[Operand])> {
+		match self {
+			Value::Record(fields) => Some((target.record()?, fields)),
+			Value::Tag(tag, data) => Some((target.tagged(tag)?, data.as_slice())),
+			_ => None,
+		}
+	}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

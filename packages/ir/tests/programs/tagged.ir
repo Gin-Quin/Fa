@@ -1,0 +1,23 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local data: { radius: Float64 } = record(1.5)
+	local shape: Shape.Circle({ radius: Float64 }) | Shape.Labelled(String) | Shape.Point = tag(Shape.Circle, data)
+	local circle: Boolean = is(shape, Shape.Circle({ radius: Float64 }))
+	shape[Shape.Circle].radius = 2.0
+	local radius: Float64 = shape[Shape.Circle].radius
+	local point: Shape.Point? = tag(Shape.Point)
+	local label: Shape.Labelled(String) = tag(Shape.Labelled, "north")
+	local pair: (Shape.Labelled(String), Shape.Point?) = record(label, point)
+	local item: { shape: Shape.Point? } = record(point)
+	local same: Boolean = equal(item.shape, point)
+	local nested: Outer.Box(Shape.Labelled(String)) = tag(Outer.Box, label)
+	local text: String = nested[Outer.Box][Shape.Labelled]
+	local mixed: Int53 | (Int53, String) | { radius: Float64 } | Palette.Shade.Light | Shape.Circle({ radius: Float64 }) | Shape.Labelled(String) | None = label
+	call console.log(mixed[Shape.Labelled])
+	local tuple: Data.Pair((Shape.Labelled(String), Shape.Point?)) = tag(Data.Pair, pair)
+	local optional: Data.Name(String?) = tag(Data.Name, none)
+	local union: Data.Number(Int53 | String) = tag(Data.Number, 1)
+	local color: Data.Color(Enum { red, green }) = tag(Data.Color, 0)
+}

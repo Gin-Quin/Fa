@@ -1,8 +1,8 @@
 //! The JavaScript names of the functions and the locals of a program.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
-use fa_ir::{FunctionId, LocalId, Program};
+use fa_ir::{FunctionId, Kind, LocalId, Program, Type};
 
 use crate::helpers;
 
@@ -75,7 +75,19 @@ const GLOBALS: [&str; 8] = [
 	"RangeError",
 ];
 
+fn collect_tags(value_type: &Type, tags: &mut BTreeSet<String>) {
+	for record in value_type.records() {
+		if let Kind::Tagged(tag) = record.kind() {
+			tags.insert(tag.into());
+		}
+		for field in record.fields {
+			collect_tags(&field.value_type, tags);
+		}
+	}
+}
+
 pub struct Names {
+	tags: Vec<String>,
 	functions: Vec<String>,
 	locals: Vec<Vec<String>>,
 }
@@ -105,7 +117,24 @@ impl Names {
 					.collect()
 			})
 			.collect();
-		Names { functions, locals }
+		let mut tags = BTreeSet::new();
+		for function in &program.functions {
+			collect_tags(&function.result, &mut tags);
+			for local in &function.locals {
+				collect_tags(&local.value_type, &mut tags);
+			}
+		}
+		Names {
+			functions,
+			locals,
+			tags: tags.into_iter().collect(),
+		}
+	}
+
+	pub fn tag(&self, name: &str) -> usize {
+		self.tags
+			.binary_search_by(|tag| tag.as_str().cmp(name))
+			.expect("declared tag")
 	}
 
 	pub fn function(&self, function: FunctionId) -> &str {

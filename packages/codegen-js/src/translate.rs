@@ -199,8 +199,8 @@ impl<'program> Translator<'program> {
 				)
 			}
 			Value::Use(operand) => self.store(receiver, target, operand),
-			Value::Record(arguments) => {
-				let record = target.record().expect("validated record");
+			Value::Record(_) | Value::Tag(..) => {
+				let (record, arguments) = value.constructor(target).expect("validated constructor");
 				let fields = record
 					.fields
 					.iter()
@@ -250,7 +250,7 @@ impl<'program> Translator<'program> {
 			UnaryOperator::ToFloat => value,
 			UnaryOperator::ToText => {
 				let value_type = self.value_type(operand);
-				let shown = shown(value, &value_type, false);
+				let shown = shown(value, &value_type, TextContext::Top);
 				self.concatenates |= value_type
 					.records()
 					.any(|record| contains_string(record.value_type));
@@ -352,7 +352,7 @@ impl<'program> Translator<'program> {
 		let right_type = self.place_type(right_place);
 		let scalar = left_type
 			.shared(right_type)
-			.any(|(member, _)| !matches!(member, Type::Record(_)));
+			.any(|(member, _)| member.fields().is_none());
 		let mut result = scalar.then(|| {
 			Expression::binary(
 				operator,
@@ -446,7 +446,7 @@ impl<'program> Translator<'program> {
 				self.calls.push(function.index());
 				let arguments = operands
 					.iter()
-					.map(|operand| self.operand(operand))
+					.map(|operand| self.argument(operand))
 					.collect();
 				(tree::Callee::Function(function), arguments)
 			}
@@ -467,7 +467,7 @@ impl<'program> Translator<'program> {
 
 	fn console_argument(&self, operand: &Operand) -> Expression {
 		let value_type = self.value_type(operand);
-		let shown = shown(self.operand(operand), &value_type, false);
+		let shown = shown(self.operand(operand), &value_type, TextContext::Top);
 		if value_type.alternatives().contains(&Type::Float64) {
 			to_text(shown)
 		} else {
@@ -494,7 +494,11 @@ impl<'program> Translator<'program> {
 			if index > 0 {
 				tree::push_text(&mut parts, " ");
 			}
-			let value = shown(self.operand(argument), &self.value_type(argument), false);
+			let value = shown(
+				self.operand(argument),
+				&self.value_type(argument),
+				TextContext::Top,
+			);
 			tree::push_value(&mut parts, value);
 		}
 		Expression::Template(parts)
@@ -511,21 +515,34 @@ impl<'program> Translator<'program> {
 		}
 	}
 
+	/// Reading the object itself drops the enclosing tag, even for a borrowed argument.
+	fn argument(&self, operand: &Operand) -> Expression {
+		if let Operand::Place(place) = operand
+			&& let Some(data) = place.data_type(self.function)
+			&& data.kind() == Some(Kind::Object)
+		{
+			let fields = data.fields().expect("object fields");
+			return Expression::Object(
+				data.clone(),
+				(0..fields.len()).map(|index| field(place, index)).collect(),
+			);
+		}
+		self.operand(operand)
+	}
+
 	/// A store of a record read from a place copies it, unless no change can be seen through
 	/// either name. A call argument is never copied: the callee cannot change it.
 	fn store(&self, receiver: Receiver, target: &Type, operand: &Operand) -> Expression {
+		let value = self.argument(operand);
 		if let Operand::Place(place) = operand
 			&& tree::copied_records(self.place_type(place), target)
 				.next()
 				.is_some()
 			&& !self.shares(receiver, place.local)
 		{
-			return Expression::Copy {
-				place: place.clone(),
-				target: target.clone(),
-			};
+			return tree::copied(value, target);
 		}
-		self.operand(operand)
+		value
 	}
 
 	/// The rule of `design/javascript-output.md` (record sharing): a local shares when neither it
@@ -600,19 +617,47 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 			Expression::String(name.into()),
 		)
 	};
+	let tagged = value_type
+		.alternatives()
+		.iter()
+		.any(|member| matches!(member, Type::Tagged(_)));
 	match kind {
+		Kind::Tagged(tag) => Expression::binary(
+			Operator::Equal,
+			Expression::Tag {
+				place: place.clone(),
+				optional: value_type.has_none(),
+			},
+			Expression::TagIdentifier(tag.into()),
+		),
 		Kind::Number => type_of("number"),
 		Kind::String => type_of("string"),
 		Kind::Boolean => type_of("boolean"),
 		Kind::None => test_none(place, Operator::Equal),
-		Kind::Tuple if has(Kind::Object) => array(),
-		Kind::Object if has(Kind::Tuple) => {
-			let object = array().negated();
-			if value_type.alternatives().len() == 2 {
-				object
-			} else {
-				Expression::binary(Operator::And, type_of("object"), object)
+		Kind::Tuple if has(Kind::Object) || tagged => array(),
+		Kind::Object if tagged || has(Kind::Tuple) => {
+			let mut tests = Vec::new();
+			if value_type
+				.alternatives()
+				.iter()
+				.any(|member| member.fields().is_none())
+			{
+				tests.push(type_of("object"));
 			}
+			if tagged {
+				tests.push(Expression::binary(
+					Operator::Equal,
+					Expression::Tag {
+						place: place.clone(),
+						optional: false,
+					},
+					Expression::Undefined,
+				));
+			}
+			if has(Kind::Tuple) {
+				tests.push(array().negated());
+			}
+			combine(tests, true)
 		}
 		Kind::Tuple | Kind::Object => type_of("object"),
 	}
@@ -642,15 +687,30 @@ fn combine(mut tests: Vec<Expression>, equal: bool) -> Expression {
 fn contains_string(value_type: &Type) -> bool {
 	value_type.alternatives().iter().any(|member| match member {
 		Type::String => true,
-		Type::Record(fields) => fields
+		_ if let Some(fields) = member.fields() => fields
 			.iter()
 			.any(|field| contains_string(&field.value_type)),
 		_ => false,
 	})
 }
 
+enum TextContext<'a> {
+	Top,
+	Field,
+	Data(&'a str),
+}
+
+fn framed(before: &str, value: Expression, after: &str) -> Expression {
+	let mut parts = Vec::new();
+	tree::push_text(&mut parts, before);
+	tree::push_value(&mut parts, value);
+	tree::push_text(&mut parts, after);
+	Expression::Template(parts)
+}
+
 /// Branch by kind only for alternatives that need their own printed form.
-fn shown(value: Expression, value_type: &Type, inside_record: bool) -> Expression {
+fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expression {
+	let inside_record = !matches!(context, TextContext::Top);
 	let none = || Expression::String("none".into());
 	let place = match &value {
 		Expression::Undefined => return none(),
@@ -659,7 +719,7 @@ fn shown(value: Expression, value_type: &Type, inside_record: bool) -> Expressio
 	};
 	let plain = *value_type == Type::None
 		|| value_type.alternatives().iter().any(|member| match member {
-			Type::Record(_) | Type::Enumeration(_) | Type::None => false,
+			Type::Record(_) | Type::Tagged(_) | Type::Enumeration(_) | Type::None => false,
 			Type::String => !inside_record,
 			_ => true,
 		});
@@ -688,19 +748,51 @@ fn shown(value: Expression, value_type: &Type, inside_record: bool) -> Expressio
 			helper_call(Helper::Quote, vec![Expression::Place(place.clone())], false),
 		);
 	}
+	// Only object data follows a space. Keep that branch apart so the
+	// parentheses can surround the whole choice of the other alternatives.
+	let mut object = None;
 	for record in value_type.records() {
-		branch(record.kind(), record_text(place, record));
+		let text = record_text(place, record);
+		if matches!(context, TextContext::Data(_)) && record.kind() == Kind::Object {
+			object = Some(text);
+		} else {
+			branch(record.kind(), text);
+		}
 	}
-	let text = result.unwrap_or_else(|| Expression::Place(place.clone()));
 	if !plain && value_type.has_none() {
-		Expression::conditional(test_none(place, Operator::Equal), none(), text)
-	} else {
-		text
+		result = Some(match result {
+			Some(text) => Expression::conditional(test_none(place, Operator::Equal), none(), text),
+			None => none(),
+		});
+	}
+	let TextContext::Data(tag) = context else {
+		return result.expect("printable alternative");
+	};
+	let other = result.map(|text| framed(&format!("{tag}("), text, ")"));
+	let Some(object) = object else {
+		return other.expect("member data");
+	};
+	let text = framed(&format!("{tag} "), object, "");
+	match other {
+		Some(other) => {
+			Expression::conditional(test_kind(place, value_type, Kind::Object), text, other)
+		}
+		None => text,
 	}
 }
 
 fn record_text(place: &Place, record: fa_ir::Record) -> Expression {
 	let fields = record.fields;
+	if let Kind::Tagged(tag) = record.kind() {
+		return match fields.first() {
+			Some(data) => shown(
+				field(place, record.offset),
+				&data.value_type,
+				TextContext::Data(tag),
+			),
+			None => Expression::String(tag.into()),
+		};
+	}
 	if fields.is_empty() {
 		return Expression::String("{}".into());
 	}
@@ -719,7 +811,7 @@ fn record_text(place: &Place, record: fa_ir::Record) -> Expression {
 			shown(
 				field(place, record.offset + index),
 				&member.value_type,
-				true,
+				TextContext::Field,
 			),
 		);
 	}

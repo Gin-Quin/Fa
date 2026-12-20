@@ -1,0 +1,9 @@
+-- exit: 70
+-- stderr: internal error: Shape.Point is outside Shape.Circle({ radius: Float64 }) (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local shape: Shape.Circle({ radius: Float64 }) | Shape.Point = tag(Shape.Point)
+	shape[Shape.Circle].radius = 2.0
+}

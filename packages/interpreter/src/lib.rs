@@ -178,9 +178,8 @@ impl PartialEq for Datum<'_> {
 				} else {
 					(right, left, second, first)
 				};
-				let (Type::Record(fields), Type::Record(given)) = (left, right) else {
-					unreachable!()
-				};
+				let fields = left.fields().unwrap();
+				let given = right.fields().unwrap();
 				fields.iter().enumerate().all(|(index, field)| {
 					let position = field.position_in(given, index).expect("validated field");
 					first.value[index] == second.value[position]
@@ -254,7 +253,7 @@ impl fmt::Write for TextLength {
 }
 
 impl Datum<'_> {
-	fn kind(&self) -> Kind {
+	fn kind(&self) -> Kind<'_> {
 		match self {
 			Self::Integer(..) | Self::Float64(_) => Kind::Number,
 			Self::Boolean(_) => Kind::Boolean,
@@ -273,9 +272,18 @@ impl Datum<'_> {
 	}
 
 	fn show(&self, output: &mut fmt::Formatter) -> fmt::Result {
-		let Self::Record(Type::Record(fields), record) = self else {
+		let Self::Record(shape, record) = self else {
 			unreachable!()
 		};
+		if let Type::Tagged(member) = shape {
+			output.write_str(&member.tag)?;
+			return match record.value.first() {
+				None => Ok(()),
+				Some(data) if data.kind() == Kind::Object => write!(output, " {data}"),
+				Some(data) => write!(output, "({})", data.quoted()),
+			};
+		}
+		let fields = shape.fields().unwrap();
 		if fields.is_empty() {
 			return output.write_str("{}");
 		}
@@ -348,10 +356,9 @@ impl<'run> Frame<'run, '_> {
 	fn project(&self, value: Datum<'run>, expected: &'run Type) -> Result<Datum<'run>, i32> {
 		let member = expected.alternative(value.kind());
 		match (&value, member) {
-			(
-				Datum::Record(source @ Type::Record(given), record),
-				Some(shape @ Type::Record(fields)),
-			) => {
+			(Datum::Record(source, record), Some(shape)) => {
+				let fields = shape.fields().unwrap();
+				let given = source.fields().unwrap();
 				if fields == given {
 					return Ok(value);
 				}
@@ -585,8 +592,8 @@ impl<'run> Frame<'run, '_> {
 				Boolean(Some(self.read(operand)?.kind()) == member.kind())
 			}
 			Value::Use(operand) => self.read_as(operand, target)?,
-			Value::Record(operands) => {
-				let shape = target.record().expect("validated record");
+			Value::Record(_) | Value::Tag(..) => {
+				let (shape, operands) = value.constructor(target).expect("validated constructor");
 				self.record(
 					shape.value_type,
 					operands

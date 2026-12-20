@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use fa_ir::{Builtin, FunctionId, Label, LocalId, Place, Program, Type, field_names, is_tuple};
+use fa_ir::{
+	Builtin, FunctionId, Kind, Label, LocalId, Place, Program, Type, field_names, is_tuple,
+};
 
 use crate::helpers;
 use crate::names::Names;
@@ -116,11 +118,15 @@ impl Printer<'_> {
 	}
 
 	fn place(&self, place: &Place) -> String {
-		format!(
-			"{}{}",
-			self.local(place.local),
-			place.suffix(self.program.function(self.function))
-		)
+		let mut text = self.local(place.local).to_owned();
+		place
+			.resolve(self.program.function(self.function), |record, index| {
+				if !inline_data(record.value_type) {
+					text.push_str(&fa_ir::step(record.fields, index));
+				}
+			})
+			.expect("validated place");
+		text
 	}
 
 	fn line(&mut self, text: &str) {
@@ -256,6 +262,11 @@ impl Printer<'_> {
 	fn expression(&mut self, expression: &Expression, minimum: u8) -> String {
 		let (text, precedence) = match expression {
 			Expression::Place(place) => (self.place(place), PRIMARY),
+			Expression::Tag { place, optional } => {
+				let access = if *optional { "?.$t" } else { ".$t" };
+				(format!("{}{access}", self.place(place)), PRIMARY)
+			}
+			Expression::TagIdentifier(name) => (self.names.tag(name).to_string(), PRIMARY),
 			Expression::Copy { place, target } => self.copy(place, target),
 			Expression::Object(shape, fields) if shape.kind() == Some(fa_ir::Kind::Tuple) => {
 				let items: Vec<_> = fields
@@ -265,24 +276,7 @@ impl Printer<'_> {
 				(format!("[{}]", items.join(", ")), PRIMARY)
 			}
 			Expression::Object(shape, values) => {
-				let fields = shape.record().expect("record literal").fields;
-				// `{name}` when the value is the local of that name, which only a computed key
-				// `["__proto__"]` cannot be.
-				let fields: Vec<_> = fields
-					.iter()
-					.map(|field| &field.name)
-					.zip(values)
-					.map(|(name, value)| match value {
-						Expression::Place(place)
-							if place.path.is_empty()
-								&& name != "__proto__"
-								&& self.local(place.local) == name =>
-						{
-							name.clone()
-						}
-						_ => property(name, self.expression(value, CONDITIONAL)),
-					})
-					.collect();
+				let fields = self.properties(shape, values);
 				(format!("{{{}}}", fields.join(", ")), PRIMARY)
 			}
 			Expression::MemberName(members, value) => {
@@ -410,6 +404,43 @@ impl Printer<'_> {
 		text
 	}
 
+	fn properties(&mut self, shape: &Type, values: &[Expression]) -> Vec<String> {
+		let mut entries = Vec::new();
+		if let Type::Tagged(member) = shape {
+			entries.push(format!("$t: {}", self.names.tag(&member.tag)));
+			if inline_data(shape) {
+				match &values[0] {
+					Expression::Object(data, fields) => {
+						entries.extend(self.properties(data, fields))
+					}
+					value => entries.push(format!("...{}", self.expression(value, CONDITIONAL))),
+				}
+				return entries;
+			}
+		}
+		let fields = shape.fields().expect("record literal");
+		// `{name}` when the value is the local of that name, which only a computed key
+		// `["__proto__"]` cannot be.
+		entries.extend(
+			fields
+				.iter()
+				.map(|field| &field.name)
+				.zip(values)
+				.map(|(name, value)| match value {
+					Expression::Place(place)
+						if place.path.is_empty()
+							&& name != "__proto__"
+							&& self.local(place.local) == name =>
+					{
+						name.clone()
+					}
+					_ => property(name, self.expression(value, CONDITIONAL)),
+				}),
+		);
+
+		entries
+	}
+
 	fn copy(&mut self, place: &Place, target: &Type) -> (String, u8) {
 		let source_type = place
 			.value_type(self.program.function(self.function))
@@ -417,7 +448,7 @@ impl Printer<'_> {
 		let source = self.place(place);
 		let mut scalar = source_type
 			.shared(target)
-			.filter(|(member, _)| !matches!(member, Type::Record(_)));
+			.filter(|(member, _)| member.fields().is_none());
 		let first = scalar.next();
 		let only_none = matches!(first, Some((Type::None, _))) && scalar.next().is_none();
 		let mut result = first.map(|_| (source.clone(), PRIMARY));
@@ -426,6 +457,7 @@ impl Printer<'_> {
 			result = Some(match result {
 				None => (copy, PRIMARY),
 				Some((_, PRIMARY)) if only_none => (format!("{source} && {copy}"), AND),
+				Some((other, precedence)) if other == copy => (other, precedence),
 				Some((other, _)) => {
 					let test = crate::translate::test_kind(place, source_type, given.kind());
 					let condition = self.expression(&test, OR);
@@ -443,6 +475,19 @@ impl Printer<'_> {
 		given: fa_ir::Record,
 		expected: fa_ir::Record,
 	) -> String {
+		let mut data;
+		let tag = given.value_type.kind();
+		let (place, given, expected) = if inline_data(given.value_type) {
+			data = place.clone();
+			data.path.push(given.offset);
+			(
+				&data,
+				given.fields[0].value_type.record().unwrap(),
+				expected.fields[0].value_type.record().unwrap(),
+			)
+		} else {
+			(place, given, expected)
+		};
 		let source = self.place(place);
 		let fields = expected.fields;
 		let source_fields = given.fields;
@@ -452,6 +497,8 @@ impl Printer<'_> {
 		let mut entries = Vec::new();
 		if spread {
 			entries.push(format!("...{source}"));
+		} else if let Some(Kind::Tagged(name)) = tag {
+			entries.push(format!("$t: {}", self.names.tag(name)));
 		}
 		for (index, field) in fields.iter().enumerate() {
 			if spread && !is_record(field) {
@@ -480,6 +527,11 @@ impl Printer<'_> {
 			format!("{{{entries}}}")
 		}
 	}
+}
+
+/// Object data shares its enclosing object's fields. All other data uses the field `value`.
+fn inline_data(shape: &Type) -> bool {
+	matches!(shape, Type::Tagged(member) if member.data().and_then(Type::kind) == Some(Kind::Object))
 }
 
 fn property(name: &str, value: String) -> String {

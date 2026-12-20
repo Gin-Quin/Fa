@@ -402,3 +402,66 @@ fn float_constants_distinguish_zeros_and_identify_all_nans() {
 		Float64::new(f64::from_bits(u64::MAX))
 	);
 }
+
+#[test]
+fn data_positions_follow_items_and_fields_and_skip_empty_members() {
+	let program = parse(include_str!("programs/tagged.ir")).unwrap();
+	let function = program.function(program.entry);
+	let mixed = &function
+		.locals
+		.iter()
+		.find(|local| local.name == "mixed")
+		.unwrap()
+		.value_type;
+	for (position, expected) in [
+		"[0]",
+		"[1]",
+		".radius",
+		"[Shape.Circle]",
+		"[Shape.Labelled]",
+	]
+	.iter()
+	.enumerate()
+	{
+		let (record, index) = mixed.field_step(position).unwrap();
+		assert_eq!(&record.step(index), expected);
+	}
+	assert!(mixed.field_step(5).is_none());
+}
+
+#[test]
+fn data_requires_a_member_with_data_at_that_position() {
+	for target in ["Shape.Point", "Shape.Point | Shape.Other"] {
+		let mut program = parse(&format!(
+			r#"file "main.fa" entry main
+			function main(): Void {{
+				local shape: {target} = tag(Shape.Point)
+				call console.log(shape)
+			}}"#
+		))
+		.unwrap();
+		let Statement::Call(call) = &mut program.functions[0].body.statements[1] else {
+			panic!()
+		};
+		call.arguments[0] = Operand::Place(fa_ir::Place {
+			local: LocalId(0),
+			path: vec![0],
+		});
+		check(&program, &[Rule::ValidPath]);
+	}
+}
+
+#[test]
+fn a_tag_is_part_of_the_kind_and_its_data_follows_field_acceptance() {
+	use fa_ir::{Tagged, Type};
+	let member = |tag: &str, data: Type| Type::Tagged(Tagged::new(tag.into(), Some(data)));
+	let wide = member("Id.User", Type::Integer(fa_ir::Range::INT53));
+	let narrow = member("Id.User", Type::Integer(fa_ir::Range::INT8));
+	let other = member("Id.Other", Type::String);
+	assert!(wide.accepts(&narrow));
+	assert!(!wide.accepts(&other));
+	assert_eq!(
+		Type::union([wide, other]).to_string(),
+		"Id.Other(String) | Id.User(Int53)"
+	);
+}

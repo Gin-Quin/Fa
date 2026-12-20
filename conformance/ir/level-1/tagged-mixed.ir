@@ -1,0 +1,39 @@
+-- prints: false true false { x = 1 }
+-- prints: true false false (1, "one")
+-- prints: false false true Box.Item { x = 1 }
+-- prints: false false false none
+-- prints: Box.Maybe { x = 1 } Box.Maybe(none)
+-- prints: Box.Maybe { x = 2 } Box.Maybe { x = 1 }
+-- prints: false true
+-- prints: Box.Text("%s") after
+file "main.fa"
+entry main
+
+function inspect(input: (Int53, String) | { x: Int53 } | Box.Item({ x: Int53 }) | None): Void {
+	local tuple: Boolean = is(input, (Int53, String))
+	local object: Boolean = is(input, { x: Int53 })
+	local item: Boolean = is(input, Box.Item({ x: Int53 }))
+	call console.log(tuple, object, item, input)
+}
+
+function main(): Void {
+	local object: { x: Int53 } = record(1)
+	local tuple: (Int53, String) = record(1, "one")
+	local item: Box.Item({ x: Int53 }) = tag(Box.Item, object)
+	call inspect(object)
+	call inspect(tuple)
+	call inspect(item)
+	call inspect(none)
+	local maybe: Box.Maybe({ x: Int53 }?) = tag(Box.Maybe, object)
+	local absent: Box.Maybe({ x: Int53 }?) = tag(Box.Maybe, none)
+	call console.log(maybe, absent)
+	local copy: Box.Maybe({ x: Int53 }?) = maybe
+	copy[Box.Maybe].x = 2
+	call console.log(copy, maybe)
+	local number: Box.Number(Float64)? = tag(Box.Number, NaN)
+	local same: Boolean = equal(number, number)
+	local different: Boolean = not_equal(number, number)
+	call console.log(same, different)
+	local text: Box.Text(String) = tag(Box.Text, "%s")
+	call console.log(text, "after")
+}

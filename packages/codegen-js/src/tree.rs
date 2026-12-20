@@ -44,6 +44,11 @@ pub enum Statement {
 
 pub enum Expression {
 	Place(Place),
+	Tag {
+		place: Place,
+		optional: bool,
+	},
+	TagIdentifier(String),
 	/// Copy the record alternatives that can reach the receiver of type `target`.
 	Copy {
 		place: Place,
@@ -170,7 +175,7 @@ pub fn copied_records<'a>(
 /// The value, copied for a receiver of the type `target` around each place it may give. An
 /// object is new, but a record that it holds may be a place: each is copied for its field. The
 /// left side of `??` keeps `none`, which tells `??` to give its right side.
-fn copied(value: Expression, target: &Type) -> Expression {
+pub fn copied(value: Expression, target: &Type) -> Expression {
 	match value {
 		Expression::Place(place) | Expression::Copy { place, .. } => Expression::Copy {
 			place,
@@ -300,6 +305,8 @@ impl Expression {
 	pub fn operands(&self) -> Vec<&Expression> {
 		match self {
 			Expression::Place(_)
+			| Expression::Tag { .. }
+			| Expression::TagIdentifier(_)
 			| Expression::Copy { .. }
 			| Expression::Integer(_)
 			| Expression::Float64(_)
@@ -331,6 +338,8 @@ impl Expression {
 	pub fn operands_mut(&mut self) -> Vec<&mut Expression> {
 		match self {
 			Expression::Place(_)
+			| Expression::Tag { .. }
+			| Expression::TagIdentifier(_)
 			| Expression::Copy { .. }
 			| Expression::Integer(_)
 			| Expression::Float64(_)
@@ -361,7 +370,10 @@ impl Expression {
 
 	/// Every local the expression reads, each time it appears.
 	pub fn reads(&self, found: &mut Vec<LocalId>) {
-		if let Expression::Place(place) | Expression::Copy { place, .. } = self {
+		if let Expression::Place(place)
+		| Expression::Tag { place, .. }
+		| Expression::Copy { place, .. } = self
+		{
 			found.push(place.local);
 		}
 		for operand in self.operands() {
@@ -391,6 +403,7 @@ impl Expression {
 		match self {
 			Self::Place(_)
 			| Self::Copy { .. }
+			| Self::TagIdentifier(_)
 			| Self::Integer(_)
 			| Self::Float64(_)
 			| Self::Boolean(_)

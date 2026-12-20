@@ -1,0 +1,54 @@
+-- prints: Shape.Circle { radius = 1.5 } Shape.Labelled("north") Shape.Point
+-- prints: shape: Shape.Circle { radius = 1.5 }
+-- prints: 1.5
+-- prints: north
+-- prints: point
+-- prints: { shape = Shape.Point } (Shape.Circle { radius = 1.5 }, Shape.Labelled("north"))
+-- prints: Shape.Point none
+-- prints: true false true false true
+-- stderr: Shape.Labelled("north")
+file "main.fa"
+entry main
+
+function describe(shape: Shape.Circle({ radius: Float64 }) | Shape.Labelled(String) | Shape.Point): Shape.Circle({ radius: Float64 }) | Shape.Labelled(String) | Shape.Point {
+	local %0: Boolean = is(shape, Shape.Circle({ radius: Float64 }))
+	if %0 {
+		call console.log(shape[Shape.Circle].radius)
+	} else {
+		local %1: Boolean = is(shape, Shape.Labelled(String))
+		if %1 {
+			call console.log(shape[Shape.Labelled])
+		} else {
+			call console.log("point")
+		}
+	}
+	return shape
+}
+
+function main(): Void {
+	local %0: { radius: Float64 } = record(1.5)
+	local circle: Shape.Circle({ radius: Float64 }) = tag(Shape.Circle, %0)
+	local label: Shape.Labelled(String) = tag(Shape.Labelled, "north")
+	local point: Shape.Point = tag(Shape.Point)
+	call console.log(circle, label, point)
+	local %1: String = to_text(circle)
+	local %2: String = concatenate("shape: ", %1)
+	call console.log(%2)
+	call console.error(label)
+	local first: Shape.Circle({ radius: Float64 }) | Shape.Labelled(String) | Shape.Point = call describe(circle)
+	local second: Shape.Circle({ radius: Float64 }) | Shape.Labelled(String) | Shape.Point = call describe(label)
+	local third: Shape.Circle({ radius: Float64 }) | Shape.Labelled(String) | Shape.Point = call describe(point)
+	local object: { shape: Shape.Point } = record(third)
+	local pair: (Shape.Circle({ radius: Float64 }), Shape.Labelled(String)) = record(first, second)
+	call console.log(object, pair)
+	local present: Shape.Point? = third
+	local absent: Shape.Point? = none
+	call console.log(present, absent)
+	local same: Boolean = equal(first, circle)
+	local other: Boolean = equal(first, second)
+	local different: Boolean = not_equal(second, third)
+	first[Shape.Circle].radius = 2.0
+	local changed: Boolean = equal(first, circle)
+	local unchanged: Boolean = equal(pair[0], circle)
+	call console.log(same, other, different, changed, unchanged)
+}

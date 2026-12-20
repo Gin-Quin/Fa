@@ -74,6 +74,10 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"enumeration-values",
 		"enumeration-printing",
 		"enumeration-union",
+		"tagged-shapes",
+		"tagged-data",
+		"tagged-objects",
+		"tagged-mixed",
 	] {
 		let file = format!("{name}.ir");
 		let path = levels

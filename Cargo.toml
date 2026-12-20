@@ -11,6 +11,8 @@ members = [
     "packages/lowering",
     "packages/interpreter",
     "packages/codegen-js",
+    "packages/driver",
+    "packages/cli",
 ]
 
 [profile.dev]

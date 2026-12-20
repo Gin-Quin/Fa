@@ -25,6 +25,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fa"
+version = "0.1.0"
+dependencies = [
+ "fa-driver",
+ "fa-formatter",
+]
+
+[[package]]
 name = "fa-checker"
 version = "0.1.0"
 dependencies = [
@@ -51,6 +59,19 @@ dependencies = [
 name = "fa-conformance"
 version = "0.1.0"
 dependencies = [
+ "fa-parser",
+]
+
+[[package]]
+name = "fa-driver"
+version = "0.1.0"
+dependencies = [
+ "fa-checker",
+ "fa-codegen-js",
+ "fa-conformance",
+ "fa-interpreter",
+ "fa-ir",
+ "fa-lowering",
  "fa-parser",
 ]
 

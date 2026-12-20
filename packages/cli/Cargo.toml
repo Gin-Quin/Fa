@@ -1,0 +1,8 @@
+[package]
+name = "fa"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+fa-driver = { path = "../driver" }
+fa-formatter = { path = "../formatter" }

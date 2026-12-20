@@ -1,0 +1,15 @@
+[package]
+name = "fa-driver"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+fa-checker = { path = "../checker" }
+fa-codegen-js = { path = "../codegen-js" }
+fa-interpreter = { path = "../interpreter" }
+fa-ir = { path = "../ir" }
+fa-lowering = { path = "../lowering" }
+fa-parser = { path = "../parser" }
+
+[dev-dependencies]
+fa-conformance = { path = "../conformance" }

@@ -34,7 +34,7 @@ The output is one ECMAScript module: the functions in the order of the IR, then 
 | `name` | `name` |
 | `name.1` | `name$1` |
 | `%0`, `%entry` | `$0`, `$entry` |
-| A name that is a reserved word of JavaScript, a global the output uses (`console`, `process`, `BigInt`, `String`, `Number`), a helper, or a local that has the name of a function of the program | The name followed by `$`, as many times as it takes to be free |
+| A name that JavaScript reserves or refuses as a binding in strict code (`new`, `eval`, `arguments`, …), a global the output uses (`console`, `process`, `BigInt`, `String`, `Number`) or should never hide (`undefined`, `NaN`, `Infinity`), a helper, or a local that has the name of a function of the program | The name followed by `$`, as many times as it takes to be free |
 
 No identifier of Fa contains `$`, so these names and the helpers never meet a source name. A local that has the name of a function is renamed because JavaScript hides the function in the whole block, the initializer of the local included.
 
@@ -66,11 +66,15 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 
 **Strings compare like in the IR.** `<` on two JavaScript strings compares UTF-16 code units.
 
-**A console call writes its texts as they are.** JavaScript reads the directives `%s`, `%d` and the others in a string argument that other arguments follow: Node in the first argument, Bun in any of them. So when a string that may hold a `%` is followed by another argument, the call takes one argument instead, a template that joins the arguments with one space: `` console.log(`${text} ${count}`) ``. A single argument is never read so, and the other calls keep their arguments.
+**A console call writes its texts as they are.** JavaScript reads the directives `%s`, `%d` and the others in a string argument that other arguments follow: Node in the first argument, Bun in any of them. So when a string that may hold a `%` is followed by another argument, the call takes one argument instead, a template that joins the arguments with one space: `` console.log(`${text} ${count}`) ``. A single argument is never read so, and the other calls keep their arguments. A call with more than 255 arguments takes one template too: Bun drops the arguments after the 255th without a word.
+
+**The console is the console of the host.** On a terminal, Bun and Node color the numbers and the Booleans that `console.log` receives, and what `console.error` writes. This is the presentation of the host, not a part of the program: the text of a program is what a pipe receives, and the tests run without colors.
 
 **`else { if … }` is written `else if`** by the printer, in both styles: the block holds one statement and declares nothing.
 
 ### 3.4 Checks and stops
+
+An operation without `or stop` is written without a check: the proof that it fits is the checker's, and only the interpreter verifies it.
 
 An operation with `or stop` calls a helper. The helper computes with numbers, and a result outside the safe integers is always detected: rounding never brings it back inside. It then computes the exact result again with `BigInt` for the message.
 
@@ -113,15 +117,20 @@ Each rewrite works on the JavaScript tree and keeps the order in which the calls
 
 - its local is a temporary, read exactly once in the function and never assigned;
 - the read is at a place that runs every time the statement runs: not the right side of `&&` or `||`, not a side of a conditional, not the test of a loop;
-- no call and no check of the statement runs before that read.
+- no call and no check of the statement runs before that read;
+- the expression that results nests at most 128 deep (`MAXIMUM_EXPRESSION_DEPTH`).
 
 Declarations fold one at a time, from the last one backwards, each judged on the statement as the previous folds left it. So the calls and the checks run in the order of the IR. A local read moves only across folded temporaries, never across an assignment, and no statement of level 0 changes a local of another function.
 
 A local of the source keeps its declaration, read or not: only the temporaries of the lowering fold and disappear.
 
+**The depth is bounded** because a function can chain thousands of temporaries, each read once by the next: a template with as many parts does. Folded into one expression, they would overflow the stack of the generator, then the one of the JavaScript engine. Past the bound a temporary keeps its name, and the fold starts again from it. The merges below follow the same bound.
+
+**Dropping an unused temporary** happens in the same pass, when the presentation meets a declaration that nothing reads. It does not come back to an earlier declaration whose only reader it has just dropped: that one keeps its name.
+
 **`&&`, `||` and the conditional** apply when each side is one expression after folding, and when no side reads the local: the new form declares it in the same statement. They apply to a named local as well as to a temporary, since the lowering writes a declaration straight into the declared local. The result of a temporary folds again into the statement that reads it. A conditional inside the first side of a conditional takes parentheses.
 
-**A template** needs a text among the joined values: `a + b` on two strings stays as it is. An integer or a Boolean constant is written as its text, and a template without any value is a plain string.
+**A template** needs a text among the joined values: `a + b` on two strings stays as it is. An integer or a Boolean constant is written as its text, a template that becomes a value of another one gives it its parts, and a template without any value is a plain string.
 
 ## 5. Tests
 

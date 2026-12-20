@@ -152,7 +152,7 @@ impl Printer<'_> {
 				condition,
 				body,
 			} => {
-				let prefix = if jumps_from_inner_loop(body, *label) {
+				let prefix = if needs_label(body, *label, false) {
 					format!("{}: ", label_name(*label))
 				} else {
 					String::new()
@@ -322,23 +322,14 @@ fn label_name(label: Label) -> String {
 }
 
 /// Whether a `break` or a `continue` aims at the loop `label` from a loop inside it.
-fn jumps_from_inner_loop(body: &[Statement], label: Label) -> bool {
+fn needs_label(body: &[Statement], label: Label, nested: bool) -> bool {
 	body.iter().any(|statement| match statement {
-		Statement::While { body, .. } => jumps_to(body, label),
+		Statement::Break(target) | Statement::Continue(target) => nested && *target == label,
+		Statement::While { body, .. } => needs_label(body, label, true),
 		other => other
 			.blocks()
 			.into_iter()
-			.any(|block| jumps_from_inner_loop(block, label)),
-	})
-}
-
-fn jumps_to(body: &[Statement], label: Label) -> bool {
-	body.iter().any(|statement| match statement {
-		Statement::Break(target) | Statement::Continue(target) => *target == label,
-		other => other
-			.blocks()
-			.into_iter()
-			.any(|block| jumps_to(block, label)),
+			.any(|block| needs_label(block, label, nested)),
 	})
 }
 

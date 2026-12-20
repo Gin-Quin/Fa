@@ -1,0 +1,10 @@
+-- exit: 101
+-- stderr: stop: integer overflow: -9007199254740993 doesn't fit in Count
+-- stderr:   at main.fa:4:8
+file "main.fa"
+entry main
+
+function main(): Void {
+	local %0: Int53 = subtract(-9007199254740991, 2) or stop "Count" at 4:8
+	call console.log(%0)
+}

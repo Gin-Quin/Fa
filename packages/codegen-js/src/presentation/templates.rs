@@ -13,7 +13,7 @@ pub fn rewrite(mut statements: Vec<Statement>) -> Vec<Statement> {
 }
 
 fn rewrite_statement(statement: &mut Statement) {
-	for expression in statement.expressions_mut() {
+	if let Some(expression) = statement.expression_mut() {
 		rewrite_expression(expression);
 	}
 	for block in statement.blocks_mut() {
@@ -25,6 +25,15 @@ fn rewrite_statement(statement: &mut Statement) {
 
 /// A chain of concatenations becomes a template when it joins a text and a value.
 fn rewrite_expression(expression: &mut Expression) {
+	if let Expression::Template(parts) = expression {
+		for part in mem::take(parts) {
+			match part {
+				TemplatePart::Text(text) => tree::push_text(parts, &text),
+				TemplatePart::Value(value) => push_rewritten(value, parts),
+			}
+		}
+		return;
+	}
 	if joins_text_and_value(expression) {
 		let mut parts = Vec::new();
 		flatten(

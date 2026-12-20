@@ -1,0 +1,27 @@
+-- prints: true
+-- prints: 2
+file "main.fa"
+entry main
+
+function flag(value: Boolean): Boolean {
+	call console.log(value)
+	return value
+}
+
+function main(): Void {
+	local i: Int53 = 0
+	local %0: Boolean = call flag(true)
+	loop @0 {
+		local %1: Boolean = not(%0)
+		if %1 {
+			break @0
+		}
+		i = add(i, 1)
+		local %2: Boolean = equal(i, 2)
+		if %2 {
+			break @0
+		}
+		continue @0
+	}
+	call console.log(i)
+}

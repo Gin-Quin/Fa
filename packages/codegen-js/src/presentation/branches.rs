@@ -11,7 +11,7 @@ use std::mem;
 
 use fa_ir::LocalId;
 
-use super::Presenter;
+use super::{MAXIMUM_EXPRESSION_DEPTH, Presenter};
 use crate::tree::{Expression, Operator, Statement};
 
 /// The declaration that replaces `previous` and `statement`, when they have one of the shapes.
@@ -35,6 +35,11 @@ pub fn merge(
 		} if else_block.is_empty() => {
 			let operator = logical_operator(condition, *local)?;
 			let second = sole_assignment(then_block, *local)?;
+			let depth = presenter.depths[local.index()].max(second.depth());
+			if depth >= MAXIMUM_EXPRESSION_DEPTH {
+				return None;
+			}
+			presenter.depths[local.index()] = depth + 1;
 			presenter.reads[local.index()] -= 1;
 			presenter.assignments[local.index()] -= 1;
 			(
@@ -45,6 +50,14 @@ pub fn merge(
 		Statement::Declare { local, value: None } if !reads(condition, *local) => {
 			let then_value = sole_assignment(then_block, *local)?;
 			let else_value = sole_assignment(else_block, *local)?;
+			let depth = condition
+				.depth()
+				.max(then_value.depth())
+				.max(else_value.depth());
+			if depth >= MAXIMUM_EXPRESSION_DEPTH {
+				return None;
+			}
+			presenter.depths[local.index()] = depth + 1;
 			presenter.assignments[local.index()] -= 2;
 			let merged = Expression::Conditional {
 				condition: Box::new(take(condition)),

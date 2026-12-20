@@ -10,83 +10,71 @@
 
 use fa_ir::LocalId;
 
-use super::Presenter;
-use crate::tree::{Expression, Statement};
+use super::{MAXIMUM_EXPRESSION_DEPTH, Presenter};
+use crate::tree::{Expression, Operator, Statement};
 
 pub fn fold(
 	presented: &mut Vec<Statement>,
 	mut statement: Statement,
-	presenter: &Presenter,
+	presenter: &mut Presenter,
 ) -> Statement {
+	// A loop reads its condition at every round, so nothing folds into it.
+	if matches!(statement, Statement::While { .. }) {
+		return statement;
+	}
 	while let Some(Statement::Declare {
 		local,
-		value: Some(_),
-	}) = presented.last()
+		value: Some(value),
+	}) = presented.last_mut()
+		&& presenter.read_once(*local)
+		&& let Some(expression) = statement.expression_mut()
+		&& let Search::Found(read, offset) = search(expression, *local, 0)
 	{
-		let local = *local;
-		if !presenter.read_once(local) || !read_first(&statement, local) {
+		let depth = offset + presenter.depths[local.index()];
+		if depth > MAXIMUM_EXPRESSION_DEPTH {
 			break;
 		}
-		if let Some(Statement::Declare { value, .. }) = presented.pop() {
-			substitute(&mut statement, local, value);
+		std::mem::swap(read, value);
+		presented.pop();
+		if let Statement::Declare { local, .. } = &statement {
+			let previous = &mut presenter.depths[local.index()];
+			*previous = (*previous).max(depth);
 		}
 	}
 	statement
 }
 
-/// Where the search for a read stands after a part of the statement.
-enum Search {
-	Found,
-	/// A call or a check runs first, or the read runs only on some paths.
+/// The read and its distance from the root, or why the search has not reached it.
+enum Search<'tree> {
+	Found(&'tree mut Expression, usize),
 	Blocked,
 	NotYet,
 }
 
-/// Whether the statement reads `local` each time it runs, before any call or check. A loop
-/// reads its condition at every round, so nothing folds into it.
-fn read_first(statement: &Statement, local: LocalId) -> bool {
-	if matches!(statement, Statement::While { .. }) {
-		return false;
-	}
-	for expression in statement.expressions() {
-		match search(expression, local) {
-			Search::Found => return true,
-			Search::Blocked => return false,
-			Search::NotYet => {}
-		}
-	}
-	false
-}
-
 /// Follows the order of JavaScript: operands from left to right, arguments before their call.
 /// The operands that run on some paths only come after those that always run.
-fn search(expression: &Expression, local: LocalId) -> Search {
+fn search(expression: &mut Expression, local: LocalId, offset: usize) -> Search<'_> {
 	if matches!(expression, Expression::Local(read) if *read == local) {
-		return Search::Found;
+		return Search::Found(expression, offset);
 	}
-	let always = expression.unconditional_operands().len();
-	for (index, operand) in expression.operands().into_iter().enumerate() {
-		if index >= always {
-			let mut reads = Vec::new();
-			operand.reads(&mut reads);
-			if operand.has_effects() || reads.contains(&local) {
-				return Search::Blocked;
+	let seen_call = expression.is_seen_call();
+	let short_circuit = matches!(
+		expression,
+		Expression::Conditional { .. }
+			| Expression::Binary {
+				operator: Operator::And | Operator::Or,
+				..
 			}
-			continue;
-		}
-		match search(operand, local) {
+	);
+	for (index, operand) in expression.operands_mut().into_iter().enumerate() {
+		match search(operand, local, offset + 1) {
 			Search::NotYet => {}
+			Search::Found(..) if short_circuit && index > 0 => return Search::Blocked,
 			decided => return decided,
 		}
 	}
-	if expression.is_seen_call() {
+	if seen_call {
 		return Search::Blocked;
 	}
 	Search::NotYet
-}
-
-fn substitute(statement: &mut Statement, local: LocalId, mut value: Option<Expression>) {
-	for expression in statement.expressions_mut() {
-		expression.substitute(local, &mut value);
-	}
 }

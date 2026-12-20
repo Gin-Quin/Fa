@@ -1,0 +1,9 @@
+-- prints: 0 0
+file "main.fa"
+entry main
+
+function main(): Void {
+	local %0: Int53 = multiply(-1, 0) or stop "Integer" at 1:1
+	local %1: Int53 = negate(0) or stop "Integer" at 2:2
+	call console.log(%0, %1)
+}

@@ -64,20 +64,8 @@ fn any_statement(block: &Block, predicate: &dyn Fn(&Statement) -> bool) -> bool 
 	})
 }
 
-fn calls(statement: &Statement, function: FunctionId) -> bool {
-	let call = match statement {
-		Statement::Call(call)
-		| Statement::Declare {
-			value: Some(Value::Call(call)),
-			..
-		}
-		| Statement::Assign {
-			value: Value::Call(call),
-			..
-		} => call,
-		_ => return false,
-	};
-	call.callee == Callee::Function(function)
+fn calls(statement: &Statement, entry: FunctionId) -> bool {
+	matches!(statement, Statement::Call(call) if call.callee == Callee::Function(entry))
 }
 
 struct Translator<'program> {
@@ -232,7 +220,7 @@ impl Translator<'_> {
 			Callee::Function(function) => tree::Callee::Function(function),
 			Callee::Builtin(builtin) => tree::Callee::Builtin(builtin),
 		};
-		let arguments = if self.may_format(call) {
+		let arguments = if self.needs_template(call) {
 			vec![self.joined(&call.arguments)]
 		} else {
 			call.arguments
@@ -243,20 +231,19 @@ impl Translator<'_> {
 		Expression::Call { callee, arguments }
 	}
 
-	/// Bun reads `%d`, `%s` and the other directives in a string argument of a console call
-	/// when more arguments follow it, where Fa writes the text as it is. One argument is never
-	/// read so.
-	fn may_format(&self, call: &Call) -> bool {
+	/// Bun prints at most 255 console arguments and interprets directives such as `%s`
+	/// in a string followed by another argument. One joined string avoids both limits.
+	fn needs_template(&self, call: &Call) -> bool {
 		let console = matches!(
 			call.callee,
 			Callee::Builtin(Builtin::ConsoleLog | Builtin::ConsoleError)
 		);
-		let followed = call.arguments.iter().rev().skip(1);
-		console
-			&& followed.into_iter().any(|argument| match argument {
-				Operand::Constant(Constant::String(text)) => text.contains('%'),
-				operand => self.is_string(operand),
-			})
+		let mut followed = call.arguments.iter().rev().skip(1);
+		let may_format = |argument: &Operand| match argument {
+			Operand::Constant(Constant::String(text)) => text.contains('%'),
+			operand => self.is_string(operand),
+		};
+		console && (call.arguments.len() > 255 || followed.any(may_format))
 	}
 
 	/// The arguments of a console call as one template, separated by one space as the console

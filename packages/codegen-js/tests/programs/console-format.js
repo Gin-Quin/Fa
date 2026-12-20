@@ -6,3 +6,7 @@ console.log("% 3");
 const format = "%d";
 console.log(`4 ${format} 5`);
 console.log(6, 7, text);
+console.log("%d 7 true");
+const name = "Fa";
+console.log(`Hello ${name} ${1 + 2}`);
+console.log(`Hello ${name}! 3`);

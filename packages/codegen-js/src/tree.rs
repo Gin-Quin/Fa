@@ -105,12 +105,20 @@ pub enum TemplatePart {
 }
 
 /// Adds a value to the parts of a template. A constant is written as its text, which is the
-/// text JavaScript gives it.
+/// text JavaScript gives it. A nested template contributes its parts in order.
 pub fn push_value(parts: &mut Vec<TemplatePart>, value: Expression) {
 	match value {
 		Expression::String(text) => push_text(parts, &text),
 		Expression::Integer(integer) => push_text(parts, &integer.to_string()),
 		Expression::Boolean(boolean) => push_text(parts, &boolean.to_string()),
+		Expression::Template(nested) => {
+			for part in nested {
+				match part {
+					TemplatePart::Text(text) => push_text(parts, &text),
+					value => parts.push(value),
+				}
+			}
+		}
 		other => parts.push(TemplatePart::Value(other)),
 	}
 }
@@ -189,20 +197,6 @@ impl Expression {
 		}
 	}
 
-	/// The operands that run each time the expression runs, in order: all of them but the right
-	/// side of `&&` and `||` and the two sides of a conditional.
-	pub fn unconditional_operands(&self) -> Vec<&Expression> {
-		match self {
-			Expression::Binary {
-				operator: Operator::And | Operator::Or,
-				left,
-				..
-			} => vec![left],
-			Expression::Conditional { condition, .. } => vec![condition],
-			other => other.operands(),
-		}
-	}
-
 	/// Every local the expression reads, each time it appears.
 	pub fn reads(&self, found: &mut Vec<LocalId>) {
 		if let Expression::Local(local) = self {
@@ -223,43 +217,39 @@ impl Expression {
 		matches!(self, Expression::Call { callee, .. } if *callee != Callee::String)
 	}
 
-	/// Replaces each read of `local` with `value`, which the caller gives for one read only.
-	pub fn substitute(&mut self, local: LocalId, value: &mut Option<Expression>) {
-		if matches!(self, Expression::Local(read) if *read == local)
-			&& let Some(value) = value.take()
-		{
-			*self = value;
-			return;
-		}
-		for operand in self.operands_mut() {
-			operand.substitute(local, value);
+	/// The number of nested operations. A local or literal has depth zero.
+	pub fn depth(&self) -> usize {
+		match self {
+			Self::Local(_) | Self::Integer(_) | Self::Boolean(_) | Self::String(_) => 0,
+			_ => {
+				1 + self
+					.operands()
+					.into_iter()
+					.map(Self::depth)
+					.max()
+					.unwrap_or(0)
+			}
 		}
 	}
 }
 
 impl Statement {
-	/// The expressions of the statement itself, without those of its blocks.
-	pub fn expressions(&self) -> Vec<&Expression> {
+	/// The expression of the statement itself, without those of its blocks.
+	pub fn expression(&self) -> Option<&Expression> {
 		match self {
-			Statement::Declare { value, .. } => value.iter().collect(),
-			Statement::Assign { value, .. } | Statement::Expression(value) => vec![value],
-			Statement::If { condition, .. } | Statement::While { condition, .. } => {
-				vec![condition]
-			}
-			Statement::Return(value) => value.iter().collect(),
-			Statement::Break(_) | Statement::Continue(_) => Vec::new(),
+			Statement::Declare { value, .. } | Statement::Return(value) => value.as_ref(),
+			Statement::Assign { value, .. } | Statement::Expression(value) => Some(value),
+			Statement::If { condition, .. } | Statement::While { condition, .. } => Some(condition),
+			Statement::Break(_) | Statement::Continue(_) => None,
 		}
 	}
 
-	pub fn expressions_mut(&mut self) -> Vec<&mut Expression> {
+	pub fn expression_mut(&mut self) -> Option<&mut Expression> {
 		match self {
-			Statement::Declare { value, .. } => value.iter_mut().collect(),
-			Statement::Assign { value, .. } | Statement::Expression(value) => vec![value],
-			Statement::If { condition, .. } | Statement::While { condition, .. } => {
-				vec![condition]
-			}
-			Statement::Return(value) => value.iter_mut().collect(),
-			Statement::Break(_) | Statement::Continue(_) => Vec::new(),
+			Statement::Declare { value, .. } | Statement::Return(value) => value.as_mut(),
+			Statement::Assign { value, .. } | Statement::Expression(value) => Some(value),
+			Statement::If { condition, .. } | Statement::While { condition, .. } => Some(condition),
+			Statement::Break(_) | Statement::Continue(_) => None,
 		}
 	}
 

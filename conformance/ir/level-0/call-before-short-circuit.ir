@@ -1,0 +1,27 @@
+-- prints: true
+-- prints: false
+-- prints: false
+-- prints: true
+file "main.fa"
+entry main
+
+function flag(value: Boolean): Boolean {
+	call console.log(value)
+	return value
+}
+
+function main(): Void {
+	local %0: Boolean = call flag(true)
+	local %1: Boolean = false
+	if %1 {
+		%1 = %0
+	}
+	call console.log(%1)
+	local %2: Boolean = call flag(false)
+	local %3: Boolean = true
+	local %4: Boolean = not(%3)
+	if %4 {
+		%3 = %2
+	}
+	call console.log(%3)
+}

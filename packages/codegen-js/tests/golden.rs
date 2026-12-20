@@ -16,8 +16,21 @@ fn folder() -> &'static Path {
 
 #[test]
 fn every_program_generates_exactly_the_javascript_beside_it() {
-	let programs = support::programs(folder());
+	let mut programs = support::programs(folder());
 	assert!(!programs.is_empty(), "no program in {}", folder().display());
+	// These goldens also pin evaluation order in programs shared with the interpreter.
+	let corpus = folder().join("../../../../conformance/ir/level-0");
+	for name in [
+		"check-before-conditional",
+		"call-before-short-circuit",
+		"call-before-loop",
+	] {
+		let file = format!("{name}.ir");
+		programs.push((
+			folder().join(&file),
+			fs::read_to_string(corpus.join(file)).unwrap(),
+		));
+	}
 	let update = env::var_os("UPDATE_GOLDEN").is_some_and(|value| value == "1");
 	let mut failures = Vec::new();
 	for (path, text) in programs {

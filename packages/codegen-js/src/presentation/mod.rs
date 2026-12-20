@@ -13,6 +13,9 @@ use fa_ir::LocalId;
 
 use crate::tree::{Expression, Function, Statement};
 
+/// Keep both recursive tree walks and the resulting JavaScript well within stack limits.
+const MAXIMUM_EXPRESSION_DEPTH: usize = 128;
+
 pub fn present(function: &fa_ir::Function, tree: Function) -> Function {
 	let mut presenter = Presenter::of(function, &tree.body);
 	let body = presenter.block(tree.body);
@@ -25,6 +28,8 @@ pub fn present(function: &fa_ir::Function, tree: Function) -> Function {
 /// The presentation of one function, with the reads and the assignments of each local. Every
 /// rewrite keeps the counts exact or above the truth, so a count can only forbid a rewrite.
 pub struct Presenter {
+	/// Initializer depth of each pending declaration, updated on each fold or merge.
+	depths: Vec<usize>,
 	reads: Vec<usize>,
 	assignments: Vec<usize>,
 	/// Whether the lowering made the local: only a temporary disappears into its use.
@@ -34,6 +39,7 @@ pub struct Presenter {
 impl Presenter {
 	fn of(function: &fa_ir::Function, body: &[Statement]) -> Presenter {
 		let mut presenter = Presenter {
+			depths: vec![0; function.locals.len()],
 			reads: vec![0; function.locals.len()],
 			assignments: vec![0; function.locals.len()],
 			temporary: function
@@ -48,11 +54,18 @@ impl Presenter {
 
 	fn count(&mut self, statements: &[Statement]) {
 		for statement in statements {
+			if let Statement::Declare {
+				local,
+				value: Some(value),
+			} = statement
+			{
+				self.depths[local.index()] = value.depth();
+			}
 			if let Statement::Assign { local, .. } = statement {
 				self.assignments[local.index()] += 1;
 			}
 			let mut reads = Vec::new();
-			for expression in statement.expressions() {
+			if let Some(expression) = statement.expression() {
 				expression.reads(&mut reads);
 			}
 			for local in reads {
@@ -79,28 +92,12 @@ impl Presenter {
 		presented
 	}
 
-	fn inner_blocks(&mut self, statement: Statement) -> Statement {
-		match statement {
-			Statement::If {
-				condition,
-				then_block,
-				else_block,
-			} => Statement::If {
-				condition,
-				then_block: self.block(then_block),
-				else_block: self.block(else_block),
-			},
-			Statement::While {
-				label,
-				condition,
-				body,
-			} => while_condition(Statement::While {
-				label,
-				condition,
-				body: self.block(body),
-			}),
-			other => other,
+	fn inner_blocks(&mut self, mut statement: Statement) -> Statement {
+		for body in statement.blocks_mut() {
+			*body = self.block(std::mem::take(body));
 		}
+		while_condition(&mut statement);
+		statement
 	}
 
 	fn join(&mut self, presented: &mut Vec<Statement>, statement: Statement) {
@@ -137,34 +134,23 @@ impl Presenter {
 
 /// `while (true) { if (c) { break; } … }` becomes `while (!c) { … }`. Both forms test `c` at
 /// the start of each round, and a `continue` starts a round in both.
-fn while_condition(statement: Statement) -> Statement {
-	let Statement::While {
+fn while_condition(statement: &mut Statement) {
+	if let Statement::While {
 		label,
-		condition: Expression::Boolean(true),
+		condition,
 		body,
 	} = statement
-	else {
-		return statement;
-	};
-	let mut statements = body.into_iter();
-	match statements.next() {
-		Some(Statement::If {
-			condition,
+		&& matches!(condition, Expression::Boolean(true))
+		&& let Some(Statement::If {
+			condition: test,
 			then_block,
 			else_block,
-		}) if else_block.is_empty()
-			&& matches!(then_block.as_slice(), [Statement::Break(target)] if *target == label) =>
-		{
-			Statement::While {
-				label,
-				condition: condition.negated(),
-				body: statements.collect(),
-			}
-		}
-		first => Statement::While {
-			label,
-			condition: Expression::Boolean(true),
-			body: first.into_iter().chain(statements).collect(),
-		},
+		}) = body.first_mut()
+		&& (matches!(test, Expression::Not(_)) || test.depth() < MAXIMUM_EXPRESSION_DEPTH)
+		&& else_block.is_empty()
+		&& matches!(then_block.as_slice(), [Statement::Break(target)] if target == label)
+	{
+		*condition = std::mem::replace(test, Expression::Boolean(true)).negated();
+		body.remove(0);
 	}
 }

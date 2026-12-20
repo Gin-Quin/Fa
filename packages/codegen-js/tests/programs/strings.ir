@@ -3,6 +3,7 @@
 -- prints: 2 lines: a
 -- prints: b
 -- prints: 🌱 é
+-- stderr: 1 false
 file "main.fa"
 entry %entry
 

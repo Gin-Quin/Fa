@@ -1,10 +1,14 @@
-//! The expectations a Fa program announces in its comments. `conformance/README.md` lists
-//! them. The tests of the checker and the conformance runs read them here.
+//! Reading the expectations a Fa program announces in its comments and checking a run
+//! against them. `conformance/README.md` lists the expectations.
+
+mod runs;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use fa_parser::{Severity, TypedSyntaxTree};
+
+pub use runs::{Run, difference, run_with_bun};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Expectations {

@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::Path;
 
+use fa_conformance::Run;
+
 #[test]
 fn the_interpreter_runs_every_shared_program() {
 	check_folder("../../conformance/ir/level-0");
@@ -44,31 +46,12 @@ fn check_program(path: &Path) {
 	let mut output = Vec::new();
 	let mut errors = Vec::new();
 	let status = fa_interpreter::run(&program, &mut output, &mut errors);
-	let output = String::from_utf8(output).unwrap();
-	let errors = String::from_utf8(errors).unwrap();
-	let lines: String = expected
-		.prints
-		.iter()
-		.map(|line| format!("{line}\n"))
-		.collect();
-	assert_eq!(
-		output, lines,
-		"{name}: standard output (standard error {errors:?})"
-	);
-	assert_eq!(
-		status, expected.exit,
-		"{name}: exit status (standard error {errors:?})"
-	);
-	if expected.stderr.is_empty() {
-		assert!(
-			errors.is_empty(),
-			"{name}: unexpected standard error {errors:?}"
-		);
-	}
-	for message in expected.stderr {
-		assert!(
-			errors.contains(&message),
-			"{name}: missing {message:?} in standard error {errors:?}"
-		);
-	}
+	let run = Run {
+		standard_output: String::from_utf8(output).unwrap(),
+		standard_error: String::from_utf8(errors).unwrap(),
+		exit: Some(status),
+	};
+	expected
+		.compare(&run)
+		.unwrap_or_else(|error| panic!("{name}: {error}"));
 }

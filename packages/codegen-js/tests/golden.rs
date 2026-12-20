@@ -8,6 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use fa_codegen_js::Style;
+use fa_conformance::difference;
 
 fn folder() -> &'static Path {
 	Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs"))
@@ -35,7 +36,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		}
 		let expected = fs::read_to_string(&golden).unwrap_or_default();
 		if generated != expected {
-			let difference = support::difference(&expected, &generated);
+			let difference = difference(&expected, &generated);
 			failures.push(format!(
 				"{} (- expected, + generated):\n{difference}",
 				golden.display()

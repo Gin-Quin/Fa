@@ -224,3 +224,29 @@ What the slices taught:
 - **A large file is split when nobody is in it.** `expressions.rs` had grown to 2,055 lines. It was cut into six modules by theme in one move, in the minutes when no task touched the checker, and checked by a diff that shows moved lines only.
 
 The workspace passes 746 tests.
+
+## 2026-12-20 — Objects become structural, and an optional becomes a union
+
+Seven slices landed: structural records in the IR and objects in the checker, default values and `readonly` fields, tuples in the checker, every pattern after `is`, and unions in the IR and the two engines.
+
+**Structural objects.** `let human: Human = hero` copies the fields of `Human` and drops the others; `logName(hero)` passes the hero as it is. Two objects compare when one type accepts the other. A literal still gives exactly the fields of its type.
+
+**Defaults and `readonly`.** `type Settings = { host: String = "localhost", readonly id: Integer }`: a literal may leave out a field that has a default, and a `readonly` field is never assigned.
+
+**Tuples.** `Tuple<Integer, String>`, `(1, "one")`, `pair[0]` and `pair[0] = 2` on a `mutable`.
+
+**`is`.** `score is 0..60`, `answer is "yes" | "no"`, `found is not 1 | none`: the patterns of `when`, as a test.
+
+**Unions in the IR.** `Int53 | String | None` holds the value of one alternative, and `is(value, String)` tests which. `Int53?` is the union of `Int53` and `None`.
+
+What the slices taught:
+
+- **One rule says what goes where, and three callers ask it.** `Checker::accepts` compares an expected type with a given one: each expected field found by its name, at every depth. A store asks it once, equality and the type of two ways ask it in both directions. The function that compared "the same values" disappeared, and the IR states the same rule in the same shape, which the interpreter verifies.
+- **A default is a second reading of the same expression.** It is checked once where it is written, to report its errors, and again at each literal that uses it, silently and blind to the names around the literal. The second reading reuses what a loop already had: a pass that does everything and says nothing. A function is now read when it is first needed, so a default may call a function declared below it.
+- **Tuples cost 160 lines in the checker because the IR was done first.** The tuple of the checker is the object type whose fields are named `0`, `1`, …. Compatibility, joins, narrowing, equality, printing, copies and assignments were not touched. What is written differently has its own file, and nothing else.
+- **`when` and `is` were two readers of one test.** The test of a pattern is built by one function; a branch adds what it covers, `is` adds the negation and the verdict when the type decides. The code of `is none` went into it. A subject that is not a local is held once in an unnamed local, which later served as the way to evaluate anything once.
+- **An optional was a union all along.** In the IR the optional type was removed and every program still read and ran: its helpers (`has_none`, the present type) were already questions about alternatives. A union value is the value itself, as an optional was: no tag, no wrapping, a store that trusts the checker and an interpreter that verifies. The only new operation tests a kind.
+- **A value that knows its own shape made the interpreter shorter.** A record now keeps its layout. Equality and printing stopped asking for the type of their operand, and the projection of a store lost its two modes.
+- **Landing in the order of arrival, one validation each.** Five engineers worked side by side on the checker and the engines. Each branch was replayed on `main` and validated whole before the next; the conflicts were small because each task had been given the names of the others' files, and one line of lowering had to follow a change of the IR that landed between.
+
+The workspace passes 753 tests.

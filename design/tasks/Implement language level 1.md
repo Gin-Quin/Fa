@@ -20,8 +20,11 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | # | Slice | New in the IR | State |
 | --- | --- | --- | --- |
 | 1 | Sized and ranged integers: `Int8` to `Int32`, `UInt8` to `UInt32`, `Integer<min, max>`, a value accepted where its range fits | Nothing: ranges exist |Landed on 2026-12-20, in review |
-| 2 | Flow facts: conditions, early exits, loops and mutation refine the range of a value | Nothing: fewer checks | |
+| 2 | Flow facts: conditions, early exits, loops and mutation refine the range of a value. Two tasks: facts in branches, then facts in loops ([design](../checker.md#6-facts-and-contracts)) | Nothing: fewer checks | |
 | 3 | `assert` | A stop that is not an overflow | |
+| 3b | Relations between two values: `i < n`, exact offsets | Nothing | |
+| 3c | Syntax of contracts: `where`, `ensures`, `predicate` in the parser and the formatter | Nothing | |
+| 3d | Contracts on the functions of a file, over integers and Booleans | Nothing: a clause is erased | |
 | 4 | `for` over a range | Nothing: a `loop` | |
 | 5 | `do` blocks, `loop` as a value, `break` with a value, `Never` | Nothing, or labeled blocks | |
 | 6 | Floats: `Float`, `Float32`, `/`, their operations and printing | Float types, constants and operations | |

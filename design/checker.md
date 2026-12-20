@@ -185,3 +185,113 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 | `E-NUM-10` | Also an arithmetic result always outside the range of the type it is checked against: “200 doesn't fit in an `Int8`”. | Documented |
 | `E-NUM-19` | Also a bound of `Integer<…>` outside ±(2^53 − 1) on JavaScript but inside the native bounds. | Documented |
 | `E-IF-2` | An `if` value without an expected type whose branches give two integer types that overlap, neither a literal. Two that do not overlap form a union, refused with `E-LEVEL-1`. | Documented |
+
+## 6. Facts and contracts
+
+The documentation gives the rules: [range analysis](../documentation/values/numbers.md#range-analysis), [narrowing](../documentation/control-flow/conditionals.md#narrowing) and [what the compiler proves](../documentation/functions/contracts.md#what-the-compiler-proves) for a contract. The [contracts proposal](contracts.md) asks for one flow of facts that a branch, a call and a return share, and leaves its representation to decide. This section is that decision. Decided by Fable on 2026-12-20.
+
+### 6.1 One form of fact
+
+A fact is a **bound**: `a − b <= k`, where `a` and `b` are each a place or zero, and `k` is a constant. The checker stores nothing else about integers and Booleans.
+
+| The source says | The facts hold |
+| --- | --- |
+| `x <= 9` | `x − 0 <= 9` |
+| `x >= 0` | `0 − x <= 0` |
+| `i < n` | `i − n <= −1` |
+| `j == i + 1` | `j − i <= 1` and `i − j <= −1` |
+| `ready`, a `Boolean` | `0 − ready <= −1`: a Boolean is 0 or 1 |
+| The type `Int8` | `x − 0 <= 127` and `0 − x <= 128` |
+
+- **The interval of a place is its two bounds against zero.** The range of a type, the narrowing by a comparison and a relation between two values are one mechanism.
+- **The negation of a bound is a bound**: `not (a − b <= k)` is `b − a <= −k − 1`. The two branches of a test learn the same kind of fact.
+- **Bounds add up along a chain**: `i − n <= −1` and `n − 0 <= 10` give `i − 0 <= 9`. The tightest bound of each pair is the answer. A chain that gives `a − a < 0` says that the code is never reached.
+
+What a bound cannot say stays out until the slice that needs it: a value excluded from the middle of an interval (`divisor != 0`), the members of a union, the presence of an optional, a test kept as written. Each is a set beside the bounds, with the same four operations.
+
+### 6.2 Four operations
+
+`facts.rs` holds the facts at one point of a body. Every rule that reads or changes a fact goes through four operations, which mean the same for a condition written in the code and for a clause of a signature.
+
+| Operation | Meaning | Who uses it |
+| --- | --- | --- |
+| **Learn** | Add a bound, with everything the chains now give. | A branch of `if` or `while`, the code after `assert`, a declaration or an assignment (the place equals its value), the `where` clauses at the start of a body, the `ensures` clauses after a call. |
+| **Prove** | Answer whether a bound always holds, never holds, or is unknown. Nothing changes. | The overflow of an operation, a value where a type is expected, a condition already decided, a `where` clause at a call, an `ensures` clause at a `return`. |
+| **Forget** | A place is written: its bounds are those of its type again. | An assignment. Later, a call that `mutates`. |
+| **Join** | Two paths meet: each pair keeps the larger of its two tightest bounds. A path never reached does not count. | The end of an `if`, the start of a loop, the code after a `break`. |
+
+A question that the facts leave unknown has the answer its rule gives, and the facts do not choose it: a compile error for a `where` or an `ensures`, a check at run time for an overflow, and later the `IndexError` path for an index.
+
+### 6.3 What an expression gives
+
+| Expression | Besides its type |
+| --- | --- |
+| An integer | Its interval, as since level 0. When its value is a place plus a constant computed exactly (`i`, `i + 1`), that place and that constant too. |
+| A Boolean | Its **condition**: a bound, `not`, `and`, `or` of conditions, or a Boolean that says nothing (a call of a function, a comparison of strings). |
+
+A comparison is one or two bounds: `a == b` is `a − b <= 0 and b − a <= 0`, and `a != b` is its negation. A side that is not a place plus a constant counts by its interval.
+
+The facts of the two outcomes of a condition come from **one visit** of its tree. For `left and right`, the right side is read with the facts of `left` true, the outcome true is the one of the right side, and the outcome false joins the two ways to be false. `or` is the mirror, and `not` exchanges the outcomes. The same visit checks the code of the right side, so `i >= 0 and i + 1 < length` proves its addition.
+
+A value read from a place remembers how many times the place was written. Used after another write (`x < { x = 5; 10 }`), it counts by its interval only. This counter is the "value identity" of the proposal: nothing else follows a value.
+
+### 6.4 The flow in a body
+
+The body being checked holds the facts at the point reached. Checking a statement changes them, in the order the program runs.
+
+| Construct | Facts |
+| --- | --- |
+| A parameter, the result of a call | The range of its type. |
+| `let`, `mutable`, an assignment | Forget the place, then learn that it equals its value. `x += 1` moves every bound of `x` by one. |
+| `if` | The condition gives two sets of facts. Each block starts with its own, and their ends are joined. |
+| `return`, `break`, `continue`, a `loop` without `break` | The code after it is not reached, so the join after an early exit keeps the other path alone. |
+| A condition with an outcome never reached | The warning `W-BOOL-1`, as for a literal condition. Its block is still checked, with the facts from before the test. |
+
+### 6.5 Loops
+
+The start of a loop joins the facts that enter it with those of the end of its body and of each `continue`. A bound that is weaker on the way back is **dropped**: the type alone bounds it, and it never returns for that loop. This repeats until no bound drops. The code after the loop joins the facts of every `break` and, for a `while`, of its condition false.
+
+The checker walks an outermost loop in passes. A pass walks the loop once, inner loops included, each loop starting without the bounds it has dropped so far. A pass that drops a bound is thrown away: its diagnostics, its locals and its checked statements. The first pass that drops nothing is the answer. A loop nested 100 deep costs a few passes, where a search for a stable state per loop would double the work at each depth.
+
+The bounds dropped by a loop stay dropped for the whole walk of its outermost loop. The documentation does not say whether an inner loop starts again when an outer one drops a bound: this is the reading with a bounded cost, and its result is the same on every compiler that walks in source order.
+
+### 6.6 Overflow
+
+A result that can overflow is known **by its type only**. Development builds stop on an overflow and release builds will wrap, so a fact must hold in both: the part of the range that survives a stop proves nothing. This replaces the rule of section 2.3 that kept that part. An offset is a fact (`j − i <= 1`) only when its operation has no check.
+
+### 6.7 Contracts
+
+A signature is the types of a function and two lists of conditions: its `where` clauses and its `ensures` clauses. They are the conditions of section 6.3, written over the parameters and `result`, so a clause needs no machinery of its own.
+
+| Where | What happens |
+| --- | --- |
+| The start of the body | Learn each `where`. |
+| Each `return`, the final expression, the end of a block without value | Prove each `ensures`, with `result` standing for the value returned. A returned `if` is proved branch by branch, each with its own facts. |
+| A call, once its arguments are bound | Prove each `where`, with the arguments in place of the parameters. One that is not proved is an error at the call. |
+| After the call | Learn each `ensures` about the value of the call and the arguments. |
+| A `predicate` | A function of result `Boolean` whose signature also holds the condition of its body. A call of it is an ordinary call that gives this condition, with the arguments in place of the parameters, where a call of a function gives a Boolean that says nothing. In a clause, it gives the condition and no call. |
+
+A clause is never run. Its offsets are numbers, not operations: `where i + 1 < length` writes the bound `i − length <= −2` and no addition. The body of a `predicate` is code, so each of its operations must be proved exact.
+
+### 6.8 What the later stages receive
+
+Nothing new. A clause leaves no trace in the checked program, and a predicate is a function like another. The facts only decide what the checked program already says: whether an operation has a check (`Overflow`), and later the same for an index and a divisor. The [intermediate representation](intermediate-representation.md) gains no instruction for a contract.
+
+### 6.9 Storage and cost
+
+The bounds against zero are one interval per place. The bounds between two places are kept only when they say more than the two intervals do, each closed with the others as it is learned. An `if` copies the facts and joins them, which costs the number of places of the body. The first measure on a body of 10,000 values decides whether a branch must record its changes only.
+
+### 6.10 Slices
+
+Each slice is one task and lands green. The relations between two places arrive after the intervals, behind the same four operations.
+
+| Slice | Brings |
+| --- | --- |
+| Facts in branches | `facts.rs` on intervals, conditions, `if`, early exits, assignment, section 6.6. A loop forgets every `mutable` value at its start. |
+| Facts in loops | Section 6.5. |
+| `assert` | Learn its condition for the rest of the block. |
+| Relations | Bounds between two places, exact offsets, their join and their drop in a loop. A dense reference on small bodies checks every answer. |
+| Syntax of contracts | `where`, `ensures` and `predicate` in the parser and the formatter. |
+| Contracts | Section 6.7 for the functions of a file, on integers and Booleans. |
+
+The later slices of level 1 add what a condition can read (`is none`, a field, `length`) and the set each needs. `export predicate`, generics, methods and function types are level 2. `mutates`, `old` and `new` are level 3.

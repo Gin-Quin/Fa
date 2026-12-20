@@ -1,0 +1,21 @@
+-- `.` reads a field of any expression of an object type, through several levels. A name that
+-- is not a field is an error, and so is a read through a value that may be `none`, until a
+-- test proves the local present. A field is not narrowed: only a local is.
+type Point = { x: Integer, y: Integer }
+type Line = { start: Point, end: Point }
+type Path = { first: Point? }
+function line = (): Line => Line { start = { x = 1, y = 2 }, end = { x = 3, y = 4 } }
+let segment = line()
+let path: Path = { first = none }
+let maybe: Line? = segment
+console.log(segment.start.x, line().end.y, Point { x = 5, y = 6 }.y)
+console.log(segment.middle) -- error: E-OBJ-5
+console.log(maybe.start.x) -- error: E-OPT-1
+if maybe is not none {
+	console.log(maybe.start.x, maybe.end.y)
+}
+if path.first is not none {
+	console.log(path.first.x) -- error: E-OPT-1
+}
+console.log(segment.start.x.size) -- error: E-LEVEL-1
+segment.start.move() -- error: E-LEVEL-1

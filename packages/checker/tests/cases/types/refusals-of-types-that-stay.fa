@@ -1,0 +1,10 @@
+-- Generic types, a type inside a block, a type used as a value and a conversion to an alias of
+-- an integer keep their refusals.
+type Box<Item> = { item: Item } -- error: E-LEVEL-1
+type Count = Integer
+function local = () => {
+	type Inner = Integer -- error: E-LEVEL-1
+}
+let value = Count -- error: E-LEVEL-1
+let converted = Count(1) -- error: E-LEVEL-1
+local()

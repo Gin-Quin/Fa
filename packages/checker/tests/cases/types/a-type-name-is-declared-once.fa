@@ -1,0 +1,11 @@
+-- A type takes a name that no other type, function or top-level value takes, and no name of
+-- the prelude.
+type Point = { x: Integer }
+type Point = { y: Integer } -- error: E-DECL-2
+function size = () => 1
+type size = Integer -- error: E-DECL-2
+type Count = Integer
+let Count = 1 -- error: E-DECL-2
+type Float = Integer -- error: E-LEVEL-1
+type #Hidden = Integer -- error: E-LEVEL-1
+console.log(size(), Count)

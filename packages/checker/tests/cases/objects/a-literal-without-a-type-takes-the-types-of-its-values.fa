@@ -1,0 +1,9 @@
+-- Without a type, a literal has the fields in the written order, each of the type that a
+-- declaration without a type gives its value, or of the type it writes.
+function total = (counter: { count: Integer, step: Int8 }): Integer => counter.count + counter.step
+let counter = { count = 1, step: Int8 = 2 }
+let nested = { inner = { value = "deep" }, flag = true }
+let nothing = { value = none } -- error: E-DECL-11
+let silent = { value = console.log("x") } -- error: E-DECL-9
+let unset = { value: Integer } -- error: E-DECL-10
+console.log(total(counter), nested.inner.value, nested.flag)

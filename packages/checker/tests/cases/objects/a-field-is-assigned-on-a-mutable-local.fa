@@ -1,0 +1,27 @@
+-- A field of a `mutable` local is assigned, at any depth, with a value of the type of the
+-- field. A field of a `let` or of a parameter is not: immutability is deep. A field of an
+-- optional local is assigned once a test proves the local present. A compound assignment that
+-- may overflow its field is checked at run time.
+type Point = { x: Integer, y: UInt8 }
+type Line = { start: Point, end: Point }
+mutable line = Line { start = { x = 1, y = 2 }, end = { x = 3, y = 4 } }
+line.start.x = 10
+line.start.x += 1
+line.end = { x = 5, y = 6 }
+line.end.y = 255
+line.end.y = 256 -- error: E-NUM-6
+line.end.y += 1
+line.start = 3 -- error: E-TYPE-1
+let fixed = Point { x = 1, y = 2 }
+fixed.x = 2 -- error: E-DECL-4
+function reset = (point: Point) => {
+	point.x = 0 -- error: E-DECL-4
+}
+mutable maybe = if line.start.x > 0 { fixed } else { none }
+maybe.x = 1 -- error: E-OPT-1
+if maybe is not none {
+	maybe.x = 2
+}
+line.middle = 1 -- error: E-OBJ-5
+reset(fixed)
+console.log(line.start.x, line.end.y)

@@ -1,0 +1,26 @@
+-- An object is a value like another: a parameter, a result, the value of an `if`, of a `do`
+-- and of a `loop`, and a local that a loop changes.
+type Counter = { count: Integer, step: Integer }
+function advanced = (counter: Counter): Counter => {
+	mutable next = counter
+	next.count += next.step
+	next
+}
+function choose = (first: Counter, second: Counter, takeFirst: Boolean): Counter => if takeFirst { first } else { second }
+mutable counter = Counter { count = 0, step = 2 }
+while counter.count < 10 {
+	counter = advanced(counter)
+}
+let doubled = do {
+	mutable twice = counter
+	twice.step *= 2
+	twice
+}
+let found = loop {
+	counter.count -= 1
+	if counter.count < 5 {
+		break counter
+	}
+}
+let maybe = if found.count > 0 { found } else { none }
+console.log(choose(counter, doubled, false).step, found.count, maybe is none)

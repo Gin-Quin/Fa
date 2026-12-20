@@ -9,6 +9,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::functions::FunctionEntry;
+use crate::objects::DeclaredType;
 use crate::scopes::{Body, LocalKind, LocalState, LoopPass};
 use crate::syntax::{self, Later, View, later};
 use crate::{Checked, statements};
@@ -16,8 +17,10 @@ use crate::{Checked, statements};
 pub struct Checker<'tree> {
 	pub tree: &'tree TypedSyntaxTree,
 	pub target: Target,
-	/// The types that optionals hold.
+	/// The types that optionals hold, and the object types.
 	pub types: Types,
+	/// The types declared at the top level of the file.
+	pub declared_types: Vec<DeclaredType>,
 	pub diagnostics: Vec<Diagnostic>,
 	pub functions: Vec<FunctionEntry<'tree>>,
 	/// The names of the values declared at the top level, which a function can't read yet.
@@ -83,6 +86,7 @@ pub fn check(tree: &TypedSyntaxTree, target: Target) -> Checked {
 		tree,
 		target,
 		types: Types::default(),
+		declared_types: Vec::new(),
 		diagnostics: Vec::new(),
 		functions: Vec::new(),
 		top_level_values: Vec::new(),
@@ -206,9 +210,11 @@ impl<'tree> Checker<'tree> {
 			self.later(later, name.span());
 		}
 		let value_type = value_type.filter(|_| refused.is_none());
-		// a module value shares its scope with the functions
-		let is_function =
-			|local: &LocalState| local.is_module_value && self.function_named(text).is_some();
+		// a module value shares its scope with the functions and the types
+		let is_function = |local: &LocalState| {
+			local.is_module_value
+				&& (self.function_named(text).is_some() || self.declared_type(text).is_some())
+		};
 		match body.declare(text, name.span(), kind, value_type) {
 			Ok(local) if !body.local(local).is_some_and(is_function) => {
 				return refused.is_none().then_some(local);
@@ -277,6 +283,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let name = match syntax::view(self.tree, index) {
 			View::Optional(inner) => return self.written_optional(inner, span),
+			View::Object(members) => return self.object_type(members),
 			View::Name(name) => self.text(name),
 			View::Invalid => return None,
 			View::Later(later, _) => {
@@ -309,6 +316,9 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 			_ => {
+				if let Some(position) = self.declared_type(name) {
+					return self.resolved(position, span);
+				}
 				match prelude_level(name) {
 					Some(level) if level > 0 => self.later(later("this type", level), span),
 					_ => self.error(

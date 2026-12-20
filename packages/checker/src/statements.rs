@@ -13,6 +13,7 @@ use crate::codes;
 use crate::expressions::{BlockValue, ConditionOf, Effects, Value, Wants, Way};
 use crate::facts::{Condition, Facts, Side};
 use crate::intervals::Interval;
+use crate::objects;
 use crate::scopes::{Body, BreakValue, Jumps, LocalKind, ReturnRule, gather};
 use crate::syntax::{self, View, later};
 
@@ -25,7 +26,10 @@ pub fn top_level<'tree>(checker: &mut Checker<'tree>, statements: &[usize]) -> O
 		.iter()
 		.copied()
 		.filter(|&statement| {
-			!matches!(syntax::view(checker.tree, statement), View::Function { .. })
+			!matches!(
+				syntax::view(checker.tree, statement),
+				View::Function { .. } | View::TypeDeclaration { .. }
+			)
 		})
 		.collect();
 	let mut body = Body::new(ReturnRule::TopLevel);
@@ -211,6 +215,11 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 		View::Assert(condition) => assertion(checker, body, span, condition),
 		View::Function { name, .. } => {
 			checker.later(later("a function declared inside a block", 2), span);
+			let _ = checker.declare(body, name, LocalKind::Let, None);
+			None
+		}
+		View::TypeDeclaration { name, .. } => {
+			checker.later(later("a type declared inside a block", 2), span);
 			let _ = checker.declare(body, name, LocalKind::Let, None);
 			None
 		}
@@ -531,6 +540,7 @@ fn declaration<'tree>(
 		Some(Some(written)) => Wants::Type(written),
 		_ => Wants::Value,
 	};
+	let value_index = value;
 	let value = match value {
 		Some(value) => checker.operand_or_void(body, value, wants),
 		None => {
@@ -543,33 +553,14 @@ fn declaration<'tree>(
 			None
 		}
 	};
-	let value = value.filter(|value| {
-		let is_void = value.value_type() == Type::Void && written != Some(None);
-		if is_void {
-			checker.error(
-				codes::VOID_VALUE,
-				"This expression gives no value: there is nothing to declare",
-				value.span(),
-			);
-		}
-		let has_no_type = value.value_type() == Type::None && written.is_none();
-		if has_no_type {
-			checker.error(
-				codes::NO_TYPE,
-				format!(
-					"`none` gives no type to `{text}`: write the type, like `{keyword} {text}: Integer? = none`"
-				),
-				value.span(),
-			);
-		}
-		!is_void && !has_no_type && written != Some(None)
-	});
-	// a written type may be wider than the type of the value
-	let value_type = value
-		.as_ref()
-		.map(|value| written.flatten().unwrap_or(value.value_type()));
-	let local = checker.declare(body, name, kind, value_type)?;
-	Some(initialize(body, local, value?, written.flatten()))
+	if let (Some(index), Some(value)) = (value_index, &value) {
+		checker.written_twice(written, index, value);
+	}
+	let declaration = format!("{keyword} {text}");
+	let value = value.and_then(|value| checker.named(value, written, text, &declaration));
+	let local = checker.declare(body, name, kind, value.as_ref().map(|(_, named)| *named))?;
+	let (value, _) = value?;
+	Some(initialize(body, local, value, written.flatten()))
 }
 
 /// Gives a declared local its first value. `written` is the type written in the source, if any.
@@ -600,6 +591,43 @@ pub fn initialize(
 	)
 }
 
+impl<'tree> Checker<'tree> {
+	/// The type that a value gives to a name, a local or a field: the written type, which may be
+	/// wider, or else the type of the value. A value without type (`Void`), a `none` without a
+	/// written type and a written type with an error give none.
+	pub fn named(
+		&mut self,
+		value: Value,
+		written: Option<Option<Type>>,
+		name: &str,
+		declaration: &str,
+	) -> Option<(Value, Type)> {
+		if value.value_type() == Type::Void && written != Some(None) {
+			self.error(
+				codes::VOID_VALUE,
+				"This expression gives no value: there is nothing to declare",
+				value.span(),
+			);
+			return None;
+		}
+		if value.value_type() == Type::None && written.is_none() {
+			self.error(
+				codes::NO_TYPE,
+				format!(
+					"`none` gives no type to `{name}`: write the type, like `{declaration}: Integer? = none`"
+				),
+				value.span(),
+			);
+			return None;
+		}
+		let value_type = match written {
+			Some(written) => written?,
+			None => value.value_type(),
+		};
+		Some((value, value_type))
+	}
+}
+
 fn assignment<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
@@ -608,32 +636,54 @@ fn assignment<'tree>(
 	operator: Option<CompoundOperator>,
 	value: usize,
 ) -> Checked {
-	let local = assigned_local(checker, body, target);
-	let local_type = local.and_then(|local| body.local(local)?.value_type);
+	let mut place = assigned_place(checker, body, target);
 	let operator = operator.map(|operator| compound_operator(checker, index, operator));
-	let wants = local_type.map_or(Wants::Value, Wants::Type);
+	let wants = place
+		.as_ref()
+		.map_or(Wants::Value, |place| Wants::Type(place.value_type));
 	let value = match operator {
 		None => checker.operand(body, value, wants)?,
 		Some(operator) => {
 			// `a += b` reads `a` before `b`.
-			let current =
-				local.and_then(|local| checker.local_value(body, local, checker.span(target)));
+			let current = place.as_mut().and_then(|place| {
+				let span = checker.span(target);
+				let read = place.read.take();
+				read.or_else(|| checker.local_value(body, place.local, span))
+			});
 			let right = checker.operand(body, value, Wants::Operand)?;
 			let result = checker.binary(body, operator?, current?, right, wants)?;
 			checker.typed(body, result, wants, false)?
 		}
 	};
-	let local = local?;
-	let side = value.saved(&mut body.facts, local_type?);
-	body.facts.assign(local, side);
+	let AssignedPlace {
+		local,
+		path,
+		value_type,
+		..
+	} = place?;
+	// a field has no fact
+	if path.is_empty() {
+		let side = value.saved(&mut body.facts, value_type);
+		body.facts.assign(local, side);
+	}
 	let effects = value.effects.then(AN_EFFECT);
 	Some((
 		Statement::Assign {
 			local,
+			path,
 			value: value.expression,
 		},
 		effects,
 	))
+}
+
+/// What an assignment changes: a `mutable` local, or a field below one.
+struct AssignedPlace {
+	local: LocalId,
+	path: Vec<usize>,
+	value_type: Type,
+	/// The read of a field, which a compound assignment uses.
+	read: Option<Value>,
 }
 
 fn compound_operator(
@@ -655,22 +705,23 @@ fn compound_operator(
 	None
 }
 
-/// The `mutable` local that an assignment changes. A local without type is silent.
-fn assigned_local<'tree>(
+/// The place that an assignment changes: a `mutable` local, or a field below one, since
+/// immutability is deep. A local without type is silent.
+fn assigned_place<'tree>(
 	checker: &mut Checker<'tree>,
-	body: &Body<'tree>,
+	body: &mut Body<'tree>,
 	target: usize,
-) -> Option<crate::checked::LocalId> {
+) -> Option<AssignedPlace> {
 	let span = checker.span(target);
-	let name = match syntax::view(checker.tree, target) {
+	let (root, is_field) = match syntax::view(checker.tree, target) {
+		View::Access(operands) => (operands[0], true),
+		_ => (target, false),
+	};
+	let name = match syntax::view(checker.tree, root) {
 		View::Name(name) => checker.text(name),
 		View::Invalid => return None,
 		View::Later(construct, _) => {
 			checker.later(construct, span);
-			return None;
-		}
-		View::Access(_) => {
-			checker.later(later("assigning a field", 1), span);
 			return None;
 		}
 		_ => {
@@ -695,17 +746,50 @@ fn assigned_local<'tree>(
 		return None;
 	};
 	let state = body.local(local)?;
-	state.value_type?;
-	let message = match state.kind {
-		LocalKind::Mutable => return Some(local),
-		LocalKind::Let => format!(
-			"`{name}` is declared with `let`, so it can't change: declare it with `mutable`"
-		),
-		LocalKind::Parameter => {
-			format!("`{name}` is a parameter, which can't be assigned: declare a `mutable` copy")
+	let value_type = state.value_type?;
+	let (code, message) = match (state.kind, is_field) {
+		(LocalKind::Mutable, false) => {
+			return Some(AssignedPlace {
+				local,
+				path: Vec::new(),
+				value_type,
+				read: None,
+			});
 		}
+		(LocalKind::Mutable, true) => {
+			let read = checker.operand(body, target, Wants::Operand)?;
+			let (_, path) = objects::place(&read.expression)?;
+			return Some(AssignedPlace {
+				local,
+				path,
+				value_type: read.value_type(),
+				read: Some(read),
+			});
+		}
+		(LocalKind::Let, false) => (
+			codes::NOT_MUTABLE,
+			format!(
+				"`{name}` is declared with `let`, so it can't change: declare it with `mutable`"
+			),
+		),
+		(LocalKind::Parameter, false) => (
+			codes::NOT_MUTABLE,
+			format!("`{name}` is a parameter, which can't be assigned: declare a `mutable` copy"),
+		),
+		(LocalKind::Let, true) => (
+			codes::IMMUTABLE_FIELD,
+			format!(
+				"`{name}` is declared with `let`, so its fields can't change either: declare it with `mutable`"
+			),
+		),
+		(LocalKind::Parameter, true) => (
+			codes::IMMUTABLE_FIELD,
+			format!(
+				"`{name}` is a parameter, whose fields can't be assigned: declare a `mutable` copy"
+			),
+		),
 	};
-	checker.error(codes::NOT_MUTABLE, message, span);
+	checker.error(code, message, span);
 	None
 }
 

@@ -26,6 +26,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | `Integer<min = a, max = b>`, `Int8<…>`, … | `Integer<a, b>`; a bound not written is the bound of the type refined, so `Integer<min = 0>` is `Integer<0, 9007199254740991>` for JavaScript |
 | `Boolean`, `String`, no result, `Never` | `Boolean`, `String`, `Void`, `Never` |
 | `T?`, `Optional<T>`, `None` | `T?` with the IR type of `T`, read from the store of the checked program, and `None`: `Int8?`, `Int53?`, `Float64?` |
+| An object type, and a name given by `type` | The record of its fields, in their order, read from the store: `{ x: Int53, y: Int53 }`. A name is the type it names. |
 
 A local enters the IR when its declaration is lowered. A declaration that the checker removed because it can never run gives none.
 
@@ -51,6 +52,9 @@ Each expression becomes statements, then an operand that holds its value.
 | `not a` | `local %0: Boolean = not(a)` | `%0` |
 | `f(a, b)` with a result | `local %0: T = call f(a, b)` | `%0` |
 | `f(a, b)` without result, or of type `Never` | `call f(a, b)` | None |
+| `{ y = b, x = a }` | Each value in the written order, then `local %0: { x: Int53, y: Int53 } = record(a, b)` in the order of the type | `%0` |
+| `line.start.x` on a local | None | The place `line.start.x` |
+| `f().x` | `local %0: { x: Int53 } = call f()` | The place `%0.x` |
 
 A call of a function of type `Never` is always a statement: the checked program holds it only where a statement stands, and nothing after it in its block ([section 5.13](checker.md#513-never)). A branch of an `if` used as a value that ends with it assigns nothing, like a branch that returns ([example](../packages/lowering/tests/programs/never_branch.ir), and [a call as a statement](../packages/lowering/tests/programs/never_call.ir)).
 
@@ -62,7 +66,9 @@ The [proof of the divisor or exponent](checker.md#512-integer-division-remainder
 
 **[Optionals](checker.md#515-optionals).** `none` is the constant `none`. A `T` or a `none` that goes where a `T?` is expected is a plain store, as an integer that goes into a narrower range: `local latest: Int53? = 3`, then `latest = none`, with no operation that wraps it ([example](../packages/lowering/tests/programs/optional_parameters.ir)). `==`, `!=`, `is none` and `is not none` are `equal` and `not_equal` on the optional and its other operand ([example](../packages/lowering/tests/programs/optional_equality.ir)). A template gives a part that is an optional to `to_text`, a `String?` included, and the console calls take it as it is. The local of an `if` or a `loop` value whose ways give a value and `none` has the optional type ([example](../packages/lowering/tests/programs/optional_join.ir)). An `is not none` that is always true is a `do` block: the value it tests is evaluated, which writes nothing for a local, then `true`. Integer arithmetic checks its result against an integer local, so one whose destination is an optional (`if ready { key * 2 } else { none }`) goes to a temporary of its own type first.
 
-**[Narrowing and `??`](checker.md#516-narrowing-and-).** A read whose type is not the type of its local, an optional that the checker proved present or absent, is copied into a local of the type of the read: `local %1: Int8 = found`, the store where the interpreter verifies the proof. It goes to its destination directly when it has one (`let value = found` declares `value` from `found`), and to a temporary as an operand, an argument or a printed value ([example](../packages/lowering/tests/programs/narrowed_read.ir)). `left ?? right` evaluates its left side once, tests it with `equal(…, none)`, declares its result without a value and writes an `if`, as `and` and `or` do: the right side is evaluated in the first block only, and the second one assigns the left side, an optional that goes into the inner type ([example](../packages/lowering/tests/programs/fallback.ir)). A chain is lowered link by link, from the left.
+**[Objects](checker.md#518-types-and-objects).** A literal evaluates its values in the written order, each an operand like an argument of a call (a later value that assigns a local read earlier copies it first), then builds the record with the operands in the order of the fields: a nested literal is a temporary of its own, as `record` asks. A field omitted because its type accepts `none` is the constant `none`. A field read is a place: the place of its local with one more position, read where an operand is read, so a field of a local that a later operand assigns is copied to a temporary first, as the local would be. A field of any other expression reads that expression into a temporary first. An assignment of a field assigns the place, `line.start.x = 3`, and a compound one reads it in the operation: `line.start.x = add(line.start.x, 1)` ([example](../packages/lowering/tests/programs/objects.ir), [order](../packages/lowering/tests/programs/object_order.ir), [a copy](../packages/lowering/tests/programs/object_copy.ir), [arguments and results](../packages/lowering/tests/programs/object_calls.ir)).
+
+**[Narrowing and `??`](checker.md#516-narrowing-and-).** A read whose type is not the type of its local, an optional that the checker proved present or absent, is copied into a local of the type of the read: `local %1: Int8 = found`, the store where the interpreter verifies the proof. It goes to its destination directly when it has one (`let value = found` declares `value` from `found`), and to a temporary as an operand, an argument or a printed value ([example](../packages/lowering/tests/programs/narrowed_read.ir)). An object read narrowed is not copied: no operation reads an object, and a [path crosses an optional record](intermediate-representation.md#records) that the checker proved present, so `found.x` is read and assigned on the local itself and `found` goes to a store, an argument or a result as the place it is ([example](../packages/lowering/tests/programs/optional_object.ir)). `left ?? right` evaluates its left side once, tests it with `equal(…, none)`, declares its result without a value and writes an `if`, as `and` and `or` do: the right side is evaluated in the first block only, and the second one assigns the left side, an optional that goes into the inner type ([example](../packages/lowering/tests/programs/fallback.ir)). A chain is lowered link by link, from the left.
 
 ```
 -- find(1) ?? fallback()
@@ -145,6 +151,7 @@ if c {
 | --- | --- |
 | `let x = value`, `mutable x = value` | The statements of the value, whose last operation declares `x`: `local x: Int53 = add(a, b)` |
 | `x = value` | The statements of the value, whose last operation assigns `x` |
+| `line.start.x = value` | The statements of the value, whose last operation assigns the place `line.start.x` |
 | An expression | Its statements. A result that nobody reads still gets its temporary. |
 | `if c { … } else { … }` | `if c { … } else { … }` |
 | `loop { … }` | `loop @0 { … }`. Used as a value, `local %0: Int53` before it, without a value, as for an `if` value |

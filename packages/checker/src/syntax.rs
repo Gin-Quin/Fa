@@ -76,6 +76,13 @@ pub enum View<'tree> {
 	},
 	/// `a.b.c`: the first operand is an expression, the others are names.
 	Access(&'tree [usize]),
+	/// `{ … }`: an object literal, or an object type where a type is written.
+	Object(&'tree [usize]),
+	/// `Point { … }`: an object literal after its type.
+	TypedObject {
+		type_name: usize,
+		members: &'tree [usize],
+	},
 	If {
 		condition: usize,
 		then_body: usize,
@@ -113,6 +120,12 @@ pub enum View<'tree> {
 	Return(Option<usize>),
 	/// `assert condition`.
 	Assert(usize),
+	/// `type Name = value`, with its generic parameters.
+	TypeDeclaration {
+		name: Name,
+		parameters: &'tree [usize],
+		value: usize,
+	},
 	/// A function declaration, read by [`signature`].
 	Function {
 		name: Name,
@@ -147,6 +160,7 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 			| View::Continue
 			| View::Return(_)
 			| View::Assert(_)
+			| View::TypeDeclaration { .. }
 			| View::Function { .. } => return true,
 			_ => return false,
 		}
@@ -242,6 +256,11 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 			arguments: parameters,
 		},
 		Node::Access { operands } if !operands.is_empty() => View::Access(operands),
+		Node::Members { items } => View::Object(items),
+		Node::MemberIndex { target, members } => View::TypedObject {
+			type_name: *target,
+			members,
+		},
 		Node::If {
 			is_compile_time: false,
 			condition,
@@ -340,6 +359,16 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 		Node::Continue => View::Continue,
 		Node::Return { expression } => View::Return(*expression),
 		Node::Assert { right } => View::Assert(*right),
+		Node::Type {
+			name,
+			parameters,
+			expression,
+			..
+		} => View::TypeDeclaration {
+			name: *name,
+			parameters,
+			value: *expression,
+		},
 		Node::Function { name, .. } => View::Function {
 			name: *name,
 			is_predicate: false,
@@ -424,7 +453,6 @@ fn declared_name(node: &Node) -> Option<Name> {
 		| Node::Static { name, .. }
 		| Node::State { name, .. }
 		| Node::Derived { name, .. }
-		| Node::Type { name, .. }
 		| Node::Namespace { name, .. } => Some(*name),
 		_ => None,
 	}
@@ -493,8 +521,8 @@ pub fn signature(
 	}
 }
 
-/// The first construct outside the condition language. Fields and the patterns of `is` other
-/// than `none` still get their ordinary later-level refusal when the expression is checked.
+/// The first construct outside the condition language. The patterns of `is` other than `none`
+/// still get their ordinary later-level refusal when the expression is checked.
 pub fn refused_in_contract(
 	tree: &TypedSyntaxTree,
 	body: &Body,
@@ -555,11 +583,48 @@ pub fn refused_in_contract(
 			Node::Add { operands } if offset(operands, true) => pending.extend(operands),
 			Node::Subtract { operands } if offset(operands, false) => pending.extend(operands),
 			Node::Is { left, .. } => pending.push(*left),
-			Node::Access { .. } | Node::Invalid => {}
+			Node::Invalid => {}
 			_ => return Some(span(tree, index)),
 		}
 	}
 	None
+}
+
+/// A member of an object literal or of an object type: `name = value`, `name: Type` or
+/// `name: Type = value`, or a refusal.
+pub enum Member {
+	Field {
+		name: Name,
+		type_expression: Option<usize>,
+		value: Option<usize>,
+	},
+	Later(Later),
+	Invalid,
+}
+
+pub fn member(tree: &TypedSyntaxTree, index: usize) -> Member {
+	match node(tree, index) {
+		Node::Assignment {
+			name,
+			type_expression,
+			expression,
+		} => match node(tree, *name) {
+			Node::Identifier { name } => match marked_name(tree.name(*name)) {
+				Some(later) => Member::Later(later),
+				None => Member::Field {
+					name: *name,
+					type_expression: *type_expression,
+					value: *expression,
+				},
+			},
+			Node::Invalid => Member::Invalid,
+			_ => Member::Later(later("a computed field name", 1)),
+		},
+		Node::Identifier { .. } => Member::Later(later("a field shorthand `{ name }`", 1)),
+		Node::Function { .. } => Member::Later(later("a method", 2)),
+		Node::Invalid => Member::Invalid,
+		other => Member::Later(later_construct(other)),
+	}
 }
 
 /// A parameter: `name: Type`, or a refusal.
@@ -601,7 +666,6 @@ fn later_construct(node: &Node) -> Later {
 		Node::Percentage { .. } => later("a percentage", 1),
 		Node::List { .. } => later("an array", 1),
 		Node::Tuple { .. } | Node::TuplePattern { .. } => later("a tuple", 1),
-		Node::Members { .. } | Node::MemberIndex { .. } => later("an object", 1),
 		Node::Index { .. } => later("an index `[…]`", 1),
 		Node::OptionalAccess { .. } => later("`?.`", 1),
 		Node::ImplicitMember { .. } => later("an enumeration member", 1),
@@ -621,7 +685,6 @@ fn later_construct(node: &Node) -> Later {
 			is_compile_time: false,
 			..
 		} => later("a test", 1),
-		Node::Type { .. } => later("a type declaration", 1),
 		Node::Union { .. } => later("a union", 1),
 		Node::Is { .. } => later("`is`", 1),
 		Node::IsIn { .. } => later("`is in`", 1),

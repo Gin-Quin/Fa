@@ -1,0 +1,13 @@
+type Point = { x: Integer, y: Integer }
+function find = (key: Integer): Point? => if key > 0 { Point { x = key, y = key * 2 } } else { none }
+mutable found = find(3)
+if found is not none {
+	found.x = 7
+	let plain = found
+	found.y = 0
+	console.log(found.x, found.y, plain.y)
+}
+let missing = find(0)
+console.log(missing is none)
+-- prints: 7 0 6
+-- prints: true

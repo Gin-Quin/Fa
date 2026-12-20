@@ -1,0 +1,2 @@
+let myObject = { foo = 1 }
+myObject.foo += 1 -- error: E-DECL-4

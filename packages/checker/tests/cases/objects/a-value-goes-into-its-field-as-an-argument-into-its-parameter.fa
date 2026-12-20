@@ -1,0 +1,14 @@
+-- Each value is checked against the type of its field: a literal adapts to a float, a proved
+-- integer fits a range, a value and `none` go into an optional field.
+type Reading = { ratio: Float, level: UInt8, note: String? }
+function read = (raw: Integer): Reading => {
+	if raw >= 0 and raw <= 255 {
+		return { ratio = 1, level = raw, note = "in range" }
+	}
+	{ ratio = 0.5, level = 0, note = none }
+}
+function unproved = (raw: Integer): Reading => Reading { ratio = 1, level = raw, note = none } -- error: E-NUM-14
+let tooLarge: Reading = { ratio = 1, level = 256, note = none } -- error: E-NUM-6
+let wrong: Reading = { ratio = "one", level = 1, note = none } -- error: E-TYPE-1
+let absent: Reading = { ratio = 2, level = 1, note = 3 } -- error: E-TYPE-1
+console.log(read(300).ratio, read(3).level)

@@ -1,0 +1,9 @@
+type Point = { x: Integer, y: Integer }
+type Line = { start: Point, end: Point }
+let line = Line { start = { x = 1, y = 2 }, end = { x = 3, y = 4 } }
+mutable moved = line
+moved.start.x = 10
+moved.end = { x = 30, y = 40 }
+moved.end.y -= 1
+console.log(line.start.x, line.end.y, moved.start.x, moved.end.x, moved.end.y)
+-- prints: 1 4 10 30 39

@@ -31,7 +31,8 @@ impl Target {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
 	pub target: Target,
-	/// The types that other types hold, which [`Type::Optional`] names.
+	/// The types that other types hold, which [`Type::Optional`] names, and the object types,
+	/// which [`Type::Object`] names.
 	pub types: Types,
 	/// The functions, in the order of the source.
 	pub functions: Vec<Function>,
@@ -82,6 +83,8 @@ pub enum Type {
 	None,
 	/// `T?`: the values of `T`, which is never an optional nor `None`, and `none`.
 	Optional(TypeId),
+	/// An object: its fields in order, held by [`Types`].
+	Object(ObjectId),
 	/// The type of an expression that gives no value.
 	Void,
 	/// The result of a function that never returns, and the type of a call of it: it never
@@ -109,27 +112,55 @@ impl Type {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TypeId(u32);
 
-/// The types that other types hold, each once: two types that hold one are the same type exactly
-/// when they are equal.
+/// The position of an object type in [`Types`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ObjectId(u32);
+
+/// A field of an object type: a name and a type that has values.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Field {
+	pub name: String,
+	pub value_type: Type,
+}
+
+/// The types that other types hold and the object types, each once: two types that hold one,
+/// and two object types, are the same type exactly when they are equal.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Types(Vec<Type>);
+pub struct Types {
+	held: Vec<Type>,
+	objects: Vec<Vec<Field>>,
+}
 
 impl Types {
 	/// The identifier of a type, which the store holds from then on.
 	pub fn add(&mut self, value_type: Type) -> TypeId {
-		let position = match self.0.iter().position(|held| *held == value_type) {
-			Some(position) => position,
-			None => {
-				self.0.push(value_type);
-				self.0.len() - 1
-			}
-		};
-		TypeId(position as u32)
+		TypeId(position_of(&mut self.held, value_type))
 	}
 
 	pub fn get(&self, id: TypeId) -> Type {
-		self.0[id.0 as usize]
+		self.held[id.0 as usize]
 	}
+
+	/// The identifier of the object type with these fields, in this order.
+	pub fn add_object(&mut self, fields: Vec<Field>) -> ObjectId {
+		ObjectId(position_of(&mut self.objects, fields))
+	}
+
+	pub fn fields(&self, id: ObjectId) -> &[Field] {
+		&self.objects[id.0 as usize]
+	}
+}
+
+/// The position of an item in a list that holds each item once, added if needed.
+fn position_of<Item: PartialEq>(items: &mut Vec<Item>, item: Item) -> u32 {
+	let position = match items.iter().position(|held| *held == item) {
+		Some(position) => position,
+		None => {
+			items.push(item);
+			items.len() - 1
+		}
+	};
+	position as u32
 }
 
 /// An integer type: a range, and the type it refines. Two integer types are the same type when
@@ -238,8 +269,11 @@ pub enum Statement {
 		local: LocalId,
 		value: Expression,
 	},
+	/// Replaces the place: the local itself for an empty path, else the field that each position
+	/// selects in turn.
 	Assign {
 		local: LocalId,
+		path: Vec<usize>,
 		value: Expression,
 	},
 	/// An expression whose value is not used.
@@ -301,6 +335,14 @@ pub enum ExpressionKind {
 	/// A read of a local. Its type is the type of the local, or the type that the facts narrow
 	/// an optional to: its inner type, or `None`.
 	Local(LocalId),
+	/// An object literal: each value, in the written order, with the position of its field in
+	/// the type.
+	Object(Vec<(usize, Expression)>),
+	/// A read of the field at this position of an object.
+	Field {
+		object: Box<Expression>,
+		field: usize,
+	},
 	Negate {
 		operand: Box<Expression>,
 		overflow: Overflow,

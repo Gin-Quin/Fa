@@ -1,0 +1,9 @@
+type Level = { value: UInt8 }
+mutable level = Level { value = 250 }
+for _ in 0..10 {
+	level.value += 1
+}
+console.log(level.value)
+-- exit: 101
+-- stderr: stop: integer overflow: 256 doesn't fit in UInt8
+-- stderr:   at a-field-that-overflows-stops.fa:4:2

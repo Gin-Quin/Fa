@@ -1,0 +1,15 @@
+type Pair = { first: Integer, second: Integer }
+function noisy = (value: Integer): Integer => {
+	console.log(value)
+	value
+}
+mutable pair = Pair { second = noisy(2), first = noisy(1) }
+pair = { first = pair.second, second = pair.first }
+pair = {
+	first = pair.first
+	second = do {
+		pair.first = 5
+		6
+	}
+}
+console.log(pair.first, pair.second)

@@ -1,0 +1,23 @@
+file "optional_object.fa"
+entry %entry
+
+function find(key: Int53): { x: Int53, y: Int53 }? {
+	local %0: Boolean = greater(key, 0)
+	local %1: { x: Int53, y: Int53 }?
+	if %0 {
+		%1 = record(key, 0)
+	} else {
+		%1 = none
+	}
+	return %1
+}
+
+function %entry(): Void {
+	local found: { x: Int53, y: Int53 }? = call find(3)
+	local %0: Boolean = not_equal(found, none)
+	if %0 {
+		found.x = 2
+		local plain: { x: Int53, y: Int53 } = found
+		call console.log(found.x, plain.y)
+	}
+}

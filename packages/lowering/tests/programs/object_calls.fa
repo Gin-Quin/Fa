@@ -1,0 +1,5 @@
+type Point = { x: Integer, y: Integer }
+function mirrored = (point: Point): Point => Point { x = point.y, y = point.x }
+function first = (): Point => Point { x = 1, y = 2 }
+let point = mirrored({ x = 3, y = 4 })
+console.log(point.x, first().y, mirrored(first()).x)

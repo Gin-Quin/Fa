@@ -1,0 +1,3 @@
+-- An object is created with braces: a call of its type is an error.
+type Point = { x: Integer, y: Integer }
+let point = Point(3, 4) -- error: E-OBJ-6

@@ -1,0 +1,8 @@
+type Counter = { count: Integer }
+function shown = (counter: Counter): Integer => counter.count
+function remembered = (counter: Counter): Counter => counter
+mutable counter = Counter { count = 1 }
+let kept = remembered(counter)
+counter.count = 5
+console.log(shown(counter), kept.count)
+-- prints: 5 1

@@ -1,0 +1,18 @@
+-- `type UserId = Integer` makes `UserId` and `Integer` one type: each goes where the other is
+-- expected, a ranged alias keeps its range, an optional alias holds `none`, and an alias of an
+-- object type, used above the type it names, is that object type.
+type UserId = Integer
+type Small = UInt8
+type MaybeCount = Integer?
+type Spot = Position
+type Position = { x: Integer, y: Integer }
+let userId: UserId = 12
+let count: Integer = userId
+let small: Small = 200
+let tooLarge: Small = 300 -- error: E-NUM-6
+mutable maybe: MaybeCount = none
+maybe = count
+function next = (id: UserId): UserId => id + 1
+function left = (spot: Spot): Position => Spot { x = spot.x - 1, y = spot.y }
+let spot = Position { x = 1, y = 2 }
+console.log(next(count), small, maybe, left(spot).x)

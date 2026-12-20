@@ -63,11 +63,13 @@ fn a_compound_assignment_assigns_the_operation_on_the_local() {
 	let program = program("mutable total = 1\ntotal += 2\nconsole.log(total)\n");
 	let Statement::Assign {
 		local: assigned,
+		path,
 		value,
 	} = &program.entry.block.statements[1]
 	else {
 		panic!("not an assignment");
 	};
+	assert!(path.is_empty());
 	let ExpressionKind::Arithmetic {
 		operator,
 		left,

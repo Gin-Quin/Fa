@@ -1,0 +1,7 @@
+-- A type can be used above its declaration, by a value, a function or another type.
+let origin: Point = { x = 0, y = 0 }
+function first = (line: Line): Point => line.start
+type Line = { start: Point, end: Point }
+type Point = { x: Coordinate, y: Coordinate }
+type Coordinate = Int16
+console.log(first({ start = origin, end = { x = 1, y = 2 } }).x)

@@ -9,6 +9,8 @@ pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
 	match &expression.kind {
 		Integer(_) | Float(_) | Boolean(_) | String(_) | None | Local(_) => false,
 		Negate { operand, .. } | Not(operand) | ToFloat(operand) => changes(operand),
+		Field { object, .. } => changes(object),
+		Object(fields) => fields.iter().any(|(_, value)| changes(value)),
 		Arithmetic { left, right, .. }
 		| Concatenate { left, right }
 		| And { left, right }
@@ -36,12 +38,22 @@ pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
 	}
 }
 
+/// The local whose place an expression reads: a local, or a field below one.
+pub(super) fn root(expression: &Expression) -> Option<LocalId> {
+	match &expression.kind {
+		ExpressionKind::Local(local) => Some(*local),
+		ExpressionKind::Field { object, .. } => root(object),
+		_ => None,
+	}
+}
+
 pub(super) fn block_writes(block: &Block, local: LocalId) -> bool {
 	use Statement::*;
 	block.statements.iter().any(|statement| match statement {
 		Assign {
 			local: target,
 			value,
+			..
 		} => *target == local || writes(value, local),
 		Declare { value, .. }
 		| Expression(value)

@@ -7,4 +7,3 @@ let converted = Int8(300) -- error: E-LEVEL-1
 let largest = Int8.maxValue -- error: E-LEVEL-1
 let small: Int8 = 5
 let wrapped = small.wrappingAdd(1) -- error: E-LEVEL-1
-type Small = UInt8 -- error: E-LEVEL-1

@@ -1,0 +1,2 @@
+type Point = { x: Integer, y: Integer }
+let p: Point = { x = 1 } -- error: E-OBJ-2

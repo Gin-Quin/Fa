@@ -52,8 +52,9 @@ enum ResultState {
 }
 
 impl<'tree> Checker<'tree> {
-	/// Reserve the function numbers in file order. A clause can call any predicate, so
-	/// read all predicate signatures before the signatures that can have clauses.
+	/// Reserve the function numbers in file order and find the declared types, then resolve
+	/// the types. A clause can call any predicate, so read all predicate signatures before the
+	/// signatures that can have clauses.
 	pub fn check_functions(&mut self, statements: &'tree [usize]) {
 		let mut declarations = Vec::new();
 		for &statement in statements {
@@ -62,12 +63,18 @@ impl<'tree> Checker<'tree> {
 					self.declare_function(name, is_predicate);
 					declarations.push(statement);
 				}
+				View::TypeDeclaration {
+					name,
+					parameters,
+					value,
+				} => self.declare_type(name, parameters, value),
 				View::Declaration { name, .. } | View::Later(_, Some(name)) => {
 					self.top_level_values.push(name);
 				}
 				_ => {}
 			}
 		}
+		self.resolve_types();
 		for predicates in [true, false] {
 			for (function, &statement) in declarations.iter().enumerate() {
 				if self.functions[function].is_predicate == predicates {
@@ -107,7 +114,7 @@ impl<'tree> Checker<'tree> {
 
 	fn declare_function(&mut self, name: Name, is_predicate: bool) {
 		let text = self.text(name);
-		if self.function_named(text).is_some() {
+		if self.function_named(text).is_some() || self.declared_type(text).is_some() {
 			self.error(
 				codes::DECLARED_TWICE,
 				format!("`{text}` is already declared: give this function another name"),
@@ -461,10 +468,17 @@ impl<'tree> Checker<'tree> {
 		arguments: &'tree [usize],
 	) -> Option<Value> {
 		let span = self.span(index);
-		if let View::Name(name) = syntax::view(self.tree, callee)
-			&& let Some(destination) = conversion_type(self.text(name))
-		{
-			return self.conversion(body, destination, arguments, span);
+		if let View::Name(name) = syntax::view(self.tree, callee) {
+			let text = self.text(name);
+			if let Some(destination) = conversion_type(text) {
+				return self.conversion(body, destination, arguments, span);
+			}
+			if let Some(position) = self.declared_type(text) {
+				return match self.resolved(position, span)? {
+					Type::Object(object) => self.constructor_call(text, object, span),
+					destination => self.conversion(body, destination, arguments, span),
+				};
+			}
 		}
 		let callee = self.callee(body, callee);
 		let entry = match callee {
@@ -526,13 +540,17 @@ impl<'tree> Checker<'tree> {
 		let value = self.argument(body, arguments[0], Wants::Operand, None)?;
 		match (destination, value.value_type()) {
 			(Type::Float, source) if source.is_number() => Some(value.into_float().at(span)),
-			_ => {
+			(Type::Float, _) => {
 				let source = self.describe(value.value_type());
 				self.error(
 					codes::TYPE_MISMATCH,
 					format!("Cannot convert {source} to `{name}`: expected a number"),
 					value.span(),
 				);
+				None
+			}
+			_ => {
+				self.later(later("a conversion to this type", 1), span);
 				None
 			}
 		}
@@ -551,13 +569,16 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let value = self.operand(body, argument, wants)?;
-		if matches!(callee, Some(Callee::Builtin(_))) && value.value_type() == Type::Void {
-			self.error(
-				codes::PRINT_VOID,
-				"This expression gives no value: there is nothing to print",
-				value.span(),
-			);
-			return None;
+		if matches!(callee, Some(Callee::Builtin(_))) {
+			if value.value_type() == Type::Void {
+				self.error(
+					codes::PRINT_VOID,
+					"This expression gives no value: there is nothing to print",
+					value.span(),
+				);
+				return None;
+			}
+			self.printable(&value)?;
 		}
 		Some(value)
 	}

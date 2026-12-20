@@ -1,0 +1,2 @@
+let o = { a = 1 }
+console.log(o.b) -- error: E-OBJ-5

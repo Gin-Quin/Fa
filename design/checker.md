@@ -8,7 +8,7 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 
 1. **One shape per meaning.** `a += 1` is an assignment of `a + 1`. `a == b` is a chain of one comparison. A group `(a)` disappears. The lowering never sees two forms of the same thing.
 2. **Every name is an identifier.** A use of a value holds a `LocalId`, a call holds a `FunctionId` or a built-in. No later stage looks a name up.
-3. **Every expression has its type**, and every arithmetic operation says whether its result can overflow. A type that holds another names it in the store of the program, `Types`, which holds each such type once: `Integer?` is `Optional` of the place of `Integer` there ([section 5.15](#515-optionals)), and the lowering reads the store to write the type.
+3. **Every expression has its type**, and every arithmetic operation says whether its result can overflow. A type that holds another names it in the store of the program, `Types`, which holds each such type once: `Integer?` is `Optional` of the place of `Integer` there ([section 5.15](#515-optionals)), and an object type is `Object` of the place of its fields ([section 5.18](#518-types-and-objects)). The lowering reads the store to write the type. A name given by `type` is not in the checked program: it is the type it names.
 4. **No dead code.** A block holds no statement after one that never completes by its kind (`return`, `break`, `continue`, a `loop` without `break`, a call of a function of type `Never`, an `if` or a `do` whose blocks never complete). The checker checks such a statement, warns `W-DO-2` on the first one of the block, then leaves it out.
 5. **A program with an error has no checked program.** The lowering never has to doubt its input.
 6. **Bounded depth.** No block and no expression nests deeper than `MAXIMUM_DEPTH` (256). A chain of operands, of comparisons or of `else if` counts one level per link, as the checked program nests it: `n` operands are `n − 1` levels, and the operands one more. Code beyond the bound gets `E-LIMIT-1`, which asks to split it. Every later stage walks the checked program with plain recursion and relies on this bound, and the checker respects it in its own walk.
@@ -76,15 +76,16 @@ The documentation forbids assigning a value while an expression still holds it: 
 
 ## 3. Structure
 
-The checker first reads the signature of every top-level function, so that a call can come before the declaration, and those of the predicates before the others, so that a clause can name any of them. It then checks each body once, in the order of the file, or earlier: a call of a function without a written result, or of a predicate, whose body is not checked yet checks that body there, one level deeper (a long chain of such functions ends with `E-LIMIT-1`, which tells to write a result type). A call of a function whose inferred result is still being checked has no type and reports nothing; a call of a function with a known result (written, or `Void` for a block body) always has its type. Every resolved call is recorded, dead code included, and at the end every function with an inferred result that reaches itself through these calls gets `EFF020`, even when its inference succeeded through a written result. Each call met without a result while its body is checked lies on such a cycle, so no result is lost silently. Last, the checker checks the top-level statements.
+The checker first finds the types that the file declares and resolves each, in the order of the file, so that a type can be used above its declaration ([section 5.18](#518-types-and-objects)). It then reads the signature of every top-level function, so that a call can come before the declaration, and those of the predicates before the others, so that a clause can name any of them. It then checks each body once, in the order of the file, or earlier: a call of a function without a written result, or of a predicate, whose body is not checked yet checks that body there, one level deeper (a long chain of such functions ends with `E-LIMIT-1`, which tells to write a result type). A call of a function whose inferred result is still being checked has no type and reports nothing; a call of a function with a known result (written, or `Void` for a block body) always has its type. Every resolved call is recorded, dead code included, and at the end every function with an inferred result that reaches itself through these calls gets `EFF020`, even when its inference succeeded through a written result. Each call met without a result while its body is checked lies on such a cycle, so no result is lost silently. Last, the checker checks the top-level statements.
 
 | Module | Decides |
 | --- | --- |
 | `syntax.rs` | The shape of each node, after removing its groups, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
-| `check.rs` | The entry point, the state shared by all bodies (functions, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers and optionals included), the store of the types that optionals hold and the optional of a type, and the checked program at the end. |
+| `check.rs` | The entry point, the state shared by all bodies (functions, declared types, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers, optionals, object types and declared names included), the store of the types that optionals hold and the optional of a type, and the checked program at the end. |
+| `objects.rs` | The types declared with `type` and their resolution, object types, object literals, the read of a field, the call of an object type, and the refusal of an object where a value is printed. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
-| `statements.rs` | Blocks, declarations, assignments, loops (a `loop` as a statement or as a value), `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked, warned about and left out. |
+| `statements.rs` | Blocks, declarations, the type that a value gives to a name or a field, assignments of a local or of a field, loops (a `loop` as a statement or as a value), `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked, warned about and left out. |
 | `expressions.rs` | The type, the interval, the condition and the effects of each expression, the type each arithmetic result is checked against, whether an integer fits the type expected, the facts through `and`, `or` and a chain of comparisons, `if`, as a statement or as a value, in one walk, the join of the values of several ways, `do` blocks, the read of a local narrowed by the facts, and `??`. |
 | `when.rs` | The tests that patterns supply to an `if` chain and the values they cover. |
 | `integer_set.rs` | A set of integers held as sorted, disjoint intervals. |
@@ -97,7 +98,7 @@ Every checked expression comes with its effects: whether it has an effect, wheth
 
 The depth of rule 6 is one counter. A block or an expression adds one level, a chain of `n` operands or comparisons adds `n − 2` more a chain of `n` `if` adds `n − 1` more and a call of a predicate adds one per part of its condition after the first ([section 5.8](#58-predicate)), before anything is built, and code beyond `MAXIMUM_DEPTH` is not checked: the first gets `E-LIMIT-1`, once per file. An `else if` chain is parsed and checked link by link, without recursion. The parser refuses code nested deeper than 128, and the functions on the recursive path keep small frames (each arm of a `match` is a call), so that the deepest code the parser accepts is checked on a 2 MB thread in a debug build.
 
-Three rules keep one problem to one diagnostic. An expression with an error has no type, and what uses it reports nothing more: a name whose declaration failed or was refused is still declared, without type; a function with a refused signature is not checked and its calls report nothing. A diagnostic of the checker on a span that the parser already reported as an error is dropped, and a literal the parser reported has no value. `W-DECL-2` is reported only for a body checked without error. A marked name (`@`, `#`) is refused where the checker meets it, and nothing under a refused construct is visited. A refused `type`, destructuring, `static` or `async` declaration may still report again at its uses: these cascades end when their level lands, and silencing them would need code that the level rewrites. On a tree with syntax errors the checker only promises not to panic and not to repeat the parser at the same place: the driver never checks such a file ([driver](driver.md), section 5).
+Three rules keep one problem to one diagnostic. An expression with an error has no type, and what uses it reports nothing more: a name whose declaration failed or was refused is still declared, without type; a function with a refused signature is not checked and its calls report nothing. A diagnostic of the checker on a span that the parser already reported as an error is dropped, and a literal the parser reported has no value. `W-DECL-2` is reported only for a body checked without error. A marked name (`@`, `#`) is refused where the checker meets it, and nothing under a refused construct is visited. A refused destructuring, `static` or `async` declaration may still report again at its uses: these cascades end when their level lands, and silencing them would need code that the level rewrites. On a tree with syntax errors the checker only promises not to panic and not to repeat the parser at the same place: the driver never checks such a file ([driver](driver.md), section 5).
 
 ## 4. Diagnostics
 
@@ -118,6 +119,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-DECL-1` | A name that nothing declares. | Documented |
 | `E-DECL-2` | A name declared twice in one scope, a parameter given twice, a top-level value named like a function, a parameter named `result` on a function with an `ensures`. | Documented |
 | `E-DECL-3` | An assignment to a `let`, a parameter or a function. | Documented |
+| `E-DECL-4` | An assignment to a field of a `let` or of a parameter: immutability is deep. | Documented |
 | `E-DECL-9` | A value without type (`Void`) given a name, or `Void` written as the type of a value. | Documented |
 | `E-DECL-10` | A declaration without a value. | Documented |
 | `E-DECL-11` | A declaration without a written type whose value has the type `None`: `mutable best = none`. | Documented |
@@ -139,7 +141,11 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-NUM-12` | A divisor that is always zero or an exponent that is always negative. | Documented |
 | `E-NUM-18` | Arithmetic on a value that is not a number, except `+` with a string. | Documented |
 | `E-NUM-19` | On JavaScript, a literal or a result always outside ±(2^53 − 1) but inside the range of its type on native code. | Documented |
-| `E-OBJ-5` | A member of `console` other than `log` and `error`. | Documented |
+| `E-OBJ-1` | A field of an object literal that its type does not have. | Documented |
+| `E-OBJ-2` | An object literal without a field of its type that is not optional. | Documented |
+| `E-OBJ-3` | A field given twice in an object literal. | Documented |
+| `E-OBJ-5` | A field that an object does not have, or a member of `console` other than `log` and `error`. | Documented |
+| `E-OBJ-6` | An object type called like a function: `Point(3, 4)`. | Documented |
 | `E-OPT-1` | A value that may be `none` where `none` is not accepted, or an operand that may be `none` of an arithmetic operation, an ordering, `not`, a prefix `-`, `+` on strings or a compound assignment. | Documented |
 | `E-OPT-2` | The literal `none` where `none` is not accepted. | Documented |
 | `E-OPT-6` | `??` after a value that is not an optional by its type, narrowing included: never `none`, or always (`None`). | Documented |
@@ -168,6 +174,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `TY007` | A type name that does not exist, or a name of the prelude of level 0 that is not a type (`console`). | Documented |
 | `W-CMP-1` | `is not none` on a value that is never `none`, or `is none` on a value of type `None`: the test is always true. | Documented |
 | `W-BOOL-1` | A condition of `if`, `while`, `assert`, `where` or `ensures` that the facts decide, a literal `true` or `false` included ([section 5.2](#52-facts-in-branches)). | Documented |
+| `W-OBJ-1` | A declaration or a field that writes its type, then a literal that writes it again: `let origin: Point = Point { … }`. | Documented |
 | `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_`. A top-level value is a module value, never reported. | Documented |
 | `W-DO-1` | A value computed without effect, then dropped: an expression statement, or the end of a block whose value is dropped. | Documented |
 | `W-DO-2` | The first statement of a block after one that never completes by its kind: it never runs. | Documented |
@@ -198,7 +205,7 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 | Comparisons | Between any two integers, on their exact values. |
 | An `if` used as a value without an expected type | The documented join: a literal branch adapts to the other branches, wherever it stands in an `else if` chain; two integer types whose ranges overlap are refused. |
 
-**Still refused with `E-LEVEL-1`.** `Int64`, `UInt64`, `Int128`, `UInt128` (slice 25), a bound that is not a literal, the conversion calls like `Int8(value)` (slice 16), the constants of a type like `Int8.maxValue`, the methods of integers, `type` aliases.
+**Still refused with `E-LEVEL-1`.** `Int64`, `UInt64`, `Int128`, `UInt128` (slice 25), a bound that is not a literal, the conversion calls like `Int8(value)` (slice 16), the constants of a type like `Int8.maxValue`, the methods of integers. `type` aliases arrived with [section 5.18](#518-types-and-objects).
 
 **The checked program.** `Type::Integer` holds the range of the type and the name that a stop prints, written as the documentation writes the type: `Int8`, `Integer<min = 0, max = 200>`. Two integer types are the same type when they have the same base and the same range. The type of an arithmetic expression is the type its result is checked against. The lowering gives each local the range of its type and each check the name of the type of its expression.
 
@@ -735,6 +742,58 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 - **A subject of type `Void`** gets `E-DECL-9` because there is no value to hold. A loop rehearsal checks the same patterns and coverage as the final pass.
 
 **Still missing.** `none` and optional subjects (12b), type and member patterns, bindings with `as`, and static values as patterns. A stored range and `is` with a range are separate work.
+
+### 5.18 Types and objects
+
+The documentation is [objects](../documentation/values/objects.md) (the top, "Anonymous objects" without the shorthand and the spread, "Accessing object fields", "Declaring an object type", "Creating an object"), [declaring types](../documentation/types/declaring-types.md) ("Declaring types", "Anonymous types", "Type aliases", "Creating values of a type") and [structural typing](../documentation/advanced/structural-typing.md) (the top, "Object literals have exactly the expected fields"). The IR is the one of [records](intermediate-representation.md#records).
+
+**Accepted.**
+
+| Construct | Rule |
+| --- | --- |
+| `type Name = T` at the top level | `Name` is `T`: `type UserId = Integer` makes one type of the two. A type is found whatever the order of the declarations, by a value, a function or another type. |
+| `{ x: Integer, y: Integer }` | An object type, written anywhere a type is written: its fields in the written order, each once (`E-DECL-2`), each with a type that has values. |
+| Two object types with the same fields in the same order | One type, whatever their names: a `Human` goes where an `Animal` is expected. |
+| `Point { x = 0, y = 0 }`, or `{ x = 0, y = 0 }` where a `Point` or a `Point?` is expected | A declaration with a type, an assignment, an argument, a result, a `return`, a branch, a field. Exactly the fields of the type, each once, in any order: an unknown field is `E-OBJ-1`, a field given twice `E-OBJ-3`, a missing field `E-OBJ-2`, except a field whose type accepts `none`, which is `none`. Each value goes into its field as an argument into its parameter: a literal adapts, a proved integer fits a range, a `T` and `none` go into a `T?`. A field may write its type too (`x: Int8 = 1`): the value goes into that type, then into the field. |
+| `{ count = 1 }` without a type | The fields in the written order, each with the type that a declaration without a type gives its value (`{ count: Integer }`), or the type it writes (`{ count: Int8 = 1 }`). `none` without a type is `E-DECL-11`, a value without type `E-DECL-9`, a field without a value `E-DECL-10`. |
+| The values of a literal | Evaluated in the written order, whatever the order of the type. |
+| `let origin: Point = Point { … }` | `W-OBJ-1`, at the type written again, and the same for a field that writes its type. |
+| `object.field`, `line.start.x` | The field, on any expression of an object type, through several levels. A name that is not a field is `E-OBJ-5`. Through a value that may be `none`, `E-OPT-1`, so a local narrowed by `is not none` lets it through. A field read has the type of the field and no fact. |
+| `object.field = value`, `line.start.x += 1` | On a `mutable` local, the root of the path, narrowed or not: the value goes into the field as into a local of that type. A field of a `let` or of a parameter is `E-DECL-4`. It changes no fact. |
+| An object | A value: a local, a parameter, a result, the value of an `if`, a `do`, a `loop`, an optional. `mutable copy = original` then a change of `copy` leaves `original` as it was: a store of the IR copies. |
+| `Point(3, 4)` | `E-OBJ-6`, which shows the braces to write. |
+
+**Refused with `E-LEVEL-1`.** A type that holds itself, directly or through other types or names (“a recursive type”, level 3), once, where the cycle closes. A generic type and a `type` inside a block (level 2). A default value of a field, `readonly`, a method, a `#private` field, the shorthand `{ name }`, a spread. `==` and `!=` between two objects, an object printed by the console or in a template, a type used as a value, a conversion to an alias of an integer type. A field in a clause is `E-CONTRACT-2`. An object where an object type with other fields, or another order, is expected is the plain `E-TYPE-1`.
+
+**The checked program.** `Type::Object(ObjectId)` names the fields of the type, a list of names and types, in `Types`, which holds each list once: two object types are the same type exactly when they are equal. A declared name leaves no trace: it is resolved to its type. `ExpressionKind::Object` holds the values in the written order, each with the position of its field in the type, the `none` of each optional field left out last. `ExpressionKind::Field` reads a field of an expression by its position. `Statement::Assign` names a local and a path of positions, empty for the local itself. The [lowering](lowering.md#3-expressions) writes `record(…)` in the order of the type and reads or assigns a field as a place of its local.
+
+**Where an object takes the path of any other value.** A literal checks each value through `Checker::operand` and `Checker::typed`, as an argument; a field written without a type goes through `Checker::named`, the rule of a declaration. A field read goes through `Checker::present`, the refusal of an operand that may be `none`, so narrowing is the one of a local read. An assignment of a field checks its target as a read, then its value as an assignment of a local of that type, and a compound assignment reads the field it computes from as any compound assignment reads its local. Joins, `none`, optionals of objects and the facts of their presence need no line of their own: `Interval::of_type` gives an object no interval. A declared name and a written type go through `Checker::written_type`.
+
+**Where it leaves it.** A field has no place in the facts: a field read is known by its type, and an assignment of a field writes no fact. A narrowed read of an object is not copied by the lowering.
+
+**Decided by Fable on 2026-12-20.**
+
+- **`type Name = T` names `T`**, at the top level of a file, in any order. A name is declared once among the types, the functions and the top-level values (`E-DECL-2`), and is not a name of the prelude (`E-LEVEL-1`). A type that holds itself is a recursive type, level 3. Generic parameters and a `type` in a block keep their refusal.
+- **An object type is its fields in the written order.** `Type` stays `Copy`: its fields live in the store, which holds each list once, so `Human` and `Animal` are one type. Messages name it by its fields.
+- **Literals** give exactly the fields of their type (`E-OBJ-1`, `E-OBJ-2`, `E-OBJ-3`). Each value goes into its field as an argument into its parameter. Without a type, a literal has the types of its values. The values run in the written order. The type written twice is `W-OBJ-1`, a call of the type `E-OBJ-6`.
+- **A field is read with `.`**, at any depth, through an optional only once a test proves it present. A method keeps its refusal.
+- **A field is assigned on a `mutable` local**: immutability is deep (`E-DECL-4`). The assignment changes no fact.
+- **An object is a value**: the IR copies at each store.
+- **Equality, printing and an object with other fields** come with the next task, and a field in a clause is `E-CONTRACT-2`.
+- **The lowering** writes the record, a place for a field of a local, a temporary first for any other expression, and an assignment of a place. A path crosses an optional record that the checker proved present: an object narrowed from an optional is the place it is, read, assigned, stored, passed or returned.
+
+**Decided while building it.**
+
+- **A field of an optional type may be left out of a literal: it is `none`.** The documentation says so twice (“An optional field without a default value is `none`”, and “A literal can leave out a field … whose type accepts `none`”). The lead's point listed a missing field as an error; only a field that does not accept `none` is.
+- **`W-OBJ-1` is a declaration or a field that writes its type, then a typed literal**: the case the documentation shows. A literal that writes its type where a parameter or a result gives it is not warned: the documentation writes `(start: Integer): Counter => Counter { … }`, since a body after `=>` that starts with `{` is a block.
+- **A name of the source is not kept for messages**: a type is named by its fields, and an alias of an integer by the integer type.
+- **A literal after a type that is not an object type** (`UserId { … }`, with `type UserId = Integer`) is `E-TYPE-1`.
+- **A type declared inside a block is level 2**, as a function declared there.
+- **A call of a declared type** is the conversion of the type it names (`Float` today), `E-OBJ-6` for an object type, and a later level for an alias of an integer type, as `Int8(value)`.
+- **A chain of names nests like code.** Resolving a declared type that names another goes one level deeper, so a chain of aliases longer than `MAXIMUM_DEPTH` ends with `E-LIMIT-1`, as a chain of inferred results does.
+- **A field assigned marks its local read**: its target is checked as a read, which keeps one path for the narrowing of the root.
+
+**Still missing.** A field of an optional field is not narrowed (`if line.start is not none { line.start.x }` is `E-OPT-1`): only a local has a place in the facts. Equality, printing, an object where one with more fields is expected (the copy that narrows), defaults, `readonly`, methods, private fields, the shorthand, spreads, `.=`, `?.`, generic types and fields in clauses.
 
 ## 6. Facts and contracts
 

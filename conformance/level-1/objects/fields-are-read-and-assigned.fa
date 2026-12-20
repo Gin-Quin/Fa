@@ -1,0 +1,6 @@
+type Point = { x: Integer, y: Integer }
+mutable point = Point { y = 2, x = 1 }
+point.x = 10
+point.y += point.x
+console.log(point.x, point.y)
+-- prints: 10 12

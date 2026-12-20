@@ -41,7 +41,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 8d | Optionals in clauses: `where value is not none`, `ensures result is not none`, predicates | Nothing | |
 | 9a | Records in the IR and the engines: the type, `record(…)`, a field read and assigned in place, value semantics | Records and places | Landed on 2026-12-20 ([records](../intermediate-representation.md#records)) |
 | 9b | Records in the engines: equality and printing; JavaScript shares a record where no change can be seen | `equal`, `not_equal`, `to_text` and the console on records | Landed on 2026-12-20: [equality and printing](../intermediate-representation.md#record-equality-and-printing) in both engines, [record sharing](../javascript-output.md#record-sharing) in JavaScript |
-| 9c | Objects in the checker and the lowering, part 1: types, literals, fields, defaults, equality, printing | Nothing | |
+| 9c | Objects in the checker and the lowering, part 1: types, literals, fields, defaults, equality, printing | Nothing | First part done on 2026-12-20 ([section 5.18](../checker.md#518-types-and-objects)): `type` declarations, object types, literals, fields read and assigned. Left: equality, printing, an object where one with other fields is expected, defaults |
 | 10 | Objects, part 2: spreads, `.=`, `readonly`, `?.` | Nothing | |
 | 11 | Tuples | Positional records | |
 | 12a | `when` on integers, Booleans, floats and strings, with literal patterns, ranges and alternatives | Nothing beyond `if` chains | Landed on 2026-12-20 ([section 5.17](../checker.md#517-when)) |

@@ -1,0 +1,456 @@
+//! Types and objects: the types declared with `type`, the object types, the object literals and
+//! the fields they are read through (design/checker.md, section 5.18).
+
+use fa_parser::{Name, SourceSpan};
+
+use crate::check::Checker;
+use crate::checked::{Expression, ExpressionKind, Field, LocalId, ObjectId, Type};
+use crate::codes;
+use crate::expressions::{Effects, Value, Wants};
+use crate::scopes::Body;
+use crate::syntax::{self, Member, View, later};
+
+/// A type declared at the top level of the file, resolved once, whatever the order of the
+/// declarations.
+pub struct DeclaredType {
+	name: Name,
+	value: usize,
+	state: Resolution,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Resolution {
+	Pending,
+	/// Being resolved: a type met again now holds itself.
+	Resolving,
+	/// `None` after an error, already reported.
+	Done(Option<Type>),
+}
+
+impl<'tree> Checker<'tree> {
+	/// Records `type Name = value` before any type is resolved. A generic type keeps its
+	/// refusal, and a refused name declares a type without value, so that its uses report
+	/// nothing more.
+	pub fn declare_type(&mut self, name: Name, parameters: &[usize], value: usize) {
+		let text = self.text(name);
+		let mut state = Resolution::Pending;
+		if let Some(refused) = self.refused_name(name, false) {
+			self.later(refused, name.span());
+			state = Resolution::Done(None);
+		} else if !parameters.is_empty() {
+			self.later(later("a generic type", 2), self.span(parameters[0]));
+			state = Resolution::Done(None);
+		}
+		if self.function_named(text).is_some() || self.declared_type(text).is_some() {
+			self.error(
+				codes::DECLARED_TWICE,
+				format!("`{text}` is already declared: give this type another name"),
+				name.span(),
+			);
+			return;
+		}
+		self.declared_types
+			.push(DeclaredType { name, value, state });
+	}
+
+	/// Resolves every declared type, in the order of the file, so that each error is reported
+	/// once, outside any rehearsal of a loop.
+	pub fn resolve_types(&mut self) {
+		for position in 0..self.declared_types.len() {
+			let span = self.declared_types[position].name.span();
+			self.resolved(position, span);
+		}
+	}
+
+	/// The position of the type declared with this name.
+	pub fn declared_type(&self, text: &str) -> Option<usize> {
+		self.declared_types
+			.iter()
+			.position(|declared| self.text(declared.name) == text)
+	}
+
+	/// The type that a declared type names. A type met again while it is resolved holds itself.
+	/// A chain of names nests like code.
+	pub fn resolved(&mut self, position: usize, span: SourceSpan) -> Option<Type> {
+		let declared = &mut self.declared_types[position];
+		match declared.state {
+			Resolution::Done(value_type) => value_type,
+			Resolution::Resolving => {
+				self.later(later("a recursive type", 3), span);
+				None
+			}
+			Resolution::Pending => {
+				declared.state = Resolution::Resolving;
+				let value = declared.value;
+				let value_type = self.nested(span, 1, |checker| checker.written_type(value, false));
+				self.declared_types[position].state = Resolution::Done(value_type);
+				value_type
+			}
+		}
+	}
+
+	/// `{ x: Integer, y: Integer }`: each field once, with a type that has values.
+	pub fn object_type(&mut self, members: &[usize]) -> Option<Type> {
+		let mut fields = Some(Vec::with_capacity(members.len()));
+		for &member in members {
+			let field = self.written_field(member);
+			match (field, &mut fields) {
+				(Some(field), Some(fields)) => fields.push(field),
+				_ => fields = None,
+			}
+		}
+		Some(Type::Object(self.types.add_object(fields?)))
+	}
+
+	fn written_field(&mut self, member: usize) -> Option<Field> {
+		let span = self.span(member);
+		let (name, type_expression) = match syntax::member(self.tree, member) {
+			Member::Field {
+				name,
+				type_expression: Some(type_expression),
+				value: None,
+			} => (name, type_expression),
+			Member::Field { .. } => {
+				self.later(later("a default value of a field", 1), span);
+				return None;
+			}
+			Member::Later(construct) => {
+				self.later(construct, span);
+				return None;
+			}
+			Member::Invalid => return None,
+		};
+		let value_type = self.written_type(type_expression, false)?;
+		Some(Field {
+			name: self.text(name).to_string(),
+			value_type,
+		})
+	}
+
+	/// Whether a value of this type is an object, or an optional object.
+	pub fn is_object(&self, value_type: Type) -> bool {
+		matches!(self.without_none(value_type), Some(Type::Object(_)))
+	}
+
+	/// `{ x: Integer, y: Integer }`: an object type is named by its fields.
+	pub fn object_name(&self, object: ObjectId) -> String {
+		let fields: Vec<String> = self
+			.types
+			.fields(object)
+			.iter()
+			.map(|field| format!("{}: {}", field.name, self.type_name(field.value_type)))
+			.collect();
+		match fields.is_empty() {
+			true => "{}".to_string(),
+			false => format!("{{ {} }}", fields.join(", ")),
+		}
+	}
+
+	/// `Point(3, 4)`: an object type is not called.
+	pub fn constructor_call(
+		&mut self,
+		name: &str,
+		object: ObjectId,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let fields: Vec<String> = self
+			.types
+			.fields(object)
+			.iter()
+			.map(|field| format!("{} = …", field.name))
+			.collect();
+		let message = format!(
+			"An object is created with braces, not called: write `{name} {{ {} }}`",
+			fields.join(", ")
+		);
+		self.error(codes::CONSTRUCTOR_CALL, message, span);
+		None
+	}
+
+	/// Refuses an object where a value is printed: it comes with the printing of objects.
+	pub fn printable(&mut self, value: &Value) -> Option<()> {
+		if self.is_object(value.value_type()) {
+			self.later(later("printing an object", 1), value.span());
+			return None;
+		}
+		Some(())
+	}
+
+	/// An object literal, after its written type or where an object type is expected: exactly
+	/// the fields of the type, each once, in any order. Without a type, the fields in the
+	/// written order, each with the type of its value. The values are evaluated in the written
+	/// order.
+	pub fn object_literal(
+		&mut self,
+		body: &mut Body<'tree>,
+		written: Option<usize>,
+		members: &'tree [usize],
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
+		let expected = match written {
+			Some(written) => Some(self.literal_type(written)?),
+			None => match self.wanted(wants) {
+				Wants::Type(Type::Object(object)) => Some(object),
+				_ => None,
+			},
+		};
+		let mut literal = Literal {
+			names: Vec::with_capacity(members.len()),
+			positions: Vec::with_capacity(members.len()),
+			expected: expected.map(|object| self.types.fields(object).to_vec()),
+			given: Some(Vec::with_capacity(members.len())),
+			fields: Vec::with_capacity(members.len()),
+			effects: Effects::NONE,
+		};
+		for &member in members {
+			let given = self.given_field(body, member, &mut literal);
+			match (given, &mut literal.given) {
+				(Some(given), Some(values)) => values.push(given),
+				_ => literal.given = None,
+			}
+		}
+		let object = match expected {
+			Some(object) => self.missing_fields(object, &mut literal, span)?,
+			None => self.types.add_object(literal.fields),
+		};
+		let kind = ExpressionKind::Object(literal.given?);
+		Some(Value::new(kind, Type::Object(object), span).with(None, literal.effects))
+	}
+
+	/// The object type written before a literal.
+	fn literal_type(&mut self, written: usize) -> Option<ObjectId> {
+		let span = self.span(written);
+		let value_type = self.written_type(written, false)?;
+		let Type::Object(object) = value_type else {
+			let message = format!(
+				"{} is not an object type, so it takes no fields: write the value without braces",
+				self.describe(value_type)
+			);
+			self.error(codes::TYPE_MISMATCH, message, span);
+			return None;
+		};
+		Some(object)
+	}
+
+	/// `name: Type = Type { … }`: a declaration or a field that writes its type, then a literal
+	/// that writes it again.
+	pub fn written_twice(&mut self, written: Option<Option<Type>>, value: usize, given: &Value) {
+		let View::TypedObject { type_name, .. } = syntax::view(self.tree, value) else {
+			return;
+		};
+		if written == Some(Some(given.value_type())) {
+			let span = self.span(type_name);
+			self.warning(
+				codes::TYPE_WRITTEN_TWICE,
+				"The type is already written before `=`: write the literal alone, like `{ x = 0 }`",
+				span,
+			);
+		}
+	}
+
+	/// One `name = value` of a literal, checked against its field when the type is known.
+	fn given_field(
+		&mut self,
+		body: &mut Body<'tree>,
+		member: usize,
+		literal: &mut Literal<'tree>,
+	) -> Option<(usize, Expression)> {
+		let span = self.span(member);
+		let (name, type_expression, value) = match syntax::member(self.tree, member) {
+			Member::Field {
+				name,
+				type_expression,
+				value: Some(value),
+			} => (name, type_expression, value),
+			Member::Field { name, .. } => {
+				let text = self.text(name);
+				self.error(
+					codes::NO_INITIALIZER,
+					format!("The field `{text}` needs a value: write `{text} = …`"),
+					span,
+				);
+				return None;
+			}
+			Member::Later(construct) => {
+				self.later(construct, span);
+				return None;
+			}
+			Member::Invalid => return None,
+		};
+		let text = self.text(name);
+		let is_repeated = literal.names.contains(&text);
+		literal.names.push(text);
+		// with a type, the position and the type of the field, if the type has it
+		let field = match &literal.expected {
+			Some(fields) => fields
+				.iter()
+				.position(|field| field.name == text)
+				.map(|position| Some((position, fields[position].value_type))),
+			None => Some(None),
+		};
+		let Some(field) = field.filter(|_| !is_repeated) else {
+			// the value is still checked, for its own errors
+			let _ = self.operand(body, value, Wants::Value);
+			let (code, message) = match is_repeated {
+				true => (
+					codes::FIELD_GIVEN_TWICE,
+					format!("`{text}` is given twice: remove one of them"),
+				),
+				false => (
+					codes::UNKNOWN_FIELD_GIVEN,
+					format!("`{text}` is not a field of this type: remove it"),
+				),
+			};
+			self.error(code, message, name.span());
+			return None;
+		};
+		let written = type_expression.map(|written| self.written_type(written, false));
+		let wants = written
+			.flatten()
+			.or(field.map(|(_, field_type)| field_type))
+			.map_or(Wants::Value, Wants::Type);
+		let (position, checked) = match field {
+			Some((position, field_type)) => {
+				literal.positions.push(position);
+				let value = self.operand(body, value, wants)?;
+				(
+					position,
+					self.typed(body, value, Wants::Type(field_type), false)?,
+				)
+			}
+			None => {
+				let value = self.operand_or_void(body, value, wants)?;
+				let (value, value_type) = self.named(value, written, text, text)?;
+				literal.fields.push(Field {
+					name: text.to_string(),
+					value_type,
+				});
+				(literal.fields.len() - 1, value)
+			}
+		};
+		self.written_twice(written, value, &checked);
+		literal.effects = literal.effects.then(checked.effects);
+		Some((position, checked.expression))
+	}
+
+	/// The fields of the type that the literal leaves out: an optional one is `none`, as the
+	/// documentation says, and any other one is missing.
+	fn missing_fields(
+		&mut self,
+		object: ObjectId,
+		literal: &mut Literal<'tree>,
+		span: SourceSpan,
+	) -> Option<ObjectId> {
+		let mut missing = Vec::new();
+		for (position, field) in self.types.fields(object).iter().enumerate() {
+			if literal.positions.contains(&position) {
+				continue;
+			}
+			if field.value_type.may_be_none() {
+				let none = Expression {
+					kind: ExpressionKind::None,
+					value_type: Type::None,
+					span,
+				};
+				if let Some(given) = &mut literal.given {
+					given.push((position, none));
+				}
+			} else {
+				missing.push(format!("`{}`", field.name));
+			}
+		}
+		if missing.is_empty() {
+			return Some(object);
+		}
+		let message = format!(
+			"This object has no {}, which {} needs: give each a value",
+			missing.join(", "),
+			self.describe(Type::Object(object))
+		);
+		self.error(codes::MISSING_FIELD, message, span);
+		None
+	}
+
+	/// `a.b.c`: each name reads a field of the object before it. Each step after the first
+	/// nests one level deeper.
+	pub fn access(
+		&mut self,
+		body: &mut Body<'tree>,
+		operands: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		let (&first, names) = operands.split_first()?;
+		self.nested(span, names.len().saturating_sub(1), |checker| {
+			let mut value = checker.operand(body, first, Wants::Operand)?;
+			for &name in names {
+				value = match syntax::view(checker.tree, name) {
+					View::Name(name) => checker.field(value, name)?,
+					View::Later(construct, _) => {
+						let span = checker.span(name);
+						checker.later(construct, span);
+						return None;
+					}
+					_ => return None,
+				};
+			}
+			Some(value)
+		})
+	}
+
+	/// The field `name` of an object, known by its type only.
+	fn field(&mut self, object: Value, name: Name) -> Option<Value> {
+		self.present(&object, ".")?;
+		let span = SourceSpan::new(object.span().start, name.span().end);
+		let Type::Object(id) = object.value_type() else {
+			self.later(later("a member of a value that is not an object", 1), span);
+			return None;
+		};
+		let text = self.text(name);
+		let fields = self.types.fields(id);
+		let Some(position) = fields.iter().position(|field| field.name == text) else {
+			let message = format!(
+				"{} has no field `{text}`",
+				self.describe(object.value_type())
+			);
+			self.error(codes::UNKNOWN_MEMBER, message, name.span());
+			return None;
+		};
+		let value_type = fields[position].value_type;
+		let effects = object.effects;
+		let kind = ExpressionKind::Field {
+			object: Box::new(object.expression),
+			field: position,
+		};
+		Some(Value::new(kind, value_type, span).with(None, effects))
+	}
+}
+
+/// What an object literal has gathered so far.
+struct Literal<'tree> {
+	/// The names given, in the written order.
+	names: Vec<&'tree str>,
+	/// The fields of the type, when it is known.
+	expected: Option<Vec<Field>>,
+	/// The positions of the fields of the type that the literal names.
+	positions: Vec<usize>,
+	/// The values given, each with the position of its field, or `None` after an error.
+	given: Option<Vec<(usize, Expression)>>,
+	/// Without a type, the fields that the values give.
+	fields: Vec<Field>,
+	effects: Effects,
+}
+
+/// The local and the positions of the fields that a read of a place selects, or nothing for any
+/// other expression.
+pub fn place(expression: &Expression) -> Option<(LocalId, Vec<usize>)> {
+	match &expression.kind {
+		ExpressionKind::Local(local) => Some((*local, Vec::new())),
+		ExpressionKind::Field { object, field } => {
+			let (local, mut path) = place(object)?;
+			path.push(*field);
+			Some((local, path))
+		}
+		_ => None,
+	}
+}

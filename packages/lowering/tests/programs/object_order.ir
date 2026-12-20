@@ -1,0 +1,18 @@
+file "object_order.fa"
+entry %entry
+
+function noisy(value: Int53): Int53 {
+	call console.log(value)
+	return value
+}
+
+function %entry(): Void {
+	local %0: Int53 = call noisy(2)
+	local %1: Int53 = call noisy(1)
+	local pair: { first: Int53, second: Int53 } = record(%1, %0)
+	pair = record(pair.second, pair.first)
+	local %2: Int53 = pair.first
+	pair.first = 5
+	pair = record(%2, 6)
+	call console.log(pair.first, pair.second)
+}

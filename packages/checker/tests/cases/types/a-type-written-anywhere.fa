@@ -1,0 +1,10 @@
+-- An object type is written inline wherever a type is written: a declaration, a parameter, a
+-- result, a field, an optional.
+function move = (point: { x: Integer, y: Integer }, by: Integer): { x: Integer, y: Integer } => {
+	mutable moved = point
+	moved.x += by
+	moved
+}
+let start: { x: Integer, y: Integer }? = { x = 1, y = 2 }
+let shape: { corner: { x: Integer, y: Integer } } = { corner = { x = 0, y = 0 } }
+console.log(move(shape.corner, 3).x, start is none)

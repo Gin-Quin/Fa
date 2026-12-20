@@ -10,6 +10,7 @@ mod facts;
 mod functions;
 mod integer_set;
 mod intervals;
+mod objects;
 mod scopes;
 mod statements;
 mod syntax;

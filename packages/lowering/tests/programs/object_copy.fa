@@ -1,0 +1,4 @@
+let original = { count = 1 }
+mutable duplicate = original
+duplicate.count = 2
+console.log(original.count, duplicate.count)

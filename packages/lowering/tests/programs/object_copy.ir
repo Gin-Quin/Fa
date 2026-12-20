@@ -1,0 +1,9 @@
+file "object_copy.fa"
+entry %entry
+
+function %entry(): Void {
+	local original: { count: Int53 } = record(1)
+	local duplicate: { count: Int53 } = original
+	duplicate.count = 2
+	call console.log(original.count, duplicate.count)
+}

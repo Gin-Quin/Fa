@@ -33,6 +33,8 @@ pub const UNDECLARED: &str = "E-DECL-1";
 pub const DECLARED_TWICE: &str = "E-DECL-2";
 /// An assignment to a value that is not `mutable`.
 pub const NOT_MUTABLE: &str = "E-DECL-3";
+/// An assignment to a field of a value that is not `mutable`: immutability is deep.
+pub const IMMUTABLE_FIELD: &str = "E-DECL-4";
 /// A value of type `Void` given a name, or a value annotated `Void`.
 pub const VOID_VALUE: &str = "E-DECL-9";
 /// A declaration without a value.
@@ -130,8 +132,16 @@ pub const TOO_MANY_ARGUMENTS: &str = "FN025";
 pub const UNTYPED_PARAMETER: &str = "FN061";
 /// A call of something that is not a function.
 pub const NOT_CALLABLE: &str = "FN064";
-/// A member that `console` does not have.
+/// A field that the type of an object literal does not have.
+pub const UNKNOWN_FIELD_GIVEN: &str = "E-OBJ-1";
+/// An object literal without a field of its type.
+pub const MISSING_FIELD: &str = "E-OBJ-2";
+/// A field given twice in an object literal.
+pub const FIELD_GIVEN_TWICE: &str = "E-OBJ-3";
+/// A field that an object does not have, or a member that `console` does not have.
 pub const UNKNOWN_MEMBER: &str = "E-OBJ-5";
+/// An object type called like a function: `Point(3, 4)`.
+pub const CONSTRUCTOR_CALL: &str = "E-OBJ-6";
 /// A type name that does not exist.
 pub const UNKNOWN_TYPE: &str = "TY007";
 
@@ -141,6 +151,8 @@ pub const CONSTANT_CONDITION: &str = "W-BOOL-1";
 pub const ALWAYS_MATCHES: &str = "W-CMP-1";
 /// A local value or a parameter that is never read.
 pub const UNUSED_VALUE: &str = "W-DECL-2";
+/// An object literal that writes its type where the type is already expected.
+pub const TYPE_WRITTEN_TWICE: &str = "W-OBJ-1";
 /// A value computed without effect, then dropped.
 pub const DROPPED_VALUE: &str = "W-DO-1";
 /// Code after a statement that never completes.

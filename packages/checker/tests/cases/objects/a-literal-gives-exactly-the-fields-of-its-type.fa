@@ -1,0 +1,11 @@
+-- With a type, a literal gives each field of the type once, in any order. An unknown field, a
+-- missing field and a field given twice are errors; a field of an optional type may be left out.
+type Point = { x: Integer, y: Integer }
+type Contact = { name: String, email: String? }
+let reversed: Point = { y = 2, x = 1 }
+let extra: Point = { x = 12, y = 13, z = 14 } -- error: E-OBJ-1
+let missing: Point = { x = 1 } -- error: E-OBJ-2
+let twice = Point { x = 1, x = 2, y = 3 } -- error: E-OBJ-3
+let repeated = { a = 1, a = 2 } -- error: E-OBJ-3
+let contact: Contact = { name = "Ana" }
+console.log(reversed.x, contact.email ?? "no email")

@@ -1,0 +1,18 @@
+-- A declaration with a type, an argument, a result, a `return`, a field, an assignment and a
+-- branch give the literal its type; so does the type written before it, which a body after `=>`
+-- needs to be read as an object.
+type Point = { x: Int8, y: Int8 }
+type Line = { start: Point, end: Point }
+function length = (line: Line): Integer => line.end.x - line.start.x
+function origin = (): Point => Point { x = 0, y = 0 }
+function corner = (ready: Boolean): Point => {
+	if ready {
+		return { x = 1, y = 1 }
+	}
+	Point { x = -1, y = -1 }
+}
+let line: Line = { start = { x = 1, y = 2 }, end = origin() }
+mutable point = Point { x = 3, y = 4 }
+point = { x = 5, y = 6 }
+let chosen: Point = if point.x > 0 { { x = 7, y = 8 } } else { corner(true) }
+console.log(length({ start = point, end = { x = 9, y = 10 } }), line.start.y, chosen.x)

@@ -1,0 +1,11 @@
+type Counter = { count: Integer }
+function advanced = (counter: Counter): Counter => {
+	mutable next = counter
+	next.count += 1
+	next
+}
+let first = Counter { count = 1 }
+let second = advanced(first)
+let third = advanced(second)
+console.log(first.count, second.count, third.count)
+-- prints: 1 2 3

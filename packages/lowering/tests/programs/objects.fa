@@ -1,0 +1,8 @@
+type Point = { x: Integer, y: Integer }
+type Line = { start: Point, end: Point }
+let origin: Point = { y = 0, x = 0 }
+mutable line = Line { start = origin, end = { x = 3, y = 4 } }
+let size = { width = 2, height: Int8 = 3 }
+line.end.x = size.width
+line.start.y += line.end.y
+console.log(line.start.y, line.end.x)

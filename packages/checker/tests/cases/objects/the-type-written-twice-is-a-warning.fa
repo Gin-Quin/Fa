@@ -1,0 +1,10 @@
+-- A literal that writes its type after a declaration or a field that writes it writes it twice.
+-- A result type is not written twice: a body after `=>` that starts with `{` is a block.
+type Point = { x: Integer, y: Integer }
+type Place = { x: Integer, y: Integer }
+let origin: Point = Point { x = 0, y = 0 } -- warning: W-OBJ-1
+let other: Point = Place { x = 1, y = 1 } -- warning: W-OBJ-1
+let line = { start: Point = Point { x = 2, y = 2 } } -- warning: W-OBJ-1
+function shift = (point: Point): Point => Point { x = point.x + 1, y = point.y }
+let alone = Point { x = 2, y = 2 }
+console.log(origin.x, other.x, line.start.x, shift(alone).x)

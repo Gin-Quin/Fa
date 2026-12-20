@@ -465,6 +465,7 @@ impl<'tree> Checker<'tree> {
 			Type::String => "String".to_string(),
 			Type::None => "None".to_string(),
 			Type::Optional(inner) => format!("{}?", self.type_name(self.types.get(inner))),
+			Type::Object(object) => self.object_name(object),
 			Type::Void => "Void".to_string(),
 			Type::Never => "Never".to_string(),
 		}
@@ -472,7 +473,7 @@ impl<'tree> Checker<'tree> {
 
 	/// What the place wants of a value, besides the guarantees, where a `T` goes where a `T?` is
 	/// expected as it goes where a `T` is.
-	fn wanted(&self, wants: Wants) -> Wants {
+	pub fn wanted(&self, wants: Wants) -> Wants {
 		match wants.value() {
 			Wants::Type(expected) => Wants::Type(self.without_none(expected).unwrap_or(expected)),
 			wants => wants,
@@ -491,7 +492,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Refuses an operand that may be `none`: no operation reads through an optional yet.
-	fn present(&mut self, value: &Value, operator: &str) -> Option<()> {
+	pub fn present(&mut self, value: &Value, operator: &str) -> Option<()> {
 		if !value.value_type().may_be_none() {
 			return Some(());
 		}
@@ -720,6 +721,11 @@ impl<'tree> Checker<'tree> {
 			View::Logic { operator, operands } => self.logic(body, operator, operands, span),
 			View::Fallback(operands) => self.fallback(body, operands, span, wants),
 			View::Call { callee, arguments } => self.call(body, index, callee, arguments),
+			View::Access(operands) => self.access(body, operands, span),
+			View::Object(members) => self.object_literal(body, None, members, span, wants),
+			View::TypedObject { type_name, members } => {
+				self.object_literal(body, Some(type_name), members, span, wants)
+			}
 			View::If { .. } => self.if_expression(body, index, wants),
 			View::When { subject, branches } => {
 				self.when_expression(body, subject, branches, span, wants)
@@ -775,7 +781,6 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			View::Later(later, _) => later,
-			View::Access(_) => later("a field or a method used as a value", 1),
 			View::Optional(_) => later("an optional type used as a value", 1),
 			View::Function { .. } => later("a function declared inside a block", 2),
 			View::For(_) | View::While { .. } => {
@@ -940,6 +945,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
+		self.printable(&value)?;
 		Some(value)
 	}
 
@@ -948,6 +954,8 @@ impl<'tree> Checker<'tree> {
 		let Some(local) = body.lookup(text) else {
 			if self.function_named(text).is_some() {
 				self.later(later("a function used as a value", 2), span);
+			} else if self.declared_type(text).is_some() {
+				self.later(later("a type used as a value", 2), span);
 			} else {
 				self.unknown_name(body, text, span);
 			}
@@ -1396,6 +1404,13 @@ impl<'tree> Checker<'tree> {
 				self.error(codes::NOT_ORDERED, message, span);
 				return None;
 			}
+		}
+		if values
+			.iter()
+			.all(|value| self.is_object(value.value_type()))
+		{
+			self.later(later("comparing two objects", 1), span);
+			return None;
 		}
 		if let Some(position) = values.iter().position(|value| {
 			!self.comparable(value.value_type(), first_type) || first_type == Type::Void

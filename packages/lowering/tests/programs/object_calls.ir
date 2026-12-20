@@ -1,0 +1,21 @@
+file "object_calls.fa"
+entry %entry
+
+function mirrored(point: { x: Int53, y: Int53 }): { x: Int53, y: Int53 } {
+	local %0: { x: Int53, y: Int53 } = record(point.y, point.x)
+	return %0
+}
+
+function first(): { x: Int53, y: Int53 } {
+	local %0: { x: Int53, y: Int53 } = record(1, 2)
+	return %0
+}
+
+function %entry(): Void {
+	local %0: { x: Int53, y: Int53 } = record(3, 4)
+	local point: { x: Int53, y: Int53 } = call mirrored(%0)
+	local %1: { x: Int53, y: Int53 } = call first()
+	local %2: { x: Int53, y: Int53 } = call first()
+	local %3: { x: Int53, y: Int53 } = call mirrored(%2)
+	call console.log(point.x, %1.y, %3.x)
+}

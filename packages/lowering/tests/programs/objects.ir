@@ -1,0 +1,12 @@
+file "objects.fa"
+entry %entry
+
+function %entry(): Void {
+	local origin: { x: Int53, y: Int53 } = record(0, 0)
+	local %0: { x: Int53, y: Int53 } = record(3, 4)
+	local line: { start: { x: Int53, y: Int53 }, end: { x: Int53, y: Int53 } } = record(origin, %0)
+	local size: { width: Int53, height: Int8 } = record(2, 3)
+	line.end.x = size.width
+	line.start.y = add(line.start.y, line.end.y) or stop "Integer" at 7:1
+	call console.log(line.start.y, line.end.x)
+}

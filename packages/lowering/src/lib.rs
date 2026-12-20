@@ -10,8 +10,8 @@ use fa_checker::checked::{
 };
 use fa_checker::{SourceMap, SourceSpan};
 use fa_ir::{
-	BinaryOperator, Block, Call, Callee, Constant, Function, FunctionId, Label, Local, LocalId,
-	Location, Operand, Overflow, Program, Range, Statement, UnaryOperator, Value,
+	BinaryOperator, Block, Call, Callee, Constant, Field, Function, FunctionId, Label, Local,
+	LocalId, Location, Operand, Overflow, Place, Program, Range, Statement, UnaryOperator, Value,
 };
 
 mod order;
@@ -120,7 +120,7 @@ enum Destination {
 	Operand,
 	Temporary,
 	Declare(checked::LocalId, String),
-	Assign(LocalId),
+	Assign(Place),
 }
 
 impl Builder<'_> {
@@ -137,6 +137,17 @@ impl Builder<'_> {
 			Type::Optional(inner) => {
 				let inner = self.value_type(self.context.types.get(inner));
 				fa_ir::Type::Optional(Box::new(inner))
+			}
+			Type::Object(object) => {
+				let fields = self.context.types.fields(object).iter();
+				fa_ir::Type::Record(
+					fields
+						.map(|field| Field {
+							name: field.name.clone(),
+							value_type: self.value_type(field.value_type),
+						})
+						.collect(),
+				)
 			}
 			Type::Void => fa_ir::Type::Void,
 			Type::Never => fa_ir::Type::Never,
@@ -201,14 +212,14 @@ impl Builder<'_> {
 			let result = self.write(Destination::Temporary, value_type, value);
 			return self.write(destination, value_type, Value::Use(result));
 		}
-		let local = match (destination, value) {
+		let place = match (destination, value) {
 			(Destination::Operand, Value::Use(operand)) => return operand,
-			(Destination::Assign(local), value) => {
+			(Destination::Assign(place), value) => {
 				self.emit(Statement::Assign {
-					place: local.into(),
+					place: place.clone(),
 					value,
 				});
-				local
+				place
 			}
 			(destination, value) => {
 				let local = self.local(destination, value_type);
@@ -216,24 +227,33 @@ impl Builder<'_> {
 					local,
 					value: Some(value),
 				});
-				local
+				local.into()
 			}
 		};
-		Operand::Place(local.into())
+		Operand::Place(place)
 	}
 
-	/// Whether the destination is a local of an optional type.
+	/// Whether the destination is a place of an optional type.
 	fn is_optional(&self, destination: &Destination) -> bool {
 		match destination {
 			Destination::Declare(source, _) => {
 				self.source[source.0 as usize].value_type.may_be_none()
 			}
-			Destination::Assign(local) => matches!(
-				self.locals[local.0 as usize].value_type,
-				fa_ir::Type::Optional(_)
-			),
+			Destination::Assign(place) => self.place_type(place).has_none(),
 			_ => false,
 		}
+	}
+
+	/// The type of a place: the type of its local, then of each field it selects.
+	fn place_type(&self, place: &Place) -> &fa_ir::Type {
+		let local = &self.locals[place.local.0 as usize].value_type;
+		place
+			.path
+			.iter()
+			.fold(local, |current, &position| match current.present() {
+				Some(fa_ir::Type::Record(fields)) => &fields[position].value_type,
+				_ => current,
+			})
 	}
 
 	/// The statements of a block, then its result: written to `destination`, or returned by the
@@ -263,8 +283,12 @@ impl Builder<'_> {
 				let destination = self.named(*local);
 				self.expression(value, destination);
 			}
-			Assign { local, value } => {
-				self.expression(value, Destination::Assign(self.binding(*local)));
+			Assign { local, path, value } => {
+				let place = Place {
+					local: self.binding(*local),
+					path: path.clone(),
+				};
+				self.expression(value, Destination::Assign(place));
 			}
 			Expression(expression) => {
 				self.evaluate(expression);
@@ -279,7 +303,7 @@ impl Builder<'_> {
 			Break(value) => {
 				match (value, self.enclosing.result) {
 					(Some(value), Some(result)) => {
-						self.expression(value, Destination::Assign(result));
+						self.expression(value, Destination::Assign(result.into()));
 					}
 					(Some(value), None) => {
 						self.evaluate(value);
@@ -444,12 +468,16 @@ impl Builder<'_> {
 		result: Option<LocalId>,
 	) {
 		let then_block = self.nested(|builder| {
-			builder.statements(consequent, result.map(Destination::Assign));
+			builder.statements(
+				consequent,
+				result.map(|local| Destination::Assign(local.into())),
+			);
 		});
 		let else_block = alternative
 			.map(|block| {
 				self.nested(|builder| {
-					builder.statements(block, result.map(Destination::Assign));
+					builder
+						.statements(block, result.map(|local| Destination::Assign(local.into())));
 				})
 			})
 			.unwrap_or_default();
@@ -511,7 +539,7 @@ impl Builder<'_> {
 		expression: &Expression,
 		written: impl FnOnce(checked::LocalId) -> bool,
 	) -> Operand {
-		if let ExpressionKind::Local(local) = expression.kind
+		if let Some(local) = order::root(expression)
 			&& written(local)
 		{
 			return self.expression(expression, Destination::Temporary);
@@ -535,20 +563,7 @@ impl Builder<'_> {
 			Boolean(boolean) => Value::Use(Operand::Constant(Constant::Boolean(*boolean))),
 			String(text) => string(text),
 			None => Value::Use(Operand::Constant(Constant::None)),
-			Local(local) => {
-				let read = Value::Use(Operand::Place(self.binding(*local).into()));
-				if self.source[local.0 as usize].value_type == expression.value_type {
-					read
-				} else {
-					// a narrowed read goes into a local of its type: the store that the
-					// interpreter verifies
-					let destination = match destination {
-						Destination::Operand => Destination::Temporary,
-						destination => destination,
-					};
-					return self.write(destination, expression.value_type, read);
-				}
-			}
+			Local(local) => return self.read(*local, expression.value_type, destination),
 			Negate { operand, overflow } => Value::Unary {
 				operator: UnaryOperator::Negate,
 				operand: self.operand(operand),
@@ -579,6 +594,8 @@ impl Builder<'_> {
 				self.operand(right),
 			),
 			Not(operand) => unary(UnaryOperator::Not, self.operand(operand)),
+			Object(fields) => self.record(fields),
+			Field { .. } => Value::Use(Operand::Place(self.place(expression))),
 			Call { callee, arguments } => Value::Call(self.call(*callee, arguments)),
 			Template(parts) => return self.template(parts, destination),
 			Comparison { first, rest } => {
@@ -611,6 +628,58 @@ impl Builder<'_> {
 			}
 		};
 		self.write(destination, expression.value_type, value)
+	}
+
+	/// A read of a local. A narrowed read that an operation reads goes into a local of its type:
+	/// the store that the interpreter verifies. An object has no such operation: it goes where
+	/// it is expected as the place it is.
+	fn read(
+		&mut self,
+		local: checked::LocalId,
+		value_type: Type,
+		destination: Destination,
+	) -> Operand {
+		let read = Value::Use(Operand::Place(self.binding(local).into()));
+		let is_narrowed = self.source[local.0 as usize].value_type != value_type;
+		let destination = match destination {
+			Destination::Operand if is_narrowed && !matches!(value_type, Type::Object(_)) => {
+				Destination::Temporary
+			}
+			destination => destination,
+		};
+		self.write(destination, value_type, read)
+	}
+
+	/// `record(…)`: the values in the written order, then each in the order of its field.
+	fn record(&mut self, fields: &[(usize, Expression)]) -> Value {
+		let mut operands = Vec::with_capacity(fields.len());
+		let mut remaining = fields;
+		while let Some(((position, value), rest)) = remaining.split_first() {
+			operands.push((
+				*position,
+				self.before(value, rest.iter().map(|(_, next)| next)),
+			));
+			remaining = rest;
+		}
+		operands.sort_by_key(|(position, _)| *position);
+		Value::Record(operands.into_iter().map(|(_, operand)| operand).collect())
+	}
+
+	/// The place that a read of a field selects: a field of a local, read where it is, even
+	/// through an optional that the checker proved present, or else a field of a temporary.
+	fn place(&mut self, expression: &Expression) -> Place {
+		match &expression.kind {
+			ExpressionKind::Local(local) => self.binding(*local).into(),
+			ExpressionKind::Field { object, field } => {
+				let mut place = self.place(object);
+				place.path.push(*field);
+				place
+			}
+			_ => match self.expression(expression, Destination::Temporary) {
+				Operand::Place(place) => place,
+				Operand::Constant(_) => unreachable!("an object is never a constant"),
+			},
+		}
 	}
 
 	/// The local that each way of an `if` or a `loop` assigns, declared without a value.
@@ -682,7 +751,7 @@ impl Builder<'_> {
 			let test = result.clone();
 			let condition = if invert { self.invert(test) } else { test };
 			self.when(condition, |builder| {
-				builder.expression(right, Destination::Assign(place.local));
+				builder.expression(right, Destination::Assign(place.clone()));
 			});
 		}
 		result
@@ -706,10 +775,14 @@ impl Builder<'_> {
 		let absent = self.write(Destination::Temporary, Type::Boolean, absent);
 		let local = self.result(destination, value_type);
 		let then_block = self.nested(|builder| {
-			builder.expression(right, Destination::Assign(local));
+			builder.expression(right, Destination::Assign(local.into()));
 		});
 		let else_block = self.nested(|builder| {
-			builder.write(Destination::Assign(local), value_type, Value::Use(left));
+			builder.write(
+				Destination::Assign(local.into()),
+				value_type,
+				Value::Use(left),
+			);
 		});
 		self.emit(Statement::If {
 			condition: absent,
@@ -735,7 +808,7 @@ impl Builder<'_> {
 			&& let Operand::Place(place) = &result
 		{
 			self.when(result.clone(), |builder| {
-				builder.comparison(right, remaining, Destination::Assign(place.local));
+				builder.comparison(right, remaining, Destination::Assign(place.clone()));
 			});
 		}
 		result

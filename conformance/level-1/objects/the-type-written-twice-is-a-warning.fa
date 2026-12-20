@@ -1,0 +1,4 @@
+type Point = { x: Integer, y: Integer }
+let origin: Point = Point { x = 0, y = 0 } -- warning: W-OBJ-1
+console.log(origin.x)
+-- prints: 0

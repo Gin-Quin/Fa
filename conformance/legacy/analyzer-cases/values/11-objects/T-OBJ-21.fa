@@ -1,4 +1,0 @@
--- error: E-OBJ-2
--- brief: ⇒ E-OBJ-2
-type Point = { x: Integer, y: Integer }
-let p: Point = { x = 1 }

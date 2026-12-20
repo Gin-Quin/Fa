@@ -2,30 +2,34 @@ use std::env;
 use std::fs;
 use std::path::Path;
 
+use fa_checker::checked::MAXIMUM_DEPTH;
 use fa_checker::{Target, check};
 use fa_conformance::programs;
 use fa_parser::parse;
 
 fn validated(path: &Path, target: Target, golden: bool) -> Option<String> {
 	let source = fs::read_to_string(path).unwrap();
-	let tree = parse(&source);
+	let file = path.file_name().unwrap().to_string_lossy();
+	lowered(&source, &file, target, golden)
+}
+
+/// The text of the lowered program, which must be valid and read back as itself. A source
+/// with a syntax error is never lowered, as in the driver.
+fn lowered(source: &str, file: &str, target: Target, golden: bool) -> Option<String> {
+	let tree = parse(source);
 	let checked = check(&tree, target);
 	if golden && let Some(diagnostic) = tree.diagnostics.iter().chain(&checked.diagnostics).next() {
-		panic!("{} ({target:?}): {diagnostic:?}", path.display());
+		panic!("{file} ({target:?}): {diagnostic:?}");
 	}
-	let program = checked.program?;
-	let file = path.file_name().unwrap().to_string_lossy();
-	let lowered = fa_lowering::lower(&program, &file, &tree.source_map);
+	if tree.has_errors() {
+		return None;
+	}
+	let lowered = fa_lowering::lower(&checked.program?, file, &tree.source_map);
 	if let Err(errors) = fa_ir::validate(&lowered) {
-		panic!("{} ({target:?}): {errors:#?}\n{lowered}", path.display());
+		panic!("{file} ({target:?}): {errors:#?}\n{lowered}");
 	}
 	let text = lowered.to_string();
-	assert_eq!(
-		fa_ir::parse(&text),
-		Ok(lowered),
-		"{} ({target:?})",
-		path.display()
-	);
+	assert_eq!(fa_ir::parse(&text), Ok(lowered), "{file} ({target:?})");
 	Some(text)
 }
 
@@ -47,6 +51,49 @@ fn every_accepted_program_lowers_to_valid_intermediate_representation_on_each_ta
 				"no accepted programs in {folder} for {target:?}"
 			);
 		}
+	}
+}
+
+/// The checker bounds how deep the code nests, the intermediate representation how deep its
+/// blocks nest: whatever the first accepts must fit the second. Each shape grows until it is
+/// refused, and every accepted size must lower to a valid program.
+#[test]
+fn the_deepest_accepted_code_lowers_to_valid_intermediate_representation() {
+	let comparisons = format!("console.log(1{})\n", " < 2".repeat(130));
+	// the start, what opens a level, the middle, what closes a level
+	let shapes = [
+		("", "if 1 < 2 {\n", "console.log(1)\n", "}\n"),
+		("", "if 1 < 2 {\n", comparisons.as_str(), "}\n"),
+		("", "loop {\n", "break\n", "}\n"),
+		("let x = ", "if 1 < 2 { 1 } else { ", "2", " }"),
+		("let x = ", "true and (", "true", ")"),
+		("let x = ", "true or ", "true", ""),
+		("let x = 1", " < 2", "", ""),
+		("while 1", " < 2", " { console.log(1) }", ""),
+		(
+			"",
+			"if 1 < 2 { console.log(1) } else ",
+			"{ console.log(2) }",
+			"",
+		),
+		("let x = ", "if 1 < 2 { 1 } else ", "{ 2 }", ""),
+	];
+	for (start, open, middle, close) in shapes {
+		let limit = MAXIMUM_DEPTH + 8;
+		let deepest = (1..=limit)
+			.filter(|&size| {
+				let source = format!(
+					"{start}{}{middle}{}\n",
+					open.repeat(size),
+					close.repeat(size)
+				);
+				lowered(&source, "deep.fa", Target::JavaScript, false).is_some()
+			})
+			.max();
+		assert!(
+			deepest.is_some_and(|deepest| deepest < limit),
+			"{open:?}: the deepest accepted size is {deepest:?}"
+		);
 	}
 }
 

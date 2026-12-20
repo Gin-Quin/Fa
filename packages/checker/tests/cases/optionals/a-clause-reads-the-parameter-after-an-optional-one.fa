@@ -1,0 +1,5 @@
+-- The arguments of a call meet the clauses by the parameters that they go into: a value given
+-- to an optional parameter is its presence, and the clause on `count` reads `count`.
+function check = (_maybe: Integer?, _label: String?, count: Integer) where count > 0 => count
+console.log(check(-5, "a", 1), check(none, none, 2))
+console.log(check(5, "b", 0)) -- error: E-CONTRACT-1

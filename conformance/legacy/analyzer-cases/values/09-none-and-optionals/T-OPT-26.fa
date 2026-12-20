@@ -1,4 +1,0 @@
--- error: E-OPT-6
--- brief: ⇒ E-OPT-6
-let n = 5
-let m = n ?? 0

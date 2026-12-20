@@ -60,7 +60,21 @@ The [proof of the divisor or exponent](checker.md#512-integer-division-remainder
 
 **[Floats](checker.md#514-floats).** A literal that adapted to a float is already a float constant. Its bits preserve `-0.0`. The [arithmetic and template](../packages/lowering/tests/programs/floats.ir) use the same operations as for integers, with `Float64` locals and no `or stop`. A [comparison chain](../packages/lowering/tests/programs/float_chain.ir) uses the same conditional blocks. The checked operands of [integer division](../packages/lowering/tests/programs/divide.ir) each carry the conversion of `Float(integer)`, so each becomes a `to_float` in source order before the `divide`. A conversion of a float to itself leaves no operation.
 
-**[Optionals](checker.md#515-optionals).** `none` is the constant `none`. A `T` or a `none` that goes where a `T?` is expected is a plain store, as an integer that goes into a narrower range: `local latest: Int53? = 3`, then `latest = none`, with no operation that wraps it ([example](../packages/lowering/tests/programs/optional_parameters.ir)). `==`, `!=`, `is none` and `is not none` are `equal` and `not_equal` on the optional and its other operand ([example](../packages/lowering/tests/programs/optional_equality.ir)). A template gives a part that is an optional to `to_text`, a `String?` included, and the console calls take it as it is. The local of an `if` or a `loop` value whose ways give a value and `none` has the optional type ([example](../packages/lowering/tests/programs/optional_join.ir)). An `is not none` that is always true is a `do` block: the value it tests is evaluated, which writes nothing for a local, then `true`.
+**[Optionals](checker.md#515-optionals).** `none` is the constant `none`. A `T` or a `none` that goes where a `T?` is expected is a plain store, as an integer that goes into a narrower range: `local latest: Int53? = 3`, then `latest = none`, with no operation that wraps it ([example](../packages/lowering/tests/programs/optional_parameters.ir)). `==`, `!=`, `is none` and `is not none` are `equal` and `not_equal` on the optional and its other operand ([example](../packages/lowering/tests/programs/optional_equality.ir)). A template gives a part that is an optional to `to_text`, a `String?` included, and the console calls take it as it is. The local of an `if` or a `loop` value whose ways give a value and `none` has the optional type ([example](../packages/lowering/tests/programs/optional_join.ir)). An `is not none` that is always true is a `do` block: the value it tests is evaluated, which writes nothing for a local, then `true`. Integer arithmetic checks its result against an integer local, so one whose destination is an optional (`if ready { key * 2 } else { none }`) goes to a temporary of its own type first.
+
+**[Narrowing and `??`](checker.md#516-narrowing-and-).** A read whose type is not the type of its local, an optional that the checker proved present or absent, is copied into a local of the type of the read: `local %1: Int8 = found`, the store where the interpreter verifies the proof. It goes to its destination directly when it has one (`let value = found` declares `value` from `found`), and to a temporary as an operand, an argument or a printed value ([example](../packages/lowering/tests/programs/narrowed_read.ir)). `left ?? right` evaluates its left side once, tests it with `equal(…, none)`, declares its result without a value and writes an `if`, as `and` and `or` do: the right side is evaluated in the first block only, and the second one assigns the left side, an optional that goes into the inner type ([example](../packages/lowering/tests/programs/fallback.ir)). A chain is lowered link by link, from the left.
+
+```
+-- find(1) ?? fallback()
+local %0: Int53? = call find(1)
+local %1: Boolean = equal(%0, none)
+local %2: Int53
+if %1 {
+	%2 = call fallback()
+} else {
+	%2 = %0
+}
+```
 
 **An operand that a later operand assigns** is read into a temporary first. Only an `if`, a `do` or a `loop` used as a value can hold an assignment ([example](../packages/lowering/tests/programs/do_order.ir)), so the case is rare.
 
@@ -155,7 +169,7 @@ For [`..=`](../packages/lowering/tests/programs/for_inclusive.ir), advancing lea
 
 **Writing to the named value.** A declaration receives the last operation of its value directly, whatever the value: an `if`, a `loop`, an `and`, an `or` or a chain use the declared local in place of their temporary, and a `do` gives the declaration to its result, because the value cannot read a local that does not exist yet.
 
-An assignment receives it directly only when the value is one operation. An `if`, a `loop`, an `and`, an `or` or a chain goes through a temporary, then `x = %0`: the value may read `x` after its first step wrote it. A `do` gives the assignment to its result, which follows the same rule, since its statements have run.
+An assignment receives it directly only when the value is one operation. An `if`, a `loop`, an `and`, an `or`, a `??` or a chain goes through a temporary, then `x = %0`: the value may read `x` after its first step wrote it. A `do` gives the assignment to its result, which follows the same rule, since its statements have run.
 
 ```
 -- flag = other and flag

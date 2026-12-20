@@ -1,0 +1,15 @@
+function find = (key: Integer): Integer? => if key > 0 { key } else { none }
+function fallback = (value: Integer): Integer => {
+	console.log("fallback", value)
+	value
+}
+console.log(find(1) ?? fallback(2))
+-- prints: 1
+console.log(find(-1) ?? fallback(3))
+-- prints: fallback 3
+-- prints: 3
+console.log(find(-1) ?? find(-2) ?? fallback(4))
+-- prints: fallback 4
+-- prints: 4
+console.log(find(5) ?? find(6) ?? fallback(7))
+-- prints: 5

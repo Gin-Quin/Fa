@@ -1,0 +1,12 @@
+function saved = (value: Integer?) => {
+	let present = value is not none
+	if present {
+		console.log(value + 1)
+	}
+	let absent = value == none
+	if absent {
+		return
+	}
+	console.log(value + 2)
+}
+saved(1)

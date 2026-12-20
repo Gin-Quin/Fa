@@ -1,0 +1,10 @@
+-- After `if divisor == 0 { return }`, the divisor is never zero: the division cannot fail.
+function f = (divisor: Integer) => {
+	if divisor == 0 {
+		return
+	}
+	console.log(100 // divisor)
+}
+f(0)
+f(7)
+-- prints: 14

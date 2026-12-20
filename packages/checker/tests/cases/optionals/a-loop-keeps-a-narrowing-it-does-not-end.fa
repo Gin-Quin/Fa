@@ -1,0 +1,31 @@
+-- A place narrowed before a loop stays narrowed in it until the loop assigns it: a way back
+-- that may leave it `none` ends the narrowing from the start of the loop.
+function find = (key: Integer): Integer? => if key > 0 { key } else { none }
+function rounds = (limit: Integer) => {
+	mutable kept = find(limit)
+	mutable lost = find(limit)
+	if kept is none or lost is none {
+		return
+	}
+	for round in 0..limit {
+		console.log(kept + round)
+		console.log(lost + round) -- error: E-OPT-1
+		lost = find(round)
+	}
+	console.log(kept + 1)
+	console.log(lost + 1) -- error: E-OPT-1
+}
+function refilled = (limit: Integer) => {
+	mutable value = find(limit)
+	if value is none {
+		value = 0
+	}
+	mutable index = 0
+	while index < limit {
+		console.log(value + index)
+		value = find(index) ?? 1
+		index += 1
+	}
+}
+rounds(2)
+refilled(3)

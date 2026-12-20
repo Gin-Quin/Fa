@@ -60,8 +60,8 @@ pub enum CallFact {
 /// A checked expression, with its effects and what the facts need of it.
 pub struct Value {
 	pub expression: Expression,
-	/// For an integer or a `Boolean`, the interval of its value: `None` stands for the range of
-	/// its type.
+	/// For an integer or a `Boolean`, the interval of its value, and for an optional, the
+	/// interval of its presence: `None` stands for the range of its type.
 	pub interval: Option<Interval>,
 	/// The immutable value and exact offset, when known.
 	origin: Option<Origin>,
@@ -107,12 +107,25 @@ impl Value {
 		}
 	}
 
-	/// The value as a side that the facts keep: a place, an argument, a returned value. A
-	/// condition is the side of its remembered test (design/checker.md, section 5.9).
-	pub fn saved(&self, facts: &mut Facts) -> Side {
+	/// The value as a side that the facts keep in a place of type `place`: a local, a parameter,
+	/// a returned value. A condition is the side of its remembered test (design/checker.md,
+	/// section 5.9), and the place of an optional keeps the presence of the value.
+	pub fn saved(&self, facts: &mut Facts, place: Type) -> Side {
 		match &self.condition {
+			_ if place.may_be_none() => self.presence(),
 			Some(condition) => facts.test(condition),
 			None => self.side(),
+		}
+	}
+
+	/// The presence of the value where it goes into an optional (design/checker.md, section
+	/// 5.16): exactly 1 for a value that is never `none`, and for a value that may be, its own
+	/// side, which is its presence (exactly 0 for `None`).
+	pub fn presence(&self) -> Side {
+		if self.value_type().may_be_none() {
+			self.side()
+		} else {
+			Side::within(Interval::exact(1))
 		}
 	}
 
@@ -356,13 +369,16 @@ impl ComparisonOperator {
 	}
 }
 
-/// What `left operator right` says: bounds between two integers or two Booleans, nothing for
-/// other values. `a != b` is the negation of `a == b`.
+/// What `left operator right` says: bounds between two integers or two Booleans, the presence
+/// of an optional, nothing for other values. `a != b` is the negation of `a == b`.
 fn comparison_condition(
 	left: &Value,
 	operator: ComparisonOperator,
 	right: &Value,
 ) -> Option<Condition> {
+	if left.value_type().may_be_none() || right.value_type().may_be_none() {
+		return presence_condition(left, operator, right);
+	}
 	Interval::of_type(left.value_type()).and(Interval::of_type(right.value_type()))?;
 	let equal = || {
 		known_boolean(left, right)
@@ -378,6 +394,36 @@ fn comparison_condition(
 		ComparisonOperator::Equal => equal(),
 		ComparisonOperator::NotEqual => Condition::Not(Box::new(equal())),
 	})
+}
+
+/// What `==` and `!=` say when a side may be `none`: equal to `none`, the presence of the other
+/// side is 0; equal to a value that is never `none`, the optional holds one. Two optionals say
+/// nothing: their presences are not their values.
+fn presence_condition(
+	left: &Value,
+	operator: ComparisonOperator,
+	right: &Value,
+) -> Option<Condition> {
+	let (optional, other) = match left.value_type() {
+		Type::Optional(_) => (left, right),
+		_ => (right, left),
+	};
+	let present = Condition::holds(optional.presence());
+	let equal = match other.value_type() {
+		Type::None => Condition::Not(Box::new(present)),
+		other_type if other_type.may_be_none() => return None,
+		// a false test may be another value: the `and` of the presence and of the test itself,
+		// which no fact knows
+		_ => {
+			let test = Condition::holds(Side::within(Interval::of_type(Type::Boolean)?));
+			Condition::And(Box::new(present), Box::new(test))
+		}
+	};
+	match operator {
+		ComparisonOperator::Equal => Some(equal),
+		ComparisonOperator::NotEqual => Some(Condition::Not(Box::new(equal))),
+		_ => None,
+	}
 }
 
 /// `known == other` for two Booleans when `known` is a constant, `true` or `false`: what
@@ -498,8 +544,12 @@ impl<'tree> Checker<'tree> {
 			value.expression.kind,
 			ExpressionKind::If { .. } | ExpressionKind::Do(_) | ExpressionKind::Loop { .. }
 		);
-		if matches!(wants, Wants::Result(_)) && value.effects.completes && !is_void && !hands_down {
-			let returned = value.saved(&mut body.facts);
+		if let Wants::Result(expected) = wants
+			&& value.effects.completes
+			&& !is_void
+			&& !hands_down
+		{
+			let returned = value.saved(&mut body.facts, expected);
 			self.prove_guarantees(body, Some(returned), value.span());
 		}
 		Some(value)
@@ -660,6 +710,7 @@ impl<'tree> Checker<'tree> {
 			} => self.comparison(body, operands, operators, span),
 			View::IsNone { value, negated } => self.is_none(body, value, negated, span),
 			View::Logic { operator, operands } => self.logic(body, operator, operands, span),
+			View::Fallback(operands) => self.fallback(body, operands, span, wants),
 			View::Call { callee, arguments } => self.call(body, index, callee, arguments),
 			View::If { .. } => self.if_expression(body, index, wants),
 			View::Do(block) => self.do_block(body, block, span, wants),
@@ -901,7 +952,8 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// A value read from a local, with its interval from the facts. A `Boolean` local says
-	/// that it is 1.
+	/// that it is 1. An optional that the facts prove present is read as its inner type, one
+	/// proved absent as `None`, both known by their type only.
 	pub fn local_value(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -911,10 +963,19 @@ impl<'tree> Checker<'tree> {
 		body.mark_read(local);
 		let value_type = body.local(local)?.value_type?;
 		let mut value = Value::new(ExpressionKind::Local(local), value_type, span);
-		if let Some(side) = body.facts.read(local) {
-			value.interval = Some(side.interval);
-			value.origin = side.origin;
-		}
+		let Some(side) = body.facts.read(local) else {
+			return Some(value);
+		};
+		let narrowed = match (value_type, side.interval) {
+			(Type::Optional(inner), Interval { minimum: 1, .. }) => self.types.get(inner),
+			(Type::Optional(_), Interval { maximum: 0, .. }) => Type::None,
+			_ => {
+				value.interval = Some(side.interval);
+				value.origin = side.origin;
+				return Some(value);
+			}
+		};
+		value.expression.value_type = narrowed;
 		Some(value)
 	}
 
@@ -1508,6 +1569,81 @@ impl<'tree> Checker<'tree> {
 		}))
 	}
 
+	/// `a ?? b ?? c`, folded from the left: each `??` after the first nests one level deeper. The
+	/// type expected goes to the right sides, and its optional to the left ones.
+	fn fallback(
+		&mut self,
+		body: &mut Body<'tree>,
+		operands: &[usize],
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
+		let (wants, left_wants) = match wants.value() {
+			Wants::Type(expected) => (Wants::Type(expected), Wants::Type(self.optional(expected))),
+			_ => (Wants::Value, Wants::Value),
+		};
+		self.nested(span, operands.len() - 2, |checker| {
+			let mut value = checker.operand(body, operands[0], left_wants);
+			for (position, &operand) in operands.iter().enumerate().skip(1) {
+				let right_wants = if position + 1 == operands.len() {
+					wants
+				} else {
+					left_wants
+				};
+				value = checker.fallback_step(body, value, operand, right_wants);
+			}
+			value.map(|value| value.at(span))
+		})
+	}
+
+	/// `left ?? right`: the right side runs only when the left side is `none`, so it is checked
+	/// with the left side absent, and the facts after join both ways, as for `or`. The value is
+	/// the type of two ways, the left side without `none` and the right side.
+	fn fallback_step(
+		&mut self,
+		body: &mut Body<'tree>,
+		left: Option<Value>,
+		right: usize,
+		wants: Wants,
+	) -> Option<Value> {
+		let left = left.and_then(|left| self.fallback_left(left));
+		let mut leaving = None;
+		if let Some(left) = &left {
+			body.split(&Condition::holds(left.presence()), false, &mut leaving);
+		}
+		let right = self.operand(body, right, wants);
+		body.rejoin(leaving);
+		let (left, right) = (left?, right?);
+		let inner = self.without_none(left.value_type())?;
+		let right = self.adapted(right, inner)?;
+		let left_way = Way {
+			value_type: Some(inner),
+			interval: None,
+			is_literal: false,
+			span: left.span(),
+		};
+		let joined = self.join(left_way, Way::of_value(&right), wants)?;
+		let span = SourceSpan::new(left.span().start, right.span().end);
+		let effects = left.effects.then(right.effects);
+		let kind = ExpressionKind::Fallback {
+			left: Box::new(left.expression),
+			right: Box::new(right.expression),
+		};
+		Some(Value::new(kind, joined.value_type(), span).with(joined.interval, effects))
+	}
+
+	/// The left side of `??`, which must be an optional, narrowing included.
+	fn fallback_left(&mut self, left: Value) -> Option<Value> {
+		let reason = match left.value_type() {
+			Type::Optional(_) => return Some(left),
+			Type::None => "is always `none` here: write the value after `??` alone",
+			_ => "is never `none` here, so the value after `??` is never used: remove it",
+		};
+		let message = format!("{} {reason}", self.subject(left.span()));
+		self.error(codes::FALLBACK_NOT_OPTIONAL, message, left.span());
+		None
+	}
+
 	/// An expression that must be a `Boolean`.
 	pub fn boolean(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
 		let value = self.operand(body, index, Wants::Value)?;
@@ -1752,7 +1888,8 @@ impl<'tree> Checker<'tree> {
 					.hull(known(second.interval, Type::Integer(second_type)));
 				(Some(Type::Integer(integer)), Some(interval))
 			}
-			// the optional of what the other values give together
+			// the optional of what the other values give together, whose presence is unknown: a
+			// way that is an optional of known presence is read as its inner type or `None`
 			(Some(first_type), Some(second_type))
 				if first_type.may_be_none() || second_type.may_be_none() =>
 			{

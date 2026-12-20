@@ -6,11 +6,12 @@ function describe(count: Int8?, ratio: Float64?): String? {
 	if %0 {
 		return none
 	}
-	local %1: String = to_text(count)
-	local %2: String = concatenate(%1, " ")
-	local %3: String = to_text(ratio)
-	local %4: String = concatenate(%2, %3)
-	return %4
+	local %1: Int8 = count
+	local %2: String = to_text(%1)
+	local %3: String = concatenate(%2, " ")
+	local %4: String = to_text(ratio)
+	local %5: String = concatenate(%3, %4)
+	return %5
 }
 
 function %entry(): Void {
@@ -18,5 +19,6 @@ function %entry(): Void {
 	latest = none
 	local %0: String? = call describe(1, 2.0)
 	local %1: String? = call describe(none, none)
-	call console.log(%0, %1, latest)
+	local %2: None = latest
+	call console.log(%0, %1, %2)
 }

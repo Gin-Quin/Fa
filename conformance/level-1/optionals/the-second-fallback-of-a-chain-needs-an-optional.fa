@@ -1,0 +1,3 @@
+-- `a ?? 1` is an `Integer`, which is never `none`.
+let a: Integer? = none
+let r = a ?? 1 ?? 2 -- error: E-OPT-6

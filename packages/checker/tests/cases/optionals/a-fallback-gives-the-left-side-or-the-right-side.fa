@@ -1,0 +1,20 @@
+-- `left ?? right` has the type of two ways: the left side without `none`, and the right side.
+-- A literal adapts, and an expected type goes to both sides.
+function byte = (key: Integer): Int8? => if key > 0 { 1 } else { none }
+function find = (key: Integer): Integer? => if key > 0 { key } else { none }
+function ratio = (key: Integer): Float? => if key > 0 { 0.5 } else { none }
+function fallbacks = (key: Integer) => {
+	let small = byte(key) ?? 0
+	let narrow: Int8 = small
+	let wide: Integer = byte(key) ?? 2000
+	let still = find(key) ?? find(2)
+	console.log(still + 1) -- error: E-OPT-1
+	let chained = find(key) ?? find(2) ?? 3
+	let float = ratio(key) ?? 1
+	console.log(narrow, wide, chained + 1, float * 2.0)
+	let tooLarge = byte(key) ?? 300 -- error: E-NUM-6
+	let refused: Int8 = find(key) ?? 1 -- error: E-TYPE-1
+	let mixed = find(key) ?? "none" -- error: E-LEVEL-1
+	console.log(tooLarge, refused, mixed)
+}
+fallbacks(1)

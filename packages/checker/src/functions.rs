@@ -716,16 +716,19 @@ impl<'tree> Checker<'tree> {
 		// parameters, `result` and literals: an argument there is not saved as a test.
 		let is_code = matches!(body.offsets, OffsetRule::Checked);
 		let facts = &mut body.facts;
-		// Only integer and Boolean parameters receive values in the signature's facts.
+		// Only integer, Boolean and optional parameters receive values in the signature's facts.
+		let parameters = signature.start.locals.iter();
 		let mut sides: Vec<_> = values
 			.iter()
-			.filter(|value| Interval::of_type(value.value_type()).is_some())
-			.map(|value| {
-				if is_code {
-					value.saved(facts)
+			.zip(parameters)
+			.filter_map(|(value, parameter)| {
+				let parameter = parameter.value_type?;
+				Interval::of_type(parameter)?;
+				Some(if is_code {
+					value.saved(facts, parameter)
 				} else {
 					value.side()
-				}
+				})
 			})
 			.collect();
 		if entry.is_predicate {

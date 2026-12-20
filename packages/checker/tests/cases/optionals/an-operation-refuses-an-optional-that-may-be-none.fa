@@ -12,7 +12,7 @@ let chain = 0 < count < 3 -- error: E-OPT-1
 let ordered = text >= "b" -- error: E-OPT-1
 mutable total: Integer? = 0
 total += 1 -- error: E-OPT-1
-let fallback = count ?? 0 -- error: E-LEVEL-1
+let fallback = count ?? 0
 if flag { -- error: E-BOOL-1
 	console.log(flag)
 }

@@ -1,0 +1,5 @@
+function find = (key: Integer): Integer? => if key > 0 { key } else { none }
+function fallback = (): Integer => 7
+let value = find(1) ?? fallback()
+let chained = find(2) ?? find(3) ?? 4
+console.log(value, chained)

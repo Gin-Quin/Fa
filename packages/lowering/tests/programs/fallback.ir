@@ -1,0 +1,44 @@
+file "fallback.fa"
+entry %entry
+
+function find(key: Int53): Int53? {
+	local %0: Boolean = greater(key, 0)
+	local %1: Int53?
+	if %0 {
+		%1 = key
+	} else {
+		%1 = none
+	}
+	return %1
+}
+
+function fallback(): Int53 {
+	return 7
+}
+
+function %entry(): Void {
+	local %0: Int53? = call find(1)
+	local %1: Boolean = equal(%0, none)
+	local value: Int53
+	if %1 {
+		value = call fallback()
+	} else {
+		value = %0
+	}
+	local %2: Int53? = call find(2)
+	local %3: Boolean = equal(%2, none)
+	local %4: Int53?
+	if %3 {
+		%4 = call find(3)
+	} else {
+		%4 = %2
+	}
+	local %5: Boolean = equal(%4, none)
+	local chained: Int53
+	if %5 {
+		chained = 4
+	} else {
+		chained = %4
+	}
+	call console.log(value, chained)
+}

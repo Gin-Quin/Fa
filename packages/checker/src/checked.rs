@@ -298,6 +298,8 @@ pub enum ExpressionKind {
 	/// A string with expressions: each part becomes text in the written order, then they are
 	/// joined.
 	Template(Vec<TemplatePart>),
+	/// A read of a local. Its type is the type of the local, or the type that the facts narrow
+	/// an optional to: its inner type, or `None`.
 	Local(LocalId),
 	Negate {
 		operand: Box<Expression>,
@@ -328,6 +330,12 @@ pub enum ExpressionKind {
 	},
 	/// The right side is evaluated only when the left side is false.
 	Or {
+		left: Box<Expression>,
+		right: Box<Expression>,
+	},
+	/// `left ?? right`: the left side, an optional, unless it is `none`. The right side is
+	/// evaluated only then.
+	Fallback {
 		left: Box<Expression>,
 		right: Box<Expression>,
 	},

@@ -1,0 +1,19 @@
+-- An assignment gives the place the presence of the value assigned.
+function find = (): Integer? => none
+mutable value: Integer? = 1
+console.log(value + 1) -- error: E-OPT-1
+value = 2
+console.log(value + 1)
+let always = value is not none -- warning: W-CMP-1
+value = find()
+console.log(value + 1) -- error: E-OPT-1
+if value is not none {
+	value = find()
+	console.log(value + 1) -- error: E-OPT-1
+}
+value = none
+let never = value is not none -- error: E-CMP-7
+console.log(value ?? 3) -- error: E-OPT-6
+value = 4
+value += 1
+console.log(value - 1, always)

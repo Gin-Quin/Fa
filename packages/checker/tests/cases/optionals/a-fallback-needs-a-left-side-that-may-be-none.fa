@@ -1,0 +1,15 @@
+-- `??` on a value that is never `none`, or always, is `E-OPT-6`, narrowing included. A chain
+-- is read from the left: the second `??` of `a ?? b ?? c` needs a `b` that may be `none`.
+function find = (key: Integer): Integer? => if key > 0 { key } else { none }
+let plain = 5
+let never = plain ?? 0 -- error: E-OPT-6
+let absent = none ?? 0 -- error: E-OPT-6
+mutable maybe = find(1)
+if maybe is not none {
+	console.log(maybe ?? 0) -- error: E-OPT-6
+}
+maybe = 4
+console.log(maybe ?? 0) -- error: E-OPT-6
+console.log(find(2) ?? 2 ?? 3) -- error: E-OPT-6
+maybe = find(3)
+console.log(maybe ?? 5, never, absent)

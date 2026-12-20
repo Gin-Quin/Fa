@@ -1,0 +1,13 @@
+-- The condition of a `while` narrows its body, and an assignment of the place ends the
+-- narrowing. After the loop the place is `none`.
+function next = (count: Integer): Integer? => if count < 3 { count } else { none }
+mutable count = 0
+mutable current = next(count)
+while current is not none {
+	console.log(current + 1)
+	count += 1
+	current = next(count)
+	console.log(current + 1) -- error: E-OPT-1
+}
+console.log(current + 1) -- error: E-OPT-1
+console.log(current is none) -- warning: W-CMP-1

@@ -68,6 +68,8 @@ pub enum View<'tree> {
 		operator: LogicOperator,
 		operands: &'tree [usize],
 	},
+	/// `a ?? b ?? c`, folded from the left.
+	Fallback(&'tree [usize]),
 	Call {
 		callee: usize,
 		arguments: &'tree [usize],
@@ -227,6 +229,7 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 			operator: LogicOperator::Or,
 			operands,
 		},
+		Node::Fallback { operands } if operands.len() >= 2 => View::Fallback(operands),
 		Node::FunctionCall {
 			function,
 			parameters,
@@ -502,9 +505,14 @@ pub fn refused_in_contract(
 	while let Some(index) = pending.pop() {
 		match expression(index) {
 			Node::Identifier { name } => {
-				// Leave an unknown name to the ordinary name diagnostic.
+				// Leave an unknown name to the ordinary name diagnostic. An optional has a
+				// place, its presence, which clauses do not test yet.
 				if let Some(parameter) = body.lookup(tree.name(*name))
-					&& body.facts.read(parameter).is_none()
+					&& (body.facts.read(parameter).is_none()
+						|| body
+							.local(parameter)
+							.and_then(|local| local.value_type)
+							.is_some_and(|value_type| value_type.may_be_none()))
 				{
 					return Some(span(tree, index));
 				}
@@ -585,7 +593,6 @@ fn later_construct(node: &Node) -> Later {
 		Node::Members { .. } | Node::MemberIndex { .. } => later("an object", 1),
 		Node::Index { .. } => later("an index `[…]`", 1),
 		Node::OptionalAccess { .. } => later("`?.`", 1),
-		Node::Fallback { .. } => later("`??`", 1),
 		Node::ImplicitMember { .. } => later("an enumeration member", 1),
 		Node::When { .. } => later("`when`", 1),
 		Node::For {

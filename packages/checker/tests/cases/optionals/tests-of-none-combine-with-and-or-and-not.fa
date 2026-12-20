@@ -1,0 +1,25 @@
+-- The right side of `and` reads the left side true, the one of `or` reads it false, and `not`
+-- exchanges the two outcomes.
+function combine = (first: Integer?, second: Integer?, third: Integer?) => {
+	if first is not none and first > 0 {
+		console.log(first + 1)
+	}
+	if second is none or second < 0 {
+		console.log(second + 1) -- error: E-OPT-1
+	} else {
+		console.log(second + 1)
+	}
+	if not (third is none) {
+		console.log(third + 1)
+	} else {
+		console.log(third + 1) -- error: E-OPT-1
+	}
+	if first is not none and second is not none {
+		console.log(first + second)
+	} else {
+		console.log(first + 1) -- error: E-OPT-1
+	}
+	let either = first is none or first > 9
+	console.log(either, first > 9) -- error: E-OPT-1
+}
+combine(1, 2, 3)

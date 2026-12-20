@@ -1,0 +1,24 @@
+-- A parameter, a call and a declaration with a written optional type start unknown: the
+-- declared value has the annotated type. A declaration without a written type names the
+-- presence of its value, and an `if` joins the presences of its ways.
+function find = (): Integer? => 4
+function origins = (parameter: Integer?, ready: Boolean) => {
+	console.log(parameter + 1) -- error: E-OPT-1
+	console.log(find() + 1) -- error: E-OPT-1
+	let written: Integer? = 0
+	console.log(written + 1) -- error: E-OPT-1
+	console.log(written ?? 10)
+	let alias = parameter
+	if parameter is not none {
+		console.log(alias + 1)
+	}
+	let found = find()
+	let copied = found
+	assert copied is not none
+	console.log(found + 1)
+	let joined = if ready { 5 } else { parameter }
+	console.log(joined + 1) -- error: E-OPT-1
+	let absent = if ready { none } else { found }
+	console.log(absent + 1) -- error: E-OPT-1
+}
+origins(none, true)

@@ -56,14 +56,17 @@ impl Interval {
 		Interval { minimum, maximum }
 	}
 
-	/// Every value of an integer type, or of `Boolean`, which is 0 or 1. Other types have none.
+	/// Every value of an integer type, or of `Boolean`, which is 0 or 1. For an optional, its
+	/// presence, 1 exactly when it holds a value (design/checker.md, section 5.16): 0 or 1, and
+	/// always 0 for `None`. Other types have none.
 	pub fn of_type(value_type: Type) -> Option<Self> {
 		match value_type {
 			Type::Integer(integer) => Some(Interval::of(integer)),
-			Type::Boolean => Some(Interval {
+			Type::Boolean | Type::Optional(_) => Some(Interval {
 				minimum: 0,
 				maximum: 1,
 			}),
+			Type::None => Some(Interval::exact(0)),
 			_ => None,
 		}
 	}

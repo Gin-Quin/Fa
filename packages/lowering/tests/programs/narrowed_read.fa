@@ -1,0 +1,7 @@
+function find = (key: Integer): Int8? => if key > 0 { 1 } else { none }
+function twice = (value: Int8): Integer => value * 2
+let found = find(3)
+if found is not none {
+	let sum = found + 1
+	console.log(sum, twice(found), found)
+}

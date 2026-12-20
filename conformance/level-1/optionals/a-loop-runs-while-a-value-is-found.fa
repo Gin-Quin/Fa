@@ -1,0 +1,19 @@
+-- The condition of the `while` narrows its body, and each round searches again.
+function nextSquare = (after: Integer, limit: Integer): Integer? => {
+	mutable root = 1
+	while root * root <= limit {
+		if root * root > after {
+			return root * root
+		}
+		root += 1
+	}
+	none
+}
+mutable square = nextSquare(0, 50)
+mutable total = 0
+while square is not none {
+	total += square
+	square = nextSquare(square, 50)
+}
+console.log(total, square)
+-- prints: 140 none

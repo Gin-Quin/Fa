@@ -12,7 +12,8 @@ pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
 		Arithmetic { left, right, .. }
 		| Concatenate { left, right }
 		| And { left, right }
-		| Or { left, right } => changes(left) || changes(right),
+		| Or { left, right }
+		| Fallback { left, right } => changes(left) || changes(right),
 		Comparison { first, rest } => {
 			changes(first) || rest.iter().any(|(_, value)| changes(value))
 		}

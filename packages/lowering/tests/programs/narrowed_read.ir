@@ -1,0 +1,31 @@
+file "narrowed_read.fa"
+entry %entry
+
+function find(key: Int53): Int8? {
+	local %0: Boolean = greater(key, 0)
+	local %1: Int8?
+	if %0 {
+		%1 = 1
+	} else {
+		%1 = none
+	}
+	return %1
+}
+
+function twice(value: Int8): Int53 {
+	local %0: Int53 = multiply(value, 2)
+	return %0
+}
+
+function %entry(): Void {
+	local found: Int8? = call find(3)
+	local %0: Boolean = not_equal(found, none)
+	if %0 {
+		local %1: Int8 = found
+		local sum: Int8 = add(%1, 1) or stop "Int8" at 5:12
+		local %2: Int8 = found
+		local %3: Int53 = call twice(%2)
+		local %4: Int8 = found
+		call console.log(sum, %3, %4)
+	}
+}

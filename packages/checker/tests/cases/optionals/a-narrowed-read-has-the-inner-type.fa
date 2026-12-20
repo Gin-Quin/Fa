@@ -1,0 +1,19 @@
+-- A read that the facts prove present has the inner type, and one proved absent has the type
+-- `None`: a copy declares that type, and a test of `none` on it is decided.
+function find = (key: Integer): Int8? => if key > 0 { 1 } else { none }
+function reads = (key: Integer) => {
+	let found = find(key)
+	if found is none {
+		let nothing = found -- error: E-DECL-11
+		console.log(found is none) -- warning: W-CMP-1
+		return
+	}
+	let value = found
+	let small: Int8 = value
+	mutable total = value
+	total += 1
+	console.log(small, total, value is none) -- error: E-CMP-7
+	console.log(found is not none) -- warning: W-CMP-1
+	console.log(found == 1, found != 2)
+}
+reads(1)

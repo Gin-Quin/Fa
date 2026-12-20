@@ -1,0 +1,32 @@
+-- `is none`, `== none` and `none ==` say that the presence is 0, and their negations that it
+-- is 1: each branch reads the optional as its inner type or as `None`.
+function tests = (found: Integer?) => {
+	if found is not none {
+		console.log(found + 1)
+	} else {
+		console.log(found + 1) -- error: E-OPT-1
+	}
+	if found != none {
+		console.log(found + 2)
+	}
+	if none != found {
+		console.log(found + 3)
+	}
+	if found is none {
+		console.log(found + 4) -- error: E-OPT-1
+	} else {
+		console.log(found + 5)
+	}
+	if found == none {
+		console.log(found)
+	} else {
+		console.log(found + 6)
+	}
+	if none == found {
+		console.log(found)
+	} else {
+		console.log(found + 7)
+	}
+	console.log(found + 8) -- error: E-OPT-1
+}
+tests(1)

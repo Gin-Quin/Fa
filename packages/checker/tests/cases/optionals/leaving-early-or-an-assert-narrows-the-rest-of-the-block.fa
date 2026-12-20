@@ -1,0 +1,28 @@
+function early = (value: Integer?): Integer => {
+	if value is none {
+		return 0
+	}
+	return value + 1
+}
+function asserted = (value: Integer?): Integer => {
+	assert value is not none
+	value * 2
+}
+function unproved = (value: Integer?): Integer => {
+	if value is none {
+		console.log("none")
+	}
+	return value -- error: E-OPT-1
+}
+function first = (values: Integer?, limit: Integer): Integer => {
+	mutable index = 0
+	while index < limit {
+		index += 1
+		if values is none {
+			continue
+		}
+		return values + index
+	}
+	return values -- error: E-OPT-1
+}
+console.log(early(none), asserted(2), unproved(3), first(4, 5))

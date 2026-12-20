@@ -1,0 +1,52 @@
+-- A search returns `none` when it finds nothing. Each way to use its result: a test with both
+-- branches, an early return, `and`, `assert`, a saved test and `??`.
+function firstMultiple = (factor: Integer<min = 1>, limit: Integer): Integer? => {
+	for candidate in 1..limit {
+		if candidate %% factor == 0 {
+			return candidate
+		}
+	}
+	return none
+}
+function describe = (factor: Integer<min = 1>) => {
+	let found = firstMultiple(factor, 10)
+	if found is not none {
+		console.log("found", found * 10)
+	} else {
+		console.log("nothing for", factor)
+	}
+}
+function double = (factor: Integer<min = 1>): Integer => {
+	let found = firstMultiple(factor, 10)
+	if found == none {
+		return -1
+	}
+	found * 2
+}
+function large = (factor: Integer<min = 1>): Boolean => {
+	let found = firstMultiple(factor, 10)
+	found is not none and found > 5
+}
+function surely = (factor: Integer<min = 1>): Integer => {
+	let found = firstMultiple(factor, 10)
+	assert found is not none
+	found + 100
+}
+function saved = (factor: Integer<min = 1>): Integer => {
+	let found = firstMultiple(factor, 10)
+	let missing = found is none
+	if missing {
+		return 0
+	}
+	found - 1
+}
+describe(3)
+describe(12)
+-- prints: found 30
+-- prints: nothing for 12
+console.log(double(4), double(11), large(7), large(2), large(20))
+-- prints: 8 -1 true false false
+console.log(surely(9), saved(5), saved(50))
+-- prints: 109 4 0
+console.log(firstMultiple(6, 10) ?? 0, firstMultiple(60, 10) ?? 0)
+-- prints: 6 0

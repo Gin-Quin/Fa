@@ -575,9 +575,15 @@ fn declaration<'tree>(
 		.map(|value| written.flatten().unwrap_or(value.value_type()));
 	let local = checker.declare(body, name, kind, value_type);
 	let value = value?;
-	// the interval comes from the value, with its own type, until a write replaces it
-	if let (Some(local), Some(range)) = (local, value_type.and_then(Interval::of_type)) {
-		let side = value.saved(&mut body.facts);
+	// the interval comes from the value, with its own type, until a write replaces it; a written
+	// optional type starts with an unknown presence, as the declared value has that type
+	if let (Some(local), Some(place)) = (local, value_type)
+		&& let Some(range) = Interval::of_type(place)
+	{
+		let side = match written.flatten() {
+			Some(written) if written.may_be_none() => Side::within(range),
+			_ => value.saved(&mut body.facts, place),
+		};
 		body.facts.declare(local, range, side);
 	}
 	let effects = value.effects.then(AN_EFFECT);
@@ -614,7 +620,7 @@ fn assignment<'tree>(
 		}
 	};
 	let local = local?;
-	let side = value.saved(&mut body.facts);
+	let side = value.saved(&mut body.facts, local_type?);
 	body.facts.assign(local, side);
 	let effects = value.effects.then(AN_EFFECT);
 	Some((

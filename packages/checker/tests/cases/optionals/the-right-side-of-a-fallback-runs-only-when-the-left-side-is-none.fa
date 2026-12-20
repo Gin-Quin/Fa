@@ -1,0 +1,17 @@
+-- The right side of `??` is checked with the left side `none`, and the facts after it join the
+-- way that skips it, as for `or`.
+function find = (key: Integer): Integer? => if key > 0 { key } else { none }
+function right = (key: Integer) => {
+	let found = find(key)
+	let value = found ?? (if found is none { 1 } else { 2 }) -- warning: W-CMP-1
+	mutable written = 0
+	let other = find(key) ?? do {
+		written = 5
+		1
+	}
+	let zero: Integer<min = 0, max = 0> = written -- error: E-NUM-14
+	console.log(value, other, zero)
+}
+function leaves = (key: Integer): Integer => find(key) ?? return 0 -- error: E-LEVEL-1
+right(1)
+console.log(leaves(1))

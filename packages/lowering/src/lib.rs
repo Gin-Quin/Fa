@@ -194,6 +194,13 @@ impl Builder<'_> {
 	}
 
 	fn write(&mut self, destination: Destination, value_type: Type, value: Value) -> Operand {
+		// integer arithmetic checks its result against an integer local, never an optional one
+		let is_arithmetic = matches!(value, Value::Binary { .. } | Value::Unary { .. })
+			&& matches!(value_type, Type::Integer(_));
+		if is_arithmetic && self.is_optional(&destination) {
+			let result = self.write(Destination::Temporary, value_type, value);
+			return self.write(destination, value_type, Value::Use(result));
+		}
 		let local = match (destination, value) {
 			(Destination::Operand, Value::Use(operand)) => return operand,
 			(Destination::Assign(local), value) => {
@@ -213,6 +220,20 @@ impl Builder<'_> {
 			}
 		};
 		Operand::Place(local.into())
+	}
+
+	/// Whether the destination is a local of an optional type.
+	fn is_optional(&self, destination: &Destination) -> bool {
+		match destination {
+			Destination::Declare(source, _) => {
+				self.source[source.0 as usize].value_type.may_be_none()
+			}
+			Destination::Assign(local) => matches!(
+				self.locals[local.0 as usize].value_type,
+				fa_ir::Type::Optional(_)
+			),
+			_ => false,
+		}
 	}
 
 	/// The statements of a block, then its result: written to `destination`, or returned by the
@@ -514,7 +535,20 @@ impl Builder<'_> {
 			Boolean(boolean) => Value::Use(Operand::Constant(Constant::Boolean(*boolean))),
 			String(text) => string(text),
 			None => Value::Use(Operand::Constant(Constant::None)),
-			Local(local) => Value::Use(Operand::Place(self.binding(*local).into())),
+			Local(local) => {
+				let read = Value::Use(Operand::Place(self.binding(*local).into()));
+				if self.source[local.0 as usize].value_type == expression.value_type {
+					read
+				} else {
+					// a narrowed read goes into a local of its type: the store that the
+					// interpreter verifies
+					let destination = match destination {
+						Destination::Operand => Destination::Temporary,
+						destination => destination,
+					};
+					return self.write(destination, expression.value_type, read);
+				}
+			}
 			Negate { operand, overflow } => Value::Unary {
 				operator: UnaryOperator::Negate,
 				operand: self.operand(operand),
@@ -553,6 +587,9 @@ impl Builder<'_> {
 			}
 			And { left, right } => return self.logic(left, right, false, destination),
 			Or { left, right } => return self.logic(left, right, true, destination),
+			Fallback { left, right } => {
+				return self.fallback(left, right, destination, expression.value_type);
+			}
 			If {
 				condition,
 				then_block,
@@ -651,6 +688,37 @@ impl Builder<'_> {
 		result
 	}
 
+	/// `left ?? right`: the left side once, then an `if` on `equal(left, none)` that evaluates
+	/// the right side on one path only.
+	fn fallback(
+		&mut self,
+		left: &Expression,
+		right: &Expression,
+		destination: Destination,
+		value_type: Type,
+	) -> Operand {
+		let left = self.operand(left);
+		let absent = binary(
+			BinaryOperator::Equal,
+			left.clone(),
+			Operand::Constant(Constant::None),
+		);
+		let absent = self.write(Destination::Temporary, Type::Boolean, absent);
+		let local = self.result(destination, value_type);
+		let then_block = self.nested(|builder| {
+			builder.expression(right, Destination::Assign(local));
+		});
+		let else_block = self.nested(|builder| {
+			builder.write(Destination::Assign(local), value_type, Value::Use(left));
+		});
+		self.emit(Statement::If {
+			condition: absent,
+			then_block,
+			else_block,
+		});
+		Operand::Place(local.into())
+	}
+
 	fn comparison(
 		&mut self,
 		left: Operand,
@@ -713,7 +781,7 @@ impl Builder<'_> {
 fn multiple_writes(kind: &ExpressionKind) -> bool {
 	use ExpressionKind::*;
 	match kind {
-		And { .. } | Or { .. } | If { .. } | Loop { .. } => true,
+		And { .. } | Or { .. } | Fallback { .. } | If { .. } | Loop { .. } => true,
 		Comparison { rest, .. } => rest.len() > 1,
 		_ => false,
 	}

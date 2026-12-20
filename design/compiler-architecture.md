@@ -95,6 +95,7 @@ Run these from the repository root.
 | The lowering | `cargo test -p fa-lowering`. An example is a program of `packages/lowering/tests/programs/` beside the IR text expected for it (`UPDATE_GOLDEN=1` rewrites the texts: read every change). Every program the checker accepts must also lower to valid IR. |
 | The interpreter | `cargo test -p fa-interpreter` runs every program of `conformance/ir/level-0/` and compares its output, its exit status and its standard error with what the program announces. |
 | The JavaScript generator | `cargo test -p fa-codegen-js` needs Bun. An example is an IR program of `packages/codegen-js/tests/programs/` beside the JavaScript expected for it (`UPDATE_GOLDEN=1` rewrites the files: read every change). Every program of `conformance/ir/level-0/` is also generated in both styles and run. |
+| The driver, or any stage of the chain | `cargo test -p fa-driver` needs Bun. It compiles every program of `conformance/level-0/` and runs it on the interpreter and, as JavaScript of both styles, on Bun: each run does what the program announces. |
 | The conformance programs or their expectations | `cargo test -p fa-conformance` checks that every program of `conformance/level-0/` parses and announces what it expects. |
 | Anything | `just test` runs every test of the workspace. |
 

@@ -54,8 +54,11 @@ impl Expectations {
 /// Runs a JavaScript module with Bun, found through `PATH` or in `$HOME/.bun/bin`.
 /// Panics with a clear message when Bun is not found.
 pub fn run_with_bun(module: &Path) -> Run {
+	// A terminal or `FORCE_COLOR` would make Bun color what the console writes.
 	let output = Command::new(bun())
 		.arg(module)
+		.env("NO_COLOR", "1")
+		.env_remove("FORCE_COLOR")
 		.output()
 		.unwrap_or_else(|error| panic!("cannot run Bun on {}: {error}", module.display()));
 	Run {

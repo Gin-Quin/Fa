@@ -21,9 +21,13 @@ pub struct Compilation {
 pub fn compile(source: &str, file: &str, target: Target) -> Result<Compilation, InternalError>;
 
 impl Compilation {
-	/// The diagnostics as the command line writes them, one per line.
+	pub fn has_errors(&self) -> bool;
+	/// The diagnostics as the command line writes them.
 	pub fn rendered_diagnostics(&self) -> String;
 }
+
+/// The same text for any diagnostics, like those of the formatter.
+pub fn render_diagnostics(diagnostics: &[Diagnostic], file: &str, source_map: &SourceMap) -> String;
 
 /// The JavaScript module of a program compiled for JavaScript.
 pub fn javascript(program: &fa_ir::Program) -> Result<String, InternalError>;

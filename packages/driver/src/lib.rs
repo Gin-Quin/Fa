@@ -1,2 +1,147 @@
 //! The driver of Fa: chains the stages of the compiler for one source file.
 //! `design/driver.md` specifies it.
+
+use std::env;
+use std::fmt::{self, Display, Formatter, Write as _};
+use std::io::Write;
+use std::path::PathBuf;
+
+use fa_codegen_js::Style;
+use fa_parser::SourceSpan;
+
+pub use fa_checker::Target;
+pub use fa_parser::{Diagnostic, Severity, SourceMap};
+
+/// One source file compiled for one target.
+pub struct Compilation {
+	/// The name of the file, as the diagnostics and the stops write it.
+	pub file: String,
+	/// The diagnostics of the parser, and those of the checker when the syntax is right, in the
+	/// order of the source.
+	pub diagnostics: Vec<Diagnostic>,
+	/// The program, when no diagnostic is an error.
+	pub program: Option<fa_ir::Program>,
+	pub source_map: SourceMap,
+}
+
+/// A bug of the compiler, never of the program it compiles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InternalError(String);
+
+impl Display for InternalError {
+	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		write!(output, "internal compiler error: {}", self.0)
+	}
+}
+
+/// Parses, checks and lowers a source file, and validates the program it gives.
+pub fn compile(source: &str, file: &str, target: Target) -> Result<Compilation, InternalError> {
+	let tree = fa_parser::parse(source);
+	let mut diagnostics = tree.diagnostics.clone();
+	let mut program = None;
+	if !tree.has_errors() {
+		let checked = fa_checker::check(&tree, target);
+		diagnostics.extend(checked.diagnostics);
+		if let Some(checked) = &checked.program {
+			let lowered = fa_lowering::lower(checked, file, &tree.source_map);
+			validate(&lowered, file)?;
+			program = Some(lowered);
+		}
+	}
+	diagnostics.sort_by_key(|diagnostic| diagnostic.span.start);
+	Ok(Compilation {
+		file: file.to_owned(),
+		diagnostics,
+		program,
+		source_map: tree.source_map,
+	})
+}
+
+/// The lowering promises a valid program: a broken rule is its bug.
+fn validate(program: &fa_ir::Program, file: &str) -> Result<(), InternalError> {
+	let Err(errors) = fa_ir::validate(program) else {
+		return Ok(());
+	};
+	let mut message = format!("the lowering of {file} gave an invalid program");
+	for error in errors {
+		let _ = write!(message, "\n  {:?}: {}", error.rule, error.message);
+	}
+	Err(InternalError(message))
+}
+
+impl Compilation {
+	pub fn has_errors(&self) -> bool {
+		self.diagnostics.iter().any(Diagnostic::is_error)
+	}
+
+	/// The diagnostics as the command line writes them.
+	pub fn rendered_diagnostics(&self) -> String {
+		render_diagnostics(&self.diagnostics, &self.file, &self.source_map)
+	}
+}
+
+/// The text of diagnostics: one line each, then one line for each related place. A place is
+/// the file, the line and the column of the start of a span, both counted from 1.
+pub fn render_diagnostics(
+	diagnostics: &[Diagnostic],
+	file: &str,
+	source_map: &SourceMap,
+) -> String {
+	let place = |span: SourceSpan| {
+		let (line, column) = source_map.line_col(span.start).unwrap_or_default();
+		format!("{file}:{}:{}", line + 1, column + 1)
+	};
+	let mut text = String::new();
+	for diagnostic in diagnostics {
+		let severity = match diagnostic.severity {
+			Severity::Error => "error",
+			Severity::Warning => "warning",
+		};
+		let code = diagnostic
+			.code
+			.map(|code| format!("[{code}]"))
+			.unwrap_or_default();
+		let _ = writeln!(
+			text,
+			"{}: {severity}{code}: {}",
+			place(diagnostic.span),
+			diagnostic.message
+		);
+		for (span, note) in &diagnostic.related {
+			let _ = writeln!(text, "  {}: {note}", place(*span));
+		}
+	}
+	text
+}
+
+/// The JavaScript module of a program compiled for JavaScript.
+pub fn javascript(program: &fa_ir::Program) -> Result<String, InternalError> {
+	fa_codegen_js::generate(program, Style::Presented).map_err(|refusal| {
+		InternalError(format!(
+			"the JavaScript generator refused the program: {refusal}"
+		))
+	})
+}
+
+/// Runs a program on the reference interpreter and gives its exit status.
+pub fn interpret(
+	program: &fa_ir::Program,
+	output: &mut (dyn Write + Send),
+	errors: &mut (dyn Write + Send),
+) -> i32 {
+	fa_interpreter::run(program, output, errors)
+}
+
+/// Bun, found through `PATH`, then in `~/.bun/bin`.
+pub fn bun() -> Option<PathBuf> {
+	let name = format!("bun{}", env::consts::EXE_SUFFIX);
+	let in_path = env::var_os("PATH")
+		.map(|paths| env::split_paths(&paths).collect::<Vec<_>>())
+		.unwrap_or_default();
+	let installed = env::home_dir().map(|home| home.join(".bun/bin"));
+	in_path
+		.into_iter()
+		.chain(installed)
+		.map(|folder| folder.join(&name))
+		.find(|path| path.is_file())
+}

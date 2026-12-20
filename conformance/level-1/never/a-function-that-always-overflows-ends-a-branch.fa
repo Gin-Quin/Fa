@@ -1,0 +1,17 @@
+-- Every path of `overflow` stops the program, so the `if` has the value of its other branch.
+function overflow = (start: Integer<min = 1>): Never => {
+	mutable total: Integer = start
+	loop {
+		total *= 2
+	}
+}
+function half = (value: Integer<min = 1>): Integer => {
+	if value %% 2 == 0 { value // 2 } else { overflow(value) }
+}
+console.log(half(10))
+console.log(half(3))
+console.log("never")
+-- prints: 5
+-- stderr: stop: integer overflow: 13510798882111488 doesn't fit in Integer
+-- stderr:   at a-function-that-always-overflows-ends-a-branch.fa:5:3
+-- exit: 101

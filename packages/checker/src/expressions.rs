@@ -102,7 +102,8 @@ impl Value {
 		}
 	}
 
-	/// A predicate has only the effects of its arguments.
+	/// A predicate has only the effects of its arguments. A call of a function of type `Never`
+	/// never completes.
 	pub fn called(mut self, fact: CallFact, arguments: Effects) -> Self {
 		match fact {
 			CallFact::Predicate(condition) => {
@@ -110,7 +111,8 @@ impl Value {
 				self.condition = Some(condition);
 			}
 			CallFact::Result(side) => {
-				self.effects = arguments.then(Effects::effect(false, true));
+				let completes = self.value_type() != Type::Never;
+				self.effects = arguments.then(Effects::effect(false, completes));
 				if let Some(side) = side {
 					self.interval = Some(side.interval);
 					self.origin = side.origin;
@@ -361,7 +363,7 @@ impl<'tree> Checker<'tree> {
 			Type::Integer(integer) => integer.name(self.target),
 			Type::Boolean => "Boolean".to_string(),
 			Type::String => "String".to_string(),
-			Type::Void => return "no value".to_string(),
+			Type::Void | Type::Never => return "no value".to_string(),
 		};
 		let article = if name.starts_with('I') { "an" } else { "a" };
 		format!("{article} `{name}`")

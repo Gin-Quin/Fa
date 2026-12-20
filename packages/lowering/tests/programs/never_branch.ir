@@ -1,0 +1,24 @@
+file "never_branch.fa"
+entry %entry
+
+function fail(): Never {
+	loop @0 {
+	}
+}
+
+function digit(value: Int53): Int53 {
+	local %0: Boolean = greater_or_equal(value, 0)
+	local checked: Int53
+	if %0 {
+		checked = value
+	} else {
+		call fail()
+	}
+	local %1: Int53 = add(checked, 1) or stop "Integer" at 6:2
+	return %1
+}
+
+function %entry(): Void {
+	local %0: Int53 = call digit(1)
+	call console.log(%0)
+}

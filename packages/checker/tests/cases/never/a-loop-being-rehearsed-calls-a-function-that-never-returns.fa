@@ -1,0 +1,18 @@
+function count = () => {
+	mutable i = 0
+	while i < 10 {
+		if i > 5 {
+			stop()
+		}
+		let small: Integer<max = 5> = i
+		console.log(small)
+		i += 1
+	}
+	let ten: Integer<min = 10> = i
+	console.log(ten)
+}
+function stop = (): Never => {
+	console.error("limit reached")
+	loop { }
+}
+count()

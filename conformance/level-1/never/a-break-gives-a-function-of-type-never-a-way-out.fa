@@ -1,0 +1,1 @@
+function bad = (): Never => loop { break } -- error: E-LOOP-11

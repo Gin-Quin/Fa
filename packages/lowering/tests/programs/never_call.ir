@@ -1,0 +1,21 @@
+file "never_call.fa"
+entry %entry
+
+function fail(code: Int53): Never {
+	call console.error("failed with", code)
+	loop @0 {
+	}
+}
+
+function check(value: Int53): Void {
+	local %0: Boolean = less(value, 0)
+	if %0 {
+		call fail(value)
+	}
+	call console.log(value)
+}
+
+function %entry(): Void {
+	call check(1)
+	call fail(0)
+}

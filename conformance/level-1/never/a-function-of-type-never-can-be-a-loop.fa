@@ -1,2 +1,3 @@
--- brief: valid (type `Never`)
 function server = (): Never => loop { console.log("x") }
+console.log("not started")
+-- prints: not started

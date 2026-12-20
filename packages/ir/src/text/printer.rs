@@ -10,6 +10,7 @@ impl Display for Type {
 			Type::Boolean => output.write_str("Boolean"),
 			Type::String => output.write_str("String"),
 			Type::Void => output.write_str("Void"),
+			Type::Never => output.write_str("Never"),
 			Type::Integer(range) => {
 				for (name, named) in Range::NAMED {
 					if *range == named {

@@ -1,0 +1,10 @@
+function fail = (message: String) => {
+	console.error(message)
+	loop { }
+}
+function spin = () => {
+	spin()
+}
+fail("first")
+console.log("reached, as far as the signature of `fail` says")
+spin()

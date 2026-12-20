@@ -827,7 +827,7 @@ fn return_statement<'tree>(
 	value: Option<usize>,
 ) -> Checked {
 	let wants = match body.return_rule {
-		ReturnRule::Written(expected) if expected != Type::Void => Wants::Result(expected),
+		ReturnRule::Written(expected) if expected.has_values() => Wants::Result(expected),
 		_ => Wants::Value,
 	};
 	let checked = value.map(|value| checker.operand(body, value, wants));
@@ -850,6 +850,14 @@ fn return_statement<'tree>(
 			checker.error(
 				codes::RETURN_WITHOUT_TYPE,
 				"This function has no result type, so `return` gives no value: write the result type, like `(…): Integer =>`",
+				span,
+			);
+			None
+		}
+		(ReturnRule::Written(Type::Never), _) => {
+			checker.error(
+				codes::NEVER_COMPLETES,
+				"This `return` leaves a function of type `Never`, which always stops the program or loops forever: remove it, or change the result type",
 				span,
 			);
 			None

@@ -1,0 +1,12 @@
+function fail = (code: Integer): Never => {
+	console.error("failed with", code)
+	loop { }
+}
+function check = (value: Integer) => {
+	if value < 0 {
+		fail(value)
+	}
+	console.log(value)
+}
+check(1)
+fail(0)

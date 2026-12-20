@@ -231,7 +231,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<()> {
 		let clash = match result {
-			ResultState::Known(result) if result != Type::Void => {
+			ResultState::Known(result) if result.has_values() => {
 				match body.declare("result", span, LocalKind::Parameter, Some(result)) {
 					Ok(local) => {
 						if let Some(value) = value {
@@ -336,7 +336,7 @@ impl<'tree> Checker<'tree> {
 		let is_predicate = entry.is_predicate;
 		let wants = match result {
 			ResultState::Known(Type::Void) => Wants::Discard,
-			ResultState::Known(result) => Wants::Result(result),
+			ResultState::Known(result) if result.has_values() => Wants::Result(result),
 			_ => Wants::Any,
 		};
 		let caller = self.caller.replace(function);
@@ -349,11 +349,24 @@ impl<'tree> Checker<'tree> {
 		};
 		// an end without a value returns too
 		if !matches!(wants, Wants::Result(_)) {
-			let end = self.span(body_index).end;
-			self.prove_guarantees(&body, None, SourceSpan::new(end.saturating_sub(1), end));
+			self.prove_guarantees(&body, None, self.end_of(body_index));
 		}
+		let never_returns = block
+			.as_ref()
+			.is_some_and(|block| !block.effects.completes && body.bare_return.is_none());
 		let result = match (&block, result) {
 			(_, ResultState::Failed) | (None, _) => None,
+			(Some(_), ResultState::Known(Type::Never) | ResultState::Pending) if never_returns => {
+				Some(Type::Never)
+			}
+			(Some(_), ResultState::Known(Type::Never)) => {
+				self.error(
+					codes::NEVER_COMPLETES,
+					"The end of this function can be reached, but its type is `Never`: a function of type `Never` always stops the program or loops forever",
+					self.end_of(body_index),
+				);
+				None
+			}
 			(Some(block), ResultState::Known(expected)) => {
 				let is_missing = expected != Type::Void
 					&& block.effects.completes
@@ -391,6 +404,12 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
+	/// The last character of the body at `index`: its closing brace.
+	fn end_of(&self, index: usize) -> SourceSpan {
+		let end = self.span(index).end;
+		SourceSpan::new(end.saturating_sub(1), end)
+	}
+
 	fn predicate_body(
 		&mut self,
 		function: usize,
@@ -405,14 +424,13 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn missing_result(&mut self, expected: Type, body_index: usize) {
-		let end = self.span(body_index).end;
 		self.error(
 			codes::MISSING_RESULT,
 			format!(
 				"This function gives {}, but its end gives none: end it with a value or a `return`",
 				self.describe(expected)
 			),
-			SourceSpan::new(end.saturating_sub(1), end),
+			self.end_of(body_index),
 		);
 	}
 
@@ -480,6 +498,9 @@ impl<'tree> Checker<'tree> {
 			arguments: values?.into_iter().map(|value| value.expression).collect(),
 		};
 		let (value_type, result) = called?;
+		if value_type == Type::Never {
+			body.facts.never_reached();
+		}
 		Some(Value::new(kind, value_type, span).called(result, effects))
 	}
 

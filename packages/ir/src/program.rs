@@ -81,9 +81,16 @@ pub enum Type {
 	String,
 	/// Only the result of a function that returns nothing.
 	Void,
+	/// Only the result of a function that never returns: a call of it ends its path.
+	Never,
 }
 
 impl Type {
+	/// Whether a local can have this type: every type but the results `Void` and `Never`.
+	pub fn has_values(self) -> bool {
+		!matches!(self, Type::Void | Type::Never)
+	}
+
 	/// Whether a value of the type `source` goes where `self` is expected: the same type, or any
 	/// integer where an integer is expected. When the range expected is not wider, the checker
 	/// proved that the value is inside it, and the interpreter verifies it. A constant is exact

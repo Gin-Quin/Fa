@@ -25,7 +25,7 @@ impl Validator<'_, '_> {
 			None => result == Type::Void,
 			Some(operand) => {
 				let given = self.operand(operand);
-				result != Type::Void && given.is_none_or(|given| fits(result, given, Some(operand)))
+				result.has_values() && given.is_none_or(|given| fits(result, given, Some(operand)))
 			}
 		};
 		if !valid {
@@ -36,6 +36,7 @@ impl Validator<'_, '_> {
 		}
 	}
 
+	/// The result type of the callee, whatever it is.
 	pub(super) fn call(&mut self, call: &Call, as_value: bool) -> Option<Type> {
 		let result = match call.callee {
 			Callee::Builtin(_) => {
@@ -56,12 +57,12 @@ impl Validator<'_, '_> {
 				function.result
 			}
 		};
-		if as_value && result == Type::Void {
-			self.report(Rule::CallResult, "a Void call has no value");
-		} else if !as_value && result != Type::Void {
+		if as_value && !result.has_values() {
+			self.report(Rule::CallResult, format!("a {result} call has no value"));
+		} else if !as_value && result.has_values() {
 			self.report(Rule::CallResult, "a call result must be used");
 		}
-		(result != Type::Void).then_some(result)
+		Some(result)
 	}
 
 	fn arguments(&mut self, arguments: &[Operand], parameters: Option<&[Local]>) {
@@ -97,12 +98,12 @@ impl Validator<'_, '_> {
 		let result = match value {
 			Value::Use(operand) => {
 				let given = self.operand(operand);
-				if given == Some(Type::Void) {
-					self.report(Rule::OperandTypes, "cannot use a Void operand");
+				if let Some(given) = given.filter(|given| !given.has_values()) {
+					self.report(Rule::OperandTypes, format!("cannot use a {given} operand"));
 				}
 				given
 			}
-			Value::Call(call) => self.call(call, true),
+			Value::Call(call) => self.call(call, true).filter(|result| result.has_values()),
 			Value::Unary {
 				operator,
 				operand,
@@ -147,7 +148,10 @@ impl Validator<'_, '_> {
 				Output::Exact(Type::Boolean),
 			),
 			UnaryOperator::ToFloat => (given.is_none_or(integer), Output::Exact(Type::Float64)),
-			UnaryOperator::ToText => (given != Some(Type::Void), Output::Exact(Type::String)),
+			UnaryOperator::ToText => (
+				given.is_none_or(Type::has_values),
+				Output::Exact(Type::String),
+			),
 		};
 		if !valid {
 			self.report(

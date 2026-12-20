@@ -1,3 +1,0 @@
--- error: E-LOOP-11
--- brief: ⇒ E-LOOP-11
-function bad = (): Never => loop { break }

@@ -23,7 +23,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | `Integer` | `Int53` for JavaScript, `Int64` for native code |
 | `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32` | The range of the same name |
 | `Integer<min = a, max = b>`, `Int8<…>`, … | `Integer<a, b>`; a bound not written is the bound of the type refined, so `Integer<min = 0>` is `Integer<0, 9007199254740991>` for JavaScript |
-| `Boolean`, `String`, no result | `Boolean`, `String`, `Void` |
+| `Boolean`, `String`, no result, `Never` | `Boolean`, `String`, `Void`, `Never` |
 
 A local enters the IR when its declaration is lowered. A declaration that the checker removed because it can never run gives none.
 
@@ -46,7 +46,9 @@ Each expression becomes statements, then an operand that holds its value.
 | `a == b`, `a < b` | `local %0: Boolean = equal(a, b)` | `%0` |
 | `not a` | `local %0: Boolean = not(a)` | `%0` |
 | `f(a, b)` with a result | `local %0: T = call f(a, b)` | `%0` |
-| `f(a, b)` without result | `call f(a, b)` | None |
+| `f(a, b)` without result, or of type `Never` | `call f(a, b)` | None |
+
+A call of a function of type `Never` is always a statement: the checked program holds it only where a statement stands, and nothing after it in its block ([section 5.13](checker.md#513-never)). A branch of an `if` used as a value that ends with it assigns nothing, like a branch that returns ([example](../packages/lowering/tests/programs/never_branch.ir), and [a call as a statement](../packages/lowering/tests/programs/never_call.ir)).
 
 An arithmetic operation that the checker marks as possibly overflowing ends with `or stop "Name" at line:column`. The name is the type of the expression as the documentation writes it (`Integer`, `Int8`, `Integer<min = 0, max = 200>`). The place is the first character of the expression, both numbers counted from 1.
 
@@ -166,4 +168,5 @@ Decided by Fable on 2026-12-20.
 
 - **`while`, `or` and `assert` negate their test with `not`**, then use an `if` without `else`. The other form, an empty block followed by an `else`, saves one statement and reads worse.
 - **No constant folding in the lowering.** A dump shows what the source says, and the engines must run every operation anyway.
+- **A call of a function of type `Never` is a statement**, with nothing after it in its block: the checked program already holds no statement after one that never completes.
 - **A temporary for a result that nobody reads.** One rule for every call that returns a value. The JavaScript generator drops the name.

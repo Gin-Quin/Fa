@@ -1,0 +1,12 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	call fail()
+	call console.log()
+}
+
+function fail(): Never {
+	loop @0 {
+	}
+}

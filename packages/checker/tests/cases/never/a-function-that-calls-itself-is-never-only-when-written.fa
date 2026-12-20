@@ -1,0 +1,7 @@
+function countForever = (n: Integer): Never => {
+	console.log(n)
+	countForever(n + 1)
+}
+function spin = () => spin() -- error: EFF020
+function ping = () => pong() -- error: EFF020
+function pong = () => ping() -- error: EFF020

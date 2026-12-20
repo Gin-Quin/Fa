@@ -1,0 +1,8 @@
+function forever = () => loop { }
+function stop = () => forever()
+function chosen = (ready: Boolean) => if ready { forever() } else { stop() }
+function returns = (ready: Boolean) => if ready { return } else { forever() }
+returns(true)
+console.log("after")
+chosen(true)
+console.log("never") -- warning: W-DO-2

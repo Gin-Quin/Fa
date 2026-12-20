@@ -1,0 +1,12 @@
+function serve = (): Never => {
+	loop {
+		console.log("serving")
+	}
+}
+function server = (): Never => loop { console.log("x") }
+function listen = (port: Integer): Never => {
+	console.log(port)
+	serve()
+}
+function stopped = (): Never => loop { break } -- error: E-LOOP-11
+listen(80)

@@ -250,8 +250,9 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// The type written at `index`. `Void` is accepted only where `allow_void` says so.
-	pub fn written_type(&mut self, index: usize, allow_void: bool) -> Option<Type> {
+	/// The type written at `index`. `Void` and `Never` are accepted only as the result of a
+	/// function: elsewhere `Never` is refused with its level.
+	pub fn written_type(&mut self, index: usize, is_result: bool) -> Option<Type> {
 		let span = self.span(index);
 		if let Some((name, arguments)) = syntax::generic_type(self.tree, index)
 			&& let Some(base) = integer_base(self.text(name))
@@ -276,7 +277,8 @@ impl<'tree> Checker<'tree> {
 		match name {
 			"Boolean" => Some(Type::Boolean),
 			"String" => Some(Type::String),
-			"Void" if allow_void => Some(Type::Void),
+			"Void" if is_result => Some(Type::Void),
+			"Never" if is_result => Some(Type::Never),
 			"Void" => {
 				self.error(
 					codes::VOID_VALUE,

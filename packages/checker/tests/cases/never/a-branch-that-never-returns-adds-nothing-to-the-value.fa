@@ -1,0 +1,18 @@
+function fail = (): Never => {
+	loop { }
+}
+function pick = (ready: Boolean, other: Boolean, level: Int8) => {
+	let value = if ready { level } else { fail() }
+	let small: Int8 = value
+	let exact = if other { 5 } else if level > 0 { fail() } else { 5 }
+	let five: Integer<min = 5, max = 5> = exact
+	console.log(small, five)
+}
+function knows = (ready: Boolean) => {
+	let value = if ready { 1 } else { fail() }
+	if ready { -- warning: W-BOOL-1
+		console.log(value)
+	}
+}
+pick(true, true, 1)
+knows(true)

@@ -1,0 +1,2 @@
+function log = (message: String) => console.log(message)
+function stop = (): Never => console.log("returns") -- error: FN012

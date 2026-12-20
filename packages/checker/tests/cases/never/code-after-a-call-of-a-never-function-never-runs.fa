@@ -1,0 +1,11 @@
+function fail = (): Never => {
+	loop { }
+}
+function check = (value: Integer) => {
+	if value > 0 {
+		fail()
+		console.log(value) -- warning: W-DO-2
+	}
+	console.log("checked")
+}
+check(1)

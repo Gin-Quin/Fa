@@ -101,6 +101,8 @@ pub const TYPE_MISMATCH: &str = "E-TYPE-1";
 pub const RECURSION_WITHOUT_TYPE: &str = "EFF020";
 /// A function with a result type that can end without a value.
 pub const MISSING_RESULT: &str = "FN011";
+/// A function of type `Never` whose end, or a `return`, completes.
+pub const NEVER_COMPLETES: &str = "FN012";
 /// `return` with a value in a function without a result type.
 pub const RETURN_WITHOUT_TYPE: &str = "FN013";
 /// A call that leaves out an argument.

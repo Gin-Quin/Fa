@@ -1,0 +1,31 @@
+-- A function of type `Never` is an ordinary function: nothing follows a call of it.
+-- prints: 2
+-- stderr: failed with 7
+-- stderr: stop: assertion failed
+-- stderr:   at main.fa:2:2
+-- exit: 101
+file "main.fa"
+entry %entry
+
+function fail(code: Int53): Never {
+	call console.error("failed with", code)
+	stop "assertion failed" at 2:2
+}
+
+function digit(value: Int53): Int53 {
+	local %0: Boolean = less(value, 0)
+	local checked: Int53
+	if %0 {
+		call fail(value)
+	} else {
+		checked = value
+	}
+	local %1: Int53 = add(checked, 1)
+	return %1
+}
+
+function %entry(): Void {
+	local %0: Int53 = call digit(1)
+	call console.log(%0)
+	call fail(7)
+}

@@ -1,0 +1,11 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local x: Int8 = call fail()
+}
+
+function fail(): Never {
+	loop @0 {
+	}
+}

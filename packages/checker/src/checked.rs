@@ -50,6 +50,7 @@ pub struct Function {
 	pub name: String,
 	/// The parameters are the first locals of the body, in order.
 	pub parameter_count: usize,
+	/// `Never` when it is written, or when the body is an expression that never completes.
 	pub result: Type,
 	/// The result of the block is the result of the function, when the block completes.
 	pub body: Body,
@@ -76,6 +77,16 @@ pub enum Type {
 	String,
 	/// The type of an expression that gives no value.
 	Void,
+	/// The result of a function that never returns, and the type of a call of it: it never
+	/// completes, so no value ever exists.
+	Never,
+}
+
+impl Type {
+	/// Whether a value of this type can exist: every type but `Void` and `Never`.
+	pub fn has_values(self) -> bool {
+		!matches!(self, Type::Void | Type::Never)
+	}
 }
 
 /// An integer type: a range, and the type it refines. Two integer types are the same type when

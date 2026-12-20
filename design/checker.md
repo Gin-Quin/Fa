@@ -9,7 +9,7 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 1. **One shape per meaning.** `a += 1` is an assignment of `a + 1`. `a == b` is a chain of one comparison. A group `(a)` disappears. The lowering never sees two forms of the same thing.
 2. **Every name is an identifier.** A use of a value holds a `LocalId`, a call holds a `FunctionId` or a built-in. No later stage looks a name up.
 3. **Every expression has its type**, and every arithmetic operation says whether its result can overflow.
-4. **No dead code.** A block holds no statement after one that never completes by its kind (`return`, `break`, `continue`, a `loop` without `break`, an `if` or a `do` whose blocks never complete). The checker checks such a statement, warns `W-DO-2` on the first one of the block, then leaves it out.
+4. **No dead code.** A block holds no statement after one that never completes by its kind (`return`, `break`, `continue`, a `loop` without `break`, a call of a function of type `Never`, an `if` or a `do` whose blocks never complete). The checker checks such a statement, warns `W-DO-2` on the first one of the block, then leaves it out.
 5. **A program with an error has no checked program.** The lowering never has to doubt its input.
 6. **Bounded depth.** No block and no expression nests deeper than `MAXIMUM_DEPTH` (256). A chain of operands, of comparisons or of `else if` counts one level per link, as the checked program nests it: `n` operands are `n − 1` levels, and the operands one more. Code beyond the bound gets `E-LIMIT-1`, which asks to split it. Every later stage walks the checked program with plain recursion and relies on this bound, and the checker respects it in its own walk.
 
@@ -65,7 +65,7 @@ Decided by Fable on 2026-12-20. Each of these narrows the language for now, and 
 - **A declaration cannot take a name of the [prelude](../documentation/architecture/modules.md#prelude)** (`console`, `Integer`, `Math`, …). The documentation allows it with a warning. Level 0 refuses it with `E-LEVEL-1`, so that `console.log` and the written types always mean the prelude. Shadowing arrives with the name lookup of level 2.
 - **A top-level value used above its declaration is refused with `E-LEVEL-1`.** The documentation initializes module values in the order of their dependencies, which level 2 brings.
 - **Only a `loop` without `break` never completes.** The documentation gives it the type `Never` and says nothing of `while true`, which completes: the code after a `while true` is kept, and the code after a `loop` without `break` warns `W-DO-2`.
-- **A function whose body never completes has no result**: its inferred type is `Void`. `Never` arrives at level 1.
+- **A function whose body never completes has no result**: its inferred type was `Void` at level 0. Since level 1 a body written as an expression that never completes, and holds no `return`, gives `Never`. A block without a written type stays `Void` ([section 5.13](#513-never)).
 - **`return` takes no value in a function that gives none**, not even a call without result: `return console.log(text)` is refused like `return 1`. The documentation says that `return` has no value there.
 - **A name marked with `@` or `#` is refused where the checker meets it**, at its declaration and at its uses. Under a refused construct nothing is visited, as for any refusal: a function whose parameter is marked is refused once, at the parameter.
 - **A recursive procedure needs no written result.** The documentation asks a function that calls itself, directly or through other functions, to declare its return type, and says that `Void` is not written on a declaration, since a block without a return type already returns nothing. So a block body without a written result has a known result, and a call of it has no value, even from its own body. `EFF020` goes to the functions whose result is inferred from an expression body.
@@ -142,6 +142,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-TYPE-1` | A value whose type is not the written one: declaration, assignment, argument, result, `return`. | Documented |
 | `EFF020` | A function with an inferred result (expression body, no written result) that calls itself, directly or through other functions, at its name. | Documented |
 | `FN011` | A function with a result type whose end, or a `return`, gives no value. | Documented |
+| `FN012` | A function of type `Never` whose end can be reached, or that holds a `return`. | Documented |
 | `FN013` | `return` with a value in a function without a written result type. | Documented |
 | `FN024` | A call without an argument for a parameter. | Documented |
 | `FN025` | A call with more arguments than parameters. | Documented |
@@ -439,7 +440,7 @@ The documentation is [`do`](../documentation/control-flow/do.md), [`loop` as an 
 | `loop { … }` used as a value | Its type is the join of the values of its `break`s, by the rule and the code of the branches of an `if`: each is checked against the expected type when there is one, a literal adapts to the others, two overlapping integer types are `E-IF-2`. Its interval is the join of their intervals. |
 | `break value` | Gives the value of the innermost `loop`. Without a value in a `loop` used as a value: `E-LOOP-11`. With a value in a `for` or a `while`: `E-LOOP-7`. In a `loop` used as a statement: `W-LOOP-1`, the value is computed, then dropped. |
 | `for` or `while` used as a value | `E-LOOP-6`: they may run zero times. |
-| A `loop` used as a value without any `break` | It never completes, like an `if` whose two branches leave: `Checker::completing` refuses it where a value is needed, with `E-LEVEL-1` (“a value that never exists (`Never`)”), until `Never` arrives. |
+| A `loop` used as a value without any `break` | It never completes, like an `if` whose two branches leave: `Checker::completing` refuses it where a value is needed, with `E-LEVEL-1` (“a value that never exists (`Never`)”), which [section 5.13](#513-never) keeps. |
 | The first statement after one that never completes by its kind | `W-DO-2`, once per block, “This code never runs”. Nothing when the statement before it has an error, and nothing in a rehearsal. Code that only the facts never reach (after `if false`, after an `assert` that always fails) gets `W-BOOL-1` on its cause instead. |
 
 **The checked program.** `ExpressionKind::Do` holds the `Block`. `ExpressionKind::Loop` holds the body: a `loop` used as a statement is a `Statement::Expression` of type `Void`, so there is one representation of a `loop`. `Statement::Break` holds an optional value. The [lowering](lowering.md#4-statements) writes the statements of a `do` in place, then its result into its destination, and gives a loop value a local that each `break` assigns ([example](../packages/lowering/tests/programs/loop_value.ir)).
@@ -462,7 +463,7 @@ The documentation is [`do`](../documentation/control-flow/do.md), [`loop` as an 
 - **Every `break` checked counts in the type of the loop**, one that is never reached included, as every branch of an `if` does. A join that fails reports at the first `break` value of the join and keeps the type joined before.
 - **A `loop` used as a statement keeps its nesting**: it is checked as a statement, one level for its block, as before this slice. A loop value nests one level more, as any expression.
 
-**Still missing.** `Never` as a written type, a call that never returns and a jump used as an operand (`1 + return`) keep their `E-LEVEL-1` until slice 5b. `start do`, `provide` and `throw` stay at their levels.
+**Still missing.** A jump or a call of a function of type `Never` used as an operand (`1 + return`, `let x = fail()`) keeps its `E-LEVEL-1` ([section 5.13](#513-never)). `start do`, `provide` and `throw` stay at their levels.
 
 ### 5.12 Integer division, remainder and power
 
@@ -495,6 +496,42 @@ The documentation is [arithmetic](../documentation/operations/arithmetic.md#divi
 **Known limits.** `if d < 0 or d > 0` does not prove `d != 0`: a remembered condition is matched as written ([section 5.9](#59-a-test-that-the-facts-remember)), and this `or` is not written as the negation of an equality. Each side alone proves it through the interval. In code that is never reached the proof is still asked, as for a value that does not fit ([section 5.2](#52-facts-in-branches)): only a `where` is taken as proved there.
 
 **Still missing.** Floats and `/` (slice 6), handling or propagating errors (slices 15 and 16), the methods of integers, `BigInt` and percentages.
+
+### 5.13 `Never`
+
+The documentation is [special types](../documentation/types/operations.md) ("`Never` is the type of an expression that never produces a value"), [return type and effects](../documentation/functions/defining-functions.md#return-type-and-effects) ("A function whose return type is `Never` never returns"), [`loop`](../documentation/control-flow/loops.md#loop) and [`if` as an expression](../documentation/control-flow/conditionals.md#if-as-an-expression) ("A branch that leaves … has the type `Never`").
+
+**Accepted.**
+
+| Construct | Rule |
+| --- | --- |
+| `(…): Never =>` | The result type of a function. Its body must never complete: an end that can be reached, or a `return`, is `FN012`. A body written as an expression may be a `loop` without `break`; a `break` there gets the diagnostics of a loop value (`E-LOOP-11`). |
+| A function without a written result | A body written as an expression has the type of that expression: `Never` when it never completes and holds no `return`, as in `() => loop { … }` and `() => fail()`. A block returns nothing, as documented: its result is `Void` even when it never completes, and its signature says `Never` for a caller to know it. |
+| A call of a function of type `Never` | It never completes, like a `loop` without `break`: the code after it is never reached, the next statement of its block warns `W-DO-2` and is left out, and the facts after it come from the other ways only. |
+| A branch, a block or a body that ends with such a call | Accepted by the rule of `Checker::completing`, which a branch that leaves already follows: the `if` has the type and the interval of its other branches. |
+| `1 + fail()`, `console.log(fail())`, `let x = fail()`, `return fail()` | Refused by `Checker::completing` with `E-LEVEL-1`, “a value that never exists (`Never`)”. |
+| `Never` as the type of a parameter or a value | `E-LEVEL-1`, as before. |
+
+With `fail` of type `Never`, `if i < 0 { fail() }` leaves `i >= 0` to the code after it, and `let value = if ready { level } else { fail() }` is an `Int8` with the interval of `level`.
+
+**The checked program.** `Type::Never` is the result of a function that never returns and the type of a call of it. `Function::result` says it, and a call of type `Never` stands where a statement stands: as a `Statement::Expression`, or as the last statement of a block without result. Nothing follows it in its block (rule 4).
+
+**Decided by Fable on 2026-12-20.**
+
+- **`Never` is written as the result type of a function, and nowhere else at this level.** As the type of a parameter or of a declaration it keeps `E-LEVEL-1`.
+- **A function declared `Never` must never complete.** A body that can reach its end, and a `return` in it, are `FN012`: the message names what completes and says that a function of type `Never` always stops the program or loops forever.
+- **A function without a written result type is `Never` only when its body is an expression that never completes and holds no `return`.** A block without a written type is `Void` whatever it holds. The documentation asks a block to declare what it does (“A block without a return type returns nothing”), and reading `Never` from a block would check every block body when a call needs it, with a result that a cycle of calls reads too early. A function that calls itself still needs a written type.
+- **A call of a `Never` function never completes**: the code after it is never reached, and a branch that ends with it adds nothing to the value of its `if`, like a branch that ends with `return`.
+- **A value that never arrives is accepted where a block ends, and as a statement.** The call joins the rule of `Checker::completing` and has none of its own. The documentation says that `Never` fits anywhere; an operation whose operand never completes is dead code inside an expression, which no program needs yet. This is the reading decided.
+- **`function server = (): Never => loop { … }` is valid**: the body of a function written as an expression may never complete when its type is `Never`.
+- **The lowering writes the call as a statement**, with nothing after it in its block ([lowering](lowering.md#3-expressions)).
+
+**Decided while building it.**
+
+- **An `assert` that always fails does not make a body `Never`.** It completes by its kind ([section 5.4](#54-assert)), so `(): Never => { assert false }` is `FN012`, besides the `W-BOOL-1` on its condition. Only the statements that never complete by their kind count, as for rule 4.
+- **A `while true` completes for the rule of dead code** ([section 2.4](#24-decided-for-level-0)), so a body that ends with one is not `Never`: write `loop`.
+
+**Still missing.** A jump or a call of type `Never` used as an operand (`1 + return`, `let x = fail()`, `return fail()`), `Never` in a union or as the type of a value, an empty range as `Never`, and `throw`.
 
 ## 6. Facts and contracts
 
@@ -560,7 +597,7 @@ The body being checked holds the facts at the point reached. Checking a statemen
 | A parameter, the result of a call | The range of its type. The result of a call of a function with guarantees is a new value, about which the call learns them. |
 | `let`, `mutable`, an assignment | The place names the value of the expression: the same value plus a constant for a copy or an exact offset (`x += 1` included), a new value with the interval of the expression otherwise. |
 | `if` | The condition gives two sets of facts. Each block starts with its own, and their ends are joined. |
-| `return`, `break`, `continue`, a `loop` without `break` | The code after it is not reached, so the join after an early exit keeps the other path alone. |
+| `return`, `break`, `continue`, a `loop` without `break`, a call of a function of type `Never` | The code after it is not reached, so the join after an early exit keeps the other path alone. |
 | A condition with an outcome never reached | The warning `W-BOOL-1`. The block of that outcome is still checked, as code that is never reached: a condition in it warns no second time, and its end does not count where the paths join. |
 
 ### 6.5 Loops

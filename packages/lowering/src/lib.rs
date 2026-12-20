@@ -131,6 +131,7 @@ impl Builder<'_> {
 			Type::Boolean => fa_ir::Type::Boolean,
 			Type::String => fa_ir::Type::String,
 			Type::Void => fa_ir::Type::Void,
+			Type::Never => fa_ir::Type::Never,
 		}
 	}
 
@@ -428,7 +429,7 @@ impl Builder<'_> {
 	}
 
 	fn evaluate(&mut self, expression: &Expression) -> Option<Operand> {
-		if expression.value_type != Type::Void {
+		if expression.value_type.has_values() {
 			return Some(self.operand(expression));
 		}
 		match &expression.kind {

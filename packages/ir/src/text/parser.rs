@@ -182,6 +182,7 @@ impl<'text> Parser<'text> {
 			"Boolean" => Ok(Type::Boolean),
 			"String" => Ok(Type::String),
 			"Void" => Ok(Type::Void),
+			"Never" => Ok(Type::Never),
 			"Integer" => {
 				self.require("<")?;
 				let minimum = self.integer()?;

@@ -1,0 +1,8 @@
+function fail = (): Never => {
+	loop { }
+}
+function digit = (value: Integer): Integer => {
+	let checked = if value >= 0 { value } else { fail() }
+	checked + 1
+}
+console.log(digit(1))

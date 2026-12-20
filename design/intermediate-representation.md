@@ -79,6 +79,7 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | Boolean | `Boolean` | `true`, `false` |
 | String | `String` | A sequence of Unicode characters, compared by UTF-16 code unit |
 | Void | `Void` | None: only the result type of a function that returns nothing |
+| Never | `Never` | None: only the result type of a function that never returns. A call of it ends its path, as `return` and `stop` do. |
 
 An integer type is a range. The text form names the usual ranges: `Int8`, `Int16`, `Int32`, `Int64`, `UInt8`, `UInt16`, `UInt32`, and `Int53` for −(2^53 − 1) to 2^53 − 1, the `Integer` of the JavaScript targets. The printer always uses the name when a range has one.
 
@@ -107,7 +108,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 
 | Value | Text form | Operands | Result |
 | --- | --- | --- | --- |
-| Use | `x`, `42` | Any type but `Void` | The same type |
+| Use | `x`, `42` | Any type but `Void` and `Never` | The same type |
 | Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers or two floats | The kind of the operands |
 | Divide | `divide(a, b)` | Two floats | Float64 |
 | Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers, `b != 0` | Integer |
@@ -119,7 +120,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers, two floats or two strings | Boolean |
 | Concatenate | `concatenate(a, b)` | Two strings | String |
 | To text | `to_text(a)` | An integer, a float, a Boolean or a string | String |
-| Call | `call name(a, b)` | The parameters of the function | Its result, which is not `Void` |
+| Call | `call name(a, b)` | The parameters of the function | Its result, which is neither `Void` nor `Never` |
 
 **Integer arithmetic is exact.** `add`, `subtract`, `multiply`, `floor_divide`, `floor_remainder`, `power` and `negate` compute the mathematical result, then compare it with the range of the local that receives it. The operation says what happens outside the range.
 
@@ -150,7 +151,7 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 | --- | --- | --- |
 | Declare | `local x: Type = value`, `local x: Type` | The local starts to exist in the current block, with a value or without one. |
 | Assign | `x = value` | The local takes a new value. |
-| Call | `call name(a, b)` | Call a function whose result is `Void`. |
+| Call | `call name(a, b)` | Call a function whose result is `Void`, or `Never`: then the call never completes. |
 | If | `if c { … } else { … }` | Run one of the two blocks. `c` is a Boolean operand. An empty `else` is not written. |
 | Loop | `loop @0 { … }` | Run the block again and again. Only a `break` targeting this loop resumes execution just after it. |
 | Break | `break @0` | Leave the enclosing loop that has this label. |
@@ -191,7 +192,7 @@ overflow   = "or" "stop" string "at" number ":" number
 operand    = [ "@" ] name | integer | float | "true" | "false" | string
 float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infinity" | "-Infinity"
 exponent   = "e" [ "+" | "-" ] number
-type       = "Float64" | "Boolean" | "String" | "Void" | "Integer" "<" integer "," integer ">" | range name
+type       = "Float64" | "Boolean" | "String" | "Void" | "Never" | "Integer" "<" integer "," integer ">" | range name
 name       = identifier [ "." number ] | "%" ( identifier | number )
 function_name = identifier | "%" ( identifier | number )
 label      = "@" number
@@ -276,7 +277,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `UniqueFunctionNames` | gives a different name to each function. |
 | `EntryExists` | names an entry that exists, takes no parameter and returns `Void`. |
 | `UniqueLocalNames` | gives a different name to each local of a function. |
-| `NoVoidLocal` | gives no local the type `Void`. |
+| `NoVoidLocal` | gives no local the type `Void` or `Never`, so no operand has them either. |
 | `ValidNames` | gives each function and each local a name of the [text form](#27-text-form) that is not a reserved word. |
 | `ValidRange` | gives each integer type a minimum that is not above its maximum, and keeps every bound and every integer constant between −2^63 and 2^63 − 1. |
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
@@ -288,13 +289,13 @@ The validator checks a program before any engine reads it. It reports every brok
 | `BooleanCondition` | tests a Boolean in each `if`. |
 | `KnownCallee` | calls functions that exist. |
 | `CallArguments` | gives each call the number and the types of arguments its callee takes; an integer goes to a parameter of any integer type, a constant only inside its range. |
-| `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void`. |
+| `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void` or `Never`. |
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
 | `BoundedNesting` | nests at most 512 blocks inside one another, the body of the function not counted. |
-| `NothingAfterExit` | writes no statement after one that never completes: a `return`, a `stop`, a `break`, a `continue`, a loop without `break`, an `if` whose two blocks never complete. |
-| `ReturnValue` | returns a value of the result type, or an integer when the result is of any integer type (a constant only inside its range), and no value from a function that returns `Void`. |
-| `AlwaysReturns` | ends every path of a function that returns a value with a `return` or a `stop`. |
+| `NothingAfterExit` | writes no statement after one that never completes: a `return`, a `stop`, a `break`, a `continue`, a call of a function that returns `Never`, a loop without `break`, an `if` whose two blocks never complete. A local that every other path assigns counts as assigned after such an `if`. |
+| `ReturnValue` | returns a value of the result type, or an integer when the result is of any integer type (a constant only inside its range), no value from a function that returns `Void`, and never returns from a function that returns `Never`. |
+| `AlwaysReturns` | ends every path of a function that returns a value with a `return` or a `stop`, and never reaches the end of a function that returns `Never`. |
 
 ## 5. The crate
 
@@ -351,6 +352,7 @@ Decided by Fable on 2026-12-20:
 - **A proven integer goes to a narrower type without an operation.** A `narrow` operation would be written by the lowering from the same types the validator reads, so it would prove nothing. The check that matters is the interpreter's, at each store, argument and result. A constant stays strict, because its value is known.
 - **A contract leaves nothing in the IR.** The `where` and `ensures` clauses of the [contracts](../documentation/functions/contracts.md) are proved by the [checker](checker.md#6-facts-and-contracts) and erased, and a `predicate` is lowered as a function like another. No instruction, no argument and no saved value exists for a clause, so no engine learns what a contract is. What a proof changes is what the IR already says: an operation without `or stop`, a division without a check, and later an index without a check.
 - **An operation without a check is a promise, and the interpreter verifies every promise.** The checker proves, the validator and the other engines trust, and the interpreter checks each value where a promise could be broken: an integer that enters a local, a parameter or a result, a divisor or an exponent, and later a plain index. A broken promise is an internal error (status 70), so a wrong proof of the checker fails the conformance programs on the reference engine before it can corrupt a native one. This is the independent check that the [contracts proposal](contracts.md#integration-and-acceptance) asks for, without a second reader of the clauses.
+- **`Never` is a result type, beside `Void`**: `function %fail(): Never {`. A call of such a function is a statement and ends its path, as `return` and `stop` do. The body of such a function never reaches its end and holds no `return`, and no local has the type. The validator checks it all from the shape of the body, without any proof of the checker, so the interpreter has no promise to verify. The JavaScript needs nothing new: the function is an ordinary function, and nothing follows its calls.
 - **A failed `assert` says `assertion failed` and its place, nothing more.** The place names the `assert`. The text of the condition and the values of its sides would bring source text and the printing of every type into each engine, for a message that a developer reads next to the line itself. `stop` takes a reason so that the next stops of the language need no new statement.
 
 ### Binary64

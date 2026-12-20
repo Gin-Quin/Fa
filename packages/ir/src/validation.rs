@@ -146,10 +146,11 @@ impl<'program> Validator<'program, '_> {
 			}
 		}
 		if self.function.result != Type::Void && self.flow.is_reachable() {
-			self.report(
-				Rule::AlwaysReturns,
-				"function can end without returning a value",
-			);
+			let message = match self.function.result {
+				Type::Never => "function of type Never can complete",
+				_ => "function can end without returning a value",
+			};
+			self.report(Rule::AlwaysReturns, message);
 		}
 	}
 
@@ -187,10 +188,10 @@ impl<'program> Validator<'program, '_> {
 				format!("duplicate local {:?}", local.name),
 			);
 		}
-		if local.value_type == Type::Void {
+		if !local.value_type.has_values() {
 			self.report(
 				Rule::NoVoidLocal,
-				format!("local {:?} has type Void", local.name),
+				format!("local {:?} has type {}", local.name, local.value_type),
 			);
 		}
 		self.range(local.value_type);
@@ -235,7 +236,9 @@ impl<'program> Validator<'program, '_> {
 				self.flow.assign(*local);
 			}
 			Statement::Call(call) => {
-				self.call(call, false);
+				if self.call(call, false) == Some(Type::Never) {
+					self.flow.mark_unreachable();
+				}
 			}
 			Statement::If { condition, .. } => {
 				if self

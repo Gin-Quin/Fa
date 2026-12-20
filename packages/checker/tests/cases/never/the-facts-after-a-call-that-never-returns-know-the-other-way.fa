@@ -1,0 +1,11 @@
+function fail = (): Never => {
+	loop { }
+}
+function natural = (i: Integer) => {
+	if i < 0 {
+		fail()
+	}
+	let n: Integer<min = 0> = i
+	console.log(n)
+}
+natural(1)

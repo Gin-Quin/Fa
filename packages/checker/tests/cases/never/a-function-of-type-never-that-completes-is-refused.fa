@@ -1,0 +1,20 @@
+function stop = (): Never => {
+	console.log("returns")
+} -- error: FN012
+function stopWhenReady = (ready: Boolean): Never => {
+	if ready {
+		loop { }
+	}
+} -- error: FN012
+function leave = (): Never => {
+	return -- error: FN012
+}
+function leaveWithValue = (): Never => {
+	loop {
+		return 1 -- error: FN012
+	}
+}
+function report = (): Never => console.log("returns") -- error: FN012
+function spin = (): Never => {
+	while true { } -- warning: W-BOOL-1
+} -- error: FN012

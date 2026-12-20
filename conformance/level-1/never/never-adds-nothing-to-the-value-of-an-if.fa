@@ -1,0 +1,6 @@
+function fail = (): Never => {
+	loop { }
+}
+let value = if true { 1 } else { fail() } -- warning: W-BOOL-1
+console.log(value)
+-- prints: 1

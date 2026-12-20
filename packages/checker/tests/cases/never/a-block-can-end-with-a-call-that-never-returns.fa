@@ -1,0 +1,26 @@
+function fail = (): Never => {
+	loop { }
+}
+function parse = (digit: Integer): Integer => {
+	if digit >= 0 {
+		return digit
+	}
+	fail()
+}
+function first = (ready: Boolean): Integer => if ready { 1 } else { fail() }
+function computed = (ready: Boolean): Integer => {
+	let value = if ready {
+		1
+	} else {
+		do {
+			console.log("failing")
+			fail()
+		}
+	}
+	value
+}
+console.log(parse(1), first(true), computed(true))
+do {
+	console.log("last")
+	fail()
+}

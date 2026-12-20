@@ -1,0 +1,5 @@
+type Settings = { host: String, port: Integer, secure: Boolean }
+mutable settings = Settings { host = "example.com", port = 80, secure = false }
+settings .= { port = 8080, secure = true }
+console.log(settings)
+-- prints: { host = "example.com", port = 8080, secure = true }

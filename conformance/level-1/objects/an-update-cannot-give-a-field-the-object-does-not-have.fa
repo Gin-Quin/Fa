@@ -1,0 +1,3 @@
+type Settings = { port: Integer }
+mutable settings = Settings { port = 1 }
+settings .= { port = 2, host = "a" } -- error: E-OBJ-1

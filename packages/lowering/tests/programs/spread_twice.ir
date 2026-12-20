@@ -1,0 +1,9 @@
+file "spread_twice.fa"
+entry %entry
+
+function %entry(): Void {
+	local point: { x: Int53, y: Int53 } = record(1, 2)
+	local named: { name: String, x: Int53 } = record("a", 3)
+	local both: { x: Int53, y: Int53, name: String } = record(named.x, point.y, named.name)
+	call console.log(both)
+}

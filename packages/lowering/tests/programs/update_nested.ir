@@ -1,0 +1,10 @@
+file "update_nested.fa"
+entry %entry
+
+function %entry(): Void {
+	local %0: { minify: Boolean, level: Int53 } = record(true, 1)
+	local settings: { port: Int53, build: { minify: Boolean, level: Int53 } } = record(80, %0)
+	local %1: Boolean = false
+	settings.build.minify = %1
+	call console.log(settings)
+}

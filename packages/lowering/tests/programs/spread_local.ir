@@ -1,0 +1,8 @@
+file "spread_local.fa"
+entry %entry
+
+function %entry(): Void {
+	local defaults: { host: String, port: Int53, secure: Boolean } = record("localhost", 80, false)
+	local custom: { host: String, port: Int53, secure: Boolean } = record(defaults.host, 8080, defaults.secure)
+	call console.log(custom)
+}

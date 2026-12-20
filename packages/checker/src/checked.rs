@@ -442,9 +442,8 @@ pub enum ExpressionKind {
 	Template(Vec<TemplatePart>),
 	/// A read of a local, narrowed to the alternatives the facts leave possible.
 	Local(LocalId),
-	/// An object literal: each value, in the written order, with the position of its field in
-	/// the type.
-	Object(Vec<(usize, Expression)>),
+	/// An object literal: its parts, in the written order.
+	Object(Vec<ObjectPart>),
 	/// A read of the field at this position of an object.
 	Field {
 		object: Box<Expression>,
@@ -505,6 +504,25 @@ pub enum ExpressionKind {
 	Loop {
 		body: Block,
 	},
+}
+
+/// A part of an object literal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ObjectPart {
+	/// A value, with the position of its field in the type.
+	Value(usize, Expression),
+	/// `...source`: the source, evaluated once, and the fields read from it, each as its position
+	/// in the type of the source and the position of its field in the type.
+	Spread(Expression, Vec<(usize, usize)>),
+}
+
+impl ObjectPart {
+	/// The expression that the part evaluates: the value, or the source.
+	pub fn evaluated(&self) -> &Expression {
+		match self {
+			ObjectPart::Value(_, value) | ObjectPart::Spread(value, _) => value,
+		}
+	}
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -83,11 +83,11 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `syntax.rs` | The shape of each node, after removing its groups, a chain of fields and items that a `?.` starts as one safe access, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
 | `checked.rs` | The checked program and its store of unions and objects. |
 | `check.rs` | The entry point, the state shared by all bodies (functions, declared types, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers, unions, object and tuple types and declared names included), the optional of a type, and the checked program at the end. |
-| `objects.rs` | The types declared with `type` and their resolution, object types, object literals, the read of a field, the safe access `?.`, the call of an object type, defaults and writable paths. |
+| `objects.rs` | The types declared with `type` and their resolution, object types, object literals and their spreads, the fields an update assigns, the read of a field, the safe access `?.`, the call of an object type, defaults and writable paths. |
 | `tuples.rs` | The written forms of tuples: the type `Tuple<…>`, the literal `(a, b)`, commas without parentheses, and the read of an item `pair[0]`. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
-| `statements.rs` | Blocks, declarations, the type that a value gives to a name or a field, assignments of a local, of a field or of an item, loops (a `loop` as a statement or as a value), `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked, warned about and left out. |
+| `statements.rs` | Blocks, declarations, the type that a value gives to a name or a field, assignments of a local, of a field or of an item, updates (`.=`), loops (a `loop` as a statement or as a value), `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked, warned about and left out. |
 | `values.rs` | What checking an expression gives: its type, its interval, its condition and its effects, a block as a value, one way to a joined value, and what the place of an expression wants of it. |
 | `expressions.rs` | The dispatch over the kinds of expression, whether a value goes where a type is expected (an integer: whether it fits), literals, templates, names, and the read of a local narrowed by the facts. |
 | `arithmetic.rs` | Negation and the arithmetic operators, the type each result is checked against, the overflow verdict, and the divisor and exponent that the facts must prove valid. |
@@ -126,7 +126,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-DECL-1` | A name that nothing declares. | Documented |
 | `E-DECL-2` | A name declared twice in one scope, a parameter given twice, a top-level value named like a function, a parameter named `result` on a function with an `ensures`. | Documented |
 | `E-DECL-3` | An assignment to a `let`, a parameter or a function, or through `?.`, which gives a value and not a place. | Documented |
-| `E-DECL-4` | An assignment to a field of a `let` or of a parameter: immutability is deep. | Documented |
+| `E-DECL-4` | An assignment to a field of a `let` or of a parameter, an update (`.=`) of one included: immutability is deep. | Documented |
 | `E-DECL-9` | A value without type (`Void`) given a name, or `Void` written as the type of a value. | Documented |
 | `E-DECL-10` | A declaration without a value. | Documented |
 | `E-DECL-11` | A declaration without a written type whose value has the type `None`: `mutable best = none`. | Documented |
@@ -148,12 +148,14 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-NUM-12` | A divisor that is always zero or an exponent that is always negative. | Documented |
 | `E-NUM-18` | Arithmetic on a value that is not a number, except `+` with a string. | Documented |
 | `E-NUM-19` | On JavaScript, a literal or a result always outside ±(2^53 − 1) but inside the range of its type on native code. | Documented |
-| `E-OBJ-1` | A field of an object literal that its type does not have. | Documented |
+| `E-OBJ-1` | A field of an object literal that its type does not have, written or given by a spread, or a field of an update (`.=`) that its target does not have. | Documented |
 | `E-OBJ-2` | An object literal omits a required field with no default. | Documented |
-| `E-OBJ-3` | A field given twice in an object literal. | Documented |
+| `E-OBJ-3` | A field given twice in an object literal or an update. | Documented |
 | `E-OBJ-5` | A field that an object does not have, or a member of `console` other than `log` and `error`. | Documented |
 | `E-OBJ-6` | An object type called like a function: `Point(3, 4)`, or a tuple type: `Pair(3, 4)`. | Documented |
-| `E-OBJ-10` | An assignment to a `readonly` field or through one. | Documented |
+| `E-OBJ-8` | A field written before a spread that gives it again: `{ port = 2, ...defaults }`. | Documented |
+| `E-OBJ-10` | An assignment to a `readonly` field or through one, an update (`.=`) included. | Documented |
+| `E-OBJ-13` | A right side of `.=` that is not an object literal written in place (the parser), or that holds a spread (the checker). | Documented |
 | `E-OBJ-14` | A block that holds fields separated by commas, as braces after `=>`: `=> { x = 0, y = 0 }`. The message asks for the type before the braces. | Documented |
 | `E-OPT-1` | A value that may be `none` where `none` is not accepted, or an operand that may be `none` of an arithmetic operation, an ordering, `not`, a prefix `-`, `+` on strings, a compound assignment, or a step that `.` or `[…]` reads, after `?.` too: the message of `.` proposes `?.`. | Documented |
 | `E-OPT-2` | The literal `none` where `none` is not accepted. | Documented |
@@ -169,7 +171,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-TUP-3` | An index of a tuple that is negative or past its last item. | Documented |
 | `E-TUP-4` | `pair.0`: the parser asks for `pair[0]`. | Parser |
 | `E-TUP-5` | Values separated by commas outside parentheses: `let pair = 1, 2`. | New |
-| `E-TYPE-1` | A value whose type is not the written one: declaration, assignment, argument, result, `return`. | Documented |
+| `E-TYPE-1` | A value whose type is not the written one: declaration, assignment, argument, result, `return`, a field given by a spread. The source of a spread or the target of an update that is not an object, a tuple included. | Documented |
 | `E-WHEN-1` | A `when` leaves a possible value unhandled. | Documented |
 | `E-WHEN-3` | A pattern of a `when` cannot match any value of the subject type. | Documented |
 | `E-WHEN-4` | A guard after a pattern. | Parser |
@@ -813,7 +815,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 
 ### 5.18 Types and objects
 
-The documentation is [objects](../documentation/values/objects.md) (the top, "Anonymous objects" without the spread, "Accessing object fields", "Declaring an object type", "Creating an object", "Readonly fields", "Comparing objects"), [equality](../documentation/operations/logical.md#equality), [template strings](../documentation/values/strings.md#template-strings) (how a composite value prints), [declaring types](../documentation/types/declaring-types.md) ("Declaring types", "Anonymous types", "Type aliases", "Creating values of a type") and [structural typing](../documentation/advanced/structural-typing.md) ("Types are constraints", "Supersets", "What is compared", "Copying narrows, referencing does not", "Object literals have exactly the expected fields", "Mutating through a narrower type"). The IR uses [structural records](intermediate-representation.md#structural-records).
+The documentation is [objects](../documentation/values/objects.md) (the top, "Anonymous objects", "Spreading a value", "Updating several fields", "Accessing object fields", "Declaring an object type", "Creating an object", "Readonly fields", "Comparing objects"), [equality](../documentation/operations/logical.md#equality), [template strings](../documentation/values/strings.md#template-strings) (how a composite value prints), [declaring types](../documentation/types/declaring-types.md) ("Declaring types", "Anonymous types", "Type aliases", "Creating values of a type") and [structural typing](../documentation/advanced/structural-typing.md) ("Types are constraints", "Supersets", "What is compared", "Copying narrows, referencing does not", "Object literals have exactly the expected fields", "Mutating through a narrower type"). The IR uses [structural records](intermediate-representation.md#structural-records).
 
 **Accepted.**
 
@@ -836,12 +838,14 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 | `{ name, age = 31 }` | A field written alone is `name = name`: the value is a read of the name, narrowing included, so an unknown name is `E-DECL-1`, a value of another type `E-TYPE-1` and a name given twice `E-OBJ-3`. It mixes with the other fields, with or without a type. |
 | `line == other`, `maybe != origin`, `maybe == none` | One type must accept the other. Equality compares the accepting type's fields deeply. It can establish the presence of an optional and gives no facts about fields. |
 | `console.log(point)`, `"{point}"` | An object is printed as any value, as the IR prints a record: `{ x = 1, y = 2 }`, fields in the order of the type, strings quoted, `none` for an absent field or object. |
+| `{ ...defaults, port = 8080 }` | The spread gives every field of its source by name, a copy as any store makes. The source is any expression of an object type, evaluated once at its place in the written order; an optional is `E-OPT-1` until the facts prove it present, any other value, a tuple included, `E-TYPE-1`. A field written after it, or a later spread, replaces what it gives; a field written before a spread that gives it again is `E-OBJ-8`. With an expected type, each field it gives must be a field of that type (`E-OBJ-1`) and goes there as any value does (`E-TYPE-1`); the others take their default, `none`, or `E-OBJ-2`. Without one, the literal has the fields in the order each first appears, and a value or a spread that replaces a field goes where its type is expected and keeps it. |
+| `settings .= { port = 8080, secure = true }` | On the place that `settings.port = …` accepts: a `mutable` local or a path below one, of an object type that is not a tuple (`E-TYPE-1`), never through a `readonly` field (`E-OBJ-10`), present by the facts (`E-OPT-1`); a `let` or a parameter is `E-DECL-4`. The right side is a literal written in place, the shorthand included: each field of the target (`E-OBJ-1`), once (`E-OBJ-3`), not `readonly` (`E-OBJ-10`), with a value that goes into it; another right side is `E-OBJ-13` from the parser, a spread `E-OBJ-13`. Every value is evaluated first, then the fields are assigned in the written order, so `point .= { x = point.y, y = point.x }` swaps. `{}` does nothing. An update is a statement. |
 
-**Refused with `E-LEVEL-1`.** A type that holds itself, directly or through other types or names (“a recursive type”, level 3), once, where the cycle closes. A generic type and a `type` inside a block (level 2). A `readonly` modifier in a value literal, a method, a `#private` field, a spread and `.=` (`?.` arrived with [section 5.21](#521-safe-access)). A type used as a value, a conversion to an alias of an integer type. A field in a clause is `E-CONTRACT-2`.
+**Refused with `E-LEVEL-1`.** A type that holds itself, directly or through other types or names (“a recursive type”, level 3), once, where the cycle closes. A generic type and a `type` inside a block (level 2). A `readonly` modifier in a value literal, a method, a `#private` field and the spread of a type (`...Parent` in a `type`, level 2). A type used as a value, a conversion to an alias of an integer type. A field in a clause is `E-CONTRACT-2`.
 
 **Refused.** A missing or incompatible field in an existing value gives `E-TYPE-1`. A literal with an extra field gives `E-OBJ-1`. Two objects where neither type accepts the other give `E-CMP-1` for equality and still need a union (`E-LEVEL-1`) for an inferred join. An object that is never `none` beside `none` gives `E-CMP-1`. Ordering objects gives `E-CMP-2`.
 
-**The checked program.** `Type::Object(ObjectId)` names the fields of the type, in `Types`. Each field keeps its name, type, `readonly` flag and the syntax index of any default. The checker alone uses that index. `Checker::accepts` checks a type against another recursively. `goes_into` asks it for a value, and `accepting_type` asks it in both directions for comparisons and joins. A declared name leaves no trace: it is resolved to its type. `ExpressionKind::Object` holds the values in the written order, each with the position of its field in the type, followed by defaults and implicit `none` values as ordinary expressions. `ExpressionKind::Field` reads a field of an expression by its position. `Statement::Assign` names a local and a path of positions, empty for the local itself. The [lowering](lowering.md#3-expressions) writes `record(…)` in the order of the type and reads or assigns a field as a place of its local.
+**The checked program.** `Type::Object(ObjectId)` names the fields of the type, in `Types`. Each field keeps its name, type, `readonly` flag and the syntax index of any default. The checker alone uses that index. `Checker::accepts` checks a type against another recursively. `goes_into` asks it for a value, and `accepting_type` asks it in both directions for comparisons and joins. A declared name leaves no trace: it is resolved to its type. `ExpressionKind::Object` holds its parts in the written order: each value with the position of its field in the type, each spread with its source and the pairs of the position of a field in the source and in the type, followed by defaults and implicit `none` values as ordinary values. `ExpressionKind::Field` reads a field of an expression by its position. `Statement::Assign` names a local and a path of positions, empty for the local itself. The [lowering](lowering.md#3-expressions) writes `record(…)` in the order of the type and reads or assigns a field as a place of its local.
 
 **Where an object takes the path of any other value.** A literal checks each value through `Checker::operand` and `Checker::typed`, as an argument; a field written without a type goes through `Checker::named`, the rule of a declaration. A field read goes through `Checker::present`, the refusal of an operand that may be `none`, so narrowing is the one of a local read. An assignment of a field checks its target as a read, then its value as an assignment of a local of that type, and a compound assignment reads the field it computes from as any compound assignment reads its local. Joins, `none`, optionals of objects and the facts of their presence need no line of their own: `Interval::of_type` gives an object no interval. A declared name and a written type go through `Checker::written_type`. A comparison of objects goes through `Checker::compared` and its rule `comparable`, printing through the checks of any printed value, and the shorthand is a `Member::Field` whose value is its own name, checked by `given_field` as any value. None of the three has a line of its own in the checker nor in the lowering.
 
@@ -869,7 +873,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 - **A default sees the file's functions and types.** An enclosing local, parameter or another field is unknown (`E-DECL-1`). Check the default once where written, against its annotation if present, and silently again at each use.
 - **Refuse a cycle of defaults** where the literal closes it.
 - **A readonly field protects its entire value.** Only a method of its type may change it. Every store here copies, so writability does not affect what goes where.
-- **Spreads, `.=`, `?.`, methods, private fields and block-local type declarations** keep their later-level diagnostics.
+- **Spreads and `.=` (until 10b, below), `?.`, methods, private fields and block-local type declarations** keep their later-level diagnostics.
 
 **Decided while building it.**
 
@@ -897,7 +901,30 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 - **Name a missing field** in `E-TYPE-1`, for example “Expected a `{ name: String, age: Integer }` here, but this `{ name: String }` has no `age`”.
 - **Unions of objects, generic constraints, `use`, references and methods** remain outside this slice.
 
-**Still missing.** Only a local has a place in the facts. An optional field stays optional after a test (`if line.start is not none { line.start.x }` gives `E-OPT-1`). Private fields, spreads, `.=`, fields in clauses and writes through a narrower parameter also wait for later slices.
+**Spreads and updates (10b). Decided by Fable on 2026-12-20.**
+
+- **`...source` gives every field of the type of `source`, by name.** The source is any expression of an object type, evaluated once at its place in the written order, and each field is copied as a store copies it. An optional source is `E-OPT-1` unless the facts prove it present; a tuple or any other value is `E-TYPE-1`.
+- **A field written after a spread replaces the one it gives, and a later spread the fields of an earlier one.** A field written before a spread that gives it again is an error, `E-OBJ-8`, the code of the previous implementation. A source whose every field is replaced is still evaluated.
+- **With an expected type**, every field that a spread gives is a field of that type (`E-OBJ-1`, even through the spread), with a value that goes there as any value goes there. The fields that neither a spread nor the literal gives follow the rule of a literal: the default, `none` for an optional, else `E-OBJ-2`.
+- **Without an expected type**, the literal has the fields of the first spread in their order, then each new field where it first appears. A written field that replaces a field of a spread goes where the type of that field is expected, and keeps that type.
+- **A source is evaluated once, and its fields are read from it.** `ExpressionKind::Object` holds `ObjectPart::Spread`: the source and the pairs "position in the source, position in the literal". The lowering reads the source as a place, a local where it is and any other expression in a temporary, and each field is the operand `source.field`. Chosen over holding the source in an unnamed local in the checker: that way, the values written before the spread would need unnamed locals too, to keep the written order, and the literal a `do` block; this way costs one variant of the part, about ten lines in the lowering, and no code to keep the order, which `record` already keeps.
+- **`target .= { field = value, … }`** takes the place that an assignment of a field accepts, of an object type and not a tuple, never through a `readonly` field, present by the facts when optional. The right side is an object literal written in place, without a type name and without a spread; the shorthand is allowed. Each field exists in the type of the target (`E-OBJ-1`), is written once (`E-OBJ-3`), is not `readonly` (`E-OBJ-10`), and its value goes where the type of the field is expected. `{}` is accepted and does nothing.
+- **Every value is evaluated first, from left to right, then the fields are assigned in the written order.** For the facts, an update is these assignments of a field, one after the other, which write no fact.
+- **In the checked program, an update is the statements that exist**: a `do` block, used as a statement, that declares each value in an unnamed local of the type of its field, then holds one `Statement::Assign` per field. The IR has each value in a temporary, then `target.field = %n`, and nothing else. An update is a statement: where a value is expected it is refused as any assignment is.
+- **Not in this task**: the spread of a type in a `type` declaration, a spread in a tuple, an array or a call, `mutates`.
+
+**Decided while building it.**
+
+- **The fields of a literal are checked by one function**, `given_field`, for a literal and for an update: an update is a literal whose expected type is the type of its target, without defaults. Each field of an update then goes through `writable_path`, the check of `target.field = value`, which gives its path. A spread checks each field it gives as the value `source.field` through `Checker::typed`, the check of any value that goes where a type is expected.
+- **`.=` assigns fields**, so its target is checked as the target of a field assignment even when it is a local alone: `fixed .= { x = 2 }` on a `let` is `E-DECL-4`, and the target is read, so the facts narrow it as they narrow `fixed.x`.
+- **The fields that a spread gives to a literal without a type** are plain: no default and not `readonly`, as the fields that a value gives.
+- **A spread of a source with an error gives every field**, so that the literal does not also report them missing.
+- **The source and the target that are not objects** say so with one message, `Checker::object_of`: “`count` is an `Integer`, which has no fields: `...` takes an object”.
+- **An unknown field of `.=` is `E-OBJ-1`**, as in any literal; the previous implementation said `E-OBJ-5`. A field after a spread with another type, and a source that is not an object, are `E-TYPE-1`, where the previous implementation had `E-OBJ-7` and `E-OBJ-9`.
+- **Unnamed locals never clash**: `Body::declare` checks a name already declared in the scope only for a named local, so that an update holds several values in one scope.
+- **A source that a later value of the literal assigns is copied once**, whole, into a temporary, by the rule that copies any operand that a later operand assigns.
+
+**Still missing.** Only a local has a place in the facts. An optional field stays optional after a test (`if line.start is not none { line.start.x }` gives `E-OPT-1`). Private fields, the spread of a type, fields in clauses and writes through a narrower parameter also wait for later slices.
 
 ### 5.19 Tuples
 

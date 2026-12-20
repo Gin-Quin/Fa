@@ -1,0 +1,6 @@
+type Point = { x: Integer, y: Integer }
+type Named = { name: String, x: Integer }
+let point = Point { x = 1, y = 2 }
+let named = Named { name = "a", x = 3 }
+let both = { ...point, ...named }
+console.log(both)

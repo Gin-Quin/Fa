@@ -1,0 +1,9 @@
+type Point = { x: Integer, y: Integer }
+function origin = (): Point => Point { x = 0, y = 0 }
+function noisy = (value: Integer): Integer => {
+	console.log(value)
+	value
+}
+let point = { z = noisy(1), ...origin(), y = noisy(2) }
+let replaced: Point = { ...origin(), x = 1, y = 2 }
+console.log(point, replaced)

@@ -1,0 +1,8 @@
+type Settings = { host = "localhost", port: Integer, label: String?, secure = false }
+let partial = { port = 8080, secure = true }
+let settings: Settings = { ...partial }
+console.log(settings)
+let named: Settings = { ...partial, label = "main" }
+console.log(named)
+-- prints: { host = "localhost", port = 8080, label = none, secure = true }
+-- prints: { host = "localhost", port = 8080, label = "main", secure = true }

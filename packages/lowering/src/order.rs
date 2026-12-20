@@ -10,7 +10,7 @@ pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
 		Integer(_) | Float(_) | Boolean(_) | String(_) | None | Local(_) => false,
 		Negate { operand, .. } | Not(operand) | ToFloat(operand) => changes(operand),
 		Field { object, .. } => changes(object),
-		Object(fields) => fields.iter().any(|(_, value)| changes(value)),
+		Object(parts) => parts.iter().any(|part| changes(part.evaluated())),
 		Arithmetic { left, right, .. }
 		| Concatenate { left, right }
 		| And { left, right }

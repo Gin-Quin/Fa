@@ -174,7 +174,8 @@ impl<'tree> Body<'tree> {
 	}
 
 	/// Declares a local in the innermost scope, or gives the local of the same name that this
-	/// scope already has. An integer or a `Boolean` parameter holds any value of its type.
+	/// scope already has: unnamed locals never clash. An integer or a `Boolean` parameter holds
+	/// any value of its type.
 	pub fn declare(
 		&mut self,
 		name: &'tree str,
@@ -182,7 +183,9 @@ impl<'tree> Body<'tree> {
 		kind: LocalKind,
 		value_type: Option<Type>,
 	) -> Result<LocalId, LocalId> {
-		if let Some(existing) = self.in_innermost_scope(name) {
+		if !name.is_empty()
+			&& let Some(existing) = self.in_innermost_scope(name)
+		{
 			return Err(existing);
 		}
 		let local = LocalId(self.locals.len() as u32);

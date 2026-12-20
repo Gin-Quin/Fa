@@ -1,0 +1,8 @@
+-- The parser refuses a right side of `.=` that is not an object literal written in place:
+-- a name, or a literal that writes its type.
+type Settings = { port: Integer }
+mutable settings = Settings { port = 1 }
+let patch = { port = 2 }
+settings .= patch -- error: E-OBJ-13
+settings .= Settings { port = 3 } -- error: E-OBJ-13
+console.log(settings)

@@ -716,8 +716,8 @@ pub fn refused_in_contract<'signature>(
 }
 
 /// A member of an object literal or of an object type: `name = value`, `name: Type` or
-/// `name: Type = value`, or a refusal. The shorthand `name` is `name = name`: the name is its own
-/// value.
+/// `name: Type = value`, a spread `...source`, or a refusal. The shorthand `name` is
+/// `name = name`: the name is its own value.
 pub enum Member {
 	Field {
 		readonly: bool,
@@ -725,6 +725,7 @@ pub enum Member {
 		type_expression: Option<usize>,
 		value: Option<usize>,
 	},
+	Spread(usize),
 	Later(Later),
 	Invalid,
 }
@@ -747,6 +748,7 @@ pub fn member(tree: &TypedSyntaxTree, index: usize) -> Member {
 			_ => Member::Later(later("a computed field name", 1)),
 		},
 		Node::Identifier { name } => field(tree, readonly, *name, None, Some(index)),
+		Node::Spread { right } if !readonly => Member::Spread(*right),
 		Node::Function { .. } => Member::Later(later("a method", 2)),
 		Node::Invalid => Member::Invalid,
 		other => Member::Later(later_construct(other)),

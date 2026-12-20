@@ -1,0 +1,2 @@
+let count = 3
+let spread = { ...count } -- error: E-TYPE-1

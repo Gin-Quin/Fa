@@ -1,0 +1,18 @@
+type Counter = { count: Integer, last: Integer }
+type Totals = { even: Counter, odd: Counter }
+mutable totals = Totals { even = { count = 0, last = 0 }, odd = { count = 0, last = 0 } }
+for step in 0..5 {
+	if step %% 2 == 0 {
+		totals.even .= { count = totals.even.count + 1, last = step }
+	} else {
+		totals.odd .= { last = step, count = totals.odd.count + 1 }
+	}
+}
+console.log(totals)
+mutable point = { x = 1, y = 2 }
+for _ in 0..3 {
+	point .= { x = point.y, y = point.x + point.y }
+}
+console.log(point)
+-- prints: { even = { count = 3, last = 4 }, odd = { count = 2, last = 3 } }
+-- prints: { x = 5, y = 8 }

@@ -1,0 +1,24 @@
+type Build = { minify: Boolean, level: Integer }
+type Settings = { port: Integer, build: Build }
+mutable source = Settings { port = 80, build = { minify = true, level = 1 } }
+let spread = { ...source, label = "copy" }
+source.port = 8080
+source.build.level = 2
+source .= { build = { minify = false, level = 3 } }
+console.log(spread)
+console.log(source)
+mutable during = Settings { port = 1, build = { minify = true, level = 1 } }
+let taken = {
+	...during
+	label = do {
+		during.port = 2
+		during.build.level = 5
+		"taken"
+	}
+}
+console.log(taken)
+console.log(during)
+-- prints: { port = 80, build = { minify = true, level = 1 }, label = "copy" }
+-- prints: { port = 8080, build = { minify = false, level = 3 } }
+-- prints: { port = 1, build = { minify = true, level = 1 }, label = "taken" }
+-- prints: { port = 2, build = { minify = true, level = 5 } }

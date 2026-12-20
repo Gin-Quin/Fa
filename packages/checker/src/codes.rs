@@ -151,8 +151,12 @@ pub const FIELD_GIVEN_TWICE: &str = "E-OBJ-3";
 pub const UNKNOWN_MEMBER: &str = "E-OBJ-5";
 /// An object type called like a function: `Point(3, 4)`.
 pub const CONSTRUCTOR_CALL: &str = "E-OBJ-6";
+/// A field written before a spread that gives it again.
+pub const WRITTEN_BEFORE_SPREAD: &str = "E-OBJ-8";
 /// An assignment to or through a readonly field.
 pub const READONLY_FIELD: &str = "E-OBJ-10";
+/// A right side of `.=` that is not an object literal written in place: a spread.
+pub const UPDATE_NOT_IN_PLACE: &str = "E-OBJ-13";
 /// A block that holds fields, as braces after `=>`: `=> { x = 0, y = 0 }`.
 pub const BLOCK_OF_FIELDS: &str = "E-OBJ-14";
 /// A type name that does not exist.

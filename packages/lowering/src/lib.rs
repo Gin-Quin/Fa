@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::mem;
 
 use fa_checker::checked::{
-	self, ArithmeticOperator, ComparisonOperator, Expression, ExpressionKind, Target, TemplatePart,
-	Type,
+	self, ArithmeticOperator, ComparisonOperator, Expression, ExpressionKind, ObjectPart, Target,
+	TemplatePart, Type,
 };
 use fa_checker::{SourceMap, SourceSpan};
 use fa_ir::{
@@ -662,15 +662,26 @@ impl Builder<'_> {
 		self.write(destination, value_type, read)
 	}
 
-	/// `record(…)`: the values in the written order, then each in the order of its field.
-	fn record(&mut self, fields: &[(usize, Expression)]) -> Value {
-		let mut operands = Vec::with_capacity(fields.len());
-		let mut remaining = fields;
-		while let Some(((position, value), rest)) = remaining.split_first() {
-			operands.push((
-				*position,
-				self.before(value, rest.iter().map(|(_, next)| next)),
-			));
+	/// `record(…)`: the values and the sources of the spreads in the written order, then each
+	/// operand in the order of its field. A spread reads each field of its source in place.
+	fn record(&mut self, parts: &[ObjectPart]) -> Value {
+		let mut operands = Vec::with_capacity(parts.len());
+		let mut remaining = parts;
+		while let Some((part, rest)) = remaining.split_first() {
+			let operand = self.before(part.evaluated(), rest.iter().map(ObjectPart::evaluated));
+			match (part, operand) {
+				(ObjectPart::Value(position, _), operand) => operands.push((*position, operand)),
+				(ObjectPart::Spread(_, fields), Operand::Place(source)) => {
+					operands.extend(fields.iter().map(|&(from, to)| {
+						let mut field = source.clone();
+						field.path.push(from);
+						(to, Operand::Place(field))
+					}));
+				}
+				(ObjectPart::Spread(..), Operand::Constant(_)) => {
+					unreachable!("an object is never a constant")
+				}
+			}
 			remaining = rest;
 		}
 		operands.sort_by_key(|(position, _)| *position);

@@ -1,0 +1,4 @@
+type Settings = { port: Integer }
+let defaults = Settings { port = 1 }
+let typed: Settings = { ...defaults, port = "x" } -- error: E-TYPE-1
+let untyped = { ...defaults, port = "x" } -- error: E-TYPE-1

@@ -1,0 +1,12 @@
+-- The source of a spread is an object: an optional is `E-OPT-1` until a test proves it present,
+-- and a value of another type, a tuple included, is `E-TYPE-1`.
+type Point = { x: Integer, y: Integer }
+let point = Point { x = 1, y = 2 }
+let maybe = if point.x > 0 { point } else { none }
+let fromOptional = { ...maybe } -- error: E-OPT-1
+let count = 3
+let fromInteger = { ...count } -- error: E-TYPE-1
+let pair = (1, 2)
+let fromTuple = { ...pair } -- error: E-TYPE-1
+let fromString: Point = { ...("x"), y = 1 } -- error: E-TYPE-1
+console.log(fromOptional, fromInteger, fromTuple, fromString)

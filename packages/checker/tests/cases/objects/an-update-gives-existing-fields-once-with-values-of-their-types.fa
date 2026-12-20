@@ -1,0 +1,23 @@
+-- The right side of `.=` is a literal written in place: each name is a field of the target
+-- (`E-OBJ-1`), given once (`E-OBJ-3`), with a value that goes into the field (`E-TYPE-1`), as
+-- in `target.field = value`. The shorthand is allowed, `{}` is accepted, a spread is not
+-- (`E-OBJ-13`).
+type Settings = { host: String, port: UInt16, secure: Boolean }
+mutable settings = Settings { host = "example.com", port = 80, secure = false }
+let other = settings
+let port: UInt16 = 8080
+settings .= { port = 8080, secure = true }
+settings .= { port }
+settings .= {}
+settings .= { port = 70000 } -- error: E-NUM-6
+settings .= { path = "/" } -- error: E-OBJ-1
+settings .= { port = 1, port = 2 } -- error: E-OBJ-3
+settings .= { host = 1 } -- error: E-TYPE-1
+settings .= { ...other } -- error: E-OBJ-13
+settings .= { ...other, port = 1 } -- error: E-OBJ-13
+for step in 0..3 {
+	settings .= { secure = step } -- error: E-TYPE-1
+	settings .= { secure = not settings.secure }
+}
+let value = (settings .= { port = 1 }) -- error: E-LEVEL-1
+console.log(settings, value)

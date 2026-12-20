@@ -1,0 +1,26 @@
+-- `...source` gives every field of an object, by name: a local, a field, a call, a literal, an
+-- optional that a test proves present. A field written after it replaces the one it gives, and a
+-- later spread replaces the fields of an earlier one. Without an expected type, the literal has
+-- the fields of the spreads and the values where each first appears, with their types.
+type Point = { x: Integer, y: Integer }
+type Line = { start: Point, end: Point }
+function origin = (): Point => Point { x = 0, y = 0 }
+let point = Point { x = 1, y = 2 }
+let line = Line { start = point, end = { ...point, y = 3 } }
+let moved: Point = { ...point, x = 5 }
+let fromField = Point { ...line.end }
+let fromCall: Point = { ...origin(), y = 1 }
+let fromLiteral: Point = { ...{ x = 1, y = 2 } }
+let twice: Point = { ...point, ...origin() }
+let everyFieldReplaced: Point = { ...origin(), x = 1, y = 2 }
+let wider = { ...point, z = 3 }
+let narrow: Int8 = 4
+let replacedByNarrower = { ...point, x = narrow }
+let first = { z = 0, ...point }
+let maybe = if point.x > 0 { point } else { none }
+if maybe is not none {
+	let present = { ...maybe }
+	console.log(present)
+}
+let x: Integer = wider.x + wider.z + replacedByNarrower.x + first.z
+console.log(line, moved, fromField, fromCall, fromLiteral, twice, everyFieldReplaced, x)

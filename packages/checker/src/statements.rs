@@ -1,13 +1,13 @@
 //! Statements and blocks: declarations, assignments, loops, `return`, `assert`, and the code
 //! that never completes, which is checked and then left out.
 
-use fa_parser::Name;
 use fa_parser::nodes::CompoundOperator;
+use fa_parser::{Name, SourceSpan};
 
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	ArithmeticOperator, Block, Body as CheckedBody, ExpressionKind, IntegerBase, LocalId, Range,
-	Statement, Type,
+	ArithmeticOperator, Block, Body as CheckedBody, Expression, ExpressionKind, IntegerBase,
+	LocalId, Range, Statement, Type,
 };
 use crate::codes;
 use crate::facts::{Condition, Facts, Side};
@@ -638,12 +638,16 @@ fn assignment<'tree>(
 	operator: Option<CompoundOperator>,
 	value: usize,
 ) -> Checked {
-	let mut place = assigned_place(checker, body, target);
-	let operator = operator.map(|operator| compound_operator(checker, index, operator));
+	let is_update = operator == Some(CompoundOperator::Update);
+	let mut place = assigned_place(checker, body, target, is_update);
+	if is_update {
+		let span = checker.span(index);
+		return update(checker, body, place?, value, span);
+	}
 	let wants = place
 		.as_ref()
 		.map_or(Wants::Value, |place| Wants::Type(place.value_type));
-	let value = match operator {
+	let value = match operator.map(arithmetic_operator) {
 		None => checker.operand(body, value, wants)?,
 		Some(operator) => {
 			// `a += b` reads `a` before `b`.
@@ -653,7 +657,7 @@ fn assignment<'tree>(
 				read.or_else(|| checker.local_value(body, place.local, span))
 			});
 			let right = checker.operand(body, value, Wants::Operand)?;
-			let result = checker.binary(body, operator?, current?, right, wants)?;
+			let result = checker.binary(body, operator, current?, right, wants)?;
 			checker.typed(body, result, wants, false)?
 		}
 	};
@@ -679,44 +683,101 @@ fn assignment<'tree>(
 	))
 }
 
+/// `target .= { field = value, … }`: each value checked as in a literal of the type of the
+/// target and held in an unnamed local, then each field assigned in the written order, as
+/// `target.field = value` assigns it.
+fn update<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	place: AssignedPlace,
+	value: usize,
+	span: SourceSpan,
+) -> Checked {
+	// the parser refuses any other right side
+	let View::Object(members) = syntax::view(checker.tree, value) else {
+		return None;
+	};
+	let target = place.read?;
+	let object = checker.object_of(&target, ".=")?;
+	checker.nested(span, 1, |checker| {
+		let fields = checker.updated_fields(body, object, members)?;
+		let paths: Vec<Option<Vec<usize>>> = fields
+			.iter()
+			.map(|(position, value)| {
+				let field = checker.field_at(target.clone(), object, *position, value.span());
+				checker.writable_path(&field.expression)
+			})
+			.collect();
+		let paths: Vec<Vec<usize>> = paths.into_iter().collect::<Option<_>>()?;
+		let mut statements = Vec::with_capacity(2 * fields.len());
+		let mut assignments = Vec::with_capacity(fields.len());
+		let mut effects = Effects::NONE;
+		for ((position, value), path) in fields.into_iter().zip(paths) {
+			let value_type = checker.types.fields(object)[position].value_type;
+			let value_span = value.span();
+			let held = body.temporary(value_span, value_type)?;
+			let (declaration, declared) = initialize(checker, body, held, value, None);
+			statements.push(declaration);
+			effects = effects.then(declared);
+			assignments.push(Statement::Assign {
+				local: place.local,
+				path,
+				value: Expression {
+					kind: ExpressionKind::Local(held),
+					value_type,
+					span: value_span,
+				},
+			});
+		}
+		statements.append(&mut assignments);
+		let kind = ExpressionKind::Do(Block {
+			statements,
+			result: None,
+		});
+		let update = Expression {
+			kind,
+			value_type: Type::Void,
+			span,
+		};
+		Some((Statement::Expression(update), effects))
+	})
+}
+
 /// What an assignment changes: a `mutable` local, or a field below one.
 struct AssignedPlace {
 	local: LocalId,
 	path: Vec<usize>,
 	value_type: Type,
-	/// The read of a field, which a compound assignment uses.
+	/// The read of a field, which a compound assignment and an update use.
 	read: Option<Value>,
 }
 
-fn compound_operator(
-	checker: &mut Checker<'_>,
-	index: usize,
-	operator: CompoundOperator,
-) -> Option<ArithmeticOperator> {
-	let construct = match operator {
-		CompoundOperator::Add => return Some(ArithmeticOperator::Add),
-		CompoundOperator::Subtract => return Some(ArithmeticOperator::Subtract),
-		CompoundOperator::Multiply => return Some(ArithmeticOperator::Multiply),
-		CompoundOperator::IntegerDivide => return Some(ArithmeticOperator::FloorDivide),
-		CompoundOperator::Remainder => return Some(ArithmeticOperator::FloorRemainder),
-		CompoundOperator::Power => return Some(ArithmeticOperator::Power),
-		CompoundOperator::Divide => return Some(ArithmeticOperator::Divide),
-		CompoundOperator::Update => "`.=`",
-	};
-	checker.later(later(construct, 1), checker.span(index));
-	None
+/// The operation of `a op= b`. `.=` is an update, which `assignment` checks first.
+fn arithmetic_operator(operator: CompoundOperator) -> ArithmeticOperator {
+	match operator {
+		CompoundOperator::Add => ArithmeticOperator::Add,
+		CompoundOperator::Subtract => ArithmeticOperator::Subtract,
+		CompoundOperator::Multiply => ArithmeticOperator::Multiply,
+		CompoundOperator::IntegerDivide => ArithmeticOperator::FloorDivide,
+		CompoundOperator::Remainder => ArithmeticOperator::FloorRemainder,
+		CompoundOperator::Power => ArithmeticOperator::Power,
+		CompoundOperator::Divide => ArithmeticOperator::Divide,
+		CompoundOperator::Update => unreachable!("`.=` is an update"),
+	}
 }
 
 /// The place that an assignment changes: a `mutable` local, or a field below one, since
-/// immutability is deep. A local without type is silent.
+/// immutability is deep. An update assigns fields of its target. A local without type is
+/// silent.
 fn assigned_place<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
 	target: usize,
+	is_update: bool,
 ) -> Option<AssignedPlace> {
 	let span = checker.span(target);
 	let root = syntax::place_root(checker.tree, target);
-	let is_field = root != syntax::ungrouped(checker.tree, target);
+	let is_field = is_update || root != syntax::ungrouped(checker.tree, target);
 	let name = match syntax::view(checker.tree, root) {
 		View::Name(name) => checker.text(name),
 		View::Invalid => return None,

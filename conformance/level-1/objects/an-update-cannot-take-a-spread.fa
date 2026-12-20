@@ -1,0 +1,4 @@
+type Settings = { port: Integer }
+mutable settings = Settings { port = 1 }
+let patch = { port = 2 }
+settings .= { ...patch } -- error: E-OBJ-13

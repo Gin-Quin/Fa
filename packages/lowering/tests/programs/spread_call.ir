@@ -1,0 +1,22 @@
+file "spread_call.fa"
+entry %entry
+
+function origin(): { x: Int53, y: Int53 } {
+	local %0: { x: Int53, y: Int53 } = record(0, 0)
+	return %0
+}
+
+function noisy(value: Int53): Int53 {
+	call console.log(value)
+	return value
+}
+
+function %entry(): Void {
+	local %0: Int53 = call noisy(1)
+	local %1: { x: Int53, y: Int53 } = call origin()
+	local %2: Int53 = call noisy(2)
+	local point: { z: Int53, x: Int53, y: Int53 } = record(%0, %1.x, %2)
+	local %3: { x: Int53, y: Int53 } = call origin()
+	local replaced: { x: Int53, y: Int53 } = record(1, 2)
+	call console.log(point, replaced)
+}

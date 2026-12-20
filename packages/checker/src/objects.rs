@@ -4,7 +4,9 @@
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
-use crate::checked::{Expression, ExpressionKind, Field, MAXIMUM_DEPTH, ObjectId, Type};
+use crate::checked::{
+	Expression, ExpressionKind, Field, MAXIMUM_DEPTH, ObjectId, ObjectPart, Type,
+};
 use crate::codes;
 use crate::scopes::{Body, Rehearsal, ReturnRule};
 use crate::syntax::{self, Member, Step, View, later};
@@ -113,6 +115,10 @@ impl<'tree> Checker<'tree> {
 				value,
 				readonly,
 			} => (name, type_expression, value, readonly),
+			Member::Spread(_) => {
+				self.later(later("the spread of a type", 2), span);
+				return None;
+			}
 			Member::Later(construct) => {
 				self.later(construct, span);
 				return None;
@@ -232,16 +238,18 @@ impl<'tree> Checker<'tree> {
 				_ => None,
 			},
 		};
-		let mut literal = Literal {
-			names: Vec::with_capacity(members.len()),
-			positions: Vec::with_capacity(members.len()),
-			expected: expected.map(|object| self.types.fields(object).to_vec()),
-			given: Some(Vec::with_capacity(members.len())),
-			fields: Vec::with_capacity(members.len()),
-			effects: Effects::NONE,
-		};
+		let fields = expected.map(|object| self.types.fields(object).to_vec());
+		let mut literal = Literal::new(fields, members.len());
 		for &member in members {
-			if self.given_field(body, member, &mut literal).is_none() {
+			let given = match syntax::member(self.tree, member) {
+				Member::Spread(source) => {
+					self.spread(body, source, self.span(member), &mut literal)
+				}
+				_ => self
+					.given_field(body, member, &mut literal)
+					.map(|(position, value)| literal.give_value(position, value)),
+			};
+			if given.is_none() {
 				literal.given = None;
 			}
 		}
@@ -286,13 +294,133 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// One `name = value` of a literal, checked against its field when the type is known.
+	/// `...source`: each field of an object gives the field of its name, as a value written there
+	/// would, and replaces what an earlier spread gives. A field written before it is an error.
+	fn spread(
+		&mut self,
+		body: &mut Body<'tree>,
+		source: usize,
+		span: SourceSpan,
+		literal: &mut Literal<'tree>,
+	) -> Option<()> {
+		let source = self.operand(body, source, Wants::Value);
+		let object = source
+			.as_ref()
+			.and_then(|source| self.object_of(source, "..."));
+		let (Some(source), Some(object)) = (source, object) else {
+			// a source with an error may give any field
+			literal.positions = (0..literal.known().len()).collect();
+			return None;
+		};
+		let mut fields = Vec::new();
+		let mut valid = true;
+		for (from, field) in self.types.fields(object).to_vec().into_iter().enumerate() {
+			let name = field.name;
+			if literal.names.iter().any(|written| *written == name) {
+				self.error(
+					codes::WRITTEN_BEFORE_SPREAD,
+					format!(
+						"`{name}` is written before this spread, which replaces it: write it after the spread"
+					),
+					span,
+				);
+				valid = false;
+				continue;
+			}
+			let known = Field::find(literal.known(), &name);
+			let to = match known.map(|(to, known)| (to, known.value_type)) {
+				Some((to, expected)) => {
+					let read = self.field_at(source.clone(), object, from, span);
+					valid &= self
+						.typed(body, read, Wants::Type(expected), false)
+						.is_some();
+					to
+				}
+				None if literal.expected.is_none() => {
+					literal.fields.push(Field::new(name, field.value_type));
+					literal.fields.len() - 1
+				}
+				None => {
+					self.error(
+						codes::UNKNOWN_FIELD_GIVEN,
+						format!(
+							"The spread gives `{name}`, which this type does not have: copy the source into a value of a type without it first"
+						),
+						span,
+					);
+					valid = false;
+					continue;
+				}
+			};
+			if !literal.positions.contains(&to) {
+				literal.positions.push(to);
+			}
+			fields.push((from, to));
+		}
+		literal.give(
+			ObjectPart::Spread(source.expression, fields),
+			source.effects,
+		);
+		valid.then_some(())
+	}
+
+	/// The object type of the source of a spread or of the target of `.=`: a value present by the
+	/// facts, of an object type that is not a tuple.
+	pub fn object_of(&mut self, value: &Value, operator: &str) -> Option<ObjectId> {
+		self.present(value, operator)?;
+		match value.value_type() {
+			Type::Object(object) if !self.types.is_tuple(object) => Some(object),
+			other => {
+				let message = format!(
+					"{} is {}, which has no fields: `{operator}` takes an object",
+					self.subject(value.span()),
+					self.describe(other)
+				);
+				self.error(codes::TYPE_MISMATCH, message, value.span());
+				None
+			}
+		}
+	}
+
+	/// The values that `.=` assigns to the fields of an object of type `object`, in the written
+	/// order: each checked as a value of a literal of that type. A spread is refused.
+	pub fn updated_fields(
+		&mut self,
+		body: &mut Body<'tree>,
+		object: ObjectId,
+		members: &'tree [usize],
+	) -> Option<Vec<(usize, Value)>> {
+		let fields = self.types.fields(object).to_vec();
+		let mut literal = Literal::new(Some(fields), members.len());
+		let mut updated = Some(Vec::with_capacity(members.len()));
+		for &member in members {
+			let given = match syntax::member(self.tree, member) {
+				Member::Spread(_) => {
+					self.error(
+						codes::UPDATE_NOT_IN_PLACE,
+						"`.=` takes fields written in place, not a spread: assign a new object, like `settings = { ...other, port = 8080 }`",
+						self.span(member),
+					);
+					None
+				}
+				_ => self.given_field(body, member, &mut literal),
+			};
+			match (given, &mut updated) {
+				(Some(field), Some(updated)) => updated.push(field),
+				_ => updated = None,
+			}
+		}
+		updated
+	}
+
+	/// One `name = value` of a literal, checked against its field when the type is known or an
+	/// earlier spread gives it: the position of its field and its value.
 	fn given_field(
 		&mut self,
 		body: &mut Body<'tree>,
 		member: usize,
 		literal: &mut Literal<'tree>,
-	) -> Option<()> {
+	) -> Option<(usize, Value)> {
 		let span = self.span(member);
 		let (name, type_expression, value) = match syntax::member(self.tree, member) {
 			Member::Field { readonly: true, .. } => {
@@ -318,16 +446,16 @@ impl<'tree> Checker<'tree> {
 				self.later(construct, span);
 				return None;
 			}
-			Member::Invalid => return None,
+			Member::Spread(_) | Member::Invalid => return None,
 		};
 		let text = self.text(name);
 		let is_repeated = literal.names.contains(&text);
 		literal.names.push(text);
-		// with a type, the position and the type of the field, if the type has it
-		let field = match &literal.expected {
-			Some(fields) => Field::find(fields, text)
-				.map(|(position, field)| Some((position, field.value_type))),
-			None => Some(None),
+		// the position and the type of the field, if the type or an earlier spread has it
+		let field = match Field::find(literal.known(), text) {
+			Some((position, field)) => Some(Some((position, field.value_type))),
+			None if literal.expected.is_none() => Some(None),
+			None => None,
 		};
 		let Some(field) = field.filter(|_| !is_repeated) else {
 			// the value is still checked, for its own errors
@@ -363,8 +491,7 @@ impl<'tree> Checker<'tree> {
 				(literal.fields.len() - 1, value)
 			}
 		};
-		literal.give(position, checked);
-		Some(())
+		Some((position, checked))
 	}
 
 	/// After the written values, take defaults in field order, then `none` for an
@@ -389,7 +516,7 @@ impl<'tree> Checker<'tree> {
 				missing.push(format!("`{}`", field.name));
 				continue;
 			};
-			literal.give(position, value);
+			literal.give_value(position, value);
 		}
 		if missing.is_empty() {
 			return Some(object);
@@ -604,20 +731,51 @@ struct Literal<'tree> {
 	names: Vec<&'tree str>,
 	/// The fields of the type, when it is known.
 	expected: Option<Vec<Field>>,
-	/// The positions of the fields of the type that the literal names.
+	/// The positions of the fields that a value or a spread gives.
 	positions: Vec<usize>,
-	/// The values given, each with the position of its field, or `None` after an error.
-	given: Option<Vec<(usize, Expression)>>,
-	/// Without a type, the fields that the values give.
+	/// The parts given, or `None` after an error.
+	given: Option<Vec<ObjectPart>>,
+	/// Without a type, the fields that the values and the spreads give.
 	fields: Vec<Field>,
 	effects: Effects,
 }
 
 impl Literal<'_> {
-	fn give(&mut self, position: usize, value: Value) {
-		self.effects = self.effects.then(value.effects);
-		if let Some(given) = &mut self.given {
-			given.push((position, value.expression));
+	fn new(expected: Option<Vec<Field>>, capacity: usize) -> Self {
+		Literal {
+			names: Vec::with_capacity(capacity),
+			expected,
+			positions: Vec::with_capacity(capacity),
+			given: Some(Vec::with_capacity(capacity)),
+			fields: Vec::with_capacity(capacity),
+			effects: Effects::NONE,
 		}
+	}
+
+	/// The fields known so far: those of the type, or else those given.
+	fn known(&self) -> &[Field] {
+		self.expected.as_deref().unwrap_or(&self.fields)
+	}
+
+	fn give_value(&mut self, position: usize, value: Value) {
+		self.give(ObjectPart::Value(position, value.expression), value.effects);
+	}
+
+	/// A part replaces the fields that an earlier spread gives.
+	fn give(&mut self, part: ObjectPart, effects: Effects) {
+		self.effects = self.effects.then(effects);
+		let Some(given) = &mut self.given else {
+			return;
+		};
+		let gives = |position: usize| match &part {
+			ObjectPart::Value(given, _) => *given == position,
+			ObjectPart::Spread(_, fields) => fields.iter().any(|&(_, to)| to == position),
+		};
+		for earlier in given.iter_mut() {
+			if let ObjectPart::Spread(_, fields) = earlier {
+				fields.retain(|&(_, to)| !gives(to));
+			}
+		}
+		given.push(part);
 	}
 }

@@ -1,0 +1,3 @@
+type Settings = { port: Integer }
+let defaults = Settings { port = 1 }
+let custom: Settings = { port = 2, ...defaults } -- error: E-OBJ-8

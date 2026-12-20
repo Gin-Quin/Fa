@@ -1,0 +1,18 @@
+-- With an expected type, every field that a spread gives is a field of that type (`E-OBJ-1`),
+-- whose value goes there as any value does (`E-TYPE-1`). The fields that neither a spread nor
+-- the literal gives take their default, `none` for an optional, else `E-OBJ-2`.
+type Point = { x: Integer, y: Integer }
+type Settings = { port: Integer, host = "localhost", label: String? }
+type Labeled = { port: String }
+let point = Point { x = 1, y = 2 }
+let wider = { x = 1, y = 2, z = 3 }
+let narrower = { x = 1 }
+let small: Int8 = 1
+let fewer: Point = { ...wider } -- error: E-OBJ-1
+let missing: Point = { ...narrower } -- error: E-OBJ-2
+let completed: Point = { ...narrower, y = 2 }
+let fits: Point = { ...{ x = small, y = small } }
+let defaults: Settings = { ...{ port = 80 } }
+let wrong: Settings = { ...Labeled { port = "80" } } -- error: E-TYPE-1
+let optional: Settings = { ...{ port = 80, label = "a" } }
+console.log(point, fewer, missing, completed, fits, defaults, wrong, optional)

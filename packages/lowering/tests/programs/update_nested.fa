@@ -1,0 +1,6 @@
+type Build = { minify: Boolean, level: Integer }
+type Settings = { port: Integer, build: Build }
+mutable settings = Settings { port = 80, build = { minify = true, level = 1 } }
+settings.build .= { minify = false }
+settings .= {}
+console.log(settings)

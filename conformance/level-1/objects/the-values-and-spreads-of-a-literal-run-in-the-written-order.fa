@@ -1,0 +1,26 @@
+type Point = { x: Integer, y: Integer }
+function noisy = (label: String, value: Integer): Integer => {
+	console.log(label)
+	value
+}
+function point = (label: String): Point => {
+	console.log(label)
+	Point { x = 1, y = 2 }
+}
+let mixed = { z = noisy("z", 3), ...point("first"), y = noisy("y", 4) }
+console.log(mixed)
+let replaced: Point = { ...point("replaced"), x = noisy("x", 5), y = noisy("y", 6) }
+console.log(replaced)
+let later = { ...point("earlier"), ...{ x = noisy("later x", 7) } }
+console.log(later)
+-- prints: z
+-- prints: first
+-- prints: y
+-- prints: { z = 3, x = 1, y = 4 }
+-- prints: replaced
+-- prints: x
+-- prints: y
+-- prints: { x = 5, y = 6 }
+-- prints: earlier
+-- prints: later x
+-- prints: { x = 7, y = 2 }

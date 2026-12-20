@@ -1,0 +1,11 @@
+-- A spread would overwrite a field written before it: `E-OBJ-8`, with or without an expected
+-- type. A field written before a spread that does not give it stays, and a later spread
+-- replaces the fields of an earlier one.
+type Point = { x: Integer, y: Integer }
+type Named = { name: String, x: Integer, y: Integer }
+let point = Point { x = 1, y = 2 }
+let typed: Point = { x = 0, ...point } -- error: E-OBJ-8
+let untyped = { y = 0, ...point } -- error: E-OBJ-8
+let named: Named = { name = "a", ...point }
+let again: Named = { ...named, ...point }
+console.log(typed, untyped, named, again)

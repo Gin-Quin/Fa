@@ -1,0 +1,11 @@
+file "update_swap.fa"
+entry %entry
+
+function %entry(): Void {
+	local point: { x: Int53, y: Int53 } = record(1, 2)
+	local %0: Int53 = point.y
+	local %1: Int53 = point.x
+	point.x = %0
+	point.y = %1
+	call console.log(point)
+}

@@ -51,6 +51,7 @@ pub enum CallFact {
 }
 
 /// A checked expression, with its effects and what the facts need of it.
+#[derive(Clone)]
 pub struct Value {
 	pub expression: Expression,
 	/// The interval of an integer, Boolean or union position. `None` means the range of its type.

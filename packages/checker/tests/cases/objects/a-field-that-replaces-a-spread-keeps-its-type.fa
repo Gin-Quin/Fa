@@ -1,0 +1,13 @@
+-- Without an expected type, a written field or a later spread that replaces a field of a
+-- spread must go where the type of that field is expected, and keeps that type.
+type Point = { x: Integer, y: Integer }
+type Text = { x: String }
+let point = Point { x = 1, y = 2 }
+let small: Int8 = 3
+mutable narrower = { ...point, x = small }
+narrower.x = 1000
+mutable added = { ...point, z = small }
+added.z = 1000 -- error: E-NUM-6
+let written = { ...point, x = "one" } -- error: E-TYPE-1
+let spread = { ...point, ...Text { x = "one" } } -- error: E-TYPE-1
+console.log(narrower, added, written, spread)

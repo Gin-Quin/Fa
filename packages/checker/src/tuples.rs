@@ -4,7 +4,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Field, Type};
+use crate::checked::{ExpressionKind, Field, ObjectPart, Type};
 use crate::codes;
 use crate::scopes::Body;
 use crate::syntax::{self, View, later};
@@ -71,7 +71,7 @@ impl<'tree> Checker<'tree> {
 			match (checked, &mut given) {
 				(Some((value, value_type)), Some(given)) => {
 					effects = effects.then(value.effects);
-					given.push((position, value.expression));
+					given.push(ObjectPart::Value(position, value.expression));
 					fields.push(Field::new(position.to_string(), value_type));
 				}
 				_ => given = None,

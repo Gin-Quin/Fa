@@ -55,6 +55,7 @@ pub(crate) fn parse_member_expression(context: &mut Context<'_>, stop_at: &[Toke
 		| TokenKind::Mutable
 		| TokenKind::Use
 		| TokenKind::Static
+		| TokenKind::Predicate
 		| TokenKind::State
 		| TokenKind::Derived
 		| TokenKind::Watch
@@ -121,7 +122,7 @@ fn parse_member_identifier(context: &mut Context<'_>, stop_at: &[TokenKind]) -> 
 			let type_expression = parse_expression(
 				context,
 				Priority::Assignment,
-				ExpressionContext::expression(),
+				ExpressionContext::type_expression(),
 				&[TokenKind::Equal, TokenKind::Comma, TokenKind::BracesClose],
 			);
 			let expression = if context.kind() == TokenKind::Equal {

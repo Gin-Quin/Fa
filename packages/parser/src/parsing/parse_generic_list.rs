@@ -130,7 +130,7 @@ pub(crate) fn parse_generic_arguments(
 		parse_expression(
 			context,
 			Priority::Comma,
-			ExpressionContext::expression(),
+			ExpressionContext::type_expression(),
 			stop_at,
 		)
 	})

@@ -717,6 +717,9 @@ fn keyword_or_identifier(word: &[u8]) -> TokenKind {
 		b"as" => TokenKind::As,
 		b"then" => TokenKind::Then,
 		b"with" => TokenKind::With,
+		b"where" => TokenKind::Where,
+		b"ensures" => TokenKind::Ensures,
+		b"predicate" => TokenKind::Predicate,
 		b"throws" => TokenKind::Throws,
 		b"throw" => TokenKind::Throw,
 		b"try" => TokenKind::Try,
@@ -734,7 +737,7 @@ fn keyword_or_identifier(word: &[u8]) -> TokenKind {
 }
 
 /// Mark the parentheses that open the parameters of a function: the ones whose closing
-/// parenthesis is followed by `:`, `=>`, `throws`, `requires`, `mutates` or `invalidates`.
+/// parenthesis is followed by a result annotation, an arrow, an effect or a contract clause.
 fn mark_function_declaration_parentheses(tokens: &mut [Token]) {
 	let mut open_stack: Vec<usize> = Vec::new();
 
@@ -756,6 +759,8 @@ fn mark_function_declaration_parentheses(tokens: &mut [Token]) {
 						| TokenKind::Throws
 						| TokenKind::Requires
 						| TokenKind::Mutates
+						| TokenKind::Where
+						| TokenKind::Ensures
 						| TokenKind::Invalidates => {
 							tokens[open_index].kind = TokenKind::ParenthesisOpenFunctionDeclaration;
 							break;
@@ -779,7 +784,10 @@ fn resolve_contextual_keywords(tokens: &mut [Token]) {
 		}
 		let is_exported = index > 0
 			&& tokens[index - 1].kind == TokenKind::Export
-			&& matches!(kind, TokenKind::Type | TokenKind::Namespace);
+			&& matches!(
+				kind,
+				TokenKind::Type | TokenKind::Predicate | TokenKind::Namespace
+			);
 		// Keep malformed declarations before reserved `copy` for the name diagnostic.
 		let declares_a_name = tokens
 			.get(index + 1)
@@ -822,7 +830,11 @@ fn resolve_start_keywords(tokens: &mut [Token]) {
 fn is_contextual_keyword(kind: TokenKind) -> bool {
 	matches!(
 		kind,
-		TokenKind::Type | TokenKind::State | TokenKind::Derived | TokenKind::Namespace
+		TokenKind::Type
+			| TokenKind::Predicate
+			| TokenKind::State
+			| TokenKind::Derived
+			| TokenKind::Namespace
 	)
 }
 

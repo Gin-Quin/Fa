@@ -57,6 +57,7 @@ pub enum TokenKind {
 	Start,
 	// contextual keywords (see `resolve_contextual_keywords`), so they keep the following newline
 	Type,
+	Predicate,
 	State,
 	Derived,
 	Namespace,
@@ -163,6 +164,8 @@ pub enum TokenKind {
 	Requires,
 	Mutates,
 	Invalidates,
+	Where,
+	Ensures,
 	Catch,
 	Arrow,
 	Dot,
@@ -208,6 +211,7 @@ impl TokenKind {
 				| TokenKind::Error
 				| TokenKind::Identifier
 				| TokenKind::Type
+				| TokenKind::Predicate
 				| TokenKind::State
 				| TokenKind::Derived
 				| TokenKind::Namespace
@@ -252,6 +256,9 @@ impl TokenKind {
 			TokenKind::Start => "`start`",
 			TokenKind::Copy => "`copy`",
 			TokenKind::Type => "`type`",
+			TokenKind::Predicate => "`predicate`",
+			TokenKind::Where => "`where`",
+			TokenKind::Ensures => "`ensures`",
 			TokenKind::State => "`state`",
 			TokenKind::Derived => "`derived`",
 			TokenKind::Namespace => "`namespace`",

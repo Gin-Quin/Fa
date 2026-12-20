@@ -29,6 +29,8 @@ pub struct Printer<'a> {
 enum Separator {
 	/// New lines, ex: the statements of a block.
 	NewLines,
+	/// Spaces or new lines between contract clauses.
+	Clauses,
 	/// Commas on one line, new lines otherwise, ex: the items of a list.
 	Commas,
 	/// Commas, on one line or before each new line, ex: the items of a generic list, which a
@@ -348,7 +350,9 @@ impl<'a> Printer<'a> {
 			if printed || !body.is_empty() {
 				match separator {
 					Separator::NewLines => body.push(HardLine),
-					Separator::Commas | Separator::CommasOnEveryLine => body.push(Line),
+					Separator::Clauses | Separator::Commas | Separator::CommasOnEveryLine => {
+						body.push(Line)
+					}
 				};
 				if self.has_blank_line(previous_end, element.start) {
 					body.push(HardLine);
@@ -366,7 +370,7 @@ impl<'a> Printer<'a> {
 						Document::text(","),
 					)),
 					Separator::CommasOnEveryLine => body.text(","),
-					Separator::NewLines => body.text(comma),
+					Separator::NewLines | Separator::Clauses => body.text(comma),
 				};
 			}
 
@@ -584,7 +588,7 @@ impl<'a> Printer<'a> {
 				self.node(*expression),
 				" catch ",
 				self.name(*error_name),
-				self.arrow_body(*handler),
+				self.arrow_body(*handler, " =>"),
 			],
 			Node::Provide {
 				type_expression,
@@ -1012,6 +1016,18 @@ impl<'a> Printer<'a> {
 				parts.text(" = ");
 				parts.push(self.type_declaration_value(*expression));
 				parts.build()
+			}
+			Node::Predicate { name, expression } => match name {
+				Some(name) => concat![
+					"predicate ",
+					self.name(*name),
+					" = ",
+					self.value_node(*expression)
+				],
+				None => concat!["export predicate = ", self.value_node(*expression)],
+			},
+			Node::ContractClause { kind, condition } => {
+				concat![kind.keyword(), " ", self.value_node(*condition)]
 			}
 			Node::ExportNamespace { expression } => {
 				concat!["export namespace = ", self.value_node(*expression)]
@@ -1549,16 +1565,52 @@ impl<'a> Printer<'a> {
 		}
 		let clauses = clauses.build();
 		parts.push(if flat_clauses { flat(clauses) } else { clauses });
-		parts.push(self.arrow_body(body));
+		let contract = &signature.clauses;
+		if let Some(&last) = contract.last() {
+			if signature.is_type {
+				parts.push(self.arrow_body(body, " =>"));
+				parts.push(self.contract(contract, self.end(body), self.end(last), false));
+			} else {
+				let arrow = self.find(self.end(last), b'=');
+				parts.push(self.contract(contract, clauses_end.unwrap_or(close + 1), arrow, true));
+				parts.push(HardLine);
+				parts.push(self.arrow_body(body, "=>"));
+			}
+		} else {
+			parts.push(self.arrow_body(body, " =>"));
+		}
 		parts.build()
+	}
+
+	fn contract(
+		&mut self,
+		clauses: &[usize],
+		start: usize,
+		end: usize,
+		force_break: bool,
+	) -> Document<'a> {
+		let sequence = self.sequence(
+			Some(start),
+			end,
+			&self.statement_elements(clauses),
+			Separator::Clauses,
+			|printer, position| printer.node(clauses[position]),
+		);
+		Document::group_breaking(
+			concat![
+				sequence.opening,
+				Document::indent(concat![Line, sequence.body])
+			],
+			force_break || sequence.breaks || self.has_newline(start, end),
+		)
 	}
 
 	/// ` => body`, after a signature, a `catch` or a `when` pattern. A body that doesn't start
 	/// with a bracket goes to the next line if it doesn't fit.
-	fn arrow_body(&mut self, body: usize) -> Document<'a> {
+	fn arrow_body(&mut self, body: usize, arrow: &'static str) -> Document<'a> {
 		if self.in_type {
 			// a function type: `(a: Integer) => Integer`
-			return concat![" => ", self.node(body)];
+			return concat![arrow, " ", self.node(body)];
 		}
 		// an object or a list stays after `=>` and breaks at its brackets, like when it is
 		// written over several lines: moving it to the next line would not be idempotent
@@ -1579,12 +1631,12 @@ impl<'a> Printer<'a> {
 		let document = self.value_node(body);
 		if !comments.is_empty() {
 			return concat![
-				" =>",
+				arrow,
 				Document::indent(concat![comments.build(), HardLine, document]),
 			];
 		}
 		if opens_a_block {
-			return concat![" => ", document];
+			return concat![arrow, " ", document];
 		}
 		// Once the body wraps inside a group, measuring it again stops at that break.
 		// Keep a break after the arrow in that case, even if the first line now fits.
@@ -1595,7 +1647,7 @@ impl<'a> Printer<'a> {
 		// Preserve the body's own break for enclosing calls even when the
 		// separator fits. Only the continuation decides whether to split at =>.
 		let body_breaks = document.is_broken();
-		let arrow = concat![" =>", Document::continuation(Line, document, keep_break)];
+		let arrow = concat![arrow, Document::continuation(Line, document, keep_break)];
 		if body_breaks && !keep_break {
 			Document::group_breaking(arrow, true)
 		} else {
@@ -1663,7 +1715,7 @@ impl<'a> Printer<'a> {
 					parts.text(" as ");
 					parts.push(printer.node(binding));
 				}
-				parts.push(printer.arrow_body(branch.value));
+				parts.push(printer.arrow_body(branch.value, " =>"));
 				parts.build()
 			},
 		);

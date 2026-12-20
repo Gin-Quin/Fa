@@ -11,7 +11,7 @@ use crate::parsing::parse_expression_right::{
 	RightExpressionResult, can_start_range_bound, parse_expression_right,
 };
 use crate::parsing::parse_for::parse_for;
-use crate::parsing::parse_function_declaration::parse_function_declaration;
+use crate::parsing::parse_function_declaration::{parse_function_declaration, parse_predicate};
 use crate::parsing::parse_if::parse_if;
 use crate::parsing::parse_list::parse_list;
 use crate::parsing::parse_members::{parse_member_expression, parse_members};
@@ -30,6 +30,7 @@ use RightExpressionResult::{Continue, Stop, Yield};
 pub struct ExpressionContext {
 	pub is_statement_start: bool,
 	pub in_members: bool,
+	pub is_type: bool,
 }
 
 impl ExpressionContext {
@@ -37,6 +38,14 @@ impl ExpressionContext {
 		Self {
 			is_statement_start,
 			in_members,
+			is_type: false,
+		}
+	}
+
+	pub fn type_expression() -> Self {
+		Self {
+			is_type: true,
+			..Self::expression()
 		}
 	}
 
@@ -78,11 +87,19 @@ fn parse_expression_inner<'source>(
 		return report_missing_expression(context, stop_at);
 	};
 
+	let starts_with_parameters = matches!(context.at(left), Node::Parameters { .. });
 	// each new node that contains the previous one, like each call of `f()()`, nests the tree
 	// one level deeper
 	let mut links = 0;
 	while !context.done() {
-		match parse_expression_right(context, priority, stop_at, left) {
+		// Only a parameter list can take clauses before the arrow. Leave a
+		// clause after a body for the enclosing function to diagnose.
+		if matches!(context.kind(), TokenKind::Where | TokenKind::Ensures)
+			&& !starts_with_parameters
+		{
+			break;
+		}
+		match parse_expression_right(context, priority, stop_at, left, expression_context.is_type) {
 			Stop => break,
 			Continue => {}
 			Yield(right) => {
@@ -334,13 +351,19 @@ fn parse_left_expression<'source>(
 		TokenKind::Watch => parse_keyword_block(context, "watch", |body| Node::Watch { body }),
 		TokenKind::BracesOpen => parse_members(context),
 		TokenKind::BracketsOpen => parse_list(context),
-		// the parameters of a function, followed by `:`, `=>`, `throws`, `requires`...
-		TokenKind::ParenthesisOpenFunctionDeclaration => parse_parameters(context),
+		// In a clause or result type, the following `where`, `ensures` or `=>`
+		// belongs to the enclosing function. These parentheses group an expression.
+		TokenKind::ParenthesisOpenFunctionDeclaration if !stop_at.contains(&TokenKind::Where) => {
+			parse_parameters(context)
+		}
 		// a group or a tuple (function calls are parsed in `parse_expression_right`)
-		TokenKind::ParenthesisOpen => parse_group(context),
+		TokenKind::ParenthesisOpen | TokenKind::ParenthesisOpenFunctionDeclaration => {
+			parse_group(context, expression_context.is_type)
+		}
+		TokenKind::Predicate => parse_predicate(context, start, false, stop_at),
 		TokenKind::Function => parse_function_declaration(context, false, start),
 		// a generic function, like `<Item>(items: Array<Item>) => …`
-		TokenKind::GenericOpen => parse_generic_function(context, stop_at),
+		TokenKind::GenericOpen => parse_generic_function(context, expression_context, stop_at),
 		TokenKind::Async => parse_async(context, stop_at),
 		_ => return None,
 	};
@@ -384,7 +407,7 @@ pub(crate) fn parse_range_end(
 }
 
 /// `( expression )`, `(a, b)` or `()`
-fn parse_group(context: &mut Context<'_>) -> usize {
+fn parse_group(context: &mut Context<'_>, is_type: bool) -> usize {
 	let open = context.token();
 	context.go_to_next_token();
 	context.skip_stops();
@@ -398,7 +421,10 @@ fn parse_group(context: &mut Context<'_>) -> usize {
 	let expression = parse_expression(
 		context,
 		Priority::None,
-		ExpressionContext::expression(),
+		ExpressionContext {
+			is_type,
+			..ExpressionContext::expression()
+		},
 		&[TokenKind::ParenthesisClose],
 	);
 
@@ -440,7 +466,8 @@ fn parse_try(context: &mut Context<'_>, stop_at: &[TokenKind]) -> usize {
 			| TokenKind::DoubleSlashEqual
 			| TokenKind::DoublePercentEqual
 			| TokenKind::DotEqual
-	) && let Yield(assignment) = parse_expression_right(context, Priority::Comma, stop_at, right)
+	) && let Yield(assignment) =
+		parse_expression_right(context, Priority::Comma, stop_at, right, false)
 	{
 		right = assignment;
 	}

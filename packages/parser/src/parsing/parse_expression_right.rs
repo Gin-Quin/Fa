@@ -26,14 +26,16 @@ pub enum RightExpressionResult {
 
 use RightExpressionResult::*;
 
-/// The tokens that end a requirement or an effect path in a signature.
-const SIGNATURE_CLAUSE_STOP_TOKENS: [TokenKind; 10] = [
+/// The tokens that end a requirement, effect path or contract condition.
+pub(super) const SIGNATURE_CLAUSE_STOP_TOKENS: [TokenKind; 12] = [
 	TokenKind::Comma,
 	TokenKind::FatArrow,
 	TokenKind::Throws,
 	TokenKind::Requires,
 	TokenKind::Mutates,
 	TokenKind::Invalidates,
+	TokenKind::Where,
+	TokenKind::Ensures,
 	TokenKind::Equal,
 	TokenKind::ParenthesisClose,
 	TokenKind::BracesClose,
@@ -47,6 +49,7 @@ pub(crate) fn parse_expression_right(
 	priority: Priority,
 	stop_at: &[TokenKind],
 	left: usize,
+	is_type: bool,
 ) -> RightExpressionResult {
 	let token = context.token();
 	let token_kind = token.kind;
@@ -108,7 +111,9 @@ pub(crate) fn parse_expression_right(
 	}
 
 	let node = match token_kind {
-		TokenKind::FatArrow => return parse_arrow_function(context, left, priority, stop_at),
+		TokenKind::FatArrow | TokenKind::Where | TokenKind::Ensures => {
+			return parse_arrow_function(context, left, priority, stop_at, is_type);
+		}
 
 		TokenKind::Plus => List!(Add, operands, Priority::Additive),
 		TokenKind::Minus => List!(Subtract, operands, Priority::Additive),
@@ -483,12 +488,20 @@ pub(crate) fn parse_expression_right(
 				context.at(left),
 				Node::Parameters { .. } | Node::Group { .. } | Node::EmptyGroup
 			);
-			let type_priority = if is_return_type {
-				Priority::TypeAssignment
+			let (type_priority, stop_at) = if is_return_type {
+				(
+					Priority::TypeAssignment,
+					SIGNATURE_CLAUSE_STOP_TOKENS.as_slice(),
+				)
 			} else {
-				Priority::Assignment
+				(Priority::Assignment, stop_at)
 			};
-			let right = parse_operand(context, type_priority, stop_at);
+			let right = parse_expression(
+				context,
+				type_priority,
+				ExpressionContext::type_expression(),
+				stop_at,
+			);
 			let start = context.span(left).start;
 			let end = context.span(right).end;
 			context.insert(

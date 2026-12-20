@@ -318,7 +318,10 @@ fn ordering(operator: fa_parser::nodes::ComparisonOperator) -> ComparisonOperato
 /// The name that a refused declaration declares, so that its uses report nothing more.
 fn declared_name(node: &Node) -> Option<Name> {
 	match node {
-		Node::Use { name, .. }
+		Node::Predicate {
+			name: Some(name), ..
+		}
+		| Node::Use { name, .. }
 		| Node::Static { name, .. }
 		| Node::State { name, .. }
 		| Node::Derived { name, .. }
@@ -356,7 +359,9 @@ pub fn signature(
 	let Node::ArrowFunction { signature, body } = arrow else {
 		return refuse("a function declared with another function", 2);
 	};
-	if *is_async || signature.is_async {
+	if !signature.clauses.is_empty() {
+		refuse(CONTRACT_CLAUSE, 1)
+	} else if *is_async || signature.is_async {
 		refuse("an `async` function", 5)
 	} else if !generics.is_empty() || !signature.generics.is_empty() {
 		refuse("a generic function", 2)
@@ -407,6 +412,8 @@ pub fn parameter(tree: &TypedSyntaxTree, index: usize) -> Parameter {
 	}
 }
 
+const CONTRACT_CLAUSE: &str = "a contract clause (`where`, `ensures`)";
+
 /// The construct of a node that level 0 does not accept.
 fn later_construct(node: &Node) -> Later {
 	match node {
@@ -435,6 +442,8 @@ fn later_construct(node: &Node) -> Later {
 		Node::Throw { .. } => later("`throw`", 1),
 		Node::Catch { .. } => later("`catch`", 1),
 		Node::Error => later("`error`", 1),
+		Node::ContractClause { .. } => later(CONTRACT_CLAUSE, 1),
+		Node::Predicate { .. } => later("a `predicate`", 1),
 		Node::Throws { .. } => later("`throws`", 1),
 		Node::Assert { .. } => later("`assert`", 1),
 		Node::Test {
@@ -449,6 +458,9 @@ fn later_construct(node: &Node) -> Later {
 		Node::Readonly { .. } => later("`readonly`", 1),
 		Node::Assignment { .. } => later("a member declaration", 1),
 		Node::GenericApplication { .. } => later("a generic application `<…>`", 2),
+		Node::ArrowFunction { signature, .. } if !signature.clauses.is_empty() => {
+			later(CONTRACT_CLAUSE, 1)
+		}
 		Node::ArrowFunction { .. } => later("a lambda", 2),
 		Node::Compose { .. } => later("`then`", 2),
 		Node::PartialApplication { .. } => later("`with`", 2),

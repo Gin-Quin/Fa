@@ -326,7 +326,11 @@ pub(crate) fn parse_type_declaration(
 	let expression = parse_declaration_value(
 		context,
 		&format!("{keyword} {name_text}"),
-		ExpressionContext::new(kind == TypeDeclarationKind::Namespace, false),
+		if kind == TypeDeclarationKind::Type {
+			ExpressionContext::type_expression()
+		} else {
+			ExpressionContext::new(true, false)
+		},
 		stop_at,
 	);
 	let end = context.span(expression).end;
@@ -490,7 +494,11 @@ pub(crate) fn parse_optional_generic_parameters(context: &mut Context<'_>) -> Ge
 /// `<Item>(items: Array<Item>): Item? => items.get(0)`, a method
 /// `<Output>(self, transform: (item: Item) => Output) => …`, or a generic function type
 /// `<T>(value: T) => T`. The parameters are stored in the signature of the `ArrowFunction`.
-pub(crate) fn parse_generic_function(context: &mut Context<'_>, stop_at: &[TokenKind]) -> usize {
+pub(crate) fn parse_generic_function(
+	context: &mut Context<'_>,
+	expression_context: ExpressionContext,
+	stop_at: &[TokenKind],
+) -> usize {
 	const EXAMPLE: &str = "like `<Item>(items: Array<Item>): Item? => items.get(0)`";
 	let start = context.token().start;
 	let (generics, _) = parse_generic_list(
@@ -506,12 +514,7 @@ pub(crate) fn parse_generic_function(context: &mut Context<'_>, stop_at: &[Token
 		let end = context.last_end();
 		return context.insert(Node::Invalid, start, end);
 	}
-	let function = parse_expression(
-		context,
-		Priority::Assignment,
-		ExpressionContext::expression(),
-		stop_at,
-	);
+	let function = parse_expression(context, Priority::Assignment, expression_context, stop_at);
 	if let Node::ArrowFunction { signature, .. } = context.tree.at_mutable(function) {
 		signature.generics = generics;
 		context.tree.spans[function].start = start;
@@ -564,7 +567,7 @@ pub(crate) fn parse_optional_type_annotation(context: &mut Context<'_>) -> Optio
 	Some(parse_expression(
 		context,
 		Priority::Assignment,
-		ExpressionContext::expression(),
+		ExpressionContext::type_expression(),
 		&TYPE_ANNOTATION_STOP_TOKENS,
 	))
 }

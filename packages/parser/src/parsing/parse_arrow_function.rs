@@ -1,8 +1,9 @@
 use crate::context::Context;
-use crate::nodes::{EffectKind, FunctionSignature, Node};
+use crate::nodes::{ContractKind, EffectKind, FunctionSignature, Node};
 use crate::parsing::parse_block_body::parse_block;
 use crate::parsing::parse_expression::{ExpressionContext, parse_expression};
-use crate::parsing::parse_expression_right::RightExpressionResult;
+use crate::parsing::parse_expression_right::{RightExpressionResult, SIGNATURE_CLAUSE_STOP_TOKENS};
+use crate::parsing::parse_parameters::PARAMETER_STOP_TOKENS;
 use crate::priority::Priority;
 use crate::tokens::TokenKind;
 
@@ -32,32 +33,88 @@ fn last_clause_rank(signature: &FunctionSignature) -> u8 {
 	}
 }
 
-/// Parse a lambda or a function type, from its `=>`: the signature is `left`.
+/// Keep the conditions in written order even when a clause is misplaced.
+fn parse_contract(context: &mut Context<'_>) -> Vec<usize> {
+	let mut clauses = Vec::new();
+	let mut previous = None;
+	loop {
+		let start = context.token().start;
+		let kind = match context.kind() {
+			TokenKind::Where => {
+				if previous == Some(ContractKind::Ensures) {
+					context.error_at_token("Write all `where` clauses before `ensures`");
+				}
+				ContractKind::Where
+			}
+			TokenKind::Ensures => ContractKind::Ensures,
+			TokenKind::Throws
+			| TokenKind::Requires
+			| TokenKind::Mutates
+			| TokenKind::Invalidates => {
+				context.error_at_token("Write effects before `where` and `ensures`");
+				context.skip_until(&[
+					TokenKind::Where,
+					TokenKind::Ensures,
+					TokenKind::FatArrow,
+					TokenKind::Equal,
+				]);
+				continue;
+			}
+			_ => break,
+		};
+		previous = Some(kind);
+		context.go_to_next_token();
+		let condition = parse_expression(
+			context,
+			Priority::TypeAssignment,
+			ExpressionContext::expression(),
+			&SIGNATURE_CLAUSE_STOP_TOKENS,
+		);
+		clauses.push(context.insert(
+			Node::ContractClause { kind, condition },
+			start,
+			context.last_end(),
+		));
+	}
+	clauses
+}
+
+/// Parse a lambda or function type from its first contract clause or arrow.
 pub fn parse_arrow_function(
 	context: &mut Context<'_>,
 	left: usize,
 	priority: Priority,
 	stop_at: &[TokenKind],
+	is_type: bool,
 ) -> RightExpressionResult {
 	if priority >= Priority::TypeAssignment {
 		return RightExpressionResult::Stop;
 	}
 
-	let signature = resolve_arrow_signature(context, left);
+	let mut signature = resolve_arrow_signature(context, left);
+	signature.is_type = is_type;
+	if context.kind() != TokenKind::FatArrow {
+		if is_type {
+			context.error_at_token("Write the clauses of a function type after its result type");
+		}
+		signature.clauses = parse_contract(context);
+	}
 	let start = context.span(left).start;
 
-	context.go_to_next_token();
-
-	let body = if context.kind() == TokenKind::BracesOpen {
-		parse_block(context, "function")
-	} else {
-		parse_expression(
-			context,
-			Priority::None,
-			ExpressionContext::expression(),
-			stop_at,
-		)
-	};
+	let body = parse_arrow_body(context, is_type, stop_at);
+	if matches!(context.kind(), TokenKind::Where | TokenKind::Ensures)
+		&& !stop_at.contains(&context.kind())
+	{
+		if !is_type {
+			context.error_at_token(
+				"Write contract clauses before `=>` in a function, after it only in a function type",
+			);
+		} else if stop_at.contains(&TokenKind::GenericClose) || stop_at == PARAMETER_STOP_TOKENS {
+			context
+				.error_at_token("Put a nested function type with contract clauses in parentheses");
+		}
+		signature.clauses.extend(parse_contract(context));
+	}
 	let end = context.last_end();
 
 	let node = Node::ArrowFunction {
@@ -66,6 +123,40 @@ pub fn parse_arrow_function(
 	};
 
 	RightExpressionResult::Yield(context.insert(node, start, end))
+}
+
+fn parse_arrow_body(context: &mut Context<'_>, is_type: bool, stop_at: &[TokenKind]) -> usize {
+	if context.kind() != TokenKind::FatArrow {
+		context.error_at_token("Expected `=>` after the contract");
+		return context.insert_missing();
+	}
+	context.go_to_next_token();
+
+	if context.kind() == TokenKind::BracesOpen {
+		parse_block(context, "function")
+	} else if is_type {
+		// A clause belongs to the outer type. A group opens a new type expression.
+		parse_expression(
+			context,
+			Priority::Assignment,
+			ExpressionContext::type_expression(),
+			&[
+				TokenKind::Where,
+				TokenKind::Ensures,
+				TokenKind::Comma,
+				TokenKind::Equal,
+			],
+		)
+	} else if matches!(context.kind(), TokenKind::Where | TokenKind::Ensures) {
+		context.insert_missing()
+	} else {
+		parse_expression(
+			context,
+			Priority::None,
+			ExpressionContext::expression(),
+			stop_at,
+		)
+	}
 }
 
 /// Resolve the signature placed before `=>`:

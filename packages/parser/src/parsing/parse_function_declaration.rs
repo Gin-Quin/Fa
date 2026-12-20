@@ -79,3 +79,72 @@ pub fn parse_function_declaration(
 		end,
 	)
 }
+
+pub(crate) fn parse_predicate(
+	context: &mut Context<'_>,
+	start: usize,
+	exported: bool,
+	stop_at: &[TokenKind],
+) -> usize {
+	context.go_to_next_token();
+	let name = if exported {
+		None
+	} else {
+		if context.kind() != TokenKind::Identifier {
+			context.error_expected_name("Expected a name after `predicate`");
+		}
+		let name = context.name();
+		context.go_to_next_token();
+		Some(name)
+	};
+	let before = context.tree.diagnostics.len();
+	let expression = parse_declaration_value(
+		context,
+		"predicate",
+		ExpressionContext::expression(),
+		stop_at,
+	);
+	let span = context.span(expression);
+	if context.tree.diagnostics.len() == before
+		&& let Some(message) = predicate_error(context, expression)
+	{
+		context.error(message, span.start, span.end);
+	}
+	context.insert(Node::Predicate { name, expression }, start, span.end)
+}
+
+fn predicate_error(context: &Context<'_>, expression: usize) -> Option<&'static str> {
+	let Node::ArrowFunction { signature, body } = context.at(expression) else {
+		return Some("A predicate is written `predicate name = (parameters) => condition`");
+	};
+	if signature.is_async {
+		return Some("A predicate cannot be asynchronous");
+	}
+	if signature.return_type_expression.is_some() {
+		return Some("A predicate always returns `Boolean`: omit the result type");
+	}
+	if signature.errors.is_some()
+		|| !signature.requirements.is_empty()
+		|| !signature.mutations.is_empty()
+		|| !signature.invalidations.is_empty()
+	{
+		return Some("A predicate cannot declare effects");
+	}
+	if !signature.clauses.is_empty() {
+		return Some("A predicate cannot declare `where` or `ensures`");
+	}
+	for parameter in &signature.parameters {
+		let typed_name = matches!(
+			context.at(*parameter),
+			Node::Assignment { name, type_expression: Some(_), .. }
+				if matches!(context.at(*name), Node::Identifier { .. })
+		);
+		if !typed_name {
+			return Some("A predicate takes named, typed parameters like `x: Integer`");
+		}
+	}
+	if matches!(context.at(*body), Node::Block { .. }) {
+		return Some("A predicate body is a single condition");
+	}
+	None
+}

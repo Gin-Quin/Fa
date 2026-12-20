@@ -5,17 +5,19 @@ use crate::parsing::parse_declaration::{
 	parse_optional_type_annotation, report_generic_parameters_on_a_function_name,
 };
 use crate::parsing::parse_expression::ExpressionContext;
+use crate::parsing::parse_function_declaration::parse_predicate;
 use crate::tokens::TokenKind;
 
 /// Parse an export, starting at `export`:
 /// `export = value`, `export: Type = value`, `export mutable: Type = value`,
 /// `export function(Item) = ...`, `export async function = ...`, `export type(T) = ...`,
-/// `export namespace = { ... }`.
+/// `export predicate = ...`, `export namespace = { ... }`.
 pub(crate) fn parse_export(context: &mut Context<'_>, stop_at: &[TokenKind]) -> usize {
 	let start = context.token().start;
 	context.go_to_next_token();
 
 	let (node, expression) = match context.kind() {
+		TokenKind::Predicate => return parse_predicate(context, start, true, stop_at),
 		TokenKind::Function | TokenKind::Async => {
 			let is_async = context.kind() == TokenKind::Async;
 			if is_async {
@@ -52,7 +54,12 @@ pub(crate) fn parse_export(context: &mut Context<'_>, stop_at: &[TokenKind]) -> 
 				parameters,
 				angle_brackets,
 			} = parse_optional_generic_parameters(context);
-			let expression = parse_export_value(context, stop_at);
+			let expression = parse_declaration_value(
+				context,
+				"export type",
+				ExpressionContext::type_expression(),
+				stop_at,
+			);
 			let node = Node::ExportType {
 				parameters,
 				angle_brackets,
@@ -112,7 +119,7 @@ pub(crate) fn parse_export(context: &mut Context<'_>, stop_at: &[TokenKind]) -> 
 					context.slice()
 				),
 				_ => format!(
-					"Expected `=`, `mutable`, `function`, `type` or `namespace` after `export`, found {}",
+					"Expected `=`, `mutable`, `function`, `predicate`, `type` or `namespace` after `export`, found {}",
 					context.describe_token()
 				),
 			};

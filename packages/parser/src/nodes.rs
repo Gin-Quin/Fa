@@ -189,6 +189,21 @@ pub struct WhenBranch {
 	pub value: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContractKind {
+	Where,
+	Ensures,
+}
+
+impl ContractKind {
+	pub fn keyword(self) -> &'static str {
+		match self {
+			Self::Where => "where",
+			Self::Ensures => "ensures",
+		}
+	}
+}
+
 /// The signature of a lambda or of a function type:
 /// `async (a: Integer): Integer throws E requires r: R mutates a invalidates b`
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -202,6 +217,9 @@ pub struct FunctionSignature {
 	pub requirements: Vec<usize>,
 	pub mutations: Vec<usize>,
 	pub invalidations: Vec<usize>,
+	/// Contract clauses in source order. A function type writes them after the result.
+	pub clauses: Vec<usize>,
+	pub is_type: bool,
 }
 
 /// A node of the syntax tree. Children are referenced by their index in `TypedSyntaxTree::nodes`
@@ -576,6 +594,15 @@ pub enum Node {
 		type_expression: Option<usize>,
 		expression: usize,
 	},
+	Predicate {
+		// An exported predicate gets its name from the file.
+		name: Option<Name>,
+		expression: usize,
+	},
+	ContractClause {
+		kind: ContractKind,
+		condition: usize,
+	},
 	Parameters {
 		// the parameters of a function, ex: `(a: Integer, self, { x, y }: Point)`
 		items: Vec<usize>,
@@ -750,7 +777,9 @@ impl Node {
 			| Node::Readonly { right }
 			| Node::Link { right } => visit(*right),
 			Node::Percentage { value } | Node::Optional { value } => visit(*value),
+			Node::ContractClause { condition, .. } => visit(*condition),
 			Node::Group { expression }
+			| Node::Predicate { expression, .. }
 			| Node::ExportNamespace { expression }
 			| Node::Reuse { expression, .. }
 			| Node::Namespace { expression, .. } => visit(*expression),
@@ -964,7 +993,13 @@ impl Node {
 				all(&signature.requirements, visit);
 				all(&signature.mutations, visit);
 				all(&signature.invalidations, visit);
-				visit(*body);
+				if signature.is_type {
+					visit(*body);
+					all(&signature.clauses, visit);
+				} else {
+					all(&signature.clauses, visit);
+					visit(*body);
+				}
 			}
 			Node::Throws { signature, errors } => {
 				visit(*signature);
@@ -1090,6 +1125,8 @@ impl Node {
 			Node::Derived { .. } => "Derived",
 			Node::Namespace { .. } => "Namespace",
 			Node::Function { .. } => "Function",
+			Node::Predicate { .. } => "Predicate",
+			Node::ContractClause { .. } => "ContractClause",
 			Node::Parameters { .. } => "Parameters",
 			Node::DestructuredParameter { .. } => "DestructuredParameter",
 			Node::ArrowFunction { .. } => "ArrowFunction",

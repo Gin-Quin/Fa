@@ -1,0 +1,1 @@
+predicate positive = (x: Integer) => x > 0 -- error: E-LEVEL-1

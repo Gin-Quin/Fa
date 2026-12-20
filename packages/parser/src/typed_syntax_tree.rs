@@ -713,6 +713,16 @@ impl TypedSyntaxTree {
 				string
 			}
 
+			Node::Predicate { name, expression } => {
+				let declaration = match name {
+					Some(name) => format!("predicate {}", self.name(*name)),
+					None => "export predicate".to_string(),
+				};
+				format!("{declaration} = {}", self.node_to_string(*expression))
+			}
+			Node::ContractClause { kind, condition } => {
+				format!("{} {}", kind.keyword(), self.node_to_string(*condition))
+			}
 			Node::ArrowFunction { signature, body } => {
 				let crate::nodes::FunctionSignature {
 					is_async,
@@ -723,6 +733,8 @@ impl TypedSyntaxTree {
 					requirements,
 					mutations,
 					invalidations,
+					clauses,
+					is_type,
 				} = &**signature;
 				let mut signature_str = format!(
 					"{}{}({})",
@@ -751,7 +763,16 @@ impl TypedSyntaxTree {
 					signature_str += &self.items_to_string(invalidations, ", ");
 				}
 				let body_str = self.node_to_string(*body);
-				format!("{signature_str} => {body_str}")
+				let mut contract = String::new();
+				for clause in clauses {
+					contract.push(' ');
+					contract += &self.node_to_string(*clause);
+				}
+				if *is_type {
+					format!("{signature_str} => {body_str}{contract}")
+				} else {
+					format!("{signature_str}{contract} => {body_str}")
+				}
 			}
 			Node::Parameters { items } => format!("({})", self.items_to_string(items, ", ")),
 			Node::DestructuredParameter {

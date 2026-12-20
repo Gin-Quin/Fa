@@ -973,3 +973,42 @@ fn reserved_copy_formats_every_operand_spelling() {
 		"copy (value)\ncopy [0]\ncopy [1, 2]\ncopy -value\ncopy -2\ncopy source.items\nsource.copy(value)\n",
 	);
 }
+
+#[test]
+fn contracts() {
+	assert_formats(
+		"function at=(items:Array<Integer>,i:Integer):Integer where i>=0 where i < items.length=>items[i]",
+		"function at = (items: Array<Integer>, i: Integer): Integer\n\twhere i >= 0\n\twhere i < items.length\n=> items[i]\n",
+	);
+	assert_formats(
+		"function f=() where ready ensures done=>{}",
+		"function f = ()\n\twhere ready\n\tensures done\n=> {}\n",
+	);
+	assert_formats(
+		"type Reader=(items:Array<Integer>,i:Integer)=>Integer\nwhere i>=0\nwhere i < items.length",
+		"type Reader = (items: Array<Integer>, i: Integer) => Integer\n\twhere i >= 0\n\twhere i < items.length\n",
+	);
+	assert_formats(
+		"type F=(n:Integer)=>Integer where n>=0 ensures result>=n",
+		"type F = (n: Integer) => Integer where n >= 0 ensures result >= n\n",
+	);
+	assert_formats(
+		"predicate valid=(n:Integer)=>n>0",
+		"predicate valid = (n: Integer) => n > 0\n",
+	);
+	assert_formats(
+		"export predicate=<Item>(x:Item)=>true",
+		"export predicate = <Item>(x: Item) => true\n",
+	);
+	assert_keeps_comments("function f = () where ready -- first\n-- next\nensures done => true");
+}
+
+#[test]
+fn long_function_type_with_contracts() {
+	assert_formats(
+		"type LongReader = (items: Array<Integer>, index: Integer) => Integer where index >= 0 where index < items.length",
+		"type LongReader = (items: Array<Integer>, index: Integer) => Integer\n\twhere index >= 0\n\twhere index < items.length\n",
+	);
+	assert_keeps_comments("type F = () => Integer where ready -- first\n-- next\nensures done");
+	assert_keeps_comments("type Readers = Array<((n: Integer) => Integer where n > 0)>");
+}

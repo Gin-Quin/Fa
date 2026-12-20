@@ -6,7 +6,8 @@ use crate::parsing::parse_pattern::{is_pattern_start, parse_pattern};
 use crate::priority::Priority;
 use crate::tokens::TokenKind;
 
-const PARAMETER_STOP_TOKENS: [TokenKind; 2] = [TokenKind::Comma, TokenKind::ParenthesisClose];
+pub(super) const PARAMETER_STOP_TOKENS: [TokenKind; 2] =
+	[TokenKind::Comma, TokenKind::ParenthesisClose];
 
 /// Parse the parameters of a function, starting at the opening parenthesis:
 /// `(self, name: Type, other: Type = default, ...rest: Integer, { x, y }: Point, { anonymous: Type })`
@@ -43,7 +44,7 @@ fn parse_parameter(context: &mut Context<'_>) -> usize {
 		let type_expression = parse_expression(
 			context,
 			Priority::Assignment,
-			ExpressionContext::expression(),
+			ExpressionContext::type_expression(),
 			&PARAMETER_STOP_TOKENS,
 		);
 		let end = context.span(type_expression).end;

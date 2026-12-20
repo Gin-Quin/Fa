@@ -192,13 +192,14 @@ fn copied(value: Expression, target: &Type) -> Expression {
 			left,
 			right,
 		} => {
-			let optional = match target {
-				Type::Optional(_) => target.clone(),
-				present => Type::Optional(Box::new(present.clone())),
+			let left_target = if target.has_none() {
+				target.clone()
+			} else {
+				Type::union([target.clone(), Type::None])
 			};
 			Expression::binary(
 				Operator::Coalesce,
-				copied(*left, &optional),
+				copied(*left, &left_target),
 				copied(*right, target),
 			)
 		}

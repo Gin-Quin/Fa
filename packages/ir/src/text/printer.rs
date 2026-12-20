@@ -32,7 +32,18 @@ impl Display for Type {
 				}
 				output.write_str(" }")
 			}
-			Type::Optional(inner) => write!(output, "{inner}?"),
+			Type::Union(types) => {
+				if let [member, Type::None] = types.as_slice() {
+					return write!(output, "{member}?");
+				}
+				for (index, member) in types.iter().enumerate() {
+					if index > 0 {
+						output.write_str(" | ")?;
+					}
+					write!(output, "{member}")?;
+				}
+				Ok(())
+			}
 			Type::Integer(range) => {
 				for (name, named) in Range::NAMED {
 					if *range == named {

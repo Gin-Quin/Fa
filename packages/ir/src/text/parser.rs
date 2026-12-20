@@ -183,13 +183,17 @@ impl<'text> Parser<'text> {
 		Ok(local)
 	}
 
-	/// A type, then a `?` for each optional around it: the validator refuses `T??`.
 	fn value_type(&mut self) -> Parsed<Type> {
-		let mut value_type = self.named_type()?;
-		while self.consume("?") {
-			value_type = Type::Optional(Box::new(value_type));
+		let mut types = vec![self.named_type()?];
+		loop {
+			if self.consume("?") {
+				types.push(Type::None);
+			} else if self.consume("|") {
+				types.push(self.named_type()?);
+			} else {
+				return Ok(Type::union(types));
+			}
 		}
-		Ok(value_type)
 	}
 
 	fn named_type(&mut self) -> Parsed<Type> {

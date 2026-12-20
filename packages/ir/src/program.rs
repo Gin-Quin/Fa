@@ -130,16 +130,68 @@ pub enum Type {
 	Record(Vec<Field>),
 	/// The type whose only value is `none`.
 	None,
-	/// The values of the inner type and `none`. The inner type is an integer, `Float64`,
-	/// `Boolean`, `String` or a record.
-	Optional(Box<Type>),
+	/// Alternatives in kind order, with at most one of each kind.
+	Union(Vec<Type>),
 	/// Only the result of a function that returns nothing.
 	Void,
 	/// Only the result of a function that never returns: a call of it ends its path.
 	Never,
 }
 
+/// The order of alternatives in a union. Integers and floats share one kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+	Number,
+	Boolean,
+	String,
+	Tuple,
+	Object,
+	None,
+}
+
 impl Type {
+	pub fn kind(&self) -> Option<Kind> {
+		Some(match self {
+			Type::Integer(_) | Type::Float64 => Kind::Number,
+			Type::Boolean => Kind::Boolean,
+			Type::String => Kind::String,
+			Type::Record(fields) if is_tuple(field_names(fields)) => Kind::Tuple,
+			Type::Record(_) => Kind::Object,
+			Type::None => Kind::None,
+			Type::Union(_) | Type::Void | Type::Never => return None,
+		})
+	}
+
+	/// Flatten and order the alternatives. Leave repeated kinds for ValidUnion.
+	pub fn union(types: impl IntoIterator<Item = Type>) -> Type {
+		fn collect(value_type: Type, alternatives: &mut Vec<Type>) {
+			match value_type {
+				Type::Union(types) => {
+					for member in types {
+						collect(member, alternatives);
+					}
+				}
+				other => alternatives.push(other),
+			}
+		}
+		let mut alternatives = Vec::new();
+		for value_type in types {
+			collect(value_type, &mut alternatives);
+		}
+		if alternatives.len() == 1 {
+			return alternatives.pop().unwrap();
+		}
+		alternatives.sort_by_key(Type::kind);
+		Type::Union(alternatives)
+	}
+
+	pub fn alternatives(&self) -> &[Type] {
+		match self {
+			Type::Union(types) => types,
+			other => std::slice::from_ref(other),
+		}
+	}
+
 	/// Whether a local can have this type: every type but the results `Void` and `Never`.
 	pub fn has_values(&self) -> bool {
 		!matches!(self, Type::Void | Type::Never)
@@ -147,17 +199,13 @@ impl Type {
 
 	/// Whether `none` is a value of the type.
 	pub fn has_none(&self) -> bool {
-		matches!(self, Type::None | Type::Optional(_))
+		self.alternatives().contains(&Type::None)
 	}
 
-	/// The type of the values other than `none`: the inner type of an optional, nothing for
-	/// `None`, the type itself otherwise.
 	pub fn present(&self) -> Option<&Type> {
-		match self {
-			Type::None => None,
-			Type::Optional(inner) => Some(inner),
-			other => Some(other),
-		}
+		self.alternatives()
+			.iter()
+			.find(|member| **member != Type::None)
 	}
 
 	/// The fields of a record or optional record, including the items of a tuple.
@@ -479,4 +527,27 @@ pub enum Statement {
 		reason: String,
 		location: Location,
 	},
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_single_alternative_is_its_own_type() {
+		assert_eq!(Type::union([Type::Boolean]), Type::Boolean);
+	}
+
+	#[test]
+	fn unions_flatten_and_follow_kind_order() {
+		let inner = Type::union([Type::None, Type::String, Type::Boolean]);
+		let union = Type::union([inner, Type::Record(vec![]), Type::Float64]);
+		assert_eq!(union.to_string(), "Float64 | Boolean | String | { } | None");
+	}
+
+	#[test]
+	fn two_numbers_stay_visible_to_the_validator() {
+		let union = Type::union([Type::Float64, Type::Integer(Range::INT53)]);
+		assert_eq!(union.alternatives().len(), 2);
+	}
 }

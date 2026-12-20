@@ -136,7 +136,7 @@ impl Builder<'_> {
 			Type::None => fa_ir::Type::None,
 			Type::Optional(inner) => {
 				let inner = self.value_type(self.context.types.get(inner));
-				fa_ir::Type::Optional(Box::new(inner))
+				fa_ir::Type::union([inner, fa_ir::Type::None])
 			}
 			Type::Object(object) => {
 				let fields = self.context.types.fields(object).iter();
@@ -250,8 +250,8 @@ impl Builder<'_> {
 		place
 			.path
 			.iter()
-			.fold(local, |current, &position| match current.present() {
-				Some(fa_ir::Type::Record(fields)) => &fields[position].value_type,
+			.fold(local, |current, &position| match current.fields() {
+				Some(fields) => &fields[position].value_type,
 				_ => current,
 			})
 	}

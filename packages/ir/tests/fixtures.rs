@@ -133,7 +133,7 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		UniqueLocalNames,
 		NoVoidLocal,
 		ValidRange,
-		ValidOptional,
+		ValidUnion,
 		ValidRecord,
 		ReadOnlyParameterFields,
 		UsedInScope,

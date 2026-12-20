@@ -18,7 +18,7 @@ pub enum Rule {
 	NoVoidLocal,
 	ValidNames,
 	ValidRange,
-	ValidOptional,
+	ValidUnion,
 	ValidRecord,
 	ValidPath,
 	ReadOnlyParameterFields,
@@ -203,15 +203,21 @@ impl<'program> Validator<'program, '_> {
 
 	/// Check every type, including those nested inside a record.
 	fn written_type(&mut self, value_type: &Type) {
-		if let Type::Optional(inner) = value_type
-			&& (!inner.has_values() || inner.has_none())
-		{
-			self.report(
-				Rule::ValidOptional,
-				format!("{value_type} is an optional of {inner}"),
-			);
+		if let Type::Union(types) = value_type {
+			if types.len() < 2
+				|| types.iter().any(|member| member.kind().is_none())
+				|| !types
+					.iter()
+					.map(Type::kind)
+					.is_sorted_by(|left, right| left < right)
+			{
+				self.report(Rule::ValidUnion, format!("invalid union {value_type}"));
+			}
+			for member in types {
+				self.written_type(member);
+			}
 		}
-		if let Some(Type::Record(fields)) = value_type.present() {
+		if let Type::Record(fields) = value_type {
 			// A tuple names its fields by their positions, an object by distinct identifiers.
 			let tuple = is_tuple(field_names(fields));
 			if tuple && fields.len() < 2 {
@@ -238,7 +244,7 @@ impl<'program> Validator<'program, '_> {
 				self.written_type(&field.value_type);
 			}
 		}
-		let Some(Type::Integer(range)) = value_type.present() else {
+		let Type::Integer(range) = value_type else {
 			return;
 		};
 		if range.minimum > range.maximum {

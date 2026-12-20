@@ -1,0 +1,16 @@
+function f = () => {
+	f()
+}
+let a = f() -- error: E-DECL-9
+if f() {} -- error: E-BOOL-1
+console.log(f()) -- error: E-STR-12
+let b = "{f()}" -- error: E-STR-11
+let c = f() + 1 -- error: E-NUM-18
+let d = "a" + f() -- error: E-STR-7
+let e = f() == 1 -- error: E-CMP-1
+let g = 1 < f() -- error: E-CMP-2
+let h = if 1 < 2 { f() } else { 1 } -- error: E-IF-3
+function i = (): Integer => f() -- error: FN011
+function j = () => {
+	if j() {} -- error: E-BOOL-1
+}

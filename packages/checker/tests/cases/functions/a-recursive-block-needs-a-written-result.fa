@@ -1,4 +1,0 @@
-function forever = () => { -- error: EFF020
-	forever()
-}
-forever()

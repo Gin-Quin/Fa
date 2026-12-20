@@ -1,0 +1,10 @@
+function countdown = (n: Integer) => {
+	if n > 0 {
+		console.log(n)
+		countdown(n - 1)
+	}
+}
+function forever = () => {
+	forever()
+}
+countdown(3)

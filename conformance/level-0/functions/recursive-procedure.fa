@@ -1,0 +1,11 @@
+-- A procedure that calls itself needs no written result: a block already returns nothing.
+function countdown = (n: Integer) => {
+	if n > 0 {
+		console.log(n)
+		countdown(n - 1)
+	}
+}
+countdown(3)
+-- prints: 3
+-- prints: 2
+-- prints: 1

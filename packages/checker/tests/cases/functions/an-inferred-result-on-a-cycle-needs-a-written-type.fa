@@ -1,3 +1,8 @@
 function first = () => second() -- error: EFF020
 function second = (): Integer => first()
+function third = () => fourth() -- error: EFF020
+function fourth = () => {
+	third()
+}
 console.log(second())
+fourth()

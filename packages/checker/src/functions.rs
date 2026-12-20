@@ -19,6 +19,8 @@ pub struct FunctionEntry<'tree> {
 	/// its calls report nothing more.
 	signature: Option<Signature<'tree>>,
 	result: ResultState,
+	/// Whether the result is given by the body: neither written nor `Void` for a block.
+	is_inferred: bool,
 	is_checked: bool,
 	/// The functions that the body calls, dead code included.
 	callees: Vec<usize>,
@@ -42,9 +44,9 @@ enum ResultState {
 }
 
 impl<'tree> Checker<'tree> {
-	/// Reads every function of the file, then checks their bodies, then refuses the functions on
-	/// a cycle of calls without a written result type, even when another function of the cycle
-	/// has one: their result would depend on itself.
+	/// Reads every function of the file, then checks their bodies, then refuses the functions
+	/// with an inferred result that call themselves, directly or through other functions: the
+	/// documentation asks them a written result type.
 	pub fn check_functions(&mut self, statements: &'tree [usize]) {
 		let mut declarations = Vec::new();
 		for &statement in statements {
@@ -64,11 +66,7 @@ impl<'tree> Checker<'tree> {
 		}
 		for function in 0..self.functions.len() {
 			let entry = &self.functions[function];
-			let is_written = entry
-				.signature
-				.as_ref()
-				.is_none_or(|signature| signature.is_result_written);
-			if !is_written && calls_itself(&self.functions, function) {
+			if entry.is_inferred && calls_itself(&self.functions, function) {
 				let message = format!(
 					"`{}` calls itself, directly or through other functions: write its result type, like `(…): Integer =>`",
 					entry.name
@@ -101,6 +99,7 @@ impl<'tree> Checker<'tree> {
 			name_span: name.span(),
 			signature: signature.map(|(signature, _)| signature),
 			result,
+			is_inferred: result == ResultState::Pending,
 			is_checked: false,
 			callees: Vec::new(),
 			checked: None,
@@ -470,16 +469,15 @@ impl<'tree> Checker<'tree> {
 		}
 		if result == ResultState::Pending && !is_checked {
 			// one level deeper: a chain of inferred functions nests like code
-			if !self.enter(1, span) {
-				return None;
-			}
 			let inferring = self.inferring.replace(name);
-			self.check_function(function.0 as usize);
+			if self.enter(1, span) {
+				self.check_function(function.0 as usize);
+				self.depth -= 1;
+			}
 			self.inferring = inferring;
-			self.depth -= 1;
 		}
-		// a function being checked has no result yet: its call stays silent, and the cycle gets
-		// `EFF020` at the end
+		// an inferred result still pending is on a cycle of calls: its call stays silent, and
+		// the function gets `EFF020` at the end
 		match self.functions.get(function.0 as usize)?.result {
 			ResultState::Known(result) => Some(result),
 			ResultState::Pending | ResultState::Failed => None,

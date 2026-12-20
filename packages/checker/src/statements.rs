@@ -144,23 +144,23 @@ fn end_with<'tree>(
 	wants: Wants,
 	block: &mut BlockValue,
 ) -> bool {
-	// a dead end is checked on its own: it is not the value of the block
-	let wants = if block.effects.completes {
-		wants
-	} else {
-		Wants::Any
-	};
+	if !block.effects.completes {
+		// a dead end is checked on its own, like a dead statement: it is not the value of the
+		// block, and a `return` in it does not decide the result
+		let bare_return = body.bare_return;
+		let value = checker.tail(body, index, Wants::Any);
+		body.bare_return = bare_return;
+		return value.is_some();
+	}
 	let Some(value) = checker.tail(body, index, wants) else {
 		return false;
 	};
-	if block.effects.completes {
-		let ending = value.into_block();
-		block.block.statements.extend(ending.block.statements);
-		block.block.result = ending.block.result;
-		block.value_type = ending.value_type;
-		block.interval = ending.interval;
-		block.effects = block.effects.then(ending.effects);
-	}
+	let ending = value.into_block();
+	block.block.statements.extend(ending.block.statements);
+	block.block.result = ending.block.result;
+	block.value_type = ending.value_type;
+	block.interval = ending.interval;
+	block.effects = block.effects.then(ending.effects);
 	true
 }
 

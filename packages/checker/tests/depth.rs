@@ -59,6 +59,23 @@ fn inferred_chain(count: usize) -> String {
 }
 
 #[test]
+fn the_first_step_of_an_inference_names_the_function() {
+	let source = format!(
+		"function f = () => {}g()\nfunction g = () => 1\n",
+		"1 + ".repeat(254)
+	);
+	let checked = checked(&source);
+	let [diagnostic] = checked.diagnostics.as_slice() else {
+		panic!("not one diagnostic: {:?}", checked.diagnostics);
+	};
+	assert!(
+		diagnostic.message.contains("write the result type of `g`"),
+		"{}",
+		diagnostic.message
+	);
+}
+
+#[test]
 fn a_long_chain_of_inferred_functions_is_refused() {
 	assert_refused(&inferred_chain(302));
 	let checked = checked(&inferred_chain(302));

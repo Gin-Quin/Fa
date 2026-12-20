@@ -2,4 +2,8 @@ function pick = (flag: Boolean) => if flag { 1 } else {
 	loop {}
 	return
 }
-console.log(pick(true))
+function nested = (flag: Boolean) => if flag { 1 } else {
+	loop {}
+	if flag { return } else {}
+}
+console.log(pick(true), nested(true))

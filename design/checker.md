@@ -68,6 +68,7 @@ Decided by Fable on 2026-12-20. Each of these narrows the language for now, and 
 - **A function whose body never completes has no result**: its inferred type is `Void`. `Never` arrives at level 1.
 - **`return` takes no value in a function that gives none**, not even a call without result: `return console.log(text)` is refused like `return 1`. The documentation says that `return` has no value there.
 - **A name marked with `@` or `#` is refused where the checker meets it**, at its declaration and at its uses. Under a refused construct nothing is visited, as for any refusal: a function whose parameter is marked is refused once, at the parameter.
+- **A recursive procedure needs no written result.** The documentation asks a function that calls itself, directly or through other functions, to declare its return type, and says that `Void` is not written on a declaration, since a block without a return type already returns nothing. So a block body without a written result has a known result, and a call of it has no value, even from its own body. `EFF020` goes to the functions whose result is inferred from an expression body.
 
 ### 2.5 Reference rules
 
@@ -75,7 +76,7 @@ The documentation forbids assigning a value while an expression still holds it: 
 
 ## 3. Structure
 
-The checker first reads the signature of every top-level function, so that a call can come before the declaration. It then checks each body once, in the order of the file, or earlier: a call of a function without a written result whose body is not checked yet checks that body there, one level deeper (a long chain of such functions ends with `E-LIMIT-1`, which tells to write a result type). A call of a function whose body is being checked has no type and reports nothing. Every resolved call is recorded, dead code included, and at the end every function without a written result type that reaches itself through these calls gets `EFF020`, even when another function of the cycle has one. Last, the checker checks the top-level statements.
+The checker first reads the signature of every top-level function, so that a call can come before the declaration. It then checks each body once, in the order of the file, or earlier: a call of a function without a written result whose body is not checked yet checks that body there, one level deeper (a long chain of such functions ends with `E-LIMIT-1`, which tells to write a result type). A call of a function whose inferred result is still being checked has no type and reports nothing; a call of a function with a known result (written, or `Void` for a block body) always has its type. Every resolved call is recorded, dead code included, and at the end every function with an inferred result that reaches itself through these calls gets `EFF020`, even when its inference succeeded through a written result. Each call met without a result while its body is checked lies on such a cycle, so no result is lost silently. Last, the checker checks the top-level statements.
 
 | Module | Decides |
 | --- | --- |
@@ -92,7 +93,7 @@ Every checked expression comes with its effects: whether it has an effect, wheth
 
 The depth of rule 6 is one counter. A block or an expression adds one level, a chain of `n` operands, comparisons or `else if` adds `n − 1` levels before anything is built, and code beyond `MAXIMUM_DEPTH` is not checked: the first gets `E-LIMIT-1`, once per file. An `else if` chain is parsed and checked link by link, without recursion. The parser refuses code nested deeper than 128, and the functions on the recursive path keep small frames (each arm of a `match` is a call), so that the deepest code the parser accepts is checked on a 2 MB thread in a debug build.
 
-Three rules keep one problem to one diagnostic. An expression with an error has no type, and what uses it reports nothing more: a name whose declaration failed or was refused is still declared, without type; a function with a refused signature is not checked and its calls report nothing. A diagnostic of the checker on a span that the parser already reported as an error is dropped, and a literal the parser reported has no value. `W-DECL-2` is reported only for a body checked without error. A marked name (`@`, `#`) is refused where the checker meets it, and nothing under a refused construct is visited. A refused `type`, destructuring, `static` or `async` declaration may still report again at its uses: these cascades end when their level lands, and silencing them would need code that the level rewrites.
+Three rules keep one problem to one diagnostic. An expression with an error has no type, and what uses it reports nothing more: a name whose declaration failed or was refused is still declared, without type; a function with a refused signature is not checked and its calls report nothing. A diagnostic of the checker on a span that the parser already reported as an error is dropped, and a literal the parser reported has no value. `W-DECL-2` is reported only for a body checked without error. A marked name (`@`, `#`) is refused where the checker meets it, and nothing under a refused construct is visited. A refused `type`, destructuring, `static` or `async` declaration may still report again at its uses: these cascades end when their level lands, and silencing them would need code that the level rewrites. On a tree with syntax errors the checker only promises not to panic and not to repeat the parser at the same place: the driver never checks such a file ([driver](driver.md), section 5).
 
 ## 4. Diagnostics
 
@@ -124,7 +125,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-STR-12` | A printed expression without a value. | Documented |
 | `E-TUP-1` | `()` used as a value. | Documented |
 | `E-TYPE-1` | A value whose type is not the written one: declaration, assignment, argument, result, `return`. | Documented |
-| `EFF020` | A function on a cycle of calls without a written result type, at its name, even when another function of the cycle has one. | Documented |
+| `EFF020` | A function with an inferred result (expression body, no written result) that calls itself, directly or through other functions, at its name. | Documented |
 | `FN011` | A function with a result type whose end, or a `return`, gives no value. | Documented |
 | `FN013` | `return` with a value in a function without a written result type. | Documented |
 | `FN024` | A call without an argument for a parameter. | Documented |

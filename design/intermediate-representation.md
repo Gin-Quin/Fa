@@ -131,13 +131,13 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Negate | `negate(a)` | An integer or a float | The kind of the operand |
 | To float | `to_float(a)` | An integer | Float64 |
 | Not | `not(a)` | A Boolean | Boolean |
-| Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Two scalars of the same kind, either optional or plain. A scalar, an optional record or `none` can also compare with `none`. | Boolean |
+| Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Two scalars of the same kind or two compatible records, either operand optional or plain. Any value also compares with `none`. | Boolean |
 | Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers, two floats or two strings | Boolean |
 | Concatenate | `concatenate(a, b)` | Two strings | String |
-| To text | `to_text(a)` | An integer, a float, a Boolean or a string, optional or not, or `none` | String |
+| To text | `to_text(a)` | Any type with values, including records and optionals | String |
 | Call | `call name(a, b)` | The parameters of the function | Its result, which is neither `Void` nor `Never` |
 
-**A record takes its shape from the destination**, which can also be optional. Each operand fits its field as an argument fits a parameter. A constant must fit exactly. Build a nested record in its own local first. Until slice 9b, only a test against `none` can compare an optional record. Neither the console nor `to_text` accepts records.
+**A record takes its shape from the destination**, which can also be optional. Each operand fits its field as an argument fits a parameter. A constant must fit exactly. Build a nested record in its own local first.
 
 **Integer arithmetic is exact.** `add`, `subtract`, `multiply`, `floor_divide`, `floor_remainder`, `power` and `negate` compute the mathematical result, then compare it with the range of the place that receives it. The operation says what happens outside the range.
 
@@ -158,7 +158,11 @@ The [checker](checker.md#512-integer-division-remainder-and-power) promises the 
 
 **`none` equals only `none`.** Two `none` are equal, a value and `none` are not, and two values compare as their type does. The lowering writes `x is none` as `equal(x, none)`.
 
+**Records compare field by field.** The types must have the same field names in the same order. Each pair of field types must itself admit equality, including two integer ranges, an optional and its inner type, or two nested records. Two records are equal when every pair of fields is equal. Two empty records are equal. A record containing NaN is unequal even to itself. An absent optional record compares like any other `none`.
+
 **To text** gives the decimal digits of an integer with a leading `-` when it is negative, `true` or `false` for a Boolean, the string itself for a string, and `none` for `none`. An optional gives the text of its value.
+
+A record prints in field order as `{ x = 1, y = 2 }`, or `{}` when empty. Each field uses its own printed form, including nested records. Inside a record a string has double quotes. A backslash, double quote, line feed, carriage return, tab and null character become `\\`, `\"`, `\n`, `\r`, `\t` and `\0` respectively. Every other character stays as it is. Thus `{ name = "none", point = { x = 1 }, label = none }` distinguishes a string from an absent value.
 
 For a float, `to_text` and both console calls give JavaScript's `String(value)`. Both zeros print as `0`. Other finite values use the shortest digits that read back as the same value, choosing the closest decimal and breaking ties toward the even last digit. A magnitude from 10⁻⁶ inclusive to 10²¹ exclusive prints in decimal without a trailing `.0` (`2`, `0.30000000000000004`). Other magnitudes use a signed exponent (`1.5e-7`, `1e+21`). The remaining values print as `NaN`, `Infinity` and `-Infinity`.
 
@@ -184,7 +188,7 @@ A call names a function of the program or a **built-in**. Built-ins are a closed
 
 | Built-in | Text form | Arguments | Effect |
 | --- | --- | --- | --- |
-| Console log | `call console.log(a, b)` | Any number of integers, floats, Booleans and strings, optional or not, and `none` | Writes the text of each argument, separated by one space and followed by a line feed, to the standard output |
+| Console log | `call console.log(a, b)` | Any number of operands accepted by `to_text` | Writes the text of each argument, separated by one space and followed by a line feed, to the standard output |
 | Console error | `call console.error(a, b)` | The same | The same, to the standard error |
 
 ### 2.7 Text form
@@ -311,12 +315,12 @@ The validator checks a program before any engine reads it. It reports every brok
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local or its fields only after its declaration, inside the block that declares it. |
 | `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning a field reads the local. |
-| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. The scalar operations refuse records. An optional record can be tested against `none`. |
+| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. Equality checks record fields recursively. Records also admit `to_text`. Arithmetic and ordering refuse records. |
 | `ResultType` | gives `record` exactly one argument per field, checked as for a call. It puts each value into a place of its type, or into a place the [rule of types](#23-types) accepts: an integer into any integer type, a `T` or a `none` into a `T?`, a `T?` into a `T` or `None`. A constant is in the range of its integer type, and `none` goes only to `None` or an optional. Float arithmetic and `to_float` require a `Float64` destination. Integer arithmetic requires an integer destination. Its [`or stop`](#25-values) governs whether the result needs a range check. |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never an optional. |
 | `KnownCallee` | calls functions that exist. |
-| `CallArguments` | gives each call the number and the types of arguments its callee takes. The console refuses records, including optional records. An argument follows the [rule of types](#23-types), a constant only inside its range. |
+| `CallArguments` | gives each call the number and the types of arguments its callee takes. Both console calls accept every type with values. A function argument follows the [rule of types](#23-types), a constant only inside its range. |
 | `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void` or `Never`. |
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
@@ -357,7 +361,7 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 1 | **Places** already cover locals and record fields on both sides of an assignment. Later steps select an array item or the value held by a union. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Record equality and printing, object syntax, tuples, arrays, unions with a test of the member. Optionals are the first union, built with slice 8: `T` or `T?` is the normal form of a type, and the literal types and the unions of slices 13 and 14 go inside the `T`, so that `(A | B)?` stays one optional around one union. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
+| 1 | **Places** already cover locals and record fields on both sides of an assignment. Later steps select an array item or the value held by a union. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Object syntax, tuples, arrays, unions with a test of the member. Optionals are the first union, built with slice 8: `T` or `T?` is the normal form of a type, and the literal types and the unions of slices 13 and 14 go inside the `T`, so that `(A | B)?` stays one optional around one union. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
 | 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
@@ -416,4 +420,11 @@ Decided by Fable on 2026-12-20.
 - **Ordinary records have value semantics.** The interpreter shares storage with `Rc` and uses `Rc::make_mut` along the written path. It counts the field slots of each allocation once. JavaScript [copies at the stores](javascript-output.md#record-copies) where a change could be seen, and [shares](javascript-output.md#record-sharing) elsewhere.
 - **A path crosses an optional record.** The rule of optionals says that a `T?` goes where a `T` is expected, on the word of the checker. A field step expects a record, so it follows the same rule, and the interpreter verifies the presence there. The other choice was a copy into a local of the inner type before each field: a read would cost JavaScript a second name, and an assignment a copy in and a copy back.
 - **Parameters borrow.** A field assignment through a parameter must wait for the parameter modes and effects of level 3. Rebinding the parameter itself changes only that local.
-- **Equality and printing follow in slice 9b.** Testing an optional record for absence needs only the existing comparison with `none`.
+
+### Record equality and printing
+
+Decided by Fable on 2026-12-20.
+
+- **Equality follows the fields.** The validator uses the same traversal of names and types as a store. At each field it applies the equality rule, which also lets any value compare with `none`.
+- **One printed form for `to_text` and both consoles.** Records use Fa notation. Only strings inside records take quotes and the six [escapes](#25-values). The IR text form additionally escapes other control characters.
+- **The interpreter compares values and prints with the operand type.** The values already hold the fields in order. Only printing needs the names. The console streams the text. For `to_text` the interpreter counts the bytes before allocating, since several fields can share one large string.

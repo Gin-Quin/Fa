@@ -1,9 +1,11 @@
 //! The direct translation of section 3 of `design/javascript-output.md`: one JavaScript
 //! statement per statement of the IR.
 
+use std::borrow::Cow;
+
 use fa_ir::{
-	BinaryOperator, Block, Builtin, Call, Callee, Constant, FunctionId, LocalId, Location, Operand,
-	Overflow, Program, Range, Statement, Type, UnaryOperator, Value,
+	BinaryOperator, Block, Call, Callee, Constant, FunctionId, LocalId, Location, Operand,
+	Overflow, Place, Program, Range, Statement, Type, UnaryOperator, Value,
 };
 
 use crate::tree::{self, Expression, Helper, Operator};
@@ -107,7 +109,7 @@ enum Receiver {
 }
 
 /// Record, in the same walk, what decides the shape of the entry (calls, `return`) and whether it
-/// needs the `try` (calls, loops, `concatenate`).
+/// needs the `try` (calls, loops, string growth).
 struct Translator<'program> {
 	function: &'program fa_ir::Function,
 	/// Indexed by local: see [`mark_locals`].
@@ -218,7 +220,7 @@ impl Translator<'_> {
 	}
 
 	fn unary(
-		&self,
+		&mut self,
 		target: &Type,
 		operator: UnaryOperator,
 		operand: &Operand,
@@ -241,11 +243,18 @@ impl Translator<'_> {
 			},
 			UnaryOperator::Not => Expression::Not(Box::new(value)),
 			UnaryOperator::ToFloat => value,
-			// A string, or only `none`, is already a text once shown.
-			UnaryOperator::ToText => match self.value_type(operand).present() {
-				Some(Type::String) | None => self.shown(operand),
-				_ => to_text(self.shown(operand)),
-			},
+			UnaryOperator::ToText => {
+				let value_type = self.value_type(operand);
+				let shown = shown(value, &value_type, false);
+				match value_type.present() {
+					Some(Type::Record(_)) => {
+						self.concatenates |= contains_string(&value_type);
+						shown
+					}
+					Some(Type::String) | None => shown,
+					_ => to_text(shown),
+				}
+			}
 		}
 	}
 
@@ -312,8 +321,8 @@ impl Translator<'_> {
 			BinaryOperator::FloorRemainder => {
 				return helper_call(Helper::FloorRemainder, vec![left, right], false);
 			}
-			BinaryOperator::Equal => Operator::Equal,
-			BinaryOperator::NotEqual => Operator::NotEqual,
+			BinaryOperator::Equal => return self.equality(Operator::Equal, left, right),
+			BinaryOperator::NotEqual => return self.equality(Operator::NotEqual, left, right),
 			BinaryOperator::Less => Operator::Less,
 			BinaryOperator::LessOrEqual => Operator::LessOrEqual,
 			BinaryOperator::Greater => Operator::Greater,
@@ -324,6 +333,54 @@ impl Translator<'_> {
 			}
 		};
 		Expression::binary(operator, left, right)
+	}
+
+	/// Each operand is a constant or a place, so reading a field never repeats a call.
+	fn equality(&self, operator: Operator, left: Expression, right: Expression) -> Expression {
+		let (Expression::Place(left_place), Expression::Place(right_place)) = (&left, &right)
+		else {
+			return Expression::binary(operator, left, right);
+		};
+		let left_type = self.place_type(left_place);
+		let right_type = self.place_type(right_place);
+		let (Some(Type::Record(fields)), Some(Type::Record(_))) =
+			(left_type.present(), right_type.present())
+		else {
+			return Expression::binary(operator, left, right);
+		};
+
+		let equal = operator == Operator::Equal;
+		let guard = if equal {
+			Operator::NotEqual
+		} else {
+			Operator::Equal
+		};
+		let mut tests = Vec::new();
+		if right_type.has_none() {
+			tests.push(test_none(right_place, guard));
+		} else if left_type.has_none() {
+			tests.push(test_none(left_place, guard));
+		}
+		for index in 0..fields.len() {
+			let test = self.equality(
+				operator,
+				field(left_place, index),
+				field(right_place, index),
+			);
+			if !matches!(test, Expression::Boolean(_)) {
+				tests.push(test);
+			}
+		}
+		let result = combine(tests, equal);
+		if left_type.has_none() && right_type.has_none() {
+			Expression::Conditional {
+				condition: Box::new(test_none(left_place, Operator::Equal)),
+				then_value: Box::new(test_none(right_place, operator)),
+				else_value: Box::new(result),
+			}
+		} else {
+			result
+		}
 	}
 
 	/// The destination gives the bounds. The source type name is only for the message.
@@ -349,30 +406,39 @@ impl Translator<'_> {
 	}
 
 	fn call(&mut self, call: &Call) -> Expression {
-		let callee = match call.callee {
+		let operands = &call.arguments;
+		let (callee, arguments) = match call.callee {
 			Callee::Function(function) => {
 				self.calls.push(function.index());
-				tree::Callee::Function(function)
+				let arguments = operands
+					.iter()
+					.map(|operand| self.operand(operand))
+					.collect();
+				(tree::Callee::Function(function), arguments)
 			}
-			Callee::Builtin(builtin) => tree::Callee::Builtin(builtin),
-		};
-		let console = matches!(
-			call.callee,
-			Callee::Builtin(Builtin::ConsoleLog | Builtin::ConsoleError)
-		);
-		let arguments = if console && self.needs_template(&call.arguments) {
-			vec![self.joined(&call.arguments)]
-		} else {
-			call.arguments
-				.iter()
-				.map(|argument| match self.value_type(argument).present() {
-					_ if !console => self.operand(argument),
-					Some(Type::Float64) => to_text(self.shown(argument)),
-					_ => self.shown(argument),
-				})
-				.collect()
+			Callee::Builtin(builtin) => {
+				let arguments = if self.needs_template(operands) {
+					vec![self.joined(operands)]
+				} else {
+					operands
+						.iter()
+						.map(|operand| self.console_argument(operand))
+						.collect()
+				};
+				(tree::Callee::Builtin(builtin), arguments)
+			}
 		};
 		Expression::Call { callee, arguments }
+	}
+
+	fn console_argument(&self, operand: &Operand) -> Expression {
+		let value_type = self.value_type(operand);
+		let shown = shown(self.operand(operand), &value_type, false);
+		if value_type.present() == Some(&Type::Float64) {
+			to_text(shown)
+		} else {
+			shown
+		}
 	}
 
 	/// Bun prints at most 255 console arguments and interprets directives such as `%s`
@@ -381,7 +447,7 @@ impl Translator<'_> {
 		let mut followed = arguments.iter().rev().skip(1);
 		let may_format = |argument: &Operand| match argument {
 			Operand::Constant(Constant::String(text)) => text.contains('%'),
-			operand => self.value_type(operand).present() == Some(&Type::String),
+			operand => contains_string(&self.value_type(operand)),
 		};
 		arguments.len() > 255 || followed.any(may_format)
 	}
@@ -394,31 +460,20 @@ impl Translator<'_> {
 			if index > 0 {
 				tree::push_text(&mut parts, " ");
 			}
-			tree::push_value(&mut parts, self.shown(argument));
+			let value = shown(self.operand(argument), &self.value_type(argument), false);
+			tree::push_value(&mut parts, value);
 		}
 		Expression::Template(parts)
 	}
 
-	/// The operand where a text is expected: the constant `none` is the text `"none"`, and a
-	/// value that may be `none` is written `value ?? "none"`.
-	fn shown(&self, operand: &Operand) -> Expression {
-		let none = || Expression::String("none".into());
-		match self.operand(operand) {
-			Expression::Undefined => none(),
-			value if self.value_type(operand).has_none() => {
-				Expression::binary(Operator::Coalesce, value, none())
-			}
-			value => value,
-		}
+	fn place_type(&self, place: &Place) -> &Type {
+		place.value_type(self.function).expect("validated place")
 	}
 
-	fn value_type(&self, operand: &Operand) -> Type {
+	fn value_type(&self, operand: &Operand) -> Cow<'_, Type> {
 		match operand {
-			Operand::Constant(constant) => constant.value_type(),
-			Operand::Place(place) => place
-				.value_type(self.function)
-				.expect("validated place")
-				.clone(),
+			Operand::Constant(constant) => Cow::Owned(constant.value_type()),
+			Operand::Place(place) => Cow::Borrowed(self.place_type(place)),
 		}
 	}
 
@@ -480,4 +535,89 @@ fn helper_call(helper: Helper, arguments: Vec<Expression>, explicit_bounds: bool
 		},
 		arguments,
 	}
+}
+
+fn field(place: &Place, index: usize) -> Expression {
+	let mut field = place.clone();
+	field.path.push(index);
+	Expression::Place(field)
+}
+
+fn test_none(place: &Place, operator: Operator) -> Expression {
+	Expression::binary(
+		operator,
+		Expression::Place(place.clone()),
+		Expression::Undefined,
+	)
+}
+
+/// A balanced tree keeps the expression depth logarithmic in the number of fields.
+fn combine(mut tests: Vec<Expression>, equal: bool) -> Expression {
+	match tests.len() {
+		0 => Expression::Boolean(equal),
+		1 => tests.pop().unwrap(),
+		count => {
+			let right = tests.split_off(count / 2);
+			let operator = if equal { Operator::And } else { Operator::Or };
+			Expression::binary(operator, combine(tests, equal), combine(right, equal))
+		}
+	}
+}
+
+fn contains_string(value_type: &Type) -> bool {
+	match value_type.present() {
+		Some(Type::String) => true,
+		Some(Type::Record(fields)) => fields
+			.iter()
+			.any(|field| contains_string(&field.value_type)),
+		_ => false,
+	}
+}
+
+/// Templates already convert numbers and Booleans. A record and a quoted string
+/// need their own conversion, only on the path where the value is present.
+fn shown(value: Expression, value_type: &Type, inside_record: bool) -> Expression {
+	let none = || Expression::String("none".into());
+	let place = match &value {
+		Expression::Undefined => return none(),
+		Expression::Place(place) => place,
+		_ => return value,
+	};
+	let text = match value_type.present() {
+		Some(Type::Record(fields)) => record_text(place, fields),
+		Some(Type::String) if inside_record => {
+			helper_call(Helper::Quote, vec![Expression::Place(place.clone())], false)
+		}
+		_ if value_type.has_none() => return Expression::binary(Operator::Coalesce, value, none()),
+		_ => return value,
+	};
+	if value_type.has_none() {
+		Expression::Conditional {
+			condition: Box::new(test_none(place, Operator::Equal)),
+			then_value: Box::new(none()),
+			else_value: Box::new(text),
+		}
+	} else {
+		text
+	}
+}
+
+fn record_text(place: &Place, fields: &[fa_ir::Field]) -> Expression {
+	if fields.is_empty() {
+		return Expression::String("{}".into());
+	}
+	let mut parts = Vec::new();
+	tree::push_text(&mut parts, "{ ");
+	for (index, member) in fields.iter().enumerate() {
+		if index > 0 {
+			tree::push_text(&mut parts, ", ");
+		}
+		tree::push_text(&mut parts, &format!("{} = ", member.name));
+		tree::push_value(
+			&mut parts,
+			shown(field(place, index), &member.value_type, true),
+		);
+	}
+	tree::push_text(&mut parts, " }");
+	Expression::Template(parts)
 }

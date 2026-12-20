@@ -109,7 +109,7 @@ pub enum Callee {
 	Floor,
 }
 
-/// The arithmetic functions written at the end of the module.
+/// The helper functions written at the end of the module.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Helper {
 	Add,
@@ -120,11 +120,12 @@ pub enum Helper {
 	Power,
 	Check,
 	CheckedPower,
+	Quote,
 }
 
 impl Helper {
 	pub fn checks_result(self) -> bool {
-		!matches!(self, Self::FloorRemainder | Self::Power)
+		!matches!(self, Self::FloorRemainder | Self::Power | Self::Quote)
 	}
 }
 

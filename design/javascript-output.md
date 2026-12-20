@@ -8,7 +8,7 @@ The crate is `fa-codegen-js` (`packages/codegen-js`). It depends on `fa-ir` only
 
 1. **The output is correct before it is pretty.** The direct translation of section 3 is complete on its own. The presentation of section 4 only rewrites it, and each rewrite says why it keeps the order of evaluation.
 2. **The output reads like handwritten code.** Source names are kept, an expression is written as one expression, a `while` is a `while`.
-3. **Nothing is wrapped.** An integer is a number, a string is a string, a function is a function. A helper appears only where a check must run.
+3. **Nothing is wrapped.** An integer is a number, a string is a string, a function is a function. A module includes only the helpers it calls.
 4. **What the generator cannot write correctly, it refuses.** `generate` gives an error that names the construct. It never writes code that may be wrong.
 
 ## 2. Three steps
@@ -37,7 +37,7 @@ try {
 }
 ```
 
-`$limit` stops with `stop: stack overflow` or `stop: out of memory` when the error is the `RangeError` of the host for one of them, and throws any other error again. The entry is wrapped only when the IR holds a cycle of calls (the stack), or a `concatenate` together with a loop or a cycle of calls (the memory: at level 0 only a string grows). A program without repetition is written as before. A program can still reach a limit by writing its repetition out (thirty-one doublings of a string in a row, a chain of calls as long as the stack of the host). The generator does not look for it: such a program ends with the `RangeError` of the host, uncaught.
+`$limit` stops with `stop: stack overflow` or `stop: out of memory` when the error is the `RangeError` of the host for one of them, and throws any other error again. The entry is wrapped only when the IR holds a cycle of calls (the stack), or a loop together with an operation that can grow a string (`concatenate` or `to_text` of a record containing a string). A program without repetition is written as before. A program can still reach a limit by writing its repetition out (thirty-one doublings of a string in a row, a chain of calls as long as the stack of the host). The generator does not look for it: such a program ends with the `RangeError` of the host, uncaught.
 
 `$limit` first checks `error instanceof RangeError`, then matches the entire message. It rethrows the original error for any other class or message.
 
@@ -84,11 +84,13 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `none`, a value of `T?` | `undefined`, the value itself: nothing is boxed. Record stores follow the same rule |
 | Float constant | The IR spelling, including `-0.0`, `NaN`, `Infinity` and `-Infinity` |
 | `add`, `subtract`, `multiply`, `negate` with `or stop` | `$add(a, b, "Integer", "main.fa:5:6")`, with the bounds appended for a narrower destination, and likewise `$subtract`, `$multiply`, `$negate` |
-| `equal`, `not_equal` | `a === b`, `a !== b`, so `equal(x, none)` is `x === undefined` |
+| `equal`, `not_equal` on scalars or against `none` | `a === b`, `a !== b`, so `equal(x, none)` is `x === undefined` |
+| `equal`, `not_equal` on records | `a.x === b.x && a.y === b.y`, `a.x !== b.x \|\| a.y !== b.y` |
 | `less`, `less_or_equal`, `greater`, `greater_or_equal` | `a < b`, `a <= b`, `a > b`, `a >= b` |
 | `not` | `!a` |
 | `concatenate` | `a + b` |
-| `to_text` | `String(a)`; `a` for a string. An optional is first written `a ?? "none"`: see below |
+| `to_text` on scalars | `String(a)`; `a` for a string. An optional is first written `a ?? "none"`: see below |
+| `to_text` or a console argument on a record | `` `{ x = ${point.x}, y = ${point.y} }` `` or `"{}"` |
 | `console.log`, `console.error` | `console.log(a, b)`, `console.error(a, b)`, or one template: see below |
 | An integer, a Boolean, a string constant | `42`, `-7`, `true`, `"text"` with the escapes of JavaScript. A null character before a digit is `\x00`, because strict code reads `\01` as an octal escape. |
 
@@ -112,17 +114,35 @@ match receiver {
 
 **A copy of an optional record keeps `none` only when its receiver can be `none` too**: `point && {...point}`. Into a type without `none` the checker proved the record present, and the copy is `{...point}`. The same holds for each nested record, field by field.
 
+**A record comparison reads each field in place.** Nested fields give paths such as `a.start.x`. An empty record contributes no test, so equality of two empty records gives `true` and inequality gives `false`. An optional adds a guard before the first field read. These tests compare two optional records with one field.
+
+```js
+const same = a === undefined ? b === undefined : b !== undefined && a.x === b.x;
+const different = a === undefined ? b !== undefined : b === undefined || a.x !== b.x;
+```
+
+**A record prints as one template.** Nested records contribute their parts directly. An optional record needs a branch, as in `` point === undefined ? "none" : `{ x = ${point.x} }` ``. A string field uses `$quote(item.name)` and an optional string field uses `item.label === undefined ? "none" : $quote(item.label)`. Other optional fields use `?? "none"`.
+
+A program that prints a string field includes `$quote`. It escapes exactly the six characters of the [printed form](intermediate-representation.md#25-values). The replacement runs once on the original text so the backslashes it adds survive.
+
+```js
+function $quote(text) {
+	const escapes = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t", "\0": "\\0"};
+	return `"${text.replace(/[\\"\n\r\t\0]/g, character => escapes[character])}"`;
+}
+```
+
 **An integer is never `-0`.** An integer product, floor quotient or remainder loses its negative zero with `+ 0`. Integer negation uses `0 - a`.
 
 **A float keeps its sign of zero.** Float arithmetic and comparisons use the JavaScript operators directly. A negative operand of unary minus takes parentheses, as in `-(-0.0)`.
 
 **Strings compare like in the IR.** `<` on two JavaScript strings compares UTF-16 code units.
 
-**A console call writes its texts as they are.** JavaScript reads the directives `%s`, `%d` and the others in a string argument that other arguments follow: Node in the first argument, Bun in any of them. So when a string that may hold a `%` is followed by another argument, the call takes one argument instead, a template that joins the arguments with one space: `` console.log(`${text} ${count}`) ``. A single argument is never read so, and the other calls keep their arguments. A call with more than 255 arguments takes one template too: Bun drops the arguments after the 255th without a word.
+**A console call writes its texts as they are.** JavaScript reads the directives `%s`, `%d` and the others in a string argument that other arguments follow: Node in the first argument, Bun in any of them. A record containing a string at any depth can also hold a `%`. So when a text that may hold a `%` is followed by another argument, the call takes one argument instead, a template that joins the arguments with one space: `` console.log(`${text} ${count}`) ``. A single argument is never read so, and the other calls keep their arguments. A call with more than 255 arguments takes one template too: Bun drops the arguments after the 255th without a word.
 
 **A float console argument uses `String(value)`.** This gives [the printed form of the IR](intermediate-representation.md#25-values), including `0` for `-0.0`. A joined template already makes this conversion.
 
-**An optional is written `x ?? "none"` where a text is needed**: in `to_text`, a console argument and a part of a template, before what its inner type needs there. So `to_text` of an `Int53?` is `String(x ?? "none")`, a console argument of a `Float64?` is `String(x ?? "none")`, the one of a `String?` is `x ?? "none"`, and a part of a template is `${x ?? "none"}`. The constant `none` is the text `"none"` there. The rule that joins console arguments counts an optional string as a string. JavaScript refuses `??` beside `&&` or `||` without parentheses, so the printer ranks `??` below `||`: each one is in parentheses inside the other.
+**An optional scalar outside a record uses `x ?? "none"`** in `to_text`, a console argument or a template, before the conversion its inner type needs. So `to_text` of an `Int53?` is `String(x ?? "none")`, a console argument of a `Float64?` is `String(x ?? "none")`, the one of a `String?` is `x ?? "none"`, and a part of a template is `${x ?? "none"}`. The constant `none` is the text `"none"` there. The rule that joins console arguments counts an optional string as a string. JavaScript refuses `??` beside `&&` or `||` without parentheses, so the printer ranks `??` below `||`: each one is in parentheses inside the other.
 
 **The console is the console of the host.** On a terminal, Bun and Node color the numbers and the Booleans that `console.log` receives, and what `console.error` writes. This is the presentation of the host, not a part of the program: the text of a program is what a pipe receives, and the tests run without colors.
 
@@ -271,6 +291,13 @@ Copying at every store protected nothing in most programs: `const address = user
 - **A fold keeps the copy around a place.** Once a temporary can share, `const $0 = point; const line = {start: {...$0}};` must become `{start: {...point}}`, never `{start: point}`. The copy disappears only around a value that is new.
 - **The `&&` of a copy follows its receiver.** The same store decides whether to copy and whether the copy keeps `none`, so both questions are answered at one place: the copy node holds the type of its receiver.
 - **What it leaves.** The rule looks at locals, not at the uses of each value: `local edited = base` copies when `edited` is changed, even if `base` is never read again, and `local line = record(point); return line` copies `point`, even though `point` dies with the call. The moves of level 3 decide these cases.
+
+### Record equality and printing
+
+Decided by Fable on 2026-12-20.
+
+- **Compare in place.** A record operand is a place, so each field read can repeat the path without repeating a call. A balanced tree of `&&` or `||` keeps the generator stack shallow even for a wide record. The printer writes the tests in order on one line.
+- **Use one template and one quoting helper.** `to_text` and both consoles share the template. The same template parts join with surrounding text or other console arguments. Only a string field needs `$quote`, and the printer includes it only when a call remains.
 
 ### Bounds on checked operations
 

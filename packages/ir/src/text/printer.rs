@@ -49,21 +49,33 @@ struct Quoted<'text>(&'text str);
 
 impl Display for Quoted<'_> {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
-		output.write_char('"')?;
-		for character in self.0.chars() {
-			match character {
-				'\\' => output.write_str("\\\\")?,
-				'"' => output.write_str("\\\"")?,
-				'\n' => output.write_str("\\n")?,
-				'\r' => output.write_str("\\r")?,
-				'\t' => output.write_str("\\t")?,
-				'\0' => output.write_str("\\0")?,
-				control if control.is_control() => write!(output, "\\u{{{:x}}}", control as u32)?,
-				other => output.write_char(other)?,
-			}
-		}
-		output.write_char('"')
+		write_string(output, self.0, true)
 	}
+}
+
+/// The quoted form of a string inside a composite value. Only the IR text form
+/// additionally escapes other control characters as Unicode escapes.
+pub fn quoted_string(text: &str) -> impl Display {
+	fmt::from_fn(move |output| write_string(output, text, false))
+}
+
+fn write_string(output: &mut Formatter<'_>, text: &str, escape_controls: bool) -> fmt::Result {
+	output.write_char('"')?;
+	for character in text.chars() {
+		match character {
+			'\\' => output.write_str("\\\\")?,
+			'"' => output.write_str("\\\"")?,
+			'\n' => output.write_str("\\n")?,
+			'\r' => output.write_str("\\r")?,
+			'\t' => output.write_str("\\t")?,
+			'\0' => output.write_str("\\0")?,
+			control if escape_controls && control.is_control() => {
+				write!(output, "\\u{{{:x}}}", control as u32)?
+			}
+			other => output.write_char(other)?,
+		}
+	}
+	output.write_char('"')
 }
 
 impl Display for Location {

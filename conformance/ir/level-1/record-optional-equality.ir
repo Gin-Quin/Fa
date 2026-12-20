@@ -1,0 +1,42 @@
+-- prints: true false false true true
+-- prints: false true true false false
+-- prints: false true false true true
+-- prints: true false true false false
+-- prints: false true true false false
+-- prints: false true
+-- prints: true false
+-- prints: false true
+file "records.fa"
+entry main
+
+function compare(a: { x: Int8, y: String? }?, b: { x: Int8, y: String? }?, point: { x: Int8, y: String? }): Void {
+	local same: Boolean = equal(a, b)
+	local different: Boolean = not_equal(a, b)
+	local matches: Boolean = equal(a, point)
+	local differs: Boolean = not_equal(point, a)
+	local missing: Boolean = equal(none, a)
+	call console.log(same, different, matches, differs, missing)
+}
+
+function main(): Void {
+	local point: { x: Int8, y: String? } = record(1, none)
+	local other: { x: Int8, y: String? }? = record(1, none)
+	call compare(none, none, point)
+	call compare(point, none, point)
+	call compare(none, point, point)
+	call compare(point, other, point)
+	other.y = "none"
+	call compare(point, other, point)
+	local a: { point: { x: Int8, y: String? }?, open: Boolean } = record(point, true)
+	local b: { point: { x: Int8, y: String? }?, open: Boolean } = record(none, true)
+	local same: Boolean = equal(a, b)
+	local different: Boolean = not_equal(a, b)
+	call console.log(same, different)
+	a.point = none
+	same = equal(a, b)
+	different = not_equal(a, b)
+	call console.log(same, different)
+	same = equal(point, none)
+	different = not_equal(none, point)
+	call console.log(same, different)
+}

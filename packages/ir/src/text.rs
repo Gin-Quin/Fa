@@ -7,6 +7,7 @@ mod printer;
 mod tokens;
 
 pub use parser::parse;
+pub use printer::quoted_string;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseError {

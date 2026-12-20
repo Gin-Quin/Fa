@@ -44,7 +44,7 @@ impl Validator<'_, '_> {
 				for argument in &call.arguments {
 					if self
 						.operand(argument)
-						.is_some_and(|given| !printable(&given))
+						.is_some_and(|given| !given.has_values())
 					{
 						self.report(Rule::CallArguments, "invalid console argument");
 					}
@@ -187,7 +187,10 @@ impl Validator<'_, '_> {
 				Output::Exact(Type::Boolean),
 			),
 			UnaryOperator::ToFloat => (given.is_none_or(integer), Output::Exact(Type::Float64)),
-			UnaryOperator::ToText => (given.is_none_or(printable), Output::Exact(Type::String)),
+			UnaryOperator::ToText => (
+				given.is_none_or(Type::has_values),
+				Output::Exact(Type::String),
+			),
 		};
 		if !valid {
 			self.report(
@@ -224,20 +227,11 @@ impl Validator<'_, '_> {
 			Less | LessOrEqual | Greater | GreaterOrEqual => {
 				(ordered(left, right), Output::Exact(Type::Boolean))
 			}
-			// A test for absence also works for an optional record.
-			Equal | NotEqual => {
-				let valid = match (left, right) {
-					(Some(Type::None), other) | (other, Some(Type::None)) => {
-						!matches!(other, Some(Type::Record(_)))
-					}
-					_ => {
-						let [left, right] =
-							[left, right].map(|given| given.and_then(Type::present));
-						ordered(left, right) || both(left, right, &Type::Boolean)
-					}
-				};
-				(valid, Output::Exact(Type::Boolean))
-			}
+			Equal | NotEqual => (
+				left.zip(right)
+					.is_none_or(|(left, right)| left.comparable(right)),
+				Output::Exact(Type::Boolean),
+			),
 		};
 		if !valid {
 			self.report(
@@ -294,10 +288,6 @@ fn fits(expected: &Type, given: &Type, operand: Option<&Operand>) -> bool {
 		}
 		_ => expected.accepts(given),
 	}
-}
-
-fn printable(value_type: &Type) -> bool {
-	value_type.has_values() && !matches!(value_type.present(), Some(Type::Record(_)))
 }
 
 fn integer(value_type: &Type) -> bool {

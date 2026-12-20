@@ -1,0 +1,33 @@
+-- prints: { x = 1, y = 2 }
+-- prints: line = { start = { x = 1, y = 2 }, open = false, weight = 0, end = none, empty = {} }
+-- prints: { start = { x = 1, y = 2 }, open = false, weight = NaN, end = 2.5, empty = {} }
+-- prints: {} none
+-- prints: point = { x = 1, y = 2 }
+-- prints: point = none
+-- stderr: { x = 1, y = 2 }
+-- stderr: none
+file "records.fa"
+entry main
+
+function show(point: { x: Int8, y: Int8 }?): Void {
+	call console.error(point)
+	local %0: String = to_text(point)
+	local %1: String = concatenate("point = ", %0)
+	call console.log(%1)
+}
+
+function main(): Void {
+	local point: { x: Int8, y: Int8 } = record(1, 2)
+	call console.log(point)
+	local empty: { } = record()
+	local line: { start: { x: Int8, y: Int8 }, open: Boolean, weight: Float64, end: Float64?, empty: { } } = record(point, false, -0.0, none, empty)
+	local %0: String = to_text(line)
+	local %1: String = concatenate("line = ", %0)
+	call console.log(%1)
+	line.weight = NaN
+	line.end = 2.5
+	call console.log(line)
+	call console.log(empty, none)
+	call show(point)
+	call show(none)
+}

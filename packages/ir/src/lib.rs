@@ -14,5 +14,5 @@ pub use program::{
 	Statement, Type, UnaryOperator, Value,
 };
 
-pub use text::{ParseError, parse};
+pub use text::{ParseError, parse, quoted_string};
 pub use validation::{Rule, ValidationError, validate};

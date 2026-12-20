@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local point: { x: Int8, y: Int8 } = record(1, 2)
+	local other: { x: Int8, y: Float64 }? = record(1, 2.0)
+	local result: Boolean = not_equal(point, other)
+}

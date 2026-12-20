@@ -1,0 +1,26 @@
+-- prints: before { item = { name = "Ana \"%s\" \\ \n\r\t\01 é🌟 ` ${x}", label = none }, missing = none } after
+-- prints: { name = "", label = "none" }
+-- prints: name = none
+-- prints: { item = none, missing = none }
+-- prints: true
+-- stderr: { name = "", label = "none" } 42
+file "records.fa"
+entry main
+
+function main(): Void {
+	local item: { name: String, label: String? } = record("Ana \"%s\" \\ \n\r\t\01 é🌟 ` ${x}", none)
+	local box: { item: { name: String, label: String? }?, missing: None } = record(item, none)
+	call console.log("before", box, "after")
+	item.name = ""
+	item.label = "none"
+	local text: String = to_text(item)
+	call console.log(text)
+	call console.error(item, 42)
+	call console.log("name =", item.label)
+	box.item = none
+	call console.log(box)
+	item.name = "\u{1}\u{7f}"
+	text = to_text(item)
+	local unchanged: Boolean = equal(text, "{ name = \"\u{1}\u{7f}\", label = \"none\" }")
+	call console.log(unchanged)
+}

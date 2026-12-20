@@ -298,6 +298,7 @@ impl Printer<'_> {
 				let (left_minimum, right_minimum) = match operator {
 					// An operand that is `&&` or `||` stands in parentheses.
 					Operator::Coalesce => (EQUALITY, EQUALITY),
+					Operator::And | Operator::Or => (precedence, precedence),
 					_ => (precedence, precedence + 1),
 				};
 				let left = self.expression(left, left_minimum);

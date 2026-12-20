@@ -40,7 +40,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 8c | Narrowing: a test, an assignment and an early exit say whether an optional holds a value; `??` | Nothing | Landed on 2026-12-20 ([section 5.16](../checker.md#516-narrowing-and-)): the presence of an optional is a value of the facts, and a read proved present has the inner type |
 | 8d | Optionals in clauses: `where value is not none`, `ensures result is not none`, predicates | Nothing | |
 | 9a | Records in the IR and the engines: the type, `record(…)`, a field read and assigned in place, value semantics | Records and places | Landed on 2026-12-20 ([records](../intermediate-representation.md#records)) |
-| 9b | Records in the engines: equality and printing; JavaScript shares a record where no change can be seen | `equal`, `to_text` and the console on records | Sharing landed on 2026-12-20 ([record sharing](../javascript-output.md#record-sharing)) |
+| 9b | Records in the engines: equality and printing; JavaScript shares a record where no change can be seen | `equal`, `not_equal`, `to_text` and the console on records | Landed on 2026-12-20: [equality and printing](../intermediate-representation.md#record-equality-and-printing) in both engines, [record sharing](../javascript-output.md#record-sharing) in JavaScript |
 | 9c | Objects in the checker and the lowering, part 1: types, literals, fields, defaults, equality, printing | Nothing | |
 | 10 | Objects, part 2: spreads, `.=`, `readonly`, `?.` | Nothing | |
 | 11 | Tuples | Positional records | |

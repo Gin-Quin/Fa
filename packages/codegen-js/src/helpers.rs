@@ -1,10 +1,10 @@
-//! Helpers for arithmetic, stops and the limits of the engine.
+//! Helpers for arithmetic, quoted strings, stops and the limits of the engine.
 
 use crate::tree::Helper;
 
 /// The names in the order of [`Helper`], followed by the stops and the handler
 /// of the limits of the engine.
-pub const NAMES: [&str; 11] = [
+pub const NAMES: [&str; 12] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -13,6 +13,7 @@ pub const NAMES: [&str; 11] = [
 	"$power",
 	"$check",
 	"$checkedPower",
+	"$quote",
 	"$overflow",
 	"$stop",
 	"$limit",
@@ -96,6 +97,12 @@ const POWER: &str = "function $power(base, exponent) {
 }
 ";
 
+const QUOTE: &str = r#"function $quote(text) {
+	const escapes = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t", "\0": "\\0"};
+	return `"${text.replace(/[\\"\n\r\t\0]/g, character => escapes[character])}"`;
+}
+"#;
+
 /// Rounding cannot bring an unsafe result back inside any supported range.
 /// Only a stop needs the exact computation with `BigInt`.
 pub fn text(helper: Helper, bounded: bool) -> String {
@@ -119,6 +126,7 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::Negate => ("value", "0 - value", "-BigInt(value)"),
 		Helper::FloorRemainder => return FLOOR_REMAINDER.to_string(),
 		Helper::Power => return POWER.to_string(),
+		Helper::Quote => return QUOTE.to_string(),
 		Helper::Check => ("result", "", "result"),
 		Helper::CheckedPower => ("left, right", "$power(left, right)", "exact"),
 	};

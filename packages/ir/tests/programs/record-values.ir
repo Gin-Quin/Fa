@@ -1,0 +1,15 @@
+file "records.fa"
+entry main
+
+function main(): Void {
+	local point: { x: Int8, y: Int8? } = record(1, 2)
+	local other: { x: UInt8?, y: Int53 }? = record(1, 2)
+	local same: Boolean = equal(point, other)
+	local different: Boolean = not_equal(other, other)
+	local text: String = to_text(other)
+	call console.log(point, same, different)
+	call console.error(other, text)
+	local left: { value: None } = record(none)
+	local right: { value: Boolean } = record(false)
+	local unequal: Boolean = not_equal(left, right)
+}

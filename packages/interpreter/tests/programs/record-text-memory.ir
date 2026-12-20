@@ -1,0 +1,19 @@
+-- exit: 101
+-- stderr: stop: out of memory
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = "x"
+	local remaining: Int8 = 25
+	loop @0 {
+		local done: Boolean = equal(remaining, 0)
+		if done {
+			break @0
+		}
+		text = concatenate(text, text)
+		remaining = subtract(remaining, 1)
+	}
+	local triple: { a: String, b: String, c: String } = record(text, text, text)
+	local result: String = to_text(triple)
+}

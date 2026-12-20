@@ -1,7 +1,0 @@
-file "main.fa"
-entry main
-
-function main(): Void {
-	local point: { x: Int53 } = record(1)
-	local same: Boolean = equal(point, point)
-}

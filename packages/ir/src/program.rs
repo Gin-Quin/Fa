@@ -129,16 +129,28 @@ impl Type {
 	/// proved that the value is inside it, and the interpreter verifies it. A constant is exact
 	/// and is checked against the range instead.
 	pub fn accepts(&self, source: &Type) -> bool {
-		match (self.present(), source.present()) {
+		self.compatible(source, Type::has_none)
+	}
+
+	/// Whether `equal` compares a value of this type with a value of `other`: what `accepts`
+	/// allows, and `none` beside any value.
+	pub(crate) fn comparable(&self, other: &Type) -> bool {
+		self.compatible(other, |_| true)
+	}
+
+	fn compatible(&self, other: &Type, allows_none: fn(&Type) -> bool) -> bool {
+		match (self.present(), other.present()) {
 			(Some(Type::Integer(_)), Some(Type::Integer(_))) => true,
 			(Some(Type::Record(expected)), Some(Type::Record(given))) => {
 				expected.len() == given.len()
 					&& expected.iter().zip(given).all(|(field, source)| {
-						field.name == source.name && field.value_type.accepts(&source.value_type)
+						field.name == source.name
+							&& field.value_type.compatible(&source.value_type, allows_none)
 					})
 			}
 			(Some(expected), Some(given)) => expected == given,
-			_ => self.has_none() && source.has_none(),
+			(None, _) => allows_none(other),
+			(_, None) => allows_none(self),
 		}
 	}
 }

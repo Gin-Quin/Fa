@@ -1,0 +1,54 @@
+-- prints: true false
+-- prints: false true
+-- prints: false true
+-- prints: true false
+-- prints: false true
+-- prints: false true
+-- prints: false true
+-- prints: false true
+-- prints: true false
+file "records.fa"
+entry main
+
+function points(a: { x: Int8, y: Int8? }, b: { x: UInt8, y: Int53 }): Void {
+	local same: Boolean = equal(a, b)
+	local different: Boolean = not_equal(a, b)
+	call console.log(same, different)
+}
+
+function compare(a: { start: { x: Int8, y: Float64 }, label: String }, b: { start: { x: Int8, y: Float64 }, label: String }): Void {
+	local same: Boolean = equal(a, b)
+	local different: Boolean = not_equal(a, b)
+	call console.log(same, different)
+}
+
+function main(): Void {
+	local a: { x: Int8, y: Int8? } = record(1, 2)
+	local b: { x: UInt8, y: Int53 } = record(1, 2)
+	call points(a, b)
+	b.x = 2
+	call points(a, b)
+	b.x = 1
+	a.y = none
+	call points(a, b)
+	local start: { x: Int8, y: Float64 } = record(1, -0.0)
+	local first: { start: { x: Int8, y: Float64 }, label: String } = record(start, "A")
+	local second: { start: { x: Int8, y: Float64 }, label: String } = record(start, "A")
+	second.start.y = 0.0
+	call compare(first, second)
+	second.start.x = 3
+	call compare(first, second)
+	second.start.x = 1
+	second.start.y = 1.0
+	call compare(first, second)
+	second.start.y = 0.0
+	second.label = "B"
+	call compare(first, second)
+	first.start.y = NaN
+	call compare(first, first)
+	local empty: { } = record()
+	local other: { } = record()
+	local same: Boolean = equal(empty, other)
+	local different: Boolean = not_equal(empty, other)
+	call console.log(same, different)
+}

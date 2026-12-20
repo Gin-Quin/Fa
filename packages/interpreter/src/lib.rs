@@ -213,7 +213,46 @@ fn float_text(value: f64) -> String {
 	text
 }
 
+/// Count the formatted bytes before allocating. A record can repeat a shared string
+/// many times, so its text can exceed the memory limit even when the record fits.
+#[derive(Default)]
+struct TextLength(usize);
+
+impl fmt::Write for TextLength {
+	fn write_str(&mut self, text: &str) -> fmt::Result {
+		self.0 += text.len();
+		if self.0 > MAXIMUM_MEMORY {
+			return Err(fmt::Error);
+		}
+		Ok(())
+	}
+}
+
 impl Datum<'_> {
+	fn show(&self, output: &mut fmt::Formatter, value_type: Option<&Type>) -> fmt::Result {
+		let Self::Record(record) = self else {
+			return self.fmt(output);
+		};
+		let Some(Type::Record(fields)) = value_type.and_then(Type::present) else {
+			unreachable!("validated record")
+		};
+		if fields.is_empty() {
+			return output.write_str("{}");
+		}
+		output.write_str("{ ")?;
+		for (index, (field, value)) in fields.iter().zip(&record.value).enumerate() {
+			if index > 0 {
+				output.write_str(", ")?;
+			}
+			write!(output, "{} = ", field.name)?;
+			match value {
+				Self::Text(text) => fa_ir::quoted_string(&text.value).fmt(output)?,
+				other => other.show(output, Some(&field.value_type))?,
+			}
+		}
+		output.write_str(" }")
+	}
+
 	fn compare(&self, other: &Self, test: fn(Ordering) -> bool) -> bool {
 		let order = match (self, other) {
 			(Self::Integer(left), Self::Integer(right)) => left.partial_cmp(right),
@@ -417,6 +456,26 @@ impl<'run> Frame<'run, '_> {
 		Ok(Datum::Text(Rc::new(self.run.hold(length, make)?)))
 	}
 
+	fn shown(&self, value: &Datum, operand: &Operand) -> impl Display {
+		let value_type = match operand {
+			Operand::Place(place) => place.value_type(self.function),
+			Operand::Constant(_) => None,
+		};
+		fmt::from_fn(move |output| value.show(output, value_type))
+	}
+
+	fn to_text(&self, value: &Datum, operand: &Operand) -> Result<Datum<'run>, i32> {
+		use fmt::Write;
+		let shown = self.shown(value, operand);
+		let mut length = TextLength::default();
+		write!(length, "{shown}").map_err(|_| self.run.stop("out of memory"))?;
+		self.text(length.0, || {
+			let mut text = String::with_capacity(length.0);
+			write!(text, "{shown}").unwrap();
+			text
+		})
+	}
+
 	fn call(&mut self, call: &Call) -> Result<Option<Datum<'run>>, i32> {
 		let arguments = (call.arguments.iter())
 			.map(|operand| self.read(operand).map(Some))
@@ -434,7 +493,8 @@ impl<'run> Frame<'run, '_> {
 				let line = fmt::from_fn(|formatter| {
 					for (index, argument) in arguments.iter().flatten().enumerate() {
 						let separator = if index == 0 { "" } else { " " };
-						write!(formatter, "{separator}{argument}")?;
+						let shown = self.shown(argument, &call.arguments[index]);
+						write!(formatter, "{separator}{shown}")?;
 					}
 					Ok(())
 				});
@@ -472,10 +532,7 @@ impl<'run> Frame<'run, '_> {
 				(Not, Boolean(value)) => Boolean(!value),
 				(ToFloat, Integer(value)) => Float64(value as f64),
 				(ToText, text @ Text(_)) => text,
-				(ToText, value) => {
-					let text = value.to_string();
-					self.text(text.len(), || text)?
-				}
+				(ToText, value) => self.to_text(&value, operand)?,
 				_ => unreachable!("validated unary operation"),
 			},
 			Value::Binary {

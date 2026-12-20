@@ -1,7 +1,0 @@
-file "main.fa"
-entry main
-
-function main(): Void {
-	local point: { x: Int53 }? = none
-	local different: Boolean = not_equal(point, point)
-}

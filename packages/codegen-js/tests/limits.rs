@@ -52,6 +52,36 @@ call console.error(%1, true)"#;
 	assert!(javascript.contains("console.error(`"));
 }
 
+#[test]
+fn comparing_a_wide_record_keeps_the_tree_shallow() {
+	let fields = (0..1024)
+		.map(|index| format!("x{index}: Int8"))
+		.collect::<Vec<_>>()
+		.join(", ");
+	let values = vec!["0"; 1024].join(", ");
+	let body = format!(
+		"local first: {{ {fields} }} = record({values})
+		local last: {{ {fields} }} = first
+		last.x1023 = 1
+		local %0: Boolean = equal(first, last)
+		call console.log(%0)"
+	);
+	let javascript = check("wide-record", &body, "false\n", "");
+	assert!(javascript.contains("console.log(first.x0 === last.x0 && "));
+}
+
+#[test]
+fn record_text_can_grow_a_string_in_a_loop() {
+	let body = r#"local item: { text: String } = record("x")
+	loop @0 {
+		item.text = to_text(item)
+		break @0
+	}
+	call console.log(item.text)"#;
+	let javascript = check("record-growth", body, "{ text = \"x\" }\n", "");
+	assert!(javascript.contains("try {"));
+}
+
 const STEPS: usize = 6144;
 
 #[test]

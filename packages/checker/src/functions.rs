@@ -7,7 +7,10 @@ use fa_parser::{Name, SourceSpan};
 use crate::check::{Checker, checked_body};
 use crate::checked::{Builtin, Callee, ExpressionKind, Function, FunctionId, Type};
 use crate::codes;
+use crate::contracts::Clause;
 use crate::expressions::{Effects, Value, Wants};
+use crate::facts::Facts;
+use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind, LoopPass, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, Parameter, View, later};
@@ -29,9 +32,9 @@ pub struct FunctionEntry<'tree> {
 }
 
 struct Signature<'tree> {
-	parameters: Vec<(Name, &'tree str, Type)>,
+	start: Body<'tree>,
+	preconditions: Vec<Clause>,
 	body: usize,
-	is_result_written: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,34 +119,39 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 		};
-		let mut parameters: Vec<(Name, &'tree str, Type)> = Vec::new();
+		let mut start = Body::new(ReturnRule::NotWritten);
 		let mut is_refused = false;
 		for &parameter in signature.parameters {
-			match self.parameter(parameter, &parameters) {
-				Some(parameter) => parameters.push(parameter),
-				None => is_refused = true,
+			if self.parameter(parameter, &mut start).is_none() {
+				is_refused = true;
 			}
 		}
 		let is_block = matches!(syntax::view(self.tree, signature.body), View::Block(_));
 		let result = match signature.result_type {
-			Some(written) => ResultState::Known(self.written_type(written, true)?),
+			Some(written) => {
+				let result = self.written_type(written, true)?;
+				start.return_rule = ReturnRule::Written(result);
+				ResultState::Known(result)
+			}
 			None if is_block => ResultState::Known(Type::Void),
 			None => ResultState::Pending,
 		};
-		let signature = Signature {
-			parameters,
-			body: signature.body,
-			is_result_written: signature.result_type.is_some(),
-		};
-		(!is_refused).then_some((signature, result))
+		if is_refused {
+			return None;
+		}
+		let preconditions = self.preconditions(&mut start, signature.preconditions)?;
+		Some((
+			Signature {
+				start,
+				preconditions,
+				body: signature.body,
+			},
+			result,
+		))
 	}
 
 	/// A parameter of level 0, or `None` after reporting why it is refused.
-	fn parameter(
-		&mut self,
-		index: usize,
-		earlier: &[(Name, &'tree str, Type)],
-	) -> Option<(Name, &'tree str, Type)> {
+	fn parameter(&mut self, index: usize, body: &mut Body<'tree>) -> Option<()> {
 		let (name, type_expression) = match syntax::parameter(self.tree, index) {
 			Parameter::Typed {
 				name,
@@ -172,7 +180,10 @@ impl<'tree> Checker<'tree> {
 			self.later(later, name.span());
 			return None;
 		}
-		if earlier.iter().any(|(_, other, _)| *other == text) {
+		if body
+			.declare(text, name.span(), LocalKind::Parameter, Some(value_type?))
+			.is_err()
+		{
 			self.error(
 				codes::DECLARED_TWICE,
 				format!("`{text}` is already a parameter: give this one another name"),
@@ -180,7 +191,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		Some((name, text, value_type?))
+		Some(())
 	}
 
 	pub fn function_named(&self, name: &str) -> Option<FunctionId> {
@@ -203,23 +214,14 @@ impl<'tree> Checker<'tree> {
 			return;
 		};
 		let (name, result, body_index) = (entry.name, entry.result, signature.body);
-		let parameters = signature.parameters.clone();
-		let is_block = matches!(syntax::view(self.tree, body_index), View::Block(_));
-		let (return_rule, wants) = match result {
-			ResultState::Known(Type::Void) if signature.is_result_written => {
-				(ReturnRule::Written(Type::Void), Wants::Discard)
-			}
-			ResultState::Known(result) if signature.is_result_written => {
-				(ReturnRule::Written(result), Wants::Type(result))
-			}
-			_ if is_block => (ReturnRule::NotWritten, Wants::Discard),
-			_ => (ReturnRule::NotWritten, Wants::Any),
+		let mut body = signature.start.clone();
+		let parameter_count = body.locals.len();
+		let wants = match body.return_rule {
+			ReturnRule::Written(Type::Void) => Wants::Discard,
+			ReturnRule::Written(result) => Wants::Type(result),
+			_ if matches!(syntax::view(self.tree, body_index), View::Block(_)) => Wants::Discard,
+			_ => Wants::Any,
 		};
-		let mut body = Body::new(return_rule);
-		for &(name, text, value_type) in &parameters {
-			// the names are already checked: refused or repeated ones refuse the function
-			let _ = body.declare(text, name.span(), LocalKind::Parameter, Some(value_type));
-		}
 		let caller = self.caller.replace(function);
 		// Inference checks a body once, even when its caller is rehearsing a loop.
 		let loops = std::mem::take(&mut self.loops);
@@ -244,7 +246,7 @@ impl<'tree> Checker<'tree> {
 			let body = checked_body(body, block.block)?;
 			Some(Function {
 				name: name.to_string(),
-				parameter_count: parameters.len(),
+				parameter_count,
 				result,
 				body,
 			})
@@ -310,7 +312,8 @@ impl<'tree> Checker<'tree> {
 		let signature = entry.and_then(|entry| entry.signature.as_ref());
 		let parameters: Vec<Type> = signature
 			.into_iter()
-			.flat_map(|signature| signature.parameters.iter().map(|parameter| parameter.2))
+			.flat_map(|signature| &signature.start.locals)
+			.filter_map(|parameter| parameter.value_type)
 			.collect();
 		let mut values = Some(Vec::with_capacity(arguments.len()));
 		let mut effects = Effects::NONE;
@@ -322,18 +325,20 @@ impl<'tree> Checker<'tree> {
 			match (value, &mut values) {
 				(Some(value), Some(values)) => {
 					effects = effects.then(value.effects);
-					values.push(value.expression);
+					values.push(value);
 				}
 				_ => values = None,
 			}
 		}
 		let value_type = match callee? {
 			Callee::Builtin(_) => Some(Type::Void),
-			Callee::Function(function) => self.function_call(function, span, arguments),
+			Callee::Function(function) => {
+				self.function_call(function, span, arguments, &body.facts, values.as_deref())
+			}
 		};
 		let kind = ExpressionKind::Call {
 			callee: callee?,
-			arguments: values?,
+			arguments: values?.into_iter().map(|value| value.expression).collect(),
 		};
 		let mut value = Value::new(kind, value_type?, span);
 		value.effects = effects.then(Effects::effect(false, true));
@@ -443,19 +448,23 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// The result type of a call of a function of the file, after checking the number of its
-	/// arguments. A refused function reports nothing more.
+	/// Check the argument count and preconditions before inferring the result if needed.
+	/// A refused function reports nothing more.
 	fn function_call(
 		&mut self,
 		function: FunctionId,
 		span: SourceSpan,
 		arguments: &[usize],
+		facts: &Facts,
+		values: Option<&[Value]>,
 	) -> Option<Type> {
 		let entry = self.functions.get(function.0 as usize)?;
 		let (name, result, is_checked) = (entry.name, entry.result, entry.is_checked);
-		let parameters = &entry.signature.as_ref()?.parameters;
+		let signature = entry.signature.as_ref()?;
+		let parameters = &signature.start.locals;
 		let count = parameters.len();
-		if let Some((_, missing, _)) = parameters.get(arguments.len()) {
+		if let Some(parameter) = parameters.get(arguments.len()) {
+			let missing = parameter.name;
 			let message = format!("`{name}` needs an argument for `{missing}`: add it to the call");
 			self.error(codes::MISSING_ARGUMENT, message, span);
 			return None;
@@ -468,6 +477,27 @@ impl<'tree> Checker<'tree> {
 				extra_span,
 			);
 			return None;
+		}
+		if !signature.preconditions.is_empty()
+			&& let Some(values) = values
+		{
+			// Only integer and Boolean parameters receive values in the signature's facts.
+			let sides: Vec<_> = values
+				.iter()
+				.filter(|value| Interval::of_type(value.value_type()).is_some())
+				.map(Value::side)
+				.collect();
+			let errors: Vec<_> = signature
+				.preconditions
+				.iter()
+				.filter_map(|clause| clause.failure(self.tree, name, facts, &sides))
+				.collect();
+			if !errors.is_empty() {
+				for message in errors {
+					self.error(codes::UNPROVED_PRECONDITION, message, span);
+				}
+				return None;
+			}
 		}
 		if result == ResultState::Pending && !is_checked {
 			// one level deeper: a chain of inferred functions nests like code

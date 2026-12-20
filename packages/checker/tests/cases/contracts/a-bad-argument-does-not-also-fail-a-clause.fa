@@ -1,0 +1,4 @@
+function next = (i: Integer, length: Integer) where i < length => i + 1
+next(1) -- error: FN024
+next(1, true) -- error: E-TYPE-1
+next(1, 0, 3) -- error: FN025

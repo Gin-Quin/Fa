@@ -377,7 +377,9 @@ fn assignment<'tree>(
 	let (local, value, local_type) = (local?, value?, local_type?);
 	let value = match operator {
 		None => value,
-		Some(operator) => checker.binary(operator?, current?, value, Wants::Type(local_type))?,
+		Some(operator) => {
+			checker.binary(body, operator?, current?, value, Wants::Type(local_type))?
+		}
 	};
 	body.facts.assign(local, value.side());
 	let effects = value.effects.then(AN_EFFECT);

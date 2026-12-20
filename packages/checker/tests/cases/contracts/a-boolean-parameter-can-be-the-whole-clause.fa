@@ -1,0 +1,9 @@
+function log = (message: String, ready: Boolean) where ready => {
+	console.log(message)
+}
+function show = (available: Boolean) => {
+	if available {
+		log("available", available)
+	}
+}
+log("ready", true)

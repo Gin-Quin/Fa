@@ -1,0 +1,2 @@
+function field = (x: Integer) where x.length > 0 => x -- error: E-LEVEL-1
+function testType = (x: Integer) where x is 1 => x -- error: E-LEVEL-1

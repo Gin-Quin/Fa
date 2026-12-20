@@ -1,0 +1,3 @@
+console.log(next(6))
+
+function next = (value: Integer) where value < 10 => value + 1

@@ -1,0 +1,2 @@
+function positive = (value: Integer) where value > 0 => value
+console.log(positive(0)) -- error: E-CONTRACT-1

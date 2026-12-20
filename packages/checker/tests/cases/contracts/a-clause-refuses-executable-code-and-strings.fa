@@ -1,0 +1,8 @@
+function call = (x: Integer) where testValue(x) => x -- error: E-CONTRACT-2
+function branch = (x: Boolean) where (if x { true } else { false }) => x -- error: E-CONTRACT-2
+function block = (x: Boolean) where do { x } => x -- error: E-CONTRACT-2
+function object = (x: Boolean) where { x } => x -- error: E-CONTRACT-2
+function write = (x: Integer) where (x = 0) => x -- error: E-CONTRACT-2
+function string = (s: String) where s == "word" => s -- error: E-CONTRACT-2
+function template = (s: String) where s == "{s}" => s -- error: E-CONTRACT-2
+function strings = (a: String, b: String) where a == b => a -- error: E-CONTRACT-2

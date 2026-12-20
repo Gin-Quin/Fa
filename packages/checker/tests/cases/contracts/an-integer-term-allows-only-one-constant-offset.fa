@@ -1,0 +1,6 @@
+function product = (i: Integer) where i * 2 < 5 => i -- error: E-CONTRACT-2
+function sum = (i: Integer, j: Integer) where i + j < 5 => i -- error: E-CONTRACT-2
+function twice = (i: Integer) where i + 1 + 1 < 5 => i -- error: E-CONTRACT-2
+function nested = (i: Integer) where (i + 1) - 2 < 5 => i -- error: E-CONTRACT-2
+function reversed = (i: Integer) where 1 - i < 5 => i -- error: E-CONTRACT-2
+function negative = (i: Integer) where -i < 5 => i -- error: E-CONTRACT-2

@@ -1,0 +1,3 @@
+function number = (x: Integer) where x => x -- error: E-BOOL-1
+function mismatch = (x: Integer) where x == true => x -- error: E-CMP-1
+function unknown = (x: Integer) where missing < x => x -- error: E-DECL-1

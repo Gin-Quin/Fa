@@ -1,0 +1,4 @@
+function beyond = (value: Integer)
+	where value == 9007199254740991
+	where value + 1 > value -- warning: W-BOOL-1
+=> value + 1 -- error: E-NUM-19

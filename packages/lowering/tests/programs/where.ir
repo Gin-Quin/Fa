@@ -1,0 +1,12 @@
+file "where.fa"
+entry %entry
+
+function next(value: UInt8): UInt8 {
+	local %0: UInt8 = add(value, 1)
+	return %0
+}
+
+function %entry(): Void {
+	local %0: UInt8 = call next(254)
+	call console.log(%0)
+}

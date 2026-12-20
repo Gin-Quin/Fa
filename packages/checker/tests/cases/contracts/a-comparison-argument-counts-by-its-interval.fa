@@ -1,0 +1,6 @@
+function check = (ready: Boolean) where ready => ready
+function compare = (a: Integer, b: Integer) => {
+	if a < b {
+		console.log(check(a < b)) -- error: E-CONTRACT-1
+	}
+}

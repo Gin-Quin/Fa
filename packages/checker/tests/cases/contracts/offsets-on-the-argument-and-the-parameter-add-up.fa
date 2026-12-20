@@ -1,0 +1,9 @@
+function advance = (i: Integer, length: Integer) where 1 + i < length => i + 1
+function visit = (index: Int8, limit: Int8) => {
+	if index < limit - 2 {
+		console.log(advance(index + 1, limit))
+	}
+	if index < limit - 1 {
+		console.log(advance(index + 1, limit)) -- error: E-CONTRACT-1
+	}
+}

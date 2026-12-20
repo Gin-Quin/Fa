@@ -556,3 +556,23 @@ fn a_decided_condition_with_an_effect_keeps_what_it_runs() {
 		"This condition is always true: remove the `assert`"
 	);
 }
+
+#[test]
+fn a_failed_precondition_quotes_the_clause_and_points_at_the_call() {
+	let declaration = "function next = (i: Integer) where i >= 0 => i + 1";
+	let (text, message) = pointed_text(&format!(
+		"{declaration}\nfunction run = (x: Integer) => next(x)\n"
+	));
+	assert_eq!(text, "next(x)");
+	assert!(
+		message.starts_with("This call does not prove `where i >= 0`, which `next` asks for"),
+		"{message}"
+	);
+
+	let (text, message) = pointed_text(&format!("{declaration}\nnext(-1)\n"));
+	assert_eq!(text, "next(-1)");
+	assert_eq!(
+		message,
+		"This call breaks `where i >= 0`, which `next` asks for: it is always false here"
+	);
+}

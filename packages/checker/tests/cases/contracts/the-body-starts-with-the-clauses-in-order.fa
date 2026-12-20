@@ -1,0 +1,9 @@
+function byte = (value: Integer): UInt8
+	where value >= 0
+	where value <= 255
+	where 0 <= value <= 255 -- warning: W-BOOL-1
+=> {
+	let small: UInt8 = value
+	small
+}
+console.log(byte(10))

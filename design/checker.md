@@ -83,6 +83,7 @@ The checker first reads the signature of every top-level function, so that a cal
 | `syntax.rs` | The shape of each node, after removing its groups, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
 | `check.rs` | The entry point, the state shared by all bodies (functions, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers included), and the checked program at the end. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
+| `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
 | `statements.rs` | Blocks, declarations, assignments, loops, `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked and left out. |
 | `expressions.rs` | The type, the interval, the condition and the effects of each expression, the type each arithmetic result is checked against, whether an integer fits the type expected, the facts through `and`, `or` and a chain of comparisons, and `if`, as a statement or as a value, in one walk. |
 | `scopes.rs` | The state of one body: locals, scopes, the facts at the point reached, the rule of its `return`, the number of loops around the code. |
@@ -106,6 +107,8 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-CMP-1` | `==`, `!=` or a comparison between two types. | Documented |
 | `E-CMP-2` | An ordering on a `Boolean` (it is checked before `E-CMP-1`). | Documented |
 | `E-CMP-3` | A chain that mixes directions. The parser reports chained `==` and `!=` with the same code. | Documented |
+| `E-CONTRACT-1` | A call where a precondition is false or the facts do not prove it. | Decided |
+| `E-CONTRACT-2` | A construct outside the condition language of a clause. | Decided |
 | `E-DECL-1` | A name that nothing declares. | Documented |
 | `E-DECL-2` | A name declared twice in one scope, a parameter given twice, a top-level value named like a function. | Documented |
 | `E-DECL-3` | An assignment to a `let`, a parameter or a function. | Documented |
@@ -134,7 +137,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `FN061` | A parameter without a type. | Documented |
 | `FN064` | A call of a value that is not a function. | New |
 | `TY007` | A type name that does not exist, or a name of the prelude of level 0 that is not a type (`console`). | Documented |
-| `W-BOOL-1` | A condition of `if`, `while` or `assert` that the facts decide, a literal `true` or `false` included ([section 5.2](#52-facts-in-branches)). | Documented |
+| `W-BOOL-1` | A condition of `if`, `while`, `assert` or `where` that the facts decide, a literal `true` or `false` included ([section 5.2](#52-facts-in-branches)). | Documented |
 | `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_`. A top-level value is a module value, never reported. | Documented |
 | `W-DO-1` | A value computed without effect, then dropped: an expression statement, or the end of a block whose value is dropped. | Documented |
 
@@ -282,6 +285,28 @@ With `mutable i = 0` and `while i < n { i += 1 }` on `n: Integer<min = 0>`, the 
 - **A join keeps matching statements as written.** For a statement missing or different on one way, keep the larger of the two tightest bounds. For a new value, do the same against each other place linked on either way, including by a copy. Two unrelated assignments of 1 on one way and 2 on the other give two intervals from 1 to 2 without an equality.
 - **A loop remembers candidates by place.** A chain at the entrance or on a way back makes a pair a candidate. Each pass restores the entrance bound for every candidate of a rewritten place still kept, even when it follows from the entrance intervals alone. A new rewrite or candidate calls for another pass, as does a drop.
 
+### 5.6 `where`
+
+The design is [section 6.7](#67-contracts). The documentation is [before a call](../documentation/functions/contracts.md#before-a-call), [writing a contract](../documentation/functions/contracts.md#writing-a-contract) and [what the compiler proves](../documentation/functions/contracts.md#what-the-compiler-proves).
+
+**Accepted.**
+
+| Construct | Rule |
+| --- | --- |
+| A `where` on a function of the file | Read its condition like that of an `assert`, with the parameters in scope. Each clause starts with the facts of the earlier ones true. The body starts where the last clause ended. |
+| A condition | Integer and Boolean parameters and literals, comparisons and chains, parentheses, `not`, `and`, `or` and one constant offset per integer term. A construct outside this language gets `E-CONTRACT-2`. |
+| `i + 1`, `1 + i`, `i - 1` in a clause | The offset is exact even beyond the bounds of `Integer`. In executable code [section 5.5](#55-relations) applies. |
+| A clause the facts decide | `W-BOOL-1` advises removing a redundant clause or tells that no call can satisfy it. A parameter read only by a clause counts as used. |
+| A call, recursive calls included | After checking the arguments, replace each parameter in each condition by the value read for its argument. The clause holds if its false outcome is never reached. Otherwise `E-CONTRACT-1` quotes the clause at the call and distinguishes a false clause from a missing proof. |
+
+With `length: Integer<min = 0>`, the test `i < length - 1` proves `where i + 1 < length`. The subtraction in the test fits. The clause gives the body `i − length <= −2`, so its addition `i + 1` fits too.
+
+**The checked program.** A clause leaves no expression or statement. The [lowering example](../packages/lowering/tests/programs/where.ir) shows the addition without a stop.
+
+**Decided for this slice.** The signature keeps the body with its parameters declared and its clauses learned. Checking the function starts from a copy. At a call the offset of an argument adds to the offset in the clause. An argument without a value in the facts contributes its interval alone, including a Boolean comparison. A later argument that writes a place leaves the earlier read intact.
+
+**Still missing.** A join can lose the alternatives of an `or`, so the same clause in a caller need not prove it. Keeping tests as written comes later. `ensures`, `predicate`, clauses on lambdas and function types, fields, `length`, `is` and named constants stay at their later levels.
+
 ## 6. Facts and contracts
 
 The documentation gives the rules: [range analysis](../documentation/values/numbers.md#range-analysis), [narrowing](../documentation/control-flow/conditionals.md#narrowing) and [what the compiler proves](../documentation/functions/contracts.md#what-the-compiler-proves) for a contract. The [contracts proposal](contracts.md) asks for one flow of facts that a branch, a call and a return share, and leaves its representation to decide. This section is that decision. Decided by Fable on 2026-12-20.
@@ -329,7 +354,7 @@ A question that the facts leave unknown has the answer its rule gives, and the f
 
 A comparison is one or two bounds: `a == b` is `a − b <= 0 and b − a <= 0`, and `a != b` is its negation. A side that is not a value plus a constant counts by its interval.
 
-The facts of the two outcomes of a condition come from **one visit** of its tree. For `left and right`, the right side is read with the facts of `left` true, the outcome true is the one of the right side, and the outcome false joins the two ways to be false. `or` is the mirror, and `not` exchanges the outcomes. The same visit checks the code of the right side, so `i >= 0 and i + 1 < length` proves its addition.
+The facts of the two outcomes of a condition come from **one visit** of its tree. For `left and right`, the right side is read with the facts of `left` true, the outcome true is the one of the right side, and the outcome false joins the two ways to be false. `or` is the mirror, and `not` exchanges the outcomes. The same visit checks the code of the right side, so in `i < last and i + 1 < length` the left side proves the addition exact.
 
 An expression read from a place keeps the value it read. A later write changes what the place names and not that value: `x < { x = 5; 10 }` compares the old value with 10. This is the "value identity" of the proposal. It also keeps the interval it read, which stands alone when the facts no longer know the value: a value made in the right side of an `and` is unknown to the path that skips it, so it is gone where the two meet.
 
@@ -371,9 +396,10 @@ A signature is the types of a function and two lists of conditions: its `where` 
 
 | Where | What happens |
 | --- | --- |
-| The start of the body | Learn each `where`. |
+| The signature | A body that holds the parameters reads each `where` like an `assert`: a clause is typed like any condition, and the next one is read knowing it. The signature keeps each condition, and that body. |
+| The start of the body | A copy of the body of the signature: the parameters are the same values, and the clauses are already learned. |
 | Each `return`, the final expression, the end of a block without value | Prove each `ensures`, with `result` standing for the value returned. A returned `if` is proved branch by branch, each with its own facts. |
-| A call, once its arguments are bound | Prove each `where`, with the arguments in place of the parameters. One that is not proved is an error at the call. |
+| A call, once its arguments are bound | Prove each `where`, with the side of each argument in place of the value of its parameter: the false outcome of the condition is never reached. One that is not proved is an error at the call. |
 | After the call | Learn each `ensures` about the value of the call and the arguments. |
 | A `predicate` | A function of result `Boolean` whose signature also holds the condition of its body. A call of it is an ordinary call that gives this condition, with the arguments in place of the parameters, where a call of a function gives a Boolean that says nothing. In a clause, it gives the condition and no call. |
 

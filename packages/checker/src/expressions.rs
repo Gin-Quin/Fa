@@ -177,12 +177,13 @@ pub enum Wants {
 	Type(Type),
 }
 
-/// The statement that tests a condition, whose advice a decided condition gives.
+/// Where the condition appears, for the advice when the facts decide it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConditionOf {
 	If,
 	While,
 	Assert,
+	Where,
 }
 
 /// The interval of an integer or a `Boolean`: the one known, or else the range of its type.
@@ -484,9 +485,9 @@ impl<'tree> Checker<'tree> {
 			let mut values = checker.operands(body, operands)?.into_iter();
 			let (first, last) = (values.next()?, values.next_back()?);
 			let left = values.try_fold(first, |left, right| {
-				checker.binary(operator, left, right, Wants::Operand)
+				checker.binary(body, operator, left, right, Wants::Operand)
 			})?;
-			let value = checker.binary(operator, left, last, wants);
+			let value = checker.binary(body, operator, left, last, wants);
 			value.map(|value| value.at(span))
 		})
 	}
@@ -712,6 +713,7 @@ impl<'tree> Checker<'tree> {
 	/// the integer result is checked against.
 	pub fn binary(
 		&mut self,
+		body: &Body<'tree>,
 		operator: ArithmeticOperator,
 		left: Value,
 		right: Value,
@@ -724,13 +726,20 @@ impl<'tree> Checker<'tree> {
 			(Type::Integer(_), Type::Integer(_), _) => {
 				let operands = [&left.expression, &right.expression];
 				let destination = self.destination(wants, &operands, span)?;
-				let verdict = intervals::arithmetic(
+				let exact = intervals::arithmetic(
 					operator,
 					known(left.interval, left_type),
 					known(right.interval, right_type),
-					Interval::of(destination),
 				);
-				let (overflow, interval) = self.overflow(verdict, destination, span)?;
+				let (overflow, interval) = if body.in_clause {
+					(Overflow::Impossible, exact)
+				} else {
+					self.overflow(
+						intervals::verdict(exact, Interval::of(destination)),
+						destination,
+						span,
+					)?
+				};
 				// an offset is a fact only when its operation has no check (section 6.6)
 				let origin = match (overflow, operator) {
 					(Overflow::Impossible, ArithmeticOperator::Add) => left
@@ -996,7 +1005,7 @@ impl<'tree> Checker<'tree> {
 		Some(value)
 	}
 
-	/// The condition of an `if`, a `while` or an `assert`, and the facts when it is true and
+	/// The condition of an `if`, `while`, `assert` or `where`, and the facts when it is true and
 	/// when it is false. A condition that the facts decide, a literal included, is a warning.
 	/// The code of the outcome that the facts exclude is still checked, as code that is never
 	/// reached.
@@ -1004,7 +1013,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		index: usize,
-		statement: ConditionOf,
+		context: ConditionOf,
 	) -> (Option<Value>, Facts, Facts) {
 		let Some(condition) = self.boolean(body, index) else {
 			return (None, body.facts.clone(), body.facts.clone());
@@ -1017,11 +1026,13 @@ impl<'tree> Checker<'tree> {
 			_ => None,
 		};
 		if let Some(value) = decided {
-			let advice = match (statement, value) {
+			let advice = match (context, value) {
 				_ if condition.effects.has_effect => "only its effects matter",
 				(ConditionOf::While, true) => "use `loop` to repeat forever",
 				(ConditionOf::Assert, true) => "remove the `assert`",
 				(ConditionOf::Assert, false) => "the program always stops here",
+				(ConditionOf::Where, true) => "remove this `where` clause",
+				(ConditionOf::Where, false) => "no call can satisfy this `where` clause",
 				_ => "remove the test",
 			};
 			self.warning(

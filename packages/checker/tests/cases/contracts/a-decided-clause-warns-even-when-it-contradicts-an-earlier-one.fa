@@ -1,0 +1,5 @@
+function impossible = (value: UInt8)
+	where value >= 0 -- warning: W-BOOL-1
+	where value < 10
+	where value >= 10 -- warning: W-BOOL-1
+=> value

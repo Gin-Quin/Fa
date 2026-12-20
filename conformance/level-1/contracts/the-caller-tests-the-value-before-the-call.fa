@@ -1,0 +1,11 @@
+function next = (value: UInt8): UInt8 where value < 255 => value + 1
+
+function show = (value: UInt8) => {
+	if value < 255 {
+		console.log(next(value))
+	}
+}
+
+show(254)
+show(255)
+-- prints: 255

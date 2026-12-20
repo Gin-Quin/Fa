@@ -1,0 +1,5 @@
+function byte = (x: Integer): UInt8 where 0 <= x <= 255 => x
+
+function print = (value: Integer) => {
+	console.log(byte(value)) -- error: E-CONTRACT-1
+}

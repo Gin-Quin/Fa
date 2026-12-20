@@ -1,0 +1,1 @@
+function f = (x: Integer): Integer ensures result >= x => x -- error: E-LEVEL-1

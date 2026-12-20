@@ -2,11 +2,11 @@
 //! disappears here, before anything classifies the node. Every construct that level 0 does
 //! not accept is named here with its level.
 
-use fa_parser::nodes::{CompoundOperator, IntegerLiteral, StringPart};
+use fa_parser::nodes::{CompoundOperator, ContractKind, IntegerLiteral, StringPart};
 use fa_parser::{Name, Node, SourceSpan, TypedSyntaxTree};
 
 use crate::checked::{ArithmeticOperator, ComparisonOperator};
-use crate::scopes::LocalKind;
+use crate::scopes::{Body, LocalKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogicOperator {
@@ -335,10 +335,11 @@ fn declared_name(node: &Node) -> Option<Name> {
 	}
 }
 
-/// A function declaration of level 0: its parameters, its written result and its body.
+/// A function declaration with its preconditions in source order.
 pub struct Signature<'tree> {
 	pub parameters: &'tree [usize],
 	pub result_type: Option<usize>,
+	pub preconditions: Vec<(SourceSpan, usize)>,
 	pub body: usize,
 }
 
@@ -363,9 +364,18 @@ pub fn signature(
 	let Node::ArrowFunction { signature, body } = arrow else {
 		return refuse("a function declared with another function", 2);
 	};
-	if !signature.clauses.is_empty() {
-		refuse(CONTRACT_CLAUSE, 1)
-	} else if *is_async || signature.is_async {
+	let mut preconditions = Vec::new();
+	for &clause in &signature.clauses {
+		let Node::ContractClause {
+			kind: ContractKind::Where,
+			condition,
+		} = node(tree, clause)
+		else {
+			return refuse("an `ensures` clause", 1);
+		};
+		preconditions.push((span(tree, clause), *condition));
+	}
+	if *is_async || signature.is_async {
 		refuse("an `async` function", 5)
 	} else if !generics.is_empty() || !signature.generics.is_empty() {
 		refuse("a generic function", 2)
@@ -380,10 +390,52 @@ pub fn signature(
 	} else {
 		Ok(Signature {
 			parameters: &signature.parameters,
+			preconditions,
 			result_type: signature.return_type_expression,
 			body: *body,
 		})
 	}
+}
+
+/// The first construct outside the condition language. Fields and `is` still
+/// get their ordinary later-level refusal when the expression is checked.
+pub fn refused_in_clause(tree: &TypedSyntaxTree, body: &Body, index: usize) -> Option<SourceSpan> {
+	let expression = |index| node(tree, ungrouped(tree, index));
+	let offset = |operands: &[usize], addition: bool| {
+		let &[left, right] = operands else {
+			return false;
+		};
+		match (expression(left), expression(right)) {
+			(Node::Identifier { .. } | Node::Integer(_), Node::Integer(_)) => true,
+			(Node::Integer(_), Node::Identifier { .. }) => addition,
+			_ => false,
+		}
+	};
+	let mut pending = vec![index];
+	while let Some(index) = pending.pop() {
+		match expression(index) {
+			Node::Identifier { name } => {
+				// Leave an unknown name to the ordinary name diagnostic.
+				if let Some(parameter) = body.lookup(tree.name(*name))
+					&& body.facts.read(parameter).is_none()
+				{
+					return Some(span(tree, index));
+				}
+			}
+			Node::Integer(_) | Node::Boolean(_) => {}
+			Node::Not { right } => pending.push(*right),
+			Node::And { operands }
+			| Node::Or { operands }
+			| Node::Comparison { operands, .. }
+			| Node::Equal { operands }
+			| Node::NotEqual { operands } => pending.extend(operands.iter().rev()),
+			Node::Add { operands } if offset(operands, true) => pending.extend(operands),
+			Node::Subtract { operands } if offset(operands, false) => pending.extend(operands),
+			Node::Access { .. } | Node::Is { .. } | Node::Invalid => {}
+			_ => return Some(span(tree, index)),
+		}
+	}
+	None
 }
 
 /// A parameter: `name: Type`, or a refusal.

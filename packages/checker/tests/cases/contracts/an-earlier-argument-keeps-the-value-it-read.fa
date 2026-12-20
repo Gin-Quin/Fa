@@ -1,0 +1,8 @@
+function pair = (first: Integer, second: Integer) where first < second => second
+function show = (ready: Boolean) => {
+	mutable number = 1
+	console.log(pair(number, if ready {
+		number = 3
+		2
+	} else { 2 }))
+}

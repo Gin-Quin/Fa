@@ -1,0 +1,12 @@
+function positive = (value: Integer) where value > 0 => value
+
+function repeat = (limit: Integer<min = 0, max = 10>) => {
+	mutable total = 0
+	mutable index = 0
+	while index < limit {
+		assert total < limit -- warning: W-BOOL-1
+		total = positive(total) -- error: E-CONTRACT-1
+		index += 1
+	}
+	console.log(total)
+}

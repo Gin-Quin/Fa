@@ -70,6 +70,8 @@ pub struct Body<'tree> {
 	scopes: Vec<Vec<LocalId>>,
 	/// What is known of the integer and Boolean locals at the point reached.
 	pub facts: Facts,
+	/// An offset in a clause is exact even outside the range of its type.
+	pub in_clause: bool,
 	pub return_rule: ReturnRule,
 	/// The jumps of the innermost loop body.
 	pub jumps: Option<Jumps>,
@@ -83,6 +85,7 @@ impl<'tree> Body<'tree> {
 			locals: Vec::new(),
 			scopes: vec![Vec::new()],
 			facts: Facts::new(),
+			in_clause: false,
 			return_rule,
 			jumps: None,
 			bare_return: None,

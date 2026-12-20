@@ -1,0 +1,9 @@
+function advance = (i: Integer, length: Integer) where i + 1 < length => i + 1
+function before = (i: Integer, length: Integer) where i < length => i
+
+function visit = (index: Integer, limit: Integer<min = 0>) => {
+	if index < limit - 1 {
+		console.log(advance(index, limit))
+		console.log(before(index + 1, limit))
+	}
+}

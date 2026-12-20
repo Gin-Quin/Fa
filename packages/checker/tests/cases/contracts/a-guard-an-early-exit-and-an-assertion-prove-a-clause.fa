@@ -1,0 +1,17 @@
+function natural = (value: Integer): Integer<min = 0> where value >= 0 => value
+
+function guarded = (number: Integer) => {
+	if number >= 0 {
+		console.log(natural(number))
+	}
+}
+
+function early = (number: Integer) => {
+	if number < 0 { return }
+	console.log(natural(number))
+}
+
+function tested = (number: Integer) => {
+	assert number >= 0
+	console.log(natural(number))
+}

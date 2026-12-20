@@ -4,6 +4,7 @@
 mod check;
 pub mod checked;
 mod codes;
+mod contracts;
 mod expressions;
 mod facts;
 mod functions;

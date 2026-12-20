@@ -40,6 +40,19 @@ pub struct Side {
 }
 
 impl Side {
+	/// The side of the argument in place of the parameter that this side names, plus the
+	/// constant that this side adds to it.
+	fn substitute(self, arguments: &[Side]) -> Self {
+		let Some(parameter) = self.origin else {
+			return self;
+		};
+		let argument = arguments[parameter.value];
+		Side {
+			interval: argument.interval.plus(parameter.offset),
+			origin: argument.origin.map(|origin| origin.plus(parameter.offset)),
+		}
+	}
+
 	/// A side that is no value of the facts: a literal, the result of an operation.
 	pub fn within(interval: Interval) -> Self {
 		Self {
@@ -86,6 +99,24 @@ impl Bound {
 }
 
 impl Condition {
+	/// A condition of a signature, with the sides of the arguments in place of its parameters.
+	/// A signature declares its parameters before anything else, so the value of its integer
+	/// or Boolean parameter number `n` is the value `n` of its facts: `arguments` follows that
+	/// order.
+	pub fn substitute(&self, arguments: &[Side]) -> Self {
+		let replace = |condition: &Condition| Box::new(condition.substitute(arguments));
+		match self {
+			Self::Bound(bound) => Self::at_most(
+				bound.left.substitute(arguments),
+				bound.right.substitute(arguments),
+				bound.maximum,
+			),
+			Self::Not(condition) => Self::Not(replace(condition)),
+			Self::And(left, right) => Self::And(replace(left), replace(right)),
+			Self::Or(left, right) => Self::Or(replace(left), replace(right)),
+		}
+	}
+
 	/// `left − right <= maximum`.
 	pub fn at_most(left: Side, right: Side, maximum: i128) -> Self {
 		Condition::Bound(Bound {
@@ -218,11 +249,7 @@ impl Facts {
 	}
 
 	fn interval_of(&self, origin: Origin) -> Interval {
-		let interval = self.intervals[&origin.value];
-		Interval {
-			minimum: interval.minimum + origin.offset,
-			maximum: interval.maximum + origin.offset,
-		}
+		self.intervals[&origin.value].plus(origin.offset)
 	}
 
 	pub fn read(&self, place: LocalId) -> Option<Side> {
@@ -678,6 +705,18 @@ mod tests {
 			right,
 			maximum,
 		}
+	}
+
+	#[test]
+	fn substitution_adds_offsets_to_both_values_and_intervals() {
+		let parameters = facts();
+		let clause = Condition::at_most(plus(&parameters, X, 2), plus(&parameters, Y, -1), -1);
+		let caller = facts();
+		let arguments = [plus(&caller, Y, 3), Side::within(between(5, 9))];
+		assert_eq!(
+			clause.substitute(&arguments),
+			Condition::at_most(plus(&caller, Y, 5), Side::within(between(4, 8)), -1)
+		);
 	}
 
 	/// Places 0 to `count − 1`, each of any `Integer` of the native target.

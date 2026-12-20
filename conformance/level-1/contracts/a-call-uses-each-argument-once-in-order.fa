@@ -1,0 +1,22 @@
+function read = (): UInt8<min = 2> => {
+	console.log("read")
+	2
+}
+
+function pair = (first: Integer, second: Integer) where first < second => {
+	console.log(first, second)
+}
+
+function show = (ready: Boolean) => {
+	mutable number = 1
+	pair(number, if ready {
+		number = 3
+		read()
+	} else { 2 })
+	console.log(number)
+}
+
+show(true)
+-- prints: read
+-- prints: 1 2
+-- prints: 3

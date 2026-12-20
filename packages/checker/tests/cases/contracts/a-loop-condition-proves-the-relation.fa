@@ -1,0 +1,8 @@
+function step = (i: Integer, length: Integer) where i < length => i + 1
+
+function count = (limit: Integer) => {
+	mutable index = 0
+	while index < limit {
+		index = step(index, limit)
+	}
+}

@@ -1,0 +1,3 @@
+function forward = (a: Integer, b: Integer) where a <= b => first(a, b)
+function first = (low: Integer, high: Integer) where low <= high => low
+console.log(forward(2, 3))

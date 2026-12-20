@@ -14,6 +14,11 @@ pub const NOT_ORDERED: &str = "E-CMP-2";
 /// A chain of comparisons that mixes directions.
 pub const MIXED_CHAIN: &str = "E-CMP-3";
 
+/// A call that does not prove a precondition.
+pub const UNPROVED_PRECONDITION: &str = "E-CONTRACT-1";
+/// A construct outside the condition language of a contract.
+pub const INVALID_CLAUSE: &str = "E-CONTRACT-2";
+
 /// A name that is not declared.
 pub const UNDECLARED: &str = "E-DECL-1";
 /// A name declared twice in one scope.

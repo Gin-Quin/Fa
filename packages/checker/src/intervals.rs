@@ -30,6 +30,13 @@ impl Interval {
 		}
 	}
 
+	pub fn plus(self, constant: i128) -> Self {
+		Interval {
+			minimum: self.minimum + constant,
+			maximum: self.maximum + constant,
+		}
+	}
+
 	/// Every `Integer` of the target.
 	pub fn bounds(target: Target) -> Self {
 		let (minimum, maximum) = target.integer_bounds();
@@ -85,14 +92,9 @@ pub fn negate(operand: Interval, range: Interval) -> Verdict {
 	)
 }
 
-/// The interval of `left operator right`, checked against `range`.
-pub fn arithmetic(
-	operator: ArithmeticOperator,
-	left: Interval,
-	right: Interval,
-	range: Interval,
-) -> Verdict {
-	let exact = match operator {
+/// The exact interval of `left operator right`.
+pub fn arithmetic(operator: ArithmeticOperator, left: Interval, right: Interval) -> Interval {
+	match operator {
 		ArithmeticOperator::Add => Interval {
 			minimum: left.minimum + right.minimum,
 			maximum: left.maximum + right.maximum,
@@ -113,11 +115,10 @@ pub fn arithmetic(
 				maximum: products.into_iter().max().unwrap_or(0),
 			}
 		}
-	};
-	verdict(exact, range)
+	}
 }
 
-fn verdict(exact: Interval, range: Interval) -> Verdict {
+pub fn verdict(exact: Interval, range: Interval) -> Verdict {
 	if range.contains(exact) {
 		Verdict::Impossible(exact)
 	} else if range.is_disjoint(exact) {
@@ -134,13 +135,22 @@ mod tests {
 
 	const JAVASCRIPT_MAXIMUM: i128 = (1 << 53) - 1;
 
+	fn checked_arithmetic(
+		operator: ArithmeticOperator,
+		left: Interval,
+		right: Interval,
+		range: Interval,
+	) -> Verdict {
+		verdict(arithmetic(operator, left, right), range)
+	}
+
 	fn between(minimum: i128, maximum: i128) -> Interval {
 		Interval { minimum, maximum }
 	}
 
 	#[test]
 	fn the_sum_of_two_literals_is_exact() {
-		let verdict = arithmetic(
+		let verdict = checked_arithmetic(
 			ArithmeticOperator::Add,
 			Interval::exact(1),
 			Interval::exact(2),
@@ -152,9 +162,9 @@ mod tests {
 	#[test]
 	fn a_result_is_checked_against_the_range_of_its_type() {
 		let int8 = Interval::of(IntegerBase::Int8.whole(Target::Native));
-		let verdict = arithmetic(ArithmeticOperator::Add, int8, int8, int8);
+		let verdict = checked_arithmetic(ArithmeticOperator::Add, int8, int8, int8);
 		assert_eq!(verdict, Verdict::Possible);
-		let verdict = arithmetic(
+		let verdict = checked_arithmetic(
 			ArithmeticOperator::Add,
 			Interval::exact(100),
 			Interval::exact(100),
@@ -165,7 +175,7 @@ mod tests {
 
 	#[test]
 	fn a_product_takes_the_extremes_of_the_four_corners() {
-		let verdict = arithmetic(
+		let verdict = checked_arithmetic(
 			ArithmeticOperator::Multiply,
 			between(-2, 3),
 			between(-5, 4),
@@ -176,7 +186,7 @@ mod tests {
 
 	#[test]
 	fn a_subtraction_crosses_its_bounds() {
-		let verdict = arithmetic(
+		let verdict = checked_arithmetic(
 			ArithmeticOperator::Subtract,
 			between(0, 10),
 			between(1, 5),
@@ -187,7 +197,7 @@ mod tests {
 
 	#[test]
 	fn a_result_that_may_leave_the_bounds_is_possible() {
-		let verdict = arithmetic(
+		let verdict = checked_arithmetic(
 			ArithmeticOperator::Add,
 			Interval::bounds(Target::JavaScript),
 			Interval::exact(1),
@@ -198,7 +208,7 @@ mod tests {
 
 	#[test]
 	fn a_result_always_outside_the_bounds_is_certain() {
-		let verdict = arithmetic(
+		let verdict = checked_arithmetic(
 			ArithmeticOperator::Add,
 			Interval::exact(JAVASCRIPT_MAXIMUM),
 			Interval::exact(1),
@@ -222,7 +232,7 @@ mod tests {
 	#[test]
 	fn the_largest_products_fit_in_the_computation() {
 		let bounds = Interval::bounds(Target::Native);
-		let verdict = arithmetic(ArithmeticOperator::Multiply, bounds, bounds, bounds);
+		let verdict = checked_arithmetic(ArithmeticOperator::Multiply, bounds, bounds, bounds);
 		assert_eq!(verdict, Verdict::Possible);
 	}
 

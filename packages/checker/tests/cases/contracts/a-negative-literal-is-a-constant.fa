@@ -1,0 +1,2 @@
+function previous = (i: Integer) where i - 2 > -5 => i - 2
+console.log(previous(-2))

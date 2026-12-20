@@ -1,0 +1,8 @@
+function read = (): UInt8 => {
+	console.log("read")
+	1
+}
+function show = (number: Integer) where number >= 0 => {
+	console.log(number)
+}
+show(read())

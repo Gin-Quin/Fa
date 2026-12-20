@@ -1,0 +1,4 @@
+function outside = (x: Integer) where not (x >= 0 and x <= 5) or x == 5 => x
+function show = (number: Integer<min = 5>) => {
+	console.log(outside(number))
+}

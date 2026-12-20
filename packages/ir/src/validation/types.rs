@@ -191,7 +191,7 @@ impl Validator<'_, '_> {
 				operand,
 				overflow,
 			} => {
-				let result = self.unary(*operator, operand);
+				let result = self.unary(*operator, operand, target.as_ref());
 				self.operation(result, overflow, target.as_ref())
 			}
 			Value::Binary {
@@ -200,7 +200,7 @@ impl Validator<'_, '_> {
 				right,
 				overflow,
 			} => {
-				let result = self.binary(*operator, left, right);
+				let result = self.binary(*operator, left, right, target.as_ref());
 				self.operation(result, overflow, target.as_ref())
 			}
 		};
@@ -218,12 +218,42 @@ impl Validator<'_, '_> {
 		}
 	}
 
-	fn unary(&mut self, operator: UnaryOperator, operand: &Operand) -> Output {
-		let given = self.operand(operand);
+	/// The type of each operand, a float constant read as a value of the float type the operation
+	/// computes in when it is one, as an integer constant is a value of any range that holds it.
+	/// That type is the float of a place the operation reads, else the float of its destination.
+	fn float_operands<const COUNT: usize>(
+		&mut self,
+		operands: [&Operand; COUNT],
+		target: Option<&Type>,
+	) -> [Option<Type>; COUNT] {
+		let function = self.function;
+		let float = (operands.iter())
+			.find_map(|operand| match operand {
+				Operand::Place(place) => place.value_type(function).and_then(Type::float),
+				Operand::Constant(_) => None,
+			})
+			.or_else(|| target.and_then(Type::float));
+		operands.map(|operand| match (self.operand(operand), operand) {
+			(_, Operand::Constant(Constant::Float64(value)))
+				if float == Some(&Type::Float32) && value.is_binary32() =>
+			{
+				Some(Type::Float32)
+			}
+			(given, _) => given,
+		})
+	}
+
+	fn unary(
+		&mut self,
+		operator: UnaryOperator,
+		operand: &Operand,
+		target: Option<&Type>,
+	) -> Output {
+		let [given] = self.float_operands([operand], target);
 		let given = given.as_ref();
 		let (valid, output) = match operator {
-			UnaryOperator::Negate if given == Some(&Type::Float64) => {
-				(true, Output::Exact(Type::Float64))
+			UnaryOperator::Negate if let Some(float) = given.filter(|given| given.is_float()) => {
+				(true, Output::Float(float.clone()))
 			}
 			UnaryOperator::Negate => (given.is_none_or(integer), Output::IntegerArithmetic),
 			UnaryOperator::Length => (
@@ -234,7 +264,15 @@ impl Validator<'_, '_> {
 				given.is_none_or(|given| *given == Type::Boolean),
 				Output::Exact(Type::Boolean),
 			),
-			UnaryOperator::ToFloat => (given.is_none_or(integer), Output::Exact(Type::Float64)),
+			UnaryOperator::ToFloat => (
+				given.is_none_or(|given| integer(given) || given.is_float()),
+				Output::Float(
+					target
+						.and_then(Type::float)
+						.unwrap_or(&Type::Float64)
+						.clone(),
+				),
+			),
 			UnaryOperator::ToText => (
 				given.is_none_or(Type::has_values),
 				Output::Exact(Type::String),
@@ -249,34 +287,48 @@ impl Validator<'_, '_> {
 		output
 	}
 
-	fn binary(&mut self, operator: BinaryOperator, left: &Operand, right: &Operand) -> Output {
+	fn binary(
+		&mut self,
+		operator: BinaryOperator,
+		left: &Operand,
+		right: &Operand,
+		target: Option<&Type>,
+	) -> Output {
 		use BinaryOperator::*;
 		if let Operand::Constant(Constant::Integer(value)) = right
 			&& let Some(reason) = operator.invalid_right_operand(*value)
 		{
 			self.report(Rule::OperandTypes, format!("{reason} for {operator}"));
 		}
-		let left = self.operand(left);
-		let right = self.operand(right);
+		let [left, right] = self.float_operands([left, right], target);
 		let (left, right) = (left.as_ref(), right.as_ref());
-		let floats = both(left, right, &Type::Float64);
+		let float = [left, right]
+			.into_iter()
+			.flatten()
+			.find(|given| given.is_float());
+		let floats = float.is_some_and(|float| both(left, right, float));
 		let (valid, output) = match operator {
 			Add | Subtract | Multiply | FloorDivide | FloorRemainder | Power
-				if [left, right].contains(&Some(&Type::Float64)) =>
+				if let Some(float) = float =>
 			{
-				(floats, Output::Exact(Type::Float64))
+				(floats, Output::Float(float.clone()))
 			}
 			Add | Subtract | Multiply | FloorDivide | FloorRemainder | Power => {
 				(integers(left, right), Output::IntegerArithmetic)
 			}
-			Divide => (floats, Output::Exact(Type::Float64)),
+			Divide => (
+				floats,
+				Output::Float(float.unwrap_or(&Type::Float64).clone()),
+			),
 			Concatenate => (
 				both(left, right, &Type::String),
 				Output::Exact(Type::String),
 			),
-			Less | LessOrEqual | Greater | GreaterOrEqual => {
-				(ordered(left, right), Output::Exact(Type::Boolean))
-			}
+			// Two integers, two floats of one type or two strings.
+			Less | LessOrEqual | Greater | GreaterOrEqual => (
+				integers(left, right) || floats || both(left, right, &Type::String),
+				Output::Exact(Type::Boolean),
+			),
 			Equal | NotEqual => (
 				left.zip(right)
 					.is_none_or(|(left, right)| left.comparable(right)),
@@ -306,6 +358,17 @@ impl Validator<'_, '_> {
 		}
 		match output {
 			Output::Exact(result) => Some(result),
+			// The engines round where the destination asks it, so the operation stores into its
+			// own float type, never into a wider one.
+			Output::Float(float) => {
+				if !target.is_none_or(|target| target.float() == Some(&float)) {
+					self.report(
+						Rule::ResultType,
+						format!("a {float} operation requires a {float} destination"),
+					);
+				}
+				None
+			}
 			// The exact result is only known at run time. Either `or stop` checks it against the
 			// range of the destination, or the overflow is `Impossible`: the checker proved that it
 			// fits, with facts the types of the IR do not carry. The validator trusts that proof
@@ -325,21 +388,29 @@ impl Validator<'_, '_> {
 
 enum Output {
 	IntegerArithmetic,
+	/// A float operation, which computes in this type.
+	Float(Type),
 	Exact(Type),
 }
 
 /// Whether a value of the type `given`, read from `operand`, goes where `expected` is expected. An
-/// integer constant must fit the range or name a member of the enumeration. Other values follow
-/// `Type::accepts`.
+/// integer constant must fit the range or name a member of the enumeration, a float constant must
+/// be a value of the float type. Other values follow `Type::accepts`.
 fn fits(expected: &Type, given: &Type, operand: Option<&Operand>) -> bool {
-	if let Some(Operand::Constant(Constant::Integer(value))) = operand {
-		return match expected.alternative(Kind::Number) {
-			Some(Type::Integer(range)) => range.contains(*value),
-			Some(number) => number.member(*value).is_some(),
-			None => false,
-		};
+	match operand {
+		Some(Operand::Constant(Constant::Integer(value))) => {
+			match expected.alternative(Kind::Number) {
+				Some(Type::Integer(range)) => range.contains(*value),
+				Some(number) => number.member(*value).is_some(),
+				None => false,
+			}
+		}
+		Some(Operand::Constant(Constant::Float64(value))) => match expected.float() {
+			Some(Type::Float32) => value.is_binary32(),
+			float => float.is_some(),
+		},
+		_ => expected.accepts(given),
 	}
-	expected.accepts(given)
 }
 
 fn integer(value_type: &Type) -> bool {
@@ -348,11 +419,6 @@ fn integer(value_type: &Type) -> bool {
 
 fn integers(left: Option<&Type>, right: Option<&Type>) -> bool {
 	left.is_none_or(integer) && right.is_none_or(integer)
-}
-
-/// Whether two operands have an order: two integers, two floats or two strings.
-fn ordered(left: Option<&Type>, right: Option<&Type>) -> bool {
-	integers(left, right) || both(left, right, &Type::Float64) || both(left, right, &Type::String)
 }
 
 fn both(left: Option<&Type>, right: Option<&Type>, expected: &Type) -> bool {

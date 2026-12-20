@@ -1,3 +1,2 @@
-let ratio: Float32 = 0.5 -- error: E-LEVEL-1
 let big = 12n -- error: E-LEVEL-1
 let half = 50% -- error: E-LEVEL-1

@@ -1,0 +1,31 @@
+function show = (value: Float) => {
+	let single = Float32(value)
+	console.log(single, Float(single), value)
+}
+
+show(0.1)
+show(0.3)
+show(16_777_217.0)
+show(1e21)
+show(3.4028235e38)
+show(1e-45)
+show(131_072.125)
+show(-131_072.125)
+show(10.003057479858398)
+show(1e-7)
+show(1e39)
+show(-0.0)
+show(0.0 / 0.0)
+-- prints: 0.1 0.10000000149011612 0.1
+-- prints: 0.3 0.30000001192092896 0.3
+-- prints: 16777216 16777216 16777217
+-- prints: 1e+21 1.0000000200408773e+21 1e+21
+-- prints: 3.4028235e+38 3.4028234663852886e+38 3.4028235e+38
+-- prints: 1e-45 1.401298464324817e-45 1e-45
+-- prints: 131072.13 131072.125 131072.125
+-- prints: -131072.13 -131072.125 -131072.125
+-- prints: 10.0030575 10.003057479858398 10.003057479858398
+-- prints: 1e-7 1.0000000116860974e-7 1e-7
+-- prints: Infinity Infinity 1e+39
+-- prints: 0 0 0
+-- prints: NaN NaN NaN

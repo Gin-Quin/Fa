@@ -1,3 +1,0 @@
--- error: E-NUM-8
--- brief: ⇒ E-NUM-8
-let f: Float32 = 16_777_217

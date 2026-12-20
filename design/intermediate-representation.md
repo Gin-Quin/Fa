@@ -78,7 +78,7 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | --- | --- | --- |
 | Integer | `Integer<minimum, maximum>` | The integers of the range, bounds included |
 | Enumeration | `Enum { red, green, blue }`, `Enum { pending = 0, active = 1, archived = 9 }` | The integers named by its members |
-| Float | `Float64` | IEEE 754 binary64 on every target |
+| Float | `Float64`, `Float32` | IEEE 754 binary64, binary32, on every target |
 | Boolean | `Boolean` | `true`, `false` |
 | String | `String` | A sequence of Unicode characters, compared by UTF-16 code unit |
 | None | `None` | `none` only |
@@ -95,6 +95,8 @@ An integer type is a range. The text form names the usual ranges: `Int8`, `Int16
 At level 0, every bound and every integer constant is between −2^63 and 2^63 − 1. The exact result of any operation on such values fits in 128 bits, which is how an engine computes it. The unsigned 64-bit type and the 128-bit types arrive at level 1 with a wider computation.
 
 A value of an integer type can go where any integer type is expected: a declaration, an assignment, an argument, a `return`, the result of a call. When the range expected is not wider, the checker proved that the value is inside it, as it does for arithmetic without `or stop`. The validator cannot verify this proof and trusts it; the other engines trust it too. The interpreter verifies it each time an integer enters a local, a parameter or a result: when the value is outside the range, it writes `internal error: 11 is outside Integer<0, 10> (function main of main.fa)` to the standard error and exits with the status 70. No statement runs after it. A constant is exact, so it must be inside the range it goes to.
+
+A value of `Float32` goes where a `Float64` is expected, as an integer goes into a wider range: every binary32 value is a binary64 value, and no engine does anything for it. A `Float64` never goes where a `Float32` is expected: `to_float` converts it. A float constant goes into a `Float32` only when it is a binary32 value exactly, as an integer constant goes only inside its range. The interpreter verifies that a value entering a `Float32` place is a binary32 value, as it verifies a range: `internal error: 0.1 is outside Float32 (function main of main.fa)`, which no valid program can reach.
 
 An **enumeration** lists its members in declaration order. Each member names a distinct nonnegative integer. The names, values and order determine the type. Distinguishing source declarations that give the same IR type is the checker’s responsibility.
 
@@ -114,7 +116,7 @@ A **tagged type** has a fully qualified member name and optionally one data type
 
 A **union** has at least two alternatives, one per kind in the following order. Each distinct tag counts separately.
 
-1. A number (one integer range, one enumeration or `Float64`)
+1. A number (one integer range, one enumeration, `Float32` or `Float64`)
 2. `Boolean`
 3. `String`
 4. An array or a tuple
@@ -143,7 +145,7 @@ Reading a place copies its value, including all nested records and arrays. After
 | Constant | Text form | Type |
 | --- | --- | --- |
 | Integer | `42`, `-7` | Any integer range or enumeration that contains it |
-| Float | `2.0`, `0.1`, `1e21`, `-0.0`, `NaN`, `Infinity`, `-Infinity` | `Float64` |
+| Float | `2.0`, `0.1`, `1e21`, `-0.0`, `NaN`, `Infinity`, `-Infinity` | `Float64`, and `Float32` when it is a binary32 value |
 | Boolean | `true`, `false` | `Boolean` |
 | String | `"text"` | `String` |
 | None | `none` | `None` or any union containing it |
@@ -163,16 +165,16 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Array | `array(a, b)`, `array()` | Zero or more operands, each fitting the destination array item type by the field rule | A new array |
 | Length | `length(items)` | One plain array | `Integer<0, 281474976710656>` (0 through 2⁴⁸), stored by the integer rule |
 | Tag | `tag(Shape.Circle, %0)`, `tag(Shape.Labelled, "north")`, `tag(Shape.Point)` | One operand for a member with data, zero otherwise | The destination alternative with this tag |
-| Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers or two floats | The kind of the operands |
-| Divide | `divide(a, b)` | Two floats | Float64 |
-| Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers with `b != 0`, or two floats | The kind of the operands |
-| Power | `power(a, b)` | Two integers with `b >= 0`, or two floats | The kind of the operands |
-| Negate | `negate(a)` | An integer or a float | The kind of the operand |
-| To float | `to_float(a)` | An integer | Float64 |
+| Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers or two floats of one type | The type of the operands for floats, the kind for integers |
+| Divide | `divide(a, b)` | Two floats of one type | Their type |
+| Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers with `b != 0`, or two floats of one type | As for `add` |
+| Power | `power(a, b)` | Two integers with `b >= 0`, or two floats of one type | As for `add` |
+| Negate | `negate(a)` | An integer or a float | The type of a float, the kind of an integer |
+| To float | `to_float(a)` | An integer or a float | The float type of the destination, rounded to nearest |
 | Not | `not(a)` | A Boolean | Boolean |
 | Is | `is(value, String)` | A union operand and exactly one of its alternative types | Boolean |
 | Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Comparable alternatives as described below, or either operand of type `None` | Boolean |
-| Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers, two floats or two strings | Boolean |
+| Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers, two floats of one type or two strings | Boolean |
 | Concatenate | `concatenate(a, b)` | Two strings | String |
 | To text | `to_text(a)` | Any type with values, including records and unions | String |
 | Call | `call name(a, b)` | The parameters of the function | Its result, which is neither `Void` nor `Never` |
@@ -183,7 +185,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 
 **`is` tests only the kind.** For a tagged alternative this tests the full tag. For `x: Int8 | String`, `is(x, Int8)` tests for a number. `is(x, Int53)` is invalid because the type must match an alternative exactly. For `y: Enum { red, blue } | String`, `is(y, Enum { red, blue })` tests for a number in the same way. No range, membership or field check runs.
 
-**Unions compare by their shared kinds.** At least one kind must be shared, and every shared pair must compare under its usual rule. Two integer ranges compare, but an integer and a float cannot compare even when both unions also contain `String`. Two values are equal if they hold the same kind and their contents compare equal. Thus `Int53?` and `String?` can be equal only when both hold `none`. Either operand of type `None` can always compare with the other.
+**Unions compare by their shared kinds.** At least one kind must be shared, and every shared pair must compare under its usual rule. Two integer ranges compare, but an integer and a float, or a `Float32` and a `Float64`, cannot compare even when both unions also contain `String`. Two values are equal if they hold the same kind and their contents compare equal. Thus `Int53?` and `String?` can be equal only when both hold `none`. Either operand of type `None` can always compare with the other.
 
 **Two arrays compare equal** when they have the same length and their items compare equal in order. Item types follow the record field comparison rule at every depth, including for `not_equal`.
 
@@ -203,6 +205,8 @@ A value is one operation. It is the right side of a declaration or of an assignm
 The [checker](checker.md#512-integer-division-remainder-and-power) promises the right operand meets the condition in the table, with or without `or stop`. The validator rejects a constant that breaks it under `OperandTypes`. The interpreter verifies the value and reports a broken promise as an internal error (`zero divisor` or `negative exponent`, status 70).
 
 **Float arithmetic** rounds each operation separately to the nearest binary64 value, with ties to even. A multiply followed by an add has two roundings. Overflow gives an infinity. Division by zero gives a signed infinity or NaN, including `1.0 / -0.0` giving `-Infinity` and `0.0 / 0.0` giving `NaN`. No float operation takes `or stop`. For `/` on integers the lowering applies `to_float` to each operand before `divide`. The conversion rounds to nearest with ties to even and is exact throughout `Int53`.
+
+**A `Float32` operation is the `Float64` operation on the same values, rounded to the nearest binary32 value**, ties to even, where its destination is a `Float32`. For `add`, `subtract`, `multiply` and `divide` this is exactly the binary32 operation, since binary64 has more than twice the digits of binary32 and the double rounding is harmless, so a native engine may use its 32-bit instructions. For `floor_divide`, `floor_remainder` and `power` it is the definition. `to_float` rounds the same way: an integer goes through `Float64` first, exact for `Int53`, then to the `Float32` of its destination. `negate` is exact. So `multiply(single, 2.0)` stored in a `Float32` is `3.4028234663852886e38 * 2` rounded: `Infinity`. Decided by Fable on 2026-12-20.
 
 **Float floor division and remainder** follow the rule of the integers and are computed together, by this exact sequence of binary64 operations, `%` being the exact remainder of the truncated division (C's `fmod`, Rust's and JavaScript's `%`):
 
@@ -244,6 +248,8 @@ An array prints its items as fields between brackets, separated by `, `, as in `
 A tagged value prints its full tag everywhere. Object data follows a space, as in `Shape.Circle { radius = 1.5 }`. Other data prints as a field in parentheses, as in `Shape.Labelled("north")`, `Id.User(12)` and `Shape.Pair((1, "one"))`. A member without data prints just `Shape.Point`.
 
 For a float, `to_text` and both console calls give JavaScript's `String(value)`. Both zeros print as `0`. Other finite values use the shortest digits that read back as the same value, choosing the closest decimal and breaking ties toward the even last digit. A magnitude from 10⁻⁶ inclusive to 10²¹ exclusive prints in decimal without a trailing `.0` (`2`, `0.30000000000000004`). Other magnitudes use a signed exponent (`1.5e-7`, `1e+21`). The remaining values print as `NaN`, `Infinity` and `-Infinity`.
+
+A `Float32` prints the first of its roundings to 1, 2, … 9 significant digits that reads back as the same `Float32`, printed as that `Float64` prints: `0.1` and not `0.10000000149011612`, `3.4028235e+38`, `1e-45`. A rounding is the correctly rounded decimal of the exact value with ties away from zero, which is what JavaScript's `toPrecision` gives: `131072.125` prints `131072.13`. Reading back goes through the `Float64` nearest to the decimal, then the nearest `Float32`, as `Math.fround(Number(text))` does. The type of the place decides the form: the same value stored in a `Float64` prints `0.10000000149011612`. Decided by Fable on 2026-12-20.
 
 There is no `and`, no `or` and no conditional value. Each one is an `if` that assigns a local, because its right side is evaluated only on one path.
 
@@ -314,7 +320,7 @@ array_type = "Array" "<" type ">"
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
 field      = identifier ":" type
-named_type = "Float64" | "Boolean" | "String" | "None" | "Void" | "Never" | "Integer" "<" integer "," integer ">" | range name
+named_type = "Float32" | "Float64" | "Boolean" | "String" | "None" | "Void" | "Never" | "Integer" "<" integer "," integer ">" | range name
 name       = identifier [ "." number ] | "%" ( identifier | number )
 function_name = identifier | "%" ( identifier | number )
 label      = "@" number
@@ -432,8 +438,8 @@ The validator checks a program before any engine reads it. It reports every brok
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local, its fields or items only after its declaration, inside the block that declares it. The `error` of a `do … catch` is declared at the start of its handler. |
 | `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning below a local reads it. An index local is read on both sides of assignments. The first block may fail before or after any of its statements, so a handler starts from what was assigned when the `do … catch` started, and after the statement a local is assigned when both blocks assign it. |
-| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices require an integer and `length` requires a plain array. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
-| `ResultType` | checks each store by the [rule of types](#23-types). A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires an array alternative and checks each argument against its item type. A `tag` requires a destination alternative with the given tag and exactly its data operands. Float arithmetic and `to_float` require a `Float64` alternative. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values). |
+| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor `Float32` and `Float64`: a float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices require an integer and `length` requires a plain array. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
+| `ResultType` | checks each store by the [rule of types](#23-types). A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires an array alternative and checks each argument against its item type. A `tag` requires a destination alternative with the given tag and exactly its data operands. A float operation (arithmetic, `negate`, `to_float`) requires a destination whose number alternative is its float type, never a wider one, because the engines round where the destination says. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values). |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never a union. |
 | `KnownCallee` | calls functions that exist. |
@@ -479,7 +485,7 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 1 | **Places** already cover locals, record fields and array items on both sides of an assignment. `Float32`, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Array methods, literal types, unions with several object alternatives. **Failure** ([done](#34-failures)): a function has an error type, `throw` fails, `do … catch` handles the failures of its first block; next come operations that throw (division, index). Labeled blocks, for `for`. Default arguments as functions the caller calls. |
+| 1 | **Places** already cover locals, record fields and array items on both sides of an assignment. `Float32` ([done](#float32)), wider integers, checked conversions, `or wrap` for the builds without overflow checks. Array methods, literal types, unions with several object alternatives. **Failure** ([done](#34-failures)): a function has an error type, `throw` fails, `do … catch` handles the failures of its first block; next come operations that throw (division, index). Labeled blocks, for `for`. Default arguments as functions the caller calls. |
 | 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
@@ -518,6 +524,18 @@ Decided by Fable on 2026-12-20.
 - **A JavaScript float is a number.** Its sign of zero survives every operation according to IEEE 754. See [JavaScript output](javascript-output.md#floats).
 - **The interpreter keeps integers exact.** A separate float value leaves the integer checks and their promises intact.
 - **Control flow stays the same.** Parameters, results, locals, branches, loops and calls carry floats by the existing rules.
+
+### Float32
+
+Decided by Fable on 2026-12-20.
+
+- **`Float32` is a type of the IR** whose values are the binary32 values. Its kind is the number, so a union holds one of an integer type, `Float64` and `Float32`.
+- **One rule for every operation.** A `Float32` operation is the `Float64` operation on the same values, rounded to the nearest binary32 value. The interpreter computes with its `Float64` functions and rounds (`as f32`), JavaScript writes `Math.fround(…)` around the expression of `Float64`. No second set of float functions.
+- **The destination says where to round.** A float operation stores into its own float type, never into a wider one, so each engine reads the rounding from the destination, as an integer operation reads its range there. `to_float` gives the float type of its destination from an integer or a float. The lowering stores into a temporary of the operation's type when the place is wider.
+- **Operands never mix.** Arithmetic, orders and equality take two `Float32` or two `Float64`. A float constant has no type of its own: it is a `Float32` beside a `Float32` place, or alone in an operation whose destination is a `Float32`, when it is a binary32 value, as an integer constant is a value of any range that holds it.
+- **Stores widen.** A `Float32` goes into a `Float64` place as it is. A constant in a `Float32` place is a binary32 value exactly, and the text writes it with the digits of its `Float64` (`0.10000000149011612`).
+- **The interpreter keeps one float value.** A `Float32` is the `f64` it is, with a mark of the type of the last place it entered, set and cleared by the store as the member of an enumeration is. The mark chooses the printed form. The store verifies that a value entering a `Float32` place is a binary32 value.
+- **One printed form, two writers.** The [shortest rounding](#25-values) that reads back, ties away from zero: `$float32Text` in JavaScript, a loop on the exact digits of the value (`{:.112e}`, which writes every digit of a binary32 value) in the interpreter.
 
 ### Optionals
 

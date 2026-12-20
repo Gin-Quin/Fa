@@ -1,0 +1,42 @@
+file "floats.fa"
+entry main
+
+function half(value: Float32): Float32 {
+	local result: Float32 = divide(value, 2.0)
+	return result
+}
+
+function widen(value: Float32): Float64 {
+	return value
+}
+
+function main(): Void {
+	local small: Float32 = 0.10000000149011612
+	local count: Int53 = 16777217
+	local sum: Float32 = add(small, 0.20000000298023224)
+	local difference: Float32 = subtract(sum, small)
+	local product: Float32 = multiply(small, 3.0)
+	local quotient: Float32 = floor_divide(1.0, small)
+	local remainder: Float32 = floor_remainder(1.0, small)
+	local square: Float32 = power(small, 2.0)
+	local negative: Float32 = negate(small)
+	local constant: Float32 = negate(0.5)
+	local rounded: Float32 = to_float(count)
+	local wide: Float64 = to_float(count)
+	local narrow: Float32 = to_float(wide)
+	local same: Float32 = to_float(narrow)
+	local back: Float64 = to_float(narrow)
+	local stored: Float64 = small
+	local optional: Float32? = small
+	local mixed: Float32 | String = 0.5
+	local less: Boolean = less(small, sum)
+	local order: Boolean = greater_or_equal(small, 0.5)
+	local equal: Boolean = equal(optional, small)
+	local unequal: Boolean = not_equal(optional, 0.25)
+	local text: String = to_text(small)
+	local result: Float32 = call half(small)
+	local widened: Float64 = call widen(small)
+	local pair: { single: Float32, double: Float64 } = record(small, small)
+	local items: Array<Float32> = array(small, 1.5)
+	call console.log(small, sum, text, pair, items, mixed, NaN, Infinity)
+}

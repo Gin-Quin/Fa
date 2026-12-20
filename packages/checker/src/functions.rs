@@ -579,8 +579,10 @@ impl<'tree> Checker<'tree> {
 			return self.enumeration_integer(&body.facts, value, id, integer, span);
 		}
 		match (destination, value.value_type()) {
-			(Type::Float, source) if source.is_number() => Some(value.into_float().at(span)),
-			(Type::Float, _) => {
+			(float, source) if float.is_float() && source.is_number() => {
+				Some(value.into_float(float).at(span))
+			}
+			(float, _) if float.is_float() => {
 				let source = self.describe(value.value_type());
 				self.error(
 					codes::TYPE_MISMATCH,

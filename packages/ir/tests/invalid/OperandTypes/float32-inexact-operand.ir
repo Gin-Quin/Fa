@@ -1,0 +1,7 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local single: Float32 = 0.5
+	local result: Float32 = add(single, 0.1)
+}

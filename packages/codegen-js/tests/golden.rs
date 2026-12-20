@@ -34,6 +34,8 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"float-printing",
 		"float-floor-division",
 		"float-power",
+		"float32-arithmetic",
+		"float32-printing",
 		"optional-equality",
 		"optional-loop",
 		"optional-printing",

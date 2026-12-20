@@ -35,6 +35,7 @@ impl<'tree> Checker<'tree> {
 			Type::Integer(integer) => integer.name(self.target),
 			Type::Enumeration(id) => self.types.enumeration(id).name.clone(),
 			Type::Float => "Float".to_string(),
+			Type::Float32 => "Float32".to_string(),
 			Type::Boolean => "Boolean".to_string(),
 			Type::String => "String".to_string(),
 			Type::Literal(id) => format!("\"{}\"", self.types.literal(id)),
@@ -403,14 +404,9 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			View::Integer(literal) => return self.literal(literal, span, wants),
-			View::Float(value) if value.is_finite() => return Some(Value::float(value, span)),
-			View::Float(_) => {
-				self.error(
-					codes::FLOAT_LITERAL_DOES_NOT_FIT,
-					"This literal is too large for a `Float`",
-					span,
-				);
-				return None;
+			View::Float(value) => {
+				let float = self.wanted_float(wants).unwrap_or(Type::Float);
+				return self.rounded_literal(value, float, span);
 			}
 			View::Boolean(value) => return Some(Value::boolean(value, span)),
 			View::String(text) => {
@@ -463,8 +459,8 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
-		if self.wanted(wants, Kind::Number) == Wants::Type(Type::Float) {
-			return self.float_literal(literal.magnitude, literal.is_negative, span);
+		if let Some(float) = self.wanted_float(wants) {
+			return self.float_literal(literal.magnitude, literal.is_negative, float, span);
 		}
 		let value = self.integer_literal(literal, span)?;
 		Some(Value::integer(value, Type::Integer(self.integer()), span))
@@ -496,12 +492,21 @@ impl<'tree> Checker<'tree> {
 		Some(value)
 	}
 
-	/// An integer literal as a float: it adapts when its significant bits fit the significand.
-	/// The integer zero has no sign.
+	/// The float type that `wants` asks of a number, if it asks one.
+	fn wanted_float(&self, wants: Wants) -> Option<Type> {
+		match self.wanted(wants, Kind::Number) {
+			Wants::Type(float) if float.is_float() => Some(float),
+			_ => None,
+		}
+	}
+
+	/// An integer literal as a value of the float type `float`: it adapts when the float holds it
+	/// exactly. The integer zero has no sign.
 	fn float_literal(
 		&mut self,
 		magnitude: u128,
 		is_negative: bool,
+		float: Type,
 		span: SourceSpan,
 	) -> Option<Value> {
 		let sign = if is_negative && magnitude != 0 {
@@ -510,30 +515,55 @@ impl<'tree> Checker<'tree> {
 			""
 		};
 		let bits = u128::BITS - magnitude.leading_zeros();
-		if bits > f64::MANTISSA_DIGITS + magnitude.trailing_zeros() {
+		let value = magnitude as f64;
+		if bits > f64::MANTISSA_DIGITS + magnitude.trailing_zeros() || float.nearest(value) != value
+		{
 			self.error(
 				codes::FLOAT_LITERAL_DOES_NOT_FIT,
-				format!("A `Float` cannot represent {sign}{magnitude} exactly"),
+				format!(
+					"A `{}` cannot represent {sign}{magnitude} exactly",
+					self.type_name(float)
+				),
 				span,
 			);
 			return None;
 		}
-		let value = magnitude as f64;
 		Some(Value::float(
 			if sign.is_empty() { value } else { -value },
+			float,
 			span,
 		))
 	}
 
-	/// An integer literal beside a float is that float: `ratio * 2` multiplies by `2.0`. A string
-	/// literal beside a type that holds literals is a literal type, which that type may hold.
+	/// A float literal as the nearest value of the float type `float`, refused when that is an
+	/// infinity.
+	fn rounded_literal(&mut self, value: f64, float: Type, span: SourceSpan) -> Option<Value> {
+		let value = float.nearest(value);
+		if !value.is_finite() {
+			let message = format!("This literal is too large for {}", self.describe(float));
+			self.error(codes::FLOAT_LITERAL_DOES_NOT_FIT, message, span);
+			return None;
+		}
+		Some(Value::float(value, float, span))
+	}
+
+	/// A number literal beside a float is a value of that float: `ratio * 2` multiplies by `2.0`,
+	/// `single + 1.5` adds the `Float32` nearest to `1.5`. A string literal beside a type that
+	/// holds literals is a literal type, which that type may hold.
 	pub fn adapted(&mut self, mut value: Value, other: Type) -> Option<Value> {
+		let float = (self.types.alternative(other, Kind::Number)).filter(|other| other.is_float());
 		match &value.expression.kind {
 			ExpressionKind::Integer(number)
-				if self.types.alternative(other, Kind::Number) == Some(Type::Float)
+				if let Some(float) = float
 					&& matches!(value.value_type(), Type::Integer(_)) =>
 			{
-				self.float_literal(number.unsigned_abs(), *number < 0, value.span())
+				self.float_literal(number.unsigned_abs(), *number < 0, float, value.span())
+			}
+			ExpressionKind::Float(bits)
+				if let Some(float) = float
+					&& value.value_type() == Type::Float =>
+			{
+				self.rounded_literal(f64::from_bits(*bits), float, value.span())
 			}
 			ExpressionKind::String(text)
 				if value.value_type() == Type::String

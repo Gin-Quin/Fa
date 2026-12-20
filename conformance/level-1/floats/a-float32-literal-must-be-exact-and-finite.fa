@@ -1,0 +1,2 @@
+let inexact: Float32 = 16_777_217 -- error: E-NUM-8
+let infinite: Float32 = 1e39 -- error: E-NUM-8

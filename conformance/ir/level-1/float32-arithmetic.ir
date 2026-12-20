@@ -1,0 +1,46 @@
+-- prints: 0.3 0.30000000000000004
+-- prints: 0.010000001 0.010000000000000002
+-- prints: 0.33333334 0.3333333333333333
+-- prints: Infinity 6.805646932770577e+38
+-- prints: 1e-45 0 7.006492321624085e-46
+-- prints: 16777216 16777220 0.1
+-- prints: 0.10000000149011612 0.1
+-- prints: 9 0.09999999 1024 0.125 -0.5
+file "floats.fa"
+entry main
+
+function main(): Void {
+	local tenth: Float32 = 0.10000000149011612
+	local fifth: Float32 = 0.20000000298023224
+	local sum: Float32 = add(tenth, fifth)
+	local wide_sum: Float64 = add(0.1, 0.2)
+	call console.log(sum, wide_sum)
+	local product: Float32 = multiply(tenth, tenth)
+	local wide_product: Float64 = multiply(0.1, 0.1)
+	call console.log(product, wide_product)
+	local third: Float32 = divide(1.0, 3.0)
+	local wide_third: Float64 = divide(1.0, 3.0)
+	call console.log(third, wide_third)
+	local largest: Float32 = 3.4028234663852886e38
+	local overflow: Float32 = multiply(largest, 2.0)
+	local wide_overflow: Float64 = multiply(3.4028234663852886e38, 2.0)
+	call console.log(overflow, wide_overflow)
+	local smallest: Float32 = 1.401298464324817e-45
+	local half: Float32 = divide(smallest, 2.0)
+	local wide_half: Float64 = divide(1.401298464324817e-45, 2.0)
+	call console.log(smallest, half, wide_half)
+	local above: Int53 = 16777217
+	local rounded: Float32 = to_float(above)
+	local tie: Float32 = to_float(16777219)
+	local narrowed: Float32 = to_float(0.1)
+	call console.log(rounded, tie, narrowed)
+	local widened: Float64 = narrowed
+	local kept: Float32 = to_float(narrowed)
+	call console.log(widened, kept)
+	local quotient: Float32 = floor_divide(1.0, tenth)
+	local remainder: Float32 = floor_remainder(1.0, tenth)
+	local power: Float32 = power(2.0, 10.0)
+	local cube: Float32 = power(0.5, 3.0)
+	local negative: Float32 = negate(0.5)
+	call console.log(quotient, remainder, power, cube, negative)
+}

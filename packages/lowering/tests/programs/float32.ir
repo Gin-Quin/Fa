@@ -1,0 +1,37 @@
+file "float32.fa"
+entry %entry
+
+function twice(value: Float64): Float64 {
+	local %0: Float64 = multiply(value, 2.0)
+	return %0
+}
+
+function scale(single: Float32, count: Int53): Float32 {
+	local %0: Float32 = multiply(single, 2.0)
+	local %1: Float32 = to_float(count)
+	local %2: Float32 = add(%0, %1)
+	return %2
+}
+
+function measure(single: Float32, ratio: Float64): Float64 {
+	local narrowed: Float32 = to_float(ratio)
+	local widened: Float64 = to_float(single)
+	local %0: Float32 = multiply(single, 0.10000000149011612)
+	local product: Float64 = %0
+	local %1: Boolean = less(single, 0.5)
+	if %1 {
+		local %2: Float64 = call twice(single)
+		return %2
+	}
+	local %3: Float64 = add(product, widened)
+	local %4: Float64 = to_float(narrowed)
+	local %5: Float64 = call twice(%4)
+	local %6: Float64 = add(%3, %5)
+	return %6
+}
+
+function %entry(): Void {
+	local %0: Float32 = call scale(0.10000000149011612, 3)
+	local %1: Float64 = call measure(0.25, 0.1)
+	call console.log(%0, %1)
+}

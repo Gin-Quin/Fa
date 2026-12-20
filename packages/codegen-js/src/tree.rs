@@ -152,6 +152,8 @@ pub enum Callee {
 	Floor,
 	/// `Math.pow`, the power of two floats.
 	Power,
+	/// `Math.fround`, the nearest binary32 value.
+	RoundToFloat32,
 }
 
 /// The helper functions written at the end of the module.
@@ -167,13 +169,18 @@ pub enum Helper {
 	Check,
 	CheckedPower,
 	Quote,
+	Float32Text,
 }
 
 impl Helper {
 	pub fn checks_result(self) -> bool {
 		!matches!(
 			self,
-			Self::FloorDivide | Self::FloorRemainder | Self::Power | Self::Quote
+			Self::FloorDivide
+				| Self::FloorRemainder
+				| Self::Power
+				| Self::Quote
+				| Self::Float32Text
 		)
 	}
 }
@@ -473,7 +480,11 @@ impl Expression {
 	pub fn is_seen_call(&self) -> bool {
 		match self {
 			Expression::Call { callee, .. } => match callee {
-				Callee::String | Callee::IsArray | Callee::Floor | Callee::Power => false,
+				Callee::String
+				| Callee::IsArray
+				| Callee::Floor
+				| Callee::Power
+				| Callee::RoundToFloat32 => false,
 				Callee::Helper { helper, .. } => helper.checks_result(),
 				_ => true,
 			},

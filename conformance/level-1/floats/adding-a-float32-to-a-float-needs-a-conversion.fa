@@ -1,0 +1,3 @@
+let a: Float32 = 1.0
+let b: Float = 2.0
+let c = a + b -- error: E-NUM-11

@@ -102,8 +102,10 @@ fn known_boolean(known: &Value, other: &Value) -> Option<Condition> {
 impl<'tree> Checker<'tree> {
 	/// One type must accept the other, except that integers of any ranges compare.
 	pub fn comparable(&self, first: Type, second: Type) -> bool {
-		self.types.accepts_with(first, second, |_, _| true)
-			|| self.types.accepts_with(second, first, |_, _| true)
+		let integers: fn(Type, Type) -> bool =
+			|first, second| matches!((first, second), (Type::Integer(_), Type::Integer(_)));
+		self.types.accepts_with(first, second, integers)
+			|| self.types.accepts_with(second, first, integers)
 	}
 
 	/// A chain of comparisons; `a == b` is a chain of one.

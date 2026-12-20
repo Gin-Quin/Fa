@@ -95,7 +95,8 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Integer `negate` without check | `0 - a` |
 | Float `multiply`, `divide`, `negate` | `a * b`, `a / b`, `-a` |
 | Float `floor_divide`, `floor_remainder`, `power` | `$floorDivide(a, b)`, `$floorRemainder(a, b)`, `Math.pow(a, b)` |
-| `to_float` | `a` (every supported integer is already an exact number) |
+| `to_float` | `a` (every supported integer is already an exact number, and a `Float32` is a `Float64`) |
+| An operation other than `negate` whose destination is a `Float32` | The same expression inside `Math.fround(…)`: `Math.fround(single * 2.0)`, `Math.fround(count)` for `to_float` |
 | `local color: Enum { red, green } = 1` | `const color = 1;` |
 | `is(value, Enum { red, green })` | `typeof value === "number"` |
 | `none`, a union value | `undefined`, the value itself |
@@ -211,6 +212,18 @@ function $floorDivide(left, right) {
 **A console call writes its texts as they are.** JavaScript reads the directives `%s`, `%d` and the others in a string argument that other arguments follow: Node in the first argument, Bun in any of them. A record containing a string at any depth can also hold a `%`. So when a text that may hold a `%` is followed by another argument, the call takes one argument instead, a template that joins the arguments with one space: `` console.log(`${text} ${count}`) ``. A single argument is never read so, and the other calls keep their arguments. A call with more than 255 arguments takes one template too: Bun drops the arguments after the 255th without a word.
 
 **A float console argument uses `String(value)`.** This gives [the printed form of the IR](intermediate-representation.md#25-values), including `0` for `-0.0`. A joined template already makes this conversion.
+
+**A `Float32` prints with `$float32Text(value)`**, everywhere a value prints: `to_text`, a console argument, a field, an item. It is chosen like the lookup of an enumeration: `typeof value === "number" ? $float32Text(value) : value` beside a string, `value === undefined ? "none" : $float32Text(value)` for an optional. `toPrecision` rounds the exact value, ties away from zero, and 9 digits always read back, so the loop ends with the shortest rounding that gives the same `Float32`, and `NaN` at 9.
+
+```js
+function $float32Text(value) {
+	let digits = 1;
+	while (digits < 9 && Math.fround(Number(value.toPrecision(digits))) !== value) {
+		digits += 1;
+	}
+	return String(Number(value.toPrecision(digits)));
+}
+```
 
 **An enumeration prints by looking up its name.** The names form an array when the values are their positions, otherwise an object keyed by value. The same lookup appears in a template, including a record or tuple, as in `` `{ color = ${["red", "green"][item.color]} }` ``. An optional gives `color === undefined ? "none" : ["red", "green"][color]`. Beside a string, `typeof value === "number" ? ["red", "green"][value] : value` keeps a string like `"1"` out of the lookup.
 
@@ -401,6 +414,8 @@ Decided by Fable on 2026-12-20.
 JavaScript numbers implement `Float64` directly. Only integer operations normalize zero. For floats, `1.0 / -0.0` must give `-Infinity`, so the console converts the value to text at the point of printing.
 
 Decided by Fable on 2026-12-20: the float floor quotient is one helper, `$floorDivide`, with the operations of the interpreter; the remainder is the existing `$floorRemainder`; the power is `Math.pow`.
+
+Decided by Fable on 2026-12-20: a `Float32` is a number holding a binary32 value. Its operations are the `Float64` expressions inside `Math.fround(…)`, and nothing more: no second set of helpers. A store of a `Float32` into a `Float64` writes nothing. A `Float32` constant is written as the IR writes it, every digit, since the short form would need the type of each constant. Printing needs the type, so it is the one helper, `$float32Text`, chosen by the printed form as an enumeration chooses its lookup.
 
 ### Optionals
 

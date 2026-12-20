@@ -166,6 +166,8 @@ impl Tagged {
 pub enum Type {
 	Integer(Range),
 	Enumeration(Vec<Member>),
+	/// The binary32 values, each held by engines as the binary64 value it is.
+	Float32,
 	Float64,
 	Boolean,
 	String,
@@ -235,7 +237,7 @@ impl<'a> Record<'a> {
 impl Type {
 	pub fn kind(&self) -> Option<Kind<'_>> {
 		Some(match self {
-			Type::Integer(_) | Type::Enumeration(_) | Type::Float64 => Kind::Number,
+			Type::Integer(_) | Type::Enumeration(_) | Type::Float32 | Type::Float64 => Kind::Number,
 			Type::Boolean => Kind::Boolean,
 			Type::String => Kind::String,
 			Type::Array(_) => Kind::Tuple,
@@ -373,12 +375,25 @@ impl Type {
 		})
 	}
 
-	/// A store can narrow to any compatible alternative on the checker's proof.
+	pub fn is_float(&self) -> bool {
+		matches!(self, Type::Float32 | Type::Float64)
+	}
+
+	/// The float type of the number alternative: the type a float operation computes in when this
+	/// type receives its result.
+	pub fn float(&self) -> Option<&Type> {
+		self.alternative(Kind::Number)
+			.filter(|number| number.is_float())
+	}
+
+	/// A store can narrow to any compatible alternative on the checker's proof. A `Float32` goes
+	/// into a `Float64` as it is, as an integer goes into a wider range; equality never mixes them.
 	pub fn accepts(&self, source: &Type) -> bool {
 		self == source
-			|| self
-				.shared(source)
-				.any(|(expected, given)| expected.compatible(given, Type::accepts))
+			|| self.shared(source).any(|(expected, given)| {
+				matches!((expected, given), (Type::Float64, Type::Float32))
+					|| expected.compatible(given, Type::accepts)
+			})
 	}
 
 	/// Each shared kind can choose its own accepting record.
@@ -593,6 +608,12 @@ impl Float64 {
 
 	pub fn value(self) -> f64 {
 		f64::from_bits(self.0)
+	}
+
+	/// Whether the value is a value of `Float32`: rounding it to the nearest binary32 changes
+	/// nothing.
+	pub fn is_binary32(self) -> bool {
+		Self::new(self.value() as f32 as f64) == self
 	}
 }
 

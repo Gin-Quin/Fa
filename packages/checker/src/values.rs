@@ -77,18 +77,20 @@ impl Value {
 			.with(Some(interval), Effects::NONE)
 	}
 
-	pub fn float(value: f64, span: SourceSpan) -> Self {
-		Value::new(ExpressionKind::Float(value.to_bits()), Type::Float, span)
+	/// A float constant of the float type `float`, which holds the value exactly.
+	pub fn float(value: f64, float: Type, span: SourceSpan) -> Self {
+		Value::new(ExpressionKind::Float(value.to_bits()), float, span)
 	}
 
-	/// Explicit conversion, also used for both operands of integer division.
-	pub fn into_float(self) -> Self {
-		if self.value_type() == Type::Float {
+	/// Explicit conversion to the float type `float`, also used for both operands of integer
+	/// division.
+	pub fn into_float(self, float: Type) -> Self {
+		if self.value_type() == float {
 			return self;
 		}
 		let span = self.span();
 		let kind = ExpressionKind::ToFloat(Box::new(self.expression));
-		Value::new(kind, Type::Float, span).with(None, self.effects)
+		Value::new(kind, float, span).with(None, self.effects)
 	}
 
 	pub fn new(kind: ExpressionKind, value_type: Type, span: SourceSpan) -> Self {

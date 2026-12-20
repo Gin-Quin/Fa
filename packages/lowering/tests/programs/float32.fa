@@ -1,0 +1,15 @@
+function twice = (value: Float): Float => value * 2
+
+function scale = (single: Float32, count: Integer): Float32 => single * 2 + Float32(count)
+
+function measure = (single: Float32, ratio: Float): Float => {
+	let narrowed = Float32(ratio)
+	let widened = Float(single)
+	let product: Float = single * 0.1
+	if single < 0.5 {
+		return twice(single)
+	}
+	product + widened + twice(Float(narrowed))
+}
+
+console.log(scale(0.1, 3), measure(0.25, 0.1))

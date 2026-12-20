@@ -4,7 +4,7 @@ function f = (y: Integer = 1) => y -- error: E-LEVEL-1
 f()
 function g = ({z: Integer}) => z -- error: E-LEVEL-1
 g(1)
-function h = (): Float32 => { -- error: E-LEVEL-1
+function h = (): Percentage => { -- error: E-LEVEL-1
 	return 1
 }
 h()

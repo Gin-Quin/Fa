@@ -163,6 +163,7 @@ impl Builder<'_> {
 				))
 			}
 			Type::Float => fa_ir::Type::Float64,
+			Type::Float32 => fa_ir::Type::Float32,
 			Type::Boolean => fa_ir::Type::Boolean,
 			Type::String | Type::Literal(_) => fa_ir::Type::String,
 			Type::None => fa_ir::Type::None,
@@ -273,11 +274,12 @@ impl Builder<'_> {
 		Operand::Place(place)
 	}
 
-	/// Integer arithmetic needs an integer destination for its range check. A record
-	/// constructor needs its own fields in order before a store can select them by name.
+	/// Integer arithmetic needs an integer destination for its range check, and a float operation
+	/// a destination of its own float type, which says where it rounds. A record constructor
+	/// needs its own fields in order before a store can select them by name.
 	fn needs_temporary(&self, destination: &Destination, value_type: Type, value: &Value) -> bool {
-		let arithmetic = matches!(value, Value::Binary { .. } | Value::Unary { .. })
-			&& matches!(value_type, Type::Integer(_));
+		let arithmetic =
+			matches!(value, Value::Binary { .. } | Value::Unary { .. }) && value_type.is_number();
 		if !arithmetic && !matches!(value, Value::Record(_)) {
 			return false;
 		}
@@ -288,7 +290,9 @@ impl Builder<'_> {
 			Destination::Assign(place) => self.place_type(place),
 			_ => return false,
 		};
-		if arithmetic {
+		if value_type.is_float() {
+			target.float() != Some(&self.value_type(value_type))
+		} else if arithmetic {
 			matches!(target, fa_ir::Type::Union(_))
 		} else {
 			let literal = self.value_type(value_type);

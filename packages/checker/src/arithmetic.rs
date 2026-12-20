@@ -86,7 +86,7 @@ impl<'tree> Checker<'tree> {
 		let operand = self.operand(body, operand, Wants::Operand)?;
 		let operand = self.present(operand, "-")?;
 		let (value_type, overflow, interval) = match operand.value_type() {
-			Type::Float => (Type::Float, Overflow::Impossible, None),
+			float if float.is_float() => (float, Overflow::Impossible, None),
 			Type::Integer(_) => {
 				let destination = self.destination(wants, &[&operand.expression], span)?;
 				let exact = known(operand.interval, operand.value_type());
@@ -265,19 +265,27 @@ impl<'tree> Checker<'tree> {
 			"//" | "%%" | "**" => format!("use `{symbol}` on {first} and {second}"),
 			_ => format!("compare {first} with {second}"),
 		};
-		let mut converted = |value: &Value| {
+		// the conversion goes to the wider float of the two: `Float32(count)`, `Float(single)`
+		let numbers = [left, right].map(|value| self.without_none(value.value_type()));
+		let target = if numbers.contains(&Some(Type::Float)) {
+			Type::Float
+		} else {
+			Type::Float32
+		};
+		let name = self.type_name(target);
+		let converted = |value: &Value, number| {
 			let span = value.span();
 			let source = self.tree.source.get(span.start..span.end).unwrap_or("…");
-			if self.without_none(value.value_type()) == Some(Type::Float) {
+			if number == Some(target) {
 				source.to_owned()
 			} else {
-				format!("Float({source})")
+				format!("{name}({source})")
 			}
 		};
 		let message = format!(
 			"Cannot {action}: write `{} {symbol} {}`",
-			converted(left),
-			converted(right)
+			converted(left, numbers[0]),
+			converted(right, numbers[1])
 		);
 		self.error(
 			codes::MIXED_NUMBERS,
@@ -327,10 +335,13 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			(Type::Integer(_), Type::Integer(_), Divide) | (Type::Float, Type::Float, _) => {
-				left = left.into_float();
-				right = right.into_float();
+			(Type::Integer(_), Type::Integer(_), Divide) => {
+				left = left.into_float(Type::Float);
+				right = right.into_float(Type::Float);
 				(Type::Float, Overflow::Impossible, None, None)
+			}
+			(float, other, _) if float.is_float() && float == other => {
+				(float, Overflow::Impossible, None, None)
 			}
 			(Type::Integer(_), Type::Integer(_), _) => {
 				let (destination, overflow, interval, origin) =

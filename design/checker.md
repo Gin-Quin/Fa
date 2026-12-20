@@ -616,7 +616,7 @@ The documentation is [numbers](../documentation/values/numbers.md#floats) and [a
 
 **Decided by Fable on 2026-12-20.**
 
-- **One type.** Both `Float` and `Float64` name it. Messages say `Float`. `Float32` keeps `E-LEVEL-1`.
+- **One type.** Both `Float` and `Float64` name it. Messages say `Float`. `Float32` came with slice 6c2, below.
 - **Literals.** A decimal with a point or exponent gives the nearest float. An integer literal adapts exactly at a written type, parameter, result, arithmetic operand or comparison operand. A literal that overflows or an inexact adaptation gets `E-NUM-8`. A float literal never adapts to an integer.
 - **Two kinds.** Mixing kinds in arithmetic or a comparison gets `E-NUM-11` with the conversion to write, like `Float(count) * ratio`.
 - **Operations.** Accept the operations above and their compound assignments. Division never throws, even at zero. Integer `/=` gets `E-TYPE-1` because the quotient is a float.
@@ -635,7 +635,25 @@ The documentation is [numbers](../documentation/values/numbers.md#floats) and [a
 
 **Known limits.** Beside a float operand, an integer literal beyond the range of `Integer` on the target (2^53 on JavaScript) is refused as an integer (`E-NUM-19`, `E-NUM-7`) where the documentation lets it adapt: `ratio * 9007199254740992` is written `ratio * 9007199254740992.0`.
 
-**Still missing.** `Float32` (slice 6c2), constants like `Float.maxValue` and methods like `isNaN()` (slice 6c3).
+**`Float32` (slice 6c2).** Decided by Fable on 2026-12-20.
+
+| Expression | Result |
+| --- | --- |
+| `let small: Float32 = 0.1`, `let large: Float32 = 16_777_216` | A `Float32` constant: the nearest binary32 value of a float literal, an integer literal held exactly |
+| `single + 1.5`, `single * 2`, `single < 0.5`, `single == 0.1`, `-single`, `single // 0.5`, `total += 0.1` | A `Float32`, the literal adapted beside it |
+| `let double: Float = single`, a `Float32` argument, result or field where a `Float` is expected, `if c { single } else { pi }` | A `Float`: every binary32 value is one |
+| `Float32(count)`, `Float32(pi)`, `Float32(single)` | The nearest `Float32` |
+| `Float(single)`, `Float64(single)` | The same value as a `Float` |
+| `let huge: Float32 = 1e39` | `E-NUM-8`: "This literal is too large for a `Float32`" |
+| `let inexact: Float32 = 16_777_217` | `E-NUM-8`: "A `Float32` cannot represent 16777217 exactly" |
+| `single + pi`, `single == pi`, `single * count` | `E-NUM-11`: "Cannot add a `Float32` and a `Float`: write `Float(single) + pi`", and `single * Float32(count)` |
+| `let narrow: Float32 = pi` | `E-TYPE-1` |
+
+- **A type beside `Float`.** `Type::Float32` is a number, and every question that asked for a float asks `Type::is_float`: a negation, two operands of one float type, a conversion, a float pattern in `when`. Two operands of different float types fall to the path of an integer beside a float, `E-NUM-11`, whose conversion goes to the wider float of the two.
+- **A store widens, a comparison does not.** `Types::accepts_with` leaves two different number types to its caller: a store accepts an integer inside the range and a `Float32` as a `Float`, a comparison accepts any two integers and never two float types. A written union `Float32 | Float` is a `Float`.
+- **Literals.** A float literal takes the float the place wants, and beside a `Float32` operand it becomes a `Float32`, through `Checker::adapted` as an integer literal does. `Type::nearest` rounds it, ties to even. An integer literal adapts when the float holds it exactly. Both refusals are `E-NUM-8`.
+
+**Still missing.** Constants like `Float.maxValue` and `Float32.maxValue`, methods like `isNaN()` (slice 6c3).
 
 ### 5.15 Optionals
 

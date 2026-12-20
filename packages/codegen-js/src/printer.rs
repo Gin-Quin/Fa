@@ -499,6 +499,7 @@ impl<'program> Printer<'program> {
 			Callee::IsArray => "Array.isArray",
 			Callee::Floor => "Math.floor",
 			Callee::Power => "Math.pow",
+			Callee::RoundToFloat32 => "Math.fround",
 		};
 		let arguments: Vec<String> = arguments
 			.iter()

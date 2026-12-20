@@ -1,0 +1,8 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local single: Float32 = 0.5
+	local double: Float64 = 0.5
+	local result: Boolean = equal(single, double)
+}

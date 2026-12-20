@@ -290,17 +290,27 @@ impl<'program> Translator<'program> {
 					.collect();
 				Expression::Object(record.value_type.clone(), fields)
 			}
+			// A negation is exact in both float types.
 			Value::Unary {
 				operator,
 				operand,
 				overflow,
-			} => self.unary(target, *operator, operand, overflow),
+			} => {
+				let result = self.unary(target, *operator, operand, overflow);
+				match operator {
+					UnaryOperator::Negate => result,
+					_ => rounded(target, result),
+				}
+			}
 			Value::Binary {
 				operator,
 				left,
 				right,
 				overflow,
-			} => self.binary(target, *operator, left, right, overflow),
+			} => rounded(
+				target,
+				self.binary(target, *operator, left, right, overflow),
+			),
 			Value::Call(call) => self.call(call),
 		}
 	}
@@ -314,7 +324,7 @@ impl<'program> Translator<'program> {
 	) -> Expression {
 		let value = self.operand(operand);
 		match operator {
-			UnaryOperator::Negate if target.alternatives().contains(&Type::Float64) => {
+			UnaryOperator::Negate if target.float().is_some() => {
 				Expression::Negate(Box::new(value))
 			}
 			UnaryOperator::Negate => match overflow {
@@ -390,7 +400,7 @@ impl<'program> Translator<'program> {
 		left: Expression,
 		right: Expression,
 	) -> Expression {
-		let float = target.alternatives().contains(&Type::Float64);
+		let float = target.float().is_some();
 		let operator = match operator {
 			BinaryOperator::Add => Operator::Add,
 			BinaryOperator::Subtract => Operator::Subtract,
@@ -703,6 +713,18 @@ impl<'program> Translator<'program> {
 	}
 }
 
+/// A `Float32` operation is the `Float64` operation rounded to the nearest binary32 value, where
+/// its destination is a `Float32`.
+fn rounded(target: &Type, result: Expression) -> Expression {
+	if target.float() != Some(&Type::Float32) {
+		return result;
+	}
+	Expression::Call {
+		callee: tree::Callee::RoundToFloat32,
+		arguments: vec![result],
+	}
+}
+
 fn to_text(value: Expression) -> Expression {
 	Expression::Call {
 		callee: tree::Callee::String,
@@ -856,7 +878,7 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 	};
 	let plain = *value_type == Type::None
 		|| value_type.alternatives().iter().any(|member| match member {
-			Type::Enumeration(_) | Type::None => false,
+			Type::Enumeration(_) | Type::Float32 | Type::None => false,
 			_ if member.fields().is_some() => false,
 			Type::String => !inside_record,
 			_ => true,
@@ -874,11 +896,20 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 			Some(other) => Expression::conditional(test_kind(place, value_type, kind), text, other),
 		});
 	};
-	if let Some(Type::Enumeration(members)) = value_type.alternative(Kind::Number) {
-		branch(
+	match value_type.alternative(Kind::Number) {
+		Some(Type::Enumeration(members)) => branch(
 			Kind::Number,
 			Expression::MemberName(members.clone(), Box::new(Expression::Place(place.clone()))),
-		);
+		),
+		Some(Type::Float32) => branch(
+			Kind::Number,
+			helper_call(
+				Helper::Float32Text,
+				vec![Expression::Place(place.clone())],
+				false,
+			),
+		),
+		_ => {}
 	}
 	if inside_record && value_type.alternatives().contains(&Type::String) {
 		branch(

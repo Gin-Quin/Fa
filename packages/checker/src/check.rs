@@ -78,6 +78,7 @@ fn integer_base(name: &str) -> Option<IntegerBase> {
 fn conversion_type(name: &str, target: Target) -> Option<Type> {
 	match name {
 		"Float" | "Float64" => Some(Type::Float),
+		"Float32" => Some(Type::Float32),
 		_ => integer_base(name).map(|base| Type::Integer(base.whole(target))),
 	}
 }

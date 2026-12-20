@@ -1,0 +1,62 @@
+-- prints: 0.1 0.1
+-- prints: 16777216 16777216
+-- prints: 1e+21 1e+21
+-- prints: 3.4028235e+38 3.4028235e+38
+-- prints: 1e-45 1e-45
+-- prints: 131072.13 131072.13
+-- prints: -131072.13 -131072.13
+-- prints: 0.3 0.3
+-- prints: 1.0000001 1.0000001
+-- prints: 10.0030575 10.0030575
+-- prints: 1.5e-7 1.5e-7
+-- prints: NaN NaN
+-- prints: Infinity Infinity
+-- prints: -Infinity -Infinity
+-- prints: 0 0
+-- prints: 0 0
+-- prints: { single = 0.1, double = 0.10000000149011612, either = 0.3 } [0.1, 131072.13]
+-- prints: 0.1 none 0.1 text
+-- prints: { either = "text" } (0.1, none)
+-- stderr: 0.1 none
+file "floats.fa"
+entry main
+
+function show(value: Float32): Void {
+	local text: String = to_text(value)
+	call console.log(value, text)
+}
+
+function main(): Void {
+	call show(0.10000000149011612)
+	call show(16777216.0)
+	call show(1.0000000200408773e21)
+	call show(3.4028234663852886e38)
+	call show(1.401298464324817e-45)
+	call show(131072.125)
+	call show(-131072.125)
+	call show(0.30000001192092896)
+	call show(1.0000001192092896)
+	call show(10.003057479858398)
+	call show(1.500000053056283e-7)
+	call show(NaN)
+	call show(Infinity)
+	call show(-Infinity)
+	call show(0.0)
+	call show(-0.0)
+	local single: Float32 = 0.10000000149011612
+	local tie: Float32 = 131072.125
+	local either: Float32 | String = 0.30000001192092896
+	local values: { single: Float32, double: Float64, either: Float32 | String } = record(single, single, either)
+	local items: Array<Float32> = array(single, tie)
+	call console.log(values, items)
+	local present: Float32? = single
+	local absent: Float32? = none
+	local number: Float32 | String = single
+	local word: Float32 | String = "text"
+	call console.log(present, absent, number, word)
+	local text: String = to_text(present)
+	local quoted: { either: Float32 | String } = record(word)
+	local pair: (Float32, Float32?) = record(single, absent)
+	call console.log(quoted, pair)
+	call console.error(text, absent)
+}

@@ -34,7 +34,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 6a | `Float` in the IR and the engines | `Float64`, float constants, `divide` and `to_float` | Landed on 2026-12-20 |
 | 6b | `Float` in the checker and the lowering: literals, `+ - * /`, comparisons, `Float(integer)`, printing | Nothing | Landed on 2026-12-20 ([section 5.14](../checker.md#514-floats)) |
 | 6c1 | Float `//` `%%` `**` and their compound assignments | Nothing new: `floor_divide`, `floor_remainder` and `power` take two floats | Done on 2026-12-20 ([float arithmetic](../intermediate-representation.md#25-values), [section 5.14](../checker.md#514-floats)): the quotient comes from the remainder in both engines, the power is the platform's |
-| 6c2 | `Float32` | `Float32` | |
+| 6c2 | `Float32` | `Float32` | Done on 2026-12-20 ([`Float32`](../intermediate-representation.md#float32), [section 5.14](../checker.md#514-floats)): an operation is the `Float64` one rounded where its destination is a `Float32`, and a `Float32` prints its shortest rounding that reads back |
 | 6c3 | Constants and methods of floats: `Float.infinity`, `Float.nan`, `Float.maxValue`, `isNaN()`, `floor()` | Further float operations | |
 | 7 | Integer `//`, `%%`, `**` with a proven divisor and exponent | Three operations with `or stop` | Landed on 2026-12-20 ([section 5.12](../checker.md#512-integer-division-remainder-and-power)) |
 | 8a | Optionals in the IR and the engines | `None`, `T?`, the constant `none`, `equal` with `none` | Landed on 2026-12-20 ([section 2.3](../intermediate-representation.md#23-types)) |

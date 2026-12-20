@@ -1,5 +1,0 @@
--- error: E-NUM-11
--- brief: ⇒ E-NUM-11
-let a: Float32 = 1.0
-let b: Float = 2.0
-let c = a + b

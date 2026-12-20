@@ -1,0 +1,30 @@
+type Measure = { single: Float32, double: Float }
+function half = (value: Float32): Float32 => value / 2
+function widen = (value: Float32): Float => value
+function twice = (value: Float): Float => value * 2
+let single: Float32 = 0.1
+let pi: Float = 3.14159
+let double: Float = single
+let measure: Measure = { single = single, double = single }
+let chosen = if pi > 3 { single } else { pi }
+let either: Float = if pi > 3 { single } else { pi }
+let maybe: Float32? = single
+let sum = single + 1.5
+let product = single * 2
+let scaled: Float = single * 2
+console.log(half(single), widen(1.5), twice(single), double, measure, chosen, either, maybe)
+console.log(sum, product, scaled, single < 0.5, 0.25 <= single, single == 0.1, maybe == none)
+console.log(single // 0.03, single %% 0.03, single ** 2, -single, "{single}")
+mutable total: Float32 = 0
+total += 0.1
+total *= 3
+total //= 2
+console.log(total, Float32(pi), Float32(16_777_217), Float32(single), Float(single), Float64(single))
+let large: Float32 = 16_777_216
+let largest: Float32 = 3.4028235e38
+let tiny: Float32 = 1e-46
+console.log(large, largest, tiny)
+when single is {
+	0.1 => console.log("a tenth")
+	else => console.log("another value")
+}

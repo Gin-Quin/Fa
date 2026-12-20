@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 15] = [
+pub const NAMES: [&str; 16] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -19,6 +19,7 @@ pub const NAMES: [&str; 15] = [
 	"$check",
 	"$checkedPower",
 	"$quote",
+	"$float32Text",
 	"$overflow",
 	"$stop",
 	"$limit",
@@ -134,6 +135,18 @@ const QUOTE: &str = r#"function $quote(text) {
 }
 "#;
 
+// The first of the roundings to 1, 2, … 9 significant digits that reads back as the same Float32,
+// printed as that number prints. `toPrecision` rounds the exact value, ties away from zero, and
+// 9 digits always read back, NaN aside.
+const FLOAT32_TEXT: &str = "function $float32Text(value) {
+	let digits = 1;
+	while (digits < 9 && Math.fround(Number(value.toPrecision(digits))) !== value) {
+		digits += 1;
+	}
+	return String(Number(value.toPrecision(digits)));
+}
+";
+
 /// Rounding cannot bring an unsafe result back inside any supported range.
 /// Only a stop needs the exact computation with `BigInt`.
 pub fn text(helper: Helper, bounded: bool) -> String {
@@ -159,6 +172,7 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::FloorRemainder => return FLOOR_REMAINDER.to_string(),
 		Helper::Power => return POWER.to_string(),
 		Helper::Quote => return QUOTE.to_string(),
+		Helper::Float32Text => return FLOAT32_TEXT.to_string(),
 		Helper::Check => ("result", "", "result"),
 		Helper::CheckedPower => ("left, right", "$power(left, right)", "exact"),
 	};

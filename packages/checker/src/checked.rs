@@ -83,7 +83,10 @@ pub enum Type {
 	None,
 	Integer(IntegerType),
 	Enumeration(EnumerationId),
+	/// `Float` and `Float64`: the binary64 values.
 	Float,
+	/// The binary32 values, which a `Float` holds exactly.
+	Float32,
 	Boolean,
 	String,
 	/// A string literal written as a type: its one value, held by [`Types`].
@@ -104,7 +107,19 @@ pub enum Type {
 
 impl Type {
 	pub fn is_number(self) -> bool {
-		matches!(self, Type::Integer(_) | Type::Float)
+		matches!(self, Type::Integer(_)) || self.is_float()
+	}
+
+	pub fn is_float(self) -> bool {
+		matches!(self, Type::Float | Type::Float32)
+	}
+
+	/// The value of this float type nearest to a `Float` value, ties to even.
+	pub fn nearest(self, value: f64) -> f64 {
+		match self {
+			Type::Float32 => value as f32 as f64,
+			_ => value,
+		}
 	}
 
 	/// Whether a value of this type can exist: every type but `Void` and `Never`.
@@ -251,7 +266,7 @@ pub(crate) enum Kind {
 impl Types {
 	pub(crate) fn kind(&self, value_type: Type) -> Option<Kind> {
 		Some(match value_type {
-			Type::Integer(_) | Type::Float | Type::Enumeration(_) => Kind::Number,
+			Type::Integer(_) | Type::Float | Type::Float32 | Type::Enumeration(_) => Kind::Number,
 			Type::Boolean => Kind::Boolean,
 			Type::String | Type::Literal(_) => Kind::String,
 			Type::Array(_) => Kind::Tuple,
@@ -304,29 +319,34 @@ impl Types {
 	/// Whether every value of the given type goes where the expected type is wanted.
 	/// A field has no fact beyond its type. Defaults and readonly belong to the written type.
 	pub(crate) fn accepts(&self, expected: Type, given: Type) -> bool {
-		self.accepts_with(expected, given, |expected, given| {
-			Interval::of(expected).contains(Interval::of(given))
+		self.accepts_with(expected, given, |expected, given| match (expected, given) {
+			(Type::Integer(expected), Type::Integer(given)) => {
+				Interval::of(expected).contains(Interval::of(given))
+			}
+			// every binary32 value is a binary64 value
+			_ => (expected, given) == (Type::Float, Type::Float32),
 		})
 	}
 
-	/// Comparisons accept any two integer ranges. Fields still compare by their types.
+	/// How two different number types relate is the caller's: comparisons accept any two integer
+	/// ranges, and never two float types. Fields still compare by their types.
 	pub(crate) fn accepts_with(
 		&self,
 		expected: Type,
 		given: Type,
-		integers: fn(IntegerType, IntegerType) -> bool,
+		numbers: fn(Type, Type) -> bool,
 	) -> bool {
 		match (expected, given) {
 			_ if expected == given => true,
 			(_, Type::Union(union)) => self
 				.alternatives(union)
 				.iter()
-				.all(|&item| self.accepts_with(expected, item, integers)),
+				.all(|&item| self.accepts_with(expected, item, numbers)),
 			(Type::Union(union), _) => self
 				.alternatives(union)
 				.iter()
-				.any(|&item| self.accepts_with(item, given, integers)),
-			(Type::Integer(expected), Type::Integer(given)) => integers(expected, given),
+				.any(|&item| self.accepts_with(item, given, numbers)),
+			_ if expected.is_number() && given.is_number() => numbers(expected, given),
 			(Type::String, Type::Literal(_)) => true,
 			(Type::Array(expected), Type::Array(given)) => {
 				self.accepts(self.item_type(expected), self.item_type(given))

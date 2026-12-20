@@ -1,5 +1,0 @@
--- error: E-CMP-1
--- brief: ⇒ E-CMP-1
-let a: Float32 = 1.0
-let b: Float = 2.0
-let d = a == b

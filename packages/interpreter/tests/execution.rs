@@ -240,3 +240,28 @@ function main(): Void {
 	);
 	assert_eq!(String::from_utf8(errors).unwrap(), message);
 }
+
+/// No valid program can break the promise of a `Float32` place: the validator refuses such a
+/// constant. The interpreter verifies it all the same.
+#[test]
+fn a_float64_in_a_float32_place_is_an_internal_error() {
+	let program = fa_ir::parse(
+		r#"
+file "main.fa"
+entry main
+
+function main(): Void {
+	local single: Float32 = 0.1
+	call console.log(single)
+}
+"#,
+	)
+	.unwrap();
+	let mut output = Vec::new();
+	let mut errors = Vec::new();
+	let status = fa_interpreter::run(&program, &mut output, &mut errors);
+	assert_eq!(status, 70);
+	assert!(output.is_empty());
+	let message = "internal error: 0.1 is outside Float32 (function main of main.fa)\n";
+	assert_eq!(String::from_utf8(errors).unwrap(), message);
+}

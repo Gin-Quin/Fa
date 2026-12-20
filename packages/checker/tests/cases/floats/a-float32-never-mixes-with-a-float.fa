@@ -1,0 +1,17 @@
+function narrowed = (value: Float): Float32 => value -- error: E-TYPE-1
+let single: Float32 = 0.5
+let pi: Float = 3.14159
+let count = 3
+let mixed = single + pi -- error: E-NUM-11
+let product = pi * single -- error: E-NUM-11
+let counted = single * count -- error: E-NUM-11
+let compared = single < pi -- error: E-NUM-11
+let equal = single == pi -- error: E-NUM-11
+let narrow: Float32 = pi -- error: E-TYPE-1
+let argument = narrowed(single)
+let infinite: Float32 = 1e39 -- error: E-NUM-8
+let inexact: Float32 = 16_777_217 -- error: E-NUM-8
+let beside = single + 1e39 -- error: E-NUM-8
+mutable total: Float32 = 0
+total += pi -- error: E-NUM-11
+let converted = Float32("1") -- error: E-TYPE-1

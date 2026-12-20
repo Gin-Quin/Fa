@@ -7,6 +7,7 @@ impl Display for Type {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		match self {
 			Type::Array(item) => write!(output, "Array<{item}>"),
+			Type::Float32 => output.write_str("Float32"),
 			Type::Float64 => output.write_str("Float64"),
 			Type::Boolean => output.write_str("Boolean"),
 			Type::String => output.write_str("String"),

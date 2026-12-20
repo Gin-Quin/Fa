@@ -22,6 +22,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | A loop | A label `@0`, `@1`, … numbered in the order of the source in the function |
 | `Integer` | `Int53` for JavaScript, `Int64` for native code |
 | `Float`, `Float64` | `Float64` on both targets |
+| `Float32` | `Float32` on both targets |
 | `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32` | The range of the same name |
 | `Integer<min = a, max = b>`, `Int8<…>`, … | `Integer<a, b>`; a bound not written is the bound of the type refined, so `Integer<min = 0>` is `Integer<0, 9007199254740991>` for JavaScript |
 | `Boolean`, `String`, no result, `Never` | `Boolean`, `String`, `Void`, `Never` |
@@ -51,6 +52,7 @@ Each expression becomes statements, then an operand that holds its value.
 | `a + b`, `a - b`, `a * b` | `local %0: Int53 = add(a, b)` | `%0` |
 | `Integer(color)` | `local %0: Int53 = color` | `%0` |
 | `Float(a)` on an integer | `local %0: Float64 = to_float(a)` | `%0` |
+| `Float32(a)` on an integer or a `Float` | `local %0: Float32 = to_float(a)` | `%0` |
 | `a / b` on floats | `local %0: Float64 = divide(a, b)` | `%0` |
 | `a // b` | `local %0: Int53 = floor_divide(a, b)` | `%0` |
 | `a %% b` | `local %0: Int53 = floor_remainder(a, b)` | `%0` |
@@ -79,6 +81,8 @@ The [proof of the divisor or exponent](checker.md#512-integer-division-remainder
 **[Enumerations](checker.md#522-enumerations). Decided by Fable on 2026-12-20.** The [member](../packages/lowering/tests/programs/enumeration.ir) is an integer constant. A comparison, argument, field or return can use it directly. The console and `to_text` need the member name, so a constant printed directly first goes into a local of its enumeration type. [Conversion to an integer](../packages/lowering/tests/programs/pinned_members.ir) writes the operand to an integer place, using the destination when there is one. The checker has proved that the value fits.
 
 **[Floats](checker.md#514-floats).** A literal that adapted to a float is already a float constant. Its bits preserve `-0.0`. The [arithmetic and template](../packages/lowering/tests/programs/floats.ir), [floor division, remainder and power](../packages/lowering/tests/programs/float_floor_division_and_power.ir) included, use the same operations as for integers, with `Float64` locals and no `or stop`. A [comparison chain](../packages/lowering/tests/programs/float_chain.ir) uses the same conditional blocks. The checked operands of [integer division](../packages/lowering/tests/programs/divide.ir) each carry the conversion of `Float(integer)`, so each becomes a `to_float` in source order before the `divide`. A conversion of a float to itself leaves no operation.
+
+**[`Float32`](../packages/lowering/tests/programs/float32.ir).** A literal that adapted to a `Float32` is already its binary32 value, which the constant writes with every digit (`0.10000000149011612`). An operation keeps the operands the checker gave it, `multiply(single, 2.0)`, and a conversion each way is a `to_float` whose destination gives the type. A float operation stores into a local of its own float type: the IR [rounds where the destination says](intermediate-representation.md#float32), so `let product: Float = single * 0.1` is `local %0: Float32 = multiply(single, 0.10000000149011612)` then `local product: Float64 = %0`, as integer arithmetic takes a temporary before a union. Decided by Fable on 2026-12-20.
 
 **[Unions by kind](checker.md#520-unions). Decided by Fable on 2026-12-20.** An alternative goes straight into a [store, argument or result](../packages/lowering/tests/programs/union_values.ir). Integer arithmetic first writes an integer destination for its range check. A [kind test](../packages/lowering/tests/programs/union_tests.ir) uses the exact alternative of the local, so `value is Integer` on `Int8 | String` lowers to `is(value, Int8)`. Testing `None` stays `equal(value, none)`. Several alternatives use the ordinary `or`. A [`when` value](../packages/lowering/tests/programs/union_branches.ir) uses the same conditional blocks as an `if`, with the last exhaustive branch as the final `else`.
 

@@ -162,7 +162,8 @@ impl<T> Drop for Metered<'_, T> {
 enum Datum<'run> {
 	/// Projection keeps the member for display only, and clears it in an integer place.
 	Integer(i128, Option<&'run Member>),
-	Float64(f64),
+	/// A float, and whether it prints as a `Float32`: it holds the type of the last place it entered.
+	Float(f64, bool),
 	Boolean(bool),
 	Text(Rc<Metered<'run, String>>),
 	Record(&'run Type, Rc<Metered<'run, Vec<Datum<'run>>>>),
@@ -173,7 +174,7 @@ impl PartialEq for Datum<'_> {
 	fn eq(&self, other: &Self) -> bool {
 		match (self, other) {
 			(Self::Integer(left, _), Self::Integer(right, _)) => left == right,
-			(Self::Float64(left), Self::Float64(right)) => left == right,
+			(Self::Float(left, _), Self::Float(right, _)) => left == right,
 			(Self::Boolean(left), Self::Boolean(right)) => left == right,
 			(Self::Text(left), Self::Text(right)) => left.value == right.value,
 			(Self::None, Self::None) => true,
@@ -205,7 +206,8 @@ impl Display for Datum<'_> {
 		match self {
 			Datum::Integer(_, Some(member)) => formatter.write_str(&member.name),
 			Datum::Integer(number, None) => number.fmt(formatter),
-			Datum::Float64(number) => formatter.write_str(&float_text(*number)),
+			Datum::Float(number, false) => formatter.write_str(&float_text(*number)),
+			Datum::Float(number, true) => formatter.write_str(&float32_text(*number)),
 			Datum::Boolean(boolean) => boolean.fmt(formatter),
 			Datum::Text(text) => formatter.write_str(&text.value),
 			Datum::Record(..) => self.show(formatter),
@@ -247,6 +249,33 @@ fn float_text(value: f64) -> String {
 	text
 }
 
+/// The first of the roundings of a `Float32` to 1, 2, … 9 significant digits that reads back as
+/// the same `Float32`, printed as that `Float64` prints: the helper `$float32Text` of JavaScript.
+fn float32_text(value: f64) -> String {
+	let mut digits = 1;
+	while digits < 9 && to_precision(value, digits) as f32 as f64 != value {
+		digits += 1;
+	}
+	float_text(to_precision(value, digits))
+}
+
+/// `Number(value.toPrecision(digits))` of JavaScript: the value rounded to `digits` significant
+/// digits, ties away from zero. `{:.112e}` writes every digit of a binary32 value, so a tie is
+/// seen as one.
+fn to_precision(value: f64, digits: usize) -> f64 {
+	if !value.is_finite() || value == 0.0 {
+		return value;
+	}
+	let exact = format!("{:.112e}", value.abs());
+	let (mantissa, exponent) = exact.split_once('e').expect("an exponent");
+	let mantissa = mantissa.replace('.', "");
+	let kept: u64 = mantissa[..digits].parse().expect("digits");
+	let rounded = kept + u64::from(mantissa.as_bytes()[digits] >= b'5');
+	let exponent: i32 = exponent.parse().expect("an exponent");
+	let decimal = format!("{rounded}e{}", exponent + 1 - digits as i32);
+	decimal.parse::<f64>().expect("a decimal").copysign(value)
+}
+
 /// Count the formatted bytes before allocating. A record can repeat a shared string
 /// many times, so its text can exceed the memory limit even when the record fits.
 #[derive(Default)]
@@ -265,7 +294,7 @@ impl fmt::Write for TextLength {
 impl Datum<'_> {
 	fn kind(&self) -> Kind<'_> {
 		match self {
-			Self::Integer(..) | Self::Float64(_) => Kind::Number,
+			Self::Integer(..) | Self::Float(..) => Kind::Number,
 			Self::Boolean(_) => Kind::Boolean,
 			Self::Text(_) => Kind::String,
 			Self::Record(shape, _) => shape.kind().expect("record kind"),
@@ -315,7 +344,7 @@ impl Datum<'_> {
 	fn compare(&self, other: &Self, test: fn(Ordering) -> bool) -> bool {
 		let order = match (self, other) {
 			(Self::Integer(left, _), Self::Integer(right, _)) => left.partial_cmp(right),
-			(Self::Float64(left), Self::Float64(right)) => left.partial_cmp(right),
+			(Self::Float(left, _), Self::Float(right, _)) => left.partial_cmp(right),
 			(Self::Text(left), Self::Text(right)) => {
 				Some(left.value.encode_utf16().cmp(right.value.encode_utf16()))
 			}
@@ -407,8 +436,15 @@ impl<'run> Frame<'run, '_> {
 			{
 				return Ok(Datum::Integer(*number, Some(member)));
 			}
-			(Datum::Float64(_), Some(Type::Float64))
-			| (Datum::Boolean(_), Some(Type::Boolean))
+			(Datum::Float(number, _), Some(Type::Float32))
+				if fa_ir::Float64::new(*number).is_binary32() =>
+			{
+				return Ok(Datum::Float(*number, true));
+			}
+			(Datum::Float(number, _), Some(Type::Float64)) => {
+				return Ok(Datum::Float(*number, false));
+			}
+			(Datum::Boolean(_), Some(Type::Boolean))
 			| (Datum::Text(_), Some(Type::String))
 			| (Datum::None, Some(Type::None)) => (),
 			_ => return Err(self.outside(&value, expected)),
@@ -571,7 +607,7 @@ impl<'run> Frame<'run, '_> {
 	fn read(&self, operand: &Operand) -> Result<Datum<'run>, i32> {
 		Ok(match operand {
 			Operand::Constant(Constant::Integer(number)) => Datum::Integer(*number, None),
-			Operand::Constant(Constant::Float64(number)) => Datum::Float64(number.value()),
+			Operand::Constant(Constant::Float64(number)) => Datum::Float(number.value(), false),
 			Operand::Constant(Constant::Boolean(boolean)) => Datum::Boolean(*boolean),
 			Operand::Constant(Constant::None) => Datum::None,
 			Operand::Constant(Constant::String(string)) => {
@@ -672,12 +708,13 @@ impl<'run> Frame<'run, '_> {
 				overflow,
 			} => match (operator, self.read(operand)?) {
 				(Negate, Integer(value, _)) => self.integer_result(target, -value, overflow)?,
-				(Negate, Float64(value)) => Float64(-value),
+				(Negate, Float(value, _)) => self.float_result(target, -value)?,
 				(Length, Record(_, items)) => {
 					self.integer_result(target, items.value.len() as i128, overflow)?
 				}
 				(Not, Boolean(value)) => Boolean(!value),
-				(ToFloat, Integer(value, _)) => Float64(value as f64),
+				(ToFloat, Integer(value, _)) => self.float_result(target, value as f64)?,
+				(ToFloat, Float(value, _)) => self.float_result(target, value)?,
 				(ToText, text @ Text(_)) => text,
 				(ToText, value) => self.to_text(&value)?,
 				_ => unreachable!("validated unary operation"),
@@ -700,17 +737,9 @@ impl<'run> Frame<'run, '_> {
 						let (left, right) = (left.value.as_str(), right.value.as_str());
 						self.text(left.len() + right.len(), || [left, right].concat())?
 					}
-					(Add, Float64(left), Float64(right)) => Float64(left + right),
-					(Subtract, Float64(left), Float64(right)) => Float64(left - right),
-					(Multiply, Float64(left), Float64(right)) => Float64(left * right),
-					(Divide, Float64(left), Float64(right)) => Float64(left / right),
-					(FloorDivide, Float64(left), Float64(right)) => {
-						Float64(float_floor_division(left, right).0)
+					(_, Float(left, _), Float(right, _)) => {
+						self.float_result(target, float_operation(*operator, left, right))?
 					}
-					(FloorRemainder, Float64(left), Float64(right)) => {
-						Float64(float_floor_division(left, right).1)
-					}
-					(Power, Float64(left), Float64(right)) => Float64(float_power(left, right)),
 					(_, Integer(left, _), Integer(right, _)) => {
 						let result = self.integer_operation(*operator, left, right, overflow)?;
 						self.integer_result(target, result, overflow)?
@@ -746,6 +775,16 @@ impl<'run> Frame<'run, '_> {
 			}
 			_ => unreachable!("validated integer arithmetic"),
 		})
+	}
+
+	/// Every float operation computes in binary64; a `Float32` destination rounds the result to
+	/// the nearest binary32 value, ties to even.
+	fn float_result(&self, target: &'run Type, result: f64) -> Result<Datum<'run>, i32> {
+		let result = match target.float() {
+			Some(Type::Float32) => result as f32 as f64,
+			_ => result,
+		};
+		self.project(Datum::Float(result, false), target)
 	}
 
 	/// Without `or stop`, verify the result like any other value.
@@ -794,6 +833,20 @@ fn floor_divide(number: i128, divisor: i128) -> i128 {
 		(-number).div_euclid(-divisor)
 	} else {
 		number.div_euclid(divisor)
+	}
+}
+
+fn float_operation(operator: BinaryOperator, left: f64, right: f64) -> f64 {
+	use BinaryOperator::*;
+	match operator {
+		Add => left + right,
+		Subtract => left - right,
+		Multiply => left * right,
+		Divide => left / right,
+		FloorDivide => float_floor_division(left, right).0,
+		FloorRemainder => float_floor_division(left, right).1,
+		Power => float_power(left, right),
+		_ => unreachable!("validated float arithmetic"),
 	}
 }
 

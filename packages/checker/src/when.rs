@@ -53,7 +53,7 @@ impl Alternative {
 				checker.types.enumeration(id).values(),
 			)),
 			Type::String => Remaining::Strings(Vec::new()),
-			Type::Float => Remaining::Floats(Vec::new()),
+			float if float.is_float() => Remaining::Floats(Vec::new()),
 			_ => Remaining::All,
 		};
 		Self {

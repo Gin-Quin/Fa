@@ -254,6 +254,7 @@ impl<'text> Parser<'text> {
 				self.require(">")?;
 				Ok(Type::Array(Box::new(item)))
 			}
+			"Float32" => Ok(Type::Float32),
 			"Float64" => Ok(Type::Float64),
 			"Boolean" => Ok(Type::Boolean),
 			"String" => Ok(Type::String),

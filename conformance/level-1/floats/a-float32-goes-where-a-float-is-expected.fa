@@ -1,0 +1,7 @@
+let single: Float32 = 0.1
+let pi: Float = 3.14159
+let double: Float = single
+let sum = single + 1.5
+let back = Float32(pi)
+console.log(single, pi, double, sum, back)
+-- prints: 0.1 3.14159 0.10000000149011612 1.6 3.14159

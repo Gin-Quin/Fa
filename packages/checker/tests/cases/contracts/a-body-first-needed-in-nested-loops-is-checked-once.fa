@@ -1,0 +1,34 @@
+function run = (n: Integer<min = 0, max = 30>) => {
+	mutable a = 0
+	while a < n {
+		mutable b = 0
+		while inferredBelow(b, a) {
+			mutable c = b
+			loop {
+				if c >= a {
+					break
+				}
+				if lateTest(c, a) { -- warning: W-BOOL-1
+					c = bump(c, a)
+					continue
+				}
+				c = bump(c, a)
+			}
+			b = bump(b, a) -- error: E-CONTRACT-1
+		}
+		a = bump(a, n)
+	}
+}
+
+function inferredBelow = (x: Integer, y: Integer) => lateBelow(x, y)
+
+predicate lateBelow = (x: Integer, y: Integer) => x < y
+predicate lateTest = (x: Integer, y: Integer) => lateBelow(x + 0, y) and x >= 0
+
+function bump = (x: Integer, y: Integer): Integer
+	where lateBelow(x, y)
+	ensures x < result
+	ensures result <= y
+=> x + 1
+
+run(5)

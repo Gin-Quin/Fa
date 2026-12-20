@@ -344,8 +344,8 @@ impl<'tree> Checker<'tree> {
 		} else {
 			statements::function_body(self, &mut body, body_index, wants)
 		};
-		// an end without a value returns too, when it is reached
-		if !matches!(wants, Wants::Result(_)) && body.facts.is_reached() {
+		// an end without a value returns too
+		if !matches!(wants, Wants::Result(_)) {
 			let end = self.span(body_index).end;
 			self.prove_guarantees(&body, None, SourceSpan::new(end.saturating_sub(1), end));
 		}

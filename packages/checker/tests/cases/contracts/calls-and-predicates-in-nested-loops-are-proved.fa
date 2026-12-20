@@ -1,0 +1,37 @@
+predicate within = (a: Integer, b: Integer) => 0 <= a and a < b
+
+function step = (a: Integer, b: Integer): Integer
+	where within(a, b)
+	ensures a < result
+	ensures result <= b
+=> a + 1
+
+function half = (a: Integer<min = 0>): Integer<min = 0>
+	ensures result <= a
+=> if a > 1 { a - 1 } else { a }
+
+function run = (n: Integer<min = 1, max = 20>) => {
+	mutable i = 0
+	mutable total = 0
+	while within(i, n) {
+		mutable j = half(i)
+		while within(j, i) {
+			mutable k = half(j)
+			loop {
+				if not within(k, j) {
+					break
+				}
+				k = step(k, j)
+				if k == j {
+					continue
+				}
+				total = half(total + 1)
+			}
+			j = step(j, i)
+		}
+		i = step(i, n)
+	}
+	console.log(i, total)
+}
+
+run(6)

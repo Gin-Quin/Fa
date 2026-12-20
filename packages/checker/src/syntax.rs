@@ -449,7 +449,11 @@ pub fn refused_in_contract(
 				if body.lookup(name).is_some() || !is_predicate(name) {
 					return Some(span(tree, index));
 				}
-				pending.extend(parameters.iter().rev());
+				// A parameter passed as it is can have any type: only what the condition
+				// compares is an integer or a Boolean.
+				let compared =
+					|argument: &&usize| !matches!(expression(**argument), Node::Identifier { .. });
+				pending.extend(parameters.iter().rev().filter(compared));
 			}
 			Node::Not { right } => pending.push(*right),
 			Node::And { operands }

@@ -1,0 +1,17 @@
+function pick = (low: Integer, label: String, high: Integer): Integer
+	where low < high
+	ensures low <= result
+	ensures result < high
+=> {
+	console.log(label)
+	low
+}
+
+function caller = (a: Integer<min = 0, max = 10>, b: Integer<min = 0, max = 10>) => {
+	if a < b {
+		let value: Integer<min = 0, max = 9> = pick(a, "x", b)
+		console.log(value)
+	}
+}
+
+caller(1, 5)

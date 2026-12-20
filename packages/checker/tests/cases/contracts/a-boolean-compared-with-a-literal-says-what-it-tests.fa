@@ -1,0 +1,36 @@
+predicate positive = (n: Integer) => n > 0
+
+function negative = (a: Integer): Integer<max = 0> where positive(a) == false => a
+function strict = (a: Integer): Integer<min = 1> where true == positive(a) => a
+
+function caller = (x: Integer) => {
+	if positive(x) == false {
+		console.log(negative(x))
+	} else {
+		console.log(strict(x))
+	}
+	if not positive(x) {
+		console.log(negative(x))
+	}
+	if positive(x) != true {
+		console.log(negative(x))
+		console.log(strict(x)) -- error: E-CONTRACT-1
+	}
+	if x < 0 == true {
+		let below: Integer<max = -1> = x
+		console.log(below)
+	}
+}
+
+function flags = (ready: Boolean, x: Integer) => {
+	if ready == (x > 0) {
+		let unknown: Integer<min = 1> = x -- error: E-NUM-14
+		console.log(unknown)
+	}
+	if ready {
+		if ready == (x > 0) {
+			let known: Integer<min = 1> = x
+			console.log(known)
+		}
+	}
+}

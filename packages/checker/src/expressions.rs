@@ -126,7 +126,7 @@ impl Value {
 		own.unwrap_or_else(|| Condition::holds(self.side()))
 	}
 
-	/// The value of an integer that is a constant.
+	/// The value of an integer or of a Boolean that is a constant.
 	fn constant(&self) -> Option<i128> {
 		self.interval
 			.filter(|interval| interval.minimum == interval.maximum)
@@ -287,14 +287,31 @@ fn comparison_condition(
 	right: &Value,
 ) -> Option<Condition> {
 	Interval::of_type(left.value_type()).and(Interval::of_type(right.value_type()))?;
+	let equal = || {
+		known_boolean(left, right)
+			.or_else(|| known_boolean(right, left))
+			.unwrap_or_else(|| Condition::equal(left.side(), right.side()))
+	};
 	let (left, right) = (left.side(), right.side());
 	Some(match operator {
 		ComparisonOperator::Less => Condition::at_most(left, right, -1),
 		ComparisonOperator::LessOrEqual => Condition::at_most(left, right, 0),
 		ComparisonOperator::Greater => Condition::at_most(right, left, -1),
 		ComparisonOperator::GreaterOrEqual => Condition::at_most(right, left, 0),
-		ComparisonOperator::Equal => Condition::equal(left, right),
-		ComparisonOperator::NotEqual => Condition::Not(Box::new(Condition::equal(left, right))),
+		ComparisonOperator::Equal => equal(),
+		ComparisonOperator::NotEqual => Condition::Not(Box::new(equal())),
+	})
+}
+
+/// `known == other` for two Booleans when `known` is a constant, `true` or `false`: what
+/// `other` says, or its negation. The sides alone would lose what a test says.
+fn known_boolean(known: &Value, other: &Value) -> Option<Condition> {
+	if other.value_type() != Type::Boolean {
+		return None;
+	}
+	Some(match known.constant()? {
+		0 => Condition::Not(Box::new(other.condition())),
+		_ => other.condition(),
 	})
 }
 
@@ -356,7 +373,7 @@ impl<'tree> Checker<'tree> {
 			let fits = match (expected, value.value_type()) {
 				// An exact offset in a clause can exceed even its own type.
 				(Type::Integer(expected), Type::Integer(_)) => {
-					self.fits(&value.expression, value.interval, expected)
+					self.fits(&value.expression, value.interval, expected, body.offsets)
 				}
 				_ if value.value_type() == expected => true,
 				_ => {
@@ -388,11 +405,13 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Whether an integer value goes where `expected` is: its interval must be inside the range.
+	/// `rule` chooses the advice: a clause holds no test.
 	fn fits(
 		&mut self,
 		expression: &Expression,
 		interval: Option<Interval>,
 		expected: IntegerType,
+		rule: OffsetRule,
 	) -> bool {
 		let interval = known(interval, expression.value_type);
 		let range = Interval::of(expected);
@@ -429,10 +448,10 @@ impl<'tree> Checker<'tree> {
 			(true, true) => format!("{be} less than the minimum value of {}", expected.minimum),
 			(false, true) => format!("{exceed} the maximum value of {}", expected.maximum),
 		};
-		let advice = if code == codes::MAY_NOT_FIT {
-			": narrow it with a test first"
-		} else {
-			""
+		let advice = match rule {
+			_ if code != codes::MAY_NOT_FIT => "",
+			OffsetRule::Exact => ": state its range in an earlier `where`",
+			_ => ": narrow it with a test first",
 		};
 		self.error(code, format!("{subject} {problem}{advice}"), span);
 		false
@@ -1303,7 +1322,8 @@ impl<'tree> Checker<'tree> {
 			if let Some(literal) = &branch.block.result
 				&& is_literal(literal)
 			{
-				return self.fits(literal, branch.interval, other).then_some(other);
+				let fits = self.fits(literal, branch.interval, other, OffsetRule::Checked);
+				return fits.then_some(other);
 			}
 		}
 		let [(_, second), (_, first)] = branches;

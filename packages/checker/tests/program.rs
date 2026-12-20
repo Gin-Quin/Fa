@@ -324,6 +324,17 @@ fn a_message_quotes_one_line_of_code_at_most() {
 }
 
 #[test]
+fn a_value_that_may_not_fit_in_a_clause_is_told_to_state_its_range() {
+	let (_, message) = pointed_text(
+		"predicate small = (i: UInt8) => i < 10\nfunction f = (i: UInt8) where small(i + 1) => i\n",
+	);
+	assert_eq!(
+		message,
+		"`i + 1` may not fit in a `UInt8`: state its range in an earlier `where`"
+	);
+}
+
+#[test]
 fn mixed_integer_types_ask_for_a_type_without_naming_one() {
 	let (_, message) = pointed_text("let x: Int8 = -1\nlet y: UInt16 = 65535\nlet z = x + y\n");
 	assert_eq!(

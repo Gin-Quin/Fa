@@ -1,0 +1,15 @@
+predicate positive = (_label: String, n: Integer) => n > 0
+predicate labelled = (label: String, n: Integer) => positive(label, n)
+
+function show = (label: String, n: Integer) where labelled(label, n) => {
+	console.log(label, n)
+}
+
+function caller = (n: Integer) => {
+	if positive("x", n) {
+		show("x", n)
+	}
+	show("y", n) -- error: E-CONTRACT-1
+}
+
+function compared = (label: String, n: Integer) where label == "x" => n -- error: E-CONTRACT-2

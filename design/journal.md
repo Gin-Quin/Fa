@@ -162,3 +162,21 @@ What the slices taught:
 Known limits: a block without a written type that never completes is `Void` for its callers; a call of type `Never` and a jump are still refused as operands.
 
 The workspace passes 735 tests.
+
+## 2026-12-20 — Floats in the checker, optionals in the engines
+
+Two more slices were written side by side: the second half of floats, and the first half of optionals.
+
+**`Float` in the checker and the lowering.** A float literal, the four operations, the six comparisons, `Float(value)`, and `/` on two integers reach both engines. An integer and a float never mix without a conversion. A comparison of floats gives no fact: with `NaN`, the `else` of `a < b` does not say `a >= b`.
+
+**Optionals in the IR, the interpreter and JavaScript.** `None` and `T?` join the types, with the constant `none`. An optional is its value or `none` in every engine: `undefined` in JavaScript, with no box.
+
+What the slices taught:
+
+- **A literal adapts after it is checked, not before.** In `2 * ratio` the literal `2` is a float, but nothing says so until `ratio` is read. The first version checked the operand after a leading literal first, to know the kind in time. In a chain of comparisons this meant saving the facts and putting them back around each operand read early. Now every operand is checked in order, as an integer when it is an integer literal, and one function turns the literal into a float when its neighbour is one. The cost is a known limit: beside a float, a literal beyond the integers of the target is refused as an integer, and is written with `.0`.
+- **A chain of comparisons stops early.** In `a < b < c`, `c` is not read when `a < b` is false. The facts after the chain must join the facts of each point where it can stop, as an `and` does. Integers hid the fault, because each link had a condition that the branch learned. A link between floats has none, and the check of the last operand was taken as always run.
+- **Going into an optional is a store.** The IR has no operation that wraps a value in an optional or takes it out. The rule that already let a proven integer enter a narrower type at a store, an argument and a result now lets a `T` enter a `T?`, and a `T?` proven present enter a `T`. The interpreter verifies both at the same place, so a wrong proof of the checker is an internal error on the reference engine before it is an `undefined` in an addition.
+- **A type that holds a type is a tree in the IR.** A table of types with identifiers was the other choice. It would make a type print only with its program and give the text form an order to keep. The IR compares few types and prints many, so it keeps the tree. The checker compares many and will keep each type once in a store.
+- **`??` beside `||` is a syntax error in JavaScript.** The printer ranks `??` below `||`, so each one stands in parentheses inside the other, whatever tree the translator builds.
+
+The workspace passes 736 tests.

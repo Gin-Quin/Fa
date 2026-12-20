@@ -1,6 +1,6 @@
--- error: 5:18: unknown operation "divide"
+-- error: 5:18: unknown operation "unknown"
 file "test.fa"
 entry main
 function main(): Void {
-	local x: Int8 = divide(1, 2)
+	local x: Int8 = unknown(1, 2)
 }

@@ -1,6 +1,6 @@
 //! The JavaScript the generator writes, as a tree: only what the output uses.
 
-use fa_ir::{Builtin, FunctionId, Label, LocalId};
+use fa_ir::{Builtin, Float64, FunctionId, Label, LocalId};
 
 /// A function of the program, or the statements of the entry written at the top level.
 pub struct Function {
@@ -45,9 +45,11 @@ pub enum Statement {
 pub enum Expression {
 	Local(LocalId),
 	Integer(i128),
+	Float64(Float64),
 	Boolean(bool),
 	String(String),
 	Not(Box<Expression>),
+	Negate(Box<Expression>),
 	Binary {
 		operator: Operator,
 		left: Box<Expression>,
@@ -121,8 +123,8 @@ pub enum TemplatePart {
 	Value(Expression),
 }
 
-/// Adds a value to the parts of a template. A constant is written as its text, which is the
-/// text JavaScript gives it. A nested template contributes its parts in order.
+/// Adds a value to the parts of a template. JavaScript prints floats at run time.
+/// Other constants already have their final text. A nested template contributes its parts in order.
 pub fn push_value(parts: &mut Vec<TemplatePart>, value: Expression) {
 	match value {
 		Expression::String(text) => push_text(parts, &text),
@@ -170,9 +172,10 @@ impl Expression {
 		match self {
 			Expression::Local(_)
 			| Expression::Integer(_)
+			| Expression::Float64(_)
 			| Expression::Boolean(_)
 			| Expression::String(_) => Vec::new(),
-			Expression::Not(operand) => vec![operand],
+			Expression::Not(operand) | Expression::Negate(operand) => vec![operand],
 			Expression::Binary { left, right, .. } => vec![left, right],
 			Expression::Conditional {
 				condition,
@@ -194,9 +197,10 @@ impl Expression {
 		match self {
 			Expression::Local(_)
 			| Expression::Integer(_)
+			| Expression::Float64(_)
 			| Expression::Boolean(_)
 			| Expression::String(_) => Vec::new(),
-			Expression::Not(operand) => vec![operand],
+			Expression::Not(operand) | Expression::Negate(operand) => vec![operand],
 			Expression::Binary { left, right, .. } => vec![left, right],
 			Expression::Conditional {
 				condition,
@@ -244,7 +248,11 @@ impl Expression {
 	/// The number of nested operations. A local or literal has depth zero.
 	pub fn depth(&self) -> usize {
 		match self {
-			Self::Local(_) | Self::Integer(_) | Self::Boolean(_) | Self::String(_) => 0,
+			Self::Local(_)
+			| Self::Integer(_)
+			| Self::Float64(_)
+			| Self::Boolean(_)
+			| Self::String(_) => 0,
 			_ => {
 				1 + self
 					.operands()

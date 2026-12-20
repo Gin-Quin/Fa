@@ -1,0 +1,6 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local result: Float64 = to_float(1.0)
+}

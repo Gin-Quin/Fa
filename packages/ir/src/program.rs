@@ -76,6 +76,7 @@ pub struct Local {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
 	Integer(Range),
+	Float64,
 	Boolean,
 	String,
 	/// Only the result of a function that returns nothing.
@@ -147,8 +148,34 @@ pub enum Operand {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Constant {
 	Integer(i128),
+	Float64(Float64),
 	Boolean(bool),
 	String(String),
+}
+
+impl Constant {
+	pub fn value_type(&self) -> Type {
+		match self {
+			Self::Integer(value) => Type::Integer(Range::new(*value, *value)),
+			Self::Float64(_) => Type::Float64,
+			Self::Boolean(_) => Type::Boolean,
+			Self::String(_) => Type::String,
+		}
+	}
+}
+
+/// Equality of constants preserves the sign of zero and treats every NaN as one value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Float64(u64);
+
+impl Float64 {
+	pub fn new(value: f64) -> Self {
+		Self(if value.is_nan() { f64::NAN } else { value }.to_bits())
+	}
+
+	pub fn value(self) -> f64 {
+		f64::from_bits(self.0)
+	}
 }
 
 /// One operation: the right side of a declaration or of an assignment.
@@ -174,6 +201,7 @@ pub enum Value {
 pub enum UnaryOperator {
 	Negate,
 	Not,
+	ToFloat,
 	ToText,
 }
 
@@ -182,6 +210,7 @@ pub enum BinaryOperator {
 	Add,
 	Subtract,
 	Multiply,
+	Divide,
 	FloorDivide,
 	FloorRemainder,
 	Power,

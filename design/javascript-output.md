@@ -73,8 +73,11 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `return x` | `return x;` |
 | `stop "assertion failed" at 5:3` | `$stop("assertion failed", "main.fa:5:3");` |
 | `add`, `subtract` without check | `a + b`, `a - b` |
-| `multiply` without check | `a * b + 0` |
-| `negate` without check | `0 - a` |
+| Integer `multiply` without check | `a * b + 0` |
+| Integer `negate` without check | `0 - a` |
+| Float `multiply`, `divide`, `negate` | `a * b`, `a / b`, `-a` |
+| `to_float` | `a` (every supported integer is already an exact number) |
+| Float constant | The IR spelling, including `-0.0`, `NaN`, `Infinity` and `-Infinity` |
 | `add`, `subtract`, `multiply`, `negate` with `or stop` | `$add(a, b, "Integer", "main.fa:5:6")`, with the bounds appended for a narrower destination, and likewise `$subtract`, `$multiply`, `$negate` |
 | `equal`, `not_equal` | `a === b`, `a !== b` |
 | `less`, `less_or_equal`, `greater`, `greater_or_equal` | `a < b`, `a <= b`, `a > b`, `a >= b` |
@@ -84,11 +87,15 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `console.log`, `console.error` | `console.log(a, b)`, `console.error(a, b)`, or one template: see below |
 | An integer, a Boolean, a string constant | `42`, `-7`, `true`, `"text"` with the escapes of JavaScript. A null character before a digit is `\x00`, because strict code reads `\01` as an octal escape. |
 
-**An integer is never `-0`.** JavaScript prints `-0` and Fa has one zero. Only a multiplication and a negation can make it, so they are written `a * b + 0` and `0 - a`, and no other operation has to care.
+**An integer is never `-0`.** An integer product, floor quotient or remainder loses its negative zero with `+ 0`. Integer negation uses `0 - a`.
+
+**A float keeps its sign of zero.** Float arithmetic and comparisons use the JavaScript operators directly. A negative operand of unary minus takes parentheses, as in `-(-0.0)`.
 
 **Strings compare like in the IR.** `<` on two JavaScript strings compares UTF-16 code units.
 
 **A console call writes its texts as they are.** JavaScript reads the directives `%s`, `%d` and the others in a string argument that other arguments follow: Node in the first argument, Bun in any of them. So when a string that may hold a `%` is followed by another argument, the call takes one argument instead, a template that joins the arguments with one space: `` console.log(`${text} ${count}`) ``. A single argument is never read so, and the other calls keep their arguments. A call with more than 255 arguments takes one template too: Bun drops the arguments after the 255th without a word.
+
+**A float console argument uses `String(value)`.** This gives [the printed form of the IR](intermediate-representation.md#25-values), including `0` for `-0.0`. A joined template already makes this conversion.
 
 **The console is the console of the host.** On a terminal, Bun and Node color the numbers and the Booleans that `console.log` receives, and what `console.error` writes. This is the presentation of the host, not a part of the program: the text of a program is what a pipe receives, and the tests run without colors.
 
@@ -203,6 +210,12 @@ A local of the source keeps its declaration, read or not: only the temporaries o
 
 ## 6. Decisions
 
+### Floats
+
+Decided by Fable on 2026-12-20.
+
+JavaScript numbers implement `Float64` directly. Only integer operations normalize zero. For floats, `1.0 / -0.0` must give `-Infinity`, so the console converts the value to text at the point of printing.
+
 ### Bounds on checked operations
 
 Passing two numeric literals for a narrower range keeps integers as plain numbers and shares one helper across all ranges of an operation. A helper per range would repeat the arithmetic and the stop. Looking up bounds by type name would fail for source aliases. The bounds are ordinary call arguments of depth zero, so the presentation already preserves the order and depth of checks. Programs using only `Int53` keep the same calls and helper bodies byte for byte.
@@ -212,7 +225,7 @@ Passing two numeric literals for a narrower range keeps integers as plain number
 Decided by Fable on 2026-12-20.
 
 - **Helpers for the checks, not inline tests.** `$add(i, 1, …)` reads better than a test after each operation, and the engines inline a function this small.
-- **`-0` is prevented where it is made**, not hidden where it is printed. One rule in two operations, instead of one in every place that can observe a number.
+- **Integer operations prevent `-0` where it is made.** Every later use can rely on a single integer zero.
 - **A JavaScript tree between the IR and the text.** Folding needs nested expressions, which the IR does not have by design. The tree is small and private to the generator.
 - **One `try` around the entry for the limits of the engine**, written only for a program that repeats. A handler on the whole process (`uncaughtException`) would act on the host of a library, and a counter in every call would cost what the output must not pay. A straight program keeps its statements at the top level. The rule is syntactic and misses a repetition written out by hand: closing that hole means a `try` in every program.
 - **The helpers are written at the end of the module**, only the ones the program uses. A shared runtime module arrives with the modules of level 2.

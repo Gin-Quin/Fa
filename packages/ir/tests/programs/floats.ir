@@ -1,0 +1,13 @@
+file "floats.fa"
+entry main
+
+function main(): Void {
+	local fraction: Float64 = 0.1
+	local large: Float64 = 1e21
+	local tiny: Float64 = -5e-324
+	call console.log(2.0, fraction, large, tiny, 1.7976931348623157e308)
+	call console.log(0.0, -0.0, NaN, Infinity, -Infinity)
+	local Infinity: Float64 = divide(large, 0.0)
+	local NaN: Float64 = subtract(@Infinity, Infinity)
+	call console.log(@NaN, NaN)
+}

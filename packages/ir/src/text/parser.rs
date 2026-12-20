@@ -178,6 +178,7 @@ impl<'text> Parser<'text> {
 	fn value_type(&mut self) -> Parsed<Type> {
 		let token = self.take();
 		match token.text {
+			"Float64" => Ok(Type::Float64),
 			"Boolean" => Ok(Type::Boolean),
 			"String" => Ok(Type::String),
 			"Void" => Ok(Type::Void),
@@ -310,14 +311,21 @@ impl<'text> Parser<'text> {
 
 	fn operand(&mut self) -> Parsed<Operand> {
 		let token = self.current();
+		if self.consume("@") {
+			return Ok(Operand::Local(self.local()?));
+		}
+		let numeric = token
+			.text
+			.starts_with(|first: char| first == '-' || first.is_ascii_digit());
 		let constant = match token.text {
 			"true" | "false" => Constant::Boolean(self.take().text == "true"),
 			text if text.starts_with('"') => Constant::String(self.take().string()?),
-			text if text.starts_with('-')
-				|| text.starts_with(|character: char| character.is_ascii_digit()) =>
-			{
-				Constant::Integer(self.integer()?)
+			text if super::is_named_float(text) || numeric && text.contains(['.', 'e']) => {
+				self.take();
+				let value = text.parse().map_err(|_| token.expected("a float"))?;
+				Constant::Float64(Float64::new(value))
 			}
+			_ if numeric => Constant::Integer(self.integer()?),
 			text if token.is_name() || is_reserved(text) => {
 				return Ok(Operand::Local(self.local()?));
 			}

@@ -242,8 +242,16 @@ impl Printer<'_> {
 			Expression::Local(local) => (self.local(*local).to_string(), PRIMARY),
 			Expression::Integer(value) if *value < 0 => (value.to_string(), UNARY),
 			Expression::Integer(value) => (value.to_string(), PRIMARY),
+			Expression::Float64(value) if value.value().is_sign_negative() => {
+				(value.to_string(), UNARY)
+			}
+			Expression::Float64(value) => (value.to_string(), PRIMARY),
 			Expression::Boolean(value) => (value.to_string(), PRIMARY),
 			Expression::String(text) => (quoted(text), PRIMARY),
+			// A nested minus must print as -(-x), never --x.
+			Expression::Negate(operand) => {
+				(format!("-{}", self.expression(operand, PRIMARY)), UNARY)
+			}
 			Expression::Not(operand) => (format!("!{}", self.expression(operand, UNARY)), UNARY),
 			Expression::Binary {
 				operator,

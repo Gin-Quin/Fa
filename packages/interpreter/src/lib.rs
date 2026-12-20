@@ -138,6 +138,7 @@ impl<T: PartialEq> PartialEq for Metered<'_, T> {
 #[derive(Clone, PartialEq)]
 enum Datum<'run> {
 	Integer(i128),
+	Float64(f64),
 	Boolean(bool),
 	Text(Rc<Metered<'run, String>>),
 }
@@ -146,9 +147,57 @@ impl Display for Datum<'_> {
 	fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
 		match self {
 			Datum::Integer(number) => number.fmt(formatter),
+			Datum::Float64(number) => formatter.write_str(&float_text(*number)),
 			Datum::Boolean(boolean) => boolean.fmt(formatter),
 			Datum::Text(text) => formatter.write_str(&text.value),
 		}
+	}
+}
+
+/// JavaScript uses fixed notation in [1e-6, 1e21) and prints both zeros alike.
+fn float_text(value: f64) -> String {
+	if value == 0.0 {
+		return "0".into();
+	}
+	if !value.is_finite() {
+		return fa_ir::Float64::new(value).to_string();
+	}
+	let fixed = (1e-6..1e21).contains(&value.abs());
+	let mut text = if fixed {
+		value.to_string()
+	} else {
+		format!("{value:e}")
+	};
+	// Rust's shortest conversion rounds ties up. At the same precision, explicit
+	// rounding picks the even digit. Keep it only if it still rounds back.
+	if let Some((_, fraction)) = text.split_once('.') {
+		let precision = fraction.find('e').unwrap_or(fraction.len());
+		let rounded = if fixed {
+			format!("{value:.precision$}")
+		} else {
+			format!("{value:.precision$e}")
+		};
+		if rounded.parse() == Ok(value) {
+			text = rounded;
+		}
+	}
+	if value.abs() >= 1e21 {
+		text = text.replace('e', "e+");
+	}
+	text
+}
+
+impl Datum<'_> {
+	fn compare(&self, other: &Self, test: fn(Ordering) -> bool) -> bool {
+		let order = match (self, other) {
+			(Self::Integer(left), Self::Integer(right)) => left.partial_cmp(right),
+			(Self::Float64(left), Self::Float64(right)) => left.partial_cmp(right),
+			(Self::Text(left), Self::Text(right)) => {
+				Some(left.value.encode_utf16().cmp(right.value.encode_utf16()))
+			}
+			_ => unreachable!("validated ordering comparison"),
+		};
+		order.is_some_and(test)
 	}
 }
 
@@ -277,6 +326,7 @@ impl<'run> Frame<'run, '_> {
 	fn read(&self, operand: &Operand) -> Result<Datum<'run>, i32> {
 		Ok(match operand {
 			Operand::Constant(Constant::Integer(number)) => Datum::Integer(*number),
+			Operand::Constant(Constant::Float64(number)) => Datum::Float64(number.value()),
 			Operand::Constant(Constant::Boolean(boolean)) => Datum::Boolean(*boolean),
 			Operand::Constant(Constant::String(string)) => {
 				return self.text(string.len(), || string.clone());
@@ -321,7 +371,7 @@ impl<'run> Frame<'run, '_> {
 
 	fn evaluate(&mut self, local: LocalId, value: &Value) -> Result<Datum<'run>, i32> {
 		use BinaryOperator::*;
-		use Datum::Boolean;
+		use Datum::*;
 		use UnaryOperator::*;
 
 		Ok(match value {
@@ -331,72 +381,79 @@ impl<'run> Frame<'run, '_> {
 				operator,
 				operand,
 				overflow,
-			} => {
-				let operand = self.read(operand)?;
-				match operator {
-					Negate => self.arithmetic(local, -integer(&operand), overflow)?,
-					Not => Boolean(!boolean(&operand)),
-					ToText if matches!(operand, Datum::Text(_)) => operand,
-					ToText => {
-						let text = operand.to_string();
-						self.text(text.len(), || text)?
-					}
+			} => match (operator, self.read(operand)?) {
+				(Negate, Integer(value)) => self.integer_result(local, -value, overflow)?,
+				(Negate, Float64(value)) => Float64(-value),
+				(Not, Boolean(value)) => Boolean(!value),
+				(ToFloat, Integer(value)) => Float64(value as f64),
+				(ToText, text @ Text(_)) => text,
+				(ToText, value) => {
+					let text = value.to_string();
+					self.text(text.len(), || text)?
 				}
-			}
+				_ => unreachable!("validated unary operation"),
+			},
 			Value::Binary {
 				operator,
 				left,
 				right,
 				overflow,
 			} => {
-				let (left, right) = (&self.read(left)?, &self.read(right)?);
-				if let Datum::Integer(value) = right
-					&& let Some(reason) = operator.invalid_right_operand(*value)
-				{
-					return Err(self.internal_error(reason));
-				}
-				match operator {
-					Add => self.arithmetic(local, integer(left) + integer(right), overflow)?,
-					Subtract => self.arithmetic(local, integer(left) - integer(right), overflow)?,
-					Multiply => self.arithmetic(local, integer(left) * integer(right), overflow)?,
-					FloorDivide => self.arithmetic(
-						local,
-						floor_divide(integer(left), integer(right)),
-						overflow,
-					)?,
-					FloorRemainder => self.arithmetic(
-						local,
-						floor_remainder(integer(left), integer(right)),
-						overflow,
-					)?,
-					Power => {
-						let (base, exponent) = (integer(left), integer(right));
-						// From 128 on only 0 and ±1 can fit, and only parity matters.
-						let bounded = exponent.min(128 + exponent % 2) as u32;
-						let Some(result) = base.checked_pow(bounded) else {
-							return Err(
-								self.overflow(format_args!("{base} ** {exponent}"), overflow)
-							);
-						};
-						self.arithmetic(local, result, overflow)?
-					}
-					Equal => Boolean(left == right),
-					NotEqual => Boolean(left != right),
-					Less => Boolean(compare(left, right).is_lt()),
-					LessOrEqual => Boolean(compare(left, right).is_le()),
-					Greater => Boolean(compare(left, right).is_gt()),
-					GreaterOrEqual => Boolean(compare(left, right).is_ge()),
-					Concatenate => {
-						let (left, right) = (string(left), string(right));
+				let (left, right) = (self.read(left)?, self.read(right)?);
+				match (operator, left, right) {
+					(Equal, left, right) => Boolean(left == right),
+					(NotEqual, left, right) => Boolean(left != right),
+					(Less, left, right) => Boolean(left.compare(&right, Ordering::is_lt)),
+					(LessOrEqual, left, right) => Boolean(left.compare(&right, Ordering::is_le)),
+					(Greater, left, right) => Boolean(left.compare(&right, Ordering::is_gt)),
+					(GreaterOrEqual, left, right) => Boolean(left.compare(&right, Ordering::is_ge)),
+					(Concatenate, Text(left), Text(right)) => {
+						let (left, right) = (left.value.as_str(), right.value.as_str());
 						self.text(left.len() + right.len(), || [left, right].concat())?
 					}
+					(Add, Float64(left), Float64(right)) => Float64(left + right),
+					(Subtract, Float64(left), Float64(right)) => Float64(left - right),
+					(Multiply, Float64(left), Float64(right)) => Float64(left * right),
+					(Divide, Float64(left), Float64(right)) => Float64(left / right),
+					(_, Integer(left), Integer(right)) => {
+						let result = self.integer_operation(*operator, left, right, overflow)?;
+						self.integer_result(local, result, overflow)?
+					}
+					_ => unreachable!("validated binary operation"),
 				}
 			}
 		})
 	}
 
+	fn integer_operation(
+		&self,
+		operator: BinaryOperator,
+		left: i128,
+		right: i128,
+		overflow: &Overflow,
+	) -> Result<i128, i32> {
+		use BinaryOperator::*;
+		if let Some(reason) = operator.invalid_right_operand(right) {
+			return Err(self.internal_error(reason));
+		}
+		Ok(match operator {
+			Add => left + right,
+			Subtract => left - right,
+			Multiply => left * right,
+			FloorDivide => floor_divide(left, right),
+			FloorRemainder => left - floor_divide(left, right) * right,
+			Power => {
+				// From 128 on only 0 and ±1 can fit, and only parity matters.
+				let bounded = right.min(128 + right % 2) as u32;
+				left.checked_pow(bounded)
+					.ok_or_else(|| self.overflow(format_args!("{left} ** {right}"), overflow))?
+			}
+			_ => unreachable!("validated integer arithmetic"),
+		})
+	}
+
 	/// Without `or stop`, the store verifies the result like any other value.
-	fn arithmetic(
+	fn integer_result(
 		&self,
 		local: LocalId,
 		result: i128,
@@ -444,34 +501,9 @@ fn floor_divide(number: i128, divisor: i128) -> i128 {
 	}
 }
 
-fn floor_remainder(number: i128, divisor: i128) -> i128 {
-	number - floor_divide(number, divisor) * divisor
-}
-
 fn boolean(value: &Datum) -> bool {
 	let Datum::Boolean(value) = value else {
 		unreachable!()
 	};
 	*value
-}
-
-fn integer(value: &Datum) -> i128 {
-	let Datum::Integer(value) = value else {
-		unreachable!()
-	};
-	*value
-}
-
-fn string<'value>(value: &'value Datum) -> &'value str {
-	let Datum::Text(text) = value else {
-		unreachable!()
-	};
-	&text.value
-}
-
-fn compare(left: &Datum, right: &Datum) -> Ordering {
-	match (left, right) {
-		(Datum::Integer(left), Datum::Integer(right)) => left.cmp(right),
-		_ => (string(left).encode_utf16()).cmp(string(right).encode_utf16()),
-	}
 }

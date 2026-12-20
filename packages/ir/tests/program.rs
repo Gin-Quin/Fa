@@ -357,3 +357,13 @@ fn a_valid_program_parses_back_from_its_text() {
 		assert_round_trip(&program);
 	}
 }
+
+#[test]
+fn float_constants_distinguish_zeros_and_identify_all_nans() {
+	use fa_ir::Float64;
+	assert_ne!(Float64::new(0.0), Float64::new(-0.0));
+	assert_eq!(
+		Float64::new(f64::NAN),
+		Float64::new(f64::from_bits(u64::MAX))
+	);
+}

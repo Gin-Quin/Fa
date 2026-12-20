@@ -28,6 +28,10 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"narrow-result",
 		"narrow-product",
 		"narrow-unchecked",
+		"float-arithmetic",
+		"float-comparisons",
+		"float-loop",
+		"float-printing",
 	] {
 		let file = format!("{name}.ir");
 		let path = levels

@@ -1,0 +1,10 @@
+-- prints: 9007199254740992 9007199254740996 9223372036854776000
+file "main.fa"
+entry main
+
+function main(): Void {
+	local down: Float64 = to_float(9007199254740993)
+	local up: Float64 = to_float(9007199254740995)
+	local maximum: Float64 = to_float(9223372036854775807)
+	call console.log(down, up, maximum)
+}

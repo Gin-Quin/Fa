@@ -1,0 +1,78 @@
+-- prints: 0 0
+-- prints: 0 0
+-- prints: 2 2
+-- prints: -2 -2
+-- prints: 0.5 0.5
+-- prints: -0.5 -0.5
+-- prints: 0.30000000000000004 0.30000000000000004
+-- prints: -0.30000000000000004 -0.30000000000000004
+-- prints: 0.000001 0.000001
+-- prints: -0.000001 -0.000001
+-- prints: 9.999999999999997e-7 9.999999999999997e-7
+-- prints: -9.999999999999997e-7 -9.999999999999997e-7
+-- prints: 1.5e-7 1.5e-7
+-- prints: -1.5e-7 -1.5e-7
+-- prints: 999999999999999900000 999999999999999900000
+-- prints: -999999999999999900000 -999999999999999900000
+-- prints: 1e+21 1e+21
+-- prints: -1e+21 -1e+21
+-- prints: 5e-324 5e-324
+-- prints: -5e-324 -5e-324
+-- prints: 2.225073858507201e-308 2.225073858507201e-308
+-- prints: -2.225073858507201e-308 -2.225073858507201e-308
+-- prints: 1.7976931348623157e+308 1.7976931348623157e+308
+-- prints: -1.7976931348623157e+308 -1.7976931348623157e+308
+-- prints: 1000000000000000.2 1000000000000000.2
+-- prints: -1000000000000000.2 -1000000000000000.2
+-- prints: 5.960464477539062e-7 5.960464477539062e-7
+-- prints: -5.960464477539062e-7 -5.960464477539062e-7
+-- prints: Infinity Infinity
+-- prints: -Infinity -Infinity
+-- prints: NaN NaN
+file "floats.fa"
+entry main
+
+function show(value: Float64): Void {
+	local text: String = to_text(value)
+	call console.log(value, text)
+}
+
+function main(): Void {
+	local sum: Float64 = add(0.1, 0.2)
+	local tie: Float64 = add(1000000000000000.0, 0.25)
+	local tiny: Float64 = divide(5.0, 8388608.0)
+	call show(0.0)
+	call show(-0.0)
+	call show(2.0)
+	call show(-2.0)
+	call show(0.5)
+	call show(-0.5)
+	call show(sum)
+	local negative_sum: Float64 = negate(sum)
+	call show(negative_sum)
+	call show(1e-6)
+	call show(-1e-6)
+	call show(9.999999999999997e-7)
+	call show(-9.999999999999997e-7)
+	call show(1.5e-7)
+	call show(-1.5e-7)
+	call show(9.999999999999999e20)
+	call show(-9.999999999999999e20)
+	call show(1e21)
+	call show(-1e21)
+	call show(5e-324)
+	call show(-5e-324)
+	call show(2.225073858507201e-308)
+	call show(-2.225073858507201e-308)
+	call show(1.7976931348623157e308)
+	call show(-1.7976931348623157e308)
+	call show(tie)
+	local negative_tie: Float64 = negate(tie)
+	call show(negative_tie)
+	call show(tiny)
+	local negative_tiny: Float64 = negate(tiny)
+	call show(negative_tiny)
+	call show(Infinity)
+	call show(-Infinity)
+	call show(NaN)
+}

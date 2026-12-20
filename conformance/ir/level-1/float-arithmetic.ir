@@ -1,0 +1,36 @@
+-- prints: 0.30000000000000004 1.5 0.75 -0.75 3.5
+-- prints: Infinity -Infinity NaN Infinity
+-- prints: 0 -Infinity -Infinity Infinity
+-- prints: 0
+-- prints: 100% 0 0
+-- stderr: 0 0
+file "floats.fa"
+entry main
+
+function main(): Void {
+	local sum: Float64 = add(0.1, 0.2)
+	local difference: Float64 = subtract(2.0, 0.5)
+	local product: Float64 = multiply(difference, 0.5)
+	local opposite: Float64 = negate(product)
+	local %0: Float64 = to_float(7)
+	local %1: Float64 = to_float(2)
+	local quotient: Float64 = divide(%0, %1)
+	call console.log(sum, difference, product, opposite, quotient)
+	local positive: Float64 = divide(1.0, 0.0)
+	local negative: Float64 = divide(1.0, -0.0)
+	local undefined: Float64 = divide(0.0, 0.0)
+	local overflow: Float64 = multiply(1e308, 2.0)
+	call console.log(positive, negative, undefined, overflow)
+	local zero: Float64 = multiply(-1.0, 0.0)
+	local reciprocal: Float64 = divide(1.0, zero)
+	local %2: Float64 = negate(0.0)
+	local first: Float64 = divide(1.0, %2)
+	local %3: Float64 = negate(-0.0)
+	local second: Float64 = divide(1.0, %3)
+	call console.log(zero, reciprocal, first, second)
+	call console.error(zero, -0.0)
+	local %4: Float64 = multiply(1.0000000000000002, 0.9999999999999998)
+	local %5: Float64 = subtract(%4, 1.0)
+	call console.log(%5)
+	call console.log("100%", zero, -0.0)
+}

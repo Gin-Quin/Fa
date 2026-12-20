@@ -130,7 +130,14 @@ pub(super) fn tokenize(text: &str) -> Vec<Token<'_>> {
 			while characters.as_str().starts_with(|character: char| {
 				character.is_ascii_alphanumeric() || matches!(character, '_' | '.')
 			}) {
-				characters.next();
+				let next = characters.next();
+				if next == Some('e')
+					&& (first.is_ascii_digit() || first == '-')
+					&& characters.as_str().starts_with(['-', '+'])
+					&& !characters.as_str().starts_with("--")
+				{
+					characters.next();
+				}
 			}
 		}
 		let text = &start[..start.len() - characters.as_str().len()];

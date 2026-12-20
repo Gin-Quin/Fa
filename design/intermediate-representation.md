@@ -2,7 +2,7 @@
 
 The intermediate representation (IR) is the only thing an engine reads. The [lowering](compiler-architecture.md#pipeline) writes into it every answer about the meaning of a program, so that the interpreter, the JavaScript generator and the native engine cannot answer differently.
 
-This page specifies the IR of [level 0](compiler-architecture.md#language-levels) and says what each later level adds. The crate is `fa-ir` (`packages/ir`).
+This page specifies the IR of [level 0](compiler-architecture.md#language-levels) and the parts of level 1 already implemented. Section 6 lists later additions. The crate is `fa-ir` (`packages/ir`).
 
 ## 1. Principles
 
@@ -75,6 +75,7 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | Type | Text form | Values |
 | --- | --- | --- |
 | Integer | `Integer<minimum, maximum>` | The integers of the range, bounds included |
+| Float | `Float64` | IEEE 754 binary64 on every target |
 | Boolean | `Boolean` | `true`, `false` |
 | String | `String` | A sequence of Unicode characters, compared by UTF-16 code unit |
 | Void | `Void` | None: only the result type of a function that returns nothing |
@@ -92,8 +93,11 @@ An operand is a constant or a local. Reading a local copies its value. Level 3 a
 | Constant | Text form | Type |
 | --- | --- | --- |
 | Integer | `42`, `-7` | Any integer type that contains it |
+| Float | `2.0`, `0.1`, `1e21`, `-0.0`, `NaN`, `Infinity`, `-Infinity` | `Float64` |
 | Boolean | `true`, `false` | `Boolean` |
 | String | `"text"` | `String` |
+
+A float constant stores the bits of a binary64 value. The two zeros are distinct constants. Every NaN has the same representation. A finite constant uses the shortest decimal digits that read back as the same value, with a decimal point or an exponent so the parser can distinguish it from an integer. The [text a program prints](#25-values) can differ.
 
 A string constant uses the escapes `\\`, `\"`, `\n`, `\r`, `\t`, `\0` and `\u{…}` with one to six hexadecimal digits that name a Unicode character, never half of a surrogate pair. The printer writes a backslash, a double quote, a line feed, a carriage return, a tab and a null character with these escapes, and every other control character with `\u{…}`.
 
@@ -104,15 +108,17 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Value | Text form | Operands | Result |
 | --- | --- | --- | --- |
 | Use | `x`, `42` | Any type but `Void` | The same type |
-| Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers | Integer |
+| Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers or two floats | The kind of the operands |
+| Divide | `divide(a, b)` | Two floats | Float64 |
 | Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers, `b != 0` | Integer |
 | Power | `power(a, b)` | Two integers, `b >= 0` | Integer |
-| Negate | `negate(a)` | An integer | Integer |
+| Negate | `negate(a)` | An integer or a float | The kind of the operand |
+| To float | `to_float(a)` | An integer | Float64 |
 | Not | `not(a)` | A Boolean | Boolean |
-| Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Two integers, two Booleans or two strings | Boolean |
-| Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers or two strings | Boolean |
+| Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Two integers, two floats, two Booleans or two strings | Boolean |
+| Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers, two floats or two strings | Boolean |
 | Concatenate | `concatenate(a, b)` | Two strings | String |
-| To text | `to_text(a)` | An integer, a Boolean or a string | String |
+| To text | `to_text(a)` | An integer, a float, a Boolean or a string | String |
 | Call | `call name(a, b)` | The parameters of the function | Its result, which is not `Void` |
 
 **Integer arithmetic is exact.** `add`, `subtract`, `multiply`, `floor_divide`, `floor_remainder`, `power` and `negate` compute the mathematical result, then compare it with the range of the local that receives it. The operation says what happens outside the range.
@@ -122,13 +128,19 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | `add(a, b)` | Cannot happen: the checker proved it. No check is generated. The result goes to its local like any [integer value](#23-types): the interpreter verifies it there and writes, for example, `internal error: 128 is outside Int8 (function main of main.fa)`. |
 | `add(a, b) or stop "Integer" at 5:6` | The program [stops](#33-stops). The text is the name of the type in the source, then the line and the column of the operation. |
 
-**Division, remainder and power.** The quotient rounds towards negative infinity. The remainder is zero or has the sign of the divisor, and the quotient times the divisor plus the remainder gives the dividend. `power(0, 0)` gives 1.
+**Integer floor division, remainder and power.** The quotient rounds towards negative infinity. The remainder is zero or has the sign of the divisor, and the quotient times the divisor plus the remainder gives the dividend. `power(0, 0)` gives 1.
 
 The [checker](checker.md#512-integer-division-remainder-and-power) promises the right operand meets the condition in the table, with or without `or stop`. The validator rejects a constant that breaks it under `OperandTypes`. The interpreter verifies the value and reports a broken promise as an internal error (`zero divisor` or `negative exponent`, status 70).
+
+**Float arithmetic** rounds each operation separately to the nearest binary64 value, with ties to even. A multiply followed by an add has two roundings. Overflow gives an infinity. Division by zero gives a signed infinity or NaN, including `1.0 / -0.0` giving `-Infinity` and `0.0 / 0.0` giving `NaN`. No float operation takes `or stop`. For `/` on integers the lowering applies `to_float` to each operand before `divide`. The conversion rounds to nearest with ties to even and is exact throughout `Int53`.
+
+**Float comparisons** follow IEEE 754. The two zeros compare equal. With either operand NaN, only `not_equal` is true.
 
 **Strings compare by UTF-16 code unit.** `less("\u{10000}", "\u{FFFF}")` is true, because the first code unit of U+10000 is `D800`.
 
 **To text** gives the decimal digits of an integer with a leading `-` when it is negative, `true` or `false` for a Boolean, and the string itself for a string.
+
+For a float, `to_text` and both console calls give JavaScript's `String(value)`. Both zeros print as `0`. Other finite values use the shortest digits that read back as the same value, choosing the closest decimal and breaking ties toward the even last digit. A magnitude from 10⁻⁶ inclusive to 10²¹ exclusive prints in decimal without a trailing `.0` (`2`, `0.30000000000000004`). Other magnitudes use a signed exponent (`1.5e-7`, `1e+21`). The remaining values print as `NaN`, `Infinity` and `-Infinity`.
 
 There is no `and`, no `or` and no conditional value. Each one is an `if` that assigns a local, because its right side is evaluated only on one path.
 
@@ -152,7 +164,7 @@ A call names a function of the program or a **built-in**. Built-ins are a closed
 
 | Built-in | Text form | Arguments | Effect |
 | --- | --- | --- | --- |
-| Console log | `call console.log(a, b)` | Any number of integers, Booleans and strings | Writes the text of each argument, separated by one space and followed by a line feed, to the standard output |
+| Console log | `call console.log(a, b)` | Any number of integers, floats, Booleans and strings | Writes the text of each argument, separated by one space and followed by a line feed, to the standard output |
 | Console error | `call console.error(a, b)` | The same | The same, to the standard error |
 
 ### 2.7 Text form
@@ -176,8 +188,10 @@ value      = operand
            | operation "(" operand { "," operand } ")" [ overflow ]
            | "call" callee "(" [ operand { "," operand } ] ")"
 overflow   = "or" "stop" string "at" number ":" number
-operand    = name | integer | "true" | "false" | string
-type       = "Boolean" | "String" | "Void" | "Integer" "<" integer "," integer ">" | range name
+operand    = [ "@" ] name | integer | float | "true" | "false" | string
+float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infinity" | "-Infinity"
+exponent   = "e" [ "+" | "-" ] number
+type       = "Float64" | "Boolean" | "String" | "Void" | "Integer" "<" integer "," integer ">" | range name
 name       = identifier [ "." number ] | "%" ( identifier | number )
 function_name = identifier | "%" ( identifier | number )
 label      = "@" number
@@ -185,6 +199,8 @@ callee     = function_name | "console.log" | "console.error"
 ```
 
 An `identifier` is ASCII letters, digits and `_`, not starting with a digit. A `number` is decimal digits, an `integer` a number with an optional `-` before it. A `string` stands on one line, with the escapes of [constants](#24-operands-and-constants).
+
+In an operand, `@` explicitly marks a local read. The printer uses it only for `@NaN` and `@Infinity`, so a function may use both a named float constant and a local of the same name.
 
 A `file` line applies to the functions after it. A comment starts with `--` and ends with the line. A statement whose second word is `=` is an assignment, so a local can be named `local`, `call`, `file` or `entry`. One statement stands on one line, indented with one tab per block. An empty block is `{` then `}` on the next line.
 
@@ -266,8 +282,8 @@ The validator checks a program before any engine reads it. It reports every brok
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local only after its declaration, inside the block that declares it. |
 | `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. |
-| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. |
-| `ResultType` | puts each value into a local of its type, or an integer into a local of any integer type (see [types](#23-types)). A constant is in the range of its integer type. The result of an arithmetic operation goes to an integer local: whether it fits is the matter of its [`or stop`](#25-values), not of this rule. |
+| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. |
+| `ResultType` | puts each value into a local of its type, or an integer into a local of any integer type (see [types](#23-types)). A constant is in the range of its integer type. Float arithmetic and `to_float` require a `Float64` local. Integer arithmetic requires an integer local. Its [`or stop`](#25-values) governs whether the result needs a range check. |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`. |
 | `KnownCallee` | calls functions that exist. |
@@ -312,7 +328,7 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 1 | **Places**: a field, an item or a payload of a local, on both sides of an assignment. Floats, sized integers, checked conversions, division, `or wrap` for the builds without overflow checks. Objects, tuples, arrays, unions with a test of the member. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
+| 1 | **Places**: a field, an item or a payload of a local, on both sides of an assignment. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Objects, tuples, arrays, unions with a test of the member. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
 | 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
@@ -336,3 +352,15 @@ Decided by Fable on 2026-12-20:
 - **A contract leaves nothing in the IR.** The `where` and `ensures` clauses of the [contracts](../documentation/functions/contracts.md) are proved by the [checker](checker.md#6-facts-and-contracts) and erased, and a `predicate` is lowered as a function like another. No instruction, no argument and no saved value exists for a clause, so no engine learns what a contract is. What a proof changes is what the IR already says: an operation without `or stop`, a division without a check, and later an index without a check.
 - **An operation without a check is a promise, and the interpreter verifies every promise.** The checker proves, the validator and the other engines trust, and the interpreter checks each value where a promise could be broken: an integer that enters a local, a parameter or a result, a divisor or an exponent, and later a plain index. A broken promise is an internal error (status 70), so a wrong proof of the checker fails the conformance programs on the reference engine before it can corrupt a native one. This is the independent check that the [contracts proposal](contracts.md#integration-and-acceptance) asks for, without a second reader of the clauses.
 - **A failed `assert` says `assertion failed` and its place, nothing more.** The place names the `assert`. The text of the condition and the values of its sides would bring source text and the printing of every type into each engine, for a message that a developer reads next to the line itself. `stop` takes a reason so that the next stops of the language need no new statement.
+
+### Binary64
+
+Decided by Fable on 2026-12-20.
+
+- **One float type for now.** `Float64` has the same precision on every target.
+- **Constants compare by bits.** One NaN and two zeros make the text form round-trip exactly.
+- **Operand types select arithmetic.** Only `divide` and `to_float` need new operations. The existing arithmetic, comparison and text operations follow [the table](#25-values).
+- **One printed form.** The console and `to_text` use the decimal that JavaScript gives.
+- **A JavaScript float is a number.** Its sign of zero survives every operation according to IEEE 754. See [JavaScript output](javascript-output.md#floats).
+- **The interpreter keeps integers exact.** A separate float value leaves the integer checks and their promises intact.
+- **Control flow stays the same.** Parameters, results, locals, branches, loops and calls carry floats by the existing rules.

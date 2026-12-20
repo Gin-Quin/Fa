@@ -1,0 +1,6 @@
+-- error: 5:9: expected a float, found "1.2e-"
+file "test.fa"
+entry main
+function main(): Void {
+	return 1.2e-
+}

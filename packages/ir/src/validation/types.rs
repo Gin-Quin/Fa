@@ -4,17 +4,17 @@ use crate::*;
 impl Validator<'_, '_> {
 	pub(super) fn operand(&mut self, operand: &Operand) -> Option<Type> {
 		match operand {
-			Operand::Constant(Constant::Integer(value)) => {
-				if !Range::INT64.contains(*value) {
+			Operand::Constant(constant) => {
+				if let Constant::Integer(value) = constant
+					&& !Range::INT64.contains(*value)
+				{
 					self.report(
 						Rule::ValidRange,
 						format!("integer constant {value} is beyond 64 bits"),
 					);
 				}
-				Some(Type::Integer(Range::new(*value, *value)))
+				Some(constant.value_type())
 			}
-			Operand::Constant(Constant::Boolean(_)) => Some(Type::Boolean),
-			Operand::Constant(Constant::String(_)) => Some(Type::String),
 			Operand::Local(identifier) => self.read_local(*identifier),
 		}
 	}
@@ -138,11 +138,15 @@ impl Validator<'_, '_> {
 	fn unary(&mut self, operator: UnaryOperator, operand: &Operand) -> Output {
 		let given = self.operand(operand);
 		let (valid, output) = match operator {
-			UnaryOperator::Negate => (given.is_none_or(integer), Output::Arithmetic),
+			UnaryOperator::Negate if given == Some(Type::Float64) => {
+				(true, Output::Exact(Type::Float64))
+			}
+			UnaryOperator::Negate => (given.is_none_or(integer), Output::IntegerArithmetic),
 			UnaryOperator::Not => (
 				given.is_none_or(|given| given == Type::Boolean),
 				Output::Exact(Type::Boolean),
 			),
+			UnaryOperator::ToFloat => (given.is_none_or(integer), Output::Exact(Type::Float64)),
 			UnaryOperator::ToText => (given != Some(Type::Void), Output::Exact(Type::String)),
 		};
 		if !valid {
@@ -163,14 +167,20 @@ impl Validator<'_, '_> {
 		}
 		let left = self.operand(left);
 		let right = self.operand(right);
+		let integers = left.is_none_or(integer) && right.is_none_or(integer);
+		let floats = both(left, right, Type::Float64);
 		let (valid, output) = match operator {
-			Add | Subtract | Multiply | FloorDivide | FloorRemainder | Power => (
-				left.is_none_or(integer) && right.is_none_or(integer),
-				Output::Arithmetic,
-			),
+			Add | Subtract | Multiply if [left, right].contains(&Some(Type::Float64)) => {
+				(floats, Output::Exact(Type::Float64))
+			}
+			Add | Subtract | Multiply | FloorDivide | FloorRemainder | Power => {
+				(integers, Output::IntegerArithmetic)
+			}
+			Divide => (floats, Output::Exact(Type::Float64)),
 			Concatenate => (both(left, right, Type::String), Output::Exact(Type::String)),
 			Equal | NotEqual | Less | LessOrEqual | Greater | GreaterOrEqual => {
-				let valid = left.is_none_or(integer) && right.is_none_or(integer)
+				let valid = integers
+					|| floats
 					|| both(left, right, Type::String)
 					|| matches!(operator, Equal | NotEqual) && both(left, right, Type::Boolean);
 				(valid, Output::Exact(Type::Boolean))
@@ -191,10 +201,10 @@ impl Validator<'_, '_> {
 		overflow: &Overflow,
 		target: Option<Type>,
 	) -> Option<Type> {
-		if !matches!(output, Output::Arithmetic) && *overflow != Overflow::Impossible {
+		if !matches!(output, Output::IntegerArithmetic) && *overflow != Overflow::Impossible {
 			self.report(
 				Rule::OverflowOnArithmeticOnly,
-				"only arithmetic can overflow",
+				"only integer arithmetic can overflow",
 			);
 		}
 		match output {
@@ -203,11 +213,11 @@ impl Validator<'_, '_> {
 			// range of the destination, or the overflow is `Impossible`: the checker proved that it
 			// fits, with facts the types of the IR do not carry. The validator trusts that proof
 			// (the interpreter verifies it), so only the kind of the destination is checked here.
-			Output::Arithmetic => {
+			Output::IntegerArithmetic => {
 				if !target.is_none_or(integer) {
 					self.report(
 						Rule::ResultType,
-						"arithmetic requires an integer destination",
+						"integer arithmetic requires an integer destination",
 					);
 				}
 				None
@@ -217,7 +227,7 @@ impl Validator<'_, '_> {
 }
 
 enum Output {
-	Arithmetic,
+	IntegerArithmetic,
 	Exact(Type),
 }
 

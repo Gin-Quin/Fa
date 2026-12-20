@@ -1,0 +1,42 @@
+function show(value) {
+	const text = String(value);
+	console.log(String(value), text);
+}
+
+const sum = 0.1 + 0.2;
+const tie = 1000000000000000.0 + 0.25;
+const tiny = 5.0 / 8388608.0;
+show(0.0);
+show(-0.0);
+show(2.0);
+show(-2.0);
+show(0.5);
+show(-0.5);
+show(sum);
+const negative_sum = -sum;
+show(negative_sum);
+show(1e-6);
+show(-1e-6);
+show(9.999999999999997e-7);
+show(-9.999999999999997e-7);
+show(1.5e-7);
+show(-1.5e-7);
+show(9.999999999999999e20);
+show(-9.999999999999999e20);
+show(1e21);
+show(-1e21);
+show(5e-324);
+show(-5e-324);
+show(2.225073858507201e-308);
+show(-2.225073858507201e-308);
+show(1.7976931348623157e308);
+show(-1.7976931348623157e308);
+show(tie);
+const negative_tie = -tie;
+show(negative_tie);
+show(tiny);
+const negative_tiny = -tiny;
+show(negative_tiny);
+show(Infinity);
+show(-Infinity);
+show(NaN);

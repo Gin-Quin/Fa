@@ -162,6 +162,9 @@ impl Translator<'_> {
 	) -> Expression {
 		let value = self.operand(operand);
 		match operator {
+			UnaryOperator::Negate if self.function.local(local).value_type == Type::Float64 => {
+				Expression::Negate(Box::new(value))
+			}
 			UnaryOperator::Negate => match overflow {
 				// `0 - a` and not `-a`, which makes `-0` from `0`.
 				Overflow::Impossible => {
@@ -173,11 +176,9 @@ impl Translator<'_> {
 				} => self.checked(local, Helper::Negate, vec![value], type_name, *location),
 			},
 			UnaryOperator::Not => Expression::Not(Box::new(value)),
-			UnaryOperator::ToText if self.is_string(operand) => value,
-			UnaryOperator::ToText => Expression::Call {
-				callee: tree::Callee::String,
-				arguments: vec![value],
-			},
+			UnaryOperator::ToFloat => value,
+			UnaryOperator::ToText if self.value_type(operand) == Type::String => value,
+			UnaryOperator::ToText => to_text(value),
 		}
 	}
 
@@ -195,7 +196,7 @@ impl Translator<'_> {
 			location,
 		} = overflow
 		else {
-			return self.unchecked_binary(operator, left, right);
+			return self.unchecked_binary(local, operator, left, right);
 		};
 		let helper = match operator {
 			BinaryOperator::Add => Helper::Add,
@@ -204,7 +205,7 @@ impl Translator<'_> {
 			BinaryOperator::Power => Helper::CheckedPower,
 			// A quotient or remainder is exact even when it leaves the destination.
 			BinaryOperator::FloorDivide | BinaryOperator::FloorRemainder => {
-				let result = self.unchecked_binary(operator, left, right);
+				let result = self.unchecked_binary(local, operator, left, right);
 				return self.checked(local, Helper::Check, vec![result], type_name, *location);
 			}
 			_ => unreachable!("only arithmetic can overflow"),
@@ -214,6 +215,7 @@ impl Translator<'_> {
 
 	fn unchecked_binary(
 		&mut self,
+		local: LocalId,
 		operator: BinaryOperator,
 		left: Expression,
 		right: Expression,
@@ -221,7 +223,11 @@ impl Translator<'_> {
 		let operator = match operator {
 			BinaryOperator::Add => Operator::Add,
 			BinaryOperator::Subtract => Operator::Subtract,
-			// `+ 0` turns the `-0` of a product into the one zero of Fa.
+			BinaryOperator::Divide => Operator::Divide,
+			BinaryOperator::Multiply if self.function.local(local).value_type == Type::Float64 => {
+				Operator::Multiply
+			}
+			// Only integer products lose the sign of zero.
 			BinaryOperator::Multiply => {
 				let product = Expression::binary(Operator::Multiply, left, right);
 				return Expression::binary(Operator::Add, product, Expression::Integer(0));
@@ -265,7 +271,7 @@ impl Translator<'_> {
 		arguments.push(Expression::String(type_name.to_string()));
 		arguments.push(self.place(location));
 		let Type::Integer(range) = self.function.local(local).value_type else {
-			unreachable!("arithmetic requires an integer destination");
+			unreachable!("checked arithmetic requires an integer destination");
 		};
 		let explicit_bounds = range != Range::INT53;
 		if explicit_bounds {
@@ -283,12 +289,23 @@ impl Translator<'_> {
 			}
 			Callee::Builtin(builtin) => tree::Callee::Builtin(builtin),
 		};
-		let arguments = if self.needs_template(call) {
+		let console = matches!(
+			call.callee,
+			Callee::Builtin(Builtin::ConsoleLog | Builtin::ConsoleError)
+		);
+		let arguments = if console && self.needs_template(&call.arguments) {
 			vec![self.joined(&call.arguments)]
 		} else {
 			call.arguments
 				.iter()
-				.map(|argument| self.operand(argument))
+				.map(|argument| {
+					let value = self.operand(argument);
+					if console && self.value_type(argument) == Type::Float64 {
+						to_text(value)
+					} else {
+						value
+					}
+				})
 				.collect()
 		};
 		Expression::Call { callee, arguments }
@@ -296,17 +313,13 @@ impl Translator<'_> {
 
 	/// Bun prints at most 255 console arguments and interprets directives such as `%s`
 	/// in a string followed by another argument. One joined string avoids both limits.
-	fn needs_template(&self, call: &Call) -> bool {
-		let console = matches!(
-			call.callee,
-			Callee::Builtin(Builtin::ConsoleLog | Builtin::ConsoleError)
-		);
-		let mut followed = call.arguments.iter().rev().skip(1);
+	fn needs_template(&self, arguments: &[Operand]) -> bool {
+		let mut followed = arguments.iter().rev().skip(1);
 		let may_format = |argument: &Operand| match argument {
 			Operand::Constant(Constant::String(text)) => text.contains('%'),
-			operand => self.is_string(operand),
+			operand => self.value_type(operand) == Type::String,
 		};
-		console && (call.arguments.len() > 255 || followed.any(may_format))
+		arguments.len() > 255 || followed.any(may_format)
 	}
 
 	/// The arguments of a console call as one template, separated by one space as the console
@@ -322,20 +335,28 @@ impl Translator<'_> {
 		Expression::Template(parts)
 	}
 
-	fn is_string(&self, operand: &Operand) -> bool {
+	fn value_type(&self, operand: &Operand) -> Type {
 		match operand {
-			Operand::Constant(constant) => matches!(constant, Constant::String(_)),
-			Operand::Local(local) => self.function.local(*local).value_type == Type::String,
+			Operand::Constant(constant) => constant.value_type(),
+			Operand::Local(local) => self.function.local(*local).value_type,
 		}
 	}
 
 	fn operand(&self, operand: &Operand) -> Expression {
 		match operand {
 			Operand::Constant(Constant::Integer(value)) => Expression::Integer(*value),
+			Operand::Constant(Constant::Float64(value)) => Expression::Float64(*value),
 			Operand::Constant(Constant::Boolean(value)) => Expression::Boolean(*value),
 			Operand::Constant(Constant::String(text)) => Expression::String(text.clone()),
 			Operand::Local(local) => Expression::Local(*local),
 		}
+	}
+}
+
+fn to_text(value: Expression) -> Expression {
+	Expression::Call {
+		callee: tree::Callee::String,
+		arguments: vec![value],
 	}
 }
 

@@ -6,6 +6,7 @@ use crate::*;
 impl Display for Type {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		match self {
+			Type::Float64 => output.write_str("Float64"),
 			Type::Boolean => output.write_str("Boolean"),
 			Type::String => output.write_str("String"),
 			Type::Void => output.write_str("Void"),
@@ -17,6 +18,16 @@ impl Display for Type {
 				}
 				write!(output, "Integer<{}, {}>", range.minimum, range.maximum)
 			}
+		}
+	}
+}
+
+impl Display for Float64 {
+	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		match self.value() {
+			f64::INFINITY => output.write_str("Infinity"),
+			f64::NEG_INFINITY => output.write_str("-Infinity"),
+			value => write!(output, "{value:?}"),
 		}
 	}
 }
@@ -180,8 +191,16 @@ impl Printer<'_> {
 		match operand {
 			Operand::Constant(Constant::Boolean(value)) => value.to_string(),
 			Operand::Constant(Constant::Integer(value)) => value.to_string(),
+			Operand::Constant(Constant::Float64(value)) => value.to_string(),
 			Operand::Constant(Constant::String(value)) => Quoted(value).to_string(),
-			Operand::Local(local) => self.name(*local),
+			Operand::Local(local) => {
+				let name = self.name(*local);
+				if super::is_named_float(&name) {
+					format!("@{name}")
+				} else {
+					name
+				}
+			}
 		}
 	}
 

@@ -45,6 +45,7 @@ macro_rules! OperationNames {
 OperationNames!(UnaryOperator,
 	Negate => "negate",
 	Not => "not",
+	ToFloat => "to_float",
 	ToText => "to_text"
 );
 
@@ -52,6 +53,7 @@ OperationNames!(BinaryOperator,
 	Add => "add",
 	Subtract => "subtract",
 	Multiply => "multiply",
+	Divide => "divide",
 	FloorDivide => "floor_divide",
 	FloorRemainder => "floor_remainder",
 	Power => "power",
@@ -63,3 +65,7 @@ OperationNames!(BinaryOperator,
 	GreaterOrEqual => "greater_or_equal",
 	Concatenate => "concatenate"
 );
+
+fn is_named_float(text: &str) -> bool {
+	matches!(text, "NaN" | "Infinity" | "-Infinity")
+}

@@ -1,0 +1,23 @@
+-- prints: 0.9999999999999999
+file "floats.fa"
+entry main
+
+function accumulate(start: Float64, step: Float64): Float64 {
+	local total: Float64 = start
+	local count: Int53 = 0
+	loop @0 {
+		local %0: Boolean = less(count, 10)
+		local %1: Boolean = not(%0)
+		if %1 {
+			break @0
+		}
+		total = add(total, step)
+		count = add(count, 1)
+	}
+	return total
+}
+
+function main(): Void {
+	local %0: Float64 = call accumulate(0.0, 0.1)
+	call console.log(%0)
+}

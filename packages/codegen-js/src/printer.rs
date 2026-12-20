@@ -39,13 +39,24 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		sections.push(std::mem::take(&mut printer.output));
 	}
 	printer.enter(&module.top_level);
-	printer.statements(&module.top_level.body);
+	if module.catch_limits {
+		printer.line("try {");
+		printer.block(&module.top_level.body);
+		printer.line("} catch (error) {");
+		printer.line("\t$limit(error);");
+		printer.line("}");
+	} else {
+		printer.statements(&module.top_level.body);
+	}
 	sections.push(std::mem::take(&mut printer.output));
 	if !printer.helpers.is_empty() {
 		for (helper, calls) in printer.helpers {
 			sections.push(helpers::text(helper, calls));
 		}
 		sections.push(helpers::OVERFLOW.to_string());
+	}
+	if module.catch_limits {
+		sections.push(helpers::LIMIT.to_string());
 	}
 	sections.retain(|section| !section.is_empty());
 	sections.join("\n")

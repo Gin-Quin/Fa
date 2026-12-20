@@ -1,10 +1,17 @@
-//! Arithmetic with `or stop`. Rounding cannot bring an unsafe result back inside any
-//! supported range. Only a stop needs the exact computation with `BigInt`.
+//! Helpers for arithmetic and the limits of the engine.
 
 use crate::tree::Helper;
 
-/// The names in the order of [`Helper`], followed by the shared stop function.
-pub const NAMES: [&str; 5] = ["$add", "$subtract", "$multiply", "$negate", "$overflow"];
+/// The names in the order of [`Helper`], followed by the shared arithmetic stop and the handler
+/// of the limits of the engine.
+pub const NAMES: [&str; 6] = [
+	"$add",
+	"$subtract",
+	"$multiply",
+	"$negate",
+	"$overflow",
+	"$limit",
+];
 
 pub fn name(helper: Helper) -> &'static str {
 	NAMES[helper as usize]
@@ -15,6 +22,26 @@ pub const OVERFLOW: &str = "function $overflow(exact, type, place) {
 	process.exit(101);
 }
 ";
+
+pub const LIMIT: &str = r#"function $limit(error) {
+	if (!(error instanceof RangeError)) {
+		throw error;
+	}
+	switch (error.message) {
+		case "Maximum call stack size exceeded.":
+		case "Maximum call stack size exceeded":
+			console.error("stop: stack overflow");
+			break;
+		case "Out of memory":
+		case "Invalid string length":
+			console.error("stop: out of memory");
+			break;
+		default:
+			throw error;
+	}
+	process.exit(101);
+}
+"#;
 
 #[derive(Default)]
 pub struct Calls {
@@ -29,7 +56,8 @@ impl Calls {
 	}
 }
 
-/// The JavaScript of a helper, ending with a line feed.
+/// Rounding cannot bring an unsafe result back inside any supported range.
+/// Only a stop needs the exact computation with `BigInt`.
 pub fn text(helper: Helper, calls: Calls) -> String {
 	let (operation, exact) = match helper {
 		Helper::Add => ("left + right", "BigInt(left) + BigInt(right)"),

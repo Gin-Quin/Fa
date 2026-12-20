@@ -67,7 +67,12 @@ fn a_long_chain_of_checked_additions_folds_in_bounded_groups() {
 			.unwrap();
 		}
 		writeln!(body, "call console.log(%{STEPS})").unwrap();
+		// The same depth bound with and without a handler around the entry.
+		if integer == "Int16" {
+			body.push_str("if false { call main() }\n");
+		}
 		let javascript = check(integer, &body, &format!("{STEPS}\n"), "");
+		assert_eq!(javascript.contains("try {"), integer == "Int16");
 		assert_eq!(javascript.matches("const $").count(), STEPS / 128);
 	}
 }
@@ -114,4 +119,72 @@ fn a_full_depth_test_stays_out_of_a_conditional_and_a_negated_loop_guard() {
 	let javascript = check("loop", &body, "", "");
 	assert!(javascript.contains("while (true)"));
 	assert!(javascript.contains("if ("));
+}
+
+#[test]
+fn the_limit_helper_rethrows_other_errors_unchanged() {
+	let mut javascript = check("rethrow", "if false { call main() }", "", "");
+	javascript.push_str(
+		r#"
+for (const original of [new Error("Out of memory"), new RangeError("Out of memory!"), null]) {
+	try {
+		$limit(original);
+	} catch (caught) {
+		if (caught === original) continue;
+	}
+	throw new Error("lost the original error");
+}
+"#,
+	);
+	let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("other-errors.mjs");
+	fs::write(&file, javascript).unwrap();
+	let result = run_with_bun(&file);
+	assert_eq!(result.exit, Some(0), "{}", result.standard_error);
+	assert!(result.standard_error.is_empty());
+	assert!(result.standard_output.is_empty());
+}
+
+#[test]
+fn writing_out_the_doublings_does_not_wrap_the_entry() {
+	let body = "text = concatenate(text, text)\n".repeat(31);
+	let source = format!(
+		r#"file "main.fa"
+entry main
+function main(): Void {{
+	local text: String = "x"
+	{body}
+}}
+"#
+	);
+	let program = fa_ir::parse(&source).unwrap();
+	fa_ir::validate(&program).unwrap();
+	for style in [Style::Direct, Style::Presented] {
+		let javascript = generate(&program, style).unwrap();
+		assert!(!javascript.contains("try {"));
+		assert!(!javascript.contains("$limit"));
+	}
+}
+
+#[test]
+fn a_long_call_chain_wraps_only_when_it_closes_a_cycle() {
+	let mut source =
+		String::from("file \"main.fa\"\nentry start\nfunction start(): Void { call step0() }\n");
+	for index in 0..STEPS {
+		writeln!(
+			source,
+			"function step{index}(): Void {{ call step{}() }}",
+			index + 1
+		)
+		.unwrap();
+	}
+	for (last, wrapped) in [("", false), ("call step0()", true)] {
+		let text = format!("{source}function step{STEPS}(): Void {{ {last} }}\n");
+		let program = fa_ir::parse(&text).unwrap();
+		fa_ir::validate(&program).unwrap();
+		for style in [Style::Direct, Style::Presented] {
+			let javascript = generate(&program, style).unwrap();
+			assert_eq!(javascript.contains("try {"), wrapped);
+			assert_eq!(javascript.contains("function $limit("), wrapped);
+		}
+	}
 }

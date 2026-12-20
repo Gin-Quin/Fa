@@ -1,0 +1,43 @@
+-- The entry is called from a cycle of statement calls. Only the initial call is wrapped.
+-- prints: false true
+-- prints: 7
+-- prints: called
+file "main.fa"
+entry %entry
+
+function %limit(): Void {
+	call %entry()
+}
+
+function RangeError(): Int53 {
+	return 7
+}
+
+function log(): Int53 {
+	call console.log("called")
+	return 0
+}
+
+function %entry(): Void {
+	local both: Boolean = false
+	if both {
+		both = true
+	}
+	local either: Boolean = true
+	local %0: Boolean = not(either)
+	if %0 {
+		either = false
+	}
+	call console.log(both, either)
+	if both {
+		call %limit()
+	}
+	local %1: Int53
+	if either {
+		%1 = call RangeError()
+	} else {
+		%1 = 0
+	}
+	call console.log(%1)
+	local %2: Int53 = call log()
+}

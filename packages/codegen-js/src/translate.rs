@@ -10,21 +10,32 @@ use crate::tree::{self, Expression, Helper, Operator};
 
 pub fn module(program: &Program) -> tree::Module {
 	let entry = program.entry;
-	// A `return` cannot stand at the top level of a module, and a call needs a function.
-	let returns = any_statement(&program.function(entry).body, &|statement| {
-		matches!(statement, Statement::Return(_))
-	});
-	let called = program
-		.functions
-		.iter()
-		.any(|function| any_statement(&function.body, &|statement| calls(statement, entry)));
-	let entry_is_function = returns || called;
-	let functions = (0..program.functions.len())
-		.map(|index| FunctionId(index as u32))
-		.filter(|id| *id != entry || entry_is_function)
-		.map(|id| function(program, id))
-		.collect();
-	let top_level = if entry_is_function {
+	let mut functions = Vec::with_capacity(program.functions.len());
+	let mut calls = vec![Vec::new(); program.functions.len()];
+	let mut incoming = vec![0; calls.len()];
+	let mut entry_returns = false;
+	let mut loops = false;
+	let mut concatenates = false;
+	for (index, function) in program.functions.iter().enumerate() {
+		let id = FunctionId(index as u32);
+		let mut translator = Translator {
+			function,
+			calls: &mut calls[index],
+			returns: false,
+			loops: false,
+			concatenates: false,
+		};
+		let body = translator.block(&function.body);
+		functions.push(tree::Function { id, body });
+		entry_returns |= id == entry && translator.returns;
+		loops |= translator.loops;
+		concatenates |= translator.concatenates;
+		for &callee in &calls[index] {
+			incoming[callee] += 1;
+		}
+	}
+	// A `return` cannot stand at the top level, and a call needs a function.
+	let top_level = if entry_returns || incoming[entry.index()] != 0 {
 		tree::Function {
 			id: entry,
 			body: vec![tree::Statement::Expression(Expression::Call {
@@ -33,47 +44,44 @@ pub fn module(program: &Program) -> tree::Module {
 			})],
 		}
 	} else {
-		function(program, entry)
+		functions.remove(entry.index())
 	};
 	tree::Module {
+		catch_limits: (loops && concatenates) || has_cycle(&calls, incoming),
 		functions,
 		top_level,
 	}
 }
 
-fn function(program: &Program, id: FunctionId) -> tree::Function {
-	let function = program.function(id);
-	tree::Function {
-		id,
-		body: Translator { function }.block(&function.body),
-	}
-}
-
-fn any_statement(block: &Block, predicate: &dyn Fn(&Statement) -> bool) -> bool {
-	block.statements.iter().any(|statement| {
-		predicate(statement)
-			|| match statement {
-				Statement::If {
-					then_block,
-					else_block,
-					..
-				} => any_statement(then_block, predicate) || any_statement(else_block, predicate),
-				Statement::Loop { body, .. } => any_statement(body, predicate),
-				_ => false,
+/// Remove functions with no callers until only cycles and their callees remain.
+/// The chain of calls can be arbitrarily long, so never follow it on the Rust stack.
+fn has_cycle(calls: &[Vec<usize>], mut incoming: Vec<usize>) -> bool {
+	let mut ready: Vec<_> = (0..calls.len())
+		.filter(|&index| incoming[index] == 0)
+		.collect();
+	while let Some(caller) = ready.pop() {
+		for &callee in &calls[caller] {
+			incoming[callee] -= 1;
+			if incoming[callee] == 0 {
+				ready.push(callee);
 			}
-	})
+		}
+	}
+	incoming.iter().any(|&count| count > 0)
 }
 
-fn calls(statement: &Statement, entry: FunctionId) -> bool {
-	matches!(statement, Statement::Call(call) if call.callee == Callee::Function(entry))
-}
-
+/// Record the calls and constructs that determine the shape of the entry
+/// while translating the function, before presentation can hide them.
 struct Translator<'program> {
 	function: &'program fa_ir::Function,
+	calls: &'program mut Vec<usize>,
+	returns: bool,
+	loops: bool,
+	concatenates: bool,
 }
 
 impl Translator<'_> {
-	fn block(&self, block: &Block) -> Vec<tree::Statement> {
+	fn block(&mut self, block: &Block) -> Vec<tree::Statement> {
 		block
 			.statements
 			.iter()
@@ -81,7 +89,7 @@ impl Translator<'_> {
 			.collect()
 	}
 
-	fn statement(&self, statement: &Statement) -> tree::Statement {
+	fn statement(&mut self, statement: &Statement) -> tree::Statement {
 		match statement {
 			Statement::Declare { local, value } => tree::Statement::Declare {
 				local: *local,
@@ -101,20 +109,24 @@ impl Translator<'_> {
 				then_block: self.block(then_block),
 				else_block: self.block(else_block),
 			},
-			Statement::Loop { label, body } => tree::Statement::While {
-				label: *label,
-				condition: Expression::Boolean(true),
-				body: self.block(body),
-			},
+			Statement::Loop { label, body } => {
+				self.loops = true;
+				tree::Statement::While {
+					label: *label,
+					condition: Expression::Boolean(true),
+					body: self.block(body),
+				}
+			}
 			Statement::Break(label) => tree::Statement::Break(*label),
 			Statement::Continue(label) => tree::Statement::Continue(*label),
 			Statement::Return(value) => {
+				self.returns = true;
 				tree::Statement::Return(value.as_ref().map(|value| self.operand(value)))
 			}
 		}
 	}
 
-	fn value(&self, local: LocalId, value: &Value) -> Expression {
+	fn value(&mut self, local: LocalId, value: &Value) -> Expression {
 		match value {
 			Value::Use(operand) => self.operand(operand),
 			Value::Unary {
@@ -161,7 +173,7 @@ impl Translator<'_> {
 	}
 
 	fn binary(
-		&self,
+		&mut self,
 		local: LocalId,
 		operator: BinaryOperator,
 		left: &Operand,
@@ -196,7 +208,10 @@ impl Translator<'_> {
 			BinaryOperator::LessOrEqual => Operator::LessOrEqual,
 			BinaryOperator::Greater => Operator::Greater,
 			BinaryOperator::GreaterOrEqual => Operator::GreaterOrEqual,
-			BinaryOperator::Concatenate => Operator::Concatenate,
+			BinaryOperator::Concatenate => {
+				self.concatenates = true;
+				Operator::Concatenate
+			}
 		};
 		Expression::binary(operator, left, right)
 	}
@@ -233,9 +248,12 @@ impl Translator<'_> {
 		}
 	}
 
-	fn call(&self, call: &Call) -> Expression {
+	fn call(&mut self, call: &Call) -> Expression {
 		let callee = match call.callee {
-			Callee::Function(function) => tree::Callee::Function(function),
+			Callee::Function(function) => {
+				self.calls.push(function.index());
+				tree::Callee::Function(function)
+			}
 			Callee::Builtin(builtin) => tree::Callee::Builtin(builtin),
 		};
 		let arguments = if self.needs_template(call) {

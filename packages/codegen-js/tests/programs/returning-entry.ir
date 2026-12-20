@@ -1,0 +1,17 @@
+-- A return in the entry needs a function. The concatenation is in a different function.
+-- prints: ab
+file "main.fa"
+entry %entry
+
+function append(text: String): String {
+	local %0: String = concatenate(text, "b")
+	return %0
+}
+
+function %entry(): Void {
+	loop @0 {
+		local %0: String = call append("a")
+		call console.log(%0)
+		return
+	}
+}

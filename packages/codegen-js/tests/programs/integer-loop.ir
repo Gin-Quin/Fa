@@ -1,0 +1,15 @@
+-- prints: 3
+file "main.fa"
+entry %entry
+
+function %entry(): Void {
+	local count: Int53 = 0
+	loop @0 {
+		local %0: Boolean = equal(count, 3)
+		if %0 {
+			break @0
+		}
+		count = add(count, 1)
+	}
+	call console.log(count)
+}

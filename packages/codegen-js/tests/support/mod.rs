@@ -45,9 +45,20 @@ pub fn run_in_both_styles(path: &Path, text: &str) -> Result<(), String> {
 		let file = temporary_folder().join(format!("{parent}-{stem}.{suffix}.mjs"));
 		fs::write(&file, &javascript)
 			.map_err(|error| format!("cannot write {}: {error}", file.display()))?;
+		let run = run_with_bun(&file);
 		expectations
-			.compare(&run_with_bun(&file))
+			.compare(&run)
 			.map_err(|message| format!("{suffix} style: {message}\n{javascript}"))?;
+		// Stop examples give every line, including whether there is a place.
+		if expectations.exit == 101 {
+			let expected = expectations.stderr.join("\n") + "\n";
+			if run.standard_error != expected {
+				return Err(format!(
+					"{suffix} style: expected {expected:?}, got {:?}",
+					run.standard_error
+				));
+			}
+		}
 	}
 	Ok(())
 }

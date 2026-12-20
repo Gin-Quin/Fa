@@ -1,0 +1,18 @@
+-- prints: before
+-- exit: 101
+-- stderr: stop: stack overflow
+file "main.fa"
+entry %entry
+
+function deep(n: Int53): Int53 {
+	local %0: Int53 = add(n, 1)
+	local %1: Int53 = call deep(%0)
+	local %2: Int53 = add(%1, 1)
+	return %2
+}
+
+function %entry(): Void {
+	call console.log("before")
+	local %0: Int53 = call deep(0)
+	call console.log(%0)
+}

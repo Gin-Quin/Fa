@@ -9,6 +9,8 @@ pub struct Function {
 }
 
 pub struct Module {
+	/// Catch the limits of the host around the top-level statements.
+	pub catch_limits: bool,
 	/// The functions written as JavaScript functions, in the order of the program.
 	pub functions: Vec<Function>,
 	/// The statements at the top level: the body of the entry, or a call of it.

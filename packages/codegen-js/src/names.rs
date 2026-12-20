@@ -62,8 +62,16 @@ const RESERVED: [&str; 51] = [
 	"Infinity",
 ];
 
-/// The globals the output reads, `Number` included because the helpers read it.
-const GLOBALS: [&str; 5] = ["console", "process", "BigInt", "String", "Number"];
+/// The globals the output reads, `Number` and `RangeError` included because the helpers read
+/// them.
+const GLOBALS: [&str; 6] = [
+	"console",
+	"process",
+	"BigInt",
+	"String",
+	"Number",
+	"RangeError",
+];
 
 pub struct Names {
 	functions: Vec<String>,

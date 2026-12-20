@@ -37,7 +37,16 @@ try {
 }
 ```
 
-`$limit` stops with `stop: stack overflow` or `stop: out of memory` when the error is the `RangeError` of the host for one of them, and throws any other error again. Only a program that repeats can reach a limit, so the entry is wrapped only when the IR holds a cycle of calls (the stack), or a `concatenate` together with a loop or a cycle of calls (the memory: at level 0 only a string grows). A program without repetition is written as before.
+`$limit` stops with `stop: stack overflow` or `stop: out of memory` when the error is the `RangeError` of the host for one of them, and throws any other error again. The entry is wrapped only when the IR holds a cycle of calls (the stack), or a `concatenate` together with a loop or a cycle of calls (the memory: at level 0 only a string grows). A program without repetition is written as before. A program can still reach a limit by writing its repetition out (thirty-one doublings of a string in a row, a chain of calls as long as the stack of the host). The generator does not look for it: such a program ends with the `RangeError` of the host, uncaught.
+
+`$limit` first checks `error instanceof RangeError`, then matches the entire message. It rethrows the original error for any other class or message.
+
+| Host | Stack overflow | String length limit |
+| --- | --- | --- |
+| Bun 1.4.5 | `Maximum call stack size exceeded.` | `Out of memory` |
+| Node.js 26.13.1 | `Maximum call stack size exceeded` | `Invalid string length` |
+
+Both stops write one line to standard error and exit with status 101. The handler can only report an exception the host throws. A process killed by the system cannot run it.
 
 ### 3.2 Names
 
@@ -46,7 +55,7 @@ try {
 | `name` | `name` |
 | `name.1` | `name$1` |
 | `%0`, `%entry` | `$0`, `$entry` |
-| A name that JavaScript reserves or refuses as a binding in strict code (`new`, `eval`, `arguments`, …), a global the output uses (`console`, `process`, `BigInt`, `String`, `Number`) or should never hide (`undefined`, `NaN`, `Infinity`), a helper, or a local that has the name of a function of the program | The name followed by `$`, as many times as it takes to be free |
+| A name that JavaScript reserves or refuses as a binding in strict code (`new`, `eval`, `arguments`, …), a global the output uses (`console`, `process`, `BigInt`, `String`, `Number`, `RangeError`) or should never hide (`undefined`, `NaN`, `Infinity`), a helper, or a local that has the name of a function of the program | The name followed by `$`, as many times as it takes to be free |
 
 No identifier of Fa contains `$`, so these names and the helpers never meet a source name. A local that has the name of a function is renamed because JavaScript hides the function in the whole block, the initializer of the local included.
 
@@ -181,6 +190,6 @@ Decided by Fable on 2026-12-20.
 - **Helpers for the checks, not inline tests.** `$add(i, 1, …)` reads better than a test after each operation, and the engines inline a function this small.
 - **`-0` is prevented where it is made**, not hidden where it is printed. One rule in two operations, instead of one in every place that can observe a number.
 - **A JavaScript tree between the IR and the text.** Folding needs nested expressions, which the IR does not have by design. The tree is small and private to the generator.
-- **One `try` around the entry for the limits of the engine**, written only for a program that repeats. A handler on the whole process (`uncaughtException`) would act on the host of a library, and a counter in every call would cost what the output must not pay. A straight program keeps its statements at the top level.
+- **One `try` around the entry for the limits of the engine**, written only for a program that repeats. A handler on the whole process (`uncaughtException`) would act on the host of a library, and a counter in every call would cost what the output must not pay. A straight program keeps its statements at the top level. The rule is syntactic and misses a repetition written out by hand: closing that hole means a `try` in every program.
 - **The helpers are written at the end of the module**, only the ones the program uses. A shared runtime module arrives with the modules of level 2.
 - **One template for a console call that JavaScript could format.** The other way, a helper that escapes `%`, would change the text of every such call and hide the arguments.

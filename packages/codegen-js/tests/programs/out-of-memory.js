@@ -1,0 +1,28 @@
+try {
+	console.log("before");
+	let text = "x";
+	while (true) {
+		text = text + text;
+	}
+} catch (error) {
+	$limit(error);
+}
+
+function $limit(error) {
+	if (!(error instanceof RangeError)) {
+		throw error;
+	}
+	switch (error.message) {
+		case "Maximum call stack size exceeded.":
+		case "Maximum call stack size exceeded":
+			console.error("stop: stack overflow");
+			break;
+		case "Out of memory":
+		case "Invalid string length":
+			console.error("stop: out of memory");
+			break;
+		default:
+			throw error;
+	}
+	process.exit(101);
+}

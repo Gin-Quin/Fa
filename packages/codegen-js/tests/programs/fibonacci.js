@@ -5,10 +5,14 @@ function fib(n) {
 	return $add(fib($subtract(n, 1, "Integer", "main.fa:5:6")), fib($subtract(n, 2, "Integer", "main.fa:5:19")), "Integer", "main.fa:5:2");
 }
 
-let i = 0;
-while (i < 10) {
-	console.log(`fib(${i}) = ${fib(i)}`);
-	i = $add(i, 1, "Integer", "main.fa:11:6");
+try {
+	let i = 0;
+	while (i < 10) {
+		console.log(`fib(${i}) = ${fib(i)}`);
+		i = $add(i, 1, "Integer", "main.fa:11:6");
+	}
+} catch (error) {
+	$limit(error);
 }
 
 function $add(left, right, type, place) {
@@ -29,5 +33,24 @@ function $subtract(left, right, type, place) {
 
 function $overflow(exact, type, place) {
 	console.error(`stop: integer overflow: ${exact} doesn't fit in ${type}\n  at ${place}`);
+	process.exit(101);
+}
+
+function $limit(error) {
+	if (!(error instanceof RangeError)) {
+		throw error;
+	}
+	switch (error.message) {
+		case "Maximum call stack size exceeded.":
+		case "Maximum call stack size exceeded":
+			console.error("stop: stack overflow");
+			break;
+		case "Out of memory":
+		case "Invalid string length":
+			console.error("stop: out of memory");
+			break;
+		default:
+			throw error;
+	}
 	process.exit(101);
 }

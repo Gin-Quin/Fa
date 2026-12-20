@@ -7,8 +7,6 @@
 //! Each side must be one expression that does not read `x`, which the new form has not yet
 //! declared.
 
-use std::mem;
-
 use fa_ir::LocalId;
 
 use super::{MAXIMUM_EXPRESSION_DEPTH, Presenter};
@@ -44,7 +42,7 @@ pub fn merge(
 			presenter.assignments[local.index()] -= 1;
 			(
 				*local,
-				Expression::binary(operator, take(first), take(second)),
+				Expression::binary(operator, first.take(), second.take()),
 			)
 		}
 		Statement::Declare { local, value: None } if !reads(condition, *local) => {
@@ -59,10 +57,14 @@ pub fn merge(
 			}
 			presenter.depths[local.index()] = depth + 1;
 			presenter.assignments[local.index()] -= 2;
-			let merged = Expression::Conditional {
-				condition: Box::new(take(condition)),
-				then_value: Box::new(take(then_value)),
-				else_value: Box::new(take(else_value)),
+			let merged = match (then_value.take(), else_value.take()) {
+				(Expression::Boolean(true), Expression::Boolean(false)) => condition.take(),
+				(Expression::Boolean(false), Expression::Boolean(true)) => {
+					condition.take().negated()
+				}
+				(then_value, else_value) => {
+					Expression::conditional(condition.take(), then_value, else_value)
+				}
 			};
 			(*local, merged)
 		}
@@ -99,9 +101,4 @@ fn reads(expression: &Expression, local: LocalId) -> bool {
 	let mut found = Vec::new();
 	expression.reads(&mut found);
 	found.contains(&local)
-}
-
-/// Moves an expression out of a statement that the caller throws away.
-fn take(expression: &mut Expression) -> Expression {
-	mem::replace(expression, Expression::Boolean(false))
 }

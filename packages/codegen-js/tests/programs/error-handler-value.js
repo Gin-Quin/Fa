@@ -13,7 +13,6 @@ function parse_or_zero(text) {
 		if (!($caught instanceof $Failure)) {
 			throw $caught;
 		}
-		const error = $caught.value;
 		value = 0;
 	}
 	return value;

@@ -296,7 +296,7 @@ function $Failure(value) {
 
 `throw x` is `throw new $Failure(x);`. The error is stored as a `return` stores its result: into the `error` of the innermost handler, or into the caller, so the [sharing rule](#record-sharing) decides whether a record read from a place is copied, and a local thrown counts as returned. A call that fails needs nothing: the exception leaves it.
 
-`do … catch` is a `try` whose handler first throws again everything that is not a failure (a stop, a limit of the host, an error of the host), then reads the value into `error`:
+`do … catch` is a `try` whose handler first throws again everything that is not a failure (a stop, a limit of the host, an error of the host), then declares `error` from the payload. This is the direct translation. The [presentation](#4-presentation) drops an unread binding.
 
 ```js
 try {
@@ -337,12 +337,16 @@ Each rewrite works on the JavaScript tree and keeps the order in which the calls
 | Rewrite | From | To | Why the order holds |
 | --- | --- | --- | --- |
 | Fold a temporary | `const $0 = f(a); const $1 = $0 + b;` | `const $1 = f(a) + b;` | See below |
+| Fold a constant | `const $1 = 8; point.x = x; point.y = $1;` | `point.x = x; point.y = 8;` | A literal reads nothing and has no effects |
 | Fold a record copy | `const $0 = {x: 1}; const line = {start: {...$0}};` | `const line = {start: {x: 1}};`, but `{start: {...point}}` from `const $0 = point;` | The initializer runs once. A new value needs no copy, a place keeps it |
+| Drop an unread declaration | `const error = $caught.value;` never read | Nothing | The payload is a plain field and the handler still checks the exception |
 | Drop an unused temporary | `const $0 = f(a);` never read | `f(a);`, or nothing when the value holds no call and no check | The call still runs |
 | `while` | `while (true) { if (!c) break; … }` | `while (c) { … }` | The test runs at the start of each round in both forms |
 | `&&` | `let $0 = a; if ($0) { $0 = b(); }` | `a && b()` | `b()` runs only when `a` is true in both forms |
 | `\|\|` | `let $0 = a; if (!$0) { $0 = b(); }` | `a \|\| b()` | `b()` runs only when `a` is false |
 | Conditional | `let $0; if (c) { $0 = a; } else { $0 = b; }` | `c ? a : b` | One side runs in both forms |
+| Boolean conditional | `test ? true : false`, `test ? false : true` | `test`, `!test` | Both evaluate the Boolean test once |
+| `?.` | `p === undefined ? undefined : p.home.city`, `p !== undefined ? p[0] : undefined` | `p?.home.city`, `p?.[0]` | Only a present value leads to a member read |
 | `??` | `p === undefined ? b() : p`, `p !== undefined ? p : b()` | `p ?? b()` | See below |
 | Negated equality | `const $0 = a === b; if (!$0) …` | `if (a !== b) …` | The test reads the same operands; only the operator changes |
 | Template | `"fib(" + String(i) + ") = " + String(n)` | `` `fib(${i}) = ${n}` `` | Same operands in the same order |
@@ -358,13 +362,19 @@ Each rewrite works on the JavaScript tree and keeps the order in which the calls
 
 Declarations fold one at a time, from the last one backwards, each judged on the statement as the previous folds left it. So the calls and the checks run in the order of the IR. A local read moves only across folded temporaries, never across an assignment, and no statement of level 0 changes a local of another function.
 
-A local of the source keeps its declaration, read or not: only the temporaries of the lowering fold and disappear.
+**Only a constant can cross another statement.** The count of reads records the position of the reader from the end of its block. For a single-use temporary initialized with a number, string, Boolean or `undefined`, the same fold tries that statement directly in the remaining block. It still has to find the whole local there. The literal reads nothing, calls nothing and cannot fail. An update can therefore write `point.y = 8` after writing `point.x`. A read of `point.x` for a swap must see its old value, and a call can print or fail. Both keep the ordinary order rules.
 
 **The depth is bounded** because a function can chain thousands of temporaries, each read once by the next: a template with as many parts does. Folded into one expression, they would overflow the stack of the generator, then the one of the JavaScript engine. Past the bound a temporary keeps its name, and the fold starts again from it. The merges below follow the same bound.
 
-**Dropping an unused temporary** happens in the same pass, when the presentation meets a declaration that nothing reads. It does not come back to an earlier declaration whose only reader it has just dropped: that one keeps its name.
+**Dropping an unread declaration** uses the same counts. With zero reads and zero assignments, including writes through a field, a declaration disappears if its value has no visible call or check. The handler declares its payload like any local. Reading `$caught.value` has no effect because `$Failure` stores a plain field. The catch and rethrow of host exceptions stay. An effectful initializer keeps its declaration for a source local and runs as an expression for a temporary. The pass never revisits an earlier declaration whose only reader just disappeared.
 
 **`&&`, `||` and the conditional** apply when each side is one expression after folding, and when no side reads the local: the new form declares it in the same statement. They apply to a named local as well as to a temporary, since the lowering writes a declaration straight into the declared local. The result of a temporary folds again into the statement that reads it. A conditional inside the first side of a conditional takes parentheses.
+
+**A Boolean conditional** gives the test itself when the arms are `true` and `false`, and its `Expression::negated` form for the reverse order. A merged conditional comes from an IR `if`, whose validator requires a Boolean condition. The translator's own tests are comparisons, kind tests or Boolean combinations of them. There is no conversion from JavaScript truthiness. The test runs exactly once and neither literal has effects.
+
+**An optional read** uses the same test as `??`, with either equality and either order of the operands. The absent arm must give `undefined`. The present arm must read a path beginning at the exact tested place, including its indices. The guard goes on the first step after that prefix, keeping later guards in place. Thus `user?.home.city`, `user.home?.city` and `user?.home?.city` guard different steps. Fa never gives `null`. Both forms evaluate the base first and skip the remaining steps on absence. On presence the old form repeated a plain place read with no intervening effect. The new form reads it once, then evaluates the same steps in order. A temporary holding a call can now fold into the base and the call still runs once.
+
+A different root or prefix, a different absent value or a copy such as `{...user.home}` keeps the conditional. If a later store needs a copy, the fold keeps the name of an optional read so the copy can still use its type and preserve absence, as in `const saved = $2 && {...$2};`.
 
 **`??`** applies to a conditional that tests a place against `undefined` and gives that same place on the other side, once the test that a merge left as a temporary has folded into it. Both forms read the place first, then run the other side only when the place is `undefined`: a value of Fa is never `null`, so `??` tests exactly that. Reading a place has no effect, so reading it once instead of twice changes only the count of its reads, and a temporary that held it folds in turn: `const $0 = find(1); console.log($0 === undefined ? fallback(2) : $0);` becomes `console.log(find(1) ?? fallback(2));`. The right side of `??` runs on some paths only, so nothing folds into it. A chain reads `first ?? second ?? -1`: the printer writes a `??` on the left of a `??` without parentheses, and keeps them around `&&`, `||` and a conditional. A copy folded into a `??` stays around each place it may give, as through a conditional, and the copy of its left side keeps `undefined`: `(first && {...first}) ?? {...second}`.
 
@@ -440,7 +450,16 @@ Decided by Fable on 2026-12-20.
 - **`??` is written `??`.** A developer writes `name ?? "anonymous"`, not `name === undefined ? "anonymous" : name`. The rewrite belongs to the presentation: the direct translation has no conditional, only the `if` of the IR, and it stays the reference the presented style is compared with. It runs at the root of a statement after each fold, where the merge has just made the conditional, so it needs no second walk of the tree.
 - **The negation of an equality is the other equality**, in the presentation for the same reason: only a fold puts an equality under a `!`. Orderings keep their `!` because of `NaN`.
 - **Shorthand fields are printed**, in both styles: the shorthand is a spelling of the same object literal, like `else if` is a spelling of the same `if`.
-- **What it leaves.** A test written `undefined === p` is not recognized: the translation always puts the place on the left. A conditional whose test is a named local (`const missing = p === undefined;`) stays a conditional, since its test does not fold.
+- **What it leaves.** A conditional whose test is a named local (`const missing = p === undefined;`) stays a conditional, since its test does not fold.
+
+### Presentation of `?.`, Boolean conditionals, constants and unread errors
+
+All four rules belong to [presentation](#4-presentation). They change the tree after direct translation, which remains the reference for the two styles.
+
+- **Optional reads.** Decided by Fable on 2026-12-20. Recognize `?.` alongside `??` when folding exposes the test. The printer uses the usual path spelling for fields and items.
+- **Boolean conditionals.** Decided by Fable on 2026-12-20. Choose the test or its negation when merging the branches. This also handles a test that stays a named local.
+- **Constants.** Decided by Fable on 2026-12-20. Let the single-read fold reach a later statement only for a literal. This keeps update operands that read or call in order.
+- **Unread errors.** Decided by Fable on 2026-12-20. Translate the payload binding as an ordinary declaration and let the existing unused-declaration rule remove it. Direct output keeps the binding.
 
 ### Tuples
 
@@ -497,7 +516,7 @@ Decided by Fable on 2026-12-20.
 - **A handler throws again what is not a failure** before it reads the value: a stop, a limit of the host and an error of the host are not errors of the program.
 - **A thrown record follows the sharing rule** of a `return`, with the `error` of the handler as its receiver when a handler of the function catches it.
 - **The entry prints its error from its error type** with the printing that exists. That printing reads places, so the generator gives the entry one more local before it translates. A program that may reach a limit of the host keeps the `try` of the limits around the handler of the entry: two `try` statements, one rule each.
-- **What it leaves.** A handler declares `error` even when nothing reads it, and throwing an error again wraps it in a new `$Failure`.
+- **What it leaves.** Throwing an error again wraps it in a new `$Failure`.
 
 ### Arrays
 

@@ -46,7 +46,6 @@ pub enum Statement {
 	/// declares `error` with the value of the failure.
 	Try {
 		body: Vec<Statement>,
-		error: LocalId,
 		handler: Vec<Statement>,
 	},
 }
@@ -63,6 +62,8 @@ pub enum Iteration {
 }
 
 pub enum Expression {
+	/// The payload of the failure in the current handler.
+	Caught,
 	Length(Place),
 	Iterate {
 		place: Place,
@@ -70,6 +71,12 @@ pub enum Expression {
 		body: Box<Expression>,
 	},
 	Place(Place),
+	/// Read the suffix of a place starting at the first guarded step. Its base can fold.
+	Optional {
+		base: Box<Expression>,
+		place: Place,
+		start: usize,
+	},
 	Tag {
 		place: Place,
 		optional: bool,
@@ -228,7 +235,7 @@ pub fn copied(value: Expression, target: &Type) -> Expression {
 							.position_in(given.fields, index)
 							.expect("accepted field")
 					});
-					let value = std::mem::replace(&mut values[position], Expression::Undefined);
+					let value = values[position].take();
 					if target.records().next().is_some() {
 						copied(value, target)
 					} else {
@@ -276,6 +283,11 @@ pub fn push_text(parts: &mut Vec<TemplatePart>, text: &str) {
 }
 
 impl Expression {
+	/// Move a value out of a node that is about to be discarded.
+	pub fn take(&mut self) -> Self {
+		std::mem::replace(self, Self::Undefined)
+	}
+
 	pub fn conditional(
 		condition: Expression,
 		then_value: Expression,
@@ -294,6 +306,17 @@ impl Expression {
 			left: Box::new(left),
 			right: Box::new(right),
 		}
+	}
+
+	pub fn is_constant(&self) -> bool {
+		matches!(
+			self,
+			Self::Integer(_)
+				| Self::Float64(_)
+				| Self::Boolean(_)
+				| Self::String(_)
+				| Self::Undefined
+		)
 	}
 
 	/// Only a whole local can disappear into a use.
@@ -339,7 +362,8 @@ impl Expression {
 	/// The operands, in the order JavaScript evaluates them.
 	pub fn operands(&self) -> Vec<&Expression> {
 		match self {
-			Expression::Place(_)
+			Expression::Caught
+			| Expression::Place(_)
 			| Expression::Length(_)
 			| Expression::Iterate { .. }
 			| Expression::Tag { .. }
@@ -350,7 +374,8 @@ impl Expression {
 			| Expression::Boolean(_)
 			| Expression::String(_)
 			| Expression::Undefined => Vec::new(),
-			Expression::Not(operand)
+			Expression::Optional { base: operand, .. }
+			| Expression::Not(operand)
 			| Expression::Negate(operand)
 			| Expression::MemberName(_, operand)
 			| Expression::TypeOf(operand) => vec![operand],
@@ -374,7 +399,8 @@ impl Expression {
 
 	pub fn operands_mut(&mut self) -> Vec<&mut Expression> {
 		match self {
-			Expression::Place(_)
+			Expression::Caught
+			| Expression::Place(_)
 			| Expression::Length(_)
 			| Expression::Iterate { .. }
 			| Expression::Tag { .. }
@@ -385,7 +411,8 @@ impl Expression {
 			| Expression::Boolean(_)
 			| Expression::String(_)
 			| Expression::Undefined => Vec::new(),
-			Expression::Not(operand)
+			Expression::Optional { base: operand, .. }
+			| Expression::Not(operand)
 			| Expression::Negate(operand)
 			| Expression::MemberName(_, operand)
 			| Expression::TypeOf(operand) => vec![operand],
@@ -418,6 +445,9 @@ impl Expression {
 			found.push(place.local);
 			read_indices(place, found);
 		}
+		if let Expression::Optional { place, .. } = self {
+			read_indices(place, found);
+		}
 		if let Expression::Iterate {
 			method: Iteration::Every(other) | Iteration::Some(other),
 			..
@@ -431,9 +461,12 @@ impl Expression {
 		}
 	}
 
-	/// Whether running the expression can be seen: a call of the program, a built-in or a check.
-	pub fn has_effects(&self) -> bool {
-		self.is_seen_call() || self.operands().into_iter().any(Expression::has_effects)
+	pub fn contains(&self, test: fn(&Expression) -> bool) -> bool {
+		test(self)
+			|| self
+				.operands()
+				.into_iter()
+				.any(|operand| operand.contains(test))
 	}
 
 	/// Whether the expression is itself a call whose running can be seen: a call with effects.
@@ -451,7 +484,8 @@ impl Expression {
 	/// The number of nested operations. A local or literal has depth zero.
 	pub fn depth(&self) -> usize {
 		match self {
-			Self::Place(_)
+			Self::Caught
+			| Self::Place(_)
 			| Self::Copy { .. }
 			| Self::TagIdentifier(_)
 			| Self::Integer(_)
@@ -480,6 +514,17 @@ pub fn read_indices(place: &Place, found: &mut Vec<LocalId>) {
 }
 
 impl Statement {
+	pub fn try_catch(body: Vec<Statement>, error: LocalId, mut handler: Vec<Statement>) -> Self {
+		handler.insert(
+			0,
+			Statement::Declare {
+				local: error,
+				value: Some(Expression::Caught),
+			},
+		);
+		Statement::Try { body, handler }
+	}
+
 	/// The expression of the statement itself, without those of its blocks.
 	pub fn expression(&self) -> Option<&Expression> {
 		match self {

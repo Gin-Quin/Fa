@@ -1,0 +1,33 @@
+-- prints: true false true false
+file "conditions.fa"
+entry main
+
+function isRed(color: Enum { red, green, blue }): Boolean {
+	local %0: Boolean = equal(color, 0)
+	local %1: Boolean
+	if %0 {
+		%1 = true
+	} else {
+		%1 = false
+	}
+	return %1
+}
+
+function notBelow(value: Float64): Boolean {
+	local %0: Boolean = less(value, 1.0)
+	local %1: Boolean
+	if %0 {
+		%1 = false
+	} else {
+		%1 = true
+	}
+	return %1
+}
+
+function main(): Void {
+	local %0: Boolean = call isRed(0)
+	local %1: Boolean = call isRed(1)
+	local %2: Boolean = call notBelow(NaN)
+	local %3: Boolean = call notBelow(0.0)
+	call console.log(%0, %1, %2, %3)
+}

@@ -1,0 +1,139 @@
+-- prints: Ada nobody
+-- prints: Paris none none
+-- prints: 7 none
+-- prints: Paris none
+-- prints: Paris none
+-- prints: other Paris
+-- prints: called
+-- prints: Ada
+file "optional.fa"
+entry main
+
+function name(user: { name: String }?): String {
+	local %0: Boolean = equal(user, none)
+	local %1: String?
+	if %0 {
+		%1 = none
+	} else {
+		%1 = user.name
+	}
+	local %2: Boolean = equal(%1, none)
+	local %3: String
+	if %2 {
+		%3 = "nobody"
+	} else {
+		%3 = %1
+	}
+	return %3
+}
+
+function city(user: { home: { city: String }? }?): String? {
+	local %0: Boolean = equal(user, none)
+	local %1: String?
+	if %0 {
+		%1 = none
+	} else {
+		local %2: { city: String }? = user.home
+		local %3: Boolean = equal(%2, none)
+		local %4: String?
+		if %3 {
+			%4 = none
+		} else {
+			%4 = %2.city
+		}
+		%1 = %4
+	}
+	return %1
+}
+
+function first(pair: (Int53, Int53)?): Int53? {
+	local %0: Boolean = not_equal(pair, none)
+	local %1: Int53?
+	if %0 {
+		%1 = pair[0]
+	} else {
+		%1 = none
+	}
+	return %1
+}
+
+function homeCity(user: { home: { city: String }? }): String? {
+	local %0: Boolean = equal(none, user.home)
+	local %1: String?
+	if %0 {
+		%1 = none
+	} else {
+		%1 = user.home.city
+	}
+	return %1
+}
+
+function resident(user: { home: { city: String } }?): String? {
+	local %0: Boolean = equal(user, none)
+	local %1: String?
+	if %0 {
+		%1 = none
+	} else {
+		%1 = user.home.city
+	}
+	return %1
+}
+
+function distinct(user: { home: { city: String } }?, other: { city: String }): Void {
+	local %0: Boolean = equal(user, none)
+	local different: String?
+	if %0 {
+		different = none
+	} else {
+		different = other.city
+	}
+	local %1: Boolean = equal(user, none)
+	local fallback: String
+	if %1 {
+		fallback = "unknown"
+	} else {
+		fallback = user.home.city
+	}
+	call console.log(different, fallback)
+}
+
+function find(): { name: String }? {
+	call console.log("called")
+	local user: { name: String } = record("Ada")
+	return user
+}
+
+function main(): Void {
+	local user: { name: String } = record("Ada")
+	local %0: String = call name(user)
+	local %1: String = call name(none)
+	call console.log(%0, %1)
+	local home: { city: String } = record("Paris")
+	local housed: { home: { city: String } } = record(home)
+	local away: { home: { city: String }? } = record(none)
+	local %2: String? = call city(housed)
+	local %3: String? = call city(away)
+	local %4: String? = call city(none)
+	call console.log(%2, %3, %4)
+	local pair: (Int53, Int53) = record(7, 8)
+	local %5: Int53? = call first(pair)
+	local %6: Int53? = call first(none)
+	call console.log(%5, %6)
+	local %7: String? = call homeCity(housed)
+	local %8: String? = call homeCity(away)
+	call console.log(%7, %8)
+	local %9: String? = call resident(housed)
+	local %10: String? = call resident(none)
+	call console.log(%9, %10)
+	local other: { city: String } = record("other")
+	call distinct(housed, other)
+	local %11: { name: String }? = call find()
+	local %12: Boolean = equal(%11, none)
+	local %13: String?
+	if %12 {
+		%13 = none
+	} else {
+		%13 = %11.name
+	}
+	call console.log(%13)
+}

@@ -100,17 +100,17 @@ fn report_failure(entry: &fa_ir::Function, body: Vec<tree::Statement>) -> tree::
 	);
 	let call =
 		|callee, arguments| tree::Statement::Expression(Expression::Call { callee, arguments });
-	tree::Statement::Try {
+	tree::Statement::try_catch(
 		body,
 		error,
-		handler: vec![
+		vec![
 			call(
 				tree::Callee::Builtin(fa_ir::Builtin::ConsoleError),
 				vec![Expression::Template(text)],
 			),
 			call(tree::Callee::Exit, vec![Expression::Integer(1)]),
 		],
-	}
+	)
 }
 
 /// Remove functions with no callers until only cycles and their callees remain.
@@ -259,11 +259,7 @@ impl<'program> Translator<'program> {
 				let outer = self.handler.replace(*error);
 				let body = self.block(body);
 				self.handler = outer;
-				tree::Statement::Try {
-					body,
-					error: *error,
-					handler: self.block(handler),
-				}
+				tree::Statement::try_catch(body, *error, self.block(handler))
 			}
 		}
 	}

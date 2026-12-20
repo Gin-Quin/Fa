@@ -1,0 +1,38 @@
+-- A copy in the branch and a copy at a later store must both survive.
+-- prints: 1 2 3
+-- prints: none none
+file "optional.fa"
+entry main
+
+function change(user: { home: { zip: Int53 } }?): Void {
+	local %0: Boolean = equal(user, none)
+	local direct: { zip: Int53 }?
+	if %0 {
+		direct = none
+	} else {
+		direct = user.home
+	}
+	local %1: Boolean = equal(user, none)
+	local %2: { zip: Int53 }?
+	if %1 {
+		%2 = none
+	} else {
+		%2 = user.home
+	}
+	local later: { zip: Int53 }? = %2
+	local %3: Boolean = equal(user, none)
+	if %3 {
+		call console.log(direct, later)
+	} else {
+		direct.zip = 2
+		later.zip = 3
+		call console.log(user.home.zip, direct.zip, later.zip)
+	}
+}
+
+function main(): Void {
+	local home: { zip: Int53 } = record(1)
+	local user: { home: { zip: Int53 } } = record(home)
+	call change(user)
+	call change(none)
+}

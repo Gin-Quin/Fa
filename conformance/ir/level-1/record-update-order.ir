@@ -1,0 +1,31 @@
+-- prints: 3 8
+-- prints: 8 3
+-- prints: value 3
+-- prints: value 8
+-- prints: 3 8
+file "updates.fa"
+entry main
+
+function show(value: Int53): Int53 {
+	call console.log("value", value)
+	return value
+}
+
+function main(): Void {
+	local point: { x: Int53, y: Int53 } = record(1, 2)
+	local %0: Int53 = add(point.x, 2)
+	local %1: Int53 = 8
+	point.x = %0
+	point.y = %1
+	call console.log(point.x, point.y)
+	local %2: Int53 = point.y
+	local %3: Int53 = point.x
+	point.x = %2
+	point.y = %3
+	call console.log(point.x, point.y)
+	local %4: Int53 = call show(point.y)
+	local %5: Int53 = call show(point.x)
+	point.x = %4
+	point.y = %5
+	call console.log(point.x, point.y)
+}

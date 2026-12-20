@@ -35,7 +35,6 @@ try {
 	if (!($caught instanceof $Failure)) {
 		throw $caught;
 	}
-	const other = $caught.value;
 	console.log("never printed");
 }
 

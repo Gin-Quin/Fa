@@ -23,7 +23,6 @@ try {
 		if (!($caught instanceof $Failure)) {
 			throw $caught;
 		}
-		const failure = $caught.value;
 		console.log("never printed");
 	}
 } catch (error) {

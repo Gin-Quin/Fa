@@ -12,7 +12,6 @@ function choose(fails) {
 		if (!($caught instanceof $Failure)) {
 			throw $caught;
 		}
-		const error = $caught.value;
 		return 2;
 	}
 }
@@ -35,7 +34,6 @@ while (true) {
 		if (!($caught instanceof $Failure)) {
 			throw $caught;
 		}
-		const error = $caught.value;
 		console.log("continue from the handler");
 		continue;
 	}
@@ -47,7 +45,6 @@ while (true) {
 		if (!($caught instanceof $Failure)) {
 			throw $caught;
 		}
-		const failure = $caught.value;
 		console.log("break from the handler");
 		break;
 	}

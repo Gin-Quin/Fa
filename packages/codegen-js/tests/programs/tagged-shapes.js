@@ -18,7 +18,6 @@ console.error(`Shape.Labelled(${$quote(label.value)})`);
 const first = describe(circle);
 const second = describe(label);
 const third = describe(point);
-const object = {shape: third};
 const pair = [{...first}, second];
 console.log("{ shape = Shape.Point }", `(Shape.Circle { radius = ${pair[0].radius} }, Shape.Labelled(${$quote(pair[1].value)}))`);
 const present = third;

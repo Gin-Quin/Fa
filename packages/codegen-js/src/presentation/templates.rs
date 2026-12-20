@@ -36,10 +36,7 @@ fn rewrite_expression(expression: &mut Expression) {
 	}
 	if joins_text_and_value(expression) {
 		let mut parts = Vec::new();
-		flatten(
-			mem::replace(expression, Expression::Boolean(false)),
-			&mut parts,
-		);
+		flatten(expression.take(), &mut parts);
 		*expression = Expression::Template(parts);
 		return;
 	}

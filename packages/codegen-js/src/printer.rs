@@ -144,25 +144,34 @@ impl<'program> Printer<'program> {
 	}
 
 	fn place(&self, place: &Place) -> String {
-		let (name, root) = self.root(place.local);
-		let mut text = name.to_owned();
+		format!("{}{}", self.root(place.local).0, self.path(place, 0))
+	}
+
+	fn path(&self, place: &Place, mut skip: usize) -> String {
+		let mut text = String::new();
 		place
-			.resolve_from(root, |record, step| match step {
-				fa_ir::PathStep::Position(position) => {
-					if !inline_data(record.value_type) {
-						text.push_str(&fa_ir::step(record.fields, position - record.offset));
-					}
+			.resolve_from(self.root(place.local).1, |record, step| {
+				if skip > 0 {
+					skip -= 1;
+					return;
 				}
-				fa_ir::PathStep::Index(index) => {
-					text.push('[');
-					match index {
-						fa_ir::Operand::Place(index) => text.push_str(self.local(index.local)),
-						fa_ir::Operand::Constant(fa_ir::Constant::Integer(number)) => {
-							text.push_str(&number.to_string())
+				match step {
+					fa_ir::PathStep::Position(position) => {
+						if !inline_data(record.value_type) {
+							text.push_str(&fa_ir::step(record.fields, position - record.offset));
 						}
-						_ => unreachable!("validated index"),
 					}
-					text.push(']');
+					fa_ir::PathStep::Index(index) => {
+						text.push('[');
+						match index {
+							fa_ir::Operand::Place(index) => text.push_str(self.local(index.local)),
+							fa_ir::Operand::Constant(fa_ir::Constant::Integer(number)) => {
+								text.push_str(&number.to_string())
+							}
+							_ => unreachable!("validated index"),
+						}
+						text.push(']');
+					}
 				}
 			})
 			.expect("validated place");
@@ -302,11 +311,7 @@ impl<'program> Printer<'program> {
 				let value = self.expression(value, CONDITIONAL);
 				self.line(&format!("throw new {FAILURE}({value});"));
 			}
-			Statement::Try {
-				body,
-				error,
-				handler,
-			} => {
+			Statement::Try { body, handler } => {
 				self.fails = true;
 				self.line("try {");
 				self.block(body);
@@ -315,13 +320,6 @@ impl<'program> Printer<'program> {
 				self.line(&format!("if (!({CAUGHT} instanceof {FAILURE})) {{"));
 				self.line(&format!("\tthrow {CAUGHT};"));
 				self.line("}");
-				let keyword = if self.assigned[error.index()] {
-					"let"
-				} else {
-					"const"
-				};
-				let text = format!("{keyword} {} = {CAUGHT}.value;", self.local(*error));
-				self.line(&text);
 				self.statements(handler);
 				self.depth -= 1;
 				self.line("}");
@@ -373,7 +371,13 @@ impl<'program> Printer<'program> {
 	/// The text of an expression, in parentheses when its precedence is below `minimum`.
 	fn expression(&mut self, expression: &Expression, minimum: u8) -> String {
 		let (text, precedence) = match expression {
+			Expression::Caught => (format!("{CAUGHT}.value"), PRIMARY),
 			Expression::Place(place) => (self.place(place), PRIMARY),
+			Expression::Optional { base, place, start } => {
+				let base = self.expression(base, PRIMARY);
+				let path = self.path(place, *start);
+				(format!("{base}?.{}", path.trim_start_matches('.')), PRIMARY)
+			}
 			Expression::Length(place) => (format!("{}.length", self.place(place)), PRIMARY),
 			Expression::Iterate {
 				place,

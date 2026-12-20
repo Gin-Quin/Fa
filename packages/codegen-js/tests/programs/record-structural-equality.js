@@ -15,7 +15,6 @@ same = wide.start !== undefined && line.start.x === wide.start.x;
 const missing = {start: undefined};
 different = missing.start === undefined ? wide.start !== undefined : wide.start === undefined || missing.start.x !== wide.start.x;
 console.log(same, different);
-const empty = {};
 same = true;
 different = false;
 console.log(same, different);

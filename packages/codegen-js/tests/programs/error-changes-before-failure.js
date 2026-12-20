@@ -16,7 +16,6 @@ try {
 	if (!($caught instanceof $Failure)) {
 		throw $caught;
 	}
-	const error = $caught.value;
 	console.log("in the handler:", total, `{ count = ${state.count} }`);
 	total = 3;
 	state.count = 3;

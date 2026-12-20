@@ -33,8 +33,6 @@ second.label = "B";
 compare(first, second);
 first.start.y = NaN;
 compare(first, first);
-const empty = {};
-const other = {};
 const same = true;
 const different = false;
 console.log(same, different);

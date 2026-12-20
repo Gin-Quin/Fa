@@ -1,0 +1,17 @@
+-- prints: ignored
+-- prints: caught 2
+file "errors.fa"
+entry main
+
+function main(): Void {
+	do {
+		throw 1
+	} catch unused: Int53 {
+		call console.log("ignored")
+	}
+	do {
+		throw 2
+	} catch error: Int53 {
+		call console.log("caught", error)
+	}
+}

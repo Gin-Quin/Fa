@@ -5,7 +5,6 @@ try {
 	if (!($caught instanceof $Failure)) {
 		throw $caught;
 	}
-	const error = $caught.value;
 	console.log("never printed");
 }
 

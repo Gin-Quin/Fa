@@ -9,6 +9,8 @@ mod branches;
 mod fold;
 mod templates;
 
+use std::collections::VecDeque;
+
 use fa_ir::{LocalId, Type};
 
 use crate::tree::{Expression, Function, Statement};
@@ -39,6 +41,8 @@ pub struct Presenter<'program> {
 	/// Initializer depth of each pending declaration, updated on each fold or merge.
 	depths: Vec<usize>,
 	reads: Vec<usize>,
+	/// Position from the end of the block. The fold verifies the read is in that block.
+	reader: Vec<usize>,
 	assignments: Vec<usize>,
 	locals: &'program [fa_ir::Local],
 }
@@ -48,6 +52,7 @@ impl<'program> Presenter<'program> {
 		let mut presenter = Presenter {
 			depths: vec![0; function.locals.len()],
 			reads: vec![0; function.locals.len()],
+			reader: vec![0; function.locals.len()],
 			assignments: vec![0; function.locals.len()],
 			locals: &function.locals,
 		};
@@ -56,7 +61,7 @@ impl<'program> Presenter<'program> {
 	}
 
 	fn count(&mut self, statements: &[Statement]) {
-		for statement in statements {
+		for (position, statement) in statements.iter().rev().enumerate() {
 			if let Statement::Declare {
 				local,
 				value: Some(value),
@@ -74,6 +79,7 @@ impl<'program> Presenter<'program> {
 			}
 			for local in reads {
 				self.reads[local.index()] += 1;
+				self.reader[local.index()] = position;
 			}
 			for block in statement.blocks() {
 				self.count(block);
@@ -96,7 +102,19 @@ impl<'program> Presenter<'program> {
 
 	fn block(&mut self, statements: Vec<Statement>) -> Vec<Statement> {
 		let mut presented = Vec::new();
-		for statement in statements {
+		let mut statements = VecDeque::from(statements);
+		while let Some(mut statement) = statements.pop_front() {
+			// A constant reads nothing and has no effects. Fold it straight into its reader.
+			if let Statement::Declare {
+				local,
+				value: Some(value),
+			} = &statement
+				&& value.is_constant()
+				&& let Some(reader) = statements.iter_mut().rev().nth(self.reader[local.index()])
+				&& fold::into(&mut statement, reader, self)
+			{
+				continue;
+			}
 			let statement = self.inner_blocks(statement);
 			self.join(&mut presented, statement);
 		}
@@ -111,8 +129,14 @@ impl<'program> Presenter<'program> {
 		statement
 	}
 
-	fn join(&mut self, presented: &mut Vec<Statement>, statement: Statement) {
-		let mut statement = fold::fold(presented, statement, self);
+	fn join(&mut self, presented: &mut Vec<Statement>, mut statement: Statement) {
+		// A loop reads its condition at every round.
+		while !matches!(statement, Statement::While { .. })
+			&& let Some(previous) = presented.last_mut()
+			&& fold::into(previous, &mut statement, self)
+		{
+			presented.pop();
+		}
 		let merged = presented
 			.last_mut()
 			.and_then(|previous| branches::merge(previous, &mut statement, self));
@@ -125,21 +149,23 @@ impl<'program> Presenter<'program> {
 		}
 	}
 
-	/// A temporary that nobody reads loses its name. Its value stays as a statement when it
-	/// calls or checks something, so that the call still runs.
-	fn drop_unused(&self, statement: Statement) -> Option<Statement> {
-		match statement {
-			Statement::Declare {
-				local,
-				value: Some(value),
-			} if self.temporary(local)
-				&& self.reads[local.index()] == 0
-				&& self.assignments[local.index()] == 0 =>
-			{
-				value.has_effects().then_some(Statement::Expression(value))
+	/// Drop unread constants. A temporary with effects loses only its name.
+	fn drop_unused(&self, mut statement: Statement) -> Option<Statement> {
+		if let Statement::Declare {
+			local,
+			value: Some(value),
+		} = &mut statement
+			&& self.reads[local.index()] == 0
+			&& self.assignments[local.index()] == 0
+		{
+			if !value.contains(Expression::is_seen_call) {
+				return None;
 			}
-			other => Some(other),
+			if self.temporary(*local) {
+				return Some(Statement::Expression(value.take()));
+			}
 		}
+		Some(statement)
 	}
 }
 
@@ -161,7 +187,7 @@ fn while_condition(statement: &mut Statement) {
 		&& else_block.is_empty()
 		&& matches!(then_block.as_slice(), [Statement::Break(target)] if target == label)
 	{
-		*condition = std::mem::replace(test, Expression::Boolean(true)).negated();
+		*condition = test.take().negated();
 		body.remove(0);
 	}
 }

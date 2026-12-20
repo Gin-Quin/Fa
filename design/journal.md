@@ -85,3 +85,29 @@ One difference with the closed set is kept on purpose: where two paths meet, a r
 A literal condition is now decided by the facts like any other: `assert false` and a `while true` without `break` leave the code after them never reached, with no rule of their own.
 
 The workspace passes 709 tests.
+
+## 2026-12-20 — A contract is a condition over values
+
+The owner's report on contracts ([the language](../documentation/functions/contracts.md), [the proposal](contracts.md)) asked for "the most unified, simple and elegant system possible. Above all simple." The [design](checker.md#67-contracts) adds no kind of fact. A clause is a condition like the one of an `if`, written over the parameters and `result`, and it goes through the same four operations of the facts.
+
+| Slice | What it is | Section |
+| --- | --- | --- |
+| `where` | Read like an `assert` in a body that holds the parameters. The body of the function starts from a copy of it. A call proves each clause with the sides of its arguments in place of the parameters. | [5.6](checker.md#56-where) |
+| `ensures` | The same clauses, with one more name, `result`. Each value that the function returns proves them. A call learns them about a new value. | [5.7](checker.md#57-ensures) |
+| `predicate` | A function whose signature keeps the condition of its body. A call gives that condition, in code and in a clause. | [5.8](checker.md#58-predicate) |
+| Remembered tests | A Boolean value and the condition that it is 1 exactly when holds. A saved test narrows where it is tested, and an `or` is kept as written for a callee that asks the same. | [5.9](checker.md#59-a-test-that-the-facts-remember) |
+
+Nothing of a contract reaches the checked program, the IR or an engine: a clause is never run, and a predicate is a function like another. The interpreter still verifies every promise that the checker makes from a clause.
+
+What the slices taught:
+
+- **A rehearsal of a loop and its last walk take the same path.** The first `where` skipped its proof while rehearsing, and the last walk then failed where the rehearsal had passed. Nothing is done differently in a rehearsal, except staying silent.
+- **A predicate is a condition copied at each call, so it has a size.** 18 predicates that each call the one before twice took all the memory of the checker. A call now counts one level of nesting for each part of its condition, and the limit of the nesting is the limit of what a call copies.
+- **A test needs no invalidation.** The documentation drops a saved test at the first write to one of its places. Here a test speaks of values, which never change: the written place names another value and does not get the narrowing, and a copy made before the write keeps it. This is more precise than the documentation and as safe.
+- **A remembered test is a value, so it takes a number.** The values of a signature are its parameters, then `result`, and a call substitutes its arguments by that number. The value of `result` is now drawn before the clauses are read.
+
+Three engineers wrote the slices in turn, and two independent reviews read them: one of the storage, one of the contracts. Neither found a program accepted with a false promise. They found a cost (a join that stated a bound for every pair of places, fixed), and a hole in the language: `where positive(a) == false` was accepted and no call could prove it. A Boolean compared with `true` or `false` now says what the other side tests.
+
+Still out, each at its level: `old`, `new` and `mutates`, clauses on a lambda and on a function type, exported and generic predicates, and what a condition reads besides integers and Booleans (a field, `length`, `is none`).
+
+The workspace passes 727 tests.

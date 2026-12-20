@@ -22,7 +22,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 1 | Sized and ranged integers: `Int8` to `Int32`, `UInt8` to `UInt32`, `Integer<min, max>`, a value accepted where its range fits | Nothing: ranges exist | Landed and reviewed on 2026-12-20 |
 | 2 | Flow facts: conditions, early exits, loops and mutation refine the range of a value. Two tasks: facts in branches, then facts in loops ([design](../checker.md#6-facts-and-contracts)) | Nothing: fewer checks | Landed on 2026-12-20 |
 | 3 | `assert` | A stop that is not an overflow | Landed on 2026-12-20 |
-| 3b | Relations between two values: `i < n`, exact offsets | Nothing | Landed on 2026-12-20 with a closed set of bounds, which the first measure refuses; its storage is being replaced ([section 6.9](../checker.md#69-storage-and-cost)) |
+| 3b | Relations between two values: `i < n`, exact offsets | Nothing | Landed on 2026-12-20: bounds between values, stored as stated ([section 6.9](../checker.md#69-storage-and-cost)) |
 | 3c | Syntax of contracts: `where`, `ensures`, `predicate` in the parser and the formatter | Nothing | Landed on 2026-12-20 |
 | 3d | `where` on the functions of a file, over integers and Booleans: learned by the body, proved at each call | Nothing: a clause is erased | Landed on 2026-12-20 |
 | 3e | `ensures`: proved at each return, learned after a call | Nothing | Landed on 2026-12-20 |

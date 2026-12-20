@@ -1,0 +1,9 @@
+mutable items = [1, 2, 3]
+for index in 0..items.length {
+	items[index] *= 2
+}
+console.log(items)
+-- prints: [2, 4, 6]
+items[-1] = 0
+console.log(items)
+-- prints: [2, 4, 0]

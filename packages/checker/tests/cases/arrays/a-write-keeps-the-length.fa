@@ -1,0 +1,28 @@
+function change = (values: Array<Integer>, index: Integer) => {
+	mutable items = values
+	if 0 <= index and index < items.length {
+		items[index] = 4
+		items[index] += 1
+	}
+	for position in 0..items.length {
+		items[position] *= 2
+	}
+	if items.length > 0 {
+		items[-1] = items[-1] + 1
+	}
+	console.log(items)
+}
+mutable scores = [100, 90, 80]
+scores[1] = 95
+let last = -1
+scores[last] = scores[-1]
+mutable points = [{ x = 1, y = 2 }]
+points[0].x = 4
+points[0] .= { x = points[0].y, y = points[0].x }
+mutable pairs = [(1, 2)]
+pairs[0][1] += 2
+function fromEnd = (offset: Integer<min = -3, max = -1>) => [1, 2, 3][offset]
+function lastTwo = (items: Array<Integer>, offset: Integer<min = -2, max = -1>): Integer
+	where items.length >= 2
+=> items[offset]
+function lastOfEither = (flag: Boolean) => (if flag { [1] } else { [1, 2] })[-1]

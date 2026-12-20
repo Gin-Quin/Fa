@@ -1,0 +1,25 @@
+type Box = { items: Array<Integer> = [] }
+function sum = (items: Array<Integer>): Integer => {
+	mutable total = 0
+	for index in 0..items.length {
+		total += items[index]
+	}
+	total
+}
+function choose = (flag: Boolean) => if flag { [1] } else { [] }
+let rows = [[1, 2], []]
+let box = Box {}
+console.log(sum([]))
+-- prints: 0
+console.log(rows, choose(true), choose(false), box.items == [], [] == [1])
+-- prints: [[1, 2], []] [1] [] true false
+function nested = (flag: Boolean) => if flag { [[]] } else { [[1]] }
+console.log(nested(true), [].length, [] == [])
+-- prints: [[]] 0 true
+function chooseAgain = (flag: Boolean, other: Boolean) => if flag {
+	if other { [] } else { [] }
+} else {
+	[1]
+}
+console.log(chooseAgain(true, false), sum([[]][0]), sum([[]][-1]))
+-- prints: [] 0 0

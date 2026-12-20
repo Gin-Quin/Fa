@@ -1,0 +1,8 @@
+function at = (): Integer<min = 0, max = 0> => {
+	console.log("index")
+	0
+}
+mutable points = [{ x = 1, y = 2 }]
+points[at()].x += 4
+points[at()] .= { x = points[0].y, y = points[0].x }
+console.log(points)

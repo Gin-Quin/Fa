@@ -1,0 +1,7 @@
+mutable items = ["first", "middle", "last"]
+let first = items[0]
+let last = -1
+items[0] = items[last]
+items[last] = first
+console.log(items)
+-- prints: ["last", "middle", "first"]

@@ -1,0 +1,10 @@
+mutable box = { items = [1] }
+box.items[0] = 2 -- error: E-LEVEL-1
+if box.items.length > 0 {
+	box.items[0] = 2 -- error: E-LEVEL-1
+}
+let index = 0
+mutable pair = ([1], true)
+pair[0][index] = 1 -- error: E-LEVEL-1
+mutable grid = [[1]]
+grid[0][0] = 2 -- error: E-LEVEL-1

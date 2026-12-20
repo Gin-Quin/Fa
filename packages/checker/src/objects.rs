@@ -5,10 +5,11 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, Field, FieldPath, Kind, MAXIMUM_DEPTH, ObjectId, ObjectPart, Type,
+	Expression, ExpressionKind, Field, FieldPath, Kind, MAXIMUM_DEPTH, ObjectId, ObjectPart,
+	PathStep, Statement, Type,
 };
 use crate::codes;
-use crate::scopes::{Body, Rehearsal, ReturnRule};
+use crate::scopes::{Body, LocalKind, Rehearsal, ReturnRule};
 use crate::syntax::{self, Member, Step, View, later};
 use crate::values::{Effects, Value, Wants};
 
@@ -341,14 +342,14 @@ impl<'tree> Checker<'tree> {
 				valid = false;
 				continue;
 			}
-			let mut path = vec![(source.value_type(), from)];
+			let mut path = vec![PathStep::Field(source.value_type(), from)];
 			let known = Field::find(literal.known(), &name);
 			let to = match known.map(|(to, known)| (to, known.value_type)) {
 				Some((to, expected)) => {
 					let read = self.field_at(source.clone(), object, from, span);
 					match self.typed(body, read, Wants::Type(expected), false) {
 						Some(read) if read.value_type() != field.value_type => {
-							path.push((field.value_type, 0));
+							path.push(PathStep::Field(field.value_type, 0));
 						}
 						Some(_) => {}
 						None => valid = false,
@@ -579,37 +580,68 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Each step from the root of an assigned place must be writable.
-	pub fn writable_path(&mut self, expression: &Expression) -> Option<FieldPath> {
-		match &expression.kind {
+	pub fn writable_path(
+		&mut self,
+		body: &mut Body<'tree>,
+		expression: &mut Expression,
+		declarations: &mut Vec<Statement>,
+	) -> Option<FieldPath> {
+		match &mut expression.kind {
 			ExpressionKind::Local(_) => Some(Vec::new()),
-			ExpressionKind::Index { .. } | ExpressionKind::Length(_) => {
-				self.later(
-					later("assignment to an array item or length", 1),
-					expression.span,
-				);
+			ExpressionKind::Length(_) => {
+				self.later(later("assignment to an array length", 1), expression.span);
 				None
 			}
-			ExpressionKind::Field { object, field } => {
-				let mut path = self.writable_path(object)?;
-				if let Type::Object(id) = object.value_type
-					&& let member = &self.types.fields(id)[*field]
-					&& member.readonly
-				{
-					self.error(
-						codes::READONLY_FIELD,
-						format!(
-							"The field `{}` is readonly: give it a value in the literal",
-							member.name
-						),
-						expression.span,
-					);
-					return None;
+			ExpressionKind::Index { array, index } => {
+				let mut path = self.writable_path(body, array, declarations)?;
+				// The read of a compound assignment and every write of an update share this index.
+				let stable = match index.kind {
+					ExpressionKind::Integer(_) => true,
+					ExpressionKind::Local(local) => body.local(local)?.kind != LocalKind::Mutable,
+					_ => false,
+				};
+				if !stable {
+					let local = body.temporary(index.span, index.value_type)?;
+					let held = Expression {
+						kind: ExpressionKind::Local(local),
+						..**index
+					};
+					let value = std::mem::replace(index.as_mut(), held);
+					declarations.push(Statement::Declare { local, value });
 				}
-				path.push((object.value_type, *field));
+				path.push(PathStep::Index(index.clone()));
+				Some(path)
+			}
+			ExpressionKind::Field { object, field } => {
+				let mut path = self.writable_path(body, object, declarations)?;
+				path.push(self.writable_field(object.value_type, *field, expression.span)?);
 				Some(path)
 			}
 			_ => None,
 		}
+	}
+
+	pub fn writable_field(
+		&mut self,
+		object: Type,
+		field: usize,
+		span: SourceSpan,
+	) -> Option<PathStep> {
+		if let Type::Object(id) = object
+			&& let member = &self.types.fields(id)[field]
+			&& member.readonly
+		{
+			self.error(
+				codes::READONLY_FIELD,
+				format!(
+					"The field `{}` is readonly: give it a value in the literal",
+					member.name
+				),
+				span,
+			);
+			return None;
+		}
+		Some(PathStep::Field(object, field))
 	}
 
 	/// A local can shadow the name of a type in a qualified member.

@@ -152,7 +152,7 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 		accepts_void: bool,
 	) -> Option<Value> {
-		let value = match wants.value() {
+		let mut value = match wants.value() {
 			Wants::Type(expected)
 				if self.types.alternative(expected, Kind::Object).is_some()
 					&& self
@@ -183,6 +183,20 @@ impl<'tree> Checker<'tree> {
 		{
 			let returned = value.saved(self, &mut body.facts, expected);
 			self.prove_guarantees(body, Some(returned), value.span());
+		}
+		if let Wants::Type(expected) = wants.value()
+			&& self.types.needs_item_type(value.value_type())
+		{
+			// A store supplies a type even when the value came from an indexed expression.
+			let target = self
+				.types
+				.alternative_for(expected, value.value_type())
+				.unwrap_or(expected);
+			let span = value.span();
+			let effects = value.effects;
+			let block = value.into_block();
+			value = Value::new(ExpressionKind::Do(block.block), target, span)
+				.with(block.interval, effects);
 		}
 		Some(value)
 	}

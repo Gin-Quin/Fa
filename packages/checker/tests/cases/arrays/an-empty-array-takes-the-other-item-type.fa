@@ -1,0 +1,12 @@
+type Box = { items: Array<Integer> = [] }
+function count = (items: Array<Integer>) => items.length
+function choose = (flag: Boolean) => if flag { [] } else { [1] }
+let rows = [[1, 2], []]
+let box = Box {}
+console.log(count([]), choose(false) == [], [] == box.items, rows)
+function fallback = (flag: Boolean) => (if flag { [] } else { none }) ?? [1]
+console.log(fallback(true))
+let independent = [[1], do {
+	console.log([] == ["a"])
+	[]
+}]

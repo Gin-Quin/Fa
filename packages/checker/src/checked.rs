@@ -341,7 +341,7 @@ impl Types {
 		numbers: fn(Type, Type) -> bool,
 	) -> bool {
 		match (expected, given) {
-			_ if expected == given => true,
+			_ if expected == given || given == Type::Never => true,
 			(_, Type::Union(union)) => self
 				.alternatives(union)
 				.iter()
@@ -494,6 +494,18 @@ impl Types {
 
 	pub fn item_type(&self, array: ArrayId) -> Type {
 		self.arrays[array.0 as usize]
+	}
+
+	pub fn array_item(&self, value_type: Type) -> Option<Type> {
+		let Type::Array(id) = self.alternative(value_type, Kind::Tuple)? else {
+			return None;
+		};
+		Some(self.item_type(id))
+	}
+
+	pub fn needs_item_type(&self, value_type: Type) -> bool {
+		self.array_item(value_type)
+			.is_some_and(|item| item == Type::Never || self.needs_item_type(item))
 	}
 
 	/// The identifier of the object type with these fields, in this order.
@@ -663,8 +675,14 @@ pub struct Block {
 	pub result: Option<Box<Expression>>,
 }
 
-/// Each step selects a field of an alternative, including a member's data.
-pub type FieldPath = Vec<(Type, usize)>;
+/// An assignment or spread selects fields, member data and proven items in order.
+pub type FieldPath = Vec<PathStep>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PathStep {
+	Field(Type, usize),
+	Index(Box<Expression>),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Statement {
@@ -673,8 +691,7 @@ pub enum Statement {
 		local: LocalId,
 		value: Expression,
 	},
-	/// Replaces the place: the local itself for an empty path, else the field that each position
-	/// selects in turn.
+	/// Replaces the place, the local itself for an empty path.
 	Assign {
 		local: LocalId,
 		path: FieldPath,

@@ -67,7 +67,8 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 17b | Enumerations in the checker and the lowering | Nothing | Implemented on 2026-12-20 in the [checker](../checker.md#522-enumerations) and [lowering](../lowering.md#3-expressions) |
 | 18a | Arrays in the IR and the engines | `Array<T>`, `array`, `length`, proven index steps, equality and printing | Landed on 2026-12-20 in the [IR and interpreter](../intermediate-representation.md#arrays) and [JavaScript](../javascript-output.md#arrays) |
 | 18b1 | Arrays in the checker and the lowering | Types, literals, lengths, proven reads, equality and printing | Implemented on 2026-12-20 in the [checker](../checker.md#524-arrays) and [lowering](../lowering.md#3-expressions) |
-| 18b2 | Array access and update | Item assignment, negative indices, `get` and an unproven index that throws `IndexError` | |
+| 18b2 | Array access and update | Proven item assignment, negative indices and empty literals | Implemented on 2026-12-20 in the [checker](../checker.md#524-arrays) and [lowering](../lowering.md#3-expressions) |
+| 18b3 | Array access after row 16 | `get` and an unproven index that throws `IndexError` on a read or assignment | |
 | 19 | `for` over an array | Nothing: an index loop | |
 | 20 | Arrays, part 2: `push`, `pop`, `insert`, slicing, `while let` | Built-in array operations | |
 | 21 | `Range` values | Nothing: a built-in record | |

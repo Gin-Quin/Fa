@@ -1,0 +1,31 @@
+function at = (): Integer<min = 0, max = 0> => {
+	console.log("index")
+	0
+}
+function give = (): Integer => {
+	console.log("value")
+	4
+}
+mutable points = [{ x = 1, y = 2 }]
+points[at()].x += give()
+-- prints: index
+-- prints: value
+points[at()] .= { x = give(), y = points[0].x }
+-- prints: index
+-- prints: value
+console.log(points)
+-- prints: [{ x = 4, y = 5 }]
+mutable index = 0
+mutable items = [1, 2]
+items[index] = do {
+	index = 1
+	3
+}
+console.log(items, [give()][-1])
+-- prints: value
+-- prints: [3, 2] 4
+console.log(items[do {
+	items = []
+	-1
+}])
+-- prints: 2

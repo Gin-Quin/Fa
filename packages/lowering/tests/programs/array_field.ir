@@ -1,0 +1,20 @@
+file "array_field.fa"
+entry %entry
+
+function at(): Integer<0, 0> {
+	call console.log("index")
+	return 0
+}
+
+function %entry(): Void {
+	local %0: { x: Int53, y: Int53 } = record(1, 2)
+	local points: Array<{ x: Int53, y: Int53 }> = array(%0)
+	local %1: Integer<0, 0> = call at()
+	points[%1].x = add(points[%1].x, 4) or stop "Integer" at 6:1
+	local %2: Integer<0, 0> = call at()
+	local %3: Int53 = points[0].y
+	local %4: Int53 = points[0].x
+	points[%2].x = %3
+	points[%2].y = %4
+	call console.log(points)
+}

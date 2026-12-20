@@ -433,7 +433,9 @@ impl<'tree> Checker<'tree> {
 				}
 				(!is_missing).then_some(expected)
 			}
-			(Some(block), ResultState::Pending) => self.inferred(&body, block.value_type),
+			(Some(block), ResultState::Pending) => self
+				.inferred(&body, block.value_type)
+				.and_then(|result| self.inferred_type(result, self.span(body_index))),
 		};
 		if result.is_some() {
 			self.report_unused(&body);

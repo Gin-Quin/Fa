@@ -1,0 +1,35 @@
+let fixed = [1]
+fixed[0] = 2 -- error: E-DECL-4
+function change = (items: Array<Integer>, other: Array<Integer>, index: Integer) => {
+	items[0] = 2 -- error: E-DECL-4
+	mutable values = items
+	mutable different = other
+	values[index] = 1 -- error: E-LEVEL-1
+	values[-1] = 1 -- error: E-LEVEL-1
+	if 0 <= index and index < values.length {
+		different[index] = 2 -- error: E-LEVEL-1
+		values = other
+		values[index] = 2 -- error: E-LEVEL-1
+	}
+}
+type Point = { readonly x: Integer }
+mutable points = [Point { x = 2 }]
+points[0].x = 1 -- error: E-OBJ-10
+points[0] .= { x = 3 } -- error: E-OBJ-10
+mutable scores = [1]
+scores[0] = "one" -- error: E-TYPE-1
+scores[1] = 0 -- error: CL060
+scores[-2] = 1 -- error: CL060
+console.log([][-1]) -- error: CL060
+scores[0] = do { -- error: E-LEVEL-1
+	scores = []
+	2
+}
+mutable again = [1]
+again[do { -- error: E-LEVEL-1
+	again = []
+	0
+}] += 1
+type Holder = { readonly point: Point }
+mutable holders = [Holder { point = { x = 1 } }]
+holders[0].point.x = 2 -- error: E-OBJ-10

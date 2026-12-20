@@ -1,0 +1,3 @@
+mutable items = [10, 20]
+items[-1] = 0
+console.log(items[-1])

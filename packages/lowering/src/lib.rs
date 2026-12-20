@@ -61,6 +61,7 @@ impl Context<'_> {
 			names: HashMap::new(),
 			locals: Vec::new(),
 			bindings: HashMap::new(),
+			empty_item: fa_ir::Type::None,
 			temporary_count: 0,
 			label_count: 0,
 			enclosing: Enclosing {
@@ -96,6 +97,8 @@ struct Builder<'source> {
 	names: HashMap<&'source str, usize>,
 	locals: Vec<Local>,
 	bindings: HashMap<checked::LocalId, Place>,
+	/// Representation of an uninhabited item in the current expression.
+	empty_item: fa_ir::Type,
 	temporary_count: usize,
 	label_count: u32,
 	enclosing: Enclosing,
@@ -183,7 +186,11 @@ impl Builder<'_> {
 				fa_ir::Type::union(alternatives)
 			}
 			Type::Array(id) => {
-				fa_ir::Type::Array(Box::new(self.value_type(self.context.types.item_type(id))))
+				let item = match self.context.types.item_type(id) {
+					Type::Never => self.empty_item.clone(),
+					item => self.value_type(item),
+				};
+				fa_ir::Type::Array(Box::new(item))
 			}
 			Type::Object(object) => {
 				let fields = self.context.types.fields(object).iter();
@@ -616,13 +623,60 @@ impl Builder<'_> {
 		self.operand(expression)
 	}
 
+	/// An empty array has no item to convert. Use the item type of the accepting
+	/// array throughout this operand, including any temporary that holds it.
+	fn with_item_type<R>(
+		&mut self,
+		mut given: Type,
+		expected: &fa_ir::Type,
+		lower: impl FnOnce(&mut Self) -> R,
+	) -> R {
+		let mut target = expected;
+		while let Some(source_item) = self.context.types.array_item(given) {
+			let Some((_, item)) = target.array() else {
+				break;
+			};
+			if source_item == Type::Never {
+				let previous = mem::replace(&mut self.empty_item, item.clone());
+				let result = lower(self);
+				self.empty_item = previous;
+				return result;
+			}
+			given = source_item;
+			target = item;
+		}
+		lower(self)
+	}
+
 	fn expression(&mut self, expression: &Expression, destination: Destination) -> Operand {
-		use ExpressionKind::*;
+		let given = expression.value_type;
+		if self.context.types.needs_item_type(given) {
+			if let Destination::Assign(place) = &destination {
+				let target = self.place_type(place).clone();
+				return self.with_item_type(given, &target, |builder| {
+					builder.assign_expression(expression, destination)
+				});
+			}
+			return self.assign_expression(expression, destination);
+		}
+		// An independent expression cannot inherit the surrounding array's item type.
+		let previous = mem::replace(&mut self.empty_item, fa_ir::Type::None);
+		let result = self.assign_expression(expression, destination);
+		self.empty_item = previous;
+		result
+	}
+
+	fn assign_expression(&mut self, expression: &Expression, destination: Destination) -> Operand {
 		// A later step of the expression can still read the old value.
 		if matches!(destination, Destination::Assign(_)) && multiple_writes(&expression.kind) {
-			let operand = self.operand(expression);
+			let operand = self.lower_expression(expression, Destination::Operand);
 			return self.write(destination, expression.value_type, Value::Use(operand));
 		}
+		self.lower_expression(expression, destination)
+	}
+
+	fn lower_expression(&mut self, expression: &Expression, destination: Destination) -> Operand {
+		use ExpressionKind::*;
 		let value = match &expression.kind {
 			Integer(number) => Value::Use(Operand::Constant(Constant::Integer(*number))),
 			Float(bits) => Value::Use(Operand::Constant(Constant::Float64(fa_ir::Float64::new(
@@ -662,7 +716,11 @@ impl Builder<'_> {
 				data.as_ref().map(|value| self.operand(value)),
 			),
 			Object(fields) => self.record(fields),
-			Array(items) => Value::Array(self.operands(items, false)),
+			Array(items) => Value::Array(self.operands(
+				items,
+				false,
+				self.context.types.array_item(expression.value_type),
+			)),
 			Length(array) => unary(UnaryOperator::Length, self.operand(array)),
 			Field { .. } | Index { .. } => Value::Use(Operand::Place(self.place(expression))),
 			Call { callee, arguments } => Value::Call(self.call(*callee, arguments)),
@@ -686,10 +744,7 @@ impl Builder<'_> {
 				self.conditional(condition, then_block, else_block.as_ref(), Some(local));
 				return Operand::Place(local.into());
 			}
-			Do(block) => {
-				let result = self.statements(block, Some(destination));
-				return result.expect("a `do` with a value ends with its result");
-			}
+			Do(block) => return self.do_value(block, destination, expression.value_type),
 			Loop { body } => {
 				let local = self.result(destination, expression.value_type);
 				self.repetition(Option::None, body, Some(local));
@@ -698,6 +753,21 @@ impl Builder<'_> {
 			Throw(_) => unreachable!("a `throw` gives no value: `evaluate` writes it"),
 		};
 		self.write(destination, expression.value_type, value)
+	}
+
+	fn do_value(
+		&mut self,
+		block: &checked::Block,
+		destination: Destination,
+		value_type: Type,
+	) -> Operand {
+		let result = block
+			.result
+			.as_ref()
+			.expect("a `do` with a value ends with its result");
+		self.with_item_type(result.value_type, &self.value_type(value_type), |builder| {
+			builder.statements(block, Some(destination)).unwrap()
+		})
 	}
 
 	fn integer_conversion(
@@ -782,9 +852,12 @@ impl Builder<'_> {
 		Value::Record(operands.into_iter().map(|(_, operand)| operand).collect())
 	}
 
-	fn path(&self, mut place: Place, path: &checked::FieldPath) -> Place {
-		for &(object, field) in path {
-			self.select(&mut place, object, field);
+	fn path(&mut self, mut place: Place, path: &checked::FieldPath) -> Place {
+		for step in path {
+			match step {
+				checked::PathStep::Field(object, field) => self.select(&mut place, *object, *field),
+				checked::PathStep::Index(index) => self.index(&mut place, index),
+			}
 		}
 		place
 	}
@@ -801,6 +874,18 @@ impl Builder<'_> {
 		place.push_field(record.offset + field);
 	}
 
+	fn index(&mut self, place: &mut Place, index: &Expression) {
+		let mut operand = self.operand(index);
+		if matches!(&operand, Operand::Place(place) if !place.path.is_empty()) {
+			operand = self.write(
+				Destination::Temporary,
+				index.value_type,
+				Value::Use(operand),
+			);
+		}
+		place.path.push(PathStep::Index(operand));
+	}
+
 	/// The place that a read selects: a field or item of a local, read where it is, even
 	/// through a union narrowed to a record, or else a field of a temporary.
 	fn place(&mut self, expression: &Expression) -> Place {
@@ -815,15 +900,7 @@ impl Builder<'_> {
 				let Operand::Place(mut place) = self.before(array, [index.as_ref()]) else {
 					unreachable!("an array is never a constant")
 				};
-				let mut operand = self.operand(index);
-				if matches!(&operand, Operand::Place(place) if !place.path.is_empty()) {
-					operand = self.write(
-						Destination::Temporary,
-						index.value_type,
-						Value::Use(operand),
-					);
-				}
-				place.path.push(PathStep::Index(operand));
+				self.index(&mut place, index);
 				place
 			}
 			_ => match self.expression(expression, Destination::Temporary) {
@@ -873,14 +950,27 @@ impl Builder<'_> {
 			checked::Callee::Builtin(ConsoleLog) => Callee::Builtin(fa_ir::Builtin::ConsoleLog),
 			checked::Callee::Builtin(ConsoleError) => Callee::Builtin(fa_ir::Builtin::ConsoleError),
 		};
-		let arguments = self.operands(arguments, matches!(callee, Callee::Builtin(_)));
+		let arguments = self.operands(arguments, matches!(callee, Callee::Builtin(_)), None);
 		Call { callee, arguments }
 	}
 
-	fn operands(&mut self, mut remaining: &[Expression], printed: bool) -> Vec<Operand> {
+	fn operands(
+		&mut self,
+		mut remaining: &[Expression],
+		printed: bool,
+		item: Option<Type>,
+	) -> Vec<Operand> {
 		let mut arguments = Vec::with_capacity(remaining.len());
 		while let Some((first, rest)) = remaining.split_first() {
-			let operand = self.before(first, rest);
+			let operand = if let Some(expected) = item
+				&& self.context.types.needs_item_type(first.value_type)
+			{
+				self.with_item_type(first.value_type, &self.value_type(expected), |builder| {
+					builder.before(first, rest)
+				})
+			} else {
+				self.before(first, rest)
+			};
 			arguments.push(if printed {
 				self.printed(first.value_type, operand)
 			} else {
@@ -923,7 +1013,9 @@ impl Builder<'_> {
 		destination: Destination,
 		value_type: Type,
 	) -> Operand {
-		let left = self.operand(left);
+		let left = self.with_item_type(left.value_type, &self.value_type(value_type), |builder| {
+			builder.operand(left)
+		});
 		let absent = binary(
 			BinaryOperator::Equal,
 			left.clone(),

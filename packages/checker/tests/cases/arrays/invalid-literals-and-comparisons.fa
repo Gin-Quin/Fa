@@ -6,3 +6,6 @@ let compare = [1] == ["x"] -- error: E-CMP-1
 type Conflict = Tuple<Integer, String> | Array<Integer> -- error: TY040
 type Two = Array<Int8> | Array<Integer> -- error: TY040
 let missing = [console.log("void")] -- error: E-DECL-9
+let nested = [[]] -- error: CL001
+let box = { items = [] } -- error: CL001
+function emptyResult = () => [] -- error: CL001

@@ -1,0 +1,7 @@
+let numbers = [10, 20, 30]
+let first = numbers[0]
+mutable scores = [100, 90, 80]
+scores[1] = 95
+let last = numbers[-1]
+console.log(first, scores, last)
+-- prints: 10 [100, 95, 80] 30

@@ -1,0 +1,18 @@
+file "array_double.fa"
+entry %entry
+
+function %entry(): Void {
+	local items: Array<Int53> = array(1, 2, 3)
+	local index: Int53 = 0
+	local %0: Int53 = length(items)
+	loop @0 {
+		local %1: Boolean = less(index, %0)
+		local %2: Boolean = not(%1)
+		if %2 {
+			break @0
+		}
+		items[index] = multiply(items[index], 2) or stop "Integer" at 3:2
+		index = add(index, 1)
+	}
+	call console.log(items)
+}

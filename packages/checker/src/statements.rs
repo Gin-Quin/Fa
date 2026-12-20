@@ -10,7 +10,7 @@ use crate::checked::{
 	IntegerBase, LocalId, Range, Statement, TaggedId, Type,
 };
 use crate::codes;
-use crate::facts::{Condition, Facts, Side};
+use crate::facts::{Condition, Facts, Origin, Side};
 use crate::intervals::Interval;
 use crate::scopes::{Body, BreakValue, Jumps, LocalKind, Rehearsal, ReturnRule, gather};
 use crate::syntax::{self, View, later};
@@ -679,7 +679,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let value_type = match written {
 			Some(written) => written?,
-			None => match value.value_type() {
+			None => match self.inferred_type(value.value_type(), value.span())? {
 				Type::Tagged(id) => self.types.tagged(id).union,
 				other => other,
 			},
@@ -697,11 +697,55 @@ fn assignment<'tree>(
 	value: usize,
 ) -> Checked {
 	let is_update = operator == Some(CompoundOperator::Update);
-	let mut place = assigned_place(checker, body, target, is_update);
-	if is_update {
-		let span = checker.span(index);
-		return update(checker, body, place?, value, span);
+	let mut declarations = Vec::new();
+	let place = assigned_place(checker, body, target, is_update, &mut declarations);
+	let length = place
+		.as_ref()
+		.and_then(|place| place.length.map(|origin| (place.local, origin)));
+	let effects = place
+		.as_ref()
+		.and_then(|place| place.read.as_ref())
+		.map_or(Effects::NONE, |read| read.effects);
+	let span = checker.span(index);
+	let (statement, assigned) = if is_update {
+		update(checker, body, place?, value, span)?
+	} else {
+		assign_value(checker, body, place, target, operator, value)?
+	};
+	// An index proof belongs to the array read before the index and the value.
+	if let Some((local, origin)) = length
+		&& body.facts.read(local)?.origin != Some(origin)
+	{
+		checker.later(later("replacing an array while assigning an item", 3), span);
+		return None;
 	}
+	let effects = effects.then(assigned);
+	if declarations.is_empty() {
+		return Some((statement, effects));
+	}
+	declarations.push(statement);
+	Some((statement_block(declarations, span), effects))
+}
+
+fn statement_block(statements: Vec<Statement>, span: SourceSpan) -> Statement {
+	Statement::Expression(Expression {
+		kind: ExpressionKind::Do(Block {
+			statements,
+			result: None,
+		}),
+		value_type: Type::Void,
+		span,
+	})
+}
+
+fn assign_value<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	mut place: Option<AssignedPlace>,
+	target: usize,
+	operator: Option<CompoundOperator>,
+	value: usize,
+) -> Checked {
 	let wants = place
 		.as_ref()
 		.map_or(Wants::Value, |place| Wants::Type(place.value_type));
@@ -725,7 +769,7 @@ fn assignment<'tree>(
 		value_type,
 		..
 	} = place?;
-	// a field has no fact
+	// A field or item write leaves the root facts intact.
 	if path.is_empty() {
 		// A union position determines which patterns are possible. A failed store
 		// must leave every position possible on the next round of a loop.
@@ -764,14 +808,18 @@ fn update<'tree>(
 	let View::Object(members) = syntax::view(checker.tree, value) else {
 		return None;
 	};
-	let (target, object) = checker.object_of(place.read?, ".=")?;
+	let Type::Object(object) = place.value_type else {
+		unreachable!("an update requires an object")
+	};
 	checker.nested(span, 1, |checker| {
 		let fields = checker.updated_fields(body, object, members)?;
 		let paths: Vec<_> = fields
 			.iter()
 			.map(|(position, value)| {
-				let field = checker.field_at(target.clone(), object, *position, value.span());
-				checker.writable_path(&field.expression)
+				let step = checker.writable_field(Type::Object(object), *position, value.span())?;
+				let mut path = place.path.clone();
+				path.push(step);
+				Some(path)
 			})
 			.collect();
 		let paths: Vec<_> = paths.into_iter().collect::<Option<_>>()?;
@@ -796,25 +844,18 @@ fn update<'tree>(
 			});
 		}
 		statements.append(&mut assignments);
-		let kind = ExpressionKind::Do(Block {
-			statements,
-			result: None,
-		});
-		let update = Expression {
-			kind,
-			value_type: Type::Void,
-			span,
-		};
-		Some((Statement::Expression(update), effects))
+		Some((statement_block(statements, span), effects))
 	})
 }
 
-/// What an assignment changes: a `mutable` local, or a field below one.
+/// What an assignment changes: a `mutable` local, or a field or item below one.
 struct AssignedPlace {
 	local: LocalId,
 	path: FieldPath,
+	/// The identity of the root array’s length before checking the target.
+	length: Option<Origin>,
 	value_type: Type,
-	/// The read of a field, which a compound assignment and an update use.
+	/// A compound assignment reads the place before evaluating its right side.
 	read: Option<Value>,
 }
 
@@ -832,7 +873,7 @@ fn arithmetic_operator(operator: CompoundOperator) -> ArithmeticOperator {
 	}
 }
 
-/// The place that an assignment changes: a `mutable` local, or a field below one, since
+/// The place that an assignment changes: a `mutable` local, or a field or item below one, since
 /// immutability is deep. An update assigns fields of its target. A local without type is
 /// silent.
 fn assigned_place<'tree>(
@@ -840,6 +881,7 @@ fn assigned_place<'tree>(
 	body: &mut Body<'tree>,
 	target: usize,
 	is_update: bool,
+	declarations: &mut Vec<Statement>,
 ) -> Option<AssignedPlace> {
 	let span = checker.span(target);
 	let root = syntax::place_root(checker.tree, target);
@@ -887,16 +929,25 @@ fn assigned_place<'tree>(
 			return Some(AssignedPlace {
 				local,
 				path: Vec::new(),
+				length: None,
 				value_type,
 				read: None,
 			});
 		}
 		(LocalKind::Mutable, true) => {
-			let read = checker.operand(body, target, Wants::Operand)?;
-			let path = checker.writable_path(&read.expression)?;
+			let length = match value_type {
+				Type::Array(_) => body.facts.read(local)?.origin,
+				_ => None,
+			};
+			let mut read = checker.operand(body, target, Wants::Operand)?;
+			if is_update {
+				read = checker.object_of(read, ".=")?.0;
+			}
+			let path = checker.writable_path(body, &mut read.expression, declarations)?;
 			return Some(AssignedPlace {
 				local,
 				path,
+				length,
 				value_type: read.value_type(),
 				read: Some(read),
 			});

@@ -19,7 +19,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 
 | # | Slice | New in the IR | State |
 | --- | --- | --- | --- |
-| 1 | Sized and ranged integers: `Int8` to `Int32`, `UInt8` to `UInt32`, `Integer<min, max>`, a value accepted where its range fits | Nothing: ranges exist | |
+| 1 | Sized and ranged integers: `Int8` to `Int32`, `UInt8` to `UInt32`, `Integer<min, max>`, a value accepted where its range fits | Nothing: ranges exist |Landed on 2026-12-20, in review |
 | 2 | Flow facts: conditions, early exits, loops and mutation refine the range of a value | Nothing: fewer checks | |
 | 3 | `assert` | A stop that is not an overflow | |
 | 4 | `for` over a range | Nothing: a `loop` | |

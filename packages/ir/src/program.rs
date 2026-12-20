@@ -83,13 +83,12 @@ pub enum Type {
 }
 
 impl Type {
-	/// Whether a value of the type `source` goes where `self` is expected without an operation:
-	/// the same type, or an integer whose range is inside the expected one.
+	/// Whether a value of the type `source` goes where `self` is expected: the same type, or any
+	/// integer where an integer is expected. When the range expected is not wider, the checker
+	/// proved that the value is inside it, and the interpreter verifies it. A constant is exact
+	/// and is checked against the range instead.
 	pub fn accepts(self, source: Type) -> bool {
-		match (self, source) {
-			(Type::Integer(expected), Type::Integer(given)) => expected.includes(given),
-			_ => self == source,
-		}
+		matches!((self, source), (Type::Integer(_), Type::Integer(_))) || self == source
 	}
 }
 

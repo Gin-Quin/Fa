@@ -27,7 +27,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 
 A local enters the IR when its declaration is lowered. A declaration that the checker removed because it can never run gives none.
 
-The type of a declared local can be wider than the type of its value: `let wide: Int16 = a`, with `a: Int8`, copies `a` into an `Int16`, which the IR accepts. The type of an arithmetic expression is the type the checker checked its result against, so its temporary or the local that receives it has that range, and an intermediate result is an `Int53` or an `Int64`.
+The type of a declared local can differ from the range of its value: `let wide: Int16 = a`, with `a: Int8`, copies `a` into an `Int16`, and `let small: Integer<min = 0, max = 10> = five` copies an `Integer` that the checker knows to be 5. The IR accepts both: a narrower type holds the [proof of the checker](intermediate-representation.md#23-types), which the interpreter verifies. The type of an arithmetic expression is the type the checker checked its result against, so its temporary or the local that receives it has that range, and an intermediate result is an `Int53` or an `Int64`.
 
 ## 3. Expressions
 

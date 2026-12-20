@@ -1,0 +1,18 @@
+-- prints: 5 7
+file "main.fa"
+entry main
+
+function main(): Void {
+	local first: UInt8 = call five()
+	local second: Integer<0, 10> = call seven()
+	call console.log(first, second)
+}
+
+function five(): UInt8 {
+	local value: Int53 = 5
+	return value
+}
+
+function seven(): Int53 {
+	return 7
+}

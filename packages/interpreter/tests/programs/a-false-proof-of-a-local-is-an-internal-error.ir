@@ -1,0 +1,12 @@
+-- prints: before
+-- exit: 70
+-- stderr: internal error: 11 is outside Integer<0, 10> (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local eleven: Int53 = 11
+	call console.log("before")
+	local small: Integer<0, 10> = eleven
+	call console.log("after")
+}

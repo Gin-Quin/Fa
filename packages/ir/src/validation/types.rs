@@ -25,7 +25,7 @@ impl Validator<'_, '_> {
 			None => result == Type::Void,
 			Some(operand) => {
 				let given = self.operand(operand);
-				result != Type::Void && given.is_none_or(|given| result.accepts(given))
+				result != Type::Void && given.is_none_or(|given| fits(result, given, Some(operand)))
 			}
 		};
 		if !valid {
@@ -80,7 +80,7 @@ impl Validator<'_, '_> {
 		for (index, argument) in arguments.iter().enumerate() {
 			if let Some(given) = self.operand(argument)
 				&& let Some(parameter) = parameters.and_then(|parameters| parameters.get(index))
-				&& !parameter.value_type.accepts(given)
+				&& !fits(parameter.value_type, given, Some(argument))
 			{
 				self.report(
 					Rule::CallArguments,
@@ -121,8 +121,12 @@ impl Validator<'_, '_> {
 				self.operation(result, overflow, target)
 			}
 		};
+		let operand = match value {
+			Value::Use(operand) => Some(operand),
+			_ => None,
+		};
 		if let (Some(target), Some(result)) = (target, result)
-			&& !target.accepts(result)
+			&& !fits(target, result, operand)
 		{
 			self.report(
 				Rule::ResultType,
@@ -210,6 +214,17 @@ impl Validator<'_, '_> {
 enum Output {
 	Arithmetic,
 	Exact(Type),
+}
+
+/// Whether a value of the type `given`, read from `operand`, goes where `expected` is expected. An
+/// integer constant must be inside the range; any other value follows `Type::accepts`.
+fn fits(expected: Type, given: Type, operand: Option<&Operand>) -> bool {
+	match (expected, operand) {
+		(Type::Integer(range), Some(Operand::Constant(Constant::Integer(value)))) => {
+			range.contains(*value)
+		}
+		_ => expected.accepts(given),
+	}
 }
 
 fn integer(value_type: Type) -> bool {

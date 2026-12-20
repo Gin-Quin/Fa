@@ -1,0 +1,12 @@
+-- prints: 5
+file "main.fa"
+entry main
+
+function main(): Void {
+	local five: Int53 = 5
+	call show(five)
+}
+
+function show(value: Int8): Void {
+	call console.log(value)
+}

@@ -1,0 +1,11 @@
+-- prints: 5 5
+file "main.fa"
+entry main
+
+function main(): Void {
+	local five: Int53 = 5
+	local small: Integer<0, 10> = five
+	local other: Integer<0, 10> = 0
+	other = five
+	call console.log(small, other)
+}

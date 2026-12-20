@@ -1,0 +1,16 @@
+-- The checker knows the exact value of `five`, so it fits types narrower than `Integer`.
+function show = (value: Int8) => console.log(value)
+
+function seven = (): UInt8 => {
+	let value = 7
+	value
+}
+
+let five = 5
+let small: Integer<min = 0, max = 10> = five
+console.log(small)
+-- prints: 5
+show(five)
+-- prints: 5
+console.log(seven())
+-- prints: 7

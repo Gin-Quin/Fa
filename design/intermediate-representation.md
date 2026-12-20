@@ -83,7 +83,7 @@ An integer type is a range. The text form names the usual ranges: `Int8`, `Int16
 
 At level 0, every bound and every integer constant is between −2^63 and 2^63 − 1. The exact result of any operation on such values fits in 128 bits, which is how an engine computes it. The unsigned 64-bit type and the 128-bit types arrive at level 1 with a wider computation.
 
-A value of an integer type can go where a wider range is expected. The reverse needs an operation that checks it (level 1).
+A value of an integer type can go where any integer type is expected: a declaration, an assignment, an argument, a `return`, the result of a call. When the range expected is not wider, the checker proved that the value is inside it, as it does for arithmetic without `or stop`. The validator cannot verify this proof and trusts it; the other engines trust it too. The interpreter verifies it each time an integer enters a local, a parameter or a result: when the value is outside the range, it writes `internal error: 11 is outside Integer<0, 10> (function main of main.fa)` to the standard error and exits with the status 70. No statement runs after it. A constant is exact, so it must be inside the range it goes to.
 
 ### 2.4 Operands and constants
 
@@ -117,7 +117,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 
 | Text form | Outside the range |
 | --- | --- |
-| `add(a, b)` | Cannot happen: the checker proved it. No check is generated. The validator cannot verify this proof and trusts it. The interpreter verifies it at each operation: when the result is outside the range, it writes `internal error: add without check gives 128, outside Int8 (function main of main.fa)` to the standard error and exits with the status 70. No statement runs after it. |
+| `add(a, b)` | Cannot happen: the checker proved it. No check is generated. The result goes to its local like any [integer value](#23-types): the interpreter verifies it there and writes, for example, `internal error: 128 is outside Int8 (function main of main.fa)`. |
 | `add(a, b) or stop "Integer" at 5:6` | The program [stops](#33-stops). The text is the name of the type in the source, then the line and the column of the operation. |
 
 **Strings compare by UTF-16 code unit.** `less("\u{10000}", "\u{FFFF}")` is true, because the first code unit of U+10000 is `D800`.
@@ -250,17 +250,17 @@ The validator checks a program before any engine reads it. It reports every brok
 | `UsedInScope` | reads and assigns a local only after its declaration, inside the block that declares it. |
 | `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. |
 | `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. |
-| `ResultType` | puts each value into a local whose type can hold it. A constant is in the range of its integer type. The result of an arithmetic operation goes to an integer local: whether it fits is the matter of its [`or stop`](#25-values), not of this rule. |
+| `ResultType` | puts each value into a local of its type, or an integer into a local of any integer type (see [types](#23-types)). A constant is in the range of its integer type. The result of an arithmetic operation goes to an integer local: whether it fits is the matter of its [`or stop`](#25-values), not of this rule. |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on `add`, `subtract`, `multiply` and `negate`. |
 | `BooleanCondition` | tests a Boolean in each `if`. |
 | `KnownCallee` | calls functions that exist. |
-| `CallArguments` | gives each call the number and the types of arguments its callee takes. |
+| `CallArguments` | gives each call the number and the types of arguments its callee takes; an integer goes to a parameter of any integer type, a constant only inside its range. |
 | `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void`. |
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
 | `BoundedNesting` | nests at most 512 blocks inside one another, the body of the function not counted. |
 | `NothingAfterExit` | writes no statement after one that never completes: a `return`, a `break`, a `continue`, a loop without `break`, an `if` whose two blocks never complete. |
-| `ReturnValue` | returns a value of the result type, and no value from a function that returns `Void`. |
+| `ReturnValue` | returns a value of the result type, or an integer when the result is of any integer type (a constant only inside its range), and no value from a function that returns `Void`. |
 | `AlwaysReturns` | ends every path of a function that returns a value with a `return`. |
 
 ## 5. The crate
@@ -312,3 +312,7 @@ Decided by Fable on 2026-12-20, from the [audit of the previous implementation](
 - **The IR is lowered for a target.** The bounds of `Integer` differ between JavaScript and native code, and the documentation checks a program per target. The interpreter follows the IR it is given, so it stops where the target would.
 - **`console.log` takes several arguments.** It maps to the same call in JavaScript. Without arguments it writes an empty line, like JavaScript; the documentation does not say it.
 - **The stop message carries the type name of the source**, because the documentation shows it (`doesn't fit in UInt8`) and the IR type only knows the range.
+
+Decided by Fable on 2026-12-20:
+
+- **A proven integer goes to a narrower type without an operation.** A `narrow` operation would be written by the lowering from the same types the validator reads, so it would prove nothing. The check that matters is the interpreter's, at each store, argument and result. A constant stays strict, because its value is known.

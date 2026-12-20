@@ -15,9 +15,9 @@ use fa_ir::{
 };
 
 const MAXIMUM_DEPTH: usize = 20_000;
-// A level of depth costs at most 3,840 bytes of stack, a call with its body, as measured on x86-64
+// A level of depth costs at most 4,160 bytes of stack, a call with its body, as measured on x86-64
 // debug frames with objdump; twice that leaves room for other platforms and builds.
-const STACK_SIZE: usize = MAXIMUM_DEPTH * 3_840 * 2;
+const STACK_SIZE: usize = MAXIMUM_DEPTH * 4_160 * 2;
 /// The bytes of live strings and locals a run may hold. With the stack above, the interpreter
 /// stays under 512 MB of address space.
 const MAXIMUM_MEMORY: usize = 128 << 20;
@@ -173,11 +173,39 @@ impl<'run> Frame<'run, '_> {
 		// locals run out of memory, never out of the memory of the machine.
 		let bytes = self.function.locals.len() * size_of::<Option<Datum>>();
 		let _locals = self.run.hold(bytes, || ())?;
+		self.verify_arguments()?;
 		self.locals.resize(self.function.locals.len(), None);
 		match self.block(&self.function.body)? {
 			Flow::Completed => Ok(None),
-			Flow::Return(value) => Ok(value),
+			Flow::Return(value) => {
+				self.verify(&value, self.function.result)?;
+				Ok(value)
+			}
 			Flow::Break(_) | Flow::Continue(_) => unreachable!(),
+		}
+	}
+
+	/// A function of its own, so that its iterators leave the stack before the body runs.
+	fn verify_arguments(&self) -> Result<(), i32> {
+		for (argument, parameter) in self.locals.iter().zip(&self.function.locals) {
+			self.verify(argument, parameter.value_type)?;
+		}
+		Ok(())
+	}
+
+	/// An integer goes where any integer type is expected: the checker proved that it fits, and
+	/// the interpreter verifies it.
+	fn verify(&self, value: &Option<Datum>, expected: Type) -> Result<(), i32> {
+		match (expected, value) {
+			(Type::Integer(range), Some(Datum::Integer(number))) if !range.contains(*number) => {
+				let (name, file) = (&self.function.name, &self.function.file);
+				let message = format_args!(
+					"internal error: {number} is outside {expected} (function {name} of {file})"
+				);
+				let _ = self.run.write(Builtin::ConsoleError, message);
+				Err(70)
+			}
+			_ => Ok(()),
 		}
 	}
 
@@ -206,7 +234,9 @@ impl<'run> Frame<'run, '_> {
 				value: Some(value),
 			}
 			| Statement::Assign { local, value } => {
-				self.locals[local.index()] = Some(self.evaluate(*local, value)?);
+				let value = Some(self.evaluate(*local, value)?);
+				self.verify(&value, self.function.local(*local).value_type)?;
+				self.locals[local.index()] = value;
 			}
 			Statement::Call(call) => {
 				self.call(call)?;
@@ -301,7 +331,7 @@ impl<'run> Frame<'run, '_> {
 			} => {
 				let operand = self.read(operand)?;
 				match operator {
-					Negate => self.arithmetic(local, operator, -integer(&operand), overflow)?,
+					Negate => self.arithmetic(local, -integer(&operand), overflow)?,
 					Not => Boolean(!boolean(&operand)),
 					ToText if matches!(operand, Datum::Text(_)) => operand,
 					ToText => {
@@ -318,15 +348,9 @@ impl<'run> Frame<'run, '_> {
 			} => {
 				let (left, right) = (&self.read(left)?, &self.read(right)?);
 				match operator {
-					Add => {
-						self.arithmetic(local, operator, integer(left) + integer(right), overflow)?
-					}
-					Subtract => {
-						self.arithmetic(local, operator, integer(left) - integer(right), overflow)?
-					}
-					Multiply => {
-						self.arithmetic(local, operator, integer(left) * integer(right), overflow)?
-					}
+					Add => self.arithmetic(local, integer(left) + integer(right), overflow)?,
+					Subtract => self.arithmetic(local, integer(left) - integer(right), overflow)?,
+					Multiply => self.arithmetic(local, integer(left) * integer(right), overflow)?,
 					Equal => Boolean(left == right),
 					NotEqual => Boolean(left != right),
 					Less => Boolean(compare(left, right).is_lt()),
@@ -342,38 +366,26 @@ impl<'run> Frame<'run, '_> {
 		})
 	}
 
+	/// Without `or stop`, the store verifies the result like any other value.
 	fn arithmetic(
 		&self,
 		local: LocalId,
-		operation: impl Display,
 		result: i128,
 		overflow: &Overflow,
 	) -> Result<Datum<'run>, i32> {
-		let destination = self.function.local(local).value_type;
-		let Type::Integer(range) = destination else {
-			unreachable!()
-		};
-		if range.contains(result) {
-			return Ok(Datum::Integer(result));
+		if let Overflow::Stop {
+			type_name,
+			location,
+		} = overflow
+			&& let Type::Integer(range) = self.function.local(local).value_type
+			&& !range.contains(result)
+		{
+			return Err(self.run.stop(format_args!(
+				"integer overflow: {result} doesn't fit in {type_name}\n  at {}:{}:{}",
+				self.function.file, location.line, location.column
+			)));
 		}
-		let file = &self.function.file;
-		match overflow {
-			Overflow::Impossible => {
-				let message = format_args!(
-					"internal error: {operation} without check gives {result}, outside {destination} (function {} of {file})",
-					self.function.name
-				);
-				let _ = self.run.write(Builtin::ConsoleError, message);
-				Err(70)
-			}
-			Overflow::Stop {
-				type_name,
-				location,
-			} => Err(self.run.stop(format_args!(
-				"integer overflow: {result} doesn't fit in {type_name}\n  at {file}:{}:{}",
-				location.line, location.column
-			))),
-		}
+		Ok(Datum::Integer(result))
 	}
 }
 

@@ -1,0 +1,14 @@
+-- exit: 70
+-- stderr: internal error: 300 is outside Int8 (function show of show.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local large: Int53 = 300
+	call show(large)
+}
+
+file "show.fa"
+function show(value: Int8): Void {
+	call console.log(value)
+}

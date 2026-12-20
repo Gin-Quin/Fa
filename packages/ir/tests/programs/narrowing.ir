@@ -1,0 +1,15 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local wide: Int53 = 5
+	local small: Integer<0, 10> = wide
+	small = wide
+	local result: Integer<0, 10> = call shrink(wide)
+	call console.log(small, result)
+}
+
+function shrink(number: Int8): UInt8 {
+	local narrower: Integer<0, 10> = number
+	return number
+}

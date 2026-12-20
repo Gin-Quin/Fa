@@ -1,0 +1,15 @@
+-- exit: 70
+-- stderr: internal error: -1 is outside UInt8 (function negative of numbers.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local result: Int53 = call negative()
+	call console.log(result)
+}
+
+file "numbers.fa"
+function negative(): UInt8 {
+	local value: Int53 = -1
+	return value
+}

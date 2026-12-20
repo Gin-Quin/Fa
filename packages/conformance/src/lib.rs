@@ -16,7 +16,7 @@ pub struct Expectations {
 	pub prints: Vec<String>,
 	/// The exit status: 0 when the program announces none.
 	pub exit: i32,
-	/// Texts that standard error contains.
+	/// The lines of standard error, in order.
 	pub stderr: Vec<String>,
 	/// The diagnostics of the checker, in the order of the source.
 	pub diagnostics: Vec<ExpectedDiagnostic>,

@@ -1,0 +1,9 @@
+-- A string doubled without end reaches a limit of the engine: one line, without a place.
+mutable text = "x"
+console.log("before")
+-- prints: before
+loop {
+	text += text
+}
+-- exit: 101
+-- stderr: stop: out of memory

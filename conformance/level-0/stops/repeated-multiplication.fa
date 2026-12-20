@@ -6,3 +6,4 @@ loop {
 }
 -- exit: 101
 -- stderr: stop: integer overflow: 1000000000000000000 doesn't fit in Integer
+-- stderr:   at repeated-multiplication.fa:1:46

@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P2
 milestone: alpha
 area: Compiler
@@ -15,3 +15,7 @@ Decided by Fable on 2026-12-20, in the [intermediate representation](../intermed
 - Interpreter: the message loses its place and takes the decided text.
 - JavaScript: the [entry catches the `RangeError` of the host](../javascript-output.md#31-module) when the program holds a cycle of calls.
 - Admit `conformance/legacy/programs/stack-overflow.fa` at level 0, run by both engines.
+
+## Result
+
+Done on 2026-12-20. The interpreter stops at 20,000 open blocks and the JavaScript catches the `RangeError` of the host around its entry. `conformance/level-0/stops/stack-overflow.fa` runs on both engines. Standard error is now compared line by line, so the program also proves that no place follows.

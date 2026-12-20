@@ -33,7 +33,7 @@ An expectation is a `--` comment whose first word is a key followed by a colon.
 | --- | --- |
 | `-- prints: text` | One line of standard output. Lines are compared in order and exactly. |
 | `-- exit: N` | The exit status. It is 0 when the comment is absent. |
-| `-- stderr: text` | A text that standard error contains. |
+| `-- stderr: text` | One line of standard error. Lines are compared in order and exactly, so a stop announces its two lines. |
 | `code -- error: CODE` | The checker reports this diagnostic on this line. |
 | `code -- warning: CODE` | The checker reports this warning on this line. |
 

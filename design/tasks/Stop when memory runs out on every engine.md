@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P2
 milestone: alpha
 area: Compiler
@@ -18,3 +18,9 @@ Decided by Fable on 2026-12-20, in the [intermediate representation](../intermed
 - JavaScript: the [entry catches the `RangeError` of the host](../javascript-output.md#31-module) when the program builds strings and repeats.
 - A conformance program at level 0 that doubles a string without end, run by both engines.
 - Native: at level 4, with the allocator of that engine.
+
+## Result
+
+Done on 2026-12-20 for the interpreter and the JavaScript. `conformance/level-0/stops/out-of-memory.fa` runs on both engines. The interpreter was run under a cap of 512 MB of address space: every stop is its own, never an abort of the system.
+
+The native engine gets its own task with level 4.

@@ -13,17 +13,22 @@ pub struct Run {
 }
 
 impl Expectations {
-	/// Compares a run with what the program announces: the lines of standard output, exactly
-	/// and in order; the exit status; each announced text in standard error; and an empty
-	/// standard error when the program announces none. The error lists every difference.
+	/// Compares a run with what the program announces: the lines of standard output and of
+	/// standard error, exactly and in order, and the exit status. The error lists every
+	/// difference.
 	pub fn compare(&self, run: &Run) -> Result<(), String> {
-		let expected: String = self.prints.iter().map(|line| format!("{line}\n")).collect();
 		let mut problems = Vec::new();
-		if run.standard_output != expected {
-			problems.push(format!(
-				"standard output differs:\n{}",
-				difference(&expected, &run.standard_output)
-			));
+		for (name, lines, actual) in [
+			("standard output", &self.prints, &run.standard_output),
+			("standard error", &self.stderr, &run.standard_error),
+		] {
+			let expected: String = lines.iter().map(|line| format!("{line}\n")).collect();
+			if *actual != expected {
+				problems.push(format!(
+					"{name} differs:\n{}",
+					difference(&expected, actual)
+				));
+			}
 		}
 		if run.exit != Some(self.exit) {
 			problems.push(format!(
@@ -31,22 +36,10 @@ impl Expectations {
 				run.exit, self.exit
 			));
 		}
-		if self.stderr.is_empty() && !run.standard_error.is_empty() {
-			problems.push("unexpected standard error".to_string());
-		}
-		for text in &self.stderr {
-			if !run.standard_error.contains(text) {
-				problems.push(format!("standard error does not contain `{text}`"));
-			}
-		}
 		if problems.is_empty() {
 			Ok(())
 		} else {
-			Err(format!(
-				"{}\nstandard error:\n{}",
-				problems.join("\n"),
-				run.standard_error
-			))
+			Err(problems.join("\n"))
 		}
 	}
 }
@@ -138,11 +131,11 @@ mod tests {
 	#[test]
 	fn a_run_can_match_all_expectations() {
 		let expected = expectations_of_lines(
-			"-- prints: one\n-- prints: two\n-- exit: 1\n-- stderr: stop\n-- stderr: overflow",
+			"-- prints: one\n-- prints: two\n-- exit: 1\n-- stderr: stop\n-- stderr:   at here",
 		)
 		.unwrap();
 		assert_eq!(
-			expected.compare(&run("one\ntwo\n", "stop: integer overflow\n", Some(1))),
+			expected.compare(&run("one\ntwo\n", "stop\n  at here\n", Some(1))),
 			Ok(())
 		);
 		assert_eq!(
@@ -162,8 +155,16 @@ mod tests {
 		let error = Expectations::default()
 			.compare(&run("", "warning\n", Some(0)))
 			.unwrap_err();
-		assert!(error.contains("unexpected standard error"));
-		assert!(error.contains("warning\n"));
+		assert_eq!(error, "standard error differs:\n+ warning");
+	}
+
+	#[test]
+	fn standard_error_holds_nothing_but_the_announced_lines() {
+		let expected = expectations_of_lines("-- exit: 101\n-- stderr: stop").unwrap();
+		let error = expected
+			.compare(&run("", "stop\n  at here\n", Some(101)))
+			.unwrap_err();
+		assert_eq!(error, "standard error differs:\n  stop\n+   at here");
 	}
 
 	#[test]
@@ -185,9 +186,7 @@ mod tests {
 			.unwrap_err();
 		assert!(error.contains("standard output differs:\n- one\n  two\n+ one"));
 		assert!(error.contains("exit status Some(2), expected 1"));
-		assert!(error.contains("standard error does not contain `stop`"));
-		assert!(error.contains("standard error does not contain `overflow`"));
-		assert!(error.contains("standard error:\nother error\n"));
+		assert!(error.contains("standard error differs:\n- stop\n- overflow\n+ other error"));
 	}
 
 	#[test]

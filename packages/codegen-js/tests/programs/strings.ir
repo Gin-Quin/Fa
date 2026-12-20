@@ -3,7 +3,7 @@
 -- prints: 2 lines: a
 -- prints: b
 -- prints: 🌱 é
--- stderr: 1 false
+-- stderr: false true
 file "main.fa"
 entry %entry
 
@@ -13,5 +13,6 @@ function %entry(): Void {
 	call console.log("🌱 é")
 	local null: String = "\01"
 	local %0: Boolean = equal(null, "")
-	call console.error(null, %0)
+	local %1: Boolean = equal(null, "\01")
+	call console.error(%0, %1)
 }

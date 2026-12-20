@@ -6,3 +6,4 @@ console.log(decrement(-9_007_199_254_740_991))
 console.log("after")
 -- exit: 101
 -- stderr: stop: integer overflow: -9007199254740992 doesn't fit in Integer
+-- stderr:   at subtraction.fa:1:51

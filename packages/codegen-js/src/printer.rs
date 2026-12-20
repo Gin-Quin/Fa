@@ -403,38 +403,49 @@ impl Printer<'_> {
 	}
 }
 
-/// A spread copies all scalar fields. Override each record with its own copy: an object names it
-/// after the spread, and a tuple, whose spread cannot be overridden, lists every item. The
-/// receiver decides whether a copy must keep `none`: where it cannot be `none`, the checker
-/// proved the record present.
+/// A spread copies scalar fields of the same record type. A different type lists the
+/// receiver's fields, as does a tuple with nested copies that a spread cannot override.
 fn copy_record(source: &str, source_type: &Type, target: &Type) -> String {
 	// A value of the type `None` is `undefined`: there is nothing to copy.
-	let Some(Type::Record(source_fields)) = source_type.present() else {
+	let Some(source_fields) = source_type.fields() else {
 		return source.to_string();
 	};
-	let Some(Type::Record(fields)) = target.present() else {
-		unreachable!("copy into a record")
-	};
-	let path = |index| format!("{source}{}", step(fields, index));
-	let copies: Vec<Option<String>> = (source_fields.iter().zip(fields).enumerate())
-		.map(|(index, (source_field, field))| {
-			matches!(field.value_type.present(), Some(Type::Record(_)))
-				.then(|| copy_record(&path(index), &source_field.value_type, &field.value_type))
-		})
-		.collect();
-	let copy = if !is_tuple(field_names(fields)) {
-		let mut entries = vec![format!("...{source}")];
-		for (field, copy) in fields.iter().zip(copies) {
-			entries.extend(copy.map(|copy| property(&field.name, copy)));
+	let fields = target.fields().expect("copy into a record");
+	let tuple = is_tuple(field_names(fields));
+	let is_record = |field: &fa_ir::Field| field.value_type.fields().is_some();
+	let spread = fields == source_fields && !(tuple && fields.iter().any(is_record));
+	let mut entries = Vec::new();
+	if spread {
+		entries.push(format!("...{source}"));
+	}
+	for (index, field) in fields.iter().enumerate() {
+		if spread && !is_record(field) {
+			continue;
 		}
-		format!("{{{}}}", entries.join(", "))
-	} else if copies.iter().all(Option::is_none) {
-		format!("[...{source}]")
+		let path = format!("{source}{}", step(fields, index));
+		let value = if is_record(field) {
+			let position = field
+				.position_in(source_fields, index)
+				.expect("validated field");
+			copy_record(
+				&path,
+				&source_fields[position].value_type,
+				&field.value_type,
+			)
+		} else {
+			path
+		};
+		entries.push(if tuple {
+			value
+		} else {
+			property(&field.name, value)
+		});
+	}
+	let entries = entries.join(", ");
+	let copy = if tuple {
+		format!("[{entries}]")
 	} else {
-		let items: Vec<String> = (copies.into_iter().enumerate())
-			.map(|(index, copy)| copy.unwrap_or_else(|| path(index)))
-			.collect();
-		format!("[{}]", items.join(", "))
+		format!("{{{entries}}}")
 	};
 	if may_be_none(source_type, target) {
 		format!("{source} && {copy}")

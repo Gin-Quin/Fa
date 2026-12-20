@@ -1,0 +1,11 @@
+-- prints: { item = none }
+file "records.fa"
+entry main
+
+function main(): Void {
+	local first: { item: { x: Int53 }? } = record(none)
+	local %0: { item: None } = first
+	local second: { item: { nested: { y: Int53 } }? } = %0
+	call console.log(second)
+	second.item = none
+}

@@ -1,0 +1,14 @@
+-- exit: 70
+-- stderr: internal error: 300 is outside UInt8 (function show of main.fa)
+file "main.fa"
+entry main
+
+function show(line: { start: { x: UInt8 } }): Void {
+	call console.log(line.start.x)
+}
+
+function main(): Void {
+	local point: { y: Int53, x: Int53 } = record(2, 300)
+	local line: { label: String, start: { y: Int53, x: Int53 } } = record("A", point)
+	call show(line)
+}

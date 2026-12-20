@@ -1,0 +1,30 @@
+-- prints: { name = "John", age = 25 }
+-- prints: John 25
+-- prints: { name = "John" }
+-- prints: { age = 25 }
+file "records.fa"
+entry main
+
+function show(person: { name: String, age: Int53 }): Void {
+	call console.log(person.name, person.age)
+}
+
+function nameOnly(user: { age: Int53, id: Int53, name: String }): { name: String } {
+	return user
+}
+
+function create(): { age: Int53, name: String } {
+	local user: { name: String, id: Int53, age: Int53 } = record("Ana", 1, 25)
+	return user
+}
+
+function main(): Void {
+	local user: { age: Int53, id: Int53, name: String } = record(25, 2, "John")
+	local person: { name: String, age: Int53 } = user
+	call console.log(person)
+	call show(user)
+	local name: { name: String } = call nameOnly(user)
+	local age: { age: Int53 } = call create()
+	call console.log(name)
+	call console.log(age)
+}

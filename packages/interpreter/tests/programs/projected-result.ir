@@ -1,0 +1,14 @@
+-- exit: 70
+-- stderr: internal error: none is outside String (function read of main.fa)
+file "main.fa"
+entry main
+
+function read(): { name: String } {
+	local user: { id: Int53, name: String? } = record(1, none)
+	return user
+}
+
+function main(): Void {
+	local person: { name: String } = call read()
+	call console.log(person)
+}

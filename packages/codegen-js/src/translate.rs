@@ -190,9 +190,7 @@ impl Translator<'_> {
 		match value {
 			Value::Use(operand) => self.store(receiver, target, operand),
 			Value::Record(arguments) => {
-				let Some(Type::Record(fields)) = target.present() else {
-					unreachable!("validated record")
-				};
+				let fields = target.fields().expect("validated record");
 				Expression::Object(
 					fields
 						.iter()
@@ -343,12 +341,13 @@ impl Translator<'_> {
 		};
 		let left_type = self.place_type(left_place);
 		let right_type = self.place_type(right_place);
-		let (Some(Type::Record(fields)), Some(Type::Record(_))) =
-			(left_type.present(), right_type.present())
-		else {
+		let (Some(fields), Some(given)) = (left_type.fields(), right_type.fields()) else {
 			return Expression::binary(operator, left, right);
 		};
 
+		if !left_type.accepts_for_equality(right_type) {
+			return self.equality(operator, right, left);
+		}
 		let equal = operator == Operator::Equal;
 		let guard = if equal {
 			Operator::NotEqual
@@ -361,11 +360,12 @@ impl Translator<'_> {
 		} else if left_type.has_none() {
 			tests.push(test_none(left_place, guard));
 		}
-		for index in 0..fields.len() {
+		for (index, member) in fields.iter().enumerate() {
+			let position = member.position_in(given, index).expect("validated field");
 			let test = self.equality(
 				operator,
 				field(left_place, index),
-				field(right_place, index),
+				field(right_place, position),
 			);
 			if !matches!(test, Expression::Boolean(_)) {
 				tests.push(test);
@@ -480,10 +480,9 @@ impl Translator<'_> {
 	/// A store of a record read from a place copies it, unless no change can be seen through
 	/// either name. A call argument is never copied: the callee cannot change it.
 	fn store(&self, receiver: Receiver, target: &Type, operand: &Operand) -> Expression {
-		let is_record = |value_type: Option<&Type>| matches!(value_type, Some(Type::Record(_)));
 		if let Operand::Place(place) = operand
-			&& is_record(target.present())
-			&& is_record(place.value_type(self.function).and_then(Type::present))
+			&& target.fields().is_some()
+			&& self.place_type(place).fields().is_some()
 			&& !self.shares(receiver, place.local)
 		{
 			return Expression::Copy {

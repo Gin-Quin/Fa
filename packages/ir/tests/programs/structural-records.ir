@@ -1,0 +1,20 @@
+file "records.fa"
+entry main
+
+function read(person: { name: String, age: Int53 }): { name: String } {
+	return person
+}
+
+function main(): Void {
+	local user: { age: Int8, id: Int53, name: String } = record(25, 1, "Ana")
+	local person: { name: String, age: Int53 } = user
+	local box: { item: { name: String }? } = record(user)
+	box.item = user
+	local full: { item: { name: String, age: Int53 }, active: Boolean } = record(person, true)
+	local nested: { item: { name: String }? }? = full
+	local name: { name: String } = call read(user)
+	name = person
+	local same: Boolean = equal(user, person)
+	local different: Boolean = not_equal(person, user)
+	call console.log(nested, name, same, different)
+}

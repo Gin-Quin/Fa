@@ -80,6 +80,20 @@ pub struct Field {
 	pub value_type: Type,
 }
 
+impl Field {
+	/// The position of this field in another record, trying the same position first.
+	pub fn position_in(&self, fields: &[Field], position: usize) -> Option<usize> {
+		if fields
+			.get(position)
+			.is_some_and(|field| field.name == self.name)
+		{
+			Some(position)
+		} else {
+			field_names(fields).position(|name| name == self.name)
+		}
+	}
+}
+
 /// Whether the record whose fields have these names is a tuple: its fields are named by their
 /// positions, `0`, `1`, … in order. The field of an object is named by an identifier of the
 /// source, which never starts with a digit, so the names alone tell a tuple from an object, and a
@@ -146,9 +160,17 @@ impl Type {
 		}
 	}
 
+	/// The fields of a record or optional record, including the items of a tuple.
+	pub fn fields(&self) -> Option<&[Field]> {
+		match self.present() {
+			Some(Type::Record(fields)) => Some(fields),
+			_ => None,
+		}
+	}
+
 	/// Whether a value of the type `source` goes where `self` is expected. Any two integer
-	/// types agree. Records agree field by field. An optional may narrow to its inner type
-	/// or to `None`, and `none` can go wherever the type allows it.
+	/// types agree. Each expected field must be given by name. An optional may narrow to its
+	/// inner type or to `None`, and `none` can go wherever the type allows it.
 	///
 	/// When the expected type is narrower (a smaller range, no `none`, only `none`), the checker
 	/// proved that the value is inside it, and the interpreter verifies it. A constant is exact
@@ -157,9 +179,13 @@ impl Type {
 		self.compatible(source, Type::has_none)
 	}
 
-	/// Whether `equal` compares a value of this type with a value of `other`: what `accepts`
-	/// allows, and `none` beside any value.
 	pub(crate) fn comparable(&self, other: &Type) -> bool {
+		self.accepts_for_equality(other) || other.accepts_for_equality(self)
+	}
+
+	/// Whether equality can use the fields of this type: what `accepts` allows, and
+	/// `none` beside any value, including inside a record.
+	pub fn accepts_for_equality(&self, other: &Type) -> bool {
 		self.compatible(other, |_| true)
 	}
 
@@ -167,10 +193,15 @@ impl Type {
 		match (self.present(), other.present()) {
 			(Some(Type::Integer(_)), Some(Type::Integer(_))) => true,
 			(Some(Type::Record(expected)), Some(Type::Record(given))) => {
-				expected.len() == given.len()
-					&& expected.iter().zip(given).all(|(field, source)| {
-						field.name == source.name
-							&& field.value_type.compatible(&source.value_type, allows_none)
+				let tuple = is_tuple(field_names(expected));
+				tuple == is_tuple(field_names(given))
+					&& (!tuple || expected.len() == given.len())
+					&& expected.iter().enumerate().all(|(index, field)| {
+						field.position_in(given, index).is_some_and(|position| {
+							field
+								.value_type
+								.compatible(&given[position].value_type, allows_none)
+						})
 					})
 			}
 			(Some(expected), Some(given)) => expected == given,
@@ -265,9 +296,7 @@ impl Place {
 	) -> Option<&'a Type> {
 		let mut current = &function.locals.get(self.local.index())?.value_type;
 		for &index in &self.path {
-			let Some(Type::Record(fields)) = current.present() else {
-				return None;
-			};
+			let fields = current.fields()?;
 			let field = fields.get(index)?;
 			visit(fields, index);
 			current = &field.value_type;

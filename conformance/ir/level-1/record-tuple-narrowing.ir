@@ -1,0 +1,15 @@
+-- prints: true (1, { x = 2 })
+-- prints: false 2 4
+file "records.fa"
+entry main
+
+function main(): Void {
+	local point: { y: Int53, x: Int53 } = record(3, 2)
+	local entry: (Int53, { y: Int53, x: Int53 }) = record(1, point)
+	local copy: (Int53, { x: Int53 }) = entry
+	local same: Boolean = equal(entry, copy)
+	call console.log(same, copy)
+	copy[1].x = 4
+	same = equal(copy, entry)
+	call console.log(same, entry[1].x, copy[1].x)
+}

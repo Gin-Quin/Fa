@@ -1,0 +1,23 @@
+-- prints: { start = { x = 1 }, end = { x = 3 } }
+-- prints: 1 3 4 5
+-- prints: { start = none, end = { x = 3 } }
+-- prints: none
+file "records.fa"
+entry main
+
+function main(): Void {
+	local point: { y: Int53, x: Int53 } = record(2, 1)
+	local end: { x: Int53 } = record(3)
+	local line: { end: { x: Int53 }, label: String, start: { y: Int53, x: Int53 }? }? = record(end, "A", point)
+	local copy: { start: { x: Int53 }?, end: { x: Int53 } }? = line
+	call console.log(copy)
+	copy.start.x = 4
+	copy.end.x = 5
+	call console.log(line.start.x, line.end.x, copy.start.x, copy.end.x)
+	line.start = none
+	copy = line
+	call console.log(copy)
+	line = none
+	copy = line
+	call console.log(copy)
+}

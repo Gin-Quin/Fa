@@ -1,0 +1,28 @@
+-- prints: { name = "John" }
+-- prints: true false
+-- prints: John Clark
+-- prints: Sam Clark
+-- prints: { name = "Sam" }
+-- prints: { name = "Sam" }
+file "records.fa"
+entry main
+
+function main(): Void {
+	local superHuman: { powers: String, name: String } = record("flight", "John")
+	local human: { name: String } = superHuman
+	call console.log(human)
+	local same: Boolean = equal(superHuman, human)
+	local different: Boolean = not_equal(human, superHuman)
+	call console.log(same, different)
+	human.name = "Clark"
+	call console.log(superHuman.name, human.name)
+	superHuman.name = "Sam"
+	call console.log(superHuman.name, human.name)
+	human = superHuman
+	local text: String = to_text(human)
+	call console.log(text)
+	local box: { person: { name: String } } = record(superHuman)
+	box.person = superHuman
+	superHuman.name = "Ana"
+	call console.log(box.person)
+}

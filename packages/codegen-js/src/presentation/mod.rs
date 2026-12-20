@@ -9,7 +9,7 @@ mod branches;
 mod fold;
 mod templates;
 
-use fa_ir::LocalId;
+use fa_ir::{LocalId, Type};
 
 use crate::tree::{Expression, Function, Statement};
 
@@ -25,28 +25,33 @@ pub fn present(function: &fa_ir::Function, tree: Function) -> Function {
 	}
 }
 
+/// A temporary of type `None` can stand between unrelated optional types. Keep it
+/// so a later copy still sees the type that the destination accepts, even in a field.
+fn can_fold(value_type: &Type) -> bool {
+	match value_type.present() {
+		None => false,
+		Some(Type::Record(fields)) => fields.iter().all(|field| can_fold(&field.value_type)),
+		_ => true,
+	}
+}
+
 /// The presentation of one function, with the reads and the assignments of each local. Every
 /// rewrite keeps the counts exact or above the truth, so a count can only forbid a rewrite.
-pub struct Presenter {
+pub struct Presenter<'program> {
 	/// Initializer depth of each pending declaration, updated on each fold or merge.
 	depths: Vec<usize>,
 	reads: Vec<usize>,
 	assignments: Vec<usize>,
-	/// Whether the lowering made the local: only a temporary disappears into its use.
-	temporary: Vec<bool>,
+	locals: &'program [fa_ir::Local],
 }
 
-impl Presenter {
-	fn of(function: &fa_ir::Function, body: &[Statement]) -> Presenter {
+impl<'program> Presenter<'program> {
+	fn of(function: &'program fa_ir::Function, body: &[Statement]) -> Self {
 		let mut presenter = Presenter {
 			depths: vec![0; function.locals.len()],
 			reads: vec![0; function.locals.len()],
 			assignments: vec![0; function.locals.len()],
-			temporary: function
-				.locals
-				.iter()
-				.map(|local| local.name.starts_with('%'))
-				.collect(),
+			locals: &function.locals,
 		};
 		presenter.count(body);
 		presenter
@@ -77,10 +82,17 @@ impl Presenter {
 		}
 	}
 
+	fn temporary(&self, local: LocalId) -> bool {
+		self.locals[local.index()].name.starts_with('%')
+	}
+
 	/// Whether the local is a temporary that holds one value read in one place.
 	fn read_once(&self, local: LocalId) -> bool {
 		let index = local.index();
-		self.temporary[index] && self.reads[index] == 1 && self.assignments[index] == 0
+		self.temporary(local)
+			&& self.reads[index] == 1
+			&& self.assignments[index] == 0
+			&& can_fold(&self.locals[index].value_type)
 	}
 
 	fn block(&mut self, statements: Vec<Statement>) -> Vec<Statement> {
@@ -121,7 +133,7 @@ impl Presenter {
 			Statement::Declare {
 				local,
 				value: Some(value),
-			} if self.temporary[local.index()]
+			} if self.temporary(local)
 				&& self.reads[local.index()] == 0
 				&& self.assignments[local.index()] == 0 =>
 			{

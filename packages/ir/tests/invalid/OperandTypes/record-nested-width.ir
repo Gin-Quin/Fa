@@ -1,0 +1,9 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local point: { x: Int8, y: Int8 } = record(1, 2)
+	local first: { start: { x: Int8 }, end: { x: Int8, y: Int8 } } = record(point, point)
+	local second: { start: { x: Int8, y: Int8 }, end: { x: Int8 } } = record(point, point)
+	local same: Boolean = equal(first, second)
+}

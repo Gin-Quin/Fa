@@ -72,8 +72,9 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `line.start.x`, `point.x = 2` | `line.start.x`, `point.x = 2;` |
 | `pair[0]`, `line.ends[1].x = 2` | `pair[0]`, `line.ends[1].x = 2;` |
 | A store of a record read from a place | `point` where no change can be seen (see below), otherwise `{...point}`, `{...line, start: {...line.start}}`, or `point && {...point}` when both sides can be `none` |
-| A store of a tuple read from a place | `pair` where no change can be seen, otherwise `[...pair]`, every item listed when one is a record or a tuple (`[entry[0], {...entry[1]}]`), or `pair && [...pair]` when both sides can be `none` |
-| A record argument, a record result read from a place | `show(point);`, `return point;`, or `return {...point};` for a parameter |
+| A store of a wider object in `{ name: String }` | `const human = superHuman;` when shared, `const human = {name: superHuman.name};` when copied |
+| A store of a tuple read from a place | `pair` where no change can be seen, otherwise `[...pair]`, every item listed when the item types change or one is a record or a tuple (`[entry[0], {...entry[1]}]`), or `pair && [...pair]` when both sides can be `none` |
+| A record argument, a record result read from a place | `show(point);`, `return point;`, or `return {...point};` for a parameter of the same type. A wider argument also passes directly. Returning a wider parameter can give `return {name: user.name};` |
 | `call f(a, b)` | `f(a, b);` |
 | `if c { … } else { … }` | `if (c) { … } else { … }` |
 | `loop @0 { … }` | `while (true) { … }` |
@@ -89,6 +90,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Float constant | The IR spelling, including `-0.0`, `NaN`, `Infinity` and `-Infinity` |
 | `add`, `subtract`, `multiply`, `negate` with `or stop` | `$add(a, b, "Integer", "main.fa:5:6")`, with the bounds appended for a narrower destination, and likewise `$subtract`, `$multiply`, `$negate` |
 | `equal`, `not_equal` on scalars or against `none` | `a === b`, `a !== b`, so `equal(x, none)` is `x === undefined` |
+| `equal(superHuman, human)` for `human: { name: String }` | `human.name === superHuman.name` |
 | `equal`, `not_equal` on records | `a.x === b.x && a.y === b.y`, `a.x !== b.x \|\| a.y !== b.y`, and `a[0] === b[0] && a[1] === b[1]` on tuples |
 | `less`, `less_or_equal`, `greater`, `greater_or_equal` | `a < b`, `a <= b`, `a > b`, `a >= b` |
 | `not` | `!a` |
@@ -120,16 +122,18 @@ match receiver {
 
 **Why it is sound.** A shared object is never changed, since both of its names are locals that the function never changes and a function never changes its parameters. It never reaches the caller, since a returned local receives only copies and new values. It never reaches a changed local, since a store into one copies. A call argument is never a copy: the callee cannot change it, and a `return` of its parameter copies.
 
+**A copy follows the receiver's type.** With the same record fields and types in the same order, a spread copies the scalar fields. With different record types the copy lists the receiver's fields by name in its order. Each nested record follows the same rule, as in `{start: {x: line.start.x}, end: {...line.end}}`. The [sharing rule](#record-sharing) also applies across types. Paths, comparisons and printed text use only the fields of the declared type, so the extra fields of a shared value stay invisible.
+
 **A copy of an optional record keeps `none` only when its receiver can be `none` too**: `point && {...point}`. Into a type without `none` the checker proved the record present, and the copy is `{...point}`. The same holds for each nested record, field by field.
 
-**A record comparison reads each field in place.** Nested fields give paths such as `a.start.x`. An empty record contributes no test, so equality of two empty records gives `true` and inequality gives `false`. An optional adds a guard before the first field read. These tests compare two optional records with one field.
+**A record comparison reads each field of the accepting type in place.** The two paths use the same name even if the positions differ. Nested fields give paths such as `a.start.x`. An empty record contributes no test, so equality of two empty records gives `true` and inequality gives `false`. An optional adds a guard before the first field read. These tests compare two optional records with one field.
 
 ```js
 const same = a === undefined ? b === undefined : b !== undefined && a.x === b.x;
 const different = a === undefined ? b !== undefined : b === undefined || a.x !== b.x;
 ```
 
-**A record prints as one template.** Nested records contribute their parts directly. An optional record needs a branch, as in `` point === undefined ? "none" : `{ x = ${point.x} }` ``. A string field uses `$quote(item.name)` and an optional string field uses `item.label === undefined ? "none" : $quote(item.label)`. Other optional fields use `?? "none"`.
+**A record prints as one template.** It lists the fields of the operand type in order. Nested records contribute their parts directly. An optional record needs a branch, as in `` point === undefined ? "none" : `{ x = ${point.x} }` ``. A string field uses `$quote(item.name)` and an optional string field uses `item.label === undefined ? "none" : $quote(item.label)`. Other optional fields use `?? "none"`.
 
 A program that prints a string field includes `$quote`. It escapes exactly the six characters of the [printed form](intermediate-representation.md#25-values). The replacement runs once on the original text so the backslashes it adds survive.
 
@@ -237,12 +241,14 @@ Each rewrite works on the JavaScript tree and keeps the order in which the calls
 | Negated equality | `const $0 = a === b; if (!$0) …` | `if (a !== b) …` | The test reads the same operands; only the operator changes |
 | Template | `"fib(" + String(i) + ") = " + String(n)` | `` `fib(${i}) = ${n}` `` | Same operands in the same order |
 
-**Folding a temporary** replaces its single read by its value. The last declaration before a statement folds into it when all of these hold:
+**Folding a temporary** replaces its single read by its value. The last declaration before a statement folds into it under the following conditions.
 
-- its local is a temporary, read exactly once in the function and never assigned;
-- the read is at a place that runs every time the statement runs: not the right side of `&&`, `||` or `??`, not a side of a conditional, not the test of a loop;
-- no call and no check of the statement runs before that read;
-- the expression that results nests at most 128 deep (`MAXIMUM_EXPRESSION_DEPTH`).
+- Its local is a temporary, read exactly once in the function and never assigned.
+- Its type contains no `None` leaf. A temporary of type `None` can link two unrelated optional types, even inside a record. Keeping it lets the copy read the right source type.
+- When the read copies, the initializer is a call or has no visible effects. Selecting fields from a folded literal could otherwise omit a call or change the order of checks.
+- The read runs every time the statement runs. This excludes the right side of `&&`, `||` or `??`, either branch of a conditional and the test of a loop.
+- No call or check of the statement runs before that read.
+- The expression that results nests at most 128 deep (`MAXIMUM_EXPRESSION_DEPTH`).
 
 Declarations fold one at a time, from the last one backwards, each judged on the statement as the previous folds left it. So the calls and the checks run in the order of the IR. A local read moves only across folded temporaries, never across an assignment, and no statement of level 0 changes a local of another function.
 
@@ -290,9 +296,15 @@ Decided by Fable on 2026-12-20.
 
 A record becomes an object literal in field order, including `undefined` for absent optional fields. A path uses the field names directly on either side of an assignment. The same `Int53` limit applies at every depth in the record type.
 
-JavaScript objects share storage on assignment. To preserve [record value semantics](intermediate-representation.md#records), the translator makes the copy decision in `Translator::store`. A declaration, assignment to a local or field, operand of `record` or return copies a record read from a place, unless the [sharing rule](#record-sharing) shows that no change can be seen. A spread copies the scalar fields. Each nested record gets its own spread in the same literal. The spread of an array cannot be overridden, so a tuple copy is `[...pair]` when no item is a record, and otherwise lists every item, each nested record or tuple copied: `[entry[0], {...entry[1]}]`. An optional uses `value && {...value}` to preserve absence when its receiver can be `none`. A call borrows its arguments because the callee cannot write through them. Its result already belongs to the caller.
+JavaScript objects share storage on assignment. To preserve [record value semantics](intermediate-representation.md#records), the translator makes the copy decision in `Translator::store`. A declaration, assignment to a local or field, operand of `record` or return copies a record read from a place, unless the [sharing rule](#record-sharing) shows that no change can be seen. The copy uses a spread for equal record types and lists the receiver's fields for different types, recursively. The spread of an array cannot be overridden, so a tuple copy is `[...pair]` when both types agree exactly and no item is a record, and otherwise lists every item, each nested record or tuple copied: `[entry[0], {...entry[1]}]`. An optional uses `value && {...value}` to preserve absence when its receiver can be `none`. A call borrows its arguments because the callee cannot write through them. Its result already belongs to the caller.
 
-The tree keeps a copy as one node until printing. Folding a whole single-use temporary into a copy removes the copy around an initializer that is already a new value (a call, a copy) and keeps it around a place, on each side of a conditional. An object literal is new, but a record that it holds may still be the place it was given, shared while the temporary held it: the copy goes to each of them, at any depth, so `{start: point}` becomes `{start: {...point}}`. A literal can thus appear inside another literal, and a call runs once even if the result has several nested records. The same rules for order and number of reads apply as for other temporaries.
+The tree keeps a copy as one node until printing. Folding a whole single-use temporary into a copy removes the copy around a call and keeps one copy for the final receiver around a place, on each side of a conditional. An object literal is new, but a record that it holds may still be the place it was given, shared while the temporary held it: the copy goes to each of them, at any depth, so `{start: point}` becomes `{start: {...point}}`. The fold selects the fields of the receiver by name. A literal can thus appear inside another literal, and a call runs once even if the result has several nested records. The same rules for order and number of reads apply as for other temporaries.
+
+### Structural records
+
+Decided by Fable on 2026-12-20.
+
+- **A wider object follows the same sharing rule.** A call passes it directly. A copy lists the fields of the receiver wherever the record types differ, including in a folded literal. Equality reads the fields of the [accepting type](intermediate-representation.md#structural-records) and printing reads those of the operand type. Neither can reveal an extra field.
 
 ### Record sharing
 

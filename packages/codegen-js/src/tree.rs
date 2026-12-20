@@ -1,5 +1,7 @@
 //! The JavaScript the generator writes, as a tree: only what the output uses.
 
+use std::collections::HashMap;
+
 use fa_ir::{Builtin, Field, Float64, FunctionId, Label, LocalId, Place, Type};
 
 /// A function of the program, or the statements of the entry written at the top level.
@@ -158,24 +160,23 @@ pub fn push_value(parts: &mut Vec<TemplatePart>, value: Expression) {
 /// left side of `??` keeps `none`, which tells `??` to give its right side.
 fn copied(value: Expression, target: &Type) -> Expression {
 	match value {
-		Expression::Place(place) => Expression::Copy {
+		Expression::Place(place) | Expression::Copy { place, .. } => Expression::Copy {
 			place,
 			target: target.clone(),
 		},
 		Expression::Object(values) => {
-			let Some(Type::Record(fields)) = target.present() else {
-				unreachable!("an object copied into a record")
-			};
-			let copy = |((name, value), field): ((String, Expression), &Field)| {
-				let is_record = matches!(field.value_type.present(), Some(Type::Record(_)));
-				let value = if is_record {
+			let fields = target.fields().expect("copy into a record");
+			let mut values: HashMap<_, _> = values.into_iter().collect();
+			let copy = |field: &Field| {
+				let (name, value) = values.remove_entry(&field.name).expect("validated field");
+				let value = if field.value_type.fields().is_some() {
 					copied(value, &field.value_type)
 				} else {
 					value
 				};
 				(name, value)
 			};
-			Expression::Object(values.into_iter().zip(fields).map(copy).collect())
+			Expression::Object(fields.iter().map(copy).collect())
 		}
 		Expression::Conditional {
 			condition,
@@ -230,7 +231,7 @@ impl Expression {
 	/// The expression that takes the place of this read of a temporary, given the value of the
 	/// temporary. A read under a `!` gives the negated value. A copy stays around every place
 	/// the value may give, inside an object too, and disappears around a value that is already
-	/// new: a call, a copy.
+	/// new: a call.
 	pub fn replaced_by(&self, value: Expression) -> Expression {
 		match self {
 			Expression::Not(read) => read.replaced_by(value).negated(),

@@ -1,0 +1,10 @@
+-- exit: 70
+-- stderr: internal error: 5 is outside None (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local point: { x: Int53, y: Int53? } = record(1, 5)
+	local box: { point: { y: None } } = record(point)
+	call console.log(box)
+}

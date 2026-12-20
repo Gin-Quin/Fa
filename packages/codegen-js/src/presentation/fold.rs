@@ -34,6 +34,13 @@ pub fn fold(
 		if depth > MAXIMUM_EXPRESSION_DEPTH {
 			break;
 		}
+		// Copying a literal can drop or reorder its fields. Keep their calls and checks in place.
+		if matches!(read, Expression::Copy { .. })
+			&& !matches!(value, Expression::Call { .. })
+			&& value.has_effects()
+		{
+			break;
+		}
 		*read = read.replaced_by(std::mem::replace(value, Expression::Undefined));
 		presented.pop();
 		if let Statement::Declare { local, .. } = &statement {

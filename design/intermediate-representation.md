@@ -93,9 +93,11 @@ A value of an integer type can go where any integer type is expected: a declarat
 
 A record holds its fields in order. Each field has a unique source identifier and a type with values. A record can contain other records, as in `{ name: String, position: { x: Int53, y: Int53 } }`. It can have optional fields and can itself be optional, as in `{ name: String? }?`.
 
-A **tuple** is a record whose fields are named by their positions, `0`, `1`, … in order, with at least two items, as in `(Int53, { x: Int53 }?)`. A field of an object is named by an identifier, which never starts with a digit, so the names of a record say which of the two it is (`fa_ir::is_tuple`). Every rule of records applies to tuples as it is; only the written forms differ: the type, a step of a place, the printed value.
+A **tuple** is a record whose fields are named by their positions, `0`, `1`, … in order, with at least two items, as in `(Int53, { x: Int53 }?)`. A field of an object is named by an identifier, which never starts with a digit, so the names of a record say which of the two it is (`fa_ir::is_tuple`).
 
-A record goes where another is expected when both have the same field names in the same order and each expected field accepts the given field. The interpreter verifies the promises of every field whenever a record enters a local, a field, a parameter or a result. A broken promise reports the offending value and the expected field type.
+An object accepts another when each expected field finds a field of the same name whose type it accepts. This holds at every depth. The given object can have more fields and its fields can be in another order. Even an optional field must be present, though its value can be `none`. A tuple accepts only a tuple of the same length, item by item. An object never accepts a tuple, even when the object has no fields.
+
+The rule applies to declarations, assignments of locals and fields, operands of `record`, arguments and results. A store keeps just the destination fields in their declared order. For example, storing `{ powers: String, name: String }` in `{ name: String }` keeps only `name`. The interpreter verifies the promises of the retained fields as it selects them. A broken promise reports the offending value and the expected field type.
 
 The rule for optionals applies at the same places. A `T` and a `none` go where a `T?` is expected. A `T?` goes where a `T`, another `T?` or `None` is expected: the checker proved what it holds, the validator trusts it, and the interpreter verifies it at each store, argument and result, where it verifies a range. A `none` that enters a type without `none`, or a value that enters `None`, is an internal error: `internal error: none is outside Int53 (function main of main.fa)`, `internal error: 5 is outside None (function main of main.fa)`, status 70. The inner types follow the rule of the integers, and a constant stays strict: `none` goes only where `None` or an optional is expected, and `10` does not go to `Integer<0, 9>?`.
 
@@ -161,11 +163,13 @@ The [checker](checker.md#512-integer-division-remainder-and-power) promises the 
 
 **`none` equals only `none`.** Two `none` are equal, a value and `none` are not, and two values compare as their type does. The lowering writes `x is none` as `equal(x, none)`.
 
-**Records compare field by field.** The types must have the same field names in the same order. Each pair of field types must itself admit equality, including two integer ranges, an optional and its inner type, or two nested records. Two records are equal when every pair of fields is equal. Two empty records are equal. A record containing NaN is unequal even to itself. An absent optional record compares like any other `none`.
+**Records compare field by field.** One operand type must accept the other, in either direction, with the usual allowance for `none` beside any value. Both `equal` and `not_equal` use the fields of the accepting type at every depth. For example, `equal(superHuman, human)` compares just the names when `human` has type `{ name: String }`. An integer outside the other field's range or an absent value beside a present one compares unequal. A comparison makes no promise that either value fits in the other's type.
+
+Two records are equal when all the selected fields are equal. The empty object compares equal to every present object. A NaN in a compared field makes a record unequal even to itself. An absent optional record compares like any other `none`.
 
 **To text** gives the decimal digits of an integer with a leading `-` when it is negative, `true` or `false` for a Boolean, the string itself for a string, and `none` for `none`. An optional gives the text of its value.
 
-A record prints in field order as `{ x = 1, y = 2 }`, or `{}` when empty. Each field uses its own printed form, including nested records. Inside a record a string has double quotes. A backslash, double quote, line feed, carriage return, tab and null character become `\\`, `\"`, `\n`, `\r`, `\t` and `\0` respectively. Every other character stays as it is. Thus `{ name = "none", point = { x = 1 }, label = none }` distinguishes a string from an absent value. A tuple prints its items in order between parentheses, separated by `, `, each as a field prints: `(1, "one", (2, none), { x = 3 })`.
+A record prints the fields of the operand type in their declared order as `{ x = 1, y = 2 }`, or `{}` when empty. Each field uses its own printed form, including nested records. Inside a record a string has double quotes. A backslash, double quote, line feed, carriage return, tab and null character become `\\`, `\"`, `\n`, `\r`, `\t` and `\0` respectively. Every other character stays as it is. Thus `{ name = "none", point = { x = 1 }, label = none }` distinguishes a string from an absent value. A tuple prints its items in order between parentheses, separated by `, `, each as a field prints: `(1, "one", (2, none), { x = 3 })`.
 
 For a float, `to_text` and both console calls give JavaScript's `String(value)`. Both zeros print as `0`. Other finite values use the shortest digits that read back as the same value, choosing the closest decimal and breaking ties toward the even last digit. A magnitude from 10⁻⁶ inclusive to 10²¹ exclusive prints in decimal without a trailing `.0` (`2`, `0.30000000000000004`). Other magnitudes use a signed exponent (`1.5e-7`, `1e+21`). The remaining values print as `NaN`, `Infinity` and `-Infinity`.
 
@@ -319,18 +323,18 @@ The validator checks a program before any engine reads it. It reports every brok
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local or its fields only after its declaration, inside the block that declares it. |
 | `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning a field reads the local. |
-| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. Equality checks record fields recursively. Records also admit `to_text`. Arithmetic and ordering refuse records. |
-| `ResultType` | gives `record` exactly one argument per field, checked as for a call. It puts each value into a place of its type, or into a place the [rule of types](#23-types) accepts: an integer into any integer type, a `T` or a `none` into a `T?`, a `T?` into a `T` or `None`. A constant is in the range of its integer type, and `none` goes only to `None` or an optional. Float arithmetic and `to_float` require a `Float64` destination. Integer arithmetic requires an integer destination. Its [`or stop`](#25-values) governs whether the result needs a range check. |
+| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Records also admit `to_text`. Arithmetic and ordering refuse records. |
+| `ResultType` | gives `record` exactly one argument per field, checked as for a call. It puts each value into a place of its type, or into a place the [rule of types](#23-types) accepts: an object with every expected field by name, a tuple of the same length with compatible items, an integer into any integer type, a `T` or a `none` into a `T?`, a `T?` into a `T` or `None`. A constant is in the range of its integer type, and `none` goes only to `None` or an optional. Float arithmetic and `to_float` require a `Float64` destination. Integer arithmetic requires an integer destination. Its [`or stop`](#25-values) governs whether the result needs a range check. |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never an optional. |
 | `KnownCallee` | calls functions that exist. |
-| `CallArguments` | gives each call the number and the types of arguments its callee takes. Both console calls accept every type with values. A function argument follows the [rule of types](#23-types), a constant only inside its range. |
+| `CallArguments` | gives each call the number and the types of arguments its callee takes. Both console calls accept every type with values. A function argument follows the [rule of types](#23-types), including an object with more fields. A constant must be inside its range. |
 | `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void` or `Never`. |
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
 | `BoundedNesting` | nests at most 512 blocks inside one another, the body of the function not counted. |
 | `NothingAfterExit` | writes no statement after one that never completes: a `return`, a `stop`, a `break`, a `continue`, a call of a function that returns `Never`, a loop without `break`, an `if` whose two blocks never complete. A local that every other path assigns counts as assigned after such an `if`. |
-| `ReturnValue` | returns a value that the [rule of types](#23-types) accepts for the result type (a constant only inside its range), no value from a function that returns `Void`, and never returns from a function that returns `Never`. |
+| `ReturnValue` | returns a value that the [rule of types](#23-types) accepts for the result type (an object may have extra fields, a constant must be inside its range), no value from a function that returns `Void`, and never returns from a function that returns `Never`. |
 | `AlwaysReturns` | ends every path of a function that returns a value with a `return` or a `stop`, and never reaches the end of a function that returns `Never`. |
 
 ## 5. The crate
@@ -431,7 +435,7 @@ Decided by Fable on 2026-12-20.
 
 - **Equality follows the fields.** The validator uses the same traversal of names and types as a store. At each field it applies the equality rule, which also lets any value compare with `none`.
 - **One printed form for `to_text` and both consoles.** Records use Fa notation. Only strings inside records take quotes and the six [escapes](#25-values). The IR text form additionally escapes other control characters.
-- **The interpreter compares values and prints with the operand type.** The values already hold the fields in order. Only printing needs the names. The console streams the text. For `to_text` the interpreter counts the bytes before allocating, since several fields can share one large string.
+- **The interpreter compares values and prints with the operand type.** After [projection](#structural-records) the values hold the compared fields in the same order. The console streams the text. For `to_text` the interpreter counts the bytes before allocating, since several fields can share one large string.
 
 ### Tuples
 
@@ -440,3 +444,12 @@ Decided by Fable on 2026-12-20.
 - **A tuple is a record whose fields are named by their positions**, `0`, `1`, … in order. A field of an object is named by an identifier of the source, which never starts with a digit, so the names say which of the two a record is, and no new type nor flag is needed. `ValidRecord` refuses positions out of order, positions that start at `1`, positions mixed with identifiers, and a tuple of one item: the language has no empty tuple and no tuple of one item. `fa_ir::is_tuple` tells a tuple from an object, and every writer asks it.
 - **Everything else of records applies as it is.** A tuple is not an object, since the names differ, and two tuples agree item by item. `record(a, b)` takes its shape from the destination. Places, paths through an optional tuple, the promises the interpreter verifies, the memory it counts, the copies and the sharing rule of JavaScript, equality item by item, a tuple inside an object and an object inside a tuple: none has a line of its own.
 - **Only the written forms differ**, each where the form of a record is written: the type `(Int53, String)` in the text, a step `pair[0]` (`fa_ir::step`, which the parser reads back and both printers write), the printed value `(1, "one")` in the interpreter and in JavaScript. A dot followed by digits stays the suffix of a local name, so `pair.0` names a local, never an item.
+
+### Structural records
+
+Decided by Fable on 2026-12-20.
+
+- **An object supplies every expected field by name.** The [rule of types](#23-types) applies recursively at every store, argument and result. A tuple keeps its length and its positions. A literal still gives `record` exactly one operand per destination field.
+- **The interpreter projects and verifies in one walk.** Equal field lists already have the right positions and verified values, so the record stays shared. Otherwise the interpreter selects the retained values by name in destination order and checks their ranges and presence. A path can keep using positions. The same projection serves as a parameter view while level 1 forbids writes through parameters.
+- **Equality uses one accepting type for the whole comparison.** The interpreter gives the other operand that shape before comparing values, without checking store promises. The direction cannot change from one field to the next.
+- **Printing follows the operand type.** The same narrowed value prints the same fields in the same order in both engines, even when [JavaScript shares a wider object](javascript-output.md#structural-records).

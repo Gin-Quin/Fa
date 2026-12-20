@@ -1,0 +1,14 @@
+const point = {y: 2, x: 1};
+const end = {x: 3};
+let line = {end: {...end}, label: "A", start: {...point}};
+let copy = line && {start: line.start && {x: line.start.x}, end: {...line.end}};
+console.log(copy === undefined ? "none" : `{ start = ${copy.start === undefined ? "none" : `{ x = ${copy.start.x} }`}, end = { x = ${copy.end.x} } }`);
+copy.start.x = 4;
+copy.end.x = 5;
+console.log(line.start.x, line.end.x, copy.start.x, copy.end.x);
+line.start = undefined;
+copy = line && {start: line.start && {x: line.start.x}, end: {...line.end}};
+console.log(copy === undefined ? "none" : `{ start = ${copy.start === undefined ? "none" : `{ x = ${copy.start.x} }`}, end = { x = ${copy.end.x} } }`);
+line = undefined;
+copy = line && {start: line.start && {x: line.start.x}, end: {...line.end}};
+console.log(copy === undefined ? "none" : `{ start = ${copy.start === undefined ? "none" : `{ x = ${copy.start.x} }`}, end = { x = ${copy.end.x} } }`);

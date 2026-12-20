@@ -1,0 +1,30 @@
+-- prints: true true false
+-- prints: false true
+-- prints: false false
+-- prints: true false
+file "records.fa"
+entry main
+
+function main(): Void {
+	local point: { y: Int53, x: Int53 } = record(2, 1)
+	local other: { x: Int53, y: Int53 } = record(1, 2)
+	local reordered: Boolean = equal(point, other)
+	local wide: { start: { y: Int53, x: Int53 }? } = record(point)
+	local line: { start: { x: Int8 } } = record(point)
+	local same: Boolean = equal(wide, line)
+	local different: Boolean = not_equal(line, wide)
+	call console.log(reordered, same, different)
+	wide.start.x = 300
+	same = equal(line, wide)
+	different = not_equal(wide, line)
+	call console.log(same, different)
+	wide.start = none
+	same = equal(wide, line)
+	local missing: { start: { x: Int8 }? } = record(none)
+	different = not_equal(missing, wide)
+	call console.log(same, different)
+	local empty: { } = record()
+	same = equal(point, empty)
+	different = not_equal(empty, point)
+	call console.log(same, different)
+}

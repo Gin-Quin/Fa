@@ -233,9 +233,7 @@ impl Datum<'_> {
 		let Self::Record(record) = self else {
 			return self.fmt(output);
 		};
-		let Some(Type::Record(fields)) = value_type.and_then(Type::present) else {
-			unreachable!("validated record")
-		};
+		let fields = value_type.and_then(Type::fields).expect("validated record");
 		if fields.is_empty() {
 			return output.write_str("{}");
 		}
@@ -277,6 +275,12 @@ struct Frame<'run, 'writer> {
 	locals: Vec<Option<Datum<'run>>>,
 }
 
+#[derive(Clone, Copy)]
+enum Projection {
+	Store,
+	Equality,
+}
+
 enum Flow<'run> {
 	Completed,
 	Break(Label),
@@ -290,42 +294,63 @@ impl<'run> Frame<'run, '_> {
 		// locals run out of memory, never out of the memory of the machine.
 		let bytes = self.function.locals.len() * size_of::<Option<Datum>>();
 		let _locals = self.run.hold(bytes, || ())?;
-		self.verify_arguments()?;
 		self.locals.resize(self.function.locals.len(), None);
 		match self.block(&self.function.body)? {
 			Flow::Completed => Ok(None),
-			Flow::Return(value) => {
-				if let Some(value) = &value {
-					self.verify(value, &self.function.result)?;
-				}
-				Ok(value)
-			}
+			Flow::Return(value) => Ok(value),
 			Flow::Break(_) | Flow::Continue(_) => unreachable!(),
 		}
 	}
 
-	/// A function of its own, so that its iterators leave the stack before the body runs.
-	fn verify_arguments(&self) -> Result<(), i32> {
-		for (argument, parameter) in self.locals.iter().zip(self.function.parameters()) {
-			self.verify(
-				argument.as_ref().expect("assigned argument"),
+	/// Read the types in the caller, report a broken promise in the callee.
+	fn verify_arguments(&mut self, caller: &Self, arguments: &[Operand]) -> Result<(), i32> {
+		for (index, (operand, parameter)) in
+			arguments.iter().zip(self.function.parameters()).enumerate()
+		{
+			let value = self.locals[index].take().expect("assigned argument");
+			self.locals[index] = Some(self.project(
+				value,
+				caller.operand_type(operand),
 				&parameter.value_type,
-			)?;
+				Projection::Store,
+			)?);
 		}
 		Ok(())
 	}
 
-	/// An integer goes where any integer type is expected, and a value of an optional where its
-	/// inner type or `None` is: the checker proved that it fits, and the interpreter verifies it.
+	/// Give a record the field positions of its destination. A comparison makes no
+	/// promise about the ranges or the presence of the fields it compares.
+	fn project(
+		&self,
+		value: Datum<'run>,
+		source: Option<&Type>,
+		expected: &Type,
+		purpose: Projection,
+	) -> Result<Datum<'run>, i32> {
+		if let (Datum::Record(record), Some(given), Some(fields)) =
+			(&value, source.and_then(Type::fields), expected.fields())
+			&& given != fields
+		{
+			return self.record(fields.iter().enumerate().map(|(index, field)| {
+				let position = field.position_in(given, index).expect("validated field");
+				self.project(
+					record.value[position].clone(),
+					Some(&given[position].value_type),
+					&field.value_type,
+					purpose,
+				)
+			}));
+		}
+		if matches!(purpose, Projection::Store) {
+			self.verify(&value, expected)?;
+		}
+		Ok(value)
+	}
+
+	/// An unchanged record already satisfies its type. Its fields were checked on entry.
 	fn verify(&self, value: &Datum, expected: &Type) -> Result<(), i32> {
 		let fits = match (value, expected.present()) {
 			(Datum::None, _) => expected.has_none(),
-			(Datum::Record(record), Some(Type::Record(fields))) => {
-				for (value, field) in record.value.iter().zip(fields) {
-					self.verify(value, &field.value_type)?;
-				}
-				true
-			}
 			(Datum::Integer(number), Some(Type::Integer(range))) => range.contains(*number),
 			(_, present) => present.is_some(),
 		};
@@ -393,7 +418,9 @@ impl<'run> Frame<'run, '_> {
 			Statement::Break(label) => return Ok(Flow::Break(*label)),
 			Statement::Continue(label) => return Ok(Flow::Continue(*label)),
 			Statement::Return(value) => {
-				let value = value.as_ref().map(|operand| self.read(operand));
+				let value = value
+					.as_ref()
+					.map(|operand| self.read_as(operand, &self.function.result));
 				return Ok(Flow::Return(value.transpose()?));
 			}
 			Statement::Stop { reason, location } => return Err(self.stop(reason, *location)),
@@ -404,7 +431,6 @@ impl<'run> Frame<'run, '_> {
 	fn store(&mut self, place: &Place, value: &Value) -> Result<(), i32> {
 		let target = place.value_type(self.function).expect("validated place");
 		let value = self.evaluate(target, value)?;
-		self.verify(&value, target)?;
 		let local = place.local.index();
 		if place.path.is_empty() {
 			self.locals[local] = Some(value);
@@ -459,11 +485,51 @@ impl<'run> Frame<'run, '_> {
 		Ok(Datum::Text(Rc::new(self.run.hold(length, make)?)))
 	}
 
-	fn shown(&self, value: &Datum, operand: &Operand) -> impl Display {
-		let value_type = match operand {
+	fn record(
+		&self,
+		values: impl ExactSizeIterator<Item = Result<Datum<'run>, i32>>,
+	) -> Result<Datum<'run>, i32> {
+		let bytes = values.len() * size_of::<Datum>();
+		let mut fields = self.run.hold(bytes, || Vec::with_capacity(values.len()))?;
+		for value in values {
+			fields.value.push(value?);
+		}
+		Ok(Datum::Record(Rc::new(fields)))
+	}
+
+	fn operand_type(&self, operand: &Operand) -> Option<&Type> {
+		match operand {
 			Operand::Place(place) => place.value_type(self.function),
 			Operand::Constant(_) => None,
-		};
+		}
+	}
+
+	fn read_as(&self, operand: &Operand, target: &Type) -> Result<Datum<'run>, i32> {
+		self.project(
+			self.read(operand)?,
+			self.operand_type(operand),
+			target,
+			Projection::Store,
+		)
+	}
+
+	fn equal(&self, left: &Operand, right: &Operand) -> Result<bool, i32> {
+		let (first, second) = (self.read(left)?, self.read(right)?);
+		if let (Some(left), Some(right)) = (self.operand_type(left), self.operand_type(right))
+			&& matches!((&first, &second), (Datum::Record(_), Datum::Record(_)))
+			&& left != right
+		{
+			return if left.accepts_for_equality(right) {
+				Ok(first == self.project(second, Some(right), left, Projection::Equality)?)
+			} else {
+				Ok(self.project(first, Some(left), right, Projection::Equality)? == second)
+			};
+		}
+		Ok(first == second)
+	}
+
+	fn shown(&self, value: &Datum, operand: &Operand) -> impl Display {
+		let value_type = self.operand_type(operand);
 		fmt::from_fn(move |output| value.show(output, value_type))
 	}
 
@@ -479,19 +545,23 @@ impl<'run> Frame<'run, '_> {
 		})
 	}
 
-	fn call(&mut self, call: &Call) -> Result<Option<Datum<'run>>, i32> {
+	fn call(&self, call: &Call) -> Result<Option<(Datum<'run>, &'run Type)>, i32> {
 		let arguments = (call.arguments.iter())
 			.map(|operand| self.read(operand).map(Some))
 			.collect::<Result<Vec<_>, _>>()?;
 		match call.callee {
-			Callee::Function(identifier) => Frame {
-				locals: arguments,
-				program: self.program,
-				run: self.run,
-				function: self.program.function(identifier),
-				depth: self.depth,
+			Callee::Function(identifier) => {
+				let function = self.program.function(identifier);
+				let mut frame = Frame {
+					locals: arguments,
+					program: self.program,
+					run: self.run,
+					function,
+					depth: self.depth,
+				};
+				frame.verify_arguments(self, &call.arguments)?;
+				Ok(frame.execute()?.map(|value| (value, &function.result)))
 			}
-			.execute(),
 			Callee::Builtin(destination) => {
 				let line = fmt::from_fn(|formatter| {
 					for (index, argument) in arguments.iter().flatten().enumerate() {
@@ -507,24 +577,26 @@ impl<'run> Frame<'run, '_> {
 		}
 	}
 
-	fn evaluate(&mut self, target: &Type, value: &Value) -> Result<Datum<'run>, i32> {
+	fn evaluate(&self, target: &Type, value: &Value) -> Result<Datum<'run>, i32> {
 		use BinaryOperator::*;
 		use Datum::*;
 		use UnaryOperator::*;
 
 		Ok(match value {
-			Value::Use(operand) => self.read(operand)?,
+			Value::Use(operand) => self.read_as(operand, target)?,
 			Value::Record(operands) => {
-				let bytes = operands.len() * size_of::<Datum>();
-				let mut fields = self
-					.run
-					.hold(bytes, || Vec::with_capacity(operands.len()))?;
-				for operand in operands {
-					fields.value.push(self.read(operand)?);
-				}
-				Record(Rc::new(fields))
+				let fields = target.fields().expect("validated record");
+				self.record(
+					operands
+						.iter()
+						.zip(fields)
+						.map(|(operand, field)| self.read_as(operand, &field.value_type)),
+				)?
 			}
-			Value::Call(call) => self.call(call)?.expect("call returns a value"),
+			Value::Call(call) => {
+				let (value, source) = self.call(call)?.expect("call returns a value");
+				self.project(value, Some(source), target, Projection::Store)?
+			}
 			Value::Unary {
 				operator,
 				operand,
@@ -544,10 +616,13 @@ impl<'run> Frame<'run, '_> {
 				right,
 				overflow,
 			} => {
+				match operator {
+					Equal => return Ok(Boolean(self.equal(left, right)?)),
+					NotEqual => return Ok(Boolean(!self.equal(left, right)?)),
+					_ => {}
+				}
 				let (left, right) = (self.read(left)?, self.read(right)?);
 				match (operator, left, right) {
-					(Equal, left, right) => Boolean(left == right),
-					(NotEqual, left, right) => Boolean(left != right),
 					(Less, left, right) => Boolean(left.compare(&right, Ordering::is_lt)),
 					(LessOrEqual, left, right) => Boolean(left.compare(&right, Ordering::is_le)),
 					(Greater, left, right) => Boolean(left.compare(&right, Ordering::is_gt)),
@@ -597,7 +672,7 @@ impl<'run> Frame<'run, '_> {
 		})
 	}
 
-	/// Without `or stop`, the store verifies the result like any other value.
+	/// Without `or stop`, verify the result like any other value.
 	fn integer_result(
 		&self,
 		target: &Type,
@@ -610,7 +685,9 @@ impl<'run> Frame<'run, '_> {
 		{
 			return Err(self.overflow(result, overflow));
 		}
-		Ok(Datum::Integer(result))
+		let value = Datum::Integer(result);
+		self.verify(&value, target)?;
+		Ok(value)
 	}
 
 	fn overflow(&self, result: impl Display, overflow: &Overflow) -> i32 {

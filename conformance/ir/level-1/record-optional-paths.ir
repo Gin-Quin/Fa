@@ -1,0 +1,25 @@
+-- prints: 1 2
+-- prints: 5 2 1
+-- prints: 7 5 1
+-- prints: true
+file "records.fa"
+entry main
+
+function first(line: { start: { x: Int53, y: Int53 }? }): Int53 {
+	return line.start.x
+}
+
+function main(): Void {
+	local point: { x: Int53, y: Int53 }? = record(1, 2)
+	call console.log(point.x, point.y)
+	local saved: { x: Int53, y: Int53 }? = point
+	point.x = 5
+	call console.log(point.x, point.y, saved.x)
+	local line: { start: { x: Int53, y: Int53 }? } = record(point)
+	line.start.x = 7
+	local x: Int53 = call first(line)
+	call console.log(x, point.x, saved.x)
+	point = none
+	local missing: Boolean = equal(point, none)
+	call console.log(missing)
+}

@@ -15,6 +15,7 @@ function main(): Void {
 		line.start.y = negate(point.1.y)
 		line.start = record(point.x, point.y)
 		local saved: { x: Int53, y: Int53 } = %0.position
-		call console.log(saved.x, line.start.y, %0.name)
+		%0.position.x = saved.y
+		call console.log(saved.x, line.start.y, %0.position.y, %0.name)
 	}
 }

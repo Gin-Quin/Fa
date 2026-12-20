@@ -100,7 +100,7 @@ No operation wraps a value in an optional or takes it out: an optional is the va
 
 ### 2.4 Operands and constants
 
-An operand is a constant or a **place**. A place is a local followed by a path of zero or more fields, as in `line`, `line.start` or `line.start.x`. Each step selects a field by position in a record. The text writes its name. A path stops at an optional. To read a field of an optional record after proving it present, first store it in a local of its inner type.
+An operand is a constant or a **place**. A place is a local followed by a path of zero or more fields, as in `line`, `line.start` or `line.start.x`. Each step selects a field by position in a record. The text writes its name. A step also selects a field of an optional record: the checker proved the record present, the validator trusts it, and the interpreter verifies it at each step, as it verifies a store (`internal error: none is outside { x: Int53 } (function main of main.fa)`).
 
 Reading a place copies its value, including all nested records. After `local second: { count: Int53 } = first`, assigning `second.count` leaves `first.count` unchanged and conversely. This holds for every store, including fields, operands of `record` and returned results. A function can read a record argument without copying it because it cannot assign through the parameter. A store from the parameter still copies. Level 3 adds the other ways to use a value: moving it and borrowing it.
 
@@ -306,7 +306,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ValidRange` | gives each integer type a minimum that is not above its maximum, and keeps every bound and every integer constant between −2^63 and 2^63 − 1. |
 | `ValidOptional` | gives an optional the inner type `Integer`, `Float64`, `Boolean`, `String` or a record: no `T??`, no `None?`, no `Void?`. |
 | `ValidRecord` | gives each field a distinct source identifier in its record and a type with values. The same rules apply inside each field type. |
-| `ValidPath` | selects an existing field of a record at each step of a place. A path never crosses an optional. |
+| `ValidPath` | selects an existing field of a record, or of an optional record, at each step of a place. |
 | `ReadOnlyParameterFields` | never assigns a field through a parameter, at any depth. |
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local or its fields only after its declaration, inside the block that declares it. |
@@ -357,7 +357,7 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 1 | **Places** already cover locals and record fields on both sides of an assignment. Later steps select an array item or the value held by an optional or another union. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Record equality and printing, object syntax, tuples, arrays, unions with a test of the member. Optionals are the first union, built with slice 8: `T` or `T?` is the normal form of a type, and the literal types and the unions of slices 13 and 14 go inside the `T`, so that `(A | B)?` stays one optional around one union. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
+| 1 | **Places** already cover locals and record fields on both sides of an assignment. Later steps select an array item or the value held by a union. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Record equality and printing, object syntax, tuples, arrays, unions with a test of the member. Optionals are the first union, built with slice 8: `T` or `T?` is the normal form of a type, and the literal types and the unions of slices 13 and 14 go inside the `T`, so that `(A | B)?` stays one optional around one union. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
 | 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
@@ -412,7 +412,8 @@ Decided by Fable on 2026-12-20.
 
 - **A record type belongs to the type tree.** `Type::Record` holds named fields in order. It needs no name or table of its own. Acceptance and the interpreter's checks descend through the fields, including ranges and optionals.
 - **One constructor.** `record` takes the fields in destination order. Each argument is an operand, so the order of evaluation remains the order of statements.
-- **One place for reads and assignments.** `Operand::Place` and `Statement::Assign` use a local and a path of field positions. An empty path selects the local itself. Only a record admits a field step. The place supplies the destination type, including the bounds for `or stop`.
+- **One place for reads and assignments.** `Operand::Place` and `Statement::Assign` use a local and a path of field positions. An empty path selects the local itself. Only a record admits a field step, optional or not. The place supplies the destination type, including the bounds for `or stop`.
 - **Ordinary records have value semantics.** The interpreter shares storage with `Rc` and uses `Rc::make_mut` along the written path. It counts the field slots of each allocation once. JavaScript [copies at stores](javascript-output.md#record-copies).
+- **A path crosses an optional record.** The rule of optionals says that a `T?` goes where a `T` is expected, on the word of the checker. A field step expects a record, so it follows the same rule, and the interpreter verifies the presence there. The other choice was a copy into a local of the inner type before each field: a read would cost JavaScript a second name, and an assignment a copy in and a copy back.
 - **Parameters borrow.** A field assignment through a parameter must wait for the parameter modes and effects of level 3. Rebinding the parameter itself changes only that local.
 - **Equality and printing follow in slice 9b.** Testing an optional record for absence needs only the existing comparison with `none`.

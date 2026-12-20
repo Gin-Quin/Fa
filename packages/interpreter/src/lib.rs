@@ -363,20 +363,39 @@ impl<'run> Frame<'run, '_> {
 		let target = place.value_type(self.function).expect("validated place");
 		let value = self.evaluate(target, value)?;
 		self.verify(&value, target)?;
-		let local = &mut self.locals[place.local.index()];
+		let local = place.local.index();
 		if place.path.is_empty() {
-			*local = Some(value);
+			self.locals[local] = Some(value);
 			return Ok(());
 		}
-		let mut destination = local.as_mut().expect("assigned before field write");
+		// The field already holds a value: reading it verifies the records of the path.
+		self.value(place)?;
+		let mut destination = self.locals[local].as_mut().expect("verified path");
 		for &index in &place.path {
 			let Datum::Record(record) = destination else {
-				unreachable!("validated field")
+				unreachable!("verified path")
 			};
 			destination = &mut self.run.make_mut(record)?[index];
 		}
 		*destination = value;
 		Ok(())
+	}
+
+	/// The value of a place. A path crosses an optional record that the checker proved present,
+	/// and the interpreter verifies it at each step.
+	fn value(&self, place: &Place) -> Result<&Datum<'run>, i32> {
+		let local = place.local.index();
+		let mut value = self.locals[local].as_ref().expect("assigned before read");
+		let mut value_type = &self.function.locals[local].value_type;
+		for &index in &place.path {
+			let present = value_type.present().expect("validated path");
+			let (Datum::Record(record), Type::Record(fields)) = (value, present) else {
+				return Err(self.internal_error(format_args!("{value} is outside {present}")));
+			};
+			value = &record.value[index];
+			value_type = &fields[index].value_type;
+		}
+		Ok(value)
 	}
 
 	/// Reading a place shares its value; reading a string constant creates a string.
@@ -389,18 +408,7 @@ impl<'run> Frame<'run, '_> {
 			Operand::Constant(Constant::String(string)) => {
 				return self.text(string.len(), || string.clone());
 			}
-			Operand::Place(place) => {
-				let mut value = self.locals[place.local.index()]
-					.as_ref()
-					.expect("assigned before read");
-				for &index in &place.path {
-					let Datum::Record(record) = value else {
-						unreachable!("validated field")
-					};
-					value = &record.value[index];
-				}
-				value.clone()
-			}
+			Operand::Place(place) => self.value(place)?.clone(),
 		})
 	}
 

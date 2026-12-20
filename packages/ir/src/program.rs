@@ -187,7 +187,8 @@ impl Range {
 	}
 }
 
-/// A local followed by zero or more field positions.
+/// A local followed by zero or more field positions. A step selects a field of a record, or of
+/// an optional record that the checker proved present: the interpreter verifies it there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
 	pub local: LocalId,
@@ -228,7 +229,7 @@ impl Place {
 	) -> Option<&'a Type> {
 		let mut current = &function.locals.get(self.local.index())?.value_type;
 		for &index in &self.path {
-			let Type::Record(fields) = current else {
+			let Some(Type::Record(fields)) = current.present() else {
 				return None;
 			};
 			let field = fields.get(index)?;

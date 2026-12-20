@@ -1,0 +1,9 @@
+-- exit: 70
+-- stderr: internal error: none is outside { x: Int53 } (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local point: { x: Int53 }? = none
+	point.x = 1
+}

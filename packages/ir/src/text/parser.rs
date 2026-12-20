@@ -357,8 +357,8 @@ impl<'text> Parser<'text> {
 		token.position.column = token.position.column.saturating_add(end as u32);
 		for name in path.split('.').skip(1) {
 			token.position.column = token.position.column.saturating_add(1);
-			let field = match current {
-				Type::Record(fields) => fields
+			let field = match current.present() {
+				Some(Type::Record(fields)) => fields
 					.iter()
 					.enumerate()
 					.find(|(_, field)| field.name == name),

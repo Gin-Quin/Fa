@@ -1,10 +1,12 @@
 //! The interpreter of Fa: it runs the intermediate representation, and every other engine
 //! must behave like it. `design/intermediate-representation.md` gives the meaning of a program.
 
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::fmt::Display;
-use std::io::Write;
+use std::fmt::{self, Display};
+use std::io::{BufWriter, Write};
 use std::panic::resume_unwind;
+use std::rc::Rc;
 use std::thread;
 
 use fa_ir::{
@@ -13,9 +15,12 @@ use fa_ir::{
 };
 
 const MAXIMUM_DEPTH: usize = 20_000;
-// A level of depth costs at most 2,896 bytes of stack, a call with its body, as measured on x86-64
+// A level of depth costs at most 3,840 bytes of stack, a call with its body, as measured on x86-64
 // debug frames with objdump; twice that leaves room for other platforms and builds.
-const STACK_SIZE: usize = MAXIMUM_DEPTH * 2_896 * 2;
+const STACK_SIZE: usize = MAXIMUM_DEPTH * 3_840 * 2;
+/// The bytes of live strings and locals a run may hold. With the stack above, the interpreter
+/// stays under 512 MB of address space.
+const MAXIMUM_MEMORY: usize = 128 << 20;
 
 /// Runs a program that passed `fa_ir::validate`, and gives its exit status. It never flushes the
 /// writers: the caller gives writers that need no flush, or flushes them itself.
@@ -24,17 +29,18 @@ pub fn run(
 	standard_output: &mut (dyn Write + Send),
 	standard_error: &mut (dyn Write + Send),
 ) -> i32 {
-	let mut output = Output {
-		standard_output,
-		standard_error,
-	};
 	let worker = thread::Builder::new().stack_size(STACK_SIZE);
 	let result = thread::scope(|scope| {
 		worker
 			.spawn_scoped(scope, || {
+				let run = Run {
+					standard_output: RefCell::new(&mut *standard_output),
+					standard_error: RefCell::new(&mut *standard_error),
+					meter: Meter::default(),
+				};
 				let entry = Frame {
 					program,
-					output: &mut output,
+					run: &run,
 					function: program.function(program.entry),
 					depth: 0,
 					locals: Vec::new(),
@@ -47,54 +53,126 @@ pub fn run(
 		Ok(Ok(status)) => status,
 		Ok(Err(payload)) => resume_unwind(payload),
 		Err(_) => {
-			let _ = writeln!(
-				output.standard_error,
-				"error: cannot start the interpreter thread"
-			);
+			let _ = writeln!(standard_error, "error: cannot start the interpreter thread");
 			1
 		}
 	}
 }
 
-struct Output<'writer> {
-	standard_output: &'writer mut (dyn Write + Send),
-	standard_error: &'writer mut (dyn Write + Send),
+/// What the frames of a run share: the writers and the meter of the strings.
+struct Run<'writer> {
+	standard_output: RefCell<&'writer mut (dyn Write + Send)>,
+	standard_error: RefCell<&'writer mut (dyn Write + Send)>,
+	meter: Meter,
 }
 
-impl Output<'_> {
-	fn write(&mut self, destination: Builtin, line: String) -> Result<(), i32> {
-		let writer = match destination {
-			Builtin::ConsoleLog => &mut self.standard_output,
-			Builtin::ConsoleError => &mut self.standard_error,
+impl Run<'_> {
+	/// Writes one line without building it, so that a long string is never copied.
+	fn write(&self, destination: Builtin, line: impl Display) -> Result<(), i32> {
+		let mut writer = match destination {
+			Builtin::ConsoleLog => self.standard_output.borrow_mut(),
+			Builtin::ConsoleError => self.standard_error.borrow_mut(),
 		};
-		writer.write_all(line.as_bytes()).map_err(|_| 1)
+		let mut writer = BufWriter::new(&mut **writer);
+		writeln!(writer, "{line}")
+			.and_then(|()| writer.flush())
+			.map_err(|_| 1)
 	}
 
 	/// A stop exits with 101 even when its message cannot be written.
-	fn stop(&mut self, reason: String, location: &str) -> i32 {
-		let message = format!("stop: {reason}\n  at {location}\n");
-		let _ = self.write(Builtin::ConsoleError, message);
+	fn stop(&self, message: impl Display) -> i32 {
+		let _ = self.write(Builtin::ConsoleError, format_args!("stop: {message}"));
 		101
+	}
+
+	/// Counts the bytes of a value, then lets `make` allocate it; stops when the live values
+	/// would take too much memory.
+	fn hold<T>(&self, bytes: usize, make: impl FnOnce() -> T) -> Result<Metered<'_, T>, i32> {
+		let held = self.meter.hold(bytes, make);
+		held.ok_or_else(|| self.stop("out of memory"))
 	}
 }
 
-struct Frame<'program, 'writer> {
-	program: &'program Program,
-	output: &'program mut Output<'writer>,
-	function: &'program Function,
-	depth: usize,
-	locals: Vec<Option<Constant>>,
+/// Counts the bytes of the live heap values of a run.
+#[derive(Default)]
+struct Meter {
+	used: Cell<usize>,
 }
 
-enum Flow {
+impl Meter {
+	/// Counts the bytes of a value, then lets `make` allocate it; gives nothing when the count
+	/// would go above the limit.
+	fn hold<T>(&self, bytes: usize, make: impl FnOnce() -> T) -> Option<Metered<'_, T>> {
+		let used = self.used.get() + bytes;
+		(used <= MAXIMUM_MEMORY).then(|| {
+			self.used.set(used);
+			Metered {
+				value: make(),
+				bytes,
+				meter: self,
+			}
+		})
+	}
+}
+
+/// A heap value of the program: its bytes stay counted until its last holder drops it.
+struct Metered<'run, T> {
+	value: T,
+	bytes: usize,
+	meter: &'run Meter,
+}
+
+impl<T> Drop for Metered<'_, T> {
+	fn drop(&mut self) {
+		self.meter.used.set(self.meter.used.get() - self.bytes);
+	}
+}
+
+impl<T: PartialEq> PartialEq for Metered<'_, T> {
+	fn eq(&self, other: &Self) -> bool {
+		self.value == other.value
+	}
+}
+
+/// A value while the program runs. A string is shared by its holders, never copied.
+#[derive(Clone, PartialEq)]
+enum Datum<'run> {
+	Integer(i128),
+	Boolean(bool),
+	Text(Rc<Metered<'run, String>>),
+}
+
+impl Display for Datum<'_> {
+	fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+		match self {
+			Datum::Integer(number) => number.fmt(formatter),
+			Datum::Boolean(boolean) => boolean.fmt(formatter),
+			Datum::Text(text) => formatter.write_str(&text.value),
+		}
+	}
+}
+
+struct Frame<'run, 'writer> {
+	program: &'run Program,
+	run: &'run Run<'writer>,
+	function: &'run Function,
+	depth: usize,
+	locals: Vec<Option<Datum<'run>>>,
+}
+
+enum Flow<'run> {
 	Completed,
 	Break(Label),
 	Continue(Label),
-	Return(Option<Constant>),
+	Return(Option<Datum<'run>>),
 }
 
-impl Frame<'_, '_> {
-	fn execute(mut self) -> Result<Option<Constant>, i32> {
+impl<'run> Frame<'run, '_> {
+	fn execute(mut self) -> Result<Option<Datum<'run>>, i32> {
+		// The locals are counted as long as the frame lives: deep calls of a function with many
+		// locals run out of memory, never out of the memory of the machine.
+		let bytes = self.function.locals.len() * size_of::<Option<Datum>>();
+		let _locals = self.run.hold(bytes, || ())?;
 		self.locals.resize(self.function.locals.len(), None);
 		match self.block(&self.function.body)? {
 			Flow::Completed => Ok(None),
@@ -104,10 +182,9 @@ impl Frame<'_, '_> {
 	}
 
 	/// A block opens one level of depth, the body of a function included.
-	fn block(&mut self, block: &Block) -> Result<Flow, i32> {
+	fn block(&mut self, block: &Block) -> Result<Flow<'run>, i32> {
 		if self.depth == MAXIMUM_DEPTH {
-			let file = &self.function.file;
-			return Err(self.output.stop("call stack overflow".into(), file));
+			return Err(self.run.stop("stack overflow"));
 		}
 		self.depth += 1;
 		let mut flow = Flow::Completed;
@@ -121,7 +198,7 @@ impl Frame<'_, '_> {
 		Ok(flow)
 	}
 
-	fn statement(&mut self, statement: &Statement) -> Result<Flow, i32> {
+	fn statement(&mut self, statement: &Statement) -> Result<Flow<'run>, i32> {
 		match statement {
 			Statement::Declare { local, value: None } => self.locals[local.index()] = None,
 			Statement::Declare {
@@ -139,7 +216,7 @@ impl Frame<'_, '_> {
 				then_block,
 				else_block,
 			} => {
-				return self.block(if boolean(self.read(condition)) {
+				return self.block(if boolean(&self.read(condition)?) {
 					then_block
 				} else {
 					else_block
@@ -156,61 +233,81 @@ impl Frame<'_, '_> {
 			Statement::Break(label) => return Ok(Flow::Break(*label)),
 			Statement::Continue(label) => return Ok(Flow::Continue(*label)),
 			Statement::Return(value) => {
-				return Ok(Flow::Return(
-					value.as_ref().map(|operand| self.read(operand).clone()),
-				));
+				let value = value.as_ref().map(|operand| self.read(operand));
+				return Ok(Flow::Return(value.transpose()?));
 			}
 		}
 		Ok(Flow::Completed)
 	}
 
-	fn read<'value>(&'value self, operand: &'value Operand) -> &'value Constant {
-		match operand {
-			Operand::Constant(value) => value,
+	/// Reading a local shares its value; reading a string constant creates a string.
+	fn read(&self, operand: &Operand) -> Result<Datum<'run>, i32> {
+		Ok(match operand {
+			Operand::Constant(Constant::Integer(number)) => Datum::Integer(*number),
+			Operand::Constant(Constant::Boolean(boolean)) => Datum::Boolean(*boolean),
+			Operand::Constant(Constant::String(string)) => {
+				return self.text(string.len(), || string.clone());
+			}
 			Operand::Local(local) => self.locals[local.index()]
-				.as_ref()
+				.clone()
 				.expect("assigned before read"),
-		}
+		})
 	}
 
-	fn call(&mut self, call: &Call) -> Result<Option<Constant>, i32> {
-		let arguments = call.arguments.iter().map(|operand| self.read(operand));
+	/// Creates a string of `length` bytes.
+	fn text(&self, length: usize, make: impl FnOnce() -> String) -> Result<Datum<'run>, i32> {
+		Ok(Datum::Text(Rc::new(self.run.hold(length, make)?)))
+	}
+
+	fn call(&mut self, call: &Call) -> Result<Option<Datum<'run>>, i32> {
+		let arguments = (call.arguments.iter())
+			.map(|operand| self.read(operand).map(Some))
+			.collect::<Result<Vec<_>, _>>()?;
 		match call.callee {
 			Callee::Function(identifier) => Frame {
-				locals: arguments.cloned().map(Some).collect(),
+				locals: arguments,
 				program: self.program,
-				output: self.output,
+				run: self.run,
 				function: self.program.function(identifier),
 				depth: self.depth,
 			}
 			.execute(),
 			Callee::Builtin(destination) => {
-				let mut line = arguments.map(text).collect::<Vec<_>>().join(" ");
-				line.push('\n');
-				self.output.write(destination, line)?;
+				let line = fmt::from_fn(|formatter| {
+					for (index, argument) in arguments.iter().flatten().enumerate() {
+						let separator = if index == 0 { "" } else { " " };
+						write!(formatter, "{separator}{argument}")?;
+					}
+					Ok(())
+				});
+				self.run.write(destination, line)?;
 				Ok(None)
 			}
 		}
 	}
 
-	fn evaluate(&mut self, local: LocalId, value: &Value) -> Result<Constant, i32> {
+	fn evaluate(&mut self, local: LocalId, value: &Value) -> Result<Datum<'run>, i32> {
 		use BinaryOperator::*;
-		use Constant::{Boolean, String};
+		use Datum::Boolean;
 		use UnaryOperator::*;
 
 		Ok(match value {
-			Value::Use(operand) => self.read(operand).clone(),
+			Value::Use(operand) => self.read(operand)?,
 			Value::Call(call) => self.call(call)?.expect("call returns a value"),
 			Value::Unary {
 				operator,
 				operand,
 				overflow,
 			} => {
-				let operand = self.read(operand);
+				let operand = self.read(operand)?;
 				match operator {
-					Negate => self.arithmetic(local, operator, -integer(operand), overflow)?,
-					Not => Boolean(!boolean(operand)),
-					ToText => String(text(operand)),
+					Negate => self.arithmetic(local, operator, -integer(&operand), overflow)?,
+					Not => Boolean(!boolean(&operand)),
+					ToText if matches!(operand, Datum::Text(_)) => operand,
+					ToText => {
+						let text = operand.to_string();
+						self.text(text.len(), || text)?
+					}
 				}
 			}
 			Value::Binary {
@@ -219,8 +316,7 @@ impl Frame<'_, '_> {
 				right,
 				overflow,
 			} => {
-				let left = self.read(left);
-				let right = self.read(right);
+				let (left, right) = (&self.read(left)?, &self.read(right)?);
 				match operator {
 					Add => {
 						self.arithmetic(local, operator, integer(left) + integer(right), overflow)?
@@ -237,78 +333,74 @@ impl Frame<'_, '_> {
 					LessOrEqual => Boolean(compare(left, right).is_le()),
 					Greater => Boolean(compare(left, right).is_gt()),
 					GreaterOrEqual => Boolean(compare(left, right).is_ge()),
-					Concatenate => String(text(left) + &text(right)),
+					Concatenate => {
+						let (left, right) = (string(left), string(right));
+						self.text(left.len() + right.len(), || [left, right].concat())?
+					}
 				}
 			}
 		})
 	}
 
 	fn arithmetic(
-		&mut self,
+		&self,
 		local: LocalId,
 		operation: impl Display,
 		result: i128,
 		overflow: &Overflow,
-	) -> Result<Constant, i32> {
+	) -> Result<Datum<'run>, i32> {
 		let destination = self.function.local(local).value_type;
 		let Type::Integer(range) = destination else {
 			unreachable!()
 		};
 		if range.contains(result) {
-			return Ok(Constant::Integer(result));
+			return Ok(Datum::Integer(result));
 		}
+		let file = &self.function.file;
 		match overflow {
 			Overflow::Impossible => {
-				let message = format!(
-					"internal error: {operation} without check gives {result}, outside {destination} (function {} of {})\n",
-					self.function.name, self.function.file
+				let message = format_args!(
+					"internal error: {operation} without check gives {result}, outside {destination} (function {} of {file})",
+					self.function.name
 				);
-				let _ = self.output.write(Builtin::ConsoleError, message);
+				let _ = self.run.write(Builtin::ConsoleError, message);
 				Err(70)
 			}
 			Overflow::Stop {
 				type_name,
 				location,
-			} => {
-				let reason = format!("integer overflow: {result} doesn't fit in {type_name}");
-				let place = format!(
-					"{}:{}:{}",
-					self.function.file, location.line, location.column
-				);
-				Err(self.output.stop(reason, &place))
-			}
+			} => Err(self.run.stop(format_args!(
+				"integer overflow: {result} doesn't fit in {type_name}\n  at {file}:{}:{}",
+				location.line, location.column
+			))),
 		}
 	}
 }
 
-fn boolean(value: &Constant) -> bool {
-	let Constant::Boolean(value) = value else {
+fn boolean(value: &Datum) -> bool {
+	let Datum::Boolean(value) = value else {
 		unreachable!()
 	};
 	*value
 }
 
-fn integer(value: &Constant) -> i128 {
-	let Constant::Integer(value) = value else {
+fn integer(value: &Datum) -> i128 {
+	let Datum::Integer(value) = value else {
 		unreachable!()
 	};
 	*value
 }
 
-fn compare(left: &Constant, right: &Constant) -> Ordering {
+fn string<'value>(value: &'value Datum) -> &'value str {
+	let Datum::Text(text) = value else {
+		unreachable!()
+	};
+	&text.value
+}
+
+fn compare(left: &Datum, right: &Datum) -> Ordering {
 	match (left, right) {
-		(Constant::Integer(left), Constant::Integer(right)) => left.cmp(right),
-		(Constant::String(left), Constant::String(right)) => {
-			left.encode_utf16().cmp(right.encode_utf16())
-		}
-		_ => unreachable!(),
-	}
-}
-
-fn text(value: &Constant) -> String {
-	match value {
-		Constant::Integer(number) => number.to_string(),
-		Constant::Boolean(boolean) => boolean.to_string(),
-		Constant::String(string) => string.clone(),
+		(Datum::Integer(left), Datum::Integer(right)) => left.cmp(right),
+		_ => (string(left).encode_utf16()).cmp(string(right).encode_utf16()),
 	}
 }

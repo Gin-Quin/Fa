@@ -14,7 +14,7 @@ On 2026-12-20 a generated program did exactly that (`u += u` 27 times in three n
 
 Decided by Fable on 2026-12-20, in the [intermediate representation](../intermediate-representation.md#33-stops): one line, `stop: out of memory`, without a place.
 
-- Interpreter: a meter of the live strings with a limit of 128 MiB, checked before each allocation. The same meter will count the heap values of level 1.
+- Interpreter: a meter of the live strings and of the locals of the open calls, with a limit of 128 MiB, checked before each allocation. The same meter will count the heap values of level 1.
 - JavaScript: the [entry catches the `RangeError` of the host](../javascript-output.md#31-module) when the program builds strings and repeats.
 - A conformance program at level 0 that doubles a string without end, run by both engines.
 - Native: at level 4, with the allocator of that engine.

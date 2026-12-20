@@ -55,7 +55,7 @@ fn assert_stack_overflow(program: Program) {
 	let status = fa_interpreter::run(&program, &mut output, &mut errors);
 	assert_eq!(status, 101);
 	assert!(output.is_empty());
-	assert_eq!(errors, b"stop: call stack overflow\n  at count.fa\n");
+	assert_eq!(errors, b"stop: stack overflow\n");
 }
 
 #[test]
@@ -134,6 +134,61 @@ fn a_stop_exits_with_its_status_when_its_message_cannot_be_written() {
 	let status = fa_interpreter::run(&validated(OVERFLOW), &mut output, &mut BrokenWriter);
 	assert_eq!(status, 101);
 	assert_eq!(output, b"before\ninside\n");
+}
+
+const DOUBLING: &str = include_str!("programs/doubling-a-string-without-end-runs-out-of-memory.ir");
+
+#[test]
+fn running_out_of_memory_is_one_line_after_the_earlier_output() {
+	let mut output = Vec::new();
+	let mut errors = Vec::new();
+	let status = fa_interpreter::run(&validated(DOUBLING), &mut output, &mut errors);
+	assert_eq!(status, 101);
+	assert_eq!(output, b"before\n");
+	assert_eq!(errors, b"stop: out of memory\n");
+}
+
+#[test]
+fn running_out_of_memory_exits_with_its_status_when_its_message_cannot_be_written() {
+	let mut output = Vec::new();
+	let status = fa_interpreter::run(&validated(DOUBLING), &mut output, &mut BrokenWriter);
+	assert_eq!(status, 101);
+	assert_eq!(output, b"before\n");
+}
+
+#[test]
+fn deep_calls_of_a_function_with_many_locals_run_out_of_memory() {
+	let locals: String = (0..1_000)
+		.map(|index| format!("\tlocal unused_{index}: Int53 = 0\n"))
+		.collect();
+	let program = validated(&format!(
+		r#"
+file "main.fa"
+entry main
+
+function main(): Void {{
+	call deep()
+}}
+
+function deep(): Void {{
+{locals}	call deep()
+}}
+"#
+	));
+	let mut output = Vec::new();
+	let mut errors = Vec::new();
+	let status = fa_interpreter::run(&program, &mut output, &mut errors);
+	assert_eq!(status, 101);
+	assert!(output.is_empty());
+	assert_eq!(errors, b"stop: out of memory\n");
+}
+
+#[test]
+fn a_stack_overflow_exits_with_its_status_when_its_message_cannot_be_written() {
+	let mut output = Vec::new();
+	let status = fa_interpreter::run(&countdown(19_999, 0), &mut output, &mut BrokenWriter);
+	assert_eq!(status, 101);
+	assert!(output.is_empty());
 }
 
 #[test]

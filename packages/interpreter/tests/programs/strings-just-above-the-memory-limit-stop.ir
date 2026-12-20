@@ -1,0 +1,28 @@
+-- exit: 101
+-- stderr: stop: out of memory
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = call sixty_four_mebibytes()
+	call duplicate(text, "y")
+	call console.log("after")
+}
+
+function sixty_four_mebibytes(): String {
+	local text: String = "x"
+	local doublings: Int53 = 0
+	loop @0 {
+		local done: Boolean = equal(doublings, 26)
+		if done {
+			break @0
+		}
+		text = concatenate(text, text)
+		doublings = add(doublings, 1)
+	}
+	return text
+}
+
+function duplicate(text: String, suffix: String): Void {
+	local twin: String = concatenate(text, suffix)
+}

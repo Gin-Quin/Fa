@@ -1,0 +1,29 @@
+-- 127 MiB of strings live at the end, and never more than 127.5 MiB while they are built.
+-- prints: done
+file "main.fa"
+entry main
+
+function main(): Void {
+	local first: String = call doubled(26)
+	local second: String = call doubled(25)
+	local third: String = call doubled(24)
+	local fourth: String = call doubled(23)
+	local fifth: String = call doubled(22)
+	local sixth: String = call doubled(21)
+	local seventh: String = call doubled(20)
+	call console.log("done")
+}
+
+function doubled(doublings: Int53): String {
+	local text: String = "x"
+	local done: Int53 = 0
+	loop @0 {
+		local last: Boolean = equal(done, doublings)
+		if last {
+			break @0
+		}
+		text = concatenate(text, text)
+		done = add(done, 1)
+	}
+	return text
+}

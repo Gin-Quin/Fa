@@ -1,0 +1,31 @@
+-- prints: 10000
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = call half_a_mebibyte()
+	local rounds: Int53 = 0
+	loop @0 {
+		local done: Boolean = equal(rounds, 10000)
+		if done {
+			break @0
+		}
+		local mebibyte: String = concatenate(text, text)
+		rounds = add(rounds, 1)
+	}
+	call console.log(rounds)
+}
+
+function half_a_mebibyte(): String {
+	local text: String = "x"
+	local doublings: Int53 = 0
+	loop @0 {
+		local done: Boolean = equal(doublings, 19)
+		if done {
+			break @0
+		}
+		text = concatenate(text, text)
+		doublings = add(doublings, 1)
+	}
+	return text
+}

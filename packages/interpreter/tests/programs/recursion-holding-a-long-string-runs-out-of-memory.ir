@@ -1,0 +1,30 @@
+-- prints: before
+-- exit: 101
+-- stderr: stop: out of memory
+file "main.fa"
+entry main
+
+function main(): Void {
+	call console.log("before")
+	local text: String = call mebibyte()
+	call keep(text)
+}
+
+function mebibyte(): String {
+	local text: String = "x"
+	local doublings: Int53 = 0
+	loop @0 {
+		local done: Boolean = equal(doublings, 20)
+		if done {
+			break @0
+		}
+		text = concatenate(text, text)
+		doublings = add(doublings, 1)
+	}
+	return text
+}
+
+function keep(text: String): Void {
+	local longer: String = concatenate(text, "y")
+	call keep(longer)
+}

@@ -1,0 +1,15 @@
+-- prints: -3074457345618258603 1 -9223372036854775808
+-- exit: 101
+-- stderr: stop: integer overflow: 9223372036854775808 doesn't fit in Integer
+-- stderr:   at main.fa:4:2
+file "main.fa"
+entry main
+
+function main(): Void {
+	local minimum: Int64 = -9223372036854775808
+	local quotient: Int64 = floor_divide(minimum, 3)
+	local remainder: Int64 = floor_remainder(minimum, 3)
+	local cube: Int64 = power(-2, 63)
+	call console.log(quotient, remainder, cube)
+	quotient = floor_divide(minimum, -1) or stop "Integer" at 4:2
+}

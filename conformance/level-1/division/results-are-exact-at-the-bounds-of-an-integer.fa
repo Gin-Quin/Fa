@@ -1,0 +1,8 @@
+let largest = 9007199254740991
+let divisor = 9007199254740990
+console.log(largest // 2, -largest // 2, largest // -divisor)
+-- prints: 4503599627370495 -4503599627370496 -2
+console.log(largest %% divisor, -largest %% divisor, (divisor - 1) %% divisor)
+-- prints: 1 9007199254740989 9007199254740989
+console.log(3 ** 33, 2 ** 52, -1 ** largest, -1 ** divisor)
+-- prints: 5559060566555523 4503599627370496 -1 1

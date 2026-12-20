@@ -1,0 +1,9 @@
+-- exit: 70
+-- stderr: internal error: negative exponent (function main of test.fa)
+file "test.fa"
+entry main
+
+function main(): Void {
+	local value: Int8 = -1
+	local result: Int8 = power(5, value) or stop "Int8" at 1:1
+}

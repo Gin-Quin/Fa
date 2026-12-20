@@ -31,7 +31,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 4 | `for` over a range | Nothing: a `loop` | Landed on 2026-12-20 ([section 5.10](../checker.md#510-for-over-a-range)) |
 | 5 | `do` blocks, `loop` as a value, `break` with a value, `Never` | Nothing, or labeled blocks | |
 | 6 | Floats: `Float`, `Float32`, `/`, their operations and printing | Float types, constants and operations | |
-| 7 | Integer `//`, `%%`, `**` with a proven divisor and exponent | Three operations with `or stop` | |
+| 7 | Integer `//`, `%%`, `**` with a proven divisor and exponent | Three operations with `or stop` | Landed on 2026-12-20 ([section 5.12](../checker.md#512-integer-division-remainder-and-power)) |
 | 8 | Optionals: `T?`, `none`, `is none`, `??`, narrowing | Optional values | |
 | 9 | Objects, part 1: types, literals, fields, defaults, equality, printing | Records and places | |
 | 10 | Objects, part 2: spreads, `.=`, `readonly`, `?.` | Nothing | |
@@ -62,7 +62,7 @@ The documentation leaves these open. Each one blocks the slice named, not the on
 | Question | Blocks |
 | --- | --- |
 | Is the loop variable of a range a ranged type or an `Integer` with a fact? [Decided](../checker.md#510-for-over-a-range) on 2026-12-20. An immutable `Integer` with bounds in the facts. | — |
-| The text of the other stops of this level. [Decided for slice 4](../checker.md#510-for-over-a-range) on 2026-12-20. An open range uses the ordinary integer overflow stop. | 7 |
+| The text of the other stops of this level. [Decided for slice 4](../checker.md#510-for-over-a-range) on 2026-12-20. An open range uses the ordinary integer overflow stop. [Decided for slice 7](../checker.md#512-integer-division-remainder-and-power) on 2026-12-20. Division, remainder and power use the same stop. | — |
 | Are the methods of built-in types (`push`, `toString()`, `isNaN()`, `wrappingAdd`) level 1, when methods are level 2? | 6, 16, 17, 20, 22 |
 | Where do `do`, `loop` as a value, `is in`, string operations, `BigInt` and `Percentage` belong? The level table does not name them. | 5, 22, 27 |
 | How does an error that leaves the program print? | 15 |

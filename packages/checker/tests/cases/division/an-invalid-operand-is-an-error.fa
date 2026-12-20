@@ -1,0 +1,13 @@
+let quotient = 5 // 0 -- error: E-NUM-12
+let remainder = 5 %% 0 -- error: E-NUM-12
+let power = 2 ** -1 -- error: E-NUM-12
+function fail = (negative: Integer<max = -1>) => 2 ** negative -- error: E-NUM-12
+let wrong = 2 ** false -- error: E-NUM-18
+if false { -- warning: W-BOOL-1
+	console.log(5 // 0) -- error: E-NUM-12
+}
+
+function testOperands = (value: Integer) => {
+	if value == 0 { console.log(10 // value) } -- error: E-NUM-12
+	if value < 0 { console.log(10 ** value) } -- error: E-NUM-12
+}

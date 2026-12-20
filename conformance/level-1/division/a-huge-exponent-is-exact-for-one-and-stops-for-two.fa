@@ -1,0 +1,7 @@
+function raise = (base: Integer, exponent: Integer<min = 0>): Integer => base ** exponent
+console.log(raise(-1, 9007199254740991), raise(-1, 9007199254740990))
+-- prints: -1 1
+console.log(raise(-2, 9007199254740991))
+-- exit: 101
+-- stderr: stop: integer overflow: -2 ** 9007199254740991 doesn't fit in Integer
+-- stderr:   at a-huge-exponent-is-exact-for-one-and-stops-for-two.fa:1:74

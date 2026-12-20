@@ -182,6 +182,9 @@ pub enum BinaryOperator {
 	Add,
 	Subtract,
 	Multiply,
+	FloorDivide,
+	FloorRemainder,
+	Power,
 	Equal,
 	NotEqual,
 	Less,
@@ -189,6 +192,17 @@ pub enum BinaryOperator {
 	Greater,
 	GreaterOrEqual,
 	Concatenate,
+}
+
+impl BinaryOperator {
+	/// The validator checks a constant and the interpreter checks the value read.
+	pub fn invalid_right_operand(self, value: i128) -> Option<&'static str> {
+		match self {
+			Self::FloorDivide | Self::FloorRemainder if value == 0 => Some("zero divisor"),
+			Self::Power if value < 0 => Some("negative exponent"),
+			_ => None,
+		}
+	}
 }
 
 /// What an arithmetic operation does when its exact result is outside the range of the local

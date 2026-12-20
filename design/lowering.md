@@ -39,6 +39,9 @@ Each expression becomes statements, then an operand that holds its value.
 | A value | None | The local |
 | `-a` | `local %0: Int53 = negate(a)` | `%0` |
 | `a + b`, `a - b`, `a * b` | `local %0: Int53 = add(a, b)` | `%0` |
+| `a // b` | `local %0: Int53 = floor_divide(a, b)` | `%0` |
+| `a %% b` | `local %0: Int53 = floor_remainder(a, b)` | `%0` |
+| `a ** b` | `local %0: Int53 = power(a, b)` | `%0` |
 | `a + b` on strings | `local %0: String = concatenate(a, b)` | `%0` |
 | `a == b`, `a < b` | `local %0: Boolean = equal(a, b)` | `%0` |
 | `not a` | `local %0: Boolean = not(a)` | `%0` |
@@ -46,6 +49,8 @@ Each expression becomes statements, then an operand that holds its value.
 | `f(a, b)` without result | `call f(a, b)` | None |
 
 An arithmetic operation that the checker marks as possibly overflowing ends with `or stop "Name" at line:column`. The name is the type of the expression as the documentation writes it (`Integer`, `Int8`, `Integer<min = 0, max = 200>`). The place is the first character of the expression, both numbers counted from 1.
+
+The [proof of the divisor or exponent](checker.md#512-integer-division-remainder-and-power) leaves no test in the IR. The [average of two bytes](../packages/lowering/tests/programs/floor_divide.ir) and a [decimal digit](../packages/lowering/tests/programs/floor_remainder.ir) fit their destinations. The [square of a byte](../packages/lowering/tests/programs/power.ir) can overflow and carries `or stop`. The checker has already turned each compound assignment into an assignment of the same operation.
 
 **An operand that a later operand assigns** is read into a temporary first. Only an `if` used as a value can hold an assignment, so the case is rare.
 

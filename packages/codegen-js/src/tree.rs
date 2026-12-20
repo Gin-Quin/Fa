@@ -70,6 +70,7 @@ pub enum Operator {
 	Add,
 	Subtract,
 	Multiply,
+	Divide,
 	/// `+` on two strings, kept apart from `Add` so that templates never take in a number sum.
 	Concatenate,
 	Equal,
@@ -93,15 +94,26 @@ pub enum Callee {
 	Stop,
 	/// The global `String`, which converts without any effect.
 	String,
+	Floor,
 }
 
-/// The functions written at the end of the module, for the operations that check their result.
+/// The arithmetic functions written at the end of the module.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Helper {
 	Add,
 	Subtract,
 	Multiply,
 	Negate,
+	FloorRemainder,
+	Power,
+	Check,
+	CheckedPower,
+}
+
+impl Helper {
+	pub fn checks_result(self) -> bool {
+		!matches!(self, Self::FloorRemainder | Self::Power)
+	}
 }
 
 pub enum TemplatePart {
@@ -212,14 +224,21 @@ impl Expression {
 		}
 	}
 
-	/// Whether running the expression can be seen: a call other than `String`, or a check.
+	/// Whether running the expression can be seen: a call of the program, a built-in or a check.
 	pub fn has_effects(&self) -> bool {
 		self.is_seen_call() || self.operands().into_iter().any(Expression::has_effects)
 	}
 
-	/// Whether the expression is itself a call whose running can be seen: any call but `String`.
+	/// Whether the expression is itself a call whose running can be seen: a call with effects.
 	pub fn is_seen_call(&self) -> bool {
-		matches!(self, Expression::Call { callee, .. } if *callee != Callee::String)
+		match self {
+			Expression::Call { callee, .. } => match callee {
+				Callee::String | Callee::Floor => false,
+				Callee::Helper { helper, .. } => helper.checks_result(),
+				_ => true,
+			},
+			_ => false,
+		}
 	}
 
 	/// The number of nested operations. A local or literal has depth zero.

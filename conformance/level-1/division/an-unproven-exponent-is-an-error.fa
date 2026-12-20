@@ -1,0 +1,2 @@
+function e = (): Integer => 2
+let x = 2 ** e() -- error: E-ERR-3

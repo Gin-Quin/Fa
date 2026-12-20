@@ -85,7 +85,7 @@ pub enum Condition {
 	Or(Box<Condition>, Box<Condition>),
 }
 
-/// Whether a bound holds.
+/// Whether a bound or a condition holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Proof {
 	Always,
@@ -671,6 +671,24 @@ impl Facts {
 			}
 		}
 		*self = joined;
+	}
+
+	/// A condition holds exactly when its false outcome is never reached.
+	pub fn prove_condition(&self, condition: &Condition) -> Proof {
+		// Dead code is still checked, and its constants still go through IR validation.
+		if !self.is_reached {
+			let mut facts = self.clone();
+			facts.is_reached = true;
+			return facts.prove_condition(condition);
+		}
+		let (when_true, when_false) = self.outcomes(condition);
+		if !when_false.is_reached() {
+			Proof::Always
+		} else if !when_true.is_reached() {
+			Proof::Never
+		} else {
+			Proof::Unknown
+		}
 	}
 
 	/// The facts when the condition is true and when it is false, in one visit of its tree.

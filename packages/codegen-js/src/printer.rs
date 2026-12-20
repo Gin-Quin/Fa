@@ -52,10 +52,13 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		printer.statements(&module.top_level.body);
 	}
 	sections.push(std::mem::take(&mut printer.output));
-	if !printer.helpers.is_empty() {
-		for (helper, bounded) in printer.helpers {
-			sections.push(helpers::text(helper, bounded));
-		}
+	if printer.helpers.contains_key(&Helper::CheckedPower) {
+		printer.helpers.entry(Helper::Power).or_default();
+	}
+	for (&helper, &bounded) in &printer.helpers {
+		sections.push(helpers::text(helper, bounded));
+	}
+	if printer.helpers.keys().any(|helper| helper.checks_result()) {
 		sections.push(helpers::overflow(printer.calls_stop));
 	}
 	if printer.calls_stop {
@@ -293,6 +296,7 @@ impl Printer<'_> {
 				"$stop"
 			}
 			Callee::String => "String",
+			Callee::Floor => "Math.floor",
 		};
 		let arguments: Vec<String> = arguments
 			.iter()
@@ -328,6 +332,7 @@ fn binary_operator(operator: Operator) -> (&'static str, u8) {
 		Operator::Add | Operator::Concatenate => ("+", ADDITIVE),
 		Operator::Subtract => ("-", ADDITIVE),
 		Operator::Multiply => ("*", MULTIPLICATIVE),
+		Operator::Divide => ("/", MULTIPLICATIVE),
 		Operator::Equal => ("===", EQUALITY),
 		Operator::NotEqual => ("!==", EQUALITY),
 		Operator::Less => ("<", RELATIONAL),

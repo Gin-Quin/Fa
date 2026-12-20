@@ -1,0 +1,11 @@
+file "floor_divide.fa"
+entry %entry
+
+function average(first: Int8, second: Int8): Int8 {
+	local %0: Int53 = add(first, second)
+	local %1: Int8 = floor_divide(%0, 2)
+	return %1
+}
+
+function %entry(): Void {
+}

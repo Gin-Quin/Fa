@@ -1,0 +1,9 @@
+file "numbers.fa"
+entry main
+
+function main(): Void {
+	local quotient: Int8 = floor_divide(-7, 2)
+	local remainder: Int8 = floor_remainder(7, -2)
+	local square: Int8 = power(quotient, 2) or stop "Int8" at 1:3
+	call console.log(quotient, remainder, square)
+}

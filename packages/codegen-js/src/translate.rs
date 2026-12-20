@@ -190,19 +190,34 @@ impl Translator<'_> {
 		overflow: &Overflow,
 	) -> Expression {
 		let (left, right) = (self.operand(left), self.operand(right));
-		if let Overflow::Stop {
+		let Overflow::Stop {
 			type_name,
 			location,
 		} = overflow
-		{
-			// The validator allows `or stop` on arithmetic only.
-			let helper = match operator {
-				BinaryOperator::Add => Helper::Add,
-				BinaryOperator::Subtract => Helper::Subtract,
-				_ => Helper::Multiply,
-			};
-			return self.checked(local, helper, vec![left, right], type_name, *location);
-		}
+		else {
+			return self.unchecked_binary(operator, left, right);
+		};
+		let helper = match operator {
+			BinaryOperator::Add => Helper::Add,
+			BinaryOperator::Subtract => Helper::Subtract,
+			BinaryOperator::Multiply => Helper::Multiply,
+			BinaryOperator::Power => Helper::CheckedPower,
+			// A quotient or remainder is exact even when it leaves the destination.
+			BinaryOperator::FloorDivide | BinaryOperator::FloorRemainder => {
+				let result = self.unchecked_binary(operator, left, right);
+				return self.checked(local, Helper::Check, vec![result], type_name, *location);
+			}
+			_ => unreachable!("only arithmetic can overflow"),
+		};
+		self.checked(local, helper, vec![left, right], type_name, *location)
+	}
+
+	fn unchecked_binary(
+		&mut self,
+		operator: BinaryOperator,
+		left: Expression,
+		right: Expression,
+	) -> Expression {
 		let operator = match operator {
 			BinaryOperator::Add => Operator::Add,
 			BinaryOperator::Subtract => Operator::Subtract,
@@ -210,6 +225,19 @@ impl Translator<'_> {
 			BinaryOperator::Multiply => {
 				let product = Expression::binary(Operator::Multiply, left, right);
 				return Expression::binary(Operator::Add, product, Expression::Integer(0));
+			}
+			BinaryOperator::Power => return helper_call(Helper::Power, vec![left, right], false),
+			// A nonintegral a/b is at least 1/|b| from an integer. Rounding
+			// errs by at most |a/b| / 2^53, strictly less. Add 0 to remove -0.
+			BinaryOperator::FloorDivide => {
+				let quotient = Expression::Call {
+					callee: tree::Callee::Floor,
+					arguments: vec![Expression::binary(Operator::Divide, left, right)],
+				};
+				return Expression::binary(Operator::Add, quotient, Expression::Integer(0));
+			}
+			BinaryOperator::FloorRemainder => {
+				return helper_call(Helper::FloorRemainder, vec![left, right], false);
 			}
 			BinaryOperator::Equal => Operator::Equal,
 			BinaryOperator::NotEqual => Operator::NotEqual,
@@ -244,13 +272,7 @@ impl Translator<'_> {
 			arguments.push(Expression::Integer(range.minimum));
 			arguments.push(Expression::Integer(range.maximum));
 		}
-		Expression::Call {
-			callee: tree::Callee::Helper {
-				helper,
-				explicit_bounds,
-			},
-			arguments,
-		}
+		helper_call(helper, arguments, explicit_bounds)
 	}
 
 	fn call(&mut self, call: &Call) -> Expression {
@@ -314,5 +336,15 @@ impl Translator<'_> {
 			Operand::Constant(Constant::String(text)) => Expression::String(text.clone()),
 			Operand::Local(local) => Expression::Local(*local),
 		}
+	}
+}
+
+fn helper_call(helper: Helper, arguments: Vec<Expression>, explicit_bounds: bool) -> Expression {
+	Expression::Call {
+		callee: tree::Callee::Helper {
+			helper,
+			explicit_bounds,
+		},
+		arguments,
 	}
 }

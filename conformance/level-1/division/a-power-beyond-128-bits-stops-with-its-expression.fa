@@ -1,0 +1,5 @@
+function raise = (base: Integer): Integer => base ** 4
+console.log(raise(9007199254740991))
+-- exit: 101
+-- stderr: stop: integer overflow: 9007199254740991 ** 4 doesn't fit in Integer
+-- stderr:   at a-power-beyond-128-bits-stops-with-its-expression.fa:1:46

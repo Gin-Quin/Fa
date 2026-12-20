@@ -1,0 +1,12 @@
+function show = (divisor: Integer) => {
+	if divisor != 0 { console.log(7 // divisor, 7 %% divisor) }
+	if divisor == 0 { console.log(0) } else { console.log(7 // divisor) }
+	while divisor > 0 {
+		console.log(7 %% divisor)
+		break
+	}
+	let valid = divisor != 0
+	if valid { console.log(7 // divisor) }
+	assert divisor != 0
+	console.log(7 // divisor)
+}

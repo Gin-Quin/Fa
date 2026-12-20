@@ -1,0 +1,22 @@
+function show = (number: UInt16, base: Int8<min = -3, max = 2>, divisor: Int8) => {
+	let remainder = number %% 10
+	let digit: Integer<min = 0, max = 9> = remainder
+	let quotient = number // 256
+	let byte: UInt8 = quotient
+	let square = base ** 2
+	let small: Integer<min = 0, max = 9> = square
+	console.log(digit, byte, small)
+	if divisor != 0 {
+		let signed = 7 // divisor
+		let bounded: Integer<min = -7, max = 7> = signed
+		console.log(bounded)
+	}
+}
+
+function prove = (value: Integer<min = 2, max = 4>, exponent: Int8<min = 0, max = 2>) => {
+	let small = value %% 10
+	let same: Integer<min = 2, max = 4> = small
+	let power = -3 ** exponent
+	let bounded: Integer<min = -3, max = 9> = power
+	console.log(same, bounded)
+}

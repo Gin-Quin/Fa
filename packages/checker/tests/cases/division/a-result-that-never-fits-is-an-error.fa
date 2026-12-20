@@ -1,0 +1,5 @@
+let quotient: Int8 = -128 // -1 -- error: E-NUM-10
+let remainder: UInt8 = 7 %% -2 -- error: E-NUM-10
+let square: Int8 = 12 ** 2 -- error: E-NUM-10
+let huge = -2 ** 9007199254740991 -- error: E-NUM-10
+let big: Integer = 2 ** 60 -- error: E-NUM-19

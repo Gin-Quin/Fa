@@ -1,0 +1,15 @@
+function raise = (base: Integer, exponent: Integer): Integer where exponent >= 0 => base ** exponent
+
+function show = (number: Integer, divisor: Integer, exponent: Integer) => {
+	let valid = divisor != 0
+	if valid {
+		assert exponent >= 0
+		console.log(raise(number // divisor, exponent), number %% divisor)
+	}
+}
+
+show(-7, 2, 3)
+-- prints: -64 1
+show(7, -2, 2)
+-- prints: 16 -1
+show(7, 0, -1)

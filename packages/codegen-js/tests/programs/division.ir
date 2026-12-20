@@ -1,0 +1,19 @@
+-- prints: 0 0 1
+-- prints: -4 -1 16
+-- exit: 101
+-- stderr: stop: integer overflow: 9007199254740990 doesn't fit in UInt8
+-- stderr:   at main.fa:5:4
+file "main.fa"
+entry main
+
+function main(): Void {
+	local Math: Int53 = floor_divide(0, -5)
+	local zero: Int53 = floor_remainder(-4, 2)
+	local one: Int53 = power(0, 0)
+	call console.log(Math, zero, one)
+	local quotient: Int8 = floor_divide(-7, 2) or stop "Int8" at 2:1
+	local remainder: Int8 = floor_remainder(7, -2) or stop "Int8" at 3:2
+	local square: UInt8 = power(quotient, 2) or stop "UInt8" at 4:3
+	call console.log(quotient, remainder, square)
+	local digit: UInt8 = floor_remainder(-1, 9007199254740991) or stop "UInt8" at 5:4
+}

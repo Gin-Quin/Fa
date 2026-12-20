@@ -105,6 +105,8 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | --- | --- | --- | --- |
 | Use | `x`, `42` | Any type but `Void` | The same type |
 | Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers | Integer |
+| Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers, `b != 0` | Integer |
+| Power | `power(a, b)` | Two integers, `b >= 0` | Integer |
 | Negate | `negate(a)` | An integer | Integer |
 | Not | `not(a)` | A Boolean | Boolean |
 | Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Two integers, two Booleans or two strings | Boolean |
@@ -113,12 +115,16 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | To text | `to_text(a)` | An integer, a Boolean or a string | String |
 | Call | `call name(a, b)` | The parameters of the function | Its result, which is not `Void` |
 
-**Integer arithmetic is exact.** `add`, `subtract`, `multiply` and `negate` compute the mathematical result, then compare it with the range of the local that receives it. The operation says what happens outside the range.
+**Integer arithmetic is exact.** `add`, `subtract`, `multiply`, `floor_divide`, `floor_remainder`, `power` and `negate` compute the mathematical result, then compare it with the range of the local that receives it. The operation says what happens outside the range.
 
 | Text form | Outside the range |
 | --- | --- |
 | `add(a, b)` | Cannot happen: the checker proved it. No check is generated. The result goes to its local like any [integer value](#23-types): the interpreter verifies it there and writes, for example, `internal error: 128 is outside Int8 (function main of main.fa)`. |
 | `add(a, b) or stop "Integer" at 5:6` | The program [stops](#33-stops). The text is the name of the type in the source, then the line and the column of the operation. |
+
+**Division, remainder and power.** The quotient rounds towards negative infinity. The remainder is zero or has the sign of the divisor, and the quotient times the divisor plus the remainder gives the dividend. `power(0, 0)` gives 1.
+
+The [checker](checker.md#512-integer-division-remainder-and-power) promises the right operand meets the condition in the table, with or without `or stop`. The validator rejects a constant that breaks it under `OperandTypes`. The interpreter verifies the value and reports a broken promise as an internal error (`zero divisor` or `negative exponent`, status 70).
 
 **Strings compare by UTF-16 code unit.** `less("\u{10000}", "\u{FFFF}")` is true, because the first code unit of U+10000 is `D800`.
 
@@ -207,7 +213,7 @@ stop: integer overflow: 9007199254740992 doesn't fit in Integer
   at main.fa:5:6
 ```
 
-The first line holds the exact mathematical result and the type name of the operation. The second holds the file of the function, then the line and the column of the operation. An engine that computes with rounded numbers computes this result again exactly to print it.
+The first line holds the exact mathematical result and the type name of the operation. The second holds the file of the function, then the line and the column of the operation. An engine that computes with rounded numbers computes this result again exactly to print it. For a power outside signed 128 bits, both engines print the exact expression with the values of the operands, such as `2 ** 9007199254740991`. Its decimal expansion could exceed the memory of the engine.
 
 A `stop` statement writes its reason as it is, then its place:
 
@@ -262,7 +268,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. |
 | `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. |
 | `ResultType` | puts each value into a local of its type, or an integer into a local of any integer type (see [types](#23-types)). A constant is in the range of its integer type. The result of an arithmetic operation goes to an integer local: whether it fits is the matter of its [`or stop`](#25-values), not of this rule. |
-| `OverflowOnArithmeticOnly` | writes `or stop` only on `add`, `subtract`, `multiply` and `negate`. |
+| `OverflowOnArithmeticOnly` | writes `or stop` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`. |
 | `KnownCallee` | calls functions that exist. |
 | `CallArguments` | gives each call the number and the types of arguments its callee takes; an integer goes to a parameter of any integer type, a constant only inside its range. |
@@ -327,6 +333,6 @@ Decided by Fable on 2026-12-20, from the [audit of the previous implementation](
 Decided by Fable on 2026-12-20:
 
 - **A proven integer goes to a narrower type without an operation.** A `narrow` operation would be written by the lowering from the same types the validator reads, so it would prove nothing. The check that matters is the interpreter's, at each store, argument and result. A constant stays strict, because its value is known.
-- **A contract leaves nothing in the IR.** The `where` and `ensures` clauses of the [contracts](../documentation/functions/contracts.md) are proved by the [checker](checker.md#6-facts-and-contracts) and erased, and a `predicate` is lowered as a function like another. No instruction, no argument and no saved value exists for a clause, so no engine learns what a contract is. What a proof changes is what the IR already says: an operation without `or stop`, and later an index or a division without a check.
-- **An operation without a check is a promise, and the interpreter verifies every promise.** The checker proves, the validator and the other engines trust, and the interpreter checks each value where a promise could be broken: an integer that enters a local, a parameter or a result today, a plain index and a plain division when they arrive. A broken promise is an internal error (status 70), so a wrong proof of the checker fails the conformance programs on the reference engine before it can corrupt a native one. This is the independent check that the [contracts proposal](contracts.md#integration-and-acceptance) asks for, without a second reader of the clauses.
+- **A contract leaves nothing in the IR.** The `where` and `ensures` clauses of the [contracts](../documentation/functions/contracts.md) are proved by the [checker](checker.md#6-facts-and-contracts) and erased, and a `predicate` is lowered as a function like another. No instruction, no argument and no saved value exists for a clause, so no engine learns what a contract is. What a proof changes is what the IR already says: an operation without `or stop`, a division without a check, and later an index without a check.
+- **An operation without a check is a promise, and the interpreter verifies every promise.** The checker proves, the validator and the other engines trust, and the interpreter checks each value where a promise could be broken: an integer that enters a local, a parameter or a result, a divisor or an exponent, and later a plain index. A broken promise is an internal error (status 70), so a wrong proof of the checker fails the conformance programs on the reference engine before it can corrupt a native one. This is the independent check that the [contracts proposal](contracts.md#integration-and-acceptance) asks for, without a second reader of the clauses.
 - **A failed `assert` says `assertion failed` and its place, nothing more.** The place names the `assert`. The text of the condition and the values of its sides would bring source text and the printing of every type into each engine, for a message that a developer reads next to the line itself. `stop` takes a reason so that the next stops of the language need no new statement.

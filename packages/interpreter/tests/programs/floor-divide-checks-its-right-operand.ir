@@ -1,0 +1,9 @@
+-- exit: 70
+-- stderr: internal error: zero divisor (function main of test.fa)
+file "test.fa"
+entry main
+
+function main(): Void {
+	local value: Int8 = 0
+	local result: Int8 = floor_divide(5, value) or stop "Int8" at 1:1
+}

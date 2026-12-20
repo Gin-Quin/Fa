@@ -1,0 +1,8 @@
+mutable count = 10
+count //= 4
+count %%= 5
+count **= 2
+console.log(count)
+count //= 0 -- error: E-NUM-12
+count %%= 0 -- error: E-NUM-12
+count **= -1 -- error: E-NUM-12

@@ -4,11 +4,15 @@ use crate::tree::Helper;
 
 /// The names in the order of [`Helper`], followed by the stops and the handler
 /// of the limits of the engine.
-pub const NAMES: [&str; 7] = [
+pub const NAMES: [&str; 11] = [
 	"$add",
 	"$subtract",
 	"$multiply",
 	"$negate",
+	"$floorRemainder",
+	"$power",
+	"$check",
+	"$checkedPower",
 	"$overflow",
 	"$stop",
 	"$limit",
@@ -66,6 +70,32 @@ pub const LIMIT: &str = r#"function $limit(error) {
 }
 "#;
 
+// JavaScript gives the remainder the sign of the dividend. Adding the divisor
+// only for opposite signs keeps the sum safe. Adding zero removes negative zero.
+const FLOOR_REMAINDER: &str = "function $floorRemainder(left, right) {
+	const remainder = left % right;
+	if (remainder !== 0 && (remainder < 0) !== (right < 0)) {
+		return remainder + right;
+	}
+	return remainder + 0;
+}
+";
+
+// Squaring uses only integer multiplications. Once a product is unsafe, the final
+// result is unsafe too. Halving by division keeps all 53 bits of the exponent.
+const POWER: &str = "function $power(base, exponent) {
+	let result = 1;
+	while (exponent > 0) {
+		if (exponent % 2 === 1) {
+			result *= base;
+		}
+		exponent = Math.floor(exponent / 2);
+		base *= base;
+	}
+	return result;
+}
+";
+
 /// Rounding cannot bring an unsafe result back inside any supported range.
 /// Only a stop needs the exact computation with `BigInt`.
 pub fn text(helper: Helper, bounded: bool) -> String {
@@ -87,6 +117,10 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 			"BigInt(left) * BigInt(right)",
 		),
 		Helper::Negate => ("value", "0 - value", "-BigInt(value)"),
+		Helper::FloorRemainder => return FLOOR_REMAINDER.to_string(),
+		Helper::Power => return POWER.to_string(),
+		Helper::Check => ("result", "", "result"),
+		Helper::CheckedPower => ("left, right", "$power(left, right)", "exact"),
 	};
 	// A call for `Int53` passes no bounds, so a bounded helper gives them their defaults.
 	let (bounds, outside) = if bounded {
@@ -97,12 +131,25 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 	} else {
 		("", "!Number.isSafeInteger(result)")
 	};
+	let computation = if operation.is_empty() {
+		String::new()
+	} else {
+		format!("\n\tconst result = {operation};")
+	};
+	// Bound the diagnostic computation too. From 128 on only 0 and ±1
+	// can fit in i128, and their powers depend only on parity.
+	let detail = if helper == Helper::CheckedPower {
+		"const exponent = Math.min(right, 128 + right % 2);
+		const power = BigInt(left) ** BigInt(exponent);
+		const exact = BigInt.asIntN(128, power) === power ? power : `${left} ** ${right}`;\n\t\t"
+	} else {
+		""
+	};
 	let name = name(helper);
 	format!(
-		"function {name}({operands}, type, place{bounds}) {{
-	const result = {operation};
+		"function {name}({operands}, type, place{bounds}) {{{computation}
 	if ({outside}) {{
-		$overflow({exact}, type, place);
+		{detail}$overflow({exact}, type, place);
 	}}
 	return result;
 }}

@@ -572,23 +572,18 @@ fn compound_operator(
 	index: usize,
 	operator: CompoundOperator,
 ) -> Option<ArithmeticOperator> {
-	match operator {
-		CompoundOperator::Add => Some(ArithmeticOperator::Add),
-		CompoundOperator::Subtract => Some(ArithmeticOperator::Subtract),
-		CompoundOperator::Multiply => Some(ArithmeticOperator::Multiply),
-		other => {
-			let span = checker.span(index);
-			let construct = match other {
-				CompoundOperator::Update => "`.=`",
-				CompoundOperator::Power => "`**=`",
-				CompoundOperator::Divide => "`/=`",
-				CompoundOperator::IntegerDivide => "`//=`",
-				_ => "`%%=`",
-			};
-			checker.later(later(construct, 1), span);
-			None
-		}
-	}
+	let construct = match operator {
+		CompoundOperator::Add => return Some(ArithmeticOperator::Add),
+		CompoundOperator::Subtract => return Some(ArithmeticOperator::Subtract),
+		CompoundOperator::Multiply => return Some(ArithmeticOperator::Multiply),
+		CompoundOperator::IntegerDivide => return Some(ArithmeticOperator::FloorDivide),
+		CompoundOperator::Remainder => return Some(ArithmeticOperator::FloorRemainder),
+		CompoundOperator::Power => return Some(ArithmeticOperator::Power),
+		CompoundOperator::Divide => "`/=`",
+		CompoundOperator::Update => "`.=`",
+	};
+	checker.later(later(construct, 1), checker.span(index));
+	None
 }
 
 /// The `mutable` local that an assignment changes. A local without type is silent.

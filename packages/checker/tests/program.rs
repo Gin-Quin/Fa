@@ -605,3 +605,40 @@ fn a_failed_guarantee_quotes_the_clause_and_points_at_the_return() {
 		"This return breaks `ensures result >= 0`, which `natural` guarantees: it is always false here"
 	);
 }
+
+#[test]
+fn only_a_result_that_might_overflow_needs_a_check() {
+	let program = program(
+		"function read = (): Int8 => 10
+let value = read()
+let quotient = value // -1
+let remainder = value %% 10
+let power = value ** 2",
+	);
+	assert_eq!(overflow(value_of(&program, 1)), Overflow::Possible);
+	assert_eq!(overflow(value_of(&program, 2)), Overflow::Impossible);
+	assert_eq!(overflow(value_of(&program, 3)), Overflow::Possible);
+}
+
+#[test]
+fn a_power_can_fit_the_native_integer_alone() {
+	let program = program_for("let big: Integer = 2 ** 60", Target::Native);
+	assert_eq!(overflow(value_of(&program, 0)), Overflow::Impossible);
+}
+
+#[test]
+fn an_unhandled_arithmetic_error_points_to_the_value_to_test() {
+	let (text, message) = pointed_text("function divide = (d: Integer) => 7 // d");
+	assert_eq!(text, "d");
+	assert!(
+		message.contains("`DivisionByZero`") && message.contains("`if d != 0`"),
+		"{message}"
+	);
+
+	let (text, message) = pointed_text("function raise = (n: Integer) => 2 ** n");
+	assert_eq!(text, "n");
+	assert!(
+		message.contains("`ArithmeticError`") && message.contains("`if n >= 0`"),
+		"{message}"
+	);
+}

@@ -10,7 +10,7 @@ use crate::checked::{
 	IntegerType, LocalId, Overflow, Statement, Target, TemplatePart, Type,
 };
 use crate::codes;
-use crate::facts::{Condition, Facts, Origin, Side};
+use crate::facts::{Condition, Facts, Origin, Proof, Side};
 use crate::intervals::{self, Interval, Verdict};
 use crate::scopes::{Body, OffsetRule, gather};
 use crate::statements;
@@ -425,16 +425,11 @@ impl<'tree> Checker<'tree> {
 				value.to_string(),
 				["is", "doesn't fit", "exceeds"],
 			),
-			_ => {
-				let text = self.tree.source.get(span.start..span.end);
-				let text = text.filter(|text| !text.contains('\n'));
-				let subject = text.map_or("This value".to_string(), |text| format!("`{text}`"));
-				(
-					codes::MAY_NOT_FIT,
-					subject,
-					["may be", "may not fit", "may exceed"],
-				)
-			}
+			_ => (
+				codes::MAY_NOT_FIT,
+				self.subject(span),
+				["may be", "may not fit", "may exceed"],
+			),
 		};
 		let is_below = interval.minimum < range.minimum;
 		// a value that may be negative says so; a whole type is named; a ranged one gives the
@@ -574,12 +569,19 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		self.nested(span, operands.len() - 2, |checker| {
-			let mut values = checker.operands(body, operands)?.into_iter();
-			let (first, last) = (values.next()?, values.next_back()?);
-			let left = values.try_fold(first, |left, right| {
-				checker.binary(body, operator, left, right, Wants::Operand)
-			})?;
-			let value = checker.binary(body, operator, left, last, wants);
+			// A later operand may establish facts that cannot justify an earlier operation.
+			let mut value = checker.operand(body, operands[0], Wants::Operand);
+			for (position, &operand) in operands.iter().enumerate().skip(1) {
+				let right = checker.operand(body, operand, Wants::Operand);
+				let destination = if position + 1 == operands.len() {
+					wants
+				} else {
+					Wants::Operand
+				};
+				value = value.zip(right).and_then(|(left, right)| {
+					checker.binary(body, operator, left, right, destination)
+				});
+			}
 			value.map(|value| value.at(span))
 		})
 	}
@@ -768,7 +770,9 @@ impl<'tree> Checker<'tree> {
 			(codes::CERTAIN_OVERFLOW, "")
 		};
 		let destination = self.describe(Type::Integer(destination));
-		let message = if interval.minimum == interval.maximum {
+		let message = if interval.minimum == i128::MIN || interval.maximum == i128::MAX {
+			format!("This result is always outside {destination}{note}")
+		} else if interval.minimum == interval.maximum {
 			format!("{} doesn't fit in {destination}{note}", interval.minimum)
 		} else {
 			format!(
@@ -788,17 +792,68 @@ impl<'tree> Checker<'tree> {
 		self.error(codes::NOT_NUMBER, message, operand.span());
 	}
 
-	/// The values of several operands of an operator, every one checked even when an earlier
-	/// one has an error.
-	pub fn operands(&mut self, body: &mut Body<'tree>, operands: &[usize]) -> Option<Vec<Value>> {
-		let mut values = Some(Vec::with_capacity(operands.len()));
-		for &operand in operands {
-			match (self.operand(body, operand, Wants::Operand), &mut values) {
-				(Some(value), Some(values)) => values.push(value),
-				_ => values = None,
+	fn subject(&self, span: SourceSpan) -> String {
+		let text = self.tree.source.get(span.start..span.end);
+		let text = text.filter(|text| !text.contains('\n'));
+		text.map_or("This value".to_string(), |text| format!("`{text}`"))
+	}
+
+	/// The right operand must meet the precondition of its operation.
+	fn prove_operand(
+		&mut self,
+		body: &Body,
+		operator: ArithmeticOperator,
+		right: &Value,
+	) -> Option<()> {
+		let zero = Side::within(Interval::exact(0));
+		let (condition, role, invalid, error, test) = match operator {
+			ArithmeticOperator::FloorDivide | ArithmeticOperator::FloorRemainder => (
+				Condition::Not(Box::new(Condition::equal(right.side(), zero))),
+				"divisor",
+				"zero",
+				"DivisionByZero",
+				"!= 0",
+			),
+			ArithmeticOperator::Power => (
+				Condition::at_most(zero, right.side(), 0),
+				"exponent",
+				"negative",
+				"ArithmeticError",
+				">= 0",
+			),
+			_ => return Some(()),
+		};
+		let span = right.span();
+		match body.facts.prove_condition(&condition) {
+			Proof::Always => return Some(()),
+			Proof::Never => self.error(
+				codes::INVALID_OPERAND,
+				format!("This {role} is always {invalid}: the operation can never give a result"),
+				span,
+			),
+			Proof::Unknown => {
+				let advice = match right.expression.kind {
+					ExpressionKind::Local(local) => {
+						format!(
+							"test it first, like `if {} {test}`",
+							body.local(local)?.name
+						)
+					}
+					_ => format!(
+						"name it with `let {role} = …` and test it first, like `if {role} {test}`"
+					),
+				};
+				self.error(
+					codes::UNHANDLED_ERROR,
+					format!(
+						"{} can be {invalid}, and nothing handles the `{error}` that it would throw: {advice}",
+						self.subject(span)
+					),
+					span,
+				);
 			}
 		}
-		values
+		None
 	}
 
 	/// `left operator right`, on two integers or, for `+`, on two strings. `wants` says what
@@ -816,6 +871,7 @@ impl<'tree> Checker<'tree> {
 		let (left_type, right_type) = (left.value_type(), right.value_type());
 		match (left_type, right_type, operator) {
 			(Type::Integer(_), Type::Integer(_), _) => {
+				self.prove_operand(body, operator, &right)?;
 				let operands = [&left.expression, &right.expression];
 				let destination = self.destination(wants, &operands, span)?;
 				let exact = intervals::arithmetic(
@@ -886,6 +942,9 @@ impl<'tree> Checker<'tree> {
 					ArithmeticOperator::Add => "`+`",
 					ArithmeticOperator::Subtract => "`-`",
 					ArithmeticOperator::Multiply => "`*`",
+					ArithmeticOperator::FloorDivide => "`//`",
+					ArithmeticOperator::FloorRemainder => "`%%`",
+					ArithmeticOperator::Power => "`**`",
 				};
 				let wrong = if matches!(left_type, Type::Integer(_)) {
 					&right

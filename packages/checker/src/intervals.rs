@@ -37,6 +37,13 @@ impl Interval {
 		}
 	}
 
+	fn negated(self) -> Self {
+		Interval {
+			minimum: -self.maximum,
+			maximum: -self.minimum,
+		}
+	}
+
 	/// Every `Integer` of the target.
 	pub fn bounds(target: Target) -> Self {
 		let (minimum, maximum) = target.integer_bounds();
@@ -79,17 +86,11 @@ impl Interval {
 }
 
 // The operands are always inside the bounds of a target, at most 2^63 in magnitude, so every
-// exact result below fits in an `i128`.
+// exact result except a power fits in an `i128`.
 
 /// The interval of `-operand`, checked against `range`.
 pub fn negate(operand: Interval, range: Interval) -> Verdict {
-	verdict(
-		Interval {
-			minimum: -operand.maximum,
-			maximum: -operand.minimum,
-		},
-		range,
-	)
+	verdict(operand.negated(), range)
 }
 
 /// The exact interval of `left operator right`.
@@ -103,19 +104,102 @@ pub fn arithmetic(operator: ArithmeticOperator, left: Interval, right: Interval)
 			minimum: left.minimum - right.maximum,
 			maximum: left.maximum - right.minimum,
 		},
-		ArithmeticOperator::Multiply => {
-			let products = [
-				left.minimum * right.minimum,
-				left.minimum * right.maximum,
-				left.maximum * right.minimum,
-				left.maximum * right.maximum,
-			];
-			Interval {
-				minimum: products.into_iter().min().unwrap_or(0),
-				maximum: products.into_iter().max().unwrap_or(0),
-			}
+		ArithmeticOperator::Multiply => corners(left, right, |a, b| a * b),
+		ArithmeticOperator::FloorDivide | ArithmeticOperator::FloorRemainder => {
+			divide(operator, left, right)
 		}
+		ArithmeticOperator::Power => power(left, right),
 	}
+}
+
+/// An operation monotone in each operand separately takes its extremes at the corners.
+fn corners(left: Interval, right: Interval, operation: fn(i128, i128) -> i128) -> Interval {
+	let row = |number| {
+		Interval::exact(operation(number, right.minimum))
+			.hull(Interval::exact(operation(number, right.maximum)))
+	};
+	row(left.minimum).hull(row(left.maximum))
+}
+
+/// Zero is excluded, even when it lies between the bounds. Negating both operands
+/// keeps the quotient and negates the remainder.
+fn divide(operator: ArithmeticOperator, numbers: Interval, divisors: Interval) -> Interval {
+	let part = |numbers, divisors: Interval, reflected: bool| {
+		let divisors = Interval {
+			minimum: divisors.minimum.max(1),
+			..divisors
+		};
+		if operator == ArithmeticOperator::FloorDivide {
+			return corners(numbers, divisors, i128::div_euclid);
+		}
+		let result = remainder(numbers, divisors);
+		if reflected { result.negated() } else { result }
+	};
+	let below = || part(numbers.negated(), divisors.negated(), true);
+	let above = || part(numbers, divisors, false);
+	if divisors.maximum <= 0 {
+		below()
+	} else if divisors.minimum >= 0 {
+		above()
+	} else {
+		above().hull(below())
+	}
+}
+
+/// The quotients that a remainder follows exactly. A constant divided by every divisor up to
+/// its square root has as many quotients as divisors.
+const EXACT_QUOTIENTS: usize = 64;
+
+/// For positive divisors, a change of quotient across the dividend interval gives
+/// every remainder. Otherwise the remainder is linear while the quotient stays fixed.
+/// Past `EXACT_QUOTIENTS`, the divisors left give any remainder below them.
+fn remainder(numbers: Interval, divisors: Interval) -> Interval {
+	let mut divisor = divisors.maximum;
+	let mut result = Interval::exact(numbers.minimum.rem_euclid(divisors.minimum));
+	let mut quotients = 0;
+	while divisor >= divisors.minimum && (result.minimum > 0 || result.maximum < divisor - 1) {
+		let quotient = numbers.minimum.div_euclid(divisor);
+		quotients += 1;
+		if quotient != numbers.maximum.div_euclid(divisor) || quotients > EXACT_QUOTIENTS {
+			return result.hull(Interval {
+				minimum: 0,
+				maximum: divisor - 1,
+			});
+		}
+		// The smallest divisor for which both endpoints still give this quotient.
+		let first = if quotient >= 0 {
+			numbers.maximum / (quotient + 1) + 1
+		} else {
+			(-numbers.minimum - 1) / -quotient + 1
+		}
+		.max(divisors.minimum);
+		result = result
+			.hull(numbers.plus(-quotient * divisor))
+			.hull(numbers.plus(-quotient * first));
+		divisor = first - 1;
+	}
+	result
+}
+
+/// For each parity, only the first and last exponents matter. Include the base
+/// nearest zero for even powers. Beyond 127 only the sign and parity can matter:
+/// a magnitude above one already gives a result outside every target type.
+fn power(bases: Interval, exponents: Interval) -> Interval {
+	let at = |exponent: i128| {
+		let exponent = exponent.min(128 + exponent % 2) as u32;
+		let raise = |base: i128| Interval::exact(base.saturating_pow(exponent));
+		raise(bases.minimum)
+			.hull(raise(bases.maximum))
+			.hull(raise(0.clamp(bases.minimum, bases.maximum)))
+	};
+	let mut result = at(exponents.minimum);
+	if exponents.minimum < exponents.maximum {
+		result = result
+			.hull(at(exponents.minimum + 1))
+			.hull(at(exponents.maximum - 1))
+			.hull(at(exponents.maximum));
+	}
+	result
 }
 
 pub fn verdict(exact: Interval, range: Interval) -> Verdict {
@@ -239,5 +323,68 @@ mod tests {
 	#[test]
 	fn the_hull_holds_both_intervals() {
 		assert_eq!(between(1, 3).hull(between(-4, 2)), between(-4, 3));
+	}
+
+	fn small_intervals(minimum: i128) -> impl Iterator<Item = Interval> {
+		(minimum..=4).flat_map(|start| (start..=4).map(move |end| between(start, end)))
+	}
+
+	fn brute_force(
+		operator: ArithmeticOperator,
+		left: Interval,
+		right: Interval,
+	) -> Option<Interval> {
+		let mut results = Vec::new();
+		for number in left.minimum..=left.maximum {
+			for operand in right.minimum..=right.maximum {
+				if operator == ArithmeticOperator::Power {
+					results.push(number.pow(operand as u32));
+				} else if operand != 0 {
+					let quotient = (number as f64 / operand as f64).floor() as i128;
+					results.push(if operator == ArithmeticOperator::FloorDivide {
+						quotient
+					} else {
+						number - quotient * operand
+					});
+				}
+			}
+		}
+		results
+			.into_iter()
+			.map(Interval::exact)
+			.reduce(Interval::hull)
+	}
+
+	#[test]
+	fn a_remainder_over_many_quotients_is_bounded_by_the_divisor() {
+		// a prime below 2^53 and every divisor up to its square root: one quotient per divisor
+		let (prime, largest) = (9_007_199_254_740_881, 94_906_265);
+		let result = arithmetic(
+			ArithmeticOperator::FloorRemainder,
+			Interval::exact(prime),
+			between(2, largest),
+		);
+		assert!(between(0, largest - 1).contains(result));
+		for divisor in [2, 3, 1_000_003, largest - 1, largest] {
+			assert!(result.contains(Interval::exact(prime % divisor)));
+		}
+	}
+
+	#[test]
+	fn division_remainder_and_power_reach_both_ends_of_their_intervals() {
+		use ArithmeticOperator::*;
+		for operator in [FloorDivide, FloorRemainder, Power] {
+			for left in small_intervals(-4) {
+				for right in small_intervals(if operator == Power { 0 } else { -4 }) {
+					if let Some(expected) = brute_force(operator, left, right) {
+						assert_eq!(
+							arithmetic(operator, left, right),
+							expected,
+							"{left:?} {operator:?} {right:?}"
+						);
+					}
+				}
+			}
+		}
 	}
 }

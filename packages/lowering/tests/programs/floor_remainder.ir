@@ -1,0 +1,10 @@
+file "floor_remainder.fa"
+entry %entry
+
+function digit(number: UInt32): UInt8 {
+	local %0: UInt8 = floor_remainder(number, 10)
+	return %0
+}
+
+function %entry(): Void {
+}

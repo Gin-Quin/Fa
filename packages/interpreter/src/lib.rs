@@ -198,15 +198,17 @@ impl<'run> Frame<'run, '_> {
 	fn verify(&self, value: &Option<Datum>, expected: Type) -> Result<(), i32> {
 		match (expected, value) {
 			(Type::Integer(range), Some(Datum::Integer(number))) if !range.contains(*number) => {
-				let (name, file) = (&self.function.name, &self.function.file);
-				let message = format_args!(
-					"internal error: {number} is outside {expected} (function {name} of {file})"
-				);
-				let _ = self.run.write(Builtin::ConsoleError, message);
-				Err(70)
+				Err(self.internal_error(format_args!("{number} is outside {expected}")))
 			}
 			_ => Ok(()),
 		}
+	}
+
+	fn internal_error(&self, reason: impl Display) -> i32 {
+		let (name, file) = (&self.function.name, &self.function.file);
+		let message = format_args!("internal error: {reason} (function {name} of {file})");
+		let _ = self.run.write(Builtin::ConsoleError, message);
+		70
 	}
 
 	/// A block opens one level of depth, the body of a function included.
@@ -348,10 +350,36 @@ impl<'run> Frame<'run, '_> {
 				overflow,
 			} => {
 				let (left, right) = (&self.read(left)?, &self.read(right)?);
+				if let Datum::Integer(value) = right
+					&& let Some(reason) = operator.invalid_right_operand(*value)
+				{
+					return Err(self.internal_error(reason));
+				}
 				match operator {
 					Add => self.arithmetic(local, integer(left) + integer(right), overflow)?,
 					Subtract => self.arithmetic(local, integer(left) - integer(right), overflow)?,
 					Multiply => self.arithmetic(local, integer(left) * integer(right), overflow)?,
+					FloorDivide => self.arithmetic(
+						local,
+						floor_divide(integer(left), integer(right)),
+						overflow,
+					)?,
+					FloorRemainder => self.arithmetic(
+						local,
+						floor_remainder(integer(left), integer(right)),
+						overflow,
+					)?,
+					Power => {
+						let (base, exponent) = (integer(left), integer(right));
+						// From 128 on only 0 and ±1 can fit, and only parity matters.
+						let bounded = exponent.min(128 + exponent % 2) as u32;
+						let Some(result) = base.checked_pow(bounded) else {
+							return Err(
+								self.overflow(format_args!("{base} ** {exponent}"), overflow)
+							);
+						};
+						self.arithmetic(local, result, overflow)?
+					}
 					Equal => Boolean(left == right),
 					NotEqual => Boolean(left != right),
 					Less => Boolean(compare(left, right).is_lt()),
@@ -374,17 +402,28 @@ impl<'run> Frame<'run, '_> {
 		result: i128,
 		overflow: &Overflow,
 	) -> Result<Datum<'run>, i32> {
-		if let Overflow::Stop {
-			type_name,
-			location,
-		} = overflow
+		if matches!(overflow, Overflow::Stop { .. })
 			&& let Type::Integer(range) = self.function.local(local).value_type
 			&& !range.contains(result)
 		{
-			let reason = format_args!("integer overflow: {result} doesn't fit in {type_name}");
-			return Err(self.stop(reason, *location));
+			return Err(self.overflow(result, overflow));
 		}
 		Ok(Datum::Integer(result))
+	}
+
+	fn overflow(&self, result: impl Display, overflow: &Overflow) -> i32 {
+		match overflow {
+			Overflow::Stop {
+				type_name,
+				location,
+			} => self.stop(
+				format_args!("integer overflow: {result} doesn't fit in {type_name}"),
+				*location,
+			),
+			Overflow::Impossible => {
+				self.internal_error(format_args!("{result} is outside every integer type"))
+			}
+		}
 	}
 
 	fn stop(&self, reason: impl Display, location: Location) -> i32 {
@@ -393,6 +432,20 @@ impl<'run> Frame<'run, '_> {
 			self.function.file
 		))
 	}
+}
+
+// Euclidean division rounds down for a positive divisor. Negating
+// both operands keeps the quotient.
+fn floor_divide(number: i128, divisor: i128) -> i128 {
+	if divisor < 0 {
+		(-number).div_euclid(-divisor)
+	} else {
+		number.div_euclid(divisor)
+	}
+}
+
+fn floor_remainder(number: i128, divisor: i128) -> i128 {
+	number - floor_divide(number, divisor) * divisor
 }
 
 fn boolean(value: &Datum) -> bool {

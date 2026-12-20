@@ -1,0 +1,1 @@
+function average = (first: Int8, second: Int8): Int8 => (first + second) // 2

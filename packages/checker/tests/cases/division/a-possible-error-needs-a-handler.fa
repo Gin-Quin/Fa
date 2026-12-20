@@ -1,0 +1,13 @@
+function show = (value: Integer) => {
+	console.log(5 // value) -- error: E-ERR-3
+	console.log(5 %% value) -- error: E-ERR-3
+	console.log(2 ** value) -- error: E-ERR-3
+	if value >= 0 { console.log(2 ** value) }
+}
+
+function change = (value: Integer) => {
+	mutable divisor = value
+	let valid = divisor != 0
+	divisor = value + 1
+	if valid { console.log(5 // divisor) } -- error: E-ERR-3
+}

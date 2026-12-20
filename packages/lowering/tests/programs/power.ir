@@ -1,0 +1,10 @@
+file "power.fa"
+entry %entry
+
+function square(number: Int8): Int8 {
+	local %0: Int8 = power(number, 2) or stop "Int8" at 1:43
+	return %0
+}
+
+function %entry(): Void {
+}

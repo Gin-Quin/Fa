@@ -39,6 +39,9 @@ pub const NO_INITIALIZER: &str = "E-DECL-10";
 /// `return` outside a function.
 pub const RETURN_OUTSIDE_FUNCTION: &str = "E-DO-2";
 
+/// An operation that may throw an error that nothing handles.
+pub const UNHANDLED_ERROR: &str = "E-ERR-3";
+
 /// An `if` used as a value without `else`.
 pub const IF_WITHOUT_ELSE: &str = "E-IF-1";
 /// An `if` value without an expected type whose branches have two integer types that overlap.
@@ -61,6 +64,8 @@ pub const LITERAL_DOES_NOT_FIT: &str = "E-NUM-6";
 pub const LITERAL_TOO_LARGE: &str = "E-NUM-7";
 /// An arithmetic result that is always outside the range of its type.
 pub const CERTAIN_OVERFLOW: &str = "E-NUM-10";
+/// A divisor known to be zero or an exponent known to be negative.
+pub const INVALID_OPERAND: &str = "E-NUM-12";
 /// A ranged integer type whose bounds are wrong.
 pub const INVALID_RANGE: &str = "E-NUM-13";
 /// A value that is not arithmetic, not proven to fit the integer type expected.

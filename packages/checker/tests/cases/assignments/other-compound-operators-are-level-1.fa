@@ -1,5 +1,0 @@
-mutable count = 10
-count //= 4 -- error: E-LEVEL-1
-count %%= 5 -- error: E-LEVEL-1
-count **= 2 -- error: E-LEVEL-1
-console.log(count)

@@ -10,7 +10,7 @@ use crate::check::Checker;
 use crate::checked::LocalId;
 use crate::codes;
 use crate::expressions::ConditionOf;
-use crate::facts::{Condition, Facts, Side};
+use crate::facts::{Condition, Facts, Proof, Side};
 use crate::scopes::{Body, OffsetRule};
 use crate::syntax;
 
@@ -133,8 +133,11 @@ impl Clause {
 		facts: &Facts,
 		arguments: &[Side],
 	) -> Option<Failure> {
-		let (when_true, when_false) = facts.outcomes(&self.condition.substitute(arguments));
-		if !when_false.is_reached() {
+		if !facts.is_reached() {
+			return None;
+		}
+		let proof = facts.prove_condition(&self.condition.substitute(arguments));
+		if proof == Proof::Always {
 			return None;
 		}
 		let text = tree
@@ -143,7 +146,7 @@ impl Clause {
 			.unwrap_or("…");
 		Some(Failure {
 			clause: text.lines().map(str::trim).collect::<Vec<_>>().join(" "),
-			is_false: !when_true.is_reached(),
+			is_false: proof == Proof::Never,
 		})
 	}
 

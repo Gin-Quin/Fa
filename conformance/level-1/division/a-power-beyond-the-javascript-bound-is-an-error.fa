@@ -1,0 +1,1 @@
+let big: Integer = 2 ** 60 -- error: E-NUM-19

@@ -1,0 +1,5 @@
+function prove = (value: Integer): Integer<min = 1> ensures value != 0 => {
+	assert value != 0
+	1
+}
+function divide = (value: Integer) => 10 // value // prove(value) -- error: E-ERR-3

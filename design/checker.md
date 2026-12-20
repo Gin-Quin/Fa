@@ -35,7 +35,7 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 
 Everything else the parser accepts gets one `E-LEVEL-1` error that names the construct and its level. The checker gives the refused expression no type and reports nothing more about it.
 
-The main ones: floats, `/`, `//`, `%%`, `**`, the integers that [section 5.1](#51-sized-and-ranged-integers) still refuses (`Int64`, `UInt64`, `Int128`, `UInt128`, conversions, constants and methods of integers), objects, arrays, tuples, type declarations, unions, optionals, `when`, `for` other than [over a range](#510-for-over-a-range), `throws`, `try`, `catch`, tests (level 1); generics, methods, destructuring, default and named arguments, function values and lambdas, functions declared inside a block, a function that reads a top-level value, `import`, `export` (level 2); `use`, `copy`, references (level 3); `async`, `await`, `start` (level 5); a name that starts with `@` (level 7).
+The main ones: floats, `/`, the integers that [section 5.1](#51-sized-and-ranged-integers) still refuses (`Int64`, `UInt64`, `Int128`, `UInt128`, conversions, constants and methods of integers), objects, arrays, tuples, type declarations, unions, optionals, `when`, `for` other than [over a range](#510-for-over-a-range), `throws`, `try`, `catch`, tests (level 1); generics, methods, destructuring, default and named arguments, function values and lambdas, functions declared inside a block, a function that reads a top-level value, `import`, `export` (level 2); `use`, `copy`, references (level 3); `async`, `await`, `start` (level 5); a name that starts with `@` (level 7).
 
 A name with a meaning of its own is refused as an ordinary name: `self` as a parameter (methods, level 2), a name that starts with `#` (private members, level 1).
 
@@ -118,6 +118,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-DECL-9` | A value without type (`Void`) given a name, or `Void` written as the type of a value. | Documented |
 | `E-DECL-10` | A declaration without a value. | Documented |
 | `E-DO-2` | `return` at the top level. | Documented |
+| `E-ERR-3` | An operation can throw `DivisionByZero` or `ArithmeticError` and nothing handles it. | Documented |
 | `E-IF-1` | An `if` used as a value without `else`. | Documented |
 | `E-IF-3` | A branch without a value where the other one has one. | Documented |
 | `E-LOOP-3` | A second name in a `for` over a range. A range has no index. | Decided |
@@ -125,7 +126,8 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-LOOP-14` | `break` followed by a name that is not a value, a function nor a name of the prelude: a label. | Documented |
 | `E-NUM-7` | An integer literal outside −2^63 to 2^63 − 1. | Documented |
 | `E-NUM-10` | An operation whose result is always outside −2^63 to 2^63 − 1. | Documented |
-| `E-NUM-18` | `-`, `*`, prefix `-`, or `+` without a string, on a value that is not an integer. | Documented |
+| `E-NUM-12` | A divisor that is always zero or an exponent that is always negative. | Documented |
+| `E-NUM-18` | `-`, `*`, `//`, `%%`, `**`, prefix `-`, or `+` without a string, on a value that is not an integer. | Documented |
 | `E-NUM-19` | On JavaScript, a literal or a result always outside ±(2^53 − 1) but inside the range of its type on native code. | Documented |
 | `E-OBJ-5` | A member of `console` other than `log` and `error`. | Documented |
 | `E-RNG-3` | A range without a start as the iterable of a `for`. | Decided |
@@ -220,7 +222,7 @@ The design is [section 6](#6-facts-and-contracts), sections 6.1 to 6.4 and 6.6, 
 - **A `while` that is always true still completes** for the rule of dead code, as in [section 2.4](#24-decided-for-level-0): the statements after it are kept. The facts after it are those of its `break`s, and the code after it is never reached when it has none.
 - **Code that is never reached is checked like any other code.** After `if i >= 10 { return }` on an `i` known to be at least 10, the rest is never reached and still reports a value that does not fit. The warning on the condition names the cause. Taking every proof as made in such code would be the other reading; it waits for a program that needs it.
 
-**Still missing.** A value excluded from the middle of an interval (`divisor != 0`). The relations between two places are [section 5.5](#55-relations).
+A [remembered test](#59-a-test-that-the-facts-remember) keeps `divisor != 0` even when zero lies in the middle of the interval. The relations between two places are [section 5.5](#55-relations).
 
 ### 5.3 Facts in loops
 
@@ -418,6 +420,38 @@ The design is [section 6.5](#65-loops). The documentation is [`for`](../document
 
 **Still missing.** Iteration over collections, strings and iterators, patterns, range values, slicing, `is in` and `break` with a value.
 
+### 5.12 Integer division, remainder and power
+
+The documentation is [arithmetic](../documentation/operations/arithmetic.md#division) and [result types](../documentation/values/numbers.md#result-types). The proof is the one of [a clause at a call](#56-where).
+
+**Accepted.**
+
+| Expression | Result | Required fact |
+| --- | --- | --- |
+| `a // b` | The quotient rounded towards negative infinity | `b != 0` |
+| `a %% b` | `a - (a // b) * b`, zero or of the sign of `b` | `b != 0` |
+| `a ** b` | The integer power, with `0 ** 0 == 1` | `b >= 0` |
+
+**The proof.** [`Facts::prove_condition`](../packages/checker/src/facts.rs) asks for both outcomes. If the false one is never reached, the operation can run. A literal or a range can settle it. So can `if d != 0`, the `else` of `if d == 0`, `while d > 0`, an `assert`, a `where` or a saved test. The false outcome of the equality remembers the test even when the interval still spans zero ([section 5.9](#59-a-test-that-the-facts-remember)). Each operation uses the facts at its right operand. A later operand in a chain cannot supply the proof.
+
+**The ranges.** [Interval arithmetic](../packages/checker/src/intervals.rs) takes the two signs of the divisor separately. Negating both operands preserves the quotient and negates the remainder. For positive divisors the quotient reaches its extremes at the corners. The remainder is between zero and the divisor minus one, and at most the dividend when the dividend is non-negative. Both ends of the full remainder range occur if the dividend interval crosses a multiple of the divisor. Otherwise the quotient is fixed and the remainder is linear. Consider together all consecutive divisors that keep that quotient. The walk follows the first 64 quotients from the largest divisor, and past them the divisors left give any remainder below them: a prime near 2^53 divided by every divisor up to its square root has one quotient per divisor, 9·10^7 of them, and took 3.5 s to check (decided by Fable on 2026-12-20). For powers, take the first and last exponents of each parity and the extreme bases, including zero when present.
+
+**The checked program.** Each result is a new value with its interval. The three additions to `ArithmeticOperator` carry the same overflow verdict as multiplication. A possible overflow leaves only the destination range ([section 6.6](#66-overflow)).
+
+**Decided by Fable on 2026-12-20.**
+
+- **Operators.** Accept the three rows and `//=`, `%%=`, `**=` on the integers of [section 5.1](#51-sized-and-ranged-integers). Keep the grouping of the parser, including right association for powers.
+- **Proof.** Use the condition of a `where` with the right operand as its argument. No new fact is needed.
+- **Impossible.** If the true outcome is never reached, give `E-NUM-12` for both a zero divisor and a negative exponent.
+- **Unproved.** Give one `E-ERR-3` at the operand, naming `DivisionByZero` or `ArithmeticError` and showing a test that would prove the fact.
+- **Overflow.** A bound beyond `i128` lies outside every type. A result always outside gets `E-NUM-10` or, for the JavaScript bound alone, `E-NUM-19`. Only a possible overflow needs `or stop`. It uses the ordinary integer overflow stop.
+- **IR.** [`floor_divide`, `floor_remainder` and `power`](intermediate-representation.md#25-values) promise a valid right operand. The validator checks constants and the interpreter verifies the promise at run time, with status 70 on failure.
+- **Engines.** Both compute exactly within the target bounds. On JavaScript use `Math.floor` on the quotient, adjust a nonzero remainder of the wrong sign by adding the divisor once, and compute powers by multiplication. Turn both forms of zero into `0`.
+
+**Known limits.** `if d < 0 or d > 0` does not prove `d != 0`: a remembered condition is matched as written ([section 5.9](#59-a-test-that-the-facts-remember)), and this `or` is not written as the negation of an equality. Each side alone proves it through the interval. In code that is never reached the proof is still asked, as for a value that does not fit ([section 5.2](#52-facts-in-branches)): only a `where` is taken as proved there.
+
+**Still missing.** Floats and `/` (slice 6), handling or propagating errors (slices 15 and 16), the methods of integers, `BigInt` and percentages.
+
 ## 6. Facts and contracts
 
 The documentation gives the rules: [range analysis](../documentation/values/numbers.md#range-analysis), [narrowing](../documentation/control-flow/conditionals.md#narrowing) and [what the compiler proves](../documentation/functions/contracts.md#what-the-compiler-proves) for a contract. The [contracts proposal](contracts.md) asks for one flow of facts that a branch, a call and a return share, and leaves its representation to decide. This section is that decision. Decided by Fable on 2026-12-20.
@@ -441,9 +475,9 @@ A **value** is what a place holds at one moment: an integer or a Boolean, which 
 - **A copy and an exact offset cost nothing.** After `let j = i + 1`, every fact about `i` is a fact about `j`, and `i += 1` makes `i` name its old value plus 1. Only a test, a clause, a meeting of two paths and the start of a loop state a bound.
 - **A write forgets nothing.** The place names a new value. What was known of the old one stays true, for the places that still name it and for the chains through it: after `let j = i + 1`, a write of `i` leaves `j` with everything it knew.
 
-What a bound cannot say stays out until the slice that needs it: a value excluded from the middle of an interval (`divisor != 0`), the members of a union, the presence of an optional. Each is a set beside the bounds, with the same four operations.
+What a bound cannot say stays out until the slice that needs it: the members of a union, the presence of an optional. Each is a set beside the bounds, with the same four operations.
 
-A test is the first of them, and it needs no new kind of fact. A **remembered test** is a Boolean value and the condition that it is 1 exactly when holds ([section 5.9](#59-a-test-that-the-facts-remember)). Both speak of values, so this never becomes false and no write invalidates it. What the path knows of the test is the interval of that value, like any other: fixed at 1 where the test is known true, at 0 where it is known false, open after a join of the two. A `let` that saves a test, a test that an `or` leaves as a join and a Boolean argument are this one thing.
+A test already uses the bounds alone. A **remembered test** is a Boolean value and the condition that it is 1 exactly when holds ([section 5.9](#59-a-test-that-the-facts-remember)). Both speak of values, so this never becomes false and no write invalidates it. What the path knows of the test is the interval of that value, like any other: fixed at 1 where the test is known true, at 0 where it is known false, open after a join of the two. A `let` that saves a test, a test that an `or` leaves as a join and a Boolean argument are this one thing.
 
 ### 6.2 Four operations
 

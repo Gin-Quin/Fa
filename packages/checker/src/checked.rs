@@ -298,6 +298,9 @@ pub enum ArithmeticOperator {
 	Add,
 	Subtract,
 	Multiply,
+	FloorDivide,
+	FloorRemainder,
+	Power,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

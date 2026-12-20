@@ -1,0 +1,17 @@
+function show = (number: Integer, divisor: Integer) where divisor != 0 => {
+	let quotient = number // divisor
+	let remainder = number %% divisor
+	console.log(quotient, remainder, number == quotient * divisor + remainder)
+}
+show(7, 2)
+-- prints: 3 1 true
+show(-7, 2)
+-- prints: -4 1 true
+show(7, -2)
+-- prints: -4 -1 true
+show(-7, -2)
+-- prints: 3 -1 true
+console.log(0 // -5, -4 %% 2)
+-- prints: 0 0
+console.log(0 ** 0, -3 ** 2, -3 ** 3, 2 ** 3 ** 2)
+-- prints: 1 9 -27 512

@@ -156,10 +156,15 @@ impl Validator<'_, '_> {
 
 	fn binary(&mut self, operator: BinaryOperator, left: &Operand, right: &Operand) -> Output {
 		use BinaryOperator::*;
+		if let Operand::Constant(Constant::Integer(value)) = right
+			&& let Some(reason) = operator.invalid_right_operand(*value)
+		{
+			self.report(Rule::OperandTypes, format!("{reason} for {operator}"));
+		}
 		let left = self.operand(left);
 		let right = self.operand(right);
 		let (valid, output) = match operator {
-			Add | Subtract | Multiply => (
+			Add | Subtract | Multiply | FloorDivide | FloorRemainder | Power => (
 				left.is_none_or(integer) && right.is_none_or(integer),
 				Output::Arithmetic,
 			),

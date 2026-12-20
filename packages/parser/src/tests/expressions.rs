@@ -1,4 +1,5 @@
 use super::helpers::{assert_has_error, assert_statement};
+use crate::nodes::Node;
 
 #[test]
 fn operations() {
@@ -266,6 +267,24 @@ fn if_else_chains() {
 		"if a { continue } else if b { break } else { return }",
 		"if a {\n\tcontinue\n} else if b {\n\tbreak\n} else {\n\treturn\n}",
 	);
+}
+
+#[test]
+fn a_long_else_if_chain_is_parsed_without_recursion() {
+	let source = format!("{}{{}}", "if a {} else ".repeat(20_000));
+	let tree = crate::parse(&source);
+	assert!(!tree.has_errors());
+	let Node::Module { statements } = &tree.nodes[tree.root] else {
+		panic!("not a module");
+	};
+	let mut links = 0;
+	let mut next = statements.first().copied();
+	while let Some(Node::If { else_body, .. }) = next.map(|index| &tree.nodes[index]) {
+		links += 1;
+		next = *else_body;
+	}
+	assert_eq!(links, 20_000);
+	assert_eq!(tree.spans[statements[0]].end, source.len());
 }
 
 #[test]

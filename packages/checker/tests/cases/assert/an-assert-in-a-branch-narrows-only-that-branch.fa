@@ -1,0 +1,10 @@
+function toByte = (a: Integer, ready: Boolean): UInt8 => {
+	if ready {
+		assert a >= 0 and a <= 255
+		let byte: UInt8 = a
+		console.log(byte)
+	}
+	a -- error: E-NUM-14
+}
+
+console.log(toByte(7, true))

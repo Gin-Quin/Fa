@@ -1,0 +1,13 @@
+-- The stop names the first character of the `assert`. The output written before it stays.
+function withdraw = (balance: Integer, amount: Integer): Integer => {
+	assert amount <= balance
+	balance - amount
+}
+
+console.log(withdraw(10, 3))
+console.log(withdraw(10, 30))
+console.log("never")
+-- prints: 7
+-- exit: 101
+-- stderr: stop: assertion failed
+-- stderr:   at a-failed-assert-stops-the-program.fa:3:2

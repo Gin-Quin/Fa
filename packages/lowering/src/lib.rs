@@ -4,11 +4,11 @@
 use std::collections::HashMap;
 use std::mem;
 
-use fa_checker::SourceMap;
 use fa_checker::checked::{
 	self, ArithmeticOperator, ComparisonOperator, Expression, ExpressionKind, Target, TemplatePart,
 	Type,
 };
+use fa_checker::{SourceMap, SourceSpan};
 use fa_ir::{
 	BinaryOperator, Block, Call, Callee, Constant, Function, FunctionId, Label, Local, LocalId,
 	Location, Operand, Overflow, Program, Range, Statement, UnaryOperator, Value,
@@ -206,6 +206,17 @@ impl Builder<'_> {
 			Break => self.emit(Statement::Break(self.enclosing)),
 			Continue => self.emit(Statement::Continue(self.enclosing)),
 			Return(value) => self.return_value(value.as_ref()),
+			Assert { condition, span } => {
+				let test = self.operand(condition);
+				let fails = self.invert(test);
+				let location = self.location(*span);
+				self.when(fails, |builder| {
+					builder.emit(Statement::Stop {
+						reason: "assertion failed".to_owned(),
+						location,
+					})
+				});
+			}
 		}
 	}
 
@@ -368,17 +379,25 @@ impl Builder<'_> {
 		if overflow == checked::Overflow::Impossible {
 			return Overflow::Impossible;
 		}
-		let start = expression.span.start;
-		let (line, column) = self.context.source_map.line_col(start).unwrap_or_default();
 		let Type::Integer(integer) = expression.value_type else {
 			return Overflow::Impossible;
 		};
 		Overflow::Stop {
 			type_name: integer.name(self.context.target),
-			location: Location {
-				line: (line + 1) as u32,
-				column: (column + 1) as u32,
-			},
+			location: self.location(expression.span),
+		}
+	}
+
+	/// The first character of the span, its line and its column counted from 1.
+	fn location(&self, span: SourceSpan) -> Location {
+		let (line, column) = self
+			.context
+			.source_map
+			.line_col(span.start)
+			.unwrap_or_default();
+		Location {
+			line: (line + 1) as u32,
+			column: (column + 1) as u32,
 		}
 	}
 

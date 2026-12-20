@@ -83,7 +83,7 @@ The checker first reads the signature of every top-level function, so that a cal
 | `syntax.rs` | The shape of each node, after removing its groups, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
 | `check.rs` | The entry point, the state shared by all bodies (functions, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers included), and the checked program at the end. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
-| `statements.rs` | Blocks, declarations, assignments, loops, `break`, `continue`, `return`, and the statements a block never reaches, which are checked and left out. |
+| `statements.rs` | Blocks, declarations, assignments, loops, `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked and left out. |
 | `expressions.rs` | The type, the interval, the condition and the effects of each expression, the type each arithmetic result is checked against, whether an integer fits the type expected, the facts through `and`, `or` and a chain of comparisons, and `if`, as a statement or as a value, in one walk. |
 | `scopes.rs` | The state of one body: locals, scopes, the facts at the point reached, the rule of its `return`, the number of loops around the code. |
 | `facts.rs` | The facts of section 6 on intervals: bounds, conditions, and the operations learn, prove, forget, join and the two outcomes of a condition. |
@@ -134,7 +134,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `FN061` | A parameter without a type. | Documented |
 | `FN064` | A call of a value that is not a function. | New |
 | `TY007` | A type name that does not exist, or a name of the prelude of level 0 that is not a type (`console`). | Documented |
-| `W-BOOL-1` | A condition of `if` or `while` that is a literal `true` or `false`, or that the facts decide ([section 5.2](#52-facts-in-branches)). | Documented |
+| `W-BOOL-1` | A condition of `if`, `while` or `assert` that is a literal `true` or `false`, or that the facts decide ([section 5.2](#52-facts-in-branches)). | Documented |
 | `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_`. A top-level value is a module value, never reported. | Documented |
 | `W-DO-1` | A value computed without effect, then dropped: an expression statement, or the end of a block whose value is dropped. | Documented |
 
@@ -231,6 +231,28 @@ With `mutable i = 0` and `while i < 10 { i += 1 }`, the first round loses `i <= 
 **Decided for this slice.** A write on a way back counts after the loop, even if it leaves both bounds unchanged. A value read before the loop then counts by its interval only ([section 6.3](#63-what-an-expression-gives)).
 
 **The checked program.** Its shape stays the same. Only the final pass gives the locals, the statements and the checks on arithmetic.
+
+### 5.4 `assert`
+
+The design is the use of **learn** in [section 6.2](#62-four-operations). The documentation is [stops](../documentation/values/errors.md#stops) ("`assert` is always evaluated, in every build… After it, the rest of the block knows that its condition is true, like after an early exit") and [narrowing](../documentation/control-flow/conditionals.md#narrowing).
+
+**Accepted.**
+
+| Construct | Rule |
+| --- | --- |
+| `assert condition` | A statement. Its condition is a `Boolean` (`E-BOOL-1` otherwise). It has an effect, since it can stop, and it completes. |
+| The code after it | Starts with the facts of its condition true, as after `if not condition { return }`. Inside a block, only the rest of that block. |
+| A condition that is a literal or that the facts decide | `W-BOOL-1` through the path of `if` and `while`: “This condition is always true: remove the `assert`”, or “… always false: the program always stops here”. When it is always false, the code after it is never reached ([section 6.4](#64-the-flow-in-a-body)). |
+| `assert` used as a value | Refused like any statement used as a value: `E-LEVEL-1`, “a statement used as a value”. |
+
+**The checked program.** `Statement::Assert` holds the condition and the span of the statement, whose first character is the place of the stop. The [lowering](lowering.md#4-statements) evaluates the condition once and stops with `assertion failed` when it is false.
+
+**Decided for this slice.**
+
+- **An `assert` is a statement, never the value of a block.** A block that ends with one has no value, like a block that ends with a `while`.
+- **An `assert` that always fails still completes for the rule of dead code** ([section 1](#1-the-checked-program), rule 4), like an `if` whose condition the facts decide: the statements after it are kept and checked as code that is never reached. Only the statements that never complete by their kind (`return`, `break`, …) remove what follows.
+
+**Still missing.** The `assert` of a `test` block, which fails the test instead of stopping the program, arrives with the tests.
 
 ## 6. Facts and contracts
 

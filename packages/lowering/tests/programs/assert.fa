@@ -1,0 +1,10 @@
+function toByte = (a: Integer): UInt8 => {
+	assert a >= 0 and a <= 255
+	let byte: UInt8 = a + 0
+	byte
+}
+
+function isReady = (): Boolean => true
+
+assert isReady()
+console.log(toByte(7))

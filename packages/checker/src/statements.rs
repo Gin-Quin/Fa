@@ -1,5 +1,5 @@
-//! Statements and blocks: declarations, assignments, loops, `return`, and the code that never
-//! completes, which is checked and then left out.
+//! Statements and blocks: declarations, assignments, loops, `return`, `assert`, and the code
+//! that never completes, which is checked and then left out.
 
 use fa_parser::Name;
 use fa_parser::nodes::CompoundOperator;
@@ -7,7 +7,7 @@ use fa_parser::nodes::CompoundOperator;
 use crate::check::{Checker, checked_body};
 use crate::checked::{ArithmeticOperator, Block, Body as CheckedBody, Statement, Type};
 use crate::codes;
-use crate::expressions::{BlockValue, Effects, Value, Wants};
+use crate::expressions::{BlockValue, ConditionOf, Effects, Value, Wants};
 use crate::scopes::{Body, Jumps, LocalKind, ReturnRule, gather};
 use crate::syntax::{self, View, later};
 
@@ -184,6 +184,7 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 		View::Break(label) => jump(checker, body, span, true, label),
 		View::Continue => jump(checker, body, span, false, None),
 		View::Return(value) => return_statement(checker, body, span, value),
+		View::Assert(condition) => assertion(checker, body, span, condition),
 		View::Function(name) => {
 			checker.later(later("a function declared inside a block", 2), span);
 			let _ = checker.declare(body, name, LocalKind::Let, None);
@@ -249,7 +250,7 @@ fn loop_pass<'tree>(
 	dropped.apply(&mut body.facts);
 	let start = body.facts.clone();
 	let (condition, exit) = if let Some(index) = condition {
-		let (condition, when_true, when_false) = checker.condition(body, index, true);
+		let (condition, when_true, when_false) = checker.condition(body, index, ConditionOf::While);
 		body.facts = when_true;
 		(Some(condition), when_false)
 	} else {
@@ -509,6 +510,25 @@ fn jump<'tree>(
 	gather(ways, body.facts.clone());
 	body.facts.never_reached();
 	let effects = Effects::effect(is_break, false);
+	Some((statement, effects))
+}
+
+/// `assert condition`: it stops the program when its condition is false, so the code after it
+/// knows the condition true.
+fn assertion<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	span: fa_parser::SourceSpan,
+	condition: usize,
+) -> Checked {
+	let (condition, when_true, _) = checker.condition(body, condition, ConditionOf::Assert);
+	body.facts = when_true;
+	let condition = condition?;
+	let effects = condition.effects.then(AN_EFFECT);
+	let statement = Statement::Assert {
+		condition: condition.expression,
+		span,
+	};
 	Some((statement, effects))
 }
 

@@ -41,7 +41,12 @@ fn block_writes(block: &Block, local: LocalId) -> bool {
 			local: target,
 			value,
 		} => *target == local || writes(value, local),
-		Declare { value, .. } | Expression(value) | Return(Some(value)) => writes(value, local),
+		Declare { value, .. }
+		| Expression(value)
+		| Return(Some(value))
+		| Assert {
+			condition: value, ..
+		} => writes(value, local),
 		While { condition, body } => writes(condition, local) || block_writes(body, local),
 		Loop { body } => block_writes(body, local),
 		Break | Continue | Return(None) => false,

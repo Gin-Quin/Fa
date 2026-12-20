@@ -1,0 +1,7 @@
+function check = (count: Integer) => {
+	assert count -- error: E-BOOL-1
+	assert "ready" -- error: E-BOOL-1
+	assert count > 0
+}
+
+check(3)

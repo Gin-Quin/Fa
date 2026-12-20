@@ -122,6 +122,7 @@ if c {
 | `while c { … }` | `loop @0 { local %0: Boolean = not(c)`, `if %0 { break @0 }`, then the body `}` |
 | `break`, `continue` | `break @0`, `continue @0` with the label of the innermost loop |
 | `return value` | The statements of the value, then `return operand` |
+| `assert c` | The statements of `c`, `local %0: Boolean = not(c)`, then `if %0 { stop "assertion failed" at line:column }`, at the first character of the `assert` |
 | The result of the body of a function | The same as `return value` |
 
 A function that returns nothing and the entry end without `return`.
@@ -149,6 +150,6 @@ A test is a Fa program and the IR text expected for it, for one target. The harn
 
 Decided by Fable on 2026-12-20.
 
-- **`while` and `or` negate their test with `not`**, then use an `if` without `else`. The other form, an empty block followed by an `else`, saves one statement and reads worse.
+- **`while`, `or` and `assert` negate their test with `not`**, then use an `if` without `else`. The other form, an empty block followed by an `else`, saves one statement and reads worse.
 - **No constant folding in the lowering.** A dump shows what the source says, and the engines must run every operation anyway.
 - **A temporary for a result that nobody reads.** One rule for every call that returns a value. The JavaScript generator drops the name.

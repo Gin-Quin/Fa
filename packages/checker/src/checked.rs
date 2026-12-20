@@ -202,6 +202,12 @@ pub enum Statement {
 	/// Starts the next round of the innermost loop.
 	Continue,
 	Return(Option<Expression>),
+	/// `assert`: the program stops when the condition is false, at the first character of
+	/// `span`, the whole statement.
+	Assert {
+		condition: Expression,
+		span: SourceSpan,
+	},
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,0 +1,10 @@
+function describe = (count: Integer): String => {
+	assert count >= 0
+	"{count} items"
+}
+
+console.log(describe(3))
+assert describe(0) == "0 items"
+console.log("done")
+-- prints: 3 items
+-- prints: done

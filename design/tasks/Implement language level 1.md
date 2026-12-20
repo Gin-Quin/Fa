@@ -21,7 +21,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | --- | --- | --- | --- |
 | 1 | Sized and ranged integers: `Int8` to `Int32`, `UInt8` to `UInt32`, `Integer<min, max>`, a value accepted where its range fits | Nothing: ranges exist |Landed on 2026-12-20, in review |
 | 2 | Flow facts: conditions, early exits, loops and mutation refine the range of a value. Two tasks: facts in branches, then facts in loops ([design](../checker.md#6-facts-and-contracts)) | Nothing: fewer checks | |
-| 3 | `assert` | A stop that is not an overflow | |
+| 3 | `assert` | A stop that is not an overflow | Landed on 2026-12-20 |
 | 3b | Relations between two values: `i < n`, exact offsets | Nothing | |
 | 3c | Syntax of contracts: `where`, `ensures`, `predicate` in the parser and the formatter | Nothing | |
 | 3d | Contracts on the functions of a file, over integers and Booleans | Nothing: a clause is erased | |
@@ -59,7 +59,7 @@ The documentation leaves these open. Each one blocks the slice named, not the on
 | Question | Blocks |
 | --- | --- |
 | Is the loop variable of a range a ranged type or an `Integer` with a fact? Two pages disagree. | 4 |
-| The text of a failed `assert`, and of the other stops of this level | 3, 4, 7 |
+| The text of the other stops of this level | 4, 7 |
 | Are the methods of built-in types (`push`, `toString()`, `isNaN()`, `wrappingAdd`) level 1, when methods are level 2? | 6, 16, 17, 20, 22 |
 | Where do `do`, `loop` as a value, `is in`, string operations, `BigInt` and `Percentage` belong? The level table does not name them. | 5, 22, 27 |
 | How does an error that leaves the program print? | 15 |

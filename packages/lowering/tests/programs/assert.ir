@@ -1,0 +1,29 @@
+file "assert.fa"
+entry %entry
+
+function toByte(a: Int53): UInt8 {
+	local %0: Boolean = greater_or_equal(a, 0)
+	if %0 {
+		%0 = less_or_equal(a, 255)
+	}
+	local %1: Boolean = not(%0)
+	if %1 {
+		stop "assertion failed" at 2:2
+	}
+	local byte: UInt8 = add(a, 0)
+	return byte
+}
+
+function isReady(): Boolean {
+	return true
+}
+
+function %entry(): Void {
+	local %0: Boolean = call isReady()
+	local %1: Boolean = not(%0)
+	if %1 {
+		stop "assertion failed" at 9:1
+	}
+	local %2: UInt8 = call toByte(7)
+	call console.log(%2)
+}

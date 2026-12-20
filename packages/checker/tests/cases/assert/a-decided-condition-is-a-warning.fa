@@ -1,0 +1,10 @@
+function check = (value: UInt8) => {
+	assert value >= 0 -- warning: W-BOOL-1
+	assert true -- warning: W-BOOL-1
+	assert value > 255 -- warning: W-BOOL-1
+	-- the code after an assertion that always fails is never reached: no second warning
+	assert value > 300
+	console.log(value)
+}
+
+check(1)

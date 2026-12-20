@@ -1,0 +1,8 @@
+function isReady = (): Boolean => {
+	console.log("asked")
+	true
+}
+
+-- an `assert` is a statement: neither its condition nor a call in it is a dropped value
+assert isReady()
+assert isReady() and 1 < 2

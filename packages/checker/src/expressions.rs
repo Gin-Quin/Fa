@@ -160,6 +160,14 @@ pub enum Wants {
 	Type(Type),
 }
 
+/// The statement that tests a condition, whose advice a decided condition gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConditionOf {
+	If,
+	While,
+	Assert,
+}
+
 /// The interval of an integer or a `Boolean`: the one known, or else the range of its type.
 fn known(interval: Option<Interval>, value_type: Type) -> Interval {
 	interval
@@ -959,14 +967,15 @@ impl<'tree> Checker<'tree> {
 		Some(value)
 	}
 
-	/// The condition of an `if` or a `while`, and the facts when it is true and when it is
-	/// false. A condition that is a literal, or that the facts decide, is a warning. The block
-	/// of the outcome that the facts exclude is still checked, as code that is never reached.
+	/// The condition of an `if`, a `while` or an `assert`, and the facts when it is true and
+	/// when it is false. A condition that is a literal, or that the facts decide, is a warning.
+	/// The code of the outcome that the facts exclude is still checked, as code that is never
+	/// reached.
 	pub fn condition(
 		&mut self,
 		body: &mut Body<'tree>,
 		index: usize,
-		is_loop: bool,
+		statement: ConditionOf,
 	) -> (Option<Value>, Facts, Facts) {
 		let Some(condition) = self.boolean(body, index) else {
 			return (None, body.facts.clone(), body.facts.clone());
@@ -980,10 +989,11 @@ impl<'tree> Checker<'tree> {
 			_ => None,
 		};
 		if let Some(value) = decided {
-			let advice = if is_loop && value {
-				"use `loop` to repeat forever"
-			} else {
-				"remove the test"
+			let advice = match (statement, value) {
+				(ConditionOf::While, true) => "use `loop` to repeat forever",
+				(ConditionOf::Assert, true) => "remove the `assert`",
+				(ConditionOf::Assert, false) => "the program always stops here",
+				_ => "remove the test",
 			};
 			self.warning(
 				codes::CONSTANT_CONDITION,
@@ -1046,7 +1056,8 @@ impl<'tree> Checker<'tree> {
 		let mut ends = None;
 		let mut branches = Vec::with_capacity(links.len());
 		for &(_, condition, then_body) in links {
-			let (condition, when_true, when_false) = self.condition(body, condition, false);
+			let (condition, when_true, when_false) =
+				self.condition(body, condition, ConditionOf::If);
 			body.facts = when_true;
 			let then_branch = statements::block(self, body, then_body, branch_wants);
 			gather(&mut ends, std::mem::replace(&mut body.facts, when_false));

@@ -1,0 +1,9 @@
+-- After the `assert`, `value` is between 0 and 254, so `value + 1` fits in a `UInt8` and is
+-- not checked: the interpreter verifies the promise when the sum enters the result.
+function next = (value: Integer): UInt8 => {
+	assert value >= 0 and value < 255
+	value + 1
+}
+
+console.log(next(0), next(254))
+-- prints: 1 255

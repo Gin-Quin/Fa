@@ -82,6 +82,8 @@ pub enum View<'tree> {
 	Break(Option<usize>),
 	Continue,
 	Return(Option<usize>),
+	/// `assert condition`.
+	Assert(usize),
 	/// A function declaration, read by [`signature`].
 	Function(Name),
 	/// `()`.
@@ -111,6 +113,7 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 			| View::Break(_)
 			| View::Continue
 			| View::Return(_)
+			| View::Assert(_)
 			| View::Function(_) => return true,
 			_ => return false,
 		}
@@ -247,6 +250,7 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 		Node::Break { expression } => View::Break(*expression),
 		Node::Continue => View::Continue,
 		Node::Return { expression } => View::Return(*expression),
+		Node::Assert { right } => View::Assert(*right),
 		Node::Function { name, .. } => View::Function(*name),
 		Node::Invalid => View::Invalid,
 		Node::Placeholder => View::Placeholder,
@@ -445,7 +449,6 @@ fn later_construct(node: &Node) -> Later {
 		Node::ContractClause { .. } => later(CONTRACT_CLAUSE, 1),
 		Node::Predicate { .. } => later("a `predicate`", 1),
 		Node::Throws { .. } => later("`throws`", 1),
-		Node::Assert { .. } => later("`assert`", 1),
 		Node::Test {
 			is_compile_time: false,
 			..

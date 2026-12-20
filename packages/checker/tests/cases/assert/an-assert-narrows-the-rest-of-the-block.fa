@@ -1,0 +1,12 @@
+function toByte = (a: Integer): UInt8 => {
+	assert a >= 0 and a <= 255
+	let byte: UInt8 = a
+	byte
+}
+
+function positive = (a: Int8): UInt8 => {
+	assert not (a < 0)
+	a
+}
+
+console.log(toByte(7), positive(5))

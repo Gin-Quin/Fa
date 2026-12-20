@@ -1,0 +1,5 @@
+predicate negative = (i: Integer) => i < 0
+
+function magnitude = (i: Int8): UInt8 => {
+	if negative(i) { -i } else { i }
+}

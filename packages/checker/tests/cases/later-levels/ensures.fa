@@ -1,3 +1,2 @@
 let f = (x: Integer): Integer ensures result >= x => x -- error: E-LEVEL-1
 function apply = (g: ((x: Integer) => Integer ensures result >= x)) => g(1) -- error: E-LEVEL-1
-predicate positive = (x: Integer) => x > 0 -- error: E-LEVEL-1

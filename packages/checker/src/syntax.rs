@@ -85,7 +85,10 @@ pub enum View<'tree> {
 	/// `assert condition`.
 	Assert(usize),
 	/// A function declaration, read by [`signature`].
-	Function(Name),
+	Function {
+		name: Name,
+		is_predicate: bool,
+	},
 	/// `()`.
 	EmptyGroup,
 	/// `...`, which leaves out code in an example.
@@ -114,7 +117,7 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 			| View::Continue
 			| View::Return(_)
 			| View::Assert(_)
-			| View::Function(_) => return true,
+			| View::Function { .. } => return true,
 			_ => return false,
 		}
 	}
@@ -251,7 +254,16 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 		Node::Continue => View::Continue,
 		Node::Return { expression } => View::Return(*expression),
 		Node::Assert { right } => View::Assert(*right),
-		Node::Function { name, .. } => View::Function(*name),
+		Node::Function { name, .. } => View::Function {
+			name: *name,
+			is_predicate: false,
+		},
+		Node::Predicate {
+			name: Some(name), ..
+		} => View::Function {
+			name: *name,
+			is_predicate: true,
+		},
 		Node::Invalid => View::Invalid,
 		Node::Placeholder => View::Placeholder,
 		other => View::Later(later_construct(other), declared_name(other)),
@@ -322,10 +334,7 @@ fn ordering(operator: fa_parser::nodes::ComparisonOperator) -> ComparisonOperato
 /// The name that a refused declaration declares, so that its uses report nothing more.
 fn declared_name(node: &Node) -> Option<Name> {
 	match node {
-		Node::Predicate {
-			name: Some(name), ..
-		}
-		| Node::Use { name, .. }
+		Node::Use { name, .. }
 		| Node::Static { name, .. }
 		| Node::State { name, .. }
 		| Node::Derived { name, .. }
@@ -350,17 +359,19 @@ pub fn signature(
 	tree: &TypedSyntaxTree,
 	index: usize,
 ) -> Result<Signature<'_>, (Later, SourceSpan)> {
-	let Node::Function {
-		is_async,
-		parameters: generics,
-		type_expression,
-		expression,
-		..
-	} = node(tree, index)
-	else {
-		return Err((later("this declaration", 1), span(tree, index)));
-	};
 	let refuse = |construct, level| Err((later(construct, level), span(tree, index)));
+	let expression = match node(tree, index) {
+		Node::Function { is_async: true, .. } => return refuse("an `async` function", 5),
+		Node::Function { parameters, .. } if !parameters.is_empty() => {
+			return refuse("a generic function", 2);
+		}
+		Node::Function {
+			type_expression: Some(_),
+			..
+		} => return refuse("a function declared with a function type", 2),
+		Node::Function { expression, .. } | Node::Predicate { expression, .. } => expression,
+		_ => return refuse("this declaration", 1),
+	};
 	let arrow = node(tree, ungrouped(tree, *expression));
 	let Node::ArrowFunction { signature, body } = arrow else {
 		return refuse("a function declared with another function", 2);
@@ -375,12 +386,10 @@ pub fn signature(
 			clauses.push((span(tree, clause), *condition));
 		}
 	}
-	if *is_async || signature.is_async {
+	if signature.is_async {
 		refuse("an `async` function", 5)
-	} else if !generics.is_empty() || !signature.generics.is_empty() {
+	} else if !signature.generics.is_empty() {
 		refuse("a generic function", 2)
-	} else if type_expression.is_some() {
-		refuse("a function declared with a function type", 2)
 	} else if signature.errors.is_some() {
 		refuse("`throws`", 1)
 	} else if !signature.requirements.is_empty() {
@@ -400,7 +409,12 @@ pub fn signature(
 
 /// The first construct outside the condition language. Fields and `is` still
 /// get their ordinary later-level refusal when the expression is checked.
-pub fn refused_in_clause(tree: &TypedSyntaxTree, body: &Body, index: usize) -> Option<SourceSpan> {
+pub fn refused_in_contract(
+	tree: &TypedSyntaxTree,
+	body: &Body,
+	index: usize,
+	is_predicate: impl Fn(&str) -> bool,
+) -> Option<SourceSpan> {
 	let expression = |index| node(tree, ungrouped(tree, index));
 	let offset = |operands: &[usize], addition: bool| {
 		let &[left, right] = operands else {
@@ -424,6 +438,19 @@ pub fn refused_in_clause(tree: &TypedSyntaxTree, body: &Body, index: usize) -> O
 				}
 			}
 			Node::Integer(_) | Node::Boolean(_) => {}
+			Node::FunctionCall {
+				function,
+				parameters,
+			} => {
+				let Node::Identifier { name } = expression(*function) else {
+					return Some(span(tree, index));
+				};
+				let name = tree.name(*name);
+				if body.lookup(name).is_some() || !is_predicate(name) {
+					return Some(span(tree, index));
+				}
+				pending.extend(parameters.iter().rev());
+			}
 			Node::Not { right } => pending.push(*right),
 			Node::And { operands }
 			| Node::Or { operands }
@@ -500,7 +527,7 @@ fn later_construct(node: &Node) -> Later {
 		Node::Catch { .. } => later("`catch`", 1),
 		Node::Error => later("`error`", 1),
 		Node::ContractClause { .. } => later(CONTRACT_CLAUSE, 1),
-		Node::Predicate { .. } => later("a `predicate`", 1),
+		Node::Predicate { .. } => later("an exported predicate", 2),
 		Node::Throws { .. } => later("`throws`", 1),
 		Node::Test {
 			is_compile_time: false,

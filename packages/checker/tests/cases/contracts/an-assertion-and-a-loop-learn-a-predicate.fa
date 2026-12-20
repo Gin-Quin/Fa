@@ -1,0 +1,16 @@
+function visit = (length: Integer, start: Integer) => {
+	assert nonnegative(start)
+	mutable i = start
+	while before(i, length) {
+		show(length, i)
+		i += 1
+	}
+}
+
+predicate nonnegative = (i: Integer) => i >= 0
+predicate isPosition = (length: Integer, i: Integer) => nonnegative(i) and before(i, length)
+predicate before = (i: Integer, limit: Integer) => i < limit
+
+function show = (length: Integer, i: Integer) where isPosition(length, i) => {
+	console.log(i)
+}

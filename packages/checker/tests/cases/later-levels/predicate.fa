@@ -1,1 +1,5 @@
-predicate positive = (x: Integer) => x > 0 -- error: E-LEVEL-1
+export predicate = (x: Integer) => x > 0 -- error: E-LEVEL-1
+predicate generic = <Item>(x: Item) => true -- error: E-LEVEL-1
+function outer = () => {
+	predicate positive = (x: Integer) => x > 0 -- error: E-LEVEL-1
+}

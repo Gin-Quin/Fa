@@ -1,0 +1,17 @@
+function at = (length: Integer, i: Integer): Integer<min = 0>
+	where isPosition(length, i)
+=> i
+
+function visit = (length: Integer, i: Integer) => {
+	if isPosition(length, i) {
+		console.log(at(length, i))
+	}
+}
+
+function guarded = (length: Integer, i: Integer) => {
+	if not isPosition(length, i) { return }
+	console.log(at(length, i))
+}
+
+predicate isPosition = (length: Integer, i: Integer) => i >= 0 and i < length
+at(5, 5) -- error: E-CONTRACT-1

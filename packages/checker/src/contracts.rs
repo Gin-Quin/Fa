@@ -11,7 +11,7 @@ use crate::checked::LocalId;
 use crate::codes;
 use crate::expressions::ConditionOf;
 use crate::facts::{Condition, Facts, Side};
-use crate::scopes::Body;
+use crate::scopes::{Body, OffsetRule};
 use crate::syntax;
 
 pub struct Clause {
@@ -26,6 +26,23 @@ pub struct Failure {
 }
 
 impl<'tree> Checker<'tree> {
+	/// Clauses and predicates admit the same expressions, including direct predicate calls.
+	pub fn validate_condition(&mut self, body: &Body, index: usize) -> Option<()> {
+		let refused = syntax::refused_in_contract(self.tree, body, index, |name| {
+			self.function_named(name)
+				.is_some_and(|function| self.functions[function.0 as usize].is_predicate)
+		});
+		if let Some(span) = refused {
+			self.error(
+				codes::INVALID_CLAUSE,
+				"A clause or predicate accepts integer and Boolean parameters, literals, comparisons, predicate calls, `not`, `and`, `or` and one constant offset per term, like `i + 1`",
+				span,
+			);
+			return None;
+		}
+		Some(())
+	}
+
 	/// Reads the clauses of one kind in a body that holds the parameters, each like an `assert`:
 	/// the next clause, then the code that follows, start with it true.
 	pub fn clauses(
@@ -36,17 +53,10 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Vec<Clause>> {
 		let mut read = Vec::new();
 		for (span, index) in clauses {
-			if let Some(refused) = syntax::refused_in_clause(self.tree, body, index) {
-				self.error(
-					codes::INVALID_CLAUSE,
-					"A clause is a condition that is never run: it accepts integer and Boolean parameters, literals, comparisons, `not`, `and`, `or` and one constant offset per term, like `i + 1`",
-					refused,
-				);
-				return None;
-			}
-			body.in_clause = true;
+			self.validate_condition(body, index)?;
+			body.offsets = OffsetRule::Exact;
 			let (value, when_true, _) = self.condition(body, index, kind);
-			body.in_clause = false;
+			body.offsets = OffsetRule::Checked;
 			body.facts = when_true;
 			read.push(Clause {
 				condition: value?.condition(),

@@ -1,0 +1,11 @@
+function walk = (start: UInt8) => {
+	mutable i = start
+	while canAdvance(i) {
+		let small: UInt8<max = 254> = i
+		i = small + 1
+	}
+	let end: UInt8<min = 255> = i
+	console.log(end)
+}
+
+predicate canAdvance = (i: UInt8) => i < 255

@@ -34,7 +34,7 @@ pub struct LocalState<'tree> {
 pub enum ReturnRule {
 	/// The top level, which has no `return`.
 	TopLevel,
-	/// A function whose result type is written.
+	/// A function with a written result type or a predicate with its fixed Boolean result.
 	Written(Type),
 	/// A function whose result type is not written: `return` has no value.
 	NotWritten,
@@ -64,14 +64,25 @@ impl LoopPass {
 	}
 }
 
+/// How an integer operation is computed in the current expression.
+#[derive(Clone, Copy)]
+pub enum OffsetRule {
+	/// Code: the operation runs, with a check when the facts cannot exclude an overflow.
+	Checked,
+	/// A clause, which is never run: an offset is a number, exact even outside its type.
+	Exact,
+	/// A predicate: the operation runs and its callers read the condition as written, so the
+	/// facts must exclude an overflow.
+	MustFit,
+}
+
 #[derive(Clone)]
 pub struct Body<'tree> {
 	pub locals: Vec<LocalState<'tree>>,
 	scopes: Vec<Vec<LocalId>>,
 	/// What is known of the integer and Boolean locals at the point reached.
 	pub facts: Facts,
-	/// An offset in a clause is exact even outside the range of its type.
-	pub in_clause: bool,
+	pub offsets: OffsetRule,
 	pub return_rule: ReturnRule,
 	/// The jumps of the innermost loop body.
 	pub jumps: Option<Jumps>,
@@ -85,7 +96,7 @@ impl<'tree> Body<'tree> {
 			locals: Vec::new(),
 			scopes: vec![Vec::new()],
 			facts: Facts::new(),
-			in_clause: false,
+			offsets: OffsetRule::Checked,
 			return_rule,
 			jumps: None,
 			bare_return: None,

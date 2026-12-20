@@ -1,6 +1,5 @@
-//! Functions: their signatures, read before any body so that a function can be called above
-//! its declaration; their bodies, checked in order or earlier, when a call needs an inferred
-//! result; the calls; and the cycles of calls.
+//! Functions and predicates. A call can precede its declaration, and can need the body
+//! early for an inferred result or the condition of a predicate.
 
 use fa_parser::{Name, SourceSpan};
 
@@ -8,16 +7,17 @@ use crate::check::{Checker, checked_body};
 use crate::checked::{Builtin, Callee, ExpressionKind, Function, FunctionId, Type};
 use crate::codes;
 use crate::contracts::Clause;
-use crate::expressions::{ConditionOf, Effects, Value, Wants};
-use crate::facts::{Facts, Side};
+use crate::expressions::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
+use crate::facts::{Condition, Facts};
 use crate::intervals::Interval;
-use crate::scopes::{Body, LocalKind, LoopPass, ReturnRule};
+use crate::scopes::{Body, LocalKind, LoopPass, OffsetRule, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, Parameter, View, later};
 
 pub struct FunctionEntry<'tree> {
 	pub name: &'tree str,
-	name_span: SourceSpan,
+	declaration: Name,
+	pub is_predicate: bool,
 	/// `None` when a part of it is refused: the error is reported, its body is not checked and
 	/// its calls report nothing more.
 	signature: Option<Signature<'tree>>,
@@ -35,6 +35,8 @@ struct Signature<'tree> {
 	start: Body<'tree>,
 	preconditions: Vec<Clause>,
 	guarantees: Vec<Clause>,
+	/// The condition of a predicate, once its body has been checked.
+	condition: Option<Condition>,
 	body: usize,
 }
 
@@ -48,39 +50,60 @@ enum ResultState {
 }
 
 impl<'tree> Checker<'tree> {
-	/// Reads every function of the file, then checks their bodies, then refuses the functions
-	/// with an inferred result that call themselves, directly or through other functions: the
-	/// documentation asks them a written result type.
+	/// Reserve the function numbers in file order. A clause can call any predicate, so
+	/// read all predicate signatures before the signatures that can have clauses.
 	pub fn check_functions(&mut self, statements: &'tree [usize]) {
 		let mut declarations = Vec::new();
 		for &statement in statements {
 			match syntax::view(self.tree, statement) {
-				View::Function(name) => declarations.push((statement, name)),
+				View::Function { name, is_predicate } => {
+					self.declare_function(name, is_predicate);
+					declarations.push(statement);
+				}
 				View::Declaration { name, .. } | View::Later(_, Some(name)) => {
 					self.top_level_values.push(name);
 				}
 				_ => {}
 			}
 		}
-		for (statement, name) in declarations {
-			self.read_function(statement, name);
+		for predicates in [true, false] {
+			for (function, &statement) in declarations.iter().enumerate() {
+				if self.functions[function].is_predicate == predicates {
+					self.read_function(function, statement);
+				}
+			}
 		}
 		for function in 0..self.functions.len() {
 			self.check_function(function);
 		}
 		for function in 0..self.functions.len() {
 			let entry = &self.functions[function];
-			if entry.is_inferred && calls_itself(&self.functions, function) {
-				let message = format!(
-					"`{}` calls itself, directly or through other functions: write its result type, like `(…): Integer =>`",
-					entry.name
-				);
-				self.error(codes::RECURSION_WITHOUT_TYPE, message, entry.name_span);
+			if !(entry.is_inferred || entry.is_predicate)
+				|| !calls_itself(&self.functions, function)
+			{
+				continue;
 			}
+			let name = entry.name;
+			let (code, message) = if entry.is_predicate {
+				(
+					codes::RECURSIVE_PREDICATE,
+					format!(
+						"`{name}` calls itself, directly or through other predicates: a predicate names one condition, which cannot contain itself"
+					),
+				)
+			} else {
+				(
+					codes::RECURSION_WITHOUT_TYPE,
+					format!(
+						"`{name}` calls itself, directly or through other functions: write its result type, like `(…): Integer =>`"
+					),
+				)
+			};
+			self.error(code, message, entry.declaration.span());
 		}
 	}
 
-	fn read_function(&mut self, statement: usize, name: Name) {
+	fn declare_function(&mut self, name: Name, is_predicate: bool) {
 		let text = self.text(name);
 		if self.function_named(text).is_some() {
 			self.error(
@@ -89,30 +112,43 @@ impl<'tree> Checker<'tree> {
 				name.span(),
 			);
 		}
-		let refused = self.refused_name(name, false);
-		if let Some(later) = refused {
-			self.later(later, name.span());
-		}
-		let signature = self.signature(statement).filter(|_| refused.is_none());
-		let result = match &signature {
-			None => ResultState::Failed,
-			Some((_, result)) => *result,
-		};
 		self.functions.push(FunctionEntry {
 			name: text,
-			name_span: name.span(),
-			signature: signature.map(|(signature, _)| signature),
-			result,
-			is_inferred: result == ResultState::Pending,
+			declaration: name,
+			is_predicate,
+			signature: None,
+			result: ResultState::Failed,
+			is_inferred: false,
 			is_checked: false,
 			callees: Vec::new(),
 			checked: None,
 		});
 	}
 
+	fn read_function(&mut self, function: usize, statement: usize) {
+		let entry = &self.functions[function];
+		let is_predicate = entry.is_predicate;
+		let refused = self.refused_name(entry.declaration, false);
+		if let Some(later) = refused {
+			self.later(later, entry.declaration.span());
+		}
+		if let Some((signature, result)) = self.signature(statement, is_predicate)
+			&& refused.is_none()
+		{
+			let entry = &mut self.functions[function];
+			entry.signature = Some(signature);
+			entry.result = result;
+			entry.is_inferred = result == ResultState::Pending;
+		}
+	}
+
 	/// The signature of the function declared at `index` and its result, or `None` after
 	/// reporting what it refuses.
-	fn signature(&mut self, index: usize) -> Option<(Signature<'tree>, ResultState)> {
+	fn signature(
+		&mut self,
+		index: usize,
+		is_predicate: bool,
+	) -> Option<(Signature<'tree>, ResultState)> {
 		let signature = match syntax::signature(self.tree, index) {
 			Ok(signature) => signature,
 			Err((later, span)) => {
@@ -128,9 +164,13 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let is_block = matches!(syntax::view(self.tree, signature.body), View::Block(_));
-		let result = match signature.result_type {
-			Some(written) => {
-				let result = self.written_type(written, true)?;
+		let result_type = match signature.result_type {
+			Some(written) => Some(self.written_type(written, true)?),
+			None if is_predicate => Some(Type::Boolean),
+			None => None,
+		};
+		let result = match result_type {
+			Some(result) => {
 				start.return_rule = ReturnRule::Written(result);
 				ResultState::Known(result)
 			}
@@ -161,6 +201,7 @@ impl<'tree> Checker<'tree> {
 				start,
 				preconditions,
 				guarantees,
+				condition: None,
 				body: signature.body,
 			},
 			result,
@@ -257,7 +298,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Checks the body of a function once: in the order of the file, or earlier, when a call
-	/// needs its inferred result.
+	/// needs its inferred result or its condition.
 	fn check_function(&mut self, function: usize) {
 		let Some(entry) = self.functions.get_mut(function) else {
 			return;
@@ -271,6 +312,7 @@ impl<'tree> Checker<'tree> {
 		let (name, result, body_index) = (entry.name, entry.result, signature.body);
 		let mut body = signature.start.clone();
 		let parameter_count = body.locals.len();
+		let is_predicate = entry.is_predicate;
 		let wants = match body.return_rule {
 			ReturnRule::Written(Type::Void) => Wants::Discard,
 			ReturnRule::Written(result) => Wants::Result(result),
@@ -280,7 +322,11 @@ impl<'tree> Checker<'tree> {
 		let caller = self.caller.replace(function);
 		// Inference checks a body once, even when its caller is rehearsing a loop.
 		let loops = std::mem::take(&mut self.loops);
-		let block = statements::function_body(self, &mut body, body_index, wants);
+		let block = if is_predicate {
+			self.predicate_body(function, &mut body, body_index)
+		} else {
+			statements::function_body(self, &mut body, body_index, wants)
+		};
 		// an end without a value returns too, when it is reached
 		if !matches!(wants, Wants::Result(_)) && body.facts.is_reached() {
 			let end = self.span(body_index).end;
@@ -323,6 +369,19 @@ impl<'tree> Checker<'tree> {
 				entry.result = result.map_or(ResultState::Failed, ResultState::Known);
 			}
 		}
+	}
+
+	fn predicate_body(
+		&mut self,
+		function: usize,
+		body: &mut Body<'tree>,
+		index: usize,
+	) -> Option<BlockValue> {
+		self.validate_condition(body, index)?;
+		body.offsets = OffsetRule::MustFit;
+		let value = self.boolean(body, index)?;
+		self.functions[function].signature.as_mut()?.condition = Some(value.condition());
+		Some(value.into_block())
 	}
 
 	fn missing_result(&mut self, expected: Type, body_index: usize) {
@@ -391,7 +450,7 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let called = match callee? {
-			Callee::Builtin(_) => Some((Type::Void, None)),
+			Callee::Builtin(_) => Some((Type::Void, CallFact::Result(None))),
 			Callee::Function(function) => self.function_call(
 				function,
 				span,
@@ -405,9 +464,7 @@ impl<'tree> Checker<'tree> {
 			arguments: values?.into_iter().map(|value| value.expression).collect(),
 		};
 		let (value_type, result) = called?;
-		let mut value = Value::new(kind, value_type, span);
-		value.effects = effects.then(Effects::effect(false, true));
-		Some(value.named(result))
+		Some(Value::new(kind, value_type, span).called(result, effects))
 	}
 
 	fn argument(
@@ -513,9 +570,8 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// Check the argument count and preconditions, learn the guarantees, then infer the result
-	/// if needed. The result type comes with the value of the call when the guarantees make
-	/// one. A refused function reports nothing more.
+	/// Check the argument count, read the body if needed, then apply the signature to
+	/// the arguments. A refused function reports nothing more.
 	fn function_call(
 		&mut self,
 		function: FunctionId,
@@ -523,9 +579,9 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		facts: &mut Facts,
 		values: Option<&[Value]>,
-	) -> Option<(Type, Option<Side>)> {
+	) -> Option<(Type, CallFact)> {
 		let entry = self.functions.get(function.0 as usize)?;
-		let (name, result, is_checked) = (entry.name, entry.result, entry.is_checked);
+		let name = entry.name;
 		let signature = entry.signature.as_ref()?;
 		let parameters = &signature.start.locals;
 		let count = parameters.len();
@@ -544,28 +600,30 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		let value = match values {
-			Some(values) => self.call_clauses(function, facts, values, span)?,
-			None => None,
-		};
-		if result == ResultState::Pending && !is_checked {
-			// one level deeper: a chain of inferred functions nests like code
-			let inferring = self.inferring.replace(name);
+		if (entry.is_inferred || entry.is_predicate) && !entry.is_checked {
+			// A chain of bodies checked on demand nests like code. Only an inferred
+			// result can be replaced by a written type.
+			let inferring = self.inferring;
+			if entry.is_inferred {
+				self.inferring = Some(name);
+			}
 			if self.enter(1, span) {
 				self.check_function(function.0 as usize);
 				self.depth -= 1;
 			}
 			self.inferring = inferring;
 		}
+		let fact = self.call_clauses(function, facts, values?, span)?;
 		// an inferred result still pending is on a cycle of calls: its call stays silent, and
 		// the function gets `EFF020` at the end
 		match self.functions.get(function.0 as usize)?.result {
-			ResultState::Known(result) => Some((result, value)),
+			ResultState::Known(result) => Some((result, fact)),
 			ResultState::Pending | ResultState::Failed => None,
 		}
 	}
 
-	/// Proves the preconditions with the values of the arguments, then learns the guarantees.
+	/// Substitutes the arguments in a predicate, or proves the preconditions of a function
+	/// and learns its guarantees.
 	/// The value of the call is `result`, the value after those of the parameters: a new value
 	/// of the caller, when the function guarantees something and returns an integer or a
 	/// `Boolean`. `None` after reporting a precondition that the call does not prove.
@@ -575,7 +633,7 @@ impl<'tree> Checker<'tree> {
 		facts: &mut Facts,
 		values: &[Value],
 		span: SourceSpan,
-	) -> Option<Option<Side>> {
+	) -> Option<CallFact> {
 		let entry = self.functions.get(function.0 as usize)?;
 		let (name, signature) = (entry.name, entry.signature.as_ref()?);
 		// Only integer and Boolean parameters receive values in the signature's facts.
@@ -584,6 +642,18 @@ impl<'tree> Checker<'tree> {
 			.filter(|value| Interval::of_type(value.value_type()).is_some())
 			.map(Value::side)
 			.collect();
+		if entry.is_predicate {
+			// On a cycle the condition is still unknown. Each participant gets its
+			// diagnostic once all calls have been seen.
+			let condition = signature.condition.as_ref()?.substitute(&sides);
+			// The condition nests in its caller, one level for each of its parts: a chain of
+			// predicates stays within the depth that the facts walk, and a predicate that
+			// calls another twice cannot double its size at each step. The call itself has
+			// already counted one level.
+			return self.nested(span, condition.size() - 1, |_| {
+				Some(CallFact::Predicate(condition))
+			});
+		}
 		let failures: Vec<_> = signature
 			.preconditions
 			.iter()
@@ -604,7 +674,7 @@ impl<'tree> Checker<'tree> {
 		for clause in &signature.guarantees {
 			*facts = clause.learned(facts, &sides);
 		}
-		Some(value.map(|side| facts.resolve(side)))
+		Some(CallFact::Result(value.map(|side| facts.resolve(side))))
 	}
 }
 

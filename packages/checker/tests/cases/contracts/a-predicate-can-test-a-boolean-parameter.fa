@@ -1,0 +1,9 @@
+predicate disabled = (enabled: Boolean) => not enabled
+function run = (ready: Boolean) where not disabled(ready) => ready
+
+function test = (flag: Boolean) => {
+	if disabled(flag) { return }
+	console.log(run(flag))
+}
+
+function redundant = (flag: Boolean) where flag where not disabled(flag) => flag -- warning: W-BOOL-1

@@ -1,0 +1,10 @@
+function read = (): Integer => {
+	console.log("read")
+	2
+}
+
+predicate isPosition = (length: Integer, i: Integer) => i >= 0 and i < length
+
+console.log(isPosition(3, read()))
+-- prints: read
+-- prints: true

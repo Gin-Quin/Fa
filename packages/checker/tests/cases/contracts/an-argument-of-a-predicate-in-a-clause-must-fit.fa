@@ -1,0 +1,7 @@
+predicate positive = (i: Integer) => i > 0
+predicate small = (i: UInt8) => i < 10
+
+function bad = (i: Integer) where positive(i + 1) => i -- error: E-NUM-14
+function narrow = (i: UInt8) where small(i + 1) => i -- error: E-NUM-14
+function good = (i: UInt8) where i < 255 where small(i + 1) => i
+function wrong = (i: Integer) where small(i) => i -- error: E-NUM-14

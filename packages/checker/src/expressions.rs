@@ -12,7 +12,7 @@ use crate::checked::{
 use crate::codes;
 use crate::facts::{Condition, Facts, Origin, Side};
 use crate::intervals::{self, Interval, Verdict};
-use crate::scopes::{Body, gather};
+use crate::scopes::{Body, OffsetRule, gather};
 use crate::statements;
 use crate::syntax::{self, LogicOperator, View, later};
 
@@ -51,6 +51,12 @@ impl Effects {
 	}
 }
 
+/// What a call gives the facts in addition to its type.
+pub enum CallFact {
+	Result(Option<Side>),
+	Predicate(Condition),
+}
+
 /// A checked expression, with its effects and what the facts need of it.
 pub struct Value {
 	pub expression: Expression,
@@ -59,7 +65,7 @@ pub struct Value {
 	pub interval: Option<Interval>,
 	/// The immutable value and exact offset, when known.
 	origin: Option<Origin>,
-	/// For a comparison, `not`, `and` or `or`, what it says when it is true.
+	/// For a predicate call, comparison, `not`, `and` or `or`, what it says when it is true.
 	condition: Option<Condition>,
 	pub effects: Effects,
 }
@@ -87,11 +93,20 @@ impl Value {
 		}
 	}
 
-	/// The value that the facts know as `side`, when they know one.
-	pub fn named(mut self, side: Option<Side>) -> Self {
-		if let Some(side) = side {
-			self.interval = Some(side.interval);
-			self.origin = side.origin;
+	/// A predicate has only the effects of its arguments.
+	pub fn called(mut self, fact: CallFact, arguments: Effects) -> Self {
+		match fact {
+			CallFact::Predicate(condition) => {
+				self.effects = arguments;
+				self.condition = Some(condition);
+			}
+			CallFact::Result(side) => {
+				self.effects = arguments.then(Effects::effect(false, true));
+				if let Some(side) = side {
+					self.interval = Some(side.interval);
+					self.origin = side.origin;
+				}
+			}
 		}
 		self
 	}
@@ -328,12 +343,13 @@ impl<'tree> Checker<'tree> {
 		if let Wants::Type(expected) = wants.value()
 			&& value.effects.completes
 			&& !(accepts_void && is_void)
-			&& value.value_type() != expected
 		{
 			let fits = match (expected, value.value_type()) {
+				// An exact offset in a clause can exceed even its own type.
 				(Type::Integer(expected), Type::Integer(_)) => {
 					self.fits(&value.expression, value.interval, expected)
 				}
+				_ if value.value_type() == expected => true,
 				_ => {
 					self.error(
 						codes::TYPE_MISMATCH,
@@ -362,7 +378,6 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Whether an integer value goes where `expected` is: its interval must be inside the range.
-	/// Arithmetic never comes here: it is checked against the type expected.
 	fn fits(
 		&mut self,
 		expression: &Expression,
@@ -503,7 +518,7 @@ impl<'tree> Checker<'tree> {
 			}
 			View::Later(later, _) => later,
 			View::Access(_) => later("a field or a method used as a value", 1),
-			View::Function(_) => later("a function declared inside a block", 2),
+			View::Function { .. } => later("a function declared inside a block", 2),
 			_ => later("a statement used as a value", 1),
 		};
 		self.later(refusal, span);
@@ -779,14 +794,18 @@ impl<'tree> Checker<'tree> {
 					known(left.interval, left_type),
 					known(right.interval, right_type),
 				);
-				let (overflow, interval) = if body.in_clause {
-					(Overflow::Impossible, exact)
-				} else {
-					self.overflow(
-						intervals::verdict(exact, Interval::of(destination)),
-						destination,
-						span,
-					)?
+				let verdict = intervals::verdict(exact, Interval::of(destination));
+				let (overflow, interval) = match body.offsets {
+					OffsetRule::Exact => (Overflow::Impossible, exact),
+					OffsetRule::MustFit if !matches!(verdict, Verdict::Impossible(_)) => {
+						self.error(
+							codes::PREDICATE_OVERFLOW,
+							"This operation can overflow, and a predicate must be exact: narrow its operands with an earlier test, like `i < length and i + 1 < length`",
+							span,
+						);
+						return None;
+					}
+					_ => self.overflow(verdict, destination, span)?,
 				};
 				// an offset is a fact only when its operation has no check (section 6.6)
 				let origin = match (overflow, operator) {

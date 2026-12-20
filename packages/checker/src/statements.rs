@@ -20,7 +20,9 @@ pub fn top_level<'tree>(checker: &mut Checker<'tree>, statements: &[usize]) -> O
 	let statements: Vec<usize> = statements
 		.iter()
 		.copied()
-		.filter(|&statement| !matches!(syntax::view(checker.tree, statement), View::Function(_)))
+		.filter(|&statement| {
+			!matches!(syntax::view(checker.tree, statement), View::Function { .. })
+		})
 		.collect();
 	let mut body = Body::new(ReturnRule::TopLevel);
 	let block = statements_of(checker, &mut body, &statements, Wants::Discard);
@@ -186,7 +188,7 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 		View::Continue => jump(checker, body, span, false, None),
 		View::Return(value) => return_statement(checker, body, span, value),
 		View::Assert(condition) => assertion(checker, body, span, condition),
-		View::Function(name) => {
+		View::Function { name, .. } => {
 			checker.later(later("a function declared inside a block", 2), span);
 			let _ = checker.declare(body, name, LocalKind::Let, None);
 			None

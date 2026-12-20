@@ -76,7 +76,7 @@ The documentation forbids assigning a value while an expression still holds it: 
 
 ## 3. Structure
 
-The checker first reads the signature of every top-level function, so that a call can come before the declaration. It then checks each body once, in the order of the file, or earlier: a call of a function without a written result whose body is not checked yet checks that body there, one level deeper (a long chain of such functions ends with `E-LIMIT-1`, which tells to write a result type). A call of a function whose inferred result is still being checked has no type and reports nothing; a call of a function with a known result (written, or `Void` for a block body) always has its type. Every resolved call is recorded, dead code included, and at the end every function with an inferred result that reaches itself through these calls gets `EFF020`, even when its inference succeeded through a written result. Each call met without a result while its body is checked lies on such a cycle, so no result is lost silently. Last, the checker checks the top-level statements.
+The checker first reads the signature of every top-level function, so that a call can come before the declaration, and those of the predicates before the others, so that a clause can name any of them. It then checks each body once, in the order of the file, or earlier: a call of a function without a written result, or of a predicate, whose body is not checked yet checks that body there, one level deeper (a long chain of such functions ends with `E-LIMIT-1`, which tells to write a result type). A call of a function whose inferred result is still being checked has no type and reports nothing; a call of a function with a known result (written, or `Void` for a block body) always has its type. Every resolved call is recorded, dead code included, and at the end every function with an inferred result that reaches itself through these calls gets `EFF020`, even when its inference succeeded through a written result. Each call met without a result while its body is checked lies on such a cycle, so no result is lost silently. Last, the checker checks the top-level statements.
 
 | Module | Decides |
 | --- | --- |
@@ -93,7 +93,7 @@ The checker first reads the signature of every top-level function, so that a cal
 
 Every checked expression comes with its effects: whether it has an effect, whether it can reach a `break` of the innermost loop, and whether it completes. A block adds up the effects of the statements it reaches, so that a `loop` completes only when its body reaches a `break`, and a dropped value without effect gets `W-DO-1`. Where the type is expected (a written type, a parameter, a result), it is passed down, and each branch of an `if` is checked against it.
 
-The depth of rule 6 is one counter. A block or an expression adds one level, a chain of `n` operands or comparisons adds `n − 2` more and a chain of `n` `if` adds `n − 1` more, before anything is built, and code beyond `MAXIMUM_DEPTH` is not checked: the first gets `E-LIMIT-1`, once per file. An `else if` chain is parsed and checked link by link, without recursion. The parser refuses code nested deeper than 128, and the functions on the recursive path keep small frames (each arm of a `match` is a call), so that the deepest code the parser accepts is checked on a 2 MB thread in a debug build.
+The depth of rule 6 is one counter. A block or an expression adds one level, a chain of `n` operands or comparisons adds `n − 2` more a chain of `n` `if` adds `n − 1` more and a call of a predicate adds one per part of its condition after the first ([section 5.8](#58-predicate)), before anything is built, and code beyond `MAXIMUM_DEPTH` is not checked: the first gets `E-LIMIT-1`, once per file. An `else if` chain is parsed and checked link by link, without recursion. The parser refuses code nested deeper than 128, and the functions on the recursive path keep small frames (each arm of a `match` is a call), so that the deepest code the parser accepts is checked on a 2 MB thread in a debug build.
 
 Three rules keep one problem to one diagnostic. An expression with an error has no type, and what uses it reports nothing more: a name whose declaration failed or was refused is still declared, without type; a function with a refused signature is not checked and its calls report nothing. A diagnostic of the checker on a span that the parser already reported as an error is dropped, and a literal the parser reported has no value. `W-DECL-2` is reported only for a body checked without error. A marked name (`@`, `#`) is refused where the checker meets it, and nothing under a refused construct is visited. A refused `type`, destructuring, `static` or `async` declaration may still report again at its uses: these cascades end when their level lands, and silencing them would need code that the level rewrites. On a tree with syntax errors the checker only promises not to panic and not to repeat the parser at the same place: the driver never checks such a file ([driver](driver.md), section 5).
 
@@ -108,8 +108,10 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-CMP-2` | An ordering on a `Boolean` (it is checked before `E-CMP-1`). | Documented |
 | `E-CMP-3` | A chain that mixes directions. The parser reports chained `==` and `!=` with the same code. | Documented |
 | `E-CONTRACT-1` | A call where a precondition is false or the facts do not prove it. | Decided |
-| `E-CONTRACT-2` | A construct outside the condition language of a clause. | Decided |
+| `E-CONTRACT-2` | A construct outside the condition language of a clause or predicate. | Decided |
 | `E-CONTRACT-3` | A return where a guarantee is false or the facts do not prove it. | Decided |
+| `E-CONTRACT-4` | An operation in a predicate that can overflow. | Decided |
+| `E-CONTRACT-5` | A predicate that calls itself directly or through other predicates. | Decided |
 | `E-DECL-1` | A name that nothing declares. | Documented |
 | `E-DECL-2` | A name declared twice in one scope, a parameter given twice, a top-level value named like a function, a parameter named `result` on a function with an `ensures`. | Documented |
 | `E-DECL-3` | An assignment to a `let`, a parameter or a function. | Documented |
@@ -306,7 +308,7 @@ With `length: Integer<min = 0>`, the test `i < length - 1` proves `where i + 1 <
 
 **Decided for this slice.** The signature keeps the body with its parameters declared and its clauses learned. Checking the function starts from a copy. At a call the offset of an argument adds to the offset in the clause. An argument without a value in the facts contributes its interval alone, including a Boolean comparison. A later argument that writes a place leaves the earlier read intact.
 
-**Still missing.** A join can lose the alternatives of an `or`, so the same clause in a caller need not prove it. Keeping tests as written comes later. `predicate`, clauses on lambdas and function types, fields, `length`, `is` and named constants stay at their later levels.
+**Still missing.** A join can lose the alternatives of an `or`, so the same clause in a caller need not prove it. Keeping tests as written comes later. Clauses on lambdas and function types, fields, `length`, `is` and named constants stay at their later levels.
 
 ### 5.7 `ensures`
 
@@ -334,7 +336,30 @@ With `maximum` of the documentation, `let count: Integer<min = 0> = maximum(0, i
 - **The messages mirror `E-CONTRACT-1`.** “This return does not prove `ensures result >= 0`, which `natural` guarantees: test it first or `assert` it”, and “This return breaks …: it is always false here”. The end of a body without value points at its closing brace.
 - **A call that guarantees nothing makes no value**, and a call of a function whose result is inferred learns its guarantees about the arguments only: it has no `result`.
 
-**Still missing.** The facts of a true `or` are a join: `ensures result == a or result == b` teaches a caller the interval that holds both, and not the alternative. `old`, `new`, `mutates`, optionals, fields, `predicate` and clauses on lambdas and function types stay at their later levels.
+**Still missing.** The facts of a true `or` are a join: `ensures result == a or result == b` teaches a caller the interval that holds both, and not the alternative. `old`, `new`, `mutates`, optionals, fields and clauses on lambdas and function types stay at their later levels.
+
+### 5.8 `predicate`
+
+The design is [section 6.7](#67-contracts). The documentation is [predicates](../documentation/functions/contracts.md#predicates), [conditions](../documentation/functions/contracts.md#conditions) and [integer offsets](../documentation/functions/contracts.md#integer-offsets).
+
+**Accepted.**
+
+| Construct | Rule |
+| --- | --- |
+| A `predicate` of the file | A function with typed parameters, a `Boolean` result and one condition for its body. The signature keeps that condition over the values of the parameters. |
+| A condition | The language of [section 5.6](#56-where) with direct calls of predicates, including in `where` and `ensures`. A construct outside it gets `E-CONTRACT-2`, a non-Boolean body `E-BOOL-1`. |
+| An offset in a predicate | The operation runs and must fit. An earlier test can prove it exact. Otherwise the operation gets `E-CONTRACT-4`. |
+| A call in code | Evaluate each argument once. Substitute its side in the condition. Both outcomes give the same facts as the condition written in place. Only the arguments can have effects. |
+| A call in a clause | Substitute the same way. An offset is exact, but the argument must still fit its parameter type. |
+| A cycle | Each predicate that calls itself directly or through another predicate gets `E-CONTRACT-5` at its name. |
+
+With `length: Integer<min = 0>`, the body `i >= 0 and i < length - 1` of `hasNext` proves the subtraction exact. On the true branch of `hasNext(length, i)`, the caller can add one to `i` and prove `isPosition(length, i + 1)`. Writing `i + 1 < length` in the predicate would require the addition to fit before the comparison.
+
+**The checked program.** The [lowering example](../packages/lowering/tests/programs/predicate.ir) shows the functions in file order, one call of the predicate in the test and an addition without a stop. The clause leaves no call.
+
+**Decided for this slice.** Reserve the function numbers in file order and read the predicate signatures first. Check each body once, as early as the first call that needs its condition or inferred result. A loop rehearsal can be that first caller. A call of a predicate nests its condition in the caller, one level for each of its tests and combinations, whether its predicate was checked earlier or not: a chain of predicates stays within the depth that the facts walk, and a predicate that calls another twice cannot double its condition at each step. The call that passes the limit gets `E-LIMIT-1` (Decided by Fable on 2026-12-20: 18 predicates that each call the one before twice took all the memory of the checker).
+
+**Still missing.** A `let` that saves a condition comes next. A Boolean argument without a value in the facts contributes its interval alone, as in [section 5.6](#56-where). Generic and exported predicates and predicates in blocks or namespaces stay at later levels.
 
 ## 6. Facts and contracts
 
@@ -434,6 +459,8 @@ A signature is the types of a function and two lists of conditions: its `where` 
 | A `predicate` | A function of result `Boolean` whose signature also holds the condition of its body. A call of it is an ordinary call that gives this condition, with the arguments in place of the parameters, where a call of a function gives a Boolean that says nothing. In a clause, it gives the condition and no call. |
 
 A clause is never run, so reading it makes no value: the values of a signature are its integer and Boolean parameters, in their order, then `result`. A call gives the sides of its arguments and the value of the call in that order, and a return gives the parameters themselves and the value returned. Its offsets are numbers, not operations: `where i + 1 < length` writes the bound `i − length <= −2` and no addition. The body of a `predicate` is code, so each of its operations must be proved exact.
+
+A clause can name a predicate declared anywhere in the file: the signatures of the predicates are read before the others, and the body of one is checked at the first call that needs its condition. A predicate is a condition written once and copied at each call, so it has a size: a call counts in the nesting of its caller one level for each part of the condition, and the limit of the nesting is also the limit of what a call can copy.
 
 ### 6.8 What the later stages receive
 

@@ -1,0 +1,8 @@
+function ordinary = (x: Integer) => x > 0
+predicate call = (x: Integer) => ordinary(x) -- error: E-CONTRACT-2
+predicate branch = (x: Boolean) => if x { true } else { false } -- error: E-CONTRACT-2
+predicate block = (x: Boolean) => do { x } -- error: E-CONTRACT-2
+predicate bare = (x: Boolean) => { x } -- error: syntax
+predicate integer = (x: Integer) => x -- error: E-BOOL-1
+predicate invalid = (x: Integer) => integer(x * 2) -- error: E-CONTRACT-2
+function useOrdinary = (x: Integer) where ordinary(x) => x -- error: E-CONTRACT-2

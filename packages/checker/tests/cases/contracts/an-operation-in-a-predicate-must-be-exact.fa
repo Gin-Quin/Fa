@@ -1,0 +1,5 @@
+predicate hasNext = (length: Integer, i: Integer) =>
+	i >= 0 and i + 1 < length -- error: E-CONTRACT-4
+
+predicate safe = (length: Integer, i: Integer) =>
+	i < length and i + 1 < length

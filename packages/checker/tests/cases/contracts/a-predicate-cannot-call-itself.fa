@@ -1,0 +1,3 @@
+predicate direct = (n: Integer) => direct(n) -- error: E-CONTRACT-5
+predicate first = (n: Integer) => second(n) -- error: E-CONTRACT-5
+predicate second = (n: Integer) => first(n) -- error: E-CONTRACT-5

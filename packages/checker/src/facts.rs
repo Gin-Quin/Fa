@@ -70,10 +70,11 @@ pub struct Bound {
 	pub maximum: i128,
 }
 
-/// What a Boolean expression says when it is true.
+/// What a Boolean expression says when it is true. Box the bound too so a condition
+/// stays small on the stack through a chain of predicate calls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Condition {
-	Bound(Bound),
+	Bound(Box<Bound>),
 	Not(Box<Condition>),
 	And(Box<Condition>, Box<Condition>),
 	Or(Box<Condition>, Box<Condition>),
@@ -99,6 +100,16 @@ impl Bound {
 }
 
 impl Condition {
+	/// How many tests and combinations the condition holds, those of the predicates that it
+	/// calls included: never less than the depth that the facts walk.
+	pub fn size(&self) -> usize {
+		match self {
+			Self::Bound(_) => 1,
+			Self::Not(condition) => 1 + condition.size(),
+			Self::And(left, right) | Self::Or(left, right) => 1 + left.size() + right.size(),
+		}
+	}
+
 	/// A condition of a signature, with the sides of the arguments in place of its parameters.
 	/// A signature declares its parameters before anything else, so the value of its integer
 	/// or Boolean parameter number `n` is the value `n` of its facts: `arguments` follows that
@@ -119,11 +130,11 @@ impl Condition {
 
 	/// `left − right <= maximum`.
 	pub fn at_most(left: Side, right: Side, maximum: i128) -> Self {
-		Condition::Bound(Bound {
+		Condition::Bound(Box::new(Bound {
 			left,
 			right,
 			maximum,
-		})
+		}))
 	}
 
 	/// A Boolean is true: it is 1. This says nothing of the result of a call, which is no value
@@ -554,7 +565,7 @@ impl Facts {
 	/// The facts when the condition is true and when it is false, in one visit of its tree.
 	pub fn outcomes(&self, condition: &Condition) -> (Facts, Facts) {
 		match condition {
-			Condition::Bound(bound) => (self.learned(*bound), self.learned(bound.negation())),
+			Condition::Bound(bound) => (self.learned(**bound), self.learned(bound.negation())),
 			Condition::Not(condition) => {
 				let (when_true, when_false) = self.outcomes(condition);
 				(when_false, when_true)

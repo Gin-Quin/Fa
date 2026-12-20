@@ -1,0 +1,13 @@
+predicate canAdvance = (value: UInt8) => value < 255
+function next = (value: UInt8): UInt8 where canAdvance(value) => value + 1
+
+function byPredicate = (value: UInt8): UInt8 =>
+	if canAdvance(value) { next(value) } else { 0 }
+
+function byTest = (value: UInt8): UInt8 =>
+	if value < 255 { value + 1 } else { 0 }
+
+console.log(byPredicate(254), byTest(254))
+console.log(byPredicate(255), byTest(255))
+-- prints: 255 255
+-- prints: 0 0

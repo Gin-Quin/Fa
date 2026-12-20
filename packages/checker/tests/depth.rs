@@ -46,16 +46,16 @@ fn chain(head: &str, link: &str, count: usize, tail: &str) -> String {
 	format!("{head}{}{tail}\n", link.repeat(count))
 }
 
-/// `count` functions, each calling the next one, whose result is inferred.
-fn inferred_chain(count: usize) -> String {
+/// Each call needs the next body for its inferred result or its condition.
+fn call_chain(declaration: &str, count: usize) -> String {
 	let mut source = String::new();
 	for position in 0..count {
 		source.push_str(&format!(
-			"function f{position} = () => f{}()\n",
+			"{declaration} f{position} = () => f{}()\n",
 			position + 1
 		));
 	}
-	source + &format!("function f{count} = () => 1\nconsole.log(f0())\n")
+	source + &format!("{declaration} f{count} = () => true\nconsole.log(f0())\n")
 }
 
 #[test]
@@ -77,8 +77,8 @@ fn the_first_step_of_an_inference_names_the_function() {
 
 #[test]
 fn a_long_chain_of_inferred_functions_is_refused() {
-	assert_refused(&inferred_chain(302));
-	let checked = checked(&inferred_chain(302));
+	assert_refused(&call_chain("function", 302));
+	let checked = checked(&call_chain("function", 302));
 	assert!(
 		checked.diagnostics[0]
 			.message
@@ -88,7 +88,47 @@ fn a_long_chain_of_inferred_functions_is_refused() {
 
 #[test]
 fn a_chain_of_inferred_functions_under_the_limit_is_accepted() {
-	assert_accepted(&inferred_chain(126));
+	assert_accepted(&call_chain("function", 126));
+}
+
+#[test]
+fn a_chain_of_predicate_bodies_counts_towards_the_limit() {
+	assert_accepted(&call_chain("predicate", 126));
+	assert_refused(&call_chain("predicate", 302));
+}
+
+#[test]
+fn earlier_predicates_still_nest_in_a_later_condition() {
+	let mut source = String::from("predicate p0 = () => true\n");
+	for position in 1..MAXIMUM_DEPTH {
+		source.push_str(&format!(
+			"predicate p{position} = () => not p{}()\n",
+			position - 1
+		));
+	}
+	assert_accepted(&source);
+	source.push_str(&format!(
+		"predicate last = () => not p{}()\n",
+		MAXIMUM_DEPTH - 1
+	));
+	assert_refused(&source);
+}
+
+/// Each predicate calls the one before twice: with no limit, its condition would double.
+#[test]
+fn a_predicate_cannot_double_its_condition_at_each_step() {
+	let doubling = |count: usize| {
+		let mut source = String::from("predicate p0 = (x: Integer, y: Integer) => x < y\n");
+		for position in 1..=count {
+			source.push_str(&format!(
+				"predicate p{position} = (x: Integer, y: Integer) => p{previous}(x, y) or p{previous}(y, x)\n",
+				previous = position - 1
+			));
+		}
+		source
+	};
+	assert_accepted(&doubling(7));
+	assert_refused(&doubling(40));
 }
 
 #[test]

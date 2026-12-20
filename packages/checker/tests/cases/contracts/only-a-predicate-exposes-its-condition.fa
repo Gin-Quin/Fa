@@ -1,0 +1,13 @@
+predicate positive = (x: Integer) => x > 0
+function ordinary = (x: Integer) => x > 0
+function show = (x: Integer) where positive(x) => {
+	console.log(x)
+}
+
+function check = (x: Integer) => {
+	if ordinary(x) {
+		show(x) -- error: E-CONTRACT-1
+	}
+}
+
+function shadow = (positive: Boolean) where positive(1) => positive -- error: E-CONTRACT-2

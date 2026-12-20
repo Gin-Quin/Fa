@@ -20,6 +20,10 @@ pub const UNPROVED_PRECONDITION: &str = "E-CONTRACT-1";
 pub const INVALID_CLAUSE: &str = "E-CONTRACT-2";
 /// A return that does not prove a guarantee.
 pub const UNPROVED_GUARANTEE: &str = "E-CONTRACT-3";
+/// An operation in a predicate that may overflow.
+pub const PREDICATE_OVERFLOW: &str = "E-CONTRACT-4";
+/// A predicate that calls itself directly or through another predicate.
+pub const RECURSIVE_PREDICATE: &str = "E-CONTRACT-5";
 
 /// A name that is not declared.
 pub const UNDECLARED: &str = "E-DECL-1";

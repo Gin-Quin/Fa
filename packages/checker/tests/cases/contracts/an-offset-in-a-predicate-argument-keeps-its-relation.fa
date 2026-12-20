@@ -1,0 +1,13 @@
+predicate isPosition = (length: Integer, i: Integer) => 0 <= i < length
+predicate hasNext = (length: Integer<min = 0>, i: Integer) => i >= 0 and i < length - 1
+
+function at = (length: Integer, i: Integer) where isPosition(length, i) => i
+
+function next = (length: Integer<min = 0>, i: Integer) => {
+	if hasNext(length, i) and isPosition(length, i + 1) {
+		console.log(at(length, i + 1))
+	}
+	if i < length and isPosition(length, i + 1) {
+		console.log(at(length, i + 1))
+	}
+}

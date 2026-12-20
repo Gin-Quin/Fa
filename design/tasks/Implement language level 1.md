@@ -1,5 +1,5 @@
 ---
-status: backlog
+status: todo
 priority: P2
 milestone: alpha
 area: Compiler
@@ -12,3 +12,55 @@ tags: [compiler, levels]
 Numbers with ranges and floats, objects, types, unions, enumerations, `when`, optionals, errors, arrays, tuples, `for` and tests.
 
 The level opens when every test of the previous one passes on every active engine. Admit the matching programs of `conformance/legacy/` as the [conformance guide](../../conformance/README.md#admitting-a-legacy-program) says.
+
+## Slices
+
+The level is too big for one step. Each slice below depends only on the ones before it, crosses every stage (checker, lowering, IR, interpreter, JavaScript) with its conformance programs, and is reviewed before the next one starts. What a slice does not bring yet stays refused with `E-LEVEL-1`. A slice gets its own task notes when it starts.
+
+| # | Slice | New in the IR | State |
+| --- | --- | --- | --- |
+| 1 | Sized and ranged integers: `Int8` to `Int32`, `UInt8` to `UInt32`, `Integer<min, max>`, a value accepted where its range fits | Nothing: ranges exist | |
+| 2 | Flow facts: conditions, early exits, loops and mutation refine the range of a value | Nothing: fewer checks | |
+| 3 | `assert` | A stop that is not an overflow | |
+| 4 | `for` over a range | Nothing: a `loop` | |
+| 5 | `do` blocks, `loop` as a value, `break` with a value, `Never` | Nothing, or labeled blocks | |
+| 6 | Floats: `Float`, `Float32`, `/`, their operations and printing | Float types, constants and operations | |
+| 7 | Integer `//`, `%%`, `**` with a proven divisor and exponent | Three operations with `or stop` | |
+| 8 | Optionals: `T?`, `none`, `is none`, `??`, narrowing | Optional values | |
+| 9 | Objects, part 1: types, literals, fields, defaults, equality, printing | Records and places | |
+| 10 | Objects, part 2: spreads, `.=`, `readonly`, `?.` | Nothing | |
+| 11 | Tuples | Positional records | |
+| 12 | `when` on integers, booleans, strings, literals and optionals | Nothing: `if` chains | |
+| 13 | Literal types and anonymous unions | Union values by kind | |
+| 14 | Named unions | Tagged unions | |
+| 15 | Errors, part 1: `throw`, `throws`, `try`, `catch`, `do … catch` | Failure: handler blocks, exit 1 | |
+| 16 | Errors, part 2: built-in errors, unproven `//` `%%` `**`, narrowing conversions | Operations that throw | |
+| 17 | Enumerations | Enumeration values | |
+| 18 | Arrays, part 1: literals, index, length, `get`, equality, printing | Values on the heap, bound checks | |
+| 19 | `for` over an array | Nothing: an index loop | |
+| 20 | Arrays, part 2: `push`, `pop`, `insert`, slicing, `while let` | Built-in array operations | |
+| 21 | `Range` values | Nothing: a built-in record | |
+| 22 | Strings: index, slice, `length`, iteration | String operations | |
+| 23 | `Fields` | Bit sets | |
+| 24 | Inline arrays | Bounded arrays | |
+| 25 | Wide integers: `Int64`, `UInt64`, `Int128`, `UInt128` | Wider ranges and computation | |
+| 26 | Tests: `test` blocks and `fa test` | Test entries | |
+| 27 | `BigInt` and `Percentage`, if they belong to this level | Big integers | |
+
+Reasons of the order: the ranges and their facts come first because every later proof uses them (divisors, indices, narrowing). `//` with a proven divisor does not wait for errors. Optionals come before objects (an optional field defaults to `none`) and are the smallest union. `when` starts on simple values and each later type adds its patterns. Errors need records, tags and `when`. Arrays need optionals and errors, and a decision on ownership.
+
+## Questions to settle
+
+The documentation leaves these open. Each one blocks the slice named, not the ones before.
+
+| Question | Blocks |
+| --- | --- |
+| Is the loop variable of a range a ranged type or an `Integer` with a fact? Two pages disagree. | 4 |
+| The text of a failed `assert`, and of the other stops of this level | 3, 4, 7 |
+| Are the methods of built-in types (`push`, `toString()`, `isNaN()`, `wrappingAdd`) level 1, when methods are level 2? | 6, 16, 17, 20, 22 |
+| Where do `do`, `loop` as a value, `is in`, string operations, `BigInt` and `Percentage` belong? The level table does not name them. | 5, 22, 27 |
+| How does an error that leaves the program print? | 15 |
+| How do enumeration members, union members and built-in errors print? | 14, 16, 17 |
+| What does an array do before ownership exists (level 3): copy on every store, or refuse what level 3 will refuse? | 18 to 20 |
+| Can an `Int64` above 2^53 pass as an `Integer` on JavaScript? | 25 |
+| Do default arguments belong to level 1 or 2? Two design notes disagree. | — |

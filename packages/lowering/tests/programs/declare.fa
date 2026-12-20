@@ -1,5 +1,5 @@
 function next = () => 3
-let first = true and not false
+let first = next() > 2 and not false
 let second = first or false
 let number = if second { next() } else { 1 + 2 }
 let inside = 0 < number <= next() < 5

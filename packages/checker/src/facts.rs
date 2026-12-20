@@ -8,14 +8,19 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
 
-use crate::checked::LocalId;
+use crate::checked::{LocalId, MAXIMUM_DEPTH};
 use crate::intervals::Interval;
 
 type ValueId = usize;
 
+const BOOLEAN: Interval = Interval {
+	minimum: 0,
+	maximum: 1,
+};
+
 /// A value plus a constant: what a place names, and what an expression computed exactly is.
 /// It stays true when the place is written, because a value never changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Origin {
 	value: ValueId,
 	offset: i128,
@@ -33,7 +38,7 @@ impl Origin {
 /// One side of a bound: a value plus a constant, when the expression is one, and the interval
 /// read with it. The interval stands alone when the facts no longer know the value: a join
 /// drops a value that only one of its paths knew.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Side {
 	pub interval: Interval,
 	pub origin: Option<Origin>,
@@ -63,7 +68,7 @@ impl Side {
 }
 
 /// `left − right <= maximum`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Bound {
 	pub left: Side,
 	pub right: Side,
@@ -72,7 +77,7 @@ pub struct Bound {
 
 /// What a Boolean expression says when it is true. Box the bound too so a condition
 /// stays small on the stack through a chain of predicate calls.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Condition {
 	Bound(Box<Bound>),
 	Not(Box<Condition>),
@@ -195,6 +200,25 @@ impl Edges {
 	}
 }
 
+/// A remembered test (design/checker.md, section 5.9): a Boolean value that is 1 exactly when
+/// its condition holds. Both are about values, so this never becomes false.
+struct Test {
+	condition: Condition,
+	/// The size of the condition plus the weights of the tests whose values it reads: following
+	/// the test walks at most this many levels, and copies the facts at each one. The facts
+	/// remember no test heavier than `MAXIMUM_DEPTH`, the limit that a call of a predicate
+	/// counts its condition in.
+	weight: usize,
+}
+
+/// The remembered tests of a path, by their value and by their condition. The condition of a
+/// key has a value plus a constant or a literal on each side, without the interval read.
+#[derive(Clone, Default)]
+struct Tests {
+	by_value: HashMap<ValueId, Rc<Test>>,
+	by_condition: HashMap<Rc<Condition>, ValueId>,
+}
+
 #[derive(Clone)]
 pub struct Facts {
 	/// The number of the next value. Every path of a body draws from the same sequence, so two
@@ -204,6 +228,8 @@ pub struct Facts {
 	intervals: HashMap<ValueId, Interval>,
 	forward: Edges,
 	backward: Edges,
+	/// Shared by the copies of the facts until one of them remembers a test.
+	tests: Rc<Tests>,
 	is_reached: bool,
 }
 
@@ -219,6 +245,7 @@ impl Facts {
 			intervals: HashMap::new(),
 			forward: Edges::default(),
 			backward: Edges::default(),
+			tests: Rc::default(),
 			is_reached: true,
 		}
 	}
@@ -244,6 +271,77 @@ impl Facts {
 			interval,
 			origin: Some(self.fresh(interval)),
 		}
+	}
+
+	/// The Boolean value that is 1 exactly when the condition holds: the one remembered for an
+	/// equal condition, or a new value in `0..=1`. A condition that is not remembered gives a
+	/// side without value.
+	pub fn test(&mut self, condition: &Condition) -> Side {
+		match self.remember(condition) {
+			Some(value) => Side {
+				interval: self.intervals[&value],
+				origin: Some(Origin { value, offset: 0 }),
+			},
+			None => Side::within(BOOLEAN),
+		}
+	}
+
+	fn remember(&mut self, condition: &Condition) -> Option<ValueId> {
+		let mut weight = 0;
+		let key = self.key(condition, &mut weight)?;
+		if weight > MAXIMUM_DEPTH {
+			return None;
+		}
+		if let Some(&value) = self.tests.by_condition.get(&key) {
+			return Some(value);
+		}
+		let value = self.fresh(BOOLEAN).value;
+		let tests = Rc::make_mut(&mut self.tests);
+		tests.by_condition.insert(Rc::new(key), value);
+		let condition = condition.clone();
+		tests
+			.by_value
+			.insert(value, Rc::new(Test { condition, weight }));
+		Some(value)
+	}
+
+	/// The condition as remembered tests compare it, adding its weight to `weight`. Two
+	/// conditions are equal when they have the same shape and, side by side, the same value plus
+	/// the same constant, or the same literal. `None` for a side that is neither, the result of
+	/// an operation or of a call, and once the weight passes `MAXIMUM_DEPTH`.
+	fn key(&self, condition: &Condition, weight: &mut usize) -> Option<Condition> {
+		*weight += 1;
+		if *weight > MAXIMUM_DEPTH {
+			return None;
+		}
+		let mut key = |condition: &Condition| Some(Box::new(self.key(condition, weight)?));
+		Some(match condition {
+			Condition::Bound(bound) => {
+				let left = self.term(bound.left, weight)?;
+				Condition::at_most(left, self.term(bound.right, weight)?, bound.maximum)
+			}
+			Condition::Not(condition) => Condition::Not(key(condition)?),
+			Condition::And(left, right) => Condition::And(key(left)?, key(right)?),
+			Condition::Or(left, right) => Condition::Or(key(left)?, key(right)?),
+		})
+	}
+
+	/// A side of a key: the interval of a value is left out.
+	fn term(&self, side: Side, weight: &mut usize) -> Option<Side> {
+		let side = self.resolve(side);
+		let Some(origin) = side.origin else {
+			let is_literal = side.interval.minimum == side.interval.maximum;
+			return is_literal.then_some(side);
+		};
+		*weight += self
+			.tests
+			.by_value
+			.get(&origin.value)
+			.map_or(0, |test| test.weight);
+		Some(Side {
+			interval: Interval::exact(0),
+			..side
+		})
 	}
 
 	fn origin(&mut self, side: Side) -> Origin {
@@ -491,6 +589,19 @@ impl Facts {
 				joined.intervals.insert(value, interval.hull(second));
 			}
 		}
+		// A test remembered before the split has a value that both paths know, and a test is
+		// remembered with a new value.
+		joined.tests = self.tests.clone();
+		let intervals = &joined.intervals;
+		if (joined.tests.by_value.keys()).any(|value| !intervals.contains_key(value)) {
+			let tests = Rc::make_mut(&mut joined.tests);
+			tests
+				.by_value
+				.retain(|value, _| intervals.contains_key(value));
+			tests
+				.by_condition
+				.retain(|_, value| intervals.contains_key(value));
+		}
 		let mut rewritten = Vec::new();
 		for (place, first, second) in self.common_places(&other) {
 			let origin = if first.origin == second.origin {
@@ -565,31 +676,100 @@ impl Facts {
 	/// The facts when the condition is true and when it is false, in one visit of its tree.
 	pub fn outcomes(&self, condition: &Condition) -> (Facts, Facts) {
 		match condition {
-			Condition::Bound(bound) => (self.learned(**bound), self.learned(bound.negation())),
+			Condition::Bound(bound) => self.bound_outcomes(**bound),
 			Condition::Not(condition) => {
 				let (when_true, when_false) = self.outcomes(condition);
 				(when_false, when_true)
 			}
-			// the right side runs when the left side is true; either side may make it false
-			Condition::And(left, right) => {
+			// the right side runs when the left side is true; either side may make it false, and
+			// that join remembers the test
+			Condition::And(left, right) => self.decided(condition).unwrap_or_else(|| {
 				let (left_true, mut when_false) = self.outcomes(left);
 				let (when_true, right_false) = left_true.outcomes(right);
 				when_false.join(right_false);
+				when_false.keep(condition, 0);
 				(when_true, when_false)
-			}
-			Condition::Or(left, right) => {
+			}),
+			Condition::Or(left, right) => self.decided(condition).unwrap_or_else(|| {
 				let (mut when_true, left_false) = self.outcomes(left);
 				let (right_true, when_false) = left_false.outcomes(right);
 				when_true.join(right_true);
+				when_true.keep(condition, 1);
 				(when_true, when_false)
-			}
+			}),
 		}
 	}
 
-	fn learned(&self, bound: Bound) -> Facts {
-		let mut facts = self.clone();
-		facts.learn(bound);
-		facts
+	/// The outcomes of a condition that an equal remembered test decides: the facts already hold
+	/// the outcome reached, and the other one is never reached.
+	fn decided(&self, condition: &Condition) -> Option<(Facts, Facts)> {
+		if self.tests.by_condition.is_empty() {
+			return None;
+		}
+		let key = self.key(condition, &mut 0)?;
+		let value = self.tests.by_condition.get(&key)?;
+		let interval = self.intervals[value];
+		if interval.minimum != interval.maximum {
+			return None;
+		}
+		let mut never = self.clone();
+		never.never_reached();
+		Some(match interval.minimum {
+			1 => (self.clone(), never),
+			_ => (never, self.clone()),
+		})
+	}
+
+	/// An outcome that is a join remembers the condition, with the value that it has there.
+	fn keep(&mut self, condition: &Condition, value: i128) {
+		if self.is_reached
+			&& let Some(test) = self.remember(condition)
+		{
+			self.tighten(test, Interval::exact(value));
+		}
+	}
+
+	/// The facts with the bound learned, and with its negation learned. When one of them newly
+	/// fixes the value of a remembered test at 1 or at 0, it starts from the outcome of the
+	/// condition of that test, read once for both while the test is still open: fixed, it would
+	/// decide its own condition. Only the first side that is such a test is followed, so a test
+	/// costs one visit of its condition, which its weight bounds.
+	fn bound_outcomes(&self, bound: Bound) -> (Facts, Facts) {
+		let bounds = [bound, bound.negation()];
+		let mut outcomes = bounds.map(|bound| {
+			let mut facts = self.clone();
+			facts.learn(bound);
+			facts
+		});
+		for side in [bound.left, bound.right] {
+			let Some(origin) = side.origin else {
+				continue;
+			};
+			let value = origin.value;
+			let Some(test) = self.tests.by_value.get(&value) else {
+				continue;
+			};
+			let before = self.intervals[&value];
+			let fixed = outcomes.each_ref().map(|facts| {
+				let after = facts.intervals[&value];
+				let is_new = before.minimum < before.maximum && after.minimum == after.maximum;
+				(facts.is_reached && is_new).then_some(after.minimum == 1)
+			});
+			if fixed.iter().all(Option::is_none) {
+				continue;
+			}
+			let (when_true, when_false) = self.outcomes(&test.condition);
+			let mut followed = [Some(when_false), Some(when_true)];
+			for ((outcome, bound), fixed) in outcomes.iter_mut().zip(bounds).zip(fixed) {
+				if let Some(facts) = fixed.and_then(|holds| followed[usize::from(holds)].take()) {
+					*outcome = facts;
+					outcome.learn(bound);
+				}
+			}
+			break;
+		}
+		let [when_true, when_false] = outcomes;
+		(when_true, when_false)
 	}
 }
 
@@ -1560,6 +1740,112 @@ mod tests {
 		assert_eq!(prove_at_most(&moves, i, n, -1), Proof::Unknown);
 		// nothing is stated between `i` and `n`: the chain through the old value gives it
 		assert_eq!(moves.forward.weights.len(), 3);
+	}
+
+	/// `place < limit`.
+	fn below(facts: &Facts, place: LocalId, limit: i128) -> Condition {
+		Condition::at_most(plus(facts, place, 0), exact(limit), -1)
+	}
+
+	#[test]
+	fn an_equal_condition_gives_the_same_test_and_another_condition_another() {
+		let mut facts = facts();
+		let first = facts.test(&below(&facts, X, 5));
+		let x = place(&facts, X);
+		// the same value read again, with another interval
+		let narrowed = Side {
+			interval: between(0, 7),
+			..x
+		};
+		let same = Condition::at_most(narrowed, exact(5), -1);
+		assert_eq!(facts.test(&same).origin, first.origin);
+		assert_eq!(first.interval, between(0, 1));
+		for other in [
+			below(&facts, X, 6),
+			below(&facts, Y, 5),
+			Condition::at_most(plus(&facts, X, 1), exact(5), -1),
+			Condition::Not(Box::new(below(&facts, X, 5))),
+		] {
+			let test = facts.test(&other);
+			assert!(test.origin.is_some());
+			assert_ne!(test.origin, first.origin);
+		}
+	}
+
+	#[test]
+	fn a_side_without_value_is_not_remembered() {
+		let mut facts = facts();
+		let product = Side::within(between(0, 20));
+		let condition = Condition::at_most(product, exact(5), -1);
+		assert_eq!(facts.test(&condition), Side::within(between(0, 1)));
+		assert!(facts.tests.by_value.is_empty());
+	}
+
+	#[test]
+	fn a_test_fixed_by_a_bound_gives_its_condition() {
+		let mut facts = facts();
+		let small = facts.test(&below(&facts, X, 5));
+		let (when_true, when_false) = facts.outcomes(&Condition::holds(small));
+		assert_eq!(when_true.interval(X), Some(between(0, 4)));
+		assert_eq!(when_false.interval(X), Some(between(5, 10)));
+	}
+
+	#[test]
+	fn a_join_keeps_the_tests_of_before_the_split_and_a_value_fixed_on_both_paths() {
+		let mut facts = facts();
+		let small = facts.test(&below(&facts, X, 5));
+		let value = small.origin.unwrap().value;
+		let (mut when_true, when_false) = facts.outcomes(&Condition::holds(small));
+		let mut later = when_true.clone();
+		let late = later.test(&below(&later, Y, 0));
+		when_true.join(when_false.clone());
+		assert_eq!(when_true.intervals[&value], between(0, 1));
+		assert!(when_true.tests.by_value.contains_key(&value));
+		// fixed on both paths, it stays fixed; a test of one path only is gone
+		let fixed = later.clone();
+		later.join(fixed);
+		assert_eq!(later.intervals[&value], Interval::exact(1));
+		let mut joined = later.clone();
+		joined.join(when_false);
+		assert!(
+			!joined
+				.tests
+				.by_value
+				.contains_key(&late.origin.unwrap().value)
+		);
+		assert_eq!(joined.tests.by_value.len(), 1);
+	}
+
+	#[test]
+	fn the_join_outcome_of_an_or_remembers_it() {
+		let facts = facts();
+		let either = Condition::Or(Box::new(below(&facts, X, 2)), Box::new(below(&facts, Y, 0)));
+		let (when_true, _) = facts.outcomes(&either);
+		let (_, never) = when_true.outcomes(&either);
+		assert!(!never.is_reached());
+		assert_eq!(when_true.interval(X), Some(between(0, 10)));
+	}
+
+	#[test]
+	fn a_test_heavier_than_the_limit_is_not_remembered() {
+		let mut facts = facts();
+		let mut previous = facts.test(&below(&facts, X, 5));
+		while previous.origin.is_some() {
+			let condition = Condition::And(
+				Box::new(Condition::holds(previous)),
+				Box::new(below(&facts, Y, 0)),
+			);
+			previous = facts.test(&condition);
+		}
+		// the first test weighs 1, and each next one 3 more: the size of its condition
+		assert_eq!(facts.tests.by_value.len(), (MAXIMUM_DEPTH - 1) / 3 + 1);
+		assert!(
+			facts
+				.tests
+				.by_value
+				.values()
+				.all(|test| test.weight <= MAXIMUM_DEPTH)
+		);
 	}
 
 	#[test]

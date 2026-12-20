@@ -8,7 +8,7 @@ use crate::checked::{Builtin, Callee, ExpressionKind, Function, FunctionId, Type
 use crate::codes;
 use crate::contracts::Clause;
 use crate::expressions::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
-use crate::facts::{Condition, Facts};
+use crate::facts::{Condition, Side};
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind, LoopPass, OffsetRule, ReturnRule};
 use crate::statements;
@@ -180,12 +180,20 @@ impl<'tree> Checker<'tree> {
 		if is_refused {
 			return None;
 		}
+		// The value of `result` comes right after those of the parameters (section 6.7), before
+		// the value of a test that a clause remembers.
+		let result_value = match result {
+			ResultState::Known(result) if !signature.postconditions.is_empty() => {
+				Interval::of_type(result).map(|range| start.facts.new_value(range))
+			}
+			_ => None,
+		};
 		let preconditions =
 			self.clauses(&mut start, signature.preconditions, ConditionOf::Where)?;
 		let guarantees = match signature.postconditions.first() {
 			Some(&(span, _)) => {
 				let mut reading = start.clone();
-				self.declare_result(&mut reading, result, span)?;
+				self.declare_result(&mut reading, result, result_value, span)?;
 				let guarantees =
 					self.clauses(&mut reading, signature.postconditions, ConditionOf::Ensures)?;
 				// a parameter read only by a guarantee is used
@@ -209,18 +217,27 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Declares `result` after the parameters, for the guarantees of a function that returns a
-	/// value of a written type: its value is the next one, the one a call gives after its
-	/// arguments. A parameter can't take its name.
+	/// value of a written type: it names `value`, the one a call gives after its arguments. A
+	/// parameter can't take its name.
 	fn declare_result(
 		&mut self,
 		body: &mut Body<'tree>,
 		result: ResultState,
+		value: Option<Side>,
 		span: SourceSpan,
 	) -> Option<()> {
 		let clash = match result {
-			ResultState::Known(result) if result != Type::Void => body
-				.declare("result", span, LocalKind::Parameter, Some(result))
-				.err(),
+			ResultState::Known(result) if result != Type::Void => {
+				match body.declare("result", span, LocalKind::Parameter, Some(result)) {
+					Ok(local) => {
+						if let Some(value) = value {
+							body.facts.assign(local, value);
+						}
+						None
+					}
+					Err(clash) => Some(clash),
+				}
+			}
 			_ => body.lookup("result"),
 		};
 		let Some(parameter) = clash else {
@@ -451,13 +468,9 @@ impl<'tree> Checker<'tree> {
 		}
 		let called = match callee? {
 			Callee::Builtin(_) => Some((Type::Void, CallFact::Result(None))),
-			Callee::Function(function) => self.function_call(
-				function,
-				span,
-				arguments,
-				&mut body.facts,
-				values.as_deref(),
-			),
+			Callee::Function(function) => {
+				self.function_call(function, span, arguments, body, values.as_deref())
+			}
 		};
 		let kind = ExpressionKind::Call {
 			callee: callee?,
@@ -577,7 +590,7 @@ impl<'tree> Checker<'tree> {
 		function: FunctionId,
 		span: SourceSpan,
 		arguments: &[usize],
-		facts: &mut Facts,
+		body: &mut Body<'tree>,
 		values: Option<&[Value]>,
 	) -> Option<(Type, CallFact)> {
 		let entry = self.functions.get(function.0 as usize)?;
@@ -613,7 +626,7 @@ impl<'tree> Checker<'tree> {
 			}
 			self.inferring = inferring;
 		}
-		let fact = self.call_clauses(function, facts, values?, span)?;
+		let fact = self.call_clauses(function, body, values?, span)?;
 		// an inferred result still pending is on a cycle of calls: its call stays silent, and
 		// the function gets `EFF020` at the end
 		match self.functions.get(function.0 as usize)?.result {
@@ -630,17 +643,27 @@ impl<'tree> Checker<'tree> {
 	fn call_clauses(
 		&mut self,
 		function: FunctionId,
-		facts: &mut Facts,
+		body: &mut Body<'tree>,
 		values: &[Value],
 		span: SourceSpan,
 	) -> Option<CallFact> {
 		let entry = self.functions.get(function.0 as usize)?;
 		let (name, signature) = (entry.name, entry.signature.as_ref()?);
+		// A condition kept by a signature, a clause or the body of a predicate, names only its
+		// parameters, `result` and literals: an argument there is not saved as a test.
+		let is_code = matches!(body.offsets, OffsetRule::Checked);
+		let facts = &mut body.facts;
 		// Only integer and Boolean parameters receive values in the signature's facts.
 		let mut sides: Vec<_> = values
 			.iter()
 			.filter(|value| Interval::of_type(value.value_type()).is_some())
-			.map(Value::side)
+			.map(|value| {
+				if is_code {
+					value.saved(facts)
+				} else {
+					value.side()
+				}
+			})
 			.collect();
 		if entry.is_predicate {
 			// On a cycle the condition is still unknown. Each participant gets its

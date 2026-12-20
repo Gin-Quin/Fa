@@ -1,0 +1,24 @@
+function either = (a: Integer, b: Integer) where a > 0 or b > 0 => a + b
+
+function forward = (a: Integer, b: Integer) where a > 0 or b > 0 => {
+	console.log(either(a, b))
+	mutable first = a
+	console.log(either(first, b))
+	first -= 1
+	console.log(either(first, b)) -- error: E-CONTRACT-1
+}
+
+function tested = (a: Integer, b: Integer) => {
+	if a > 0 or b > 0 {
+		console.log(either(a, b))
+	}
+	console.log(either(a, b)) -- error: E-CONTRACT-1
+}
+
+function swapped = (a: Integer, b: Integer) where a > 0 or b > 0 => {
+	console.log(either(b, a)) -- error: E-CONTRACT-1
+}
+
+forward(1, 2)
+tested(1, 2)
+swapped(1, 2)

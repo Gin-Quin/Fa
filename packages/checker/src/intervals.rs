@@ -4,7 +4,7 @@
 use crate::checked::{ArithmeticOperator, IntegerType, Target, Type};
 
 /// Every integer the expression can give, bounds included.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Interval {
 	pub minimum: i128,
 	pub maximum: i128,

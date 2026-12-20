@@ -1,0 +1,15 @@
+function pick = (a: Integer, b: Integer): Integer ensures result == a or result == b =>
+	if a < b { a } else { b }
+
+function forward = (a: Integer, b: Integer): Integer ensures result == a or result == b =>
+	pick(a, b)
+
+function swapped = (a: Integer, b: Integer): Integer ensures result == a or result == b =>
+	pick(b, a) -- error: E-CONTRACT-3
+
+function shifted = (a: Integer, b: Integer): Integer ensures result == a or result == b => {
+	let value = pick(a, b)
+	value + 0
+}
+
+console.log(forward(1, 2), swapped(1, 2), shifted(1, 2))

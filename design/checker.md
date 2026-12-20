@@ -306,9 +306,9 @@ With `length: Integer<min = 0>`, the test `i < length - 1` proves `where i + 1 <
 
 **The checked program.** A clause leaves no expression or statement. The [lowering example](../packages/lowering/tests/programs/where.ir) shows the addition without a stop.
 
-**Decided for this slice.** The signature keeps the body with its parameters declared and its clauses learned. Checking the function starts from a copy. At a call the offset of an argument adds to the offset in the clause. An argument without a value in the facts contributes its interval alone, including a Boolean comparison. A later argument that writes a place leaves the earlier read intact.
+**Decided for this slice.** The signature keeps the body with its parameters declared and its clauses learned. Checking the function starts from a copy. At a call the offset of an argument adds to the offset in the clause. An argument without a value in the facts contributes its interval alone. A Boolean comparison is a remembered test ([section 5.9](#59-a-test-that-the-facts-remember)). A later argument that writes a place leaves the earlier read intact.
 
-**Still missing.** A join can lose the alternatives of an `or`, so the same clause in a caller need not prove it. Keeping tests as written comes later. Clauses on lambdas and function types, fields, `length`, `is` and named constants stay at their later levels.
+**Still missing.** A clause kept as written proves only an equal clause: `where a > 0 or b > 0` proves the same clause and not `where b > 0 or a > 0` ([section 5.9](#59-a-test-that-the-facts-remember)). Clauses on lambdas and function types, fields, `length`, `is` and named constants stay at their later levels.
 
 ### 5.7 `ensures`
 
@@ -336,7 +336,7 @@ With `maximum` of the documentation, `let count: Integer<min = 0> = maximum(0, i
 - **The messages mirror `E-CONTRACT-1`.** “This return does not prove `ensures result >= 0`, which `natural` guarantees: test it first or `assert` it”, and “This return breaks …: it is always false here”. The end of a body without value points at its closing brace.
 - **A call that guarantees nothing makes no value**, and a call of a function whose result is inferred learns its guarantees about the arguments only: it has no `result`.
 
-**Still missing.** The facts of a true `or` are a join: `ensures result == a or result == b` teaches a caller the interval that holds both, and not the alternative. `old`, `new`, `mutates`, optionals, fields and clauses on lambdas and function types stay at their later levels.
+**Still missing.** `ensures result == a or result == b` is forwarded only by a function that guarantees the same alternative in the same order ([section 5.9](#59-a-test-that-the-facts-remember)). `old`, `new`, `mutates`, optionals, fields and clauses on lambdas and function types stay at their later levels.
 
 ### 5.8 `predicate`
 
@@ -359,7 +359,33 @@ With `length: Integer<min = 0>`, the body `i >= 0 and i < length - 1` of `hasNex
 
 **Decided for this slice.** Reserve the function numbers in file order and read the predicate signatures first. Check each body once, as early as the first call that needs its condition or inferred result. A loop rehearsal can be that first caller. A call of a predicate nests its condition in the caller, one level for each of its tests and combinations, whether its predicate was checked earlier or not: a chain of predicates stays within the depth that the facts walk, and a predicate that calls another twice cannot double its condition at each step. The call that passes the limit gets `E-LIMIT-1` (Decided by Fable on 2026-12-20: 18 predicates that each call the one before twice took all the memory of the checker).
 
-**Still missing.** A `let` that saves a condition comes next. A Boolean argument without a value in the facts contributes its interval alone, as in [section 5.6](#56-where). Generic and exported predicates and predicates in blocks or namespaces stay at later levels.
+**Still missing.** A Boolean argument of a call inside a clause or a predicate body contributes its interval alone: `predicate small = (x: Integer) => holds(x < 10)` says nothing of `x` ([section 5.9](#59-a-test-that-the-facts-remember)). Generic and exported predicates and predicates in blocks or namespaces stay at later levels.
+
+### 5.9 A test that the facts remember
+
+The design is the end of [section 6.1](#61-one-form-of-fact): a test is a Boolean value and its condition. The documentation is [conditions and branches](../documentation/functions/contracts.md#conditions-and-branches) and [calls and writes](../documentation/functions/contracts.md#calls-and-writes).
+
+**Accepted.**
+
+| Construct | Rule |
+| --- | --- |
+| `let small = i < 10`, `mutable`, an assignment | A Boolean that has a condition (a comparison, `not`, `and`, `or`, a call of a predicate) names a **remembered test**: a value in `0..=1` that is 1 exactly when the condition holds. An equal condition gives the same value. |
+| `if small`, `if not small { return }`, `assert small`, `where ok`, `ensures ok` | A bound that newly fixes the value of a remembered test at 1 or 0 goes on with the outcome of its condition: the branch narrows as if the condition were written in place. A test that the facts decide warns `W-BOOL-1` where it is tested. |
+| An argument of a call, the value returned | The same side as a `let`: `require(i < 10)` with `ensures condition` teaches `i < 10`, and `check(i < 10)` with `where ready` is proved where `i < 10` is known. |
+| The join of an `or` that is true, of an `and` that is false | The outcome remembers the condition with its value fixed. An equal `and` or `or` read later is decided by it: `where a > 0 or b > 0` forwards to a callee that asks the same, `if a > 0 or b > 0` proves it in its block, the `else` of `if a > 0 and b > 0` proves `not (a > 0 and b > 0)`, and a call that learns `ensures result == a or result == b` proves the same guarantee for the value it returns. |
+| A write | Nothing is forgotten: the test speaks of values. After `let before = i`, `let small = 0 <= i < 10` and `i = 100`, `if small` narrows `before` and not `i`. |
+
+**The checked program.** Nothing changes. The [lowering example](../packages/lowering/tests/programs/saved_test.ir) shows `value + 1` without a stop under a saved `value < 255`.
+
+**Decided for this slice.**
+
+- **Two conditions are equal** when they have the same shape and, side by side, the same value plus the same constant, or the same literal. The intervals read do not count. A side that is neither, the result of an operation or of a call, makes the condition not remembered, so `x * 2 > 5` saved and `y * 2 > 5` tested share nothing. Grouping counts: `a or (b or c)` is not `(a or b) or c`, and `b > 0 or a > 0` is not `a > 0 or b > 0`.
+- **The store.** Each path holds its tests in two maps, by value and by condition, shared by the copies of the facts behind one reference counter and copied when one of them remembers a new test. A join keeps the tests whose values both paths know: those remembered before the split. A value fixed on both paths stays fixed, as any interval does.
+- **A test is followed once per bound.** Its condition is read while the test is still open, once for the two outcomes of the bound, and only for the first side of the bound that is such a test. A test fixed through a chain of other bounds, an equality between two Booleans included, is not followed.
+- **A weight limits the tests.** A test weighs the size of its condition plus the weights of the remembered tests that it reads. A test heavier than `MAXIMUM_DEPTH` is not remembered: the Boolean is a plain value, without diagnostic. It is the limit that a call of a predicate counts its condition in ([section 5.8](#58-predicate)), so the condition of any accepted call can be remembered (Decided by Fable on 2026-12-20; the engineer measured a limit of 32). Following a test costs what its condition costs written in place: 1,000 saved tests that each read the one before take 3.1 s, 200 take 0.08 s.
+- **A signature keeps its numbers.** The value of `result` is drawn right after those of the parameters, before a clause remembers a test, so the values of a signature stay its parameters in order, then `result`. A condition kept by a signature never names a test: a clause and a predicate body read only parameters, `result` and literals, and a call inside them passes its arguments as plain sides.
+
+**Known limits.** A mutable Boolean that a loop rewrites is a new value at the start of the loop, so `while more { …; more = i < n }` narrows nothing. A Boolean fixed through an equality with another Boolean is not followed. A test whose side is no value is not remembered. The documentation drops a saved test at the first write to one of its places; here it speaks of the values, which is more precise and as safe: a place read before the write keeps the narrowing, the written place does not get it.
 
 ## 6. Facts and contracts
 
@@ -384,7 +410,9 @@ A **value** is what a place holds at one moment: an integer or a Boolean, which 
 - **A copy and an exact offset cost nothing.** After `let j = i + 1`, every fact about `i` is a fact about `j`, and `i += 1` makes `i` name its old value plus 1. Only a test, a clause, a meeting of two paths and the start of a loop state a bound.
 - **A write forgets nothing.** The place names a new value. What was known of the old one stays true, for the places that still name it and for the chains through it: after `let j = i + 1`, a write of `i` leaves `j` with everything it knew.
 
-What a bound cannot say stays out until the slice that needs it: a value excluded from the middle of an interval (`divisor != 0`), the members of a union, the presence of an optional, a test kept as written. Each is a set beside the bounds, with the same four operations.
+What a bound cannot say stays out until the slice that needs it: a value excluded from the middle of an interval (`divisor != 0`), the members of a union, the presence of an optional. Each is a set beside the bounds, with the same four operations.
+
+A test is the first of them, and it needs no new kind of fact. A **remembered test** is a Boolean value and the condition that it is 1 exactly when holds ([section 5.9](#59-a-test-that-the-facts-remember)). Both speak of values, so this never becomes false and no write invalidates it. What the path knows of the test is the interval of that value, like any other: fixed at 1 where the test is known true, at 0 where it is known false, open after a join of the two. A `let` that saves a test, a test that an `or` leaves as a join and a Boolean argument are this one thing.
 
 ### 6.2 Four operations
 
@@ -392,10 +420,10 @@ What a bound cannot say stays out until the slice that needs it: a value exclude
 
 | Operation | Meaning | Who uses it |
 | --- | --- | --- |
-| **Learn** | Add a bound, and tighten the intervals along the chains it completes. A bound that the facts already prove states nothing, and one that they refute leaves the code never reached. | A branch of `if` or `while`, the code after `assert`, the start of a loop, the `where` clauses at the start of a body, the `ensures` clauses after a call. |
+| **Learn** | Add a bound, and tighten the intervals along the chains it completes. A bound that the facts already prove states nothing, and one that they refute leaves the code never reached. A bound that newly fixes the value of a remembered test goes on with the outcome of its condition. | A branch of `if` or `while`, the code after `assert`, the start of a loop, the `where` clauses at the start of a body, the `ensures` clauses after a call. |
 | **Prove** | Answer whether a bound always holds, never holds, or is unknown. Nothing changes. | The overflow of an operation, a value where a type is expected, a condition already decided, a `where` clause at a call, an `ensures` clause at a `return`. |
 | **Write** | A place names the value written: the same value plus a constant for a copy or an exact offset, a new value with the interval of the expression otherwise. Nothing is removed. | A declaration, an assignment. Later, a call that `mutates`: a new value known by its type. |
-| **Join** | Two paths meet: a bound that one path states is kept when the other proves it, at the larger of their two tightest bounds ([section 6.9](#69-storage-and-cost)). A path never reached does not count. | The end of an `if`, the start of a loop, the code after a `break`. |
+| **Join** | Two paths meet: a bound that one path states is kept when the other proves it, at the larger of their two tightest bounds ([section 6.9](#69-storage-and-cost)). The tests remembered before the paths split are kept. A path never reached does not count. | The end of an `if`, the start of a loop, the code after a `break`. |
 
 A question that the facts leave unknown has the answer its rule gives, and the facts do not choose it: a compile error for a `where` or an `ensures`, a check at run time for an overflow, and later the `IndexError` path for an index.
 
@@ -409,6 +437,8 @@ A question that the facts leave unknown has the answer its rule gives, and the f
 A comparison is one or two bounds: `a == b` is `a − b <= 0 and b − a <= 0`, and `a != b` is its negation. A side that is not a value plus a constant counts by its interval.
 
 The facts of the two outcomes of a condition come from **one visit** of its tree. For `left and right`, the right side is read with the facts of `left` true, the outcome true is the one of the right side, and the outcome false joins the two ways to be false. `or` is the mirror, and `not` exchanges the outcomes. The same visit checks the code of the right side, so in `i < last and i + 1 < length` the left side proves the addition exact.
+
+An outcome that is a join loses what each way knew: after `a > 0 or b > 0`, neither `a > 0` nor `b > 0` holds. That outcome remembers the condition as a test, with its value fixed, and an equal `and` or `or` read later is decided by it. This is what forwards a clause to a callee that asks the same.
 
 An expression read from a place keeps the value it read. A later write changes what the place names and not that value: `x < { x = 5; 10 }` compares the old value with 10. This is the "value identity" of the proposal. It also keeps the interval it read, which stands alone when the facts no longer know the value: a value made in the right side of an `and` is unknown to the path that skips it, so it is gone where the two meet.
 
@@ -458,7 +488,7 @@ A signature is the types of a function and two lists of conditions: its `where` 
 | After the call | Learn each `ensures` about the arguments and the value of the call, which is a new value of the caller. |
 | A `predicate` | A function of result `Boolean` whose signature also holds the condition of its body. A call of it is an ordinary call that gives this condition, with the arguments in place of the parameters, where a call of a function gives a Boolean that says nothing. In a clause, it gives the condition and no call. |
 
-A clause is never run, so reading it makes no value: the values of a signature are its integer and Boolean parameters, in their order, then `result`. A call gives the sides of its arguments and the value of the call in that order, and a return gives the parameters themselves and the value returned. Its offsets are numbers, not operations: `where i + 1 < length` writes the bound `i − length <= −2` and no addition. The body of a `predicate` is code, so each of its operations must be proved exact.
+A clause is never run, so reading it makes no value: the values of a signature are its integer and Boolean parameters, in their order, then `result`. A call gives the sides of its arguments and the value of the call in that order, and a return gives the parameters themselves and the value returned. Its offsets are numbers, not operations: `where i + 1 < length` writes the bound `i − length <= −2` and no addition. The body of a `predicate` is code, so each of its operations must be proved exact. The value of `result` is drawn right after those of the parameters, before the clauses are read: a clause with an `or` remembers a test, which is a value too, and must not take that number.
 
 A clause can name a predicate declared anywhere in the file: the signatures of the predicates are read before the others, and the body of one is checked at the first call that needs its condition. A predicate is a condition written once and copied at each call, so it has a size: a call counts in the nesting of its caller one level for each part of the condition, and the limit of the nesting is also the limit of what a call can copy.
 
@@ -520,5 +550,6 @@ Each slice is one task and lands green. The relations between two places arrive 
 | Values | The storage of section 6.9: a place names a value plus a constant, the bounds are stored as stated and a question searches them. The same answers, at a cost that the body size bounds. |
 | Syntax of contracts | `where`, `ensures` and `predicate` in the parser and the formatter. |
 | Contracts | Section 6.7 for the functions of a file, on integers and Booleans. |
+| Remembered tests | The end of section 6.1: a saved test narrows where it is tested, and an outcome that is a join keeps its condition as written. |
 
 The later slices of level 1 add what a condition can read (`is none`, a field, `length`) and the set each needs. `export predicate`, generics, methods and function types are level 2. `mutates`, `old` and `new` are level 3.

@@ -1,0 +1,18 @@
+function read = (): Boolean => true
+
+function joined = (value: Integer) => {
+	mutable fits = false
+	if read() {
+		fits = 0 <= value <= 255
+		if fits {
+			let inside: UInt8 = value
+			console.log(inside)
+		}
+	}
+	if fits {
+		let after: UInt8 = value -- error: E-NUM-14
+		console.log(after)
+	}
+}
+
+joined(3)

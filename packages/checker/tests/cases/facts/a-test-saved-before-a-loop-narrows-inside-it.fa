@@ -1,0 +1,28 @@
+function repeat = (value: Integer, count: Integer) => {
+	let fits = 0 <= value <= 255
+	mutable round = 0
+	while round < count {
+		if fits {
+			let byte: UInt8 = value
+			console.log(byte)
+		}
+		round += 1
+	}
+}
+
+function rewritten = (start: Integer, count: Integer) => {
+	mutable value = start
+	let fits = 0 <= value <= 255
+	mutable round = 0
+	while round < count {
+		if fits {
+			let byte: UInt8 = value -- error: E-NUM-14
+			console.log(byte)
+		}
+		value = value * 2
+		round += 1
+	}
+}
+
+repeat(4, 2)
+rewritten(4, 2)

@@ -1,0 +1,19 @@
+-- `forward` asks what `either` asks: its own clause proves the call, though no interval holds it.
+function either = (a: Integer, b: Integer) where a > 0 or b > 0 => if a > b { a } else { b }
+
+function forward = (a: Integer, b: Integer) where a > 0 or b > 0 => either(a, b)
+
+function tested = (a: Integer, b: Integer) => {
+	if a > 0 or b > 0 {
+		console.log(forward(a, b))
+	} else {
+		console.log("none")
+	}
+}
+
+tested(3, -4)
+tested(-3, 4)
+tested(-3, -4)
+-- prints: 3
+-- prints: 4
+-- prints: none

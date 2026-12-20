@@ -1,0 +1,25 @@
+predicate large = (value: Integer) => value > 5
+
+function products = (x: Int8, y: Int8) => {
+	let big = x * 2 > 5
+	if big {
+		let product = x * 2
+		let positive: Integer<min = 1> = product -- error: E-NUM-14
+		console.log(positive)
+	}
+	if big {
+		console.log(large(y * 2))
+	}
+}
+
+function needsLarge = (value: Integer) where large(value) => value
+
+function call = (x: Int8, y: Int8) => {
+	let big = x * 2 > 5
+	if big {
+		console.log(needsLarge(y * 2)) -- error: E-CONTRACT-1
+	}
+}
+
+products(3, 4)
+call(3, 4)

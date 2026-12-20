@@ -1,0 +1,17 @@
+function both = (low: Integer, high: Integer) => {
+	let lowFits = low >= 0 and low <= 255
+	let highFits = high >= 0 and high <= 255
+	let fit = lowFits and highFits
+	if fit {
+		let first: UInt8 = low
+		let second: UInt8 = high
+		console.log(first, second)
+	}
+	let either = lowFits or highFits
+	if either {
+		let first: UInt8 = low -- error: E-NUM-14
+		console.log(first)
+	}
+}
+
+both(1, 2)

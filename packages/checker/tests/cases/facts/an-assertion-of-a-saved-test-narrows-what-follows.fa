@@ -1,0 +1,7 @@
+function byte = (value: Integer): UInt8 => {
+	let fits = 0 <= value <= 255
+	assert fits
+	value
+}
+
+console.log(byte(7))

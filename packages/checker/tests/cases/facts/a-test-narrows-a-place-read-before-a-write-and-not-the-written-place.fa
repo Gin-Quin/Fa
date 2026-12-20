@@ -1,0 +1,14 @@
+function written = (start: Integer) => {
+	mutable i = start
+	let before = i
+	let small = 0 <= i < 10
+	i = 100
+	if small {
+		let digit: Integer<min = 0, max = 9> = before
+		console.log(digit)
+		let other: Integer<min = 0, max = 9> = i -- error: E-NUM-14
+		console.log(other)
+	}
+}
+
+written(4)

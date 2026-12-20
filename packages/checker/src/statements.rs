@@ -341,7 +341,8 @@ fn declaration<'tree>(
 	let value = value?;
 	// the interval comes from the value, with its own type, until a write replaces it
 	if let (Some(local), Some(range)) = (local, value_type.and_then(Interval::of_type)) {
-		body.facts.declare(local, range, value.side());
+		let side = value.saved(&mut body.facts);
+		body.facts.declare(local, range, side);
 	}
 	let effects = value.effects.then(AN_EFFECT);
 	Some((
@@ -383,7 +384,8 @@ fn assignment<'tree>(
 			checker.binary(body, operator?, current?, value, Wants::Type(local_type))?
 		}
 	};
-	body.facts.assign(local, value.side());
+	let side = value.saved(&mut body.facts);
+	body.facts.assign(local, side);
 	let effects = value.effects.then(AN_EFFECT);
 	Some((
 		Statement::Assign {

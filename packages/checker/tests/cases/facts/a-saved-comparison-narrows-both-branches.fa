@@ -1,0 +1,22 @@
+function byte = (value: Int16) => {
+	let small = value < 256
+	let positive = value >= 0
+	if small {
+		let low: Integer<max = 255> = value
+		console.log(low)
+	} else {
+		let high: Integer<min = 256> = value
+		console.log(high)
+	}
+	if positive {
+		let natural: UInt16 = value
+		console.log(natural)
+	} else {
+		let negative: Integer<max = -1> = value
+		console.log(negative)
+		let byte: UInt8 = value -- error: E-NUM-14
+		console.log(byte)
+	}
+}
+
+byte(300)

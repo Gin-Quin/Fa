@@ -93,6 +93,15 @@ impl Value {
 		}
 	}
 
+	/// The value as a side that the facts keep: a place, an argument, a returned value. A
+	/// condition is the side of its remembered test (design/checker.md, section 5.9).
+	pub fn saved(&self, facts: &mut Facts) -> Side {
+		match &self.condition {
+			Some(condition) => facts.test(condition),
+			None => self.side(),
+		}
+	}
+
 	/// A predicate has only the effects of its arguments.
 	pub fn called(mut self, fact: CallFact, arguments: Effects) -> Self {
 		match fact {
@@ -334,7 +343,7 @@ impl<'tree> Checker<'tree> {
 	/// `if` hands it to its arms, proves the guarantees of the function.
 	fn typed(
 		&mut self,
-		body: &Body<'tree>,
+		body: &mut Body<'tree>,
 		value: Value,
 		wants: Wants,
 		accepts_void: bool,
@@ -372,7 +381,8 @@ impl<'tree> Checker<'tree> {
 			&& !is_void
 			&& !matches!(value.expression.kind, ExpressionKind::If { .. })
 		{
-			self.prove_guarantees(body, Some(value.side()), value.span());
+			let returned = value.saved(&mut body.facts);
+			self.prove_guarantees(body, Some(returned), value.span());
 		}
 		Some(value)
 	}

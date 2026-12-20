@@ -1,0 +1,30 @@
+predicate somePositive = (a: Integer, b: Integer) => a > 0 or b > 0
+
+function larger = (a: Integer, b: Integer): Integer
+	where a > 0 or b > 0
+	ensures result >= a
+=> if a < b { b } else { a }
+
+function smaller = (a: Integer, b: Integer): Integer
+	where a > 0 or b > 0
+	ensures result >= a
+=> if a < b { a } else { b } -- error: E-CONTRACT-3
+
+function largerByPredicate = (a: Integer, b: Integer): Integer
+	where somePositive(a, b)
+	ensures result >= a
+=> if a < b { b } else { a }
+
+function smallerByPredicate = (a: Integer, b: Integer): Integer
+	where somePositive(a, b)
+	ensures result >= a
+=> if a < b { a } else { b } -- error: E-CONTRACT-3
+
+function caller = (a: Integer, b: Integer) where a > 0 or b > 0 => {
+	let first = larger(a, b)
+	let second = largerByPredicate(a, b)
+	let difference: Integer<min = 0> = first - a
+	console.log(difference, second)
+}
+
+caller(1, 2)

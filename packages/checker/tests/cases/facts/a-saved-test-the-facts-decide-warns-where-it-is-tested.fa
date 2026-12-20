@@ -1,0 +1,13 @@
+function decided = (value: UInt8) => {
+	let fits = value <= 255
+	let negative = value < 0
+	console.log("saved")
+	if fits { -- warning: W-BOOL-1
+		console.log("fits")
+	}
+	if negative { -- warning: W-BOOL-1
+		console.log("negative")
+	}
+}
+
+decided(4)

@@ -1,4 +1,5 @@
-let flag = 1 > 0
+function check = (): Boolean => true
+let flag = check()
 let mixed = if flag { 1 } else { "one" } -- error: E-LEVEL-1
 let empty = if flag { 1 } else { console.log("none") } -- error: E-IF-3
 console.log(mixed, empty)

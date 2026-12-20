@@ -131,6 +131,41 @@ fn a_predicate_cannot_double_its_condition_at_each_step() {
 	assert_refused(&doubling(40));
 }
 
+/// Saved tests that each read the one before: following the last one walks the chain only as
+/// far as the weight limit lets a test be remembered, also from the deepest code.
+#[test]
+fn a_long_chain_of_saved_tests_is_followed_within_the_limit() {
+	let mut source = String::from("function run = (i: Integer) => {\nlet t0 = i < 10\n");
+	for position in 1..300 {
+		source.push_str(&format!(
+			"let t{position} = t{} and i > {position}\n",
+			position - 1
+		));
+	}
+	source.push_str("if t299 { console.log(i) }\n");
+	source.push_str(&"if i < 5000 {\n".repeat(60));
+	source.push_str(&format!(
+		"if {}t299 {{ console.log(i) }}\n",
+		"true and ".repeat(100)
+	));
+	source.push_str(&"}\n".repeat(60));
+	source.push_str("}\nrun(1)\n");
+	assert_accepted(&source);
+}
+
+/// Each saved test reads the one before twice: its weight doubles, so it soon stops being
+/// remembered.
+#[test]
+fn saved_tests_that_double_stop_being_remembered() {
+	let mut source = String::from("function run = (i: Integer) => {\nlet b0 = i < 10\n");
+	for position in 1..=40 {
+		let previous = position - 1;
+		source.push_str(&format!("let b{position} = b{previous} and b{previous}\n"));
+	}
+	source.push_str("if b40 { console.log(i) }\nif b6 { console.log(i) }\n}\nrun(1)\n");
+	assert_accepted(&source);
+}
+
 #[test]
 fn a_long_else_if_chain_is_refused() {
 	assert_refused(&chain("", "if true {} else ", 535, "{}"));

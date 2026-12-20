@@ -1,0 +1,19 @@
+file "saved_test.fa"
+entry %entry
+
+function next(value: UInt8): UInt8 {
+	local fits: Boolean = less(value, 255)
+	local %0: UInt8
+	if fits {
+		%0 = add(value, 1)
+	} else {
+		%0 = value
+	}
+	return %0
+}
+
+function %entry(): Void {
+	local %0: UInt8 = call next(5)
+	local %1: UInt8 = call next(255)
+	call console.log(%0, %1)
+}

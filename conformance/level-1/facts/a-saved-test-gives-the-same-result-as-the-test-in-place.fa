@@ -1,0 +1,20 @@
+-- A saved test narrows like the test written in place, so neither `value + 1` has a check.
+function inPlace = (value: UInt8): UInt8 => if value < 255 { value + 1 } else { value }
+
+function saved = (value: UInt8): UInt8 => {
+	let fits = value < 255
+	if fits { value + 1 } else { value }
+}
+
+function byte = (value: Integer): UInt8 => {
+	let fits = 0 <= value <= 255
+	if not fits {
+		return 0
+	}
+	value
+}
+
+console.log(inPlace(5), saved(5), inPlace(255), saved(255))
+console.log(byte(-3), byte(200), byte(300))
+-- prints: 6 6 255 255
+-- prints: 0 200 0

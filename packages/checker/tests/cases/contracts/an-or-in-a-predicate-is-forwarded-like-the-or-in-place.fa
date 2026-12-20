@@ -1,0 +1,20 @@
+predicate somePositive = (a: Integer, b: Integer) => a > 0 or b > 0
+
+function either = (a: Integer, b: Integer) where somePositive(a, b) => a + b
+
+function forward = (a: Integer, b: Integer) where somePositive(a, b) => either(a, b)
+
+function written = (a: Integer, b: Integer) where a > 0 or b > 0 => either(a, b)
+
+function tested = (a: Integer, b: Integer) => {
+	if somePositive(a, b) {
+		console.log(either(a, b))
+	}
+	let saved = somePositive(a, b)
+	if saved {
+		console.log(either(a, b))
+	}
+}
+
+console.log(forward(1, 2), written(1, 2))
+tested(1, 2)

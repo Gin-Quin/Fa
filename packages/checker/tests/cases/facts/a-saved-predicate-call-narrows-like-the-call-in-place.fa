@@ -1,0 +1,15 @@
+predicate isByte = (value: Integer) => value >= 0 and value <= 255
+
+function inPlace = (value: Integer): UInt8 => if isByte(value) { value } else { 0 }
+
+function saved = (value: Integer): UInt8 => {
+	let byte = isByte(value)
+	if byte { value } else { 0 }
+}
+
+function savedOther = (value: Integer, other: Integer): UInt8 => {
+	let byte = isByte(other)
+	if byte { value } else { 0 } -- error: E-NUM-14
+}
+
+console.log(inPlace(3), saved(300), savedOther(3, 4))

@@ -1,0 +1,12 @@
+function notBoth = (a: Integer, b: Integer) where not (a > 0 and b > 0) => a - b
+
+function split = (a: Int8, b: Int8) => {
+	if a > 0 and b > 0 {
+		console.log("both")
+	} else {
+		console.log(notBoth(a, b))
+	}
+	console.log(notBoth(a, b)) -- error: E-CONTRACT-1
+}
+
+split(1, 2)

@@ -1,0 +1,17 @@
+function byte = (value: Integer): UInt8 => {
+	let fits = value >= 0 and value <= 255
+	if not fits {
+		return 0
+	}
+	value
+}
+
+function onlyOneSide = (value: Integer): UInt8 => {
+	let fits = value >= 0
+	if not fits {
+		return 0
+	}
+	value -- error: E-NUM-14
+}
+
+console.log(byte(12), byte(-3), onlyOneSide(4))

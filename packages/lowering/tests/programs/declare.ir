@@ -6,13 +6,14 @@ function next(): Int53 {
 }
 
 function %entry(): Void {
-	local first: Boolean = true
+	local %0: Int53 = call next()
+	local first: Boolean = greater(%0, 2)
 	if first {
 		first = not(false)
 	}
 	local second: Boolean = first
-	local %0: Boolean = not(second)
-	if %0 {
+	local %1: Boolean = not(second)
+	if %1 {
 		second = false
 	}
 	local number: Int53
@@ -23,10 +24,10 @@ function %entry(): Void {
 	}
 	local inside: Boolean = less(0, number)
 	if inside {
-		local %1: Int53 = call next()
-		inside = less_or_equal(number, %1)
+		local %2: Int53 = call next()
+		inside = less_or_equal(number, %2)
 		if inside {
-			inside = less(%1, 5)
+			inside = less(%2, 5)
 		}
 	}
 	call console.log(inside)

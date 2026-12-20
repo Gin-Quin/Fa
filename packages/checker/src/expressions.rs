@@ -71,6 +71,20 @@ pub struct Value {
 }
 
 impl Value {
+	fn float(value: f64, span: SourceSpan) -> Self {
+		Value::new(ExpressionKind::Float(value.to_bits()), Type::Float, span)
+	}
+
+	/// Explicit conversion, also used for both operands of integer division.
+	pub fn into_float(self) -> Self {
+		if self.value_type() == Type::Float {
+			return self;
+		}
+		let span = self.span();
+		let kind = ExpressionKind::ToFloat(Box::new(self.expression));
+		Value::new(kind, Type::Float, span).with(None, self.effects)
+	}
+
 	pub fn new(kind: ExpressionKind, value_type: Type, span: SourceSpan) -> Self {
 		Value {
 			expression: Expression {
@@ -146,7 +160,7 @@ impl Value {
 	}
 
 	/// The value of a folded chain, which covers the whole chain, parentheses included.
-	fn at(mut self, span: SourceSpan) -> Self {
+	pub fn at(mut self, span: SourceSpan) -> Self {
 		self.expression.span = span;
 		self
 	}
@@ -315,6 +329,33 @@ fn is_literal(expression: &Expression) -> bool {
 	}
 }
 
+impl ArithmeticOperator {
+	fn symbol(self) -> &'static str {
+		match self {
+			Self::Add => "+",
+			Self::Subtract => "-",
+			Self::Multiply => "*",
+			Self::Divide => "/",
+			Self::FloorDivide => "//",
+			Self::FloorRemainder => "%%",
+			Self::Power => "**",
+		}
+	}
+}
+
+impl ComparisonOperator {
+	fn symbol(self) -> &'static str {
+		match self {
+			Self::Equal => "==",
+			Self::NotEqual => "!=",
+			Self::Less => "<",
+			Self::LessOrEqual => "<=",
+			Self::Greater => ">",
+			Self::GreaterOrEqual => ">=",
+		}
+	}
+}
+
 /// Whether two values can be compared: two integers always are.
 fn comparable(first: Type, second: Type) -> bool {
 	first == second || matches!((first, second), (Type::Integer(_), Type::Integer(_)))
@@ -359,14 +400,23 @@ fn known_boolean(known: &Value, other: &Value) -> Option<Condition> {
 impl<'tree> Checker<'tree> {
 	/// `an Integer`, `a UInt8`, `a Boolean`, …
 	pub fn describe(&self, value_type: Type) -> String {
-		let name = match value_type {
-			Type::Integer(integer) => integer.name(self.target),
-			Type::Boolean => "Boolean".to_string(),
-			Type::String => "String".to_string(),
-			Type::Void | Type::Never => return "no value".to_string(),
-		};
+		if !value_type.has_values() {
+			return "no value".to_string();
+		}
+		let name = self.type_name(value_type);
 		let article = if name.starts_with('I') { "an" } else { "a" };
 		format!("{article} `{name}`")
+	}
+
+	pub fn type_name(&self, value_type: Type) -> String {
+		match value_type {
+			Type::Integer(integer) => integer.name(self.target),
+			Type::Float => "Float".to_string(),
+			Type::Boolean => "Boolean".to_string(),
+			Type::String => "String".to_string(),
+			Type::Void => "Void".to_string(),
+			Type::Never => "Never".to_string(),
+		}
 	}
 
 	/// `Integer` on the target.
@@ -399,7 +449,7 @@ impl<'tree> Checker<'tree> {
 
 	/// The value, when it has the type expected. A value that the function returns, unless an
 	/// `if` hands it to its arms, proves the guarantees of the function.
-	fn typed(
+	pub fn typed(
 		&mut self,
 		body: &mut Body<'tree>,
 		value: Value,
@@ -420,15 +470,15 @@ impl<'tree> Checker<'tree> {
 				}
 				_ if value.value_type() == expected => true,
 				_ => {
-					self.error(
-						codes::TYPE_MISMATCH,
-						format!(
-							"Expected {} here, but this is {}",
-							self.describe(expected),
-							self.describe(value.value_type())
-						),
-						value.span(),
-					);
+					let expected = self.describe(expected);
+					let actual = self.describe(value.value_type());
+					let message = match value.expression.kind {
+						ExpressionKind::Arithmetic { .. } | ExpressionKind::Negate { .. } => {
+							format!("The result is {actual}, not {expected}")
+						}
+						_ => format!("Expected {expected} here, but this is {actual}"),
+					};
+					self.error(codes::TYPE_MISMATCH, message, value.span());
 					false
 				}
 			};
@@ -546,14 +596,26 @@ impl<'tree> Checker<'tree> {
 			View::Loop(loop_body) => {
 				statements::loop_expression(self, body, loop_body, span, wants)
 			}
-			view => self.simple(view, span),
+			view => self.simple(view, span, wants),
 		}
 	}
 
 	/// A literal, or an expression refused without looking inside.
-	fn simple(&mut self, view: View<'tree>, span: SourceSpan) -> Option<Value> {
+	fn simple(&mut self, view: View<'tree>, span: SourceSpan, wants: Wants) -> Option<Value> {
 		let refusal = match view {
-			View::Integer(literal) => return self.literal(literal, span),
+			View::Integer(_) | View::Float(_) | View::String(_) if self.parser_reported(span) => {
+				return None;
+			}
+			View::Integer(literal) => return self.literal(literal, span, wants),
+			View::Float(value) if value.is_finite() => return Some(Value::float(value, span)),
+			View::Float(_) => {
+				self.error(
+					codes::FLOAT_LITERAL_DOES_NOT_FIT,
+					"This literal is too large for a `Float`",
+					span,
+				);
+				return None;
+			}
 			View::Boolean(value) => {
 				let kind = ExpressionKind::Boolean(value);
 				let interval = Interval::exact(i128::from(value));
@@ -561,8 +623,6 @@ impl<'tree> Checker<'tree> {
 					Value::new(kind, Type::Boolean, span).with(Some(interval), Effects::NONE),
 				);
 			}
-			// a string the parser reported has no value
-			View::String(_) if self.parser_reported(span) => return None,
 			View::String(text) => {
 				return Some(Value::new(
 					ExpressionKind::String(text.to_string()),
@@ -641,9 +701,14 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
-	fn literal(&mut self, literal: IntegerLiteral, span: SourceSpan) -> Option<Value> {
-		if self.parser_reported(span) {
-			return None;
+	fn literal(
+		&mut self,
+		literal: IntegerLiteral,
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
+		if wants.value() == Wants::Type(Type::Float) {
+			return self.float_literal(literal.magnitude, literal.is_negative, span);
 		}
 		let native = Interval::bounds(Target::Native);
 		let Some(value) = literal
@@ -670,6 +735,45 @@ impl<'tree> Checker<'tree> {
 		let kind = ExpressionKind::Integer(value);
 		let value_type = Type::Integer(self.integer());
 		Some(Value::new(kind, value_type, span).with(Some(Interval::exact(value)), Effects::NONE))
+	}
+
+	/// An integer literal as a float: it adapts when its significant bits fit the significand.
+	/// The integer zero has no sign.
+	fn float_literal(
+		&mut self,
+		magnitude: u128,
+		is_negative: bool,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let sign = if is_negative && magnitude != 0 {
+			"-"
+		} else {
+			""
+		};
+		let bits = u128::BITS - magnitude.leading_zeros();
+		if bits > f64::MANTISSA_DIGITS + magnitude.trailing_zeros() {
+			self.error(
+				codes::FLOAT_LITERAL_DOES_NOT_FIT,
+				format!("A `Float` cannot represent {sign}{magnitude} exactly"),
+				span,
+			);
+			return None;
+		}
+		let value = magnitude as f64;
+		Some(Value::float(
+			if sign.is_empty() { value } else { -value },
+			span,
+		))
+	}
+
+	/// An integer literal beside a float is that float: `ratio * 2` multiplies by `2.0`.
+	fn adapted(&mut self, value: Value, other: Type) -> Option<Value> {
+		match value.expression.kind {
+			ExpressionKind::Integer(number) if other == Type::Float => {
+				self.float_literal(number.unsigned_abs(), number < 0, value.span())
+			}
+			_ => Some(value),
+		}
 	}
 
 	fn template(
@@ -748,20 +852,26 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		let operand = self.operand(body, operand, Wants::Operand)?;
-		if !matches!(operand.value_type(), Type::Integer(_)) {
-			self.not_a_number(&operand, "`-`");
-			return None;
-		}
-		let destination = self.destination(wants, &[&operand.expression], span)?;
-		let exact = known(operand.interval, operand.value_type());
-		let verdict = intervals::negate(exact, Interval::of(destination));
-		let (overflow, interval) = self.overflow(verdict, destination, span)?;
+		let (value_type, overflow, interval) = match operand.value_type() {
+			Type::Float => (Type::Float, Overflow::Impossible, None),
+			Type::Integer(_) => {
+				let destination = self.destination(wants, &[&operand.expression], span)?;
+				let exact = known(operand.interval, operand.value_type());
+				let verdict = intervals::negate(exact, Interval::of(destination));
+				let (overflow, interval) = self.overflow(verdict, destination, span)?;
+				(Type::Integer(destination), overflow, Some(interval))
+			}
+			_ => {
+				self.not_a_number(&operand, "-");
+				return None;
+			}
+		};
 		let effects = operand.effects;
 		let kind = ExpressionKind::Negate {
 			operand: Box::new(operand.expression),
 			overflow,
 		};
-		Some(Value::new(kind, Type::Integer(destination), span).with(Some(interval), effects))
+		Some(Value::new(kind, value_type, span).with(interval, effects))
 	}
 
 	/// The type an arithmetic result is checked against: the integer type expected, `Integer`
@@ -841,7 +951,7 @@ impl<'tree> Checker<'tree> {
 
 	fn not_a_number(&mut self, operand: &Value, operator: &str) {
 		let message = format!(
-			"{operator} works on integers, but this is {}",
+			"`{operator}` works on numbers, but this is {}",
 			self.describe(operand.value_type())
 		);
 		self.error(codes::NOT_NUMBER, message, operand.span());
@@ -911,8 +1021,39 @@ impl<'tree> Checker<'tree> {
 		None
 	}
 
-	/// `left operator right`, on two integers or, for `+`, on two strings. `wants` says what
-	/// the integer result is checked against.
+	fn mixed_numbers(&mut self, left: &Value, symbol: &str, right: &Value) {
+		let first = self.describe(left.value_type());
+		let second = self.describe(right.value_type());
+		let action = match symbol {
+			"*" => format!("multiply {first} by {second}"),
+			"/" => format!("divide {first} by {second}"),
+			"+" => format!("add {first} and {second}"),
+			"-" => format!("subtract {second} from {first}"),
+			"//" | "%%" | "**" => format!("use `{symbol}` on {first} and {second}"),
+			_ => format!("compare {first} with {second}"),
+		};
+		let converted = |value: &Value| {
+			let span = value.span();
+			let source = self.tree.source.get(span.start..span.end).unwrap_or("…");
+			if value.value_type() == Type::Float {
+				source.to_owned()
+			} else {
+				format!("Float({source})")
+			}
+		};
+		let message = format!(
+			"Cannot {action}: write `{} {symbol} {}`",
+			converted(left),
+			converted(right)
+		);
+		self.error(
+			codes::MIXED_NUMBERS,
+			message,
+			SourceSpan::new(left.span().start, right.span().end),
+		);
+	}
+
+	/// `left operator right`, on two numbers or, for `+`, on two strings.
 	pub fn binary(
 		&mut self,
 		body: &Body<'tree>,
@@ -921,62 +1062,21 @@ impl<'tree> Checker<'tree> {
 		right: Value,
 		wants: Wants,
 	) -> Option<Value> {
+		use ArithmeticOperator::*;
+		let mut left = self.adapted(left, right.value_type())?;
+		let mut right = self.adapted(right, left.value_type())?;
 		let span = SourceSpan::new(left.span().start, right.span().end);
 		let effects = left.effects.then(right.effects);
 		let (left_type, right_type) = (left.value_type(), right.value_type());
-		match (left_type, right_type, operator) {
-			(Type::Integer(_), Type::Integer(_), _) => {
-				self.prove_operand(body, operator, &right)?;
-				let operands = [&left.expression, &right.expression];
-				let destination = self.destination(wants, &operands, span)?;
-				let exact = intervals::arithmetic(
-					operator,
-					known(left.interval, left_type),
-					known(right.interval, right_type),
-				);
-				let verdict = intervals::verdict(exact, Interval::of(destination));
-				let (overflow, interval) = match body.offsets {
-					OffsetRule::Exact => (Overflow::Impossible, exact),
-					OffsetRule::MustFit if !matches!(verdict, Verdict::Impossible(_)) => {
-						self.error(
-							codes::PREDICATE_OVERFLOW,
-							"This operation can overflow, and a predicate must be exact: narrow its operands with an earlier test, like `i < length and i + 1 < length`",
-							span,
-						);
-						return None;
-					}
-					_ => self.overflow(verdict, destination, span)?,
-				};
-				// an offset is a fact only when its operation has no check (section 6.6)
-				let origin = match (overflow, operator) {
-					(Overflow::Impossible, ArithmeticOperator::Add) => left
-						.offset_by(right.constant())
-						.or_else(|| right.offset_by(left.constant())),
-					(Overflow::Impossible, ArithmeticOperator::Subtract) => {
-						left.offset_by(right.constant().map(|constant| -constant))
-					}
-					_ => None,
-				};
-				let kind = ExpressionKind::Arithmetic {
-					operator,
-					left: Box::new(left.expression),
-					right: Box::new(right.expression),
-					overflow,
-				};
-				let value_type = Type::Integer(destination);
-				let mut value = Value::new(kind, value_type, span).with(Some(interval), effects);
-				value.origin = origin;
-				Some(value)
-			}
-			(Type::String, Type::String, ArithmeticOperator::Add) => {
+		let (value_type, overflow, interval, origin) = match (left_type, right_type, operator) {
+			(Type::String, Type::String, Add) => {
 				let kind = ExpressionKind::Concatenate {
 					left: Box::new(left.expression),
 					right: Box::new(right.expression),
 				};
-				Some(Value::new(kind, Type::String, span).with(None, effects))
+				return Some(Value::new(kind, Type::String, span).with(None, effects));
 			}
-			(Type::String, _, ArithmeticOperator::Add)
-			| (_, Type::String, ArithmeticOperator::Add) => {
+			(Type::String, _, Add) | (_, Type::String, Add) => {
 				let other = if left_type == Type::String {
 					&right
 				} else {
@@ -990,26 +1090,84 @@ impl<'tree> Checker<'tree> {
 					),
 					other.span(),
 				);
-				None
+				return None;
+			}
+			(Type::Integer(_), Type::Integer(_), Divide)
+			| (Type::Float, Type::Float, Add | Subtract | Multiply | Divide) => {
+				left = left.into_float();
+				right = right.into_float();
+				(Type::Float, Overflow::Impossible, None, None)
+			}
+			(Type::Integer(_), Type::Integer(_), _) => {
+				let (destination, overflow, interval, origin) =
+					self.integer_arithmetic(body, operator, &left, &right, wants, span)?;
+				(Type::Integer(destination), overflow, Some(interval), origin)
+			}
+			(Type::Float, Type::Float, _) => {
+				self.later(
+					later("floor division, remainder or power on floats", 1),
+					span,
+				);
+				return None;
+			}
+			_ if left_type.is_number() && right_type.is_number() => {
+				self.mixed_numbers(&left, operator.symbol(), &right);
+				return None;
 			}
 			_ => {
-				let symbol = match operator {
-					ArithmeticOperator::Add => "`+`",
-					ArithmeticOperator::Subtract => "`-`",
-					ArithmeticOperator::Multiply => "`*`",
-					ArithmeticOperator::FloorDivide => "`//`",
-					ArithmeticOperator::FloorRemainder => "`%%`",
-					ArithmeticOperator::Power => "`**`",
-				};
-				let wrong = if matches!(left_type, Type::Integer(_)) {
-					&right
-				} else {
-					&left
-				};
-				self.not_a_number(wrong, symbol);
-				None
+				let wrong = if left_type.is_number() { &right } else { &left };
+				self.not_a_number(wrong, operator.symbol());
+				return None;
 			}
-		}
+		};
+		let kind = ExpressionKind::Arithmetic {
+			operator,
+			left: Box::new(left.expression),
+			right: Box::new(right.expression),
+			overflow,
+		};
+		let mut value = Value::new(kind, value_type, span).with(interval, effects);
+		value.origin = origin;
+		Some(value)
+	}
+
+	fn integer_arithmetic(
+		&mut self,
+		body: &Body,
+		operator: ArithmeticOperator,
+		left: &Value,
+		right: &Value,
+		wants: Wants,
+		span: SourceSpan,
+	) -> Option<(IntegerType, Overflow, Interval, Option<Origin>)> {
+		self.prove_operand(body, operator, right)?;
+		let operands = [&left.expression, &right.expression];
+		let destination = self.destination(wants, &operands, span)?;
+		let exact = intervals::arithmetic(operator, left.side().interval, right.side().interval);
+		let verdict = intervals::verdict(exact, Interval::of(destination));
+		let (overflow, interval) = match body.offsets {
+			OffsetRule::Exact => (Overflow::Impossible, exact),
+			OffsetRule::MustFit if !matches!(verdict, Verdict::Impossible(_)) => {
+				self.error(
+					codes::PREDICATE_OVERFLOW,
+					"This operation can overflow, and a predicate must be exact: narrow its operands with an earlier test, like `i < length and i + 1 < length`",
+					span,
+				);
+				return None;
+			}
+			_ => self.overflow(verdict, destination, span)?,
+		};
+		// an offset is a fact only when its operation has no check (section 6.6)
+		let origin = match (overflow, operator) {
+			(Overflow::Impossible, ArithmeticOperator::Add) => left
+				.offset_by(right.constant())
+				.or_else(|| right.offset_by(left.constant())),
+			(Overflow::Impossible, ArithmeticOperator::Subtract) => {
+				left.offset_by(right.constant().map(|constant| -constant))
+			}
+			_ => None,
+		};
+		Some((destination, overflow, interval, origin))
 	}
 
 	/// A chain of comparisons; `a == b` is a chain of one.
@@ -1032,7 +1190,14 @@ impl<'tree> Checker<'tree> {
 		operators: &[ComparisonOperator],
 		span: SourceSpan,
 	) -> Option<Value> {
-		let values = self.compared_operands(body, operands, operators)?;
+		let mut values = self.compared_operands(body, operands, operators)?;
+		// an integer literal in a chain of floats is a float
+		if values.iter().any(|value| value.value_type() == Type::Float) {
+			values = values
+				.into_iter()
+				.map(|value| self.adapted(value, Type::Float))
+				.collect::<Option<_>>()?;
+		}
 		let is_ordering = |operator: &ComparisonOperator| {
 			!matches!(
 				operator,
@@ -1063,20 +1228,28 @@ impl<'tree> Checker<'tree> {
 			}
 			if let Some(unordered) = values
 				.iter()
-				.find(|value| !matches!(value.value_type(), Type::Integer(_) | Type::String))
+				.find(|value| !value.value_type().is_number() && value.value_type() != Type::String)
 			{
 				let message = format!(
-					"{} has no order: only integers and strings are compared with `<`",
+					"{} has no order: only numbers and strings are compared with `<`",
 					self.describe(unordered.value_type())
 				);
 				self.error(codes::NOT_ORDERED, message, span);
 				return None;
 			}
 		}
-		if let Some(other) = values
-			.iter()
-			.find(|value| !comparable(value.value_type(), first_type) || first_type == Type::Void)
-		{
+		if let Some(position) = values.iter().position(|value| {
+			!comparable(value.value_type(), first_type) || first_type == Type::Void
+		}) {
+			let other = &values[position];
+			if first_type.is_number() && other.value_type().is_number() {
+				self.mixed_numbers(
+					&values[position - 1],
+					operators[position - 1].symbol(),
+					other,
+				);
+				return None;
+			}
 			let message = format!(
 				"This compares {} with {}: compare two values of the same type",
 				self.describe(first_type),
@@ -1124,13 +1297,13 @@ impl<'tree> Checker<'tree> {
 		let mut leaving = None;
 		let mut values: Vec<Option<Value>> = Vec::with_capacity(operands.len());
 		for (position, &operand) in operands.iter().enumerate() {
-			let previous = position
-				.checked_sub(2)
-				.and_then(|first| operators.get(first));
-			if let (Some(&operator), [.., Some(left), Some(right)]) = (previous, values.as_slice())
-				&& let Some(condition) = comparison_condition(left, operator, right)
-			{
-				body.split(&condition, true, &mut leaving);
+			if let [.., Some(left), Some(right)] = values.as_slice() {
+				if let Some(condition) = comparison_condition(left, operators[position - 2], right)
+				{
+					body.split(&condition, true, &mut leaving);
+				} else {
+					gather(&mut leaving, body.facts.clone());
+				}
 			}
 			values.push(self.operand(body, operand, Wants::Operand));
 		}

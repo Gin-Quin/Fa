@@ -1,0 +1,2 @@
+function half = () => 1 / 2
+console.log(0 < half() <= 1.0)

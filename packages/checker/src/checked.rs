@@ -73,6 +73,7 @@ pub struct Local {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
 	Integer(IntegerType),
+	Float,
 	Boolean,
 	String,
 	/// The type of an expression that gives no value.
@@ -83,6 +84,10 @@ pub enum Type {
 }
 
 impl Type {
+	pub fn is_number(self) -> bool {
+		matches!(self, Type::Integer(_) | Type::Float)
+	}
+
 	/// Whether a value of this type can exist: every type but `Void` and `Never`.
 	pub fn has_values(self) -> bool {
 		!matches!(self, Type::Void | Type::Never)
@@ -246,6 +251,9 @@ pub struct Expression {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExpressionKind {
 	Integer(i128),
+	/// The bits of a binary64 constant, preserving the sign of zero.
+	Float(u64),
+	ToFloat(Box<Expression>),
 	Boolean(bool),
 	String(String),
 	/// A string with expressions: each part becomes text in the written order, then they are
@@ -314,6 +322,7 @@ pub enum ArithmeticOperator {
 	Add,
 	Subtract,
 	Multiply,
+	Divide,
 	FloorDivide,
 	FloorRemainder,
 	Power,

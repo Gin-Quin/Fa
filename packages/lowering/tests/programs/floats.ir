@@ -1,0 +1,20 @@
+file "floats.fa"
+entry %entry
+
+function scale(x: Float64, count: Int53): Float64 {
+	local %0: Float64 = negate(x)
+	local %1: Float64 = add(%0, 2.0)
+	local %2: Float64 = to_float(count)
+	local %3: Float64 = multiply(%1, %2)
+	local %4: Float64 = subtract(%3, 0.5)
+	return %4
+}
+
+function %entry(): Void {
+	local ratio: Float64 = 3.0
+	local %0: Float64 = call scale(ratio, 4)
+	local result: Float64 = divide(%0, -0.0)
+	local %1: String = to_text(result)
+	local %2: String = concatenate("result ", %1)
+	call console.log(%2)
+}

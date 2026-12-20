@@ -1,0 +1,15 @@
+function divide = (divisor: Integer) => {
+	if Float(divisor) <= 0.0 {
+		return
+	} else {
+		console.log(1 // divisor) -- error: E-ERR-3
+	}
+	assert Float(divisor) != 0
+	console.log(1 // divisor) -- error: E-ERR-3
+	let nonzero = Float(divisor) != 0
+	if nonzero {
+		console.log(1 // divisor) -- error: E-ERR-3
+	}
+	while Float(divisor) == 0 { return }
+	console.log(1 // divisor) -- error: E-ERR-3
+}

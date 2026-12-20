@@ -1,0 +1,8 @@
+function test = (x: Float) => {
+	mutable divisor = 0
+	console.log(0.0 < x < do {
+		divisor = 1
+		2.0
+	})
+	console.log(1 // divisor) -- error: E-ERR-3
+}

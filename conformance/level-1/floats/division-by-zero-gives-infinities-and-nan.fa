@@ -1,0 +1,11 @@
+console.log(1 / 0, -1 / 0, 0 / 0, 1e308 * 2)
+-- prints: Infinity -Infinity NaN Infinity
+console.log(-0.0, 0.0, 1.0 / -0.0, 1.0 / 0.0)
+-- prints: 0 0 -Infinity Infinity
+let n = 0.0 / 0.0
+console.log(n != n, n < 1, n <= 1, n > 1, n >= 1)
+-- prints: true false false false false
+console.log("{n} {1 / 0} {-0.0}")
+-- prints: NaN Infinity 0
+console.log(0.0 / 0.0 == 0.0 / 0.0)
+-- prints: false

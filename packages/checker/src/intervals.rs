@@ -105,6 +105,7 @@ pub fn arithmetic(operator: ArithmeticOperator, left: Interval, right: Interval)
 			maximum: left.maximum - right.minimum,
 		},
 		ArithmeticOperator::Multiply => corners(left, right, |a, b| a * b),
+		ArithmeticOperator::Divide => unreachable!("true division always gives a float"),
 		ArithmeticOperator::FloorDivide | ArithmeticOperator::FloorRemainder => {
 			divide(operator, left, right)
 		}

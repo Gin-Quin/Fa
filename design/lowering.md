@@ -21,6 +21,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | An intermediate result | A temporary `%0`, `%1`, … of the type of its expression, numbered in the order of creation in the function, declared in the block that computes it |
 | A loop | A label `@0`, `@1`, … numbered in the order of the source in the function |
 | `Integer` | `Int53` for JavaScript, `Int64` for native code |
+| `Float`, `Float64` | `Float64` on both targets |
 | `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32` | The range of the same name |
 | `Integer<min = a, max = b>`, `Int8<…>`, … | `Integer<a, b>`; a bound not written is the bound of the type refined, so `Integer<min = 0>` is `Integer<0, 9007199254740991>` for JavaScript |
 | `Boolean`, `String`, no result, `Never` | `Boolean`, `String`, `Void`, `Never` |
@@ -39,6 +40,8 @@ Each expression becomes statements, then an operand that holds its value.
 | A value | None | The local |
 | `-a` | `local %0: Int53 = negate(a)` | `%0` |
 | `a + b`, `a - b`, `a * b` | `local %0: Int53 = add(a, b)` | `%0` |
+| `Float(a)` on an integer | `local %0: Float64 = to_float(a)` | `%0` |
+| `a / b` on floats | `local %0: Float64 = divide(a, b)` | `%0` |
 | `a // b` | `local %0: Int53 = floor_divide(a, b)` | `%0` |
 | `a %% b` | `local %0: Int53 = floor_remainder(a, b)` | `%0` |
 | `a ** b` | `local %0: Int53 = power(a, b)` | `%0` |
@@ -53,6 +56,8 @@ A call of a function of type `Never` is always a statement: the checked program 
 An arithmetic operation that the checker marks as possibly overflowing ends with `or stop "Name" at line:column`. The name is the type of the expression as the documentation writes it (`Integer`, `Int8`, `Integer<min = 0, max = 200>`). The place is the first character of the expression, both numbers counted from 1.
 
 The [proof of the divisor or exponent](checker.md#512-integer-division-remainder-and-power) leaves no test in the IR. The [average of two bytes](../packages/lowering/tests/programs/floor_divide.ir) and a [decimal digit](../packages/lowering/tests/programs/floor_remainder.ir) fit their destinations. The [square of a byte](../packages/lowering/tests/programs/power.ir) can overflow and carries `or stop`. The checker has already turned each compound assignment into an assignment of the same operation.
+
+**[Floats](checker.md#514-floats).** A literal that adapted to a float is already a float constant. Its bits preserve `-0.0`. The [arithmetic and template](../packages/lowering/tests/programs/floats.ir) use the same operations as for integers, with `Float64` locals and no `or stop`. A [comparison chain](../packages/lowering/tests/programs/float_chain.ir) uses the same conditional blocks. The checked operands of [integer division](../packages/lowering/tests/programs/divide.ir) each carry the conversion of `Float(integer)`, so each becomes a `to_float` in source order before the `divide`. A conversion of a float to itself leaves no operation.
 
 **An operand that a later operand assigns** is read into a temporary first. Only an `if`, a `do` or a `loop` used as a value can hold an assignment ([example](../packages/lowering/tests/programs/do_order.ir)), so the case is rare.
 

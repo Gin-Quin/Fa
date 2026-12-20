@@ -1,0 +1,2 @@
+function divide = (a: Int8, b: Integer): Float => a / b
+console.log(divide(22, 7), 1 / 0)

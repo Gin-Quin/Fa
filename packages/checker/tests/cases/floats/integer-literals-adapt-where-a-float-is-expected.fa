@@ -1,0 +1,9 @@
+function identity = (value: Float64): Float => value
+function one = (): Float => 1
+let large: Float = 9_007_199_254_740_992
+let larger: Float64 = 0x8000000000000000
+mutable ratio: Float = -3
+ratio = 4
+console.log(identity(2), one(), large, larger, 2 * ratio, ratio + 3)
+console.log(0 < ratio <= 5, 0 < 1 < ratio, ratio == 4, 9_007_199_254_740_991 == large)
+console.log(9007199254740991 + ratio, ratio / 9007199254740991)

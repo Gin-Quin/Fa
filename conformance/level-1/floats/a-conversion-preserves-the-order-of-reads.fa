@@ -1,0 +1,11 @@
+mutable value = 2
+console.log(value, Float(do {
+	value = 3
+	value
+}))
+-- prints: 2 3
+console.log(value / do {
+	value = 6
+	value
+})
+-- prints: 0.5

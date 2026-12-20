@@ -128,6 +128,7 @@ impl Builder<'_> {
 				let (minimum, maximum) = integer.range();
 				fa_ir::Type::Integer(Range::new(minimum, maximum))
 			}
+			Type::Float => fa_ir::Type::Float64,
 			Type::Boolean => fa_ir::Type::Boolean,
 			Type::String => fa_ir::Type::String,
 			Type::Void => fa_ir::Type::Void,
@@ -496,6 +497,10 @@ impl Builder<'_> {
 		}
 		let value = match &expression.kind {
 			Integer(number) => Value::Use(Operand::Constant(Constant::Integer(*number))),
+			Float(bits) => Value::Use(Operand::Constant(Constant::Float64(fa_ir::Float64::new(
+				f64::from_bits(*bits),
+			)))),
+			ToFloat(operand) => unary(UnaryOperator::ToFloat, self.operand(operand)),
 			Boolean(boolean) => Value::Use(Operand::Constant(Constant::Boolean(*boolean))),
 			String(text) => string(text),
 			Local(local) => Value::Use(Operand::Local(self.binding(*local))),
@@ -514,6 +519,7 @@ impl Builder<'_> {
 					ArithmeticOperator::Add => BinaryOperator::Add,
 					ArithmeticOperator::Subtract => BinaryOperator::Subtract,
 					ArithmeticOperator::Multiply => BinaryOperator::Multiply,
+					ArithmeticOperator::Divide => BinaryOperator::Divide,
 					ArithmeticOperator::FloorDivide => BinaryOperator::FloorDivide,
 					ArithmeticOperator::FloorRemainder => BinaryOperator::FloorRemainder,
 					ArithmeticOperator::Power => BinaryOperator::Power,

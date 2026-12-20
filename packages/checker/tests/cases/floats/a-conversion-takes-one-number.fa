@@ -1,0 +1,7 @@
+let size: UInt8 = 8
+let scaled = Float(size) * 0.25
+console.log(Float(scaled), Float64(3), Float(-0.0))
+let missing = Float() -- error: FN024
+let extra = Float(1, 2) -- error: FN025
+let text = Float("1") -- error: E-TYPE-1
+let nothing = Float(console.log()) -- error: E-TYPE-1

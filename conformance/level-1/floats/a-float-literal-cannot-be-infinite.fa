@@ -1,0 +1,1 @@
+let g = 1e400 -- error: E-NUM-8

@@ -67,6 +67,14 @@ fn integer_base(name: &str) -> Option<IntegerBase> {
 		.find(|base| base.name() == name)
 }
 
+/// Prelude types that can also be called as conversions.
+pub fn conversion_type(name: &str) -> Option<Type> {
+	match name {
+		"Float" | "Float64" => Some(Type::Float),
+		_ => None,
+	}
+}
+
 pub fn check(tree: &TypedSyntaxTree, target: Target) -> Checked {
 	let mut checker = Checker {
 		tree,
@@ -271,6 +279,9 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 		};
+		if let Some(value_type) = conversion_type(name) {
+			return Some(value_type);
+		}
 		if let Some(base) = integer_base(name) {
 			return Some(Type::Integer(base.whole(self.target)));
 		}
@@ -292,7 +303,9 @@ impl<'tree> Checker<'tree> {
 					Some(level) if level > 0 => self.later(later("this type", level), span),
 					_ => self.error(
 						codes::UNKNOWN_TYPE,
-						format!("`{name}` is not a type: use `Integer`, `Boolean` or `String`"),
+						format!(
+							"`{name}` is not a type: use `Integer`, `Float`, `Boolean` or `String`"
+						),
 						span,
 					),
 				}

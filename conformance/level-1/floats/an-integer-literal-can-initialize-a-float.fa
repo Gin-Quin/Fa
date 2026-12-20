@@ -1,4 +1,3 @@
--- brief: → `1.5`
 let explicitRatio: Float = 3
 console.log(explicitRatio / 2)
 -- prints: 1.5

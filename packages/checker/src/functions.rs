@@ -3,7 +3,7 @@
 
 use fa_parser::{Name, SourceSpan};
 
-use crate::check::{Checker, checked_body};
+use crate::check::{Checker, checked_body, conversion_type};
 use crate::checked::{Builtin, Callee, ExpressionKind, Function, FunctionId, Type};
 use crate::codes;
 use crate::contracts::Clause;
@@ -461,23 +461,31 @@ impl<'tree> Checker<'tree> {
 		arguments: &'tree [usize],
 	) -> Option<Value> {
 		let span = self.span(index);
+		if let View::Name(name) = syntax::view(self.tree, callee)
+			&& let Some(destination) = conversion_type(self.text(name))
+		{
+			return self.conversion(body, destination, arguments, span);
+		}
 		let callee = self.callee(body, callee);
 		let entry = match callee {
 			Some(Callee::Function(function)) => self.functions.get(function.0 as usize),
 			_ => None,
 		};
-		let signature = entry.and_then(|entry| entry.signature.as_ref());
-		let parameters: Vec<Type> = signature
+		let function_name = entry
+			.filter(|entry| entry.signature.is_some())
+			.map(|entry| entry.name);
+		let parameters: Vec<_> = entry
+			.and_then(|entry| entry.signature.as_ref())
 			.into_iter()
 			.flat_map(|signature| &signature.start.locals)
-			.filter_map(|parameter| parameter.value_type)
+			.filter_map(|parameter| Some((parameter.name, parameter.value_type?)))
 			.collect();
 		let mut values = Some(Vec::with_capacity(arguments.len()));
 		let mut effects = Effects::NONE;
 		for (position, &argument) in arguments.iter().enumerate() {
 			let wants = parameters
 				.get(position)
-				.map_or(Wants::Operand, |&expected| Wants::Type(expected));
+				.map_or(Wants::Operand, |&(_, expected)| Wants::Type(expected));
 			let value = self.argument(body, argument, wants, callee);
 			match (value, &mut values) {
 				(Some(value), Some(values)) => {
@@ -490,7 +498,9 @@ impl<'tree> Checker<'tree> {
 		let called = match callee? {
 			Callee::Builtin(_) => Some((Type::Void, CallFact::Result(None))),
 			Callee::Function(function) => {
-				self.function_call(function, span, arguments, body, values.as_deref())
+				let names = parameters.iter().map(|&(name, _)| name);
+				self.argument_count(function_name?, span, arguments, names)?;
+				self.function_call(function, span, body, values.as_deref())
 			}
 		};
 		let kind = ExpressionKind::Call {
@@ -502,6 +512,30 @@ impl<'tree> Checker<'tree> {
 			body.facts.never_reached();
 		}
 		Some(Value::new(kind, value_type, span).called(result, effects))
+	}
+
+	fn conversion(
+		&mut self,
+		body: &mut Body<'tree>,
+		destination: Type,
+		arguments: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		let name = self.type_name(destination);
+		self.argument_count(&name, span, arguments, ["value"].into_iter())?;
+		let value = self.argument(body, arguments[0], Wants::Operand, None)?;
+		match (destination, value.value_type()) {
+			(Type::Float, source) if source.is_number() => Some(value.into_float().at(span)),
+			_ => {
+				let source = self.describe(value.value_type());
+				self.error(
+					codes::TYPE_MISMATCH,
+					format!("Cannot convert {source} to `{name}`: expected a number"),
+					value.span(),
+				);
+				None
+			}
+		}
 	}
 
 	fn argument(
@@ -607,36 +641,41 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// Check the argument count, read the body if needed, then apply the signature to
-	/// the arguments. A refused function reports nothing more.
-	fn function_call(
+	fn argument_count<'name>(
 		&mut self,
-		function: FunctionId,
+		name: &str,
 		span: SourceSpan,
 		arguments: &[usize],
-		body: &mut Body<'tree>,
-		values: Option<&[Value]>,
-	) -> Option<(Type, CallFact)> {
-		let entry = self.functions.get(function.0 as usize)?;
-		let name = entry.name;
-		let signature = entry.signature.as_ref()?;
-		let parameters = &signature.start.locals;
+		mut parameters: impl ExactSizeIterator<Item = &'name str>,
+	) -> Option<()> {
 		let count = parameters.len();
-		if let Some(parameter) = parameters.get(arguments.len()) {
-			let missing = parameter.name;
+		if let Some(missing) = parameters.nth(arguments.len()) {
 			let message = format!("`{name}` needs an argument for `{missing}`: add it to the call");
 			self.error(codes::MISSING_ARGUMENT, message, span);
 			return None;
 		}
 		if let Some(&extra) = arguments.get(count) {
-			let extra_span = self.span(extra);
+			let noun = if count == 1 { "argument" } else { "arguments" };
 			self.error(
 				codes::TOO_MANY_ARGUMENTS,
-				format!("`{name}` takes {count} arguments: remove this one"),
-				extra_span,
+				format!("`{name}` takes {count} {noun}: remove this one"),
+				self.span(extra),
 			);
 			return None;
 		}
+		Some(())
+	}
+
+	/// Read the body if needed, then apply the signature to the arguments.
+	fn function_call(
+		&mut self,
+		function: FunctionId,
+		span: SourceSpan,
+		body: &mut Body<'tree>,
+		values: Option<&[Value]>,
+	) -> Option<(Type, CallFact)> {
+		let entry = self.functions.get(function.0 as usize)?;
+		let name = entry.name;
 		if (entry.is_inferred || entry.is_predicate) && !entry.is_checked {
 			// A chain of bodies checked on demand nests like code. Only an inferred
 			// result can be replaced by a written type.

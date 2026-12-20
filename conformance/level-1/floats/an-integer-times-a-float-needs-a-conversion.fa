@@ -1,0 +1,3 @@
+let count = 3
+let ratio = 0.5
+let r = count * ratio -- error: E-NUM-11

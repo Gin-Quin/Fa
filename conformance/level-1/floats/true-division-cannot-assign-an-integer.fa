@@ -1,0 +1,2 @@
+mutable count = 10
+count /= 4 -- error: E-TYPE-1

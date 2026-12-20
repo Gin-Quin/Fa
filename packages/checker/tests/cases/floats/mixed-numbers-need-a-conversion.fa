@@ -1,0 +1,9 @@
+let count = 3
+let ratio = 0.5
+let product = count * ratio -- error: E-NUM-11
+let quotient = ratio / count -- error: E-NUM-11
+let sum = 1.0 + count -- error: E-NUM-11
+let equal = count == ratio -- error: E-NUM-11
+let ordered = ratio <= count -- error: E-NUM-11
+let text = "ratio" + ratio -- error: E-STR-7
+let bad = ratio - false -- error: E-NUM-18

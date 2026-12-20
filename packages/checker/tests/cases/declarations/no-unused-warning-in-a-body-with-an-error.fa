@@ -1,4 +1,4 @@
-function half = (x: Integer) => x / 2 -- error: E-LEVEL-1
+function half = (x: Integer) => x / 2
 function add = () => {
 	mutable x = 0
 	x += missing -- error: E-DECL-1

@@ -37,6 +37,7 @@ pub struct ForRange {
 
 pub enum View<'tree> {
 	Integer(IntegerLiteral),
+	Float(f64),
 	Boolean(bool),
 	String(&'tree str),
 	Template(&'tree [StringPart]),
@@ -169,6 +170,7 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 	let index = ungrouped(tree, index);
 	match node(tree, index) {
 		Node::Integer(literal) => View::Integer(*literal),
+		Node::Number(value) => View::Float(*value),
 		Node::Boolean(value) => View::Boolean(*value),
 		Node::StringLiteral(text) => View::String(text),
 		Node::StringTemplate { parts } => View::Template(parts),
@@ -182,6 +184,7 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 		Node::Add { operands } => arithmetic(ArithmeticOperator::Add, operands),
 		Node::Subtract { operands } => arithmetic(ArithmeticOperator::Subtract, operands),
 		Node::Multiply { operands } => arithmetic(ArithmeticOperator::Multiply, operands),
+		Node::Divide { operands } => arithmetic(ArithmeticOperator::Divide, operands),
 		Node::IntegerDivide { operands } => arithmetic(ArithmeticOperator::FloorDivide, operands),
 		Node::Remainder { operands } => arithmetic(ArithmeticOperator::FloorRemainder, operands),
 		Node::Power { operands } => arithmetic(ArithmeticOperator::Power, operands),
@@ -555,10 +558,8 @@ const CONTRACT_CLAUSE: &str = "a contract clause (`where`, `ensures`)";
 /// The construct of a node that level 0 does not accept.
 fn later_construct(node: &Node) -> Later {
 	match node {
-		Node::Number(_) => later("a float", 1),
 		Node::BigInteger(_) => later("a big integer", 1),
 		Node::Percentage { .. } => later("a percentage", 1),
-		Node::Divide { .. } => later("`/`", 1),
 		Node::List { .. } => later("an array", 1),
 		Node::Tuple { .. } | Node::TuplePattern { .. } => later("a tuple", 1),
 		Node::Members { .. } | Node::MemberIndex { .. } => later("an object", 1),

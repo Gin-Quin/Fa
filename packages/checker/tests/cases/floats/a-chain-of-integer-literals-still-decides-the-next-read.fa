@@ -1,0 +1,11 @@
+mutable number = 0
+console.log(0 < 1 < do {
+	number = 1
+	2
+})
+let positive: Integer<min = 1> = number
+console.log(1 < 0 < do {
+	number = 0
+	1
+})
+let stillPositive: Integer<min = 1> = number

@@ -1,0 +1,9 @@
+function scale = (x: Float, count: Integer): Float64 => -x * Float(count) + 2
+mutable value = scale(0.5, 3)
+value -= 0.25
+value *= 5
+value /= 2
+console.log(value, value - 1, Float(value))
+-- prints: 0.625 -0.375 0.625
+console.error("value {value}")
+-- stderr: value 0.625

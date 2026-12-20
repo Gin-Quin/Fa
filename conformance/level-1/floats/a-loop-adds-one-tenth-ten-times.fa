@@ -1,0 +1,6 @@
+mutable sum = 0.0
+for 0..10 {
+	sum += 0.1
+}
+console.log(sum)
+-- prints: 0.9999999999999999

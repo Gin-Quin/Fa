@@ -1,0 +1,17 @@
+file "divide.fa"
+entry %entry
+
+function divide(a: Int8, b: Int53): Float64 {
+	local %0: Float64 = to_float(a)
+	local %1: Float64 = to_float(b)
+	local %2: Float64 = divide(%0, %1)
+	return %2
+}
+
+function %entry(): Void {
+	local %0: Float64 = call divide(22, 7)
+	local %1: Float64 = to_float(1)
+	local %2: Float64 = to_float(0)
+	local %3: Float64 = divide(%1, %2)
+	call console.log(%0, %3)
+}

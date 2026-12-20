@@ -129,9 +129,11 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-LOOP-12` | `break` or `continue` outside a loop. | Documented |
 | `E-LOOP-14` | `break` followed by a name that is not a value, a function nor a name of the prelude: a label. | Documented |
 | `E-NUM-7` | An integer literal outside −2^63 to 2^63 − 1. | Documented |
+| `E-NUM-8` | A float literal that rounds to infinity, or an integer literal that the expected float type cannot represent exactly. | Documented |
 | `E-NUM-10` | An operation whose result is always outside −2^63 to 2^63 − 1. | Documented |
+| `E-NUM-11` | Arithmetic or a comparison between an integer and a float after literals adapt. | Documented |
 | `E-NUM-12` | A divisor that is always zero or an exponent that is always negative. | Documented |
-| `E-NUM-18` | `-`, `*`, `//`, `%%`, `**`, prefix `-`, or `+` without a string, on a value that is not an integer. | Documented |
+| `E-NUM-18` | Arithmetic on a value that is not a number, except `+` with a string. | Documented |
 | `E-NUM-19` | On JavaScript, a literal or a result always outside ±(2^53 − 1) but inside the range of its type on native code. | Documented |
 | `E-OBJ-5` | A member of `console` other than `log` and `error`. | Documented |
 | `E-RNG-3` | A range without a start as the iterable of a `for`. | Decided |
@@ -495,7 +497,7 @@ The documentation is [arithmetic](../documentation/operations/arithmetic.md#divi
 
 **Known limits.** `if d < 0 or d > 0` does not prove `d != 0`: a remembered condition is matched as written ([section 5.9](#59-a-test-that-the-facts-remember)), and this `or` is not written as the negation of an equality. Each side alone proves it through the interval. In code that is never reached the proof is still asked, as for a value that does not fit ([section 5.2](#52-facts-in-branches)): only a `where` is taken as proved there.
 
-**Still missing.** Floats and `/` (slice 6), handling or propagating errors (slices 15 and 16), the methods of integers, `BigInt` and percentages.
+**Still missing.** Handling or propagating errors (slices 15 and 16), the methods of integers, `BigInt` and percentages. For floats and `/`, see [section 5.14](#514-floats).
 
 ### 5.13 `Never`
 
@@ -532,6 +534,43 @@ With `fail` of type `Never`, `if i < 0 { fail() }` leaves `i >= 0` to the code a
 - **A `while true` completes for the rule of dead code** ([section 2.4](#24-decided-for-level-0)), so a body that ends with one is not `Never`: write `loop`.
 
 **Still missing.** A jump or a call of type `Never` used as an operand (`1 + return`, `let x = fail()`, `return fail()`), `Never` in a union or as the type of a value, an empty range as `Never`, and `throw`.
+
+### 5.14 Floats
+
+The documentation is [numbers](../documentation/values/numbers.md#floats) and [arithmetic](../documentation/operations/arithmetic.md#division). The engines share the rules of [binary64](intermediate-representation.md#binary64).
+
+**Accepted.**
+
+| Expression | Result |
+| --- | --- |
+| `0.5`, `1e6`, `-0.0`, `let x: Float64 = 2` | A `Float` constant |
+| `-x`, `x + 1`, `2 - x`, `x * y`, `x / y` on floats | A `Float`, with no overflow check |
+| `22 / 7` | `Float(22) / Float(7)` |
+| `0 < x <= 1` | A `Boolean`. The middle operand is read once |
+| `Float(count)` | The nearest `Float` to the integer |
+
+**The checked program.** `ExpressionKind::Float` holds the bits of the constant so the two zeros stay distinct. The parser has already rounded a decimal with a point or an exponent. For an integer literal, the bits from the highest to the lowest set bit must fit the 53 bits of the significand. Where a type expects a float (a declaration, a parameter, a result), this test replaces the bounds of `Integer`: even on JavaScript, 2^53 fits a `Float` exactly and 2^53 + 1 does not. Beside a float operand, the literal is checked as an integer first, then `Checker::adapted` makes it the float: in an operation it takes the kind of the other operand, and in a chain of comparisons that holds a float every integer literal is a float. The integer zero has no sign, so `-0` adapts to `0.0`.
+
+`Value::into_float` gives the same `ToFloat` for an explicit conversion and for each integer operand of `/`. The rest uses the ordinary arithmetic, comparisons, templates, calls and assignments. A compound assignment checks the type of the result against the place that receives it.
+
+**The facts.** [`Interval::of_type`](../packages/checker/src/intervals.rs) gives a float no interval. So `comparison_condition` gives no bound, as for strings. Both paths remain open, including the path that skips the rest of a chain. A saved Boolean can have a known truth value without stating anything about the floats. With NaN, both `a < b` and `a >= b` are false.
+
+**Decided by Fable on 2026-12-20.**
+
+- **One type.** Both `Float` and `Float64` name it. Messages say `Float`. `Float32` keeps `E-LEVEL-1`.
+- **Literals.** A decimal with a point or exponent gives the nearest float. An integer literal adapts exactly at a written type, parameter, result, arithmetic operand or comparison operand. A literal that overflows or an inexact adaptation gets `E-NUM-8`. A float literal never adapts to an integer.
+- **Two kinds.** Mixing kinds in arithmetic or a comparison gets `E-NUM-11` with the conversion to write, like `Float(count) * ratio`.
+- **Operations.** Accept the operations above and their compound assignments. Division never throws, even at zero. Integer `/=` gets `E-TYPE-1` because the quotient is a float. Float `//`, `%%` and `**` keep `E-LEVEL-1`.
+- **Comparisons.** All six follow IEEE 754. A chain is the `and` of its links. No branch, loop, `assert` or saved test learns a float bound or decides a float comparison. Comparing floats in a clause or predicate gets `E-CONTRACT-2`.
+- **Conversion.** A type of the prelude can name a conversion with one argument. Only `Float` is callable so far. It rounds an integer and leaves a float unchanged.
+- **Printing.** Both console calls and templates give the [text of the IR](intermediate-representation.md#25-values), including `0` for both zeros. A string plus a float gets `E-STR-7`.
+- **Other uses.** Ranges and `for` still take integers. A float has no range, constant member or method at this slice.
+
+**Decided while building it.** The alias `Float64` names the same conversion. A conversion checks its argument as an operand, so an integer it converts must fit the target's `Integer`. A literal adapts after its operands are checked, never by reading ahead: the first version checked the operand after a leading literal before the literal, and had to save and restore the facts of a chain around it.
+
+**Known limits.** Beside a float operand, an integer literal beyond the range of `Integer` on the target (2^53 on JavaScript) is refused as an integer (`E-NUM-19`, `E-NUM-7`) where the documentation lets it adapt: `ratio * 9007199254740992` is written `ratio * 9007199254740992.0`.
+
+**Still missing.** `Float32`, float floor division, remainder and power, constants like `Float.maxValue` and methods like `isNaN()` (slice 6c).
 
 ## 6. Facts and contracts
 
@@ -578,7 +617,7 @@ A question that the facts leave unknown has the answer its rule gives, and the f
 | Expression | Besides its type |
 | --- | --- |
 | An integer | Its interval, as since level 0. When it is a place plus a constant computed exactly (`i`, `i + 1`), the value that the place names and the constant too. |
-| A Boolean | Its **condition**: the bounds of a comparison, `not`, `and`, `or` of conditions, or else the bound “it is 1” on its own value, which decides a literal and says nothing of a call or of a comparison of strings. |
+| A Boolean | Its **condition**: the bounds of a comparison, `not`, `and`, `or` of conditions, or else the bound “it is 1” on its own value, which decides a literal and says nothing of a call or of a comparison of strings or floats. |
 
 A comparison is one or two bounds: `a == b` is `a − b <= 0 and b − a <= 0`, and `a != b` is its negation. A side that is not a value plus a constant counts by its interval. A Boolean compared with one that is a constant, `true` or `false`, is the condition of the other side or its negation: `positive(a) == false` says what `not positive(a)` says, where the two sides alone would lose the test.
 

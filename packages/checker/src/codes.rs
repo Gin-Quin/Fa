@@ -70,8 +70,12 @@ pub const LABELED_BREAK: &str = "E-LOOP-14";
 pub const LITERAL_DOES_NOT_FIT: &str = "E-NUM-6";
 /// An integer literal outside the bounds of `Integer`.
 pub const LITERAL_TOO_LARGE: &str = "E-NUM-7";
+/// A float literal that overflows, or an integer literal that loses precision.
+pub const FLOAT_LITERAL_DOES_NOT_FIT: &str = "E-NUM-8";
 /// An arithmetic result that is always outside the range of its type.
 pub const CERTAIN_OVERFLOW: &str = "E-NUM-10";
+/// An operation or comparison between numbers of different kinds.
+pub const MIXED_NUMBERS: &str = "E-NUM-11";
 /// A divisor known to be zero or an exponent known to be negative.
 pub const INVALID_OPERAND: &str = "E-NUM-12";
 /// A ranged integer type whose bounds are wrong.

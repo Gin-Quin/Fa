@@ -1,0 +1,8 @@
+function read = (x: Float): Float => {
+	console.log(x)
+	return x
+}
+console.log(0 < read(0.5) <= 1, 1 > read(2) >= read(3))
+-- prints: 0.5
+-- prints: 2
+-- prints: true false

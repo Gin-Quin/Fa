@@ -32,7 +32,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 5 | `do` blocks, `loop` as a value, `break` with a value | Nothing | Landed on 2026-12-20 ([section 5.11](../checker.md#511-do-blocks-and-loop-as-a-value)) |
 | 5b | `Never`: as a written type, a call that never returns, a jump used as an operand (`1 + return`) | `Never` as a result type: a call of it ends its path | Landed on 2026-12-20 ([section 5.13](../checker.md#513-never)): `Never` as the result of a function, written or given by a body that is an expression, and its calls. A jump or a call used as an operand keeps `E-LEVEL-1` |
 | 6a | `Float` in the IR and the engines | `Float64`, float constants, `divide` and `to_float` | Landed on 2026-12-20 |
-| 6b | `Float` in the checker and the lowering: literals, `+ - * /`, comparisons, `Float(integer)`, printing | Nothing | |
+| 6b | `Float` in the checker and the lowering: literals, `+ - * /`, comparisons, `Float(integer)`, printing | Nothing | Implemented on 2026-12-20 ([section 5.14](../checker.md#514-floats)) |
 | 6c | `Float32`, float `//` `%%` `**`, constants and methods of floats | `Float32` and further float operations | |
 | 7 | Integer `//`, `%%`, `**` with a proven divisor and exponent | Three operations with `or stop` | Landed on 2026-12-20 ([section 5.12](../checker.md#512-integer-division-remainder-and-power)) |
 | 8 | Optionals: `T?`, `none`, `is none`, `??`, narrowing | Optional values | |

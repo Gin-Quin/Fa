@@ -1,0 +1,18 @@
+file "float_chain.fa"
+entry %entry
+
+function half(): Float64 {
+	local %0: Float64 = to_float(1)
+	local %1: Float64 = to_float(2)
+	local %2: Float64 = divide(%0, %1)
+	return %2
+}
+
+function %entry(): Void {
+	local %0: Float64 = call half()
+	local %1: Boolean = less(0.0, %0)
+	if %1 {
+		%1 = less_or_equal(%0, 1.0)
+	}
+	call console.log(%1)
+}

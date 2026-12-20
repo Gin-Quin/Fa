@@ -1,0 +1,4 @@
+function scale = (x: Float, count: Integer): Float => (-x + 2) * Float(count) - 0.5
+let ratio: Float64 = 3
+let result = scale(ratio, 4) / -0.0
+console.log("result {result}")

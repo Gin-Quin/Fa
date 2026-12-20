@@ -1,0 +1,5 @@
+let huge = 1e400 -- error: E-NUM-8
+let inexact: Float = 9007199254740993 -- error: E-NUM-8
+function identity = (value: Float): Float => value
+function result = (): Float => 9007199254740993 -- error: E-NUM-8
+let argument = identity(9007199254740993) -- error: E-NUM-8

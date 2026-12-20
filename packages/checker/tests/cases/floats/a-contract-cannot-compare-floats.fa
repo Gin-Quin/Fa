@@ -1,0 +1,3 @@
+function positive = (x: Float) where x > 0 => x -- error: E-CONTRACT-2
+function half = (x: Float): Float ensures result < 1.0 => x / 2 -- error: E-CONTRACT-2
+predicate small = (x: Float) => x < 1 -- error: E-CONTRACT-2

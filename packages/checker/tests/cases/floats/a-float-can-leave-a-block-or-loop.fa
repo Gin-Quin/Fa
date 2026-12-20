@@ -1,0 +1,11 @@
+function choose = (ready: Boolean, ratio: Float): Float64 => {
+	let value = if ready { ratio } else { -ratio }
+	let offset = do { value + 1.5 }
+	return loop { break offset / 2 }
+}
+mutable total = choose(true, 0.5)
+total += 1
+total -= 0.125
+total *= 2
+total /= 4
+console.error("total {total}", total)

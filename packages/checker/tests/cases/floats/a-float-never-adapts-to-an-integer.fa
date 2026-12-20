@@ -1,0 +1,7 @@
+let whole: Integer = 2.0 -- error: E-TYPE-1
+let million: Int32 = 1e6 -- error: E-TYPE-1
+mutable count = 4
+count /= 2 -- error: E-TYPE-1
+for i in 0..1.0 { -- error: E-TYPE-1
+	console.log(i)
+}

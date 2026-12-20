@@ -591,25 +591,19 @@ fn assignment<'tree>(
 	let local = assigned_local(checker, body, target);
 	let local_type = local.and_then(|local| body.local(local)?.value_type);
 	let operator = operator.map(|operator| compound_operator(checker, index, operator));
-	let wants = match (operator, local_type) {
-		(Some(_), _) => Wants::Operand,
-		(None, Some(local_type)) => Wants::Type(local_type),
-		_ => Wants::Value,
-	};
-	// `a += b` reads `a` before `b`
-	let span = checker.span(target);
-	let current = match (operator, local) {
-		(Some(_), Some(local)) => checker.local_value(body, local, span),
-		_ => None,
-	};
-	let value = checker.operand(body, value, wants);
-	let (local, value, local_type) = (local?, value?, local_type?);
+	let wants = local_type.map_or(Wants::Value, Wants::Type);
 	let value = match operator {
-		None => value,
+		None => checker.operand(body, value, wants)?,
 		Some(operator) => {
-			checker.binary(body, operator?, current?, value, Wants::Type(local_type))?
+			// `a += b` reads `a` before `b`.
+			let current =
+				local.and_then(|local| checker.local_value(body, local, checker.span(target)));
+			let right = checker.operand(body, value, Wants::Operand)?;
+			let result = checker.binary(body, operator?, current?, right, wants)?;
+			checker.typed(body, result, wants, false)?
 		}
 	};
+	let local = local?;
 	let side = value.saved(&mut body.facts);
 	body.facts.assign(local, side);
 	let effects = value.effects.then(AN_EFFECT);
@@ -634,7 +628,7 @@ fn compound_operator(
 		CompoundOperator::IntegerDivide => return Some(ArithmeticOperator::FloorDivide),
 		CompoundOperator::Remainder => return Some(ArithmeticOperator::FloorRemainder),
 		CompoundOperator::Power => return Some(ArithmeticOperator::Power),
-		CompoundOperator::Divide => "`/=`",
+		CompoundOperator::Divide => return Some(ArithmeticOperator::Divide),
 		CompoundOperator::Update => "`.=`",
 	};
 	checker.later(later(construct, 1), checker.span(index));

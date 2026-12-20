@@ -1,0 +1,12 @@
+type StorageError = Errors { Full }
+function save = (score: Integer) throws StorageError => {
+	if score > 100 {
+		throw StorageError.Full
+	}
+	console.log("saved", score)
+}
+function saveAll = () throws StorageError => {
+	try save(1)
+	try save(2)
+}
+try saveAll()

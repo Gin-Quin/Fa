@@ -1,0 +1,17 @@
+type Failure = Errors { Bad }
+-- a call met while the errors are inferred reads none, so `try` sees nothing to cover
+function first = (count: Integer): Integer => -- error: EFF020
+	if count > 0 {
+		try second(count - 1) -- warning: W-ERR-1
+	} else {
+		throw Failure.Bad
+	}
+function second = (count: Integer): Integer => first(count)
+function itself = (count: Integer): Integer => -- error: EFF020
+	if count > 0 {
+		try itself(count - 1) -- warning: W-ERR-1
+	} else {
+		throw Failure.Bad
+	}
+-- a written `throws` ends the inference
+function written = (count: Integer): Integer throws Failure => if count > 0 { try written(count - 1) } else { throw Failure.Bad }

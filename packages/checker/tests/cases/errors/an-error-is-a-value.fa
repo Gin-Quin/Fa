@@ -1,0 +1,15 @@
+type ApiError = Errors { Timeout = { duration: Integer }, Offline }
+function describe = (error: ApiError): String => when error is {
+	ApiError.Timeout as timeout => "timeout after {timeout.duration}"
+	ApiError.Offline => "offline"
+}
+function rethrow = (error: ApiError) throws ApiError => {
+	throw error
+}
+let stored: ApiError = ApiError.Timeout { duration = 30 }
+mutable last = stored
+last = ApiError.Offline
+let same = last == ApiError.Offline
+let pair = (stored, last)
+console.log(describe(stored), same, pair, "{last}")
+try rethrow(last)

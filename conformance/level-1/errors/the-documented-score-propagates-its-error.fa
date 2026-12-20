@@ -1,0 +1,31 @@
+-- documentation/values/errors.md, "Throwing errors" and "Propagating errors with `try`", with
+-- the status of the request as a parameter
+type ApiError = Errors {
+	AuthenticationError = {
+		userId: String?
+	}
+	TimeoutError = {
+		duration: Integer
+	}
+	NetworkError = {
+		message: String
+	}
+}
+
+function loadScore = (status: Integer): Integer throws ApiError.AuthenticationError => {
+	if status == 401 {
+		throw ApiError.AuthenticationError { userId = none }
+	}
+	return 42
+}
+
+function printScore = (status: Integer) throws ApiError.AuthenticationError => {
+	let score = try loadScore(status)
+	console.log("Your score is: {score}")
+}
+
+try printScore(200)
+try printScore(401)
+-- prints: Your score is: 42
+-- exit: 1
+-- stderr: error: ApiError.AuthenticationError { userId = none }

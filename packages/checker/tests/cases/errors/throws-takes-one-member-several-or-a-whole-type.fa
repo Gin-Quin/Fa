@@ -1,0 +1,34 @@
+type ApiError = Errors { Authentication, Timeout = { duration: Integer } }
+type StorageError = Errors { NotFound, Full }
+function one = (fail: Boolean): Integer throws ApiError.Authentication => {
+	if fail {
+		throw ApiError.Authentication
+	}
+	1
+}
+function several = (code: Integer) throws ApiError.Timeout | StorageError.NotFound => {
+	if code == 1 {
+		throw ApiError.Timeout { duration = 30 }
+	}
+	if code == 2 {
+		throw StorageError.NotFound
+	}
+	console.log("saved")
+}
+function whole = (code: Integer): Integer throws ApiError => {
+	if code == 1 {
+		throw ApiError.Authentication
+	}
+	if code == 2 {
+		throw ApiError.Timeout { duration = code }
+	}
+	code
+}
+-- the same type, written member by member
+function members = (code: Integer): Integer throws ApiError.Timeout | ApiError.Authentication => {
+	try whole(code)
+}
+let value = try one(false)
+try several(0)
+let total = try members(value)
+console.log(total)

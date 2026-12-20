@@ -1,0 +1,6 @@
+type Shape = Union { Circle, Square }
+type Failure = Errors { Bad }
+function text = (): Integer throws String => 1 -- error: EF020
+function member = (): Integer throws Shape.Circle => 1 -- error: EF020
+function mixed = (): Integer throws Failure | Shape => 1 -- error: EF020
+function unknown = (): Integer throws Missing => 1 -- error: TY007

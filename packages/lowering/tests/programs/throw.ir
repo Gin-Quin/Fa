@@ -1,0 +1,27 @@
+file "throw.fa"
+entry %entry
+
+function check(value: Int53): Int53 throws Failure.Negative({ value: Int53 }) | Failure.TooLarge {
+	local %0: Boolean = less(value, 0)
+	if %0 {
+		local %1: { value: Int53 } = record(value)
+		local %2: Failure.Negative({ value: Int53 }) = tag(Failure.Negative, %1)
+		throw %2
+	}
+	local %3: Boolean = greater(value, 100)
+	if %3 {
+		local %4: Failure.TooLarge = tag(Failure.TooLarge)
+		throw %4
+	}
+	return value
+}
+
+function fail(): Never throws Failure.TooLarge {
+	local %0: Failure.TooLarge = tag(Failure.TooLarge)
+	throw %0
+}
+
+function %entry(): Void throws Failure.Negative({ value: Int53 }) | Failure.TooLarge {
+	local %0: Int53 = call check(5)
+	call console.log(%0)
+}

@@ -1,0 +1,5 @@
+type E = Errors { Boom }
+function f = (): Integer throws E => throw E.Boom
+let v = try f()
+-- exit: 1
+-- stderr: error: E.Boom

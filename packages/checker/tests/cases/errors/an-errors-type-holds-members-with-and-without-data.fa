@@ -1,0 +1,15 @@
+type ApiError = Errors {
+	AuthenticationError = {
+		userId: String?
+	}
+	TimeoutError = {
+		duration: Integer
+	}
+	NetworkError
+}
+type Single = Errors { Boom }
+let timeout = ApiError.TimeoutError { duration = 30 }
+let authentication: ApiError = ApiError.AuthenticationError { userId = none }
+let network: ApiError.NetworkError = ApiError.NetworkError
+let boom: Single = Single.Boom
+console.log(timeout, authentication, network, boom)

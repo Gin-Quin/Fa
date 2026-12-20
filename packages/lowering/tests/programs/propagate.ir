@@ -1,0 +1,41 @@
+file "propagate.fa"
+entry %entry
+
+function read(path: String): String throws Failure.Missing {
+	local %0: Boolean = equal(path, "")
+	if %0 {
+		local %1: Failure.Missing = tag(Failure.Missing)
+		throw %1
+	}
+	return "12"
+}
+
+function parse(text: String): Int53 throws Failure.Malformed({ text: String }) {
+	local %0: Boolean = equal(text, "")
+	if %0 {
+		local %1: { text: String } = record(text)
+		local %2: Failure.Malformed({ text: String }) = tag(Failure.Malformed, %1)
+		throw %2
+	}
+	return 12
+}
+
+function load(path: String): Int53 throws Failure.Malformed({ text: String }) | Failure.Missing {
+	local %0: String = call read(path)
+	local value: Int53 = call parse(%0)
+	local total: Int53 = 1
+	local %1: Int53 = call parse("3")
+	total = add(%1, value) or stop "Integer" at 17:14
+	return total
+}
+
+function twice(path: String): Int53 throws Failure.Malformed({ text: String }) | Failure.Missing {
+	local %0: Int53 = call load(path)
+	local %1: Int53 = multiply(%0, 2) or stop "Integer" at 20:40
+	return %1
+}
+
+function %entry(): Void throws Failure.Malformed({ text: String }) | Failure.Missing {
+	local %0: Int53 = call twice("a")
+	call console.log(%0)
+}

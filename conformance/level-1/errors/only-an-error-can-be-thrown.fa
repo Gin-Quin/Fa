@@ -1,0 +1,3 @@
+function f = () => {
+	throw 5 -- error: E-ERR-1
+}

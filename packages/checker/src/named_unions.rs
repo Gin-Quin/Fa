@@ -20,7 +20,7 @@ impl Checker<'_> {
 		None
 	}
 
-	pub fn named_union(&mut self, name: Name, items: &[usize]) -> Option<Type> {
+	pub fn named_union(&mut self, name: Name, items: &[usize], are_errors: bool) -> Option<Type> {
 		if items.is_empty() {
 			self.error(
 				codes::TYPE_MISMATCH,
@@ -61,7 +61,10 @@ impl Checker<'_> {
 			};
 			members.push((text.to_owned(), data));
 		}
-		Some(self.types.add_named_union(self.text(name), members))
+		Some(
+			self.types
+				.add_named_union(self.text(name), members, are_errors),
+		)
 	}
 
 	pub fn union_member(

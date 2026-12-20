@@ -1,0 +1,43 @@
+type Failure = Errors { Negative = { value: Integer }, TooLarge, Empty }
+function inBranch = (value: Integer): Integer throws Failure.Negative => {
+	if value < 0 {
+		throw Failure.Negative { value }
+	}
+	value
+}
+function inLoop = (limit: Integer) throws Failure.TooLarge => {
+	for count in 0..limit {
+		if count > 3 {
+			throw Failure.TooLarge
+		}
+		console.log(count)
+	}
+}
+function last = () throws Failure.Empty => {
+	console.log("failing")
+	throw Failure.Empty
+}
+-- where `Never` goes: a branch of a value, a value of `when`, the body of a function
+function asBranch = (value: Integer): Integer throws Failure.TooLarge => if value < 10 { value } else { throw Failure.TooLarge }
+function asArm = (value: Integer): Integer throws Failure.Empty | Failure.TooLarge => when value is {
+	0 => throw Failure.Empty
+	1..10 => value
+	else => throw Failure.TooLarge
+}
+function asBody = (): Integer throws Failure.Empty => throw Failure.Empty
+-- the facts after a branch that throws know the other way
+function known = (value: Integer): Int8 throws Failure.TooLarge => {
+	if value > 100 or value < 0 {
+		throw Failure.TooLarge
+	}
+	value
+}
+function unreached = () throws Failure.Empty => {
+	throw Failure.Empty
+	console.log("never") -- warning: W-DO-2
+}
+console.log(try inBranch(1), try asBranch(2), try asArm(3), try known(4))
+try inLoop(2)
+try last()
+try asBody()
+try unreached()

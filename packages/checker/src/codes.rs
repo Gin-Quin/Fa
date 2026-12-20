@@ -52,8 +52,20 @@ pub const DO_WITHOUT_VALUE: &str = "E-DO-1";
 /// `return` outside a function.
 pub const RETURN_OUTSIDE_FUNCTION: &str = "E-DO-2";
 
-/// An operation that may throw an error that nothing handles.
+/// `throw` of a value that is not an error.
+pub const NOT_AN_ERROR: &str = "E-ERR-1";
+/// `throw` of an error that the function does not declare.
+pub const UNDECLARED_THROW: &str = "E-ERR-2";
+/// An operation or a call that may fail with an error that nothing covers.
 pub const UNHANDLED_ERROR: &str = "E-ERR-3";
+/// `try` that propagates an error that the function does not declare.
+pub const UNDECLARED_PROPAGATION: &str = "E-ERR-4";
+/// A declared error that never leaves the body.
+pub const ERROR_NEVER_LEAVES: &str = "E-ERR-10";
+/// A type after `throws` that is not an error.
+pub const NOT_AN_ERROR_TYPE: &str = "EF020";
+/// `try` on an expression that cannot fail.
+pub const NEEDLESS_TRY: &str = "W-ERR-1";
 
 /// An `if` used as a value without `else`.
 pub const IF_WITHOUT_ELSE: &str = "E-IF-1";

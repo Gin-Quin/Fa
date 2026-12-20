@@ -353,7 +353,7 @@ impl<'tree> Checker<'tree> {
 			View::Template(parts) => self.template(body, parts, span),
 			View::Name(name) => self.name(body, name, span),
 			View::Enumeration(_) => self.anonymous_enumeration(span),
-			View::NamedUnion(_) => self.anonymous_union(span),
+			View::NamedUnion { .. } => self.anonymous_union(span),
 			View::ImplicitMember(name) => self.implicit_member(name, span, wants),
 			View::Negate(operand) => self.negate(body, operand, span, wants),
 			View::Not(operand) => self.not(body, operand, span),
@@ -393,8 +393,23 @@ impl<'tree> Checker<'tree> {
 			View::Loop(loop_body) => {
 				statements::loop_expression(self, body, loop_body, span, wants)
 			}
+			View::Try(covered) => self.try_expression(body, covered, span, wants),
+			View::Throw(error) => self.throw(body, error, span),
 			view => self.simple(view, span, wants),
 		}
+	}
+
+	/// `try` leaves no trace: its operand gives the value.
+	fn try_expression(
+		&mut self,
+		body: &mut Body<'tree>,
+		covered: usize,
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
+		self.propagating(body, span, |checker, body| {
+			checker.expression(body, covered, wants)
+		})
 	}
 
 	/// A literal, or an expression refused without looking inside.

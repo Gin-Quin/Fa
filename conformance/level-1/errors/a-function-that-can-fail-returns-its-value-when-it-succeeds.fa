@@ -1,0 +1,27 @@
+type InputError = Errors { Negative = { value: Integer }, TooLarge }
+
+function percent = (value: Integer): Integer throws InputError => {
+	if value < 0 {
+		throw InputError.Negative { value }
+	}
+	if value > 100 {
+		throw InputError.TooLarge
+	}
+	value
+}
+
+-- errors inferred from one expression, then propagated
+function twice = (value: Integer) => try percent(value) * 2
+
+function total = (): Integer throws InputError => {
+	mutable sum = 0
+	for value in 0..4 {
+		try sum += twice(value * 10)
+	}
+	sum
+}
+
+console.log(try percent(0), try percent(100), try twice(25))
+console.log(try total())
+-- prints: 0 100 50
+-- prints: 120

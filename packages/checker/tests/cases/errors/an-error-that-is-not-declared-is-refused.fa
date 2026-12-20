@@ -1,0 +1,25 @@
+type ApiError = Errors { TimeoutError = { duration: Integer }, Offline }
+type StorageError = Errors { Full }
+function saveScore = (score: Integer) throws StorageError => {
+	if score > 10 {
+		throw StorageError.Full
+	}
+	throw ApiError.TimeoutError { duration = 30 } -- error: E-ERR-2
+}
+function withoutThrows = () => {
+	throw StorageError.Full -- error: E-ERR-2
+}
+function partly = (error: ApiError) throws ApiError.Offline => {
+	throw error -- error: E-ERR-2
+}
+function fails = (): Integer throws ApiError.Offline => throw ApiError.Offline
+function propagates = (): Integer throws StorageError => {
+	if fails() == 0 { -- error: E-ERR-3
+		throw StorageError.Full
+	}
+	try fails() -- error: E-ERR-4
+}
+function block = (): Integer => {
+	let value = try fails() -- error: E-ERR-4
+	value
+}

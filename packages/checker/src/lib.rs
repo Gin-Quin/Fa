@@ -10,6 +10,7 @@ mod codes;
 mod comparisons;
 mod contracts;
 mod enumerations;
+mod errors;
 mod expressions;
 mod facts;
 mod functions;

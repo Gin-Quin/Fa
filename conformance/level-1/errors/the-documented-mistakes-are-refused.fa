@@ -1,0 +1,17 @@
+-- documentation/values/errors.md: an error the signature does not declare, a call without `try`
+type ApiError = Errors { AuthenticationError, TimeoutError = { duration: Integer } }
+type StorageError = Errors { Full }
+
+function saveScore = (score: Integer) throws StorageError => {
+	if score > 100 {
+		throw StorageError.Full
+	}
+	throw ApiError.TimeoutError { duration = 30 } -- error: E-ERR-2
+}
+
+function loadScore = (): Integer throws ApiError.AuthenticationError => throw ApiError.AuthenticationError
+
+function printScore = () => {
+	let score = loadScore() -- error: E-ERR-3
+	console.log("Your score is: {score}")
+}

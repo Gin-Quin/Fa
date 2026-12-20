@@ -67,8 +67,12 @@ Each expression becomes statements, then an operand that holds its value.
 | `f().x` | `local %0: { x: Int53 } = call f()` | The place `%0.x` |
 | `{ ...point, x = a }` | `local %0: { x: Int53, y: Int53 } = record(a, point.y)` | `%0` |
 | `{ ...f(), x = a }` | `local %0: { x: Int53, y: Int53 } = call f()`, then the record of `a` and `%0.y` | The record |
+| `throw error` | The statements of `error`, then `throw %0` | None |
+| `try f(a)` | Those of `f(a)`: `try` leaves no trace | That of `f(a)` |
 
-A call of a function of type `Never` is always a statement: the checked program holds it only where a statement stands, and nothing after it in its block ([section 5.13](checker.md#513-never)). A branch of an `if` used as a value that ends with it assigns nothing, like a branch that returns ([example](../packages/lowering/tests/programs/never_branch.ir), and [a call as a statement](../packages/lowering/tests/programs/never_call.ir)).
+A call of a function of type `Never` is always a statement: the checked program holds it only where a statement stands, and nothing after it in its block ([section 5.13](checker.md#513-never)). A branch of an `if` used as a value that ends with it assigns nothing, like a branch that returns ([example](../packages/lowering/tests/programs/never_branch.ir), and [a call as a statement](../packages/lowering/tests/programs/never_call.ir)). A `throw` is the same ([example](../packages/lowering/tests/programs/throw.ir)).
+
+The errors of a function, and those that leave the top level, are the error type of its IR function, `throws` and the lowering of their union; a function that cannot fail writes none. A call carries no mark: the callee says whether it can fail ([a function that propagates with `try`](../packages/lowering/tests/programs/propagate.ir), [a top level that fails](../packages/lowering/tests/programs/top_level_failure.ir)).
 
 An arithmetic operation that the checker marks as possibly overflowing ends with `or stop "Name" at line:column`. The name is the type of the expression as the documentation writes it (`Integer`, `Int8`, `Integer<min = 0, max = 200>`). The place is the first character of the expression, both numbers counted from 1.
 
@@ -234,4 +238,5 @@ Decided by Fable on 2026-12-20.
 - **`while`, `or` and `assert` negate their test with `not`**, then use an `if` without `else`. The other form, an empty block followed by an `else`, saves one statement and reads worse.
 - **No constant folding in the lowering.** A dump shows what the source says, and the engines must run every operation anyway.
 - **A call of a function of type `Never` is a statement**, with nothing after it in its block: the checked program already holds no statement after one that never completes.
+- **`throw` is the statement `throw` on an operand, and `try` leaves no trace** (decided by Fable on 2026-12-20). The checked program holds the errors of each body, which become `throws` on its IR function, the entry included.
 - **A temporary for a result that nobody reads.** One rule for every call that returns a value. The JavaScript generator drops the name.

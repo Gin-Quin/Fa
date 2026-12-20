@@ -1,0 +1,14 @@
+type Shape = Union { Circle, Square }
+type Failure = Errors { Bad }
+function number = () => {
+	throw 5 -- error: E-ERR-1
+}
+function text = () => {
+	throw "failed" -- error: E-ERR-1
+}
+function member = () => {
+	throw Shape.Circle -- error: E-ERR-1
+}
+function mixed = (value: Failure | Shape) => {
+	throw value -- error: E-ERR-1
+}

@@ -1,0 +1,26 @@
+type Malformed = Errors { Invalid = { text: String } }
+type ReadError = Errors { Missing }
+function read = (path: String): String throws ReadError.Missing => {
+	if path == "" {
+		throw ReadError.Missing
+	}
+	"12"
+}
+function parse = (text: String): Integer throws Malformed => {
+	if text == "" {
+		throw Malformed.Invalid { text }
+	}
+	12
+}
+function both = (path: String): Integer throws ReadError | Malformed => {
+	let value = try parse(read(path))
+	mutable total = 0
+	try total = parse("1") + value
+	try total += parse("2")
+	total
+}
+function twice = (path: String): Integer throws ReadError | Malformed => {
+	let first = try both(path)
+	first + try both(path)
+}
+console.log(try twice("file"))

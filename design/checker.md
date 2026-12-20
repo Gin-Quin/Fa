@@ -9,7 +9,7 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 1. **One shape per meaning.** `a += 1` is an assignment of `a + 1`. `a == b` is a chain of one comparison. A group `(a)` disappears. The lowering never sees two forms of the same thing.
 2. **Every name is an identifier.** A use of a value holds a `LocalId`, a call holds a `FunctionId` or a built-in. No later stage looks a name up.
 3. **Every expression has its type**, and every arithmetic operation says whether its result can overflow. The program's store, `Types`, holds each string of a [literal type](#520-unions), each [union](#520-unions) by its alternatives, each [object](#518-types-and-objects) by its fields, each [array](#524-arrays) by its item type and each [named union member](#523-named-unions) by its declaration, once. The lowering reads the store to write the type. A name given by `type` stands for the type it names.
-4. **No dead code.** A block holds no statement after one that never completes by its kind (`return`, `break`, `continue`, a `loop` without `break`, a call of a function of type `Never`, an `if` or a `do` whose blocks never complete). The checker checks such a statement, warns `W-DO-2` on the first one of the block, then leaves it out.
+4. **No dead code.** A block holds no statement after one that never completes by its kind (`return`, `break`, `continue`, a `loop` without `break`, a call of a function of type `Never`, a `throw`, an `if` or a `do` whose blocks never complete). The checker checks such a statement, warns `W-DO-2` on the first one of the block, then leaves it out.
 5. **A program with an error has no checked program.** The lowering never has to doubt its input.
 6. **Bounded depth.** No block and no expression nests deeper than `MAXIMUM_DEPTH` (256). A chain of operands, of comparisons or of `else if` counts one level per link, as the checked program nests it: `n` operands are `n − 1` levels, and the operands one more. Code beyond the bound gets `E-LIMIT-1`, which asks to split it. Every later stage walks the checked program with plain recursion and relies on this bound, and the checker respects it in its own walk.
 
@@ -35,7 +35,7 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 
 Everything else the parser accepts gets one `E-LEVEL-1` error that names the construct and its level. The checker gives the refused expression no type and reports nothing more about it.
 
-The main ones: floats, `/`, the integers that [section 5.1](#51-sized-and-ranged-integers) still refuses (`Int64`, `UInt64`, `Int128`, `UInt128`, conversions, constants and methods of integers), objects, arrays, tuples, type declarations, unions, optionals, `when`, `for` other than [over a range](#510-for-over-a-range), `throws`, `try`, `catch`, tests (level 1); generics, methods, destructuring, default and named arguments, function values and lambdas, functions declared inside a block, a function that reads a top-level value, `import`, `export` (level 2); `use`, `copy`, references (level 3); `async`, `await`, `start` (level 5); a name that starts with `@` (level 7).
+The main ones: floats, `/`, the integers that [section 5.1](#51-sized-and-ranged-integers) still refuses (`Int64`, `UInt64`, `Int128`, `UInt128`, conversions, constants and methods of integers), objects, arrays, tuples, type declarations, unions, optionals, `when`, `for` other than [over a range](#510-for-over-a-range), `catch`, tests (level 1); generics, methods, destructuring, default and named arguments, function values and lambdas, functions declared inside a block, a function that reads a top-level value, `import`, `export` (level 2); `use`, `copy`, references (level 3); `async`, `await`, `start` (level 5); a name that starts with `@` (level 7).
 
 A name with a meaning of its own is refused as an ordinary name: `self` as a parameter (methods, level 2), a name that starts with `#` (private members, level 1).
 
@@ -76,7 +76,7 @@ The documentation forbids assigning a value while an expression still holds it: 
 
 ## 3. Structure
 
-The checker finds the types and functions of the file, reads the predicate signatures, resolves the declared types and reads the remaining signatures. A default can need a signature or an inferred result earlier, just as a signature can need a type declared later ([section 5.18](#518-types-and-objects)). A declaration is checked once, even when a loop rehearsal needs it first. The checker reads each body once, in the order of the file, or earlier: a call of a function without a written result, or of a predicate, whose body is not checked yet checks that body there, one level deeper (a long chain of such functions ends with `E-LIMIT-1`, which tells to write a result type). A call of a function whose inferred result is still being checked has no type and reports nothing; a call of a function with a known result (written, or `Void` for a block body) always has its type. Every resolved call is recorded, dead code included, and at the end every function with an inferred result that reaches itself through these calls gets `EFF020`, even when its inference succeeded through a written result. Each call met without a result while its body is checked lies on such a cycle, so no result is lost silently. Last, the checker checks the top-level statements.
+The checker finds the types and functions of the file, reads the predicate signatures, resolves the declared types and reads the remaining signatures. A default can need a signature or an inferred result earlier, just as a signature can need a type declared later ([section 5.18](#518-types-and-objects)). A declaration is checked once, even when a loop rehearsal needs it first. The checker reads each body once, in the order of the file, or earlier: a call of a function without a written result, or of a predicate, whose body is not checked yet checks that body there, one level deeper (a long chain of such functions ends with `E-LIMIT-1`, which tells to write a result type). A call of a function whose inferred result is still being checked has no type and reports nothing; a call of a function with a known result (written, or `Void` for a block body) always has its type. Every resolved call is recorded, dead code included, and at the end every function with an inferred result that reaches itself through these calls gets `EFF020`, even when its inference succeeded through a written result. Each call met without a result while its body is checked lies on such a cycle, so no result is lost silently. The errors of a function whose body is an expression without `throws` are inferred by the same walk: a call checks that body first, a call met while they are still inferred reads none, and the function gets `EFF020` when it reaches itself and its errors are not none ([section 5.25](#525-errors)). Last, the checker checks the top-level statements.
 
 | Module | Decides |
 | --- | --- |
@@ -87,6 +87,7 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `enumerations.rs` | Enumeration declarations, member lookup and the range proof for an explicit integer conversion. |
 | `named_unions.rs` | Named union declarations, member lookup, construction forms, the value a pattern binds and selection of object data. |
 | `arrays.rs` | List literals, the length of an array and the two bounds of an index. |
+| `errors.rs` | The type after `throws`, `throw`, the code that `try` covers, a call that can fail, the errors that leave a body and their comparison with the declared ones. |
 | `tuples.rs` | The written forms of tuples: the type `Tuple<…>`, the literal `(a, b)`, commas without parentheses, and the read of an item `pair[0]`. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
@@ -99,7 +100,7 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `branches.rs` | `do` blocks, `if`, as a statement or as a value, in one walk, and the join of the values of several ways. |
 | `when.rs` | The test of a pattern on a subject held once (a value held once, which `?.` uses too), which a branch of `when` and `is` both build, the values that patterns cover, and the `if` chain of a `when`. |
 | `integer_set.rs` | A set of integers held as sorted, disjoint intervals. |
-| `scopes.rs` | The state of one body: locals, scopes, the facts at the point reached, the rule of its `return`, the number of loops around the code. |
+| `scopes.rs` | The state of one body: locals, scopes, the facts at the point reached, the rule of its `return`, the errors it may let leave and those that leave so far, what covers a failure at the point reached (`Cover`), the number of loops around the code. |
 | `facts.rs` | The facts of section 6: the value that each place names, the interval of each value and the bounds stated between two values, conditions, and the operations learn, prove, write and join, the two outcomes of a condition and what a loop keeps from one rehearsal to the next. |
 | `intervals.rs` | Interval arithmetic and the overflow verdict of each operation against a range. |
 | `codes.rs` | The diagnostic codes, one line each. |
@@ -138,7 +139,12 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-DECL-11` | A declaration without a written type whose value has the type `None`: `mutable best = none`. | Documented |
 | `E-DO-1` | A `do` block without a value where a value is wanted. | Documented |
 | `E-DO-2` | `return` at the top level. | Documented |
-| `E-ERR-3` | An operation can throw `DivisionByZero` or `ArithmeticError` and nothing handles it. | Documented |
+| `E-ERR-1` | `throw` of a value whose type is not errors only. | Documented |
+| `E-ERR-2` | `throw` of an error that the function does not declare: “`saveScore` does not declare `ApiError.TimeoutError`”. | Documented |
+| `E-ERR-3` | An operation can throw `DivisionByZero` or `ArithmeticError` and nothing handles it, or a call of a function that can fail is not covered by `try`. | Documented |
+| `E-ERR-4` | `try` that propagates an error that the function does not declare. | Documented |
+| `E-ERR-10` | A declared error that never leaves the body, at the `throws`: the message names each one, or says that the function never fails. | Documented |
+| `EF020` | A type after `throws` that is not errors only. | Documented |
 | `E-IF-1` | An `if` used as a value without `else`. | Documented |
 | `E-IF-3` | A branch without a value where the other one has one. | Documented |
 | `E-LOOP-3` | A second name in a `for` over a range. A range has no index. | Decided |
@@ -187,7 +193,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-WHEN-6` | A binding on `else`. | Parser |
 | `E-WHEN-7` | A `when` without a subject. | Parser |
 | `E-WHEN-8` | An `else` before another branch. | Documented |
-| `EFF020` | A function with an inferred result (expression body, no written result) that calls itself, directly or through other functions, at its name. | Documented |
+| `EFF020` | A function with an inferred result (expression body, no written result), or with inferred errors that are not none (expression body, no `throws`), that calls itself, directly or through other functions, at its name. | Documented |
 | `FN011` | A function with a result type whose end, or a `return`, gives no value. | Documented |
 | `FN012` | A function of type `Never` whose end can be reached, or that holds a `return`. | Documented |
 | `FN013` | `return` with a value in a function without a written result type. | Documented |
@@ -211,6 +217,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_`. A top-level value is a module value, never reported. | Documented |
 | `W-DO-1` | A value computed without effect, then dropped: an expression statement, or the end of a block whose value is dropped. | Documented |
 | `W-DO-2` | The first statement of a block after one that never completes by its kind: it never runs. | Documented |
+| `W-ERR-1` | `try` on code that cannot fail. | Documented |
 | `W-LOOP-1` | `break` with a value in a `loop` used as a statement: the value is computed, then dropped. | Documented |
 | `W-WHEN-1` | Earlier branches cover every alternative of this branch. | Documented |
 | `W-WHEN-2` | Earlier branches cover the whole type before `else`. | Documented, extended to integers |
@@ -591,7 +598,7 @@ With `fail` of type `Never`, `if i < 0 { fail() }` leaves `i >= 0` to the code a
 - **An `assert` that always fails does not make a body `Never`.** It completes by its kind ([section 5.4](#54-assert)), so `(): Never => { assert false }` is `FN012`, besides the `W-BOOL-1` on its condition. Only the statements that never complete by their kind count, as for rule 4.
 - **A `while true` completes for the rule of dead code** ([section 2.4](#24-decided-for-level-0)), so a body that ends with one is not `Never`: write `loop`.
 
-**Still missing.** A jump or a call of type `Never` used as an operand (`1 + return`, `let x = fail()`, `return fail()`), `Never` in a union or as the type of a value, an empty range as `Never`, and `throw`.
+**Still missing.** A jump or a call of type `Never` used as an operand (`1 + return`, `let x = fail()`, `return fail()`), `Never` in a union or as the type of a value and an empty range as `Never`. `throw` arrives with [errors](#525-errors), by the rule of a call of type `Never`.
 
 ### 5.14 Floats
 
@@ -1155,7 +1162,7 @@ The documentation covers [named unions](../documentation/types/unions.md#named-u
 10. **Equality requires one type to accept the other.** Projection to an object is a store, so a member cannot compare with its data. A member without data has one value, so equality tests its position exactly by the rule of [section 5.20](#520-unions). A pattern tests the tag directly. This avoids constructing a value for the comparison. Members have no order.
 11. **A field of a narrowed mutable member is writable** under the same rules as an object field, including `readonly`.
 12. **The [lowering](lowering.md#3-expressions)** writes the qualified tag, tests the tagged alternative and selects its data in place. Printing keeps the full tag in every context.
-13. **Later constructs** include literal members, generic unions, recursive types, methods, `Errors`, destructuring and common fields without narrowing. A member test in a clause or predicate gives `E-CONTRACT-2`.
+13. **Later constructs** include literal members, generic unions, recursive types, methods, destructuring and common fields without narrowing. A member test in a clause or predicate gives `E-CONTRACT-2`.
 
 **Decided while building it.** An empty or anonymous definition gives `E-TYPE-1`. Construction needs the qualified member name even for a single alternative. Object aliases take braces like inline objects. Tuples take parentheses. An exact tagged alternative wins over a possible object projection. A spread keeps a path per supplied field so that the field can itself supply its data. A branch binding uses the matched place directly unless the branch can write the subject. In that case the usual declaration saves its initial value. A failed store to a union local leaves every position possible. Otherwise the first pass of `shape = when shape is { … }` in a loop could reject the later rounds' members and keep the starting position forever. Every pass uses the same rule.
 
@@ -1175,6 +1182,37 @@ The language specifies [arrays](../documentation/collections/arrays.md) and [ran
 **Limit of this slice.** A field or item read has only its type's range. An optional or union local names its alternative position, even when narrowed. Each length read there starts afresh. Bind the array once with `let items = box.items` or `let row = grid[0]`, then test its length before indexing. Remembering the inner lengths of nested literals remains open.
 
 **Legacy diagnostics.** The array case `ar-3` and the number cases `T-NUM-82-a` and `T-NUM-82-b` describe the same error. All use the array code `CL060` in place of the older `E-NUM-17`.
+
+### 5.25 Errors
+
+The documentation is [errors](../documentation/values/errors.md) (“Declaring error types”, “Throwing errors”, “Propagating errors with `try`”). `catch` and `do … catch` (15b2) and the `Error` type with the built-in errors (15b3) come next and keep `E-LEVEL-1`.
+
+**Decided by Fable on 2026-12-20.**
+
+1. **An `Errors` type is a named union whose members are errors.** `type ApiError = Errors { AuthenticationError, TimeoutError = { duration: Integer } }` takes the whole path of [`Union { … }`](#523-named-unions): declaration, members as types, construction, patterns, equality, printing, lowering. One mark on each stored member, `Tagged::is_error`, says that it is an error, and `Types::is_error` that a type holds errors only. Nothing else differs: no `Error` type, no built-in error types, no `toString()`.
+2. **The errors of a function are one type**: the union of the error members it can fail with, or `Never`. `throws ApiError | StorageError.NotFound` is a written type, built by the function that builds every union, so `throws E.Bad | E.Other` and `throws E` are the same type when `E` has these two members. A type that is not errors only gets `EF020`.
+3. **`throw value`** takes a value whose type holds only errors (`E-ERR-1` otherwise), a member or a union of members. It ends its path as `return` does and has the type `Never` where an expression is expected, by the rule of [section 5.13](#513-never). Its error must be declared (`E-ERR-2`, at the `throw`).
+4. **A call of a function that can fail must be covered** (`E-ERR-3`, with the documented message). `try` covers the whole expression on its right, nested calls included, and an assignment it prefixes. What covers a failure is one piece of state of the body, `Body::cover`, set by `try` for the time of its operand; `catch` adds its handler as a second value. The errors that a `try` covered leave the body, and each must be declared (`E-ERR-4`, at the `try`).
+5. **A `try` on code that cannot fail is the warning `W-ERR-1`.** `try` gives the value of its operand and changes nothing else.
+6. **A defined function declares exactly the errors that leave its body**, down to each member. The errors that leave are gathered in `Body::errors` while the body is checked, the same set whatever the pass of a loop, and compared once at the end (`Checker::exact_errors`): a declared member that never leaves is `E-ERR-10` at the `throws`, which names it.
+7. **A function whose body is a single expression infers its errors**, where it infers its result type and by the same mechanism ([section 3](#3-structure)). When it writes `throws`, rule 6 applies. A function whose body is a block declares them: without `throws` it cannot fail.
+8. **The top level may fail**: what leaves it becomes the errors of the entry, never declared. The engines print `error: ` and the error, with the status 1.
+9. **[The lowering](lowering.md#3-expressions)**: the errors of a body become the error type of its IR function, `throw value` the statement `throw`, and `try` leaves no trace.
+10. **Not in this task**: `catch`, `do … catch`, `Error`, `is Error`, the built-in errors (an unproven integer division keeps its `E-ERR-3`), function types that throw, lambdas, `async`, tests, `MEM005`.
+
+**The checked program.** `Body::errors` holds the errors that leave a function or the top level, `Never` when it cannot fail. `ExpressionKind::Throw` holds the error, with the type `Never`: the checked program holds it only where a statement stands, like a call of type `Never`.
+
+**Decided while building it.**
+
+- **The messages name the errors exactly.** `` `saveScore` does not declare `ApiError.TimeoutError` `` names the member thrown, where the documentation writes `ApiError` for a member of a type of three: the rule is exact down to each member, so the message says which one. Codes come from the legacy cases: `E-ERR-2` for `throw` and `E-ERR-4` for `try`.
+- **A call met while the errors of its callee are still inferred reads none**, and the callee gets `EFF020` at the end only when its errors are not none. A recursive function of one expression that cannot fail, like `countdown`, keeps compiling with its written result. On a refused cycle, a `try` on such a call also warns `W-ERR-1`, since it read none.
+- **A failure never reached leaves nothing**, as a `return` never reached decides no result: `return 1` then `throw E.Bad` declares `E.Bad` for nothing (`E-ERR-10`).
+- **One problem, one diagnostic.** A call that nothing covers, or whose callee's errors could not be inferred, has no value; a `throw` or a `try` of an undeclared error makes its statement fail. The body then has an error and its `throws` is not compared.
+- **`try` before an assignment is a statement.** `try let` is “a statement used as a value”, which the documentation does not show. `try` adds no level of depth: it leaves no trace in the checked program.
+- **A default that calls a function of one expression with a written result** now needs its body for its errors, so a type whose default reaches that type again through such a body is a recursive type (`E-LEVEL-1`), as [section 5.18](#518-types-and-objects) decided for cycles of defaults.
+- **Clauses and predicates.** The condition language already refuses `try` and `throw` (`E-CONTRACT-2`) and calls only predicates, so nothing in a clause can fail; the parser refuses `throws` on a predicate (“A predicate cannot declare effects”).
+
+**Still missing.** `E-ERR-7` (an error in a result type or a value union) is not reported: errors are ordinary values of a named union here.
 
 ## 6. Facts and contracts
 

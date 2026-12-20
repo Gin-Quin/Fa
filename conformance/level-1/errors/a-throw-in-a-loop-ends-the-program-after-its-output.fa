@@ -1,0 +1,19 @@
+type CountError = Errors { TooMany = { count: Integer } }
+
+function count = (limit: Integer) throws CountError => {
+	mutable current = 0
+	loop {
+		current += 1
+		if current > limit {
+			throw CountError.TooMany { count = current }
+		}
+		console.log("count", current)
+	}
+}
+
+try count(3)
+-- prints: count 1
+-- prints: count 2
+-- prints: count 3
+-- exit: 1
+-- stderr: error: CountError.TooMany { count = 4 }

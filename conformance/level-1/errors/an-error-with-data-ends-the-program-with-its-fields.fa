@@ -1,0 +1,17 @@
+type HttpError = Errors {
+	NotFound = { path: String, status: Integer }
+	Timeout
+}
+
+function fetch = (path: String): String throws HttpError.NotFound => {
+	if path != "/" {
+		throw HttpError.NotFound { path, status = 404 }
+	}
+	"home"
+}
+
+console.log(try fetch("/"))
+console.log(try fetch("/missing"))
+-- prints: home
+-- exit: 1
+-- stderr: error: HttpError.NotFound { path = "/missing", status = 404 }

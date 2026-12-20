@@ -1,0 +1,14 @@
+type Failure = Errors { Bad, Worse }
+function fail = (worse: Boolean): Integer throws Failure => if worse { throw Failure.Worse } else { throw Failure.Bad }
+-- called above its declaration, its body is checked first, as for an inferred result
+function caller = (): Integer throws Failure.Bad => try onlyBad()
+function onlyBad = () => throw Failure.Bad
+function written = (worse: Boolean): Integer => try fail(worse)
+function inferred = (worse: Boolean) => try written(worse) + 1
+function propagates = (): Integer throws Failure => {
+	let value = try inferred(true)
+	value
+}
+-- a function that calls itself and cannot fail needs nothing more
+function countdown = (count: Integer): Integer => if count <= 0 { 0 } else { countdown(count - 1) }
+console.log(try caller(), try propagates(), countdown(3))

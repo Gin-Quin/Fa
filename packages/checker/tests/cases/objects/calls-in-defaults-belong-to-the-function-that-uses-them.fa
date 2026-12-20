@@ -1,3 +1,5 @@
 type Counter = { count = initial() }
-function initial = (): Integer => make().count
+function initial = (): Integer => {
+	make().count
+}
 function make = () => Counter {} -- error: EFF020

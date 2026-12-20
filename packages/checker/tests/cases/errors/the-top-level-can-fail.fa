@@ -1,0 +1,13 @@
+type Failure = Errors { Stopped = { code: Integer } }
+function check = (code: Integer): Integer throws Failure => {
+	if code > 1 {
+		throw Failure.Stopped { code }
+	}
+	code
+}
+let first = try check(1)
+console.log(first)
+if first == 1 {
+	throw Failure.Stopped { code = 9 }
+}
+console.log(first)

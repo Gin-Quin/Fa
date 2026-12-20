@@ -14,6 +14,7 @@ pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
 		| ToFloat(operand)
 		| ToInteger(operand) => changes(operand),
 		Tag(_, data) => data.as_deref().is_some_and(changes),
+		Throw(error) => changes(error),
 		Field { object, .. } => changes(object),
 		Index { array, index } => changes(array) || changes(index),
 		Object(parts) => parts.iter().any(|part| changes(part.evaluated())),

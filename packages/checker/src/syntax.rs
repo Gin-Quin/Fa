@@ -64,7 +64,11 @@ pub enum View<'tree> {
 	Name(Name),
 	ImplicitMember(Name),
 	Enumeration(&'tree [usize]),
-	NamedUnion(&'tree [usize]),
+	/// `Union { … }`, or `Errors { … }` when its members are errors.
+	NamedUnion {
+		members: &'tree [usize],
+		are_errors: bool,
+	},
 	/// `T?`, a type.
 	Optional(usize),
 	Union(&'tree [usize]),
@@ -160,6 +164,10 @@ pub enum View<'tree> {
 	Return(Option<usize>),
 	/// `assert condition`.
 	Assert(usize),
+	/// `try` and the code it covers.
+	Try(usize),
+	/// `throw error`.
+	Throw(usize),
 	/// `type Name = value`, with its generic parameters.
 	TypeDeclaration {
 		name: Name,
@@ -190,6 +198,7 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 				else_body: Some(else_body),
 				..
 			} => index = else_body,
+			View::Try(covered) => index = covered,
 			View::If { .. }
 			| View::Declaration { .. }
 			| View::Assignment { .. }
@@ -316,7 +325,12 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		Node::Members { items } => View::Object(items),
 		Node::MemberIndex { target, members } => match node(tree, *target) {
 			Node::Identifier { name } if tree.name(*name) == "Enum" => View::Enumeration(members),
-			Node::Identifier { name } if tree.name(*name) == "Union" => View::NamedUnion(members),
+			Node::Identifier { name } if matches!(tree.name(*name), "Union" | "Errors") => {
+				View::NamedUnion {
+					members,
+					are_errors: tree.name(*name) == "Errors",
+				}
+			}
 			_ => View::TypedObject {
 				type_name: *target,
 				members,
@@ -420,6 +434,8 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		Node::Continue => View::Continue,
 		Node::Return { expression } => View::Return(*expression),
 		Node::Assert { right } => View::Assert(*right),
+		Node::Try { right } => View::Try(*right),
+		Node::Throw { right } => View::Throw(*right),
 		Node::Type {
 			name,
 			parameters,
@@ -572,6 +588,8 @@ fn declared_name(node: &Node) -> Option<Name> {
 pub struct Signature<'tree> {
 	pub parameters: &'tree [usize],
 	pub result_type: Option<usize>,
+	/// The type written after `throws`.
+	pub errors: Option<usize>,
 	pub preconditions: Vec<(SourceSpan, usize)>,
 	pub postconditions: Vec<(SourceSpan, usize)>,
 	pub body: usize,
@@ -614,8 +632,6 @@ pub fn signature(
 		refuse("an `async` function", 5)
 	} else if !signature.generics.is_empty() {
 		refuse("a generic function", 2)
-	} else if signature.errors.is_some() {
-		refuse("`throws`", 1)
 	} else if !signature.requirements.is_empty() {
 		refuse("`requires`", 3)
 	} else if !signature.mutations.is_empty() || !signature.invalidations.is_empty() {
@@ -626,6 +642,7 @@ pub fn signature(
 			preconditions,
 			postconditions,
 			result_type: signature.return_type_expression,
+			errors: signature.errors,
 			body: *body,
 		})
 	}

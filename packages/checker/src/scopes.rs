@@ -128,6 +128,20 @@ pub struct Body<'tree> {
 	pub jumps: Option<Jumps>,
 	/// The first `return` without a value, for a function whose result is inferred.
 	pub bare_return: Option<SourceSpan>,
+	/// The errors that may leave the body: those written after `throws`, `Never` for a block
+	/// without `throws`, and any for the top level and a function whose errors are inferred.
+	pub declared_errors: Option<Type>,
+	/// The errors that leave the body so far.
+	pub errors: Type,
+	/// What covers a failure at the point reached.
+	pub cover: Option<Cover>,
+}
+
+/// What covers the failure of a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cover {
+	/// `try`, with the errors of the calls it covers so far: they leave the body.
+	Try(Type),
 }
 
 impl<'tree> Body<'tree> {
@@ -141,6 +155,9 @@ impl<'tree> Body<'tree> {
 			return_rule,
 			jumps: None,
 			bare_return: None,
+			declared_errors: None,
+			errors: Type::Never,
+			cover: None,
 		}
 	}
 

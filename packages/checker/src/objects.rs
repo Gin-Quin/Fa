@@ -88,7 +88,10 @@ impl<'tree> Checker<'tree> {
 				let value_type = self.once(None, |checker| {
 					checker.nested(span, 1, |checker| match syntax::view(checker.tree, value) {
 						View::Enumeration(members) => checker.enumeration(name, members),
-						View::NamedUnion(members) => checker.named_union(name, members),
+						View::NamedUnion {
+							members,
+							are_errors,
+						} => checker.named_union(name, members, are_errors),
 						_ => checker.written_type(value, false),
 					})
 				});

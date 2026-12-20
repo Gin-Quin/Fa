@@ -1,0 +1,12 @@
+type E = Errors { Bad, Other }
+type F = Errors { Worse }
+function block = () throws E => {} -- error: E-ERR-10
+function expression = (): Integer throws E => 1 -- error: E-ERR-10
+function partial = (): Integer throws E | F => throw E.Bad -- error: E-ERR-10
+function wholeType = (): Integer throws E => throw E.Bad -- error: E-ERR-10
+function exact = (): Integer throws E.Bad => throw E.Bad
+function unreachable = (): Integer throws E.Bad => { -- error: E-ERR-10
+	return 1
+	throw E.Bad -- warning: W-DO-2
+}
+function propagated = (): Integer throws E => try exact() -- error: E-ERR-10

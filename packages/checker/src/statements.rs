@@ -187,7 +187,7 @@ fn run<'tree>(
 	index: usize,
 	block: &mut BlockValue,
 ) -> bool {
-	let bare_return = body.bare_return;
+	let (bare_return, errors) = (body.bare_return, body.errors);
 	let Some((statement, effects)) = statement(checker, body, index) else {
 		return false;
 	};
@@ -195,8 +195,8 @@ fn run<'tree>(
 		block.block.statements.push(statement);
 		block.effects = block.effects.then(effects);
 	} else {
-		// a `return` never reached does not decide the result
-		body.bare_return = bare_return;
+		// a `return` or a failure never reached decides neither the result nor the errors
+		(body.bare_return, body.errors) = (bare_return, errors);
 	}
 	true
 }
@@ -210,12 +210,7 @@ fn end_with<'tree>(
 	block: &mut BlockValue,
 ) -> bool {
 	if !block.effects.completes {
-		// a dead end is checked on its own, like a dead statement: it is not the value of the
-		// block, and a `return` in it does not decide the result
-		let bare_return = body.bare_return;
-		let value = checker.tail(body, index, Wants::Any);
-		body.bare_return = bare_return;
-		return value.is_some();
+		return dead_end(checker, body, index);
 	}
 	let Some(value) = checker.tail(body, index, wants) else {
 		return false;
@@ -227,6 +222,16 @@ fn end_with<'tree>(
 	block.interval = ending.interval;
 	block.effects = block.effects.then(ending.effects);
 	true
+}
+
+/// A dead end is checked on its own, like a dead statement: it is not the value of the block,
+/// and a `return` or a failure in it decides neither the result nor the errors. Its own frame
+/// keeps the one of `end_with` small.
+fn dead_end<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index: usize) -> bool {
+	let (bare_return, errors) = (body.bare_return, body.errors);
+	let value = checker.tail(body, index, Wants::Any);
+	(body.bare_return, body.errors) = (bare_return, errors);
+	value.is_some()
 }
 
 fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index: usize) -> Checked {
@@ -253,6 +258,13 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 		View::Continue => continue_statement(checker, body, span),
 		View::Return(value) => return_statement(checker, body, span, value),
 		View::Assert(condition) => assertion(checker, body, span, condition),
+		View::Try(covered)
+			if matches!(syntax::view(checker.tree, covered), View::Assignment { .. }) =>
+		{
+			checker.propagating(body, span, |checker, body| {
+				statement(checker, body, covered)
+			})
+		}
 		View::Function { name, .. } => {
 			checker.later(later("a function declared inside a block", 2), span);
 			let _ = checker.declare(body, name, LocalKind::Let, None);

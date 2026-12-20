@@ -65,6 +65,8 @@ pub struct Function {
 pub struct Body {
 	pub locals: Vec<Local>,
 	pub block: Block,
+	/// The errors that leave the body, `Never` when it cannot fail. A function declares them.
+	pub errors: Type,
 }
 
 /// A parameter, a declaration or a loop counter (empty name for an omitted binding).
@@ -187,6 +189,8 @@ pub struct Tagged {
 	pub union_name: String,
 	pub name: String,
 	pub data: Option<Type>,
+	/// Whether the member is an error: its union is declared with `Errors`.
+	pub is_error: bool,
 }
 
 impl Tagged {
@@ -373,6 +377,7 @@ impl Types {
 		&mut self,
 		name: &str,
 		members: Vec<(String, Option<Type>)>,
+		is_error: bool,
 	) -> Type {
 		let first = self.tagged.len();
 		let union = self.union(
@@ -384,12 +389,21 @@ impl Types {
 				union_name: name.to_owned(),
 				name: member,
 				data,
+				is_error,
 			}));
 		union
 	}
 
 	pub fn tagged(&self, id: TaggedId) -> &Tagged {
 		&self.tagged[id.0 as usize]
+	}
+
+	/// Whether every value of the type is an error: a member of an `Errors` type, or a union of
+	/// such members.
+	pub fn is_error(&self, value_type: Type) -> bool {
+		self.members(&value_type)
+			.iter()
+			.all(|&item| matches!(item, Type::Tagged(id) if self.tagged(id).is_error))
 	}
 
 	/// A complete named union, including one with a single member.
@@ -802,6 +816,9 @@ pub enum ExpressionKind {
 	Loop {
 		body: Block,
 	},
+	/// `throw error`: fails with the error. It never completes, so it stands where a statement
+	/// stands, as a call of type `Never` does.
+	Throw(Box<Expression>),
 }
 
 /// A part of an object literal.

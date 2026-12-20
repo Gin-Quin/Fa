@@ -1,0 +1,12 @@
+type Failure = Errors { Negative = { value: Integer }, TooLarge }
+function check = (value: Integer): Integer throws Failure => {
+	if value < 0 {
+		throw Failure.Negative { value }
+	}
+	if value > 100 {
+		throw Failure.TooLarge
+	}
+	value
+}
+function fail = () => throw Failure.TooLarge
+console.log(try check(5))

@@ -1,3 +1,0 @@
--- warning: W-ERR-1
--- brief: ⇒ W-ERR-1
-function g = (x: Integer): Integer => try x + 1

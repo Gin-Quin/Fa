@@ -1,0 +1,21 @@
+type Failure = Errors { Missing, Malformed = { text: String } }
+function read = (path: String): String throws Failure.Missing => {
+	if path == "" {
+		throw Failure.Missing
+	}
+	"12"
+}
+function parse = (text: String): Integer throws Failure.Malformed => {
+	if text == "" {
+		throw Failure.Malformed { text }
+	}
+	12
+}
+function load = (path: String): Integer throws Failure => {
+	let value = try parse(read(path))
+	mutable total = 1
+	try total = parse("3") + value
+	total
+}
+function twice = (path: String) => try load(path) * 2
+console.log(try twice("a"))

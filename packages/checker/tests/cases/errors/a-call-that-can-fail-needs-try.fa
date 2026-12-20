@@ -1,0 +1,15 @@
+type ApiError = Errors { AuthenticationError }
+function loadScore = (): Integer throws ApiError.AuthenticationError => throw ApiError.AuthenticationError
+function printScore = () => {
+	let score = loadScore() -- error: E-ERR-3
+	console.log(score)
+}
+function nested = () => {
+	console.log(1 + loadScore()) -- error: E-ERR-3
+}
+function inside = (): Integer throws ApiError => {
+	-- `try` covers only the expression on its right
+	let value = (try loadScore()) + loadScore() -- error: E-ERR-3
+	value
+}
+loadScore() -- error: E-ERR-3

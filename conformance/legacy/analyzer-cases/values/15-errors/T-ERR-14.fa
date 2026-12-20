@@ -1,5 +1,0 @@
--- error: E-ERR-1
--- brief: ⇒ E-ERR-1
-function f = () => {
-throw 5
-}

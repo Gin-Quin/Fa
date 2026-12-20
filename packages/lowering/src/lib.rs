@@ -80,7 +80,10 @@ impl Context<'_> {
 			file: self.file.to_owned(),
 			parameter_count,
 			result: builder.value_type(result),
-			errors: None,
+			errors: body
+				.errors
+				.has_values()
+				.then(|| builder.value_type(body.errors)),
 			locals: builder.locals,
 			body: builder.block,
 		}
@@ -570,6 +573,10 @@ impl Builder<'_> {
 				self.statements(block, None);
 			}
 			ExpressionKind::Loop { body } => self.repetition(None, body, None),
+			ExpressionKind::Throw(error) => {
+				let error = self.operand(error);
+				self.emit(Statement::Throw(error));
+			}
 			_ => {}
 		}
 		None
@@ -688,6 +695,7 @@ impl Builder<'_> {
 				self.repetition(Option::None, body, Some(local));
 				return Operand::Place(local.into());
 			}
+			Throw(_) => unreachable!("a `throw` gives no value: `evaluate` writes it"),
 		};
 		self.write(destination, expression.value_type, value)
 	}

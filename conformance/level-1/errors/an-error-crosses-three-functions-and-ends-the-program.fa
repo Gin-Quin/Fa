@@ -1,0 +1,27 @@
+type LoadError = Errors { Missing, Corrupted }
+
+function read = (name: String): String throws LoadError.Missing => {
+	if name == "" {
+		throw LoadError.Missing
+	}
+	"content of {name}"
+}
+
+function load = (name: String): String throws LoadError.Missing => {
+	let text = try read(name)
+	console.log("read", name)
+	text
+}
+
+function show = (name: String) throws LoadError.Missing => {
+	let text = try load(name)
+	console.log(text)
+}
+
+try show("a.txt")
+try show("")
+console.log("never printed")
+-- prints: read a.txt
+-- prints: content of a.txt
+-- exit: 1
+-- stderr: error: LoadError.Missing

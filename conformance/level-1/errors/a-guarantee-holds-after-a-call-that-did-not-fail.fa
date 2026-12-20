@@ -1,0 +1,22 @@
+-- documentation/functions/contracts.md, "A function returning nothing can guarantee something
+-- about an argument"
+type InputError = Errors { Missing }
+
+function checkPresent = (value: Integer?) throws InputError
+	ensures value is not none
+=> {
+	if value is none {
+		throw InputError.Missing
+	}
+}
+
+function readValue = (value: Integer?): Integer throws InputError => {
+	try checkPresent(value)
+	value
+}
+
+console.log(try readValue(5))
+console.log(try readValue(none))
+-- prints: 5
+-- exit: 1
+-- stderr: error: InputError.Missing

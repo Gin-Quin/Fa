@@ -1,0 +1,16 @@
+file "top_level_failure.fa"
+entry %entry
+
+function stop(code: Int53): Void throws Failure.Stopped({ code: Int53 }) {
+	local %0: { code: Int53 } = record(code)
+	local %1: Failure.Stopped({ code: Int53 }) = tag(Failure.Stopped, %0)
+	throw %1
+}
+
+function %entry(): Void throws Failure.Stopped({ code: Int53 }) {
+	call console.log("start")
+	call stop(2)
+	local %0: { code: Int53 } = record(3)
+	local %1: Failure.Stopped({ code: Int53 }) = tag(Failure.Stopped, %0)
+	throw %1
+}

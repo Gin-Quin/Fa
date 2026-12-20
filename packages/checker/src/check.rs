@@ -328,7 +328,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let name = match syntax::view(self.tree, index) {
 			View::Enumeration(_) => return self.anonymous_enumeration(span),
-			View::NamedUnion(_) => return self.anonymous_union(span),
+			View::NamedUnion { .. } => return self.anonymous_union(span),
 			View::Access([first, member]) => {
 				let union = self.written_type(*first, false)?;
 				return self.union_member(union, *member, span).map(Type::Tagged);
@@ -611,6 +611,7 @@ impl<'tree> Checker<'tree> {
 
 /// The checked body, when every local has a type.
 pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<CheckedBody> {
+	let errors = body.errors;
 	let locals = body
 		.locals
 		.into_iter()
@@ -629,5 +630,9 @@ pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<Chec
 			},
 		)
 		.collect::<Option<Vec<_>>>()?;
-	Some(CheckedBody { locals, block })
+	Some(CheckedBody {
+		locals,
+		block,
+		errors,
+	})
 }

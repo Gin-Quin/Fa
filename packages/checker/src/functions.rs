@@ -22,6 +22,8 @@ pub struct FunctionEntry<'tree> {
 	/// its calls report nothing more.
 	signature: Option<Signature<'tree>>,
 	result: ResultState,
+	/// The errors that leave the function, `Never` when it cannot fail.
+	errors: ResultState,
 	/// Whether the result is given by the body: neither written nor `Void` for a block.
 	is_inferred: bool,
 	is_checked: bool,
@@ -37,6 +39,13 @@ impl<'tree> FunctionEntry<'tree> {
 			.as_ref()
 			.map_or(&[], |signature| &signature.start.locals)
 	}
+
+	/// Whether the errors are given by the body: an expression without `throws`.
+	fn infers_errors(&self) -> bool {
+		self.signature
+			.as_ref()
+			.is_some_and(|signature| signature.start.declared_errors.is_none())
+	}
 }
 
 struct Signature<'tree> {
@@ -47,6 +56,8 @@ struct Signature<'tree> {
 	result_range: Option<Interval>,
 	/// The condition of a predicate, once its body has been checked.
 	condition: Option<Condition>,
+	/// The type written after `throws`.
+	errors: Option<usize>,
 	body: usize,
 }
 
@@ -95,27 +106,32 @@ impl<'tree> Checker<'tree> {
 		}
 		for function in 0..self.functions.len() {
 			let entry = &self.functions[function];
-			if !(entry.is_inferred || entry.is_predicate)
+			// a call met while the errors were inferred read none: right only if there are none
+			let infers_failures = entry.infers_errors()
+				&& matches!(entry.errors, ResultState::Known(errors) if errors != Type::Never);
+			if !(entry.is_inferred || entry.is_predicate || infers_failures)
 				|| !calls_itself(&self.functions, function)
 			{
 				continue;
 			}
 			let name = entry.name;
-			let (code, message) = if entry.is_predicate {
+			let (code, advice) = if entry.is_predicate {
 				(
 					codes::RECURSIVE_PREDICATE,
-					format!(
-						"`{name}` calls itself, directly or through other predicates: a predicate names one condition, which cannot contain itself"
-					),
+					"other predicates: a predicate names one condition, which cannot contain itself",
+				)
+			} else if entry.is_inferred {
+				(
+					codes::RECURSION_WITHOUT_TYPE,
+					"other functions: write its result type, like `(…): Integer =>`",
 				)
 			} else {
 				(
 					codes::RECURSION_WITHOUT_TYPE,
-					format!(
-						"`{name}` calls itself, directly or through other functions: write its result type, like `(…): Integer =>`"
-					),
+					"other functions, and can fail: write its errors, like `(…): Integer throws Failure =>`",
 				)
 			};
+			let message = format!("`{name}` calls itself, directly or through {advice}");
 			self.error(code, message, entry.declaration.span());
 		}
 	}
@@ -135,6 +151,7 @@ impl<'tree> Checker<'tree> {
 			is_predicate,
 			signature: None,
 			result: ResultState::Unread(statement),
+			errors: ResultState::Pending,
 			is_inferred: false,
 			is_checked: false,
 			callees: Vec::new(),
@@ -163,6 +180,10 @@ impl<'tree> Checker<'tree> {
 		}) && refused.is_none()
 		{
 			let entry = &mut self.functions[function];
+			entry.errors = signature
+				.start
+				.declared_errors
+				.map_or(ResultState::Pending, ResultState::Known);
 			entry.signature = Some(signature);
 			entry.result = result;
 			entry.is_inferred = result == ResultState::Pending;
@@ -206,6 +227,11 @@ impl<'tree> Checker<'tree> {
 			None if is_block => ResultState::Known(Type::Void),
 			None => ResultState::Pending,
 		};
+		start.declared_errors = match signature.errors {
+			Some(written) => Some(self.declared_errors(written)?),
+			None if is_block => Some(Type::Never),
+			None => None,
+		};
 		if is_refused {
 			return None;
 		}
@@ -241,6 +267,7 @@ impl<'tree> Checker<'tree> {
 				guarantees,
 				result_range,
 				condition: None,
+				errors: signature.errors,
 				body: signature.body,
 			},
 			result,
@@ -363,6 +390,7 @@ impl<'tree> Checker<'tree> {
 			return;
 		};
 		let (name, result, body_index) = (entry.name, entry.result, signature.body);
+		let written_errors = signature.errors;
 		let mut body = signature.start.clone();
 		let parameter_count = body.locals.len();
 		let is_predicate = entry.is_predicate;
@@ -410,6 +438,10 @@ impl<'tree> Checker<'tree> {
 		if result.is_some() {
 			self.report_unused(&body);
 		}
+		let errors = match block {
+			Some(_) => self.exact_errors(name, &body, written_errors),
+			None => None,
+		};
 		let checked = block.zip(result).and_then(|(block, result)| {
 			let body = checked_body(body, block.block)?;
 			Some(Function {
@@ -423,6 +455,9 @@ impl<'tree> Checker<'tree> {
 			entry.checked = checked;
 			if entry.result == ResultState::Pending {
 				entry.result = result.map_or(ResultState::Failed, ResultState::Known);
+			}
+			if entry.errors == ResultState::Pending {
+				entry.errors = errors.map_or(ResultState::Failed, ResultState::Known);
 			}
 		}
 	}
@@ -752,7 +787,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(Type, CallFact)> {
 		let entry = self.functions.get(function.0 as usize)?;
 		let name = entry.name;
-		if (entry.is_inferred || entry.is_predicate) && !entry.is_checked {
+		if (entry.is_inferred || entry.is_predicate || entry.infers_errors()) && !entry.is_checked {
 			// A chain of bodies checked on demand nests like code. Only an inferred
 			// result can be replaced by a written type.
 			let inferring = self.inferring;
@@ -764,6 +799,12 @@ impl<'tree> Checker<'tree> {
 				self.depth -= 1;
 			}
 			self.inferring = inferring;
+		}
+		// errors still inferred are on a cycle of calls, which gets `EFF020` unless they are none
+		match self.functions.get(function.0 as usize)?.errors {
+			ResultState::Known(Type::Never) | ResultState::Pending => {}
+			ResultState::Known(errors) => self.fails(body, errors, name, span)?,
+			ResultState::Unread(_) | ResultState::Failed => return None,
 		}
 		let fact = self.call_clauses(function, body, values?, span)?;
 		// an inferred result still pending is on a cycle of calls: its call stays silent, and

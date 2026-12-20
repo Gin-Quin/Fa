@@ -1,0 +1,4 @@
+type E = Errors { A }
+function f = (): Integer throws E => { -- error: E-ERR-10
+	1
+}

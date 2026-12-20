@@ -1,6 +1,7 @@
 mutable x = 1
-let ready = true
+let ready = isReady()
 console.log(0 < x < (if ready {
 	x = 5
 	4
 } else { 6 }))
+function isReady = (): Boolean => true

@@ -1,0 +1,32 @@
+file "guard.fa"
+entry %entry
+
+function clamp(value: Int53): Int8 {
+	local %0: Boolean = less(value, -128)
+	if %0 {
+		return -128
+	}
+	local %1: Boolean = greater(value, 127)
+	if %1 {
+		return 127
+	}
+	return value
+}
+
+function next(value: Int8): Int8 {
+	local %0: Boolean = less(value, 127)
+	local %1: Int8
+	if %0 {
+		%1 = add(value, 1)
+	} else {
+		%1 = value
+	}
+	return %1
+}
+
+function %entry(): Void {
+	local %0: Int8 = call clamp(1000)
+	local %1: Int8 = call next(5)
+	local %2: Int8 = call next(127)
+	call console.log(%0, %1, %2)
+}

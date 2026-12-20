@@ -1,6 +1,7 @@
 mutable text = "a"
-let ready = true
+let ready = isReady()
 console.log("start {text} then {if ready {
 	text = "b"
 	text
 } else { text }}")
+function isReady = (): Boolean => true

@@ -1,4 +1,4 @@
-mutable count: UInt8 = 1
+mutable count: UInt8 = one()
 count -= 1
 console.log(count)
 -- prints: 0
@@ -7,3 +7,4 @@ console.log("never")
 -- exit: 101
 -- stderr: stop: integer overflow: -1 doesn't fit in UInt8
 -- stderr:   at an-unsigned-value-stops-below-zero.fa:5:1
+function one = (): UInt8 => 1

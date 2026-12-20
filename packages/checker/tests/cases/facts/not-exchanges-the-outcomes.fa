@@ -1,0 +1,16 @@
+function positive = (value: Int8): UInt8 => {
+	if not (value >= 0) {
+		return 0
+	}
+	value
+}
+
+function negative = (value: Int8) => {
+	if not (value < 0 or value > 9) {
+		let digit: Integer<min = 0, max = 9> = value
+		console.log(digit)
+	} else {
+		let wide: Integer<min = 0> = value -- error: E-NUM-14
+		console.log(wide)
+	}
+}

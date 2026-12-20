@@ -1,3 +1,4 @@
+function readBelow200 = (): Integer<max = 200> => 0
 function readInt8 = (): Int8 => 1
 function readInt16 = (): Int16 => 1
 function takeByte = (value: UInt8): UInt8 => value
@@ -13,7 +14,7 @@ let fromCall: Int8 = readInt16() -- error: E-NUM-14
 let three = 3
 let known: UInt8 = three
 mutable foo: Integer<max = 100> = 0
-mutable bar: Integer<max = 200> = 0
+mutable bar: Integer<max = 200> = readBelow200()
 foo = bar -- error: E-NUM-14
 let argument = takeByte(a) -- error: E-NUM-14
 console.log(wide, byte, f, fromCall, known, foo, argument, narrow(1), widen(a))

@@ -218,13 +218,7 @@ impl<'tree> Checker<'tree> {
 		let mut body = Body::new(return_rule);
 		for &(name, text, value_type) in &parameters {
 			// the names are already checked: refused or repeated ones refuse the function
-			let _ = body.declare(
-				text,
-				name.span(),
-				LocalKind::Parameter,
-				Some(value_type),
-				None,
-			);
+			let _ = body.declare(text, name.span(), LocalKind::Parameter, Some(value_type));
 		}
 		let caller = self.caller.replace(function);
 		let block = statements::function_body(self, &mut body, body_index, wants);

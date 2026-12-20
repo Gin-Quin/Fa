@@ -5,6 +5,7 @@ mod check;
 pub mod checked;
 mod codes;
 mod expressions;
+mod facts;
 mod functions;
 mod intervals;
 mod scopes;

@@ -41,19 +41,19 @@ A name with a meaning of its own is refused as an ordinary name: `self` as a par
 
 ### 2.3 Range analysis
 
-The documentation gives [five rules](../documentation/values/numbers.md#range-analysis). Level 0 applies the part that needs no control flow.
+The documentation gives [five rules](../documentation/values/numbers.md#range-analysis). The checker applies them with the facts of [section 6](#6-facts-and-contracts), on intervals ([section 5.2](#52-facts-in-branches)).
 
 | Expression | Interval |
 | --- | --- |
 | A literal | Its exact value |
-| A value declared with `let` | The interval of the expression that initialized it |
-| A `mutable` value, a parameter, the result of a call | The range of its type |
+| A name | The interval of its place in the facts at that point |
+| A parameter, the result of a call | The range of its type |
 | `+`, `-`, `*`, prefix `-` | Interval arithmetic on the exact results |
-| An `if` used as a value | The smallest interval that holds both results |
+| An `if` used as a value | The smallest interval that holds the results of the branches that complete |
 
-An operation whose interval is inside the range of the type it is checked against (`Integer` at level 0, [section 5.1](#51-sized-and-ranged-integers) for the others) has no check. One whose interval is entirely outside is an error. Any other is checked at run time, and the interval after it is the part inside the range.
+An operation whose interval is inside the range of the type it is checked against (`Integer` at level 0, [section 5.1](#51-sized-and-ranged-integers) for the others) has no check. One whose interval is entirely outside is an error. Any other is checked at run time, and its result is known by its type only ([section 6.6](#66-overflow)).
 
-The intervals after an assignment, in the branches of a condition and through a loop (rules 2, 4 and 5) arrive with the next slice of level 1. Until then, the checker accepts a program that these rules refuse, checks at run time an operation that they prove, and refuses a value that only they prove to fit.
+The intervals through a loop (rule 4) arrive with the next slice. Until then, a loop forgets every `mutable` value at its start, so the checker checks at run time some operations that rule 4 proves, and refuses some values that only it proves to fit.
 
 ### 2.4 Decided for level 0
 
@@ -84,9 +84,10 @@ The checker first reads the signature of every top-level function, so that a cal
 | `check.rs` | The entry point, the state shared by all bodies (functions, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers included), and the checked program at the end. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `statements.rs` | Blocks, declarations, assignments, loops, `break`, `continue`, `return`, and the statements a block never reaches, which are checked and left out. |
-| `expressions.rs` | The type, the interval and the effects of each expression, the type each arithmetic result is checked against, whether an integer fits the type expected, and `if`, as a statement or as a value, in one walk. |
-| `scopes.rs` | The state of one body: locals, scopes, the rule of its `return`, the number of loops around the code. |
-| `intervals.rs` | The table of section 2.3 and the overflow verdict of each operation against a range. |
+| `expressions.rs` | The type, the interval, the condition and the effects of each expression, the type each arithmetic result is checked against, whether an integer fits the type expected, the facts through `and`, `or` and a chain of comparisons, and `if`, as a statement or as a value, in one walk. |
+| `scopes.rs` | The state of one body: locals, scopes, the facts at the point reached, the rule of its `return`, the number of loops around the code. |
+| `facts.rs` | The facts of section 6 on intervals: bounds, conditions, and the operations learn, prove, forget, join and the two outcomes of a condition. |
+| `intervals.rs` | Interval arithmetic and the overflow verdict of each operation against a range. |
 | `codes.rs` | The diagnostic codes, one line each. |
 
 Every checked expression comes with its effects: whether it has an effect, whether it can reach a `break` of the innermost loop, and whether it completes. A block adds up the effects of the statements it reaches, so that a `loop` completes only when its body reaches a `break`, and a dropped value without effect gets `W-DO-1`. Where the type is expected (a written type, a parameter, a result), it is passed down, and each branch of an `if` is checked against it.
@@ -133,7 +134,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `FN061` | A parameter without a type. | Documented |
 | `FN064` | A call of a value that is not a function. | New |
 | `TY007` | A type name that does not exist, or a name of the prelude of level 0 that is not a type (`console`). | Documented |
-| `W-BOOL-1` | A condition that is a literal `true` or `false`. | Documented |
+| `W-BOOL-1` | A condition of `if` or `while` that is a literal `true` or `false`, or that the facts decide ([section 5.2](#52-facts-in-branches)). | Documented |
 | `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_`. A top-level value is a module value, never reported. | Documented |
 | `W-DO-1` | A value computed without effect, then dropped: an expression statement, or the end of a block whose value is dropped. | Documented |
 
@@ -168,13 +169,13 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 
 - **An intermediate result is checked against the `Integer` of the target.** The documentation says that an intermediate result only has to fit in an `Int64`. On JavaScript a number is exact up to 2^53 − 1 only, so the product of two `Int32` is checked against that bound and stops with the name `Integer`.
 - **An invalid range is an error** (`E-NUM-13`): a minimum above the maximum, or a bound outside the type refined. The documentation makes an empty range the type `Never` where a bound is computed from a generic parameter, which level 2 brings.
-- **The rules of flow come with the next slice.** A `mutable` value, a parameter and the result of a call still have the interval of their type, as at level 0. A program that needs a guard to prove a range (`if a >= 0 { let positive: UInt8 = a }`) is refused until then.
+- **The rules of flow come with the next slice**, [section 5.2](#52-facts-in-branches): a guard proves a range (`if a >= 0 and a <= 255 { let positive: UInt8 = a }`).
 - **A value that goes to no place of its own uses the exact result.** The documentation says it of a comparison. A printed value and a part of a template are the same case: `console.log(a + b)` with two `Int8` writes 200 and does not stop, because no `Int8` receives the sum. Only a value that gets a name, a parameter or a result has a type to fit.
 - **The base type comes from every value of the expression.** `a + b + c` with an `Int8`, a `UInt8` and an `Int16` is an `Int16`: the intermediate results are exact, so only the type of the whole expression is chosen. Folding from the left would refuse it at `a + b`.
 - **Only a literal branch adapts in an `if`**, as the documentation says: `if ready { 1 + 1 } else { level }` with `level: Int8` gets `E-IF-2`.
 - **A bound equal to the bound of the type refined is not part of the type.** `Int16<min = -32768>` is `Int16`, and a stop prints it so.
 - **A bound outside ±(2^53 − 1) on `Integer` is `E-NUM-19`** on JavaScript, and accepted for native code.
-- **The messages leave out the advice that does not work yet.** “`c` may not fit in an `Int8`” gains “narrow it” with the flow rules and “convert it with `Int8(c)`” with the conversions.
+- **The messages leave out the advice that does not work yet.** “`c` may not fit in an `Int8`” gains “narrow it with a test first” with the flow rules (section 5.2), and “convert it with `Int8(c)`” with the conversions.
 
 | Code | Condition | Origin |
 | --- | --- | --- |
@@ -185,6 +186,33 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 | `E-NUM-10` | Also an arithmetic result always outside the range of the type it is checked against: “200 doesn't fit in an `Int8`”. | Documented |
 | `E-NUM-19` | Also a bound of `Integer<…>` outside ±(2^53 − 1) on JavaScript but inside the native bounds. | Documented |
 | `E-IF-2` | An `if` value without an expected type whose branches give two integer types that overlap, neither a literal. Two that do not overlap form a union, refused with `E-LEVEL-1`. | Documented |
+
+### 5.2 Facts in branches
+
+The design is [section 6](#6-facts-and-contracts), sections 6.1 to 6.4 and 6.6, on intervals. The documentation is [range analysis](../documentation/values/numbers.md#range-analysis) (rules 1, 2 and 5) and [narrowing](../documentation/control-flow/conditionals.md#narrowing).
+
+**Accepted.**
+
+| Construct | Facts |
+| --- | --- |
+| `let`, `mutable`, an assignment | The place forgets its facts, then equals its value, with the interval of the value's own type: `let y: Integer = x` keeps the interval of `x`. |
+| A comparison of two integers or two Booleans | Its bounds. A chain `0 <= x <= 9` is the `and` of its comparisons, and an operand after the second is checked with the comparisons before it true. |
+| A `Boolean` local | The bound “it is 1”. |
+| `not`, `and`, `or` | The tree of their conditions. The right side of `and` is checked with the left side true, the one of `or` with it false. |
+| `if`, `else if`, `else` | Each block starts with the facts of its condition; their ends are joined. |
+| `return`, `break`, `continue`, a `loop` without `break` | The code after is never reached. |
+| `while`, `loop` | Every `mutable` value forgets its facts at the start. The body of a `while` starts with its condition true. After a loop whose body reaches a `break`, the facts of its start; after a `while` without `break`, those of its condition false. |
+| A condition of `if` or `while` that the facts decide | `W-BOOL-1`, “This condition is always false: remove the test”. |
+
+**Decided for this slice.**
+
+- **A literal `true` or `false` says nothing as a condition.** It keeps its own `W-BOOL-1`, and a condition is warned once.
+- **A Boolean declared from a condition keeps its interval only**: `let ready = x > 0` says nothing about `x` when `ready` is tested. The relation is a fact between two places, which comes with the relations.
+- **A `while` that is always true still completes**, as in [section 2.4](#24-decided-for-level-0): the facts after it are those of its start when its body reaches a `break`, and those from before the test otherwise.
+- **Code that is never reached is checked like any other code.** After `if i >= 10 { return }` on an `i` known to be at least 10, the rest is never reached and still reports a value that does not fit. The warning on the condition names the cause. Taking every proof as made in such code would be the other reading; it waits for a program that needs it.
+- **The write count of a place after a join is the larger of the two.** A side read before a write on any way counts by its interval only after the join.
+
+**Still missing.** A loop that keeps its facts ([section 6.5](#65-loops)), a value excluded from the middle of an interval (`divisor != 0`), the relations between two places.
 
 ## 6. Facts and contracts
 
@@ -245,7 +273,7 @@ The body being checked holds the facts at the point reached. Checking a statemen
 | `let`, `mutable`, an assignment | Forget the place, then learn that it equals its value. `x += 1` moves every bound of `x` by one. |
 | `if` | The condition gives two sets of facts. Each block starts with its own, and their ends are joined. |
 | `return`, `break`, `continue`, a `loop` without `break` | The code after it is not reached, so the join after an early exit keeps the other path alone. |
-| A condition with an outcome never reached | The warning `W-BOOL-1`, as for a literal condition. Its block is still checked, with the facts from before the test. |
+| A condition with an outcome never reached | The warning `W-BOOL-1`, as for a literal condition. The block of that outcome is still checked, as code that is never reached: a condition in it warns no second time, and its end does not count where the paths join. |
 
 ### 6.5 Loops
 

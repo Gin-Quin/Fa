@@ -1,0 +1,28 @@
+function sign = (value: Int16) => {
+	if value >= 0 {
+		let positive: Integer<min = 0> = value
+		console.log(positive)
+	} else {
+		let negative: Integer<max = -1> = value
+		console.log(negative)
+	}
+}
+
+function middle = (value: Int16): Int8 => {
+	if value > 100 {
+		100
+	} else if value < -100 {
+		-100
+	} else {
+		value
+	}
+}
+
+function wrongSide = (value: Int16) => {
+	if value >= 0 {
+		console.log(value)
+	} else {
+		let positive: Integer<min = 0> = value -- error: E-NUM-14
+		console.log(positive)
+	}
+}

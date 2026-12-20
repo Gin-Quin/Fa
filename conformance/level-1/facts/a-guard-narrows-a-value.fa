@@ -1,0 +1,13 @@
+-- After the two early returns, `value` is between 0 and 255: it fits a `UInt8` as it is.
+function byte = (value: Integer): UInt8 => {
+	if value < 0 {
+		return 0
+	}
+	if value > 255 {
+		return 255
+	}
+	value
+}
+
+console.log(byte(-5), byte(100), byte(1000))
+-- prints: 0 100 255

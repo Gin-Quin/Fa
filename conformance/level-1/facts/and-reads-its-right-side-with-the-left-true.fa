@@ -1,0 +1,11 @@
+-- `isSmall(value)` runs only when `value` is between 0 and 255: the argument fits a `UInt8`.
+function isSmall = (value: UInt8): Boolean => value < 10
+
+function smallByte = (value: Int16): Boolean => value >= 0 and value <= 255 and isSmall(value)
+
+function outside = (value: Int16): Boolean => value < 0 or value > 255 or not isSmall(value)
+
+console.log(smallByte(-1), smallByte(5), smallByte(50), smallByte(300))
+-- prints: false true false false
+console.log(outside(-1), outside(5), outside(50), outside(300))
+-- prints: true false true true

@@ -1,0 +1,5 @@
+function previous = (value: Int8): Int8 => {
+	let next: Int8 = value + 1
+	next - 1
+}
+console.log(previous(5))

@@ -1,3 +1,3 @@
 function nothing = (): Integer => console.log() -- error: FN011
-function neither = (): Integer => if 1 < 2 { console.log() } else { console.log() } -- error: FN011
-console.log(nothing(), neither())
+function neither = (flag: Boolean): Integer => if flag { console.log() } else { console.log() } -- error: FN011
+console.log(nothing(), neither(true))

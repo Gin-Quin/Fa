@@ -1,8 +1,12 @@
 file "declaration_order.fa"
 entry %entry
 
+function isReady(): Boolean {
+	return true
+}
+
 function %entry(): Void {
-	local choose: Boolean = true
+	local choose: Boolean = call isReady()
 	local name: String
 	if choose {
 		local name.1: String = "first"

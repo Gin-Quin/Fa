@@ -1,8 +1,12 @@
 file "assign_chain.fa"
 entry %entry
 
+function isReady(): Boolean {
+	return true
+}
+
 function %entry(): Void {
-	local flag: Boolean = true
+	local flag: Boolean = call isReady()
 	local %0: Boolean = less(1, 2)
 	if %0 {
 		local %1: Int53

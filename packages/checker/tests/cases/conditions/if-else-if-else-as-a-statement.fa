@@ -1,11 +1,11 @@
 let temperature = 20
-if temperature > 30 {
+if temperature > 30 { -- warning: W-BOOL-1
 	console.log("hot")
-} else if temperature > 15 {
+} else if temperature > 15 { -- warning: W-BOOL-1
 	console.log("mild")
 } else {
 	console.log("cold")
 }
-if temperature == 20 {
+if temperature == 20 { -- warning: W-BOOL-1
 	console.log("twenty")
 }

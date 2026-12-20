@@ -1,9 +1,13 @@
 file "argument_order.fa"
 entry %entry
 
+function isReady(): Boolean {
+	return true
+}
+
 function %entry(): Void {
 	local x: Int53 = 0
-	local ready: Boolean = true
+	local ready: Boolean = call isReady()
 	local %0: Int53 = x
 	local %1: Int53
 	if ready {

@@ -1,0 +1,5 @@
+mutable count = 5
+let small: UInt8 = count
+count += 300
+let large: UInt8 = count -- error: E-NUM-14
+console.log(small, large)

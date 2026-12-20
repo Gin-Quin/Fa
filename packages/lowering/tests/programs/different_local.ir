@@ -1,10 +1,14 @@
 file "different_local.fa"
 entry %entry
 
+function isReady(): Boolean {
+	return true
+}
+
 function %entry(): Void {
 	local x: Int53 = 0
 	local other: Int53 = 0
-	local ready: Boolean = true
+	local ready: Boolean = call isReady()
 	local %0: Int53
 	if ready {
 		other = 1

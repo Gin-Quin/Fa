@@ -1,4 +1,4 @@
 function pick = (flag: Boolean): Integer => {
-	if flag { return 1 } else if flag { return 2 }
+	if flag { return 1 } else if flag { return 2 } -- warning: W-BOOL-1
 } -- error: FN011
 console.log(pick(true))

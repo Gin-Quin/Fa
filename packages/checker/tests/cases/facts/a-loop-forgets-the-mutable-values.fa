@@ -1,0 +1,24 @@
+mutable count = 0
+let limit = 10
+while count < limit {
+	let small: Integer<max = 9> = count
+	count += 1
+	console.log(small)
+}
+let size: UInt8 = limit
+let after: UInt8 = count -- error: E-NUM-14
+
+mutable running = true
+while running {
+	running = false
+}
+
+mutable steps = 0
+loop {
+	steps += 1
+	if steps > 3 {
+		break
+	}
+}
+let counted: Integer<max = 3> = steps -- error: E-NUM-14
+console.log(size, after, counted)

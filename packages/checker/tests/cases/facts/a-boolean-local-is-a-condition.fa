@@ -1,0 +1,16 @@
+function check = (): Boolean => true
+
+let ready = check()
+if not ready {
+	console.log("waiting")
+} else if ready { -- warning: W-BOOL-1
+	console.log("ready")
+}
+
+mutable done = false
+if done { -- warning: W-BOOL-1
+	console.log("done")
+}
+if ready == done {
+	console.log("same")
+}

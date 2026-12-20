@@ -1,9 +1,13 @@
 file "template_order.fa"
 entry %entry
 
+function isReady(): Boolean {
+	return true
+}
+
 function %entry(): Void {
 	local text: String = "a"
-	local change: Boolean = true
+	local change: Boolean = call isReady()
 	local %0: String = text
 	local %1: String
 	if change {

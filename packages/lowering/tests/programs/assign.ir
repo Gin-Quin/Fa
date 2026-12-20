@@ -1,8 +1,12 @@
 file "assign.fa"
 entry %entry
 
+function one(): Int53 {
+	return 1
+}
+
 function %entry(): Void {
-	local number: Int53 = 1
+	local number: Int53 = call one()
 	number = add(number, 2) or stop "Integer" at 2:10
 	number = multiply(number, 3) or stop "Integer" at 3:1
 	local %0: Boolean = greater(number, 0)

@@ -83,7 +83,8 @@ fn a_program_runs_on_the_interpreter_and_becomes_javascript() {
 
 #[test]
 fn a_stop_names_the_file_given_to_the_compilation() {
-	let source = "mutable big = 9007199254740991\nbig += 1\n";
+	let source =
+		"mutable big = largest()\nbig += 1\nfunction largest = (): Integer => 9007199254740991\n";
 	let compilation = compile(source, "examples/limit.fa", Target::JavaScript).unwrap();
 	let mut output = Vec::new();
 	let mut errors = Vec::new();

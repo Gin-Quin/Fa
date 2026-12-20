@@ -7,11 +7,12 @@ use fa_parser::{Name, SourceSpan};
 use crate::check::Checker;
 use crate::checked::{
 	ArithmeticOperator, Block, ComparisonOperator, Expression, ExpressionKind, IntegerBase,
-	IntegerType, Overflow, Statement, Target, TemplatePart, Type,
+	IntegerType, LocalId, Overflow, Statement, Target, TemplatePart, Type,
 };
 use crate::codes;
+use crate::facts::{Condition, Facts, Read, Side};
 use crate::intervals::{self, Interval, Verdict};
-use crate::scopes::Body;
+use crate::scopes::{Body, gather};
 use crate::statements;
 use crate::syntax::{self, LogicOperator, View, later};
 
@@ -50,11 +51,16 @@ impl Effects {
 	}
 }
 
-/// A checked expression, with the interval of its value when it is an integer (`None` for the
-/// bounds of `Integer`) and its effects.
+/// A checked expression, with its effects and what the facts need of it.
 pub struct Value {
 	pub expression: Expression,
+	/// For an integer or a `Boolean`, the interval of its value: `None` stands for the range of
+	/// its type.
 	pub interval: Option<Interval>,
+	/// The place the value was read from, if it is a name.
+	pub read: Option<Read>,
+	/// For a `Boolean`, what it says when it is true.
+	pub condition: Condition,
 	pub effects: Effects,
 }
 
@@ -67,7 +73,17 @@ impl Value {
 				span,
 			},
 			interval: None,
+			read: None,
+			condition: Condition::Unknown,
 			effects: Effects::NONE,
+		}
+	}
+
+	/// The value as a side of a bound.
+	pub fn side(&self) -> Side {
+		Side {
+			interval: known(self.interval, self.value_type()),
+			read: self.read,
 		}
 	}
 
@@ -144,13 +160,11 @@ pub enum Wants {
 	Type(Type),
 }
 
-/// The interval of an integer value: the one known, or else the range of its type.
+/// The interval of an integer or a `Boolean`: the one known, or else the range of its type.
 fn known(interval: Option<Interval>, value_type: Type) -> Interval {
-	match (interval, value_type) {
-		(Some(interval), _) => interval,
-		(None, Type::Integer(integer)) => Interval::of(integer),
-		(None, _) => Interval::exact(0),
-	}
+	interval
+		.or(Interval::of_type(value_type))
+		.unwrap_or(Interval::exact(0))
 }
 
 /// The range of the base type of the operands of an arithmetic expression, or `None` when they
@@ -175,6 +189,24 @@ fn base_range(expression: &Expression, target: Target) -> Option<Interval> {
 /// Whether two values can be compared: two integers always are.
 fn comparable(first: Type, second: Type) -> bool {
 	first == second || matches!((first, second), (Type::Integer(_), Type::Integer(_)))
+}
+
+/// What `left operator right` says: bounds between two integers or two Booleans, nothing for
+/// other values. `a != b` is the negation of `a == b`.
+fn comparison_condition(left: &Value, operator: ComparisonOperator, right: &Value) -> Condition {
+	let has_interval = |value: &Value| Interval::of_type(value.value_type()).is_some();
+	if !has_interval(left) || !has_interval(right) {
+		return Condition::Unknown;
+	}
+	let (left, right) = (left.side(), right.side());
+	match operator {
+		ComparisonOperator::Less => Condition::at_most(left, right, -1),
+		ComparisonOperator::LessOrEqual => Condition::at_most(left, right, 0),
+		ComparisonOperator::Greater => Condition::at_most(right, left, -1),
+		ComparisonOperator::GreaterOrEqual => Condition::at_most(right, left, 0),
+		ComparisonOperator::Equal => Condition::equal(left, right),
+		ComparisonOperator::NotEqual => Condition::Not(Box::new(Condition::equal(left, right))),
+	}
 }
 
 impl<'tree> Checker<'tree> {
@@ -281,7 +313,12 @@ impl<'tree> Checker<'tree> {
 			(true, true) => format!("{be} less than the minimum value of {}", expected.minimum),
 			(false, true) => format!("{exceed} the maximum value of {}", expected.maximum),
 		};
-		self.error(code, format!("{subject} {problem}"), span);
+		let advice = if code == codes::MAY_NOT_FIT {
+			": narrow it with a test first"
+		} else {
+			""
+		};
+		self.error(code, format!("{subject} {problem}{advice}"), span);
 		false
 	}
 
@@ -341,11 +378,11 @@ impl<'tree> Checker<'tree> {
 		let refusal = match view {
 			View::Integer(literal) => return self.literal(literal, span),
 			View::Boolean(value) => {
-				return Some(Value::new(
-					ExpressionKind::Boolean(value),
-					Type::Boolean,
-					span,
-				));
+				let kind = ExpressionKind::Boolean(value);
+				let interval = Interval::exact(i128::from(value));
+				return Some(
+					Value::new(kind, Type::Boolean, span).with(Some(interval), Effects::NONE),
+				);
 			}
 			// a string the parser reported has no value
 			View::String(_) if self.parser_reported(span) => return None,
@@ -386,7 +423,9 @@ impl<'tree> Checker<'tree> {
 		let operand = self.boolean(body, operand)?;
 		let effects = operand.effects;
 		let kind = ExpressionKind::Not(Box::new(operand.expression));
-		Some(Value::new(kind, Type::Boolean, span).with(None, effects))
+		let mut value = Value::new(kind, Type::Boolean, span).with(None, effects);
+		value.condition = Condition::Not(Box::new(operand.condition));
+		Some(value)
 	}
 
 	/// `a + b + c`, folded from the left: each operator nests one level deeper. Only the last
@@ -488,13 +527,27 @@ impl<'tree> Checker<'tree> {
 			}
 			return None;
 		};
+		self.local_value(body, local, span)
+	}
+
+	/// A value read from a local, with its interval from the facts. A `Boolean` local says
+	/// that it is 1.
+	pub fn local_value(
+		&mut self,
+		body: &mut Body<'tree>,
+		local: LocalId,
+		span: SourceSpan,
+	) -> Option<Value> {
 		body.mark_read(local);
-		let state = body.local(local)?;
-		let interval = state.interval;
-		Some(
-			Value::new(ExpressionKind::Local(local), state.value_type?, span)
-				.with(interval, Effects::NONE),
-		)
+		let value_type = body.local(local)?.value_type?;
+		let mut value = Value::new(ExpressionKind::Local(local), value_type, span);
+		value.interval = body.facts.interval(local);
+		value.read = body.facts.read(local);
+		if value_type == Type::Boolean {
+			let zero = Side::value(Interval::exact(0));
+			value.condition = Condition::at_most(zero, value.side(), -1);
+		}
+		Some(value)
 	}
 
 	fn negate(
@@ -565,7 +618,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(Overflow, Interval)> {
 		let interval = match verdict {
 			Verdict::Impossible(interval) => return Some((Overflow::Impossible, interval)),
-			Verdict::Possible(interval) => return Some((Overflow::Possible, interval)),
+			Verdict::Possible => return Some((Overflow::Possible, Interval::of(destination))),
 			Verdict::Certain(interval) => interval,
 		};
 		// only `Integer` has other bounds on JavaScript
@@ -719,7 +772,7 @@ impl<'tree> Checker<'tree> {
 		operators: &[ComparisonOperator],
 		span: SourceSpan,
 	) -> Option<Value> {
-		let values = self.operands(body, operands)?;
+		let values = self.compared_operands(body, operands, operators)?;
 		let is_ordering = |operator: &ComparisonOperator| {
 			!matches!(
 				operator,
@@ -775,6 +828,14 @@ impl<'tree> Checker<'tree> {
 		let effects = values
 			.iter()
 			.fold(Effects::NONE, |effects, value| effects.then(value.effects));
+		let condition = values
+			.windows(2)
+			.zip(operators)
+			.filter_map(|(pair, &operator)| match pair {
+				[left, right] => Some(comparison_condition(left, operator, right)),
+				_ => None,
+			})
+			.reduce(|left, right| Condition::And(Box::new(left), Box::new(right)));
 		let mut values = values.into_iter();
 		let first = values.next()?;
 		let rest = operators
@@ -786,7 +847,35 @@ impl<'tree> Checker<'tree> {
 			first: Box::new(first.expression),
 			rest,
 		};
-		Some(Value::new(kind, Type::Boolean, span).with(None, effects))
+		let mut value = Value::new(kind, Type::Boolean, span).with(None, effects);
+		value.condition = condition.unwrap_or(Condition::Unknown);
+		Some(value)
+	}
+
+	/// The operands of a chain of comparisons. One after the second runs only when the
+	/// comparisons before it are true, so it is checked with their facts, and the facts after the
+	/// chain join each way out.
+	fn compared_operands(
+		&mut self,
+		body: &mut Body<'tree>,
+		operands: &[usize],
+		operators: &[ComparisonOperator],
+	) -> Option<Vec<Value>> {
+		let mut leaving = None;
+		let mut values: Vec<Option<Value>> = Vec::with_capacity(operands.len());
+		for (position, &operand) in operands.iter().enumerate() {
+			let previous = position
+				.checked_sub(2)
+				.and_then(|first| operators.get(first));
+			if let (Some(&operator), [.., Some(left), Some(right)]) = (previous, values.as_slice())
+			{
+				let condition = comparison_condition(left, operator, right);
+				body.split(&condition, true, &mut leaving);
+			}
+			values.push(self.operand(body, operand, Wants::Operand));
+		}
+		body.rejoin(leaving);
+		values.into_iter().collect()
 	}
 
 	fn logic(
@@ -808,17 +897,48 @@ impl<'tree> Checker<'tree> {
 		operator: LogicOperator,
 		operands: &[usize],
 	) -> Option<Value> {
-		let mut values = self.each(body, operands, Self::boolean)?.into_iter();
+		// `and` checks each operand with the ones before true, `or` with them false; the facts
+		// after the chain join each way out
+		let goes_on_when = operator == LogicOperator::And;
+		let mut leaving = None;
+		let mut previous: Option<Condition> = None;
+		let mut values = Some(Vec::with_capacity(operands.len()));
+		for &operand in operands {
+			if let Some(previous) = &previous {
+				body.split(previous, goes_on_when, &mut leaving);
+			}
+			let value = self.boolean(body, operand);
+			previous = Some(
+				value
+					.as_ref()
+					.map_or(Condition::Unknown, |value| value.condition.clone()),
+			);
+			match (value, &mut values) {
+				(Some(value), Some(values)) => values.push(value),
+				_ => values = None,
+			}
+		}
+		body.rejoin(leaving);
+		let mut values = values?.into_iter();
 		let first = values.next()?;
 		Some(values.fold(first, |left, right| {
 			let span = SourceSpan::new(left.span().start, right.span().end);
 			let effects = left.effects.then(right.effects);
+			let condition = (Box::new(left.condition), Box::new(right.condition));
 			let (left, right) = (Box::new(left.expression), Box::new(right.expression));
-			let kind = match operator {
-				LogicOperator::And => ExpressionKind::And { left, right },
-				LogicOperator::Or => ExpressionKind::Or { left, right },
+			let (kind, condition) = match operator {
+				LogicOperator::And => (
+					ExpressionKind::And { left, right },
+					Condition::And(condition.0, condition.1),
+				),
+				LogicOperator::Or => (
+					ExpressionKind::Or { left, right },
+					Condition::Or(condition.0, condition.1),
+				),
 			};
-			Value::new(kind, Type::Boolean, span).with(None, effects)
+			let mut value = Value::new(kind, Type::Boolean, span).with(None, effects);
+			value.condition = condition;
+			value
 		}))
 	}
 
@@ -839,15 +959,27 @@ impl<'tree> Checker<'tree> {
 		Some(value)
 	}
 
-	/// The condition of an `if` or a `while`.
+	/// The condition of an `if` or a `while`, and the facts when it is true and when it is
+	/// false. A condition that is a literal, or that the facts decide, is a warning. The block
+	/// of the outcome that the facts exclude is still checked, as code that is never reached.
 	pub fn condition(
 		&mut self,
 		body: &mut Body<'tree>,
 		index: usize,
 		is_loop: bool,
-	) -> Option<Value> {
-		let condition = self.boolean(body, index)?;
-		if let ExpressionKind::Boolean(value) = condition.expression.kind {
+	) -> (Option<Value>, Facts, Facts) {
+		let Some(condition) = self.boolean(body, index) else {
+			return (None, body.facts.clone(), body.facts.clone());
+		};
+		let (when_true, when_false) = body.facts.outcomes(&condition.condition);
+		let decided = match condition.expression.kind {
+			ExpressionKind::Boolean(value) => Some(value),
+			_ if !body.facts.is_reached() => None,
+			_ if !when_true.is_reached() => Some(false),
+			_ if !when_false.is_reached() => Some(true),
+			_ => None,
+		};
+		if let Some(value) = decided {
 			let advice = if is_loop && value {
 				"use `loop` to repeat forever"
 			} else {
@@ -859,7 +991,7 @@ impl<'tree> Checker<'tree> {
 				condition.span(),
 			);
 		}
-		Some(condition)
+		(Some(condition), when_true, when_false)
 	}
 
 	/// An `if`, as a statement or as a value: `wants` says which. An `else if` chain is
@@ -910,12 +1042,21 @@ impl<'tree> Checker<'tree> {
 		} else {
 			wants
 		};
+		// each block starts with the facts of its condition, the ends of the blocks join
+		let mut ends = None;
 		let mut branches = Vec::with_capacity(links.len());
 		for &(_, condition, then_body) in links {
-			branches.push(self.if_branch(body, condition, then_body, branch_wants));
+			let (condition, when_true, when_false) = self.condition(body, condition, false);
+			body.facts = when_true;
+			let then_branch = statements::block(self, body, then_body, branch_wants);
+			gather(&mut ends, std::mem::replace(&mut body.facts, when_false));
+			branches.push((condition, then_branch));
 		}
-		let else_branch = match last_else {
-			Some(last_else) => Some(statements::block(self, body, last_else, branch_wants)),
+		let else_branch =
+			last_else.map(|last_else| statements::block(self, body, last_else, branch_wants));
+		body.rejoin(ends);
+		let else_branch = match else_branch {
+			Some(else_branch) => Some(else_branch),
 			None if needs_else => {
 				let (last, _, _) = links.last()?;
 				let span = self.span(*last);
@@ -929,17 +1070,6 @@ impl<'tree> Checker<'tree> {
 			None => None,
 		};
 		self.build_if(links, branches, else_branch, last_else, wants)
-	}
-
-	fn if_branch(
-		&mut self,
-		body: &mut Body<'tree>,
-		condition: usize,
-		then_body: usize,
-		wants: Wants,
-	) -> (Option<Value>, Option<BlockValue>) {
-		let condition = self.condition(body, condition, false);
-		(condition, statements::block(self, body, then_body, wants))
 	}
 
 	/// The `if` of a checked chain, built from its last link: the `if` of each link is the

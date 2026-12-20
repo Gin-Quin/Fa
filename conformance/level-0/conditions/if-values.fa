@@ -19,18 +19,18 @@ console.log(describe(1))
 -- prints: 1 is small
 
 mutable count = 0
-if count == 0 {
+if count == 0 { -- warning: W-BOOL-1
 	count += 1
 }
-if count > 5 {
+if count > 5 { -- warning: W-BOOL-1
 	console.log("never")
-} else if count == 1 {
+} else if count == 1 { -- warning: W-BOOL-1
 	console.log("one")
 } else {
 	console.log("other")
 }
 -- prints: one
 
-let doubled = (if count == 1 { 10 } else { 20 }) * 2
+let doubled = (if count == 1 { 10 } else { 20 }) * 2 -- warning: W-BOOL-1
 console.log(doubled)
 -- prints: 20

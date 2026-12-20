@@ -1,0 +1,14 @@
+-- `value` is read before the `if` writes it: the comparison says nothing of the new value.
+function read = (): Int16 => 1
+
+let ready = read() > 0
+mutable value = read()
+if value <= (if ready {
+	value = 1000
+	255
+} else {
+	255
+}) and value >= 0 {
+	let byte: UInt8 = value -- error: E-NUM-14
+	console.log(byte)
+}

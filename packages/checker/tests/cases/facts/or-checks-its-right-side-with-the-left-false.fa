@@ -1,0 +1,17 @@
+function isSmall = (value: UInt8): Boolean => value < 10
+
+function outsideOrSmall = (value: Int16): Boolean => value < 0 or value > 255 or isSmall(value)
+
+function clampByte = (value: Int16): UInt8 => {
+	if value < 0 or value > 255 {
+		return 0
+	}
+	value
+}
+
+function bothOutside = (value: Int16) => {
+	if value < 0 or value > 255 {
+		let outside: UInt8 = value -- error: E-NUM-14
+		console.log(outside)
+	}
+}

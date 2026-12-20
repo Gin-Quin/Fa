@@ -1,6 +1,7 @@
-let done = true
+let done = isReady()
 loop {
 	while (if done { break } else { false }) {
 		continue
 	}
 }
+function isReady = (): Boolean => true

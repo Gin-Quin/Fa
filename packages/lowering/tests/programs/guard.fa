@@ -1,0 +1,11 @@
+function clamp = (value: Integer): Int8 => {
+	if value < -128 {
+		return -128
+	}
+	if value > 127 {
+		return 127
+	}
+	value
+}
+function next = (value: Int8): Int8 => if value < 127 { value + 1 } else { value }
+console.log(clamp(1000), next(5), next(127))

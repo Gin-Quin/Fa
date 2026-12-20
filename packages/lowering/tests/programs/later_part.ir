@@ -1,9 +1,13 @@
 file "later_part.fa"
 entry %entry
 
+function isReady(): Boolean {
+	return true
+}
+
 function %entry(): Void {
 	local text: String = "a"
-	local ready: Boolean = true
+	local ready: Boolean = call isReady()
 	local %0: String = text
 	local %1: String = concatenate("start ", %0)
 	local %2: String = concatenate(%1, " then ")

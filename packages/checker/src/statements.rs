@@ -5,9 +5,7 @@ use fa_parser::Name;
 use fa_parser::nodes::CompoundOperator;
 
 use crate::check::{Checker, checked_body};
-use crate::checked::{
-	ArithmeticOperator, Block, Body as CheckedBody, ExpressionKind, Statement, Type,
-};
+use crate::checked::{ArithmeticOperator, Block, Body as CheckedBody, Statement, Type};
 use crate::codes;
 use crate::expressions::{BlockValue, Effects, Value, Wants};
 use crate::scopes::{Body, LocalKind, ReturnRule};
@@ -188,12 +186,12 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 		View::Return(value) => return_statement(checker, body, span, value),
 		View::Function(name) => {
 			checker.later(later("a function declared inside a block", 2), span);
-			let _ = checker.declare(body, name, LocalKind::Let, None, None);
+			let _ = checker.declare(body, name, LocalKind::Let, None);
 			None
 		}
 		View::Later(construct, Some(name)) => {
 			checker.later(construct, span);
-			let _ = checker.declare(body, name, LocalKind::Let, None, None);
+			let _ = checker.declare(body, name, LocalKind::Let, None);
 			None
 		}
 		_ => expression_statement(checker, body, index),
@@ -222,10 +220,15 @@ fn while_loop<'tree>(
 	condition: usize,
 	loop_body: usize,
 ) -> Checked {
-	let condition = checker.condition(body, condition, true);
+	body.forget_mutable_values();
+	let start = body.facts.clone();
+	let (condition, when_true, when_false) = checker.condition(body, condition, true);
+	body.facts = when_true;
 	body.loop_depth += 1;
 	let block = block(checker, body, loop_body, Wants::Discard);
 	body.loop_depth -= 1;
+	let breaks = block.as_ref().is_some_and(|block| block.effects.breaks);
+	body.facts = if breaks { start } else { when_false };
 	let (condition, block) = (condition?, block?);
 	// a `while` completes when its condition is false; a `break` in it completes it too
 	let effects = condition.effects.then(AN_EFFECT);
@@ -241,12 +244,19 @@ fn loop_statement<'tree>(
 	body: &mut Body<'tree>,
 	loop_body: usize,
 ) -> Checked {
+	body.forget_mutable_values();
+	let start = body.facts.clone();
 	body.loop_depth += 1;
 	let block = block(checker, body, loop_body, Wants::Discard);
 	body.loop_depth -= 1;
-	let block = block?;
 	// a `loop` completes only through a `break` that its body reaches
-	let effects = Effects::effect(false, block.effects.breaks);
+	let breaks = block.as_ref().is_some_and(|block| block.effects.breaks);
+	body.facts = start;
+	if !breaks {
+		body.facts.never_reached();
+	}
+	let effects = Effects::effect(false, breaks);
+	let block = block?;
 	Some((Statement::Loop { body: block.block }, effects))
 }
 
@@ -297,11 +307,12 @@ fn declaration<'tree>(
 	let value_type = value
 		.as_ref()
 		.map(|value| written.flatten().unwrap_or(value.value_type()));
-	// a `mutable` value can change: only a `let` keeps the interval of its value
-	let interval = value.as_ref().and_then(|value| value.interval);
-	let interval = interval.filter(|_| kind == LocalKind::Let);
-	let local = checker.declare(body, name, kind, value_type, interval);
+	let local = checker.declare(body, name, kind, value_type);
 	let value = value?;
+	// the interval comes from the value, with its own type, until a write replaces it
+	if let Some(local) = local {
+		body.facts.assign(local, value.side());
+	}
 	let effects = value.effects.then(AN_EFFECT);
 	Some((
 		Statement::Declare {
@@ -328,17 +339,19 @@ fn assignment<'tree>(
 		(None, Some(local_type)) => Wants::Type(local_type),
 		_ => Wants::Value,
 	};
+	// `a += b` reads `a` before `b`
+	let span = checker.span(target);
+	let current = match (operator, local) {
+		(Some(_), Some(local)) => checker.local_value(body, local, span),
+		_ => None,
+	};
 	let value = checker.operand(body, value, wants);
 	let (local, value, local_type) = (local?, value?, local_type?);
 	let value = match operator {
 		None => value,
-		Some(operator) => {
-			body.mark_read(local);
-			let span = checker.span(target);
-			let target = Value::new(ExpressionKind::Local(local), local_type, span);
-			checker.binary(operator?, target, value, Wants::Type(local_type))?
-		}
+		Some(operator) => checker.binary(operator?, current?, value, Wants::Type(local_type))?,
 	};
+	body.facts.assign(local, value.side());
 	let effects = value.effects.then(AN_EFFECT);
 	Some((
 		Statement::Assign {
@@ -430,7 +443,7 @@ fn assigned_local<'tree>(
 /// `break` or `continue`.
 fn jump<'tree>(
 	checker: &mut Checker<'tree>,
-	body: &Body<'tree>,
+	body: &mut Body<'tree>,
 	span: fa_parser::SourceSpan,
 	is_break: bool,
 	label: Option<usize>,
@@ -466,6 +479,7 @@ fn jump<'tree>(
 		}
 		return None;
 	}
+	body.facts.never_reached();
 	let effects = Effects::effect(is_break, false);
 	let statement = if is_break {
 		Statement::Break
@@ -486,6 +500,7 @@ fn return_statement<'tree>(
 		_ => Wants::Value,
 	};
 	let checked = value.map(|value| checker.operand(body, value, wants));
+	body.facts.never_reached();
 	let leaves = Effects::effect(false, false);
 	match (body.return_rule, checked) {
 		(ReturnRule::TopLevel, _) => {

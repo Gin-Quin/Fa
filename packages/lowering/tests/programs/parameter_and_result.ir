@@ -15,8 +15,12 @@ function widen(value: Int8): Int16 {
 	return %0
 }
 
+function byte(): UInt8 {
+	return 100
+}
+
 function %entry(): Void {
-	local small: UInt8 = 100
+	local small: UInt8 = call byte()
 	small = subtract(small, 1) or stop "UInt8" at 5:1
 	local %0: Int8 = add(small, 1) or stop "Int8" at 6:18
 	local %1: Int8 = call half(%0)

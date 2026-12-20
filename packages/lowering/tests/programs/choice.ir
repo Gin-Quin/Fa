@@ -1,8 +1,12 @@
 file "choice.fa"
 entry %entry
 
+function isReady(): Boolean {
+	return true
+}
+
 function %entry(): Void {
-	local c: Boolean = true
+	local c: Boolean = call isReady()
 	local %0: Int53
 	if c {
 		%0 = 1

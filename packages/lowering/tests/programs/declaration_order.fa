@@ -1,6 +1,7 @@
-let choose = true
+let choose = isReady()
 let name = if choose {
 	let name = "first"
 	name
 } else { "last" }
 console.log(name)
+function isReady = (): Boolean => true

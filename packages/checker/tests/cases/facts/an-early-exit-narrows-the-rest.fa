@@ -1,0 +1,30 @@
+function digit = (value: Integer): Integer<min = 0, max = 9> => {
+	if value < 0 {
+		return 0
+	}
+	if value > 9 {
+		return 9
+	}
+	value
+}
+
+function firstSmall = (start: Integer) => {
+	mutable current = start
+	loop {
+		if current < 0 or current > 255 {
+			break
+		}
+		let byte: UInt8 = current
+		console.log(byte)
+		current = start
+	}
+}
+
+function onlyOneWay = (value: Integer): UInt8 => {
+	if value < 0 {
+		console.log("negative")
+	}
+	value -- error: E-NUM-14
+}
+
+console.log(digit(12))

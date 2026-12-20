@@ -1,5 +1,6 @@
-mutable number = 1
+mutable number = one()
 number = number + 2
 number *= 3
 number = if number > 0 { number } else { -number }
 console.log(number)
+function one = (): Integer => 1

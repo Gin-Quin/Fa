@@ -1,0 +1,6 @@
+-- `a` is checked against `Int8`: a release build would wrap, so `a` may be any `Int8`.
+function read = (): Int8 => 1
+
+let a: Int8 = read() + 100
+let b: Integer<min = -50> = a -- error: E-NUM-14
+console.log(b)

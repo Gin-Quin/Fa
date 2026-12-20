@@ -1,0 +1,21 @@
+function read = (): Boolean => true
+
+mutable value = 0
+if read() {
+	value = 10
+} else {
+	value = 200
+}
+let byte: UInt8 = value
+let small: Int8 = value -- error: E-NUM-14
+
+let chosen = if read() { -5 } else { 100 }
+let signed: Int8 = chosen
+let unsigned: UInt8 = chosen -- error: E-NUM-14
+
+mutable kept = 1
+if read() {
+	kept = 2
+}
+let two: Integer<min = 1, max = 2> = kept
+console.log(byte, small, signed, unsigned, two)

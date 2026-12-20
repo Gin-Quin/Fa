@@ -1,13 +1,13 @@
 let score = 60
-let label = if score >= 50 { "pass" } else { "fail" }
-let grade = if score >= 90 {
+let label = if score >= 50 { "pass" } else { "fail" } -- warning: W-BOOL-1
+let grade = if score >= 90 { -- warning: W-BOOL-1
 	"A"
-} else if score >= 80 {
+} else if score >= 80 { -- warning: W-BOOL-1
 	"B"
 } else {
 	"F"
 }
-let clamped = if score > 100 {
+let clamped = if score > 100 { -- warning: W-BOOL-1
 	console.log("clamping")
 	100
 } else {

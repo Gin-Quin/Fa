@@ -1,5 +1,5 @@
 let value = 1
-if value > 0 {
+if value > 0 { -- warning: W-BOOL-1
 	let value = value + 1
 	console.log(value)
 }

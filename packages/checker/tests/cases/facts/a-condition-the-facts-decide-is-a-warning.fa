@@ -1,0 +1,12 @@
+function get20OrMore = (): Integer<min = 20> => 20
+
+let value: Integer<min = 20> = get20OrMore()
+if value < 20 { -- warning: W-BOOL-1
+	console.log("Value is less than 20")
+}
+while value >= 20 { -- warning: W-BOOL-1
+	break
+}
+let level = 3
+let label = if level > 1 { "high" } else { "low" } -- warning: W-BOOL-1
+console.log(label)

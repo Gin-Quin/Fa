@@ -1,0 +1,20 @@
+function digit = (value: Integer) => {
+	if 0 <= value <= 9 {
+		let single: Integer<min = 0, max = 9> = value
+		console.log(single)
+	}
+}
+
+function between = (low: Int8, value: Integer, high: Int8) => {
+	if low <= value < high {
+		let small: Int8 = value
+		console.log(small)
+	}
+}
+
+function equal = (value: Integer) => {
+	if value == 3 {
+		let three: Integer<min = 3, max = 3> = value
+		console.log(three)
+	}
+}

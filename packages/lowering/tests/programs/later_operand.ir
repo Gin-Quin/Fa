@@ -1,9 +1,13 @@
 file "later_operand.fa"
 entry %entry
 
+function isReady(): Boolean {
+	return true
+}
+
 function %entry(): Void {
 	local x: Int53 = 1
-	local ready: Boolean = true
+	local ready: Boolean = call isReady()
 	local %0: Int53 = x
 	local %1: Boolean = less(%0, 2)
 	if %1 {

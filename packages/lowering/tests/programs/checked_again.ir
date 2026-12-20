@@ -1,0 +1,13 @@
+file "checked_again.fa"
+entry %entry
+
+function previous(value: Int8): Int8 {
+	local next: Int8 = add(value, 1) or stop "Int8" at 2:19
+	local %0: Int8 = subtract(next, 1) or stop "Int8" at 3:2
+	return %0
+}
+
+function %entry(): Void {
+	local %0: Int8 = call previous(5)
+	call console.log(%0)
+}

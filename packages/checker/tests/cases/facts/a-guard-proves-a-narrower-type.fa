@@ -1,0 +1,21 @@
+function byte = (value: Int16): UInt8 => {
+	if value >= 0 and value <= 255 {
+		let positive: UInt8 = value
+		return positive
+	}
+	0
+}
+
+function oneBound = (value: Int16) => {
+	if value >= 0 {
+		let positive: UInt8 = value -- error: E-NUM-14
+		console.log(positive)
+	}
+}
+
+function notZero = (value: Integer<min = 0, max = 10>) => {
+	if value != 0 {
+		let positive: Integer<min = 1> = value
+		console.log(positive)
+	}
+}

@@ -1,8 +1,12 @@
 file "while_condition.fa"
 entry %entry
 
+function isReady(): Boolean {
+	return true
+}
+
 function %entry(): Void {
-	local done: Boolean = true
+	local done: Boolean = call isReady()
 	loop @0 {
 		loop @1 {
 			local %0: Boolean

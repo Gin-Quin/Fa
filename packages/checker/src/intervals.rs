@@ -1,7 +1,7 @@
 //! Range analysis (`design/checker.md` section 2.3): an interval per integer expression, and
 //! the verdict on each arithmetic operation against the type its result goes to.
 
-use crate::checked::{ArithmeticOperator, IntegerType, Target};
+use crate::checked::{ArithmeticOperator, IntegerType, Target, Type};
 
 /// Every integer the expression can give, bounds included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,8 +15,9 @@ pub struct Interval {
 pub enum Verdict {
 	/// Always in the bounds: the interval of the result.
 	Impossible(Interval),
-	/// Sometimes outside: the run time checks it, so after it the result is in this interval.
-	Possible(Interval),
+	/// Sometimes outside: the run time checks it in development builds, and a release build
+	/// wraps, so the result is known by its type only (section 6.6).
+	Possible,
 	/// Always outside the bounds: an error of the program.
 	Certain(Interval),
 }
@@ -41,6 +42,18 @@ impl Interval {
 		Interval { minimum, maximum }
 	}
 
+	/// Every value of an integer type, or of `Boolean`, which is 0 or 1. Other types have none.
+	pub fn of_type(value_type: Type) -> Option<Self> {
+		match value_type {
+			Type::Integer(integer) => Some(Interval::of(integer)),
+			Type::Boolean => Some(Interval {
+				minimum: 0,
+				maximum: 1,
+			}),
+			_ => None,
+		}
+	}
+
 	/// The smallest interval that holds both.
 	pub fn hull(self, other: Interval) -> Self {
 		Interval {
@@ -57,7 +70,8 @@ impl Interval {
 		self.maximum < other.minimum || other.maximum < self.minimum
 	}
 
-	fn intersection(self, other: Interval) -> Self {
+	/// The integers of both, which may be none: then the minimum is above the maximum.
+	pub fn intersection(self, other: Interval) -> Self {
 		Interval {
 			minimum: self.minimum.max(other.minimum),
 			maximum: self.maximum.min(other.maximum),
@@ -117,7 +131,7 @@ fn verdict(exact: Interval, range: Interval) -> Verdict {
 	} else if range.is_disjoint(exact) {
 		Verdict::Certain(exact)
 	} else {
-		Verdict::Possible(exact.intersection(range))
+		Verdict::Possible
 	}
 }
 
@@ -147,7 +161,7 @@ mod tests {
 	fn a_result_is_checked_against_the_range_of_its_type() {
 		let int8 = Interval::of(IntegerBase::Int8.whole(Target::Native));
 		let verdict = arithmetic(ArithmeticOperator::Add, int8, int8, int8);
-		assert_eq!(verdict, Verdict::Possible(int8));
+		assert_eq!(verdict, Verdict::Possible);
 		let verdict = arithmetic(
 			ArithmeticOperator::Add,
 			Interval::exact(100),
@@ -180,17 +194,14 @@ mod tests {
 	}
 
 	#[test]
-	fn a_result_that_may_leave_the_bounds_is_possible_and_clamped() {
+	fn a_result_that_may_leave_the_bounds_is_possible() {
 		let verdict = arithmetic(
 			ArithmeticOperator::Add,
 			Interval::bounds(Target::JavaScript),
 			Interval::exact(1),
 			Interval::bounds(Target::JavaScript),
 		);
-		assert_eq!(
-			verdict,
-			Verdict::Possible(between(-JAVASCRIPT_MAXIMUM + 1, JAVASCRIPT_MAXIMUM))
-		);
+		assert_eq!(verdict, Verdict::Possible);
 	}
 
 	#[test]
@@ -220,7 +231,7 @@ mod tests {
 	fn the_largest_products_fit_in_the_computation() {
 		let bounds = Interval::bounds(Target::Native);
 		let verdict = arithmetic(ArithmeticOperator::Multiply, bounds, bounds, bounds);
-		assert_eq!(verdict, Verdict::Possible(bounds));
+		assert_eq!(verdict, Verdict::Possible);
 	}
 
 	#[test]

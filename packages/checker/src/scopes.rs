@@ -1,9 +1,10 @@
-//! The state of the body being checked: its locals, its scopes, what its `return` expects and
-//! the loops around the code.
+//! The state of the body being checked: its locals, its scopes, the facts at the point
+//! reached, what its `return` expects and the loops around the code.
 
 use fa_parser::SourceSpan;
 
 use crate::checked::{LocalId, Type};
+use crate::facts::{Condition, Facts};
 use crate::intervals::Interval;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,8 +20,6 @@ pub struct LocalState<'tree> {
 	pub kind: LocalKind,
 	/// `None` when the value has an error: its uses then report nothing more.
 	pub value_type: Option<Type>,
-	/// For a `let` integer, the interval of its value; otherwise the bounds of its type.
-	pub interval: Option<Interval>,
 	pub is_read: bool,
 	/// A value of the outermost scope of the top level is a module value, which is never
 	/// reported as unused.
@@ -41,6 +40,8 @@ pub enum ReturnRule {
 pub struct Body<'tree> {
 	pub locals: Vec<LocalState<'tree>>,
 	scopes: Vec<Vec<LocalId>>,
+	/// What is known of the integer and Boolean locals at the point reached.
+	pub facts: Facts,
 	pub return_rule: ReturnRule,
 	/// The number of loops around the code.
 	pub loop_depth: usize,
@@ -53,6 +54,7 @@ impl<'tree> Body<'tree> {
 		Body {
 			locals: Vec::new(),
 			scopes: vec![Vec::new()],
+			facts: Facts::new(),
 			return_rule,
 			loop_depth: 0,
 			bare_return: None,
@@ -72,14 +74,13 @@ impl<'tree> Body<'tree> {
 	}
 
 	/// Declares a local in the innermost scope, or gives the local of the same name that this
-	/// scope already has.
+	/// scope already has. An integer or a `Boolean` holds any value of its type.
 	pub fn declare(
 		&mut self,
 		name: &'tree str,
 		name_span: SourceSpan,
 		kind: LocalKind,
 		value_type: Option<Type>,
-		interval: Option<Interval>,
 	) -> Result<LocalId, LocalId> {
 		if let Some(existing) = self.in_innermost_scope(name) {
 			return Err(existing);
@@ -90,14 +91,50 @@ impl<'tree> Body<'tree> {
 			name_span,
 			kind,
 			value_type,
-			interval,
 			is_read: false,
 			is_module_value: self.return_rule == ReturnRule::TopLevel && self.is_outermost_scope(),
 		});
 		if let Some(scope) = self.scopes.last_mut() {
 			scope.push(local);
 		}
+		if let Some(range) = value_type.and_then(Interval::of_type) {
+			self.facts.declare(local, range);
+		}
 		Ok(local)
+	}
+
+	/// Goes on with the facts of one outcome of `condition`, and adds those of the other one to
+	/// the ways that leave a construct.
+	pub fn split(
+		&mut self,
+		condition: &Condition,
+		goes_on_when: bool,
+		leaving: &mut Option<Facts>,
+	) {
+		let (when_true, when_false) = self.facts.outcomes(condition);
+		let (going_on, other) = if goes_on_when {
+			(when_true, when_false)
+		} else {
+			(when_false, when_true)
+		};
+		self.facts = going_on;
+		gather(leaving, other);
+	}
+
+	/// The code after a construct: the facts of the point reached joined with the other ways out.
+	pub fn rejoin(&mut self, ways: Option<Facts>) {
+		if let Some(ways) = ways {
+			self.facts.join(ways);
+		}
+	}
+
+	/// The start of a loop, in this slice: every `mutable` value may have been written by an
+	/// earlier round.
+	pub fn forget_mutable_values(&mut self) {
+		let mutable = self.locals.iter().enumerate();
+		for (index, _) in mutable.filter(|(_, local)| local.kind == LocalKind::Mutable) {
+			self.facts.forget(LocalId(index as u32));
+		}
 	}
 
 	fn in_innermost_scope(&self, name: &str) -> Option<LocalId> {
@@ -138,6 +175,14 @@ impl<'tree> Body<'tree> {
 	}
 }
 
+/// Adds the facts of one more way out of a construct to the ways gathered so far.
+pub fn gather(ways: &mut Option<Facts>, facts: Facts) {
+	match ways {
+		Some(ways) => ways.join(facts),
+		None => *ways = Some(facts),
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -147,7 +192,7 @@ mod tests {
 	}
 
 	fn declare<'tree>(body: &mut Body<'tree>, name: &'tree str) -> Result<LocalId, LocalId> {
-		body.declare(name, span(), LocalKind::Let, Some(Type::Boolean), None)
+		body.declare(name, span(), LocalKind::Let, Some(Type::Boolean))
 	}
 
 	#[test]

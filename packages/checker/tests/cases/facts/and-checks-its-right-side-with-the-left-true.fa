@@ -1,0 +1,13 @@
+function isSmall = (value: UInt8): Boolean => value < 10
+
+function smallByte = (value: Int16): Boolean => value >= 0 and value <= 255 and isSmall(value)
+
+function unguarded = (value: Int16): Boolean => value <= 255 and isSmall(value) -- error: E-NUM-14
+
+function next = (value: Int8): Int8 => {
+	mutable result = value
+	if value < 127 and value + 1 > 0 {
+		result = value + 1
+	}
+	result
+}

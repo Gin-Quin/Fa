@@ -1,0 +1,13 @@
+-- `next` comes from a checked operation, so it may be any `Int8` and `next - 1` is checked too.
+function previous = (value: Int8): Int8 => {
+	let next: Int8 = value + 1
+	next - 1
+}
+
+console.log(previous(5))
+-- prints: 5
+console.log(previous(127))
+console.log("never")
+-- exit: 101
+-- stderr: stop: integer overflow: 128 doesn't fit in Int8
+-- stderr:   at a-checked-result-is-known-by-its-type.fa:3:19

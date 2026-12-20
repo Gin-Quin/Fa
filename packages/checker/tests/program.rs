@@ -388,9 +388,11 @@ fn every_inferred_function_that_calls_itself_gets_eff020() {
 			source.push_str("a()\nb()\nc()\n");
 			let tree = fa_parser::parse(&source);
 			let checked = check(&tree, Target::JavaScript);
+			// the condition `1 < 2` is always true: a warning
 			let mut found: Vec<usize> = checked
 				.diagnostics
 				.iter()
+				.filter(|diagnostic| diagnostic.is_error())
 				.map(|diagnostic| {
 					assert_eq!(diagnostic.code, Some("EFF020"), "{source}");
 					source[..diagnostic.span.start].matches("function ").count() - 1
@@ -419,8 +421,17 @@ fn a_let_keeps_the_interval_of_its_value() {
 }
 
 #[test]
-fn a_mutable_value_has_the_bounds_of_its_type() {
+fn a_mutable_value_keeps_the_interval_of_its_value_until_it_is_written() {
 	let program = program("mutable count = 1\nlet next = count + 1\nconsole.log(next)\n");
+	assert_eq!(overflow(value_of(&program, 1)), Overflow::Impossible);
+}
+
+#[test]
+fn a_result_that_may_overflow_is_known_by_its_type_only() {
+	let source =
+		"function read = (): Integer => 1\nlet a = read() + 1\nlet b = a - 1\nconsole.log(b)\n";
+	let program = program(source);
+	assert_eq!(overflow(value_of(&program, 0)), Overflow::Possible);
 	assert_eq!(overflow(value_of(&program, 1)), Overflow::Possible);
 }
 

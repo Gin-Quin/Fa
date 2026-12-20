@@ -1,0 +1,11 @@
+function read = (): Int16 => 1
+
+mutable value = read()
+if value >= 0 and value <= 255 {
+	let byte: UInt8 = value
+	value = read()
+	let again: UInt8 = value -- error: E-NUM-14
+	value = 7
+	let seven: UInt8 = value
+	console.log(byte, again, seven)
+}

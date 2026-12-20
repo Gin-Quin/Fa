@@ -1,3 +1,3 @@
 let t = 35
-if t > 30 { console.log("hot") } else if t > 15 { console.log("mild") } else { console.log("cold") }
+if t > 30 { console.log("hot") } else if t > 15 { console.log("mild") } else { console.log("cold") } -- warning: W-BOOL-1
 -- prints: hot

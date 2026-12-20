@@ -1,3 +1,4 @@
-let score = 60
+function readScore = (): Integer => 60
+let score = readScore()
 let label = if score >= 50 { "pass" } -- error: E-IF-1
 console.log(label)

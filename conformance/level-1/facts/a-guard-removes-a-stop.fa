@@ -1,0 +1,5 @@
+-- `value + 1` runs only when `value < 127`, so it never overflows and has no check.
+function next = (value: Int8): Int8 => if value < 127 { value + 1 } else { value }
+
+console.log(next(5), next(126), next(127))
+-- prints: 6 127 127

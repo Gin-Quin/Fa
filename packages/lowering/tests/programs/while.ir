@@ -10,6 +10,6 @@ function %entry(): Void {
 			break @0
 		}
 		call console.log(i)
-		i = add(i, 1) or stop "Integer" at 4:2
+		i = add(i, 1)
 	}
 }

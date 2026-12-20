@@ -1,3 +1,3 @@
-let x: Integer = if 1 < 2 { 1 } else { false } -- error: E-TYPE-1
+let x: Integer = if f(true) == "yes" { 1 } else { false } -- error: E-TYPE-1
 function f = (flag: Boolean): String => if flag { "yes" } else { 0 } -- error: E-TYPE-1
 console.log(x, f(true))

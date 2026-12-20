@@ -178,7 +178,6 @@ impl<'tree> Checker<'tree> {
 		name: Name,
 		kind: LocalKind,
 		value_type: Option<Type>,
-		interval: Option<crate::intervals::Interval>,
 	) -> Option<crate::checked::LocalId> {
 		let text = self.text(name);
 		let refused = self.refused_name(name, kind == LocalKind::Parameter);
@@ -189,7 +188,7 @@ impl<'tree> Checker<'tree> {
 		// a module value shares its scope with the functions
 		let is_function =
 			|local: &LocalState| local.is_module_value && self.function_named(text).is_some();
-		match body.declare(text, name.span(), kind, value_type, interval) {
+		match body.declare(text, name.span(), kind, value_type) {
 			Ok(local) if !body.local(local).is_some_and(is_function) => {
 				return refused.is_none().then_some(local);
 			}

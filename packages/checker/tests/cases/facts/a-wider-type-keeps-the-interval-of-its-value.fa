@@ -1,0 +1,7 @@
+-- The value of `y` comes from a `UInt8`: a wider written type does not lose its interval.
+function read = (): UInt8 => 0
+
+mutable x: UInt8 = read()
+let y: Integer = x
+let z: UInt8 = y - 256 -- error: E-NUM-10
+console.log(z)

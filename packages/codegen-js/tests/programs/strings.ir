@@ -1,0 +1,16 @@
+-- Strings keep their escapes, and a null character before a digit is not an octal escape.
+-- prints: say "hi" \ to	all
+-- prints: 2 lines: a
+-- prints: b
+-- prints: 🌱 é
+file "main.fa"
+entry %entry
+
+function %entry(): Void {
+	call console.log("say \"hi\" \\ to\tall")
+	call console.log("2 lines: a\nb")
+	call console.log("🌱 é")
+	local null: String = "\01"
+	local %0: Boolean = equal(null, "")
+	call console.error(null, %0)
+}

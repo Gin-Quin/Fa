@@ -1,0 +1,386 @@
+//! The text of the JavaScript tree: tabs, semicolons, double quotes, braces always, and the
+//! parentheses the precedence needs.
+
+use std::collections::BTreeSet;
+
+use fa_ir::{Builtin, FunctionId, Label, LocalId, Program};
+
+use crate::helpers;
+use crate::names::Names;
+use crate::tree::{
+	Callee, Expression, Function, Helper, Module, Operator, Statement, TemplatePart,
+};
+
+/// The precedence levels of the operators the output uses, from the loosest.
+const CONDITIONAL: u8 = 1;
+const OR: u8 = 2;
+const AND: u8 = 3;
+const EQUALITY: u8 = 4;
+const RELATIONAL: u8 = 5;
+const ADDITIVE: u8 = 6;
+const MULTIPLICATIVE: u8 = 7;
+const UNARY: u8 = 8;
+const PRIMARY: u8 = 9;
+
+pub fn print(module: &Module, program: &Program, names: &Names) -> String {
+	let mut printer = Printer {
+		program,
+		names,
+		output: String::new(),
+		helpers: BTreeSet::new(),
+		function: module.top_level.id,
+		assigned: Vec::new(),
+		loops: Vec::new(),
+		depth: 0,
+	};
+	let mut sections = Vec::new();
+	for function in &module.functions {
+		printer.function(function);
+		sections.push(std::mem::take(&mut printer.output));
+	}
+	printer.enter(&module.top_level);
+	printer.statements(&module.top_level.body);
+	sections.push(std::mem::take(&mut printer.output));
+	if !printer.helpers.is_empty() {
+		printer.helpers.insert(Helper::Overflow);
+	}
+	sections.extend(
+		printer
+			.helpers
+			.iter()
+			.map(|helper| helpers::text(*helper).to_string()),
+	);
+	sections.retain(|section| !section.is_empty());
+	sections.join("\n")
+}
+
+struct Printer<'program> {
+	program: &'program Program,
+	names: &'program Names,
+	output: String,
+	/// The helpers the printed code calls, written at the end of the module.
+	helpers: BTreeSet<Helper>,
+	/// The function whose statements are printed, with the locals it assigns again and the
+	/// labels of the loops around the current statement.
+	function: FunctionId,
+	assigned: Vec<bool>,
+	loops: Vec<Label>,
+	depth: usize,
+}
+
+impl Printer<'_> {
+	fn function(&mut self, function: &Function) {
+		self.enter(function);
+		let parameters: Vec<&str> = (0..self.program.function(function.id).parameter_count)
+			.map(|index| self.local(LocalId(index as u32)))
+			.collect();
+		let header = format!(
+			"function {}({}) {{",
+			self.names.function(function.id),
+			parameters.join(", ")
+		);
+		self.line(&header);
+		self.block(&function.body);
+		self.line("}");
+	}
+
+	fn enter(&mut self, function: &Function) {
+		self.function = function.id;
+		self.assigned = vec![false; self.program.function(function.id).locals.len()];
+		mark_assigned(&function.body, &mut self.assigned);
+	}
+
+	fn local(&self, local: LocalId) -> &str {
+		self.names.local(self.function, local)
+	}
+
+	fn line(&mut self, text: &str) {
+		for _ in 0..self.depth {
+			self.output.push('\t');
+		}
+		self.output.push_str(text);
+		self.output.push('\n');
+	}
+
+	fn block(&mut self, statements: &[Statement]) {
+		self.depth += 1;
+		self.statements(statements);
+		self.depth -= 1;
+	}
+
+	fn statements(&mut self, statements: &[Statement]) {
+		for statement in statements {
+			self.statement(statement);
+		}
+	}
+
+	fn statement(&mut self, statement: &Statement) {
+		match statement {
+			Statement::Declare { local, value: None } => {
+				let text = format!("let {};", self.local(*local));
+				self.line(&text);
+			}
+			Statement::Declare {
+				local,
+				value: Some(value),
+			} => {
+				let keyword = if self.assigned[local.index()] {
+					"let"
+				} else {
+					"const"
+				};
+				let value = self.expression(value, CONDITIONAL);
+				let text = format!("{keyword} {} = {value};", self.local(*local));
+				self.line(&text);
+			}
+			Statement::Assign { local, value } => {
+				let value = self.expression(value, CONDITIONAL);
+				let text = format!("{} = {value};", self.local(*local));
+				self.line(&text);
+			}
+			Statement::Expression(value) => {
+				let text = format!("{};", self.expression(value, CONDITIONAL));
+				self.line(&text);
+			}
+			Statement::If {
+				condition,
+				then_block,
+				else_block,
+			} => self.if_statement(condition, then_block, else_block, ""),
+			Statement::While {
+				label,
+				condition,
+				body,
+			} => {
+				let prefix = if jumps_from_inner_loop(body, *label) {
+					format!("{}: ", label_name(*label))
+				} else {
+					String::new()
+				};
+				let text = format!(
+					"{prefix}while ({}) {{",
+					self.expression(condition, CONDITIONAL)
+				);
+				self.line(&text);
+				self.loops.push(*label);
+				self.block(body);
+				self.loops.pop();
+				self.line("}");
+			}
+			Statement::Break(label) => self.jump("break", *label),
+			Statement::Continue(label) => self.jump("continue", *label),
+			Statement::Return(None) => self.line("return;"),
+			Statement::Return(Some(value)) => {
+				let text = format!("return {};", self.expression(value, CONDITIONAL));
+				self.line(&text);
+			}
+		}
+	}
+
+	/// Writes an `if`, after `prefix` on its first line. An `else` block that holds one `if` and
+	/// nothing else declares nothing, so `else if` keeps its meaning.
+	fn if_statement(
+		&mut self,
+		condition: &Expression,
+		then_block: &[Statement],
+		else_block: &[Statement],
+		prefix: &str,
+	) {
+		let text = format!(
+			"{prefix}if ({}) {{",
+			self.expression(condition, CONDITIONAL)
+		);
+		self.line(&text);
+		self.block(then_block);
+		match else_block {
+			[] => self.line("}"),
+			[
+				Statement::If {
+					condition,
+					then_block,
+					else_block,
+				},
+			] => self.if_statement(condition, then_block, else_block, "} else "),
+			_ => {
+				self.line("} else {");
+				self.block(else_block);
+				self.line("}");
+			}
+		}
+	}
+
+	/// A jump names its loop only when an inner loop stands between them.
+	fn jump(&mut self, keyword: &str, label: Label) {
+		if self.loops.last() == Some(&label) {
+			self.line(&format!("{keyword};"));
+		} else {
+			self.line(&format!("{keyword} {};", label_name(label)));
+		}
+	}
+
+	/// The text of an expression, in parentheses when its precedence is below `minimum`.
+	fn expression(&mut self, expression: &Expression, minimum: u8) -> String {
+		let (text, precedence) = match expression {
+			Expression::Local(local) => (self.local(*local).to_string(), PRIMARY),
+			Expression::Integer(value) if *value < 0 => (value.to_string(), UNARY),
+			Expression::Integer(value) => (value.to_string(), PRIMARY),
+			Expression::Boolean(value) => (value.to_string(), PRIMARY),
+			Expression::String(text) => (quoted(text), PRIMARY),
+			Expression::Not(operand) => (format!("!{}", self.expression(operand, UNARY)), UNARY),
+			Expression::Binary {
+				operator,
+				left,
+				right,
+			} => {
+				let (symbol, precedence) = binary_operator(*operator);
+				let left = self.expression(left, precedence);
+				let right = self.expression(right, precedence + 1);
+				(format!("{left} {symbol} {right}"), precedence)
+			}
+			Expression::Conditional {
+				condition,
+				then_value,
+				else_value,
+			} => {
+				let condition = self.expression(condition, OR);
+				// `c ? (d ? e : f) : g` reads better than `c ? d ? e : f : g`.
+				let then_value = self.expression(then_value, OR);
+				let else_value = self.expression(else_value, CONDITIONAL);
+				(
+					format!("{condition} ? {then_value} : {else_value}"),
+					CONDITIONAL,
+				)
+			}
+			Expression::Call { callee, arguments } => (self.call(*callee, arguments), PRIMARY),
+			Expression::Template(parts) => (self.template(parts), PRIMARY),
+		};
+		if precedence < minimum {
+			format!("({text})")
+		} else {
+			text
+		}
+	}
+
+	fn call(&mut self, callee: Callee, arguments: &[Expression]) -> String {
+		let callee = match callee {
+			Callee::Function(function) => self.names.function(function),
+			Callee::Builtin(Builtin::ConsoleLog) => "console.log",
+			Callee::Builtin(Builtin::ConsoleError) => "console.error",
+			Callee::Helper(helper) => {
+				self.helpers.insert(helper);
+				helpers::name(helper)
+			}
+			Callee::String => "String",
+		};
+		let arguments: Vec<String> = arguments
+			.iter()
+			.map(|argument| self.expression(argument, CONDITIONAL))
+			.collect();
+		format!("{callee}({})", arguments.join(", "))
+	}
+
+	/// A template without a value is written as the string it is.
+	fn template(&mut self, parts: &[TemplatePart]) -> String {
+		match parts {
+			[] => return quoted(""),
+			[TemplatePart::Text(literal)] => return quoted(literal),
+			_ => {}
+		}
+		let mut text = String::from("`");
+		for part in parts {
+			match part {
+				TemplatePart::Text(literal) => escape(literal, '`', &mut text),
+				TemplatePart::Value(value) => {
+					let value = self.expression(value, 0);
+					text.push_str(&format!("${{{value}}}"));
+				}
+			}
+		}
+		text.push('`');
+		text
+	}
+}
+
+fn binary_operator(operator: Operator) -> (&'static str, u8) {
+	match operator {
+		Operator::Add | Operator::Concatenate => ("+", ADDITIVE),
+		Operator::Subtract => ("-", ADDITIVE),
+		Operator::Multiply => ("*", MULTIPLICATIVE),
+		Operator::Equal => ("===", EQUALITY),
+		Operator::NotEqual => ("!==", EQUALITY),
+		Operator::Less => ("<", RELATIONAL),
+		Operator::LessOrEqual => ("<=", RELATIONAL),
+		Operator::Greater => (">", RELATIONAL),
+		Operator::GreaterOrEqual => (">=", RELATIONAL),
+		Operator::And => ("&&", AND),
+		Operator::Or => ("||", OR),
+	}
+}
+
+fn label_name(label: Label) -> String {
+	format!("loop{}", label.0)
+}
+
+/// Whether a `break` or a `continue` aims at the loop `label` from a loop inside it.
+fn jumps_from_inner_loop(body: &[Statement], label: Label) -> bool {
+	body.iter().any(|statement| match statement {
+		Statement::While { body, .. } => jumps_to(body, label),
+		other => other
+			.blocks()
+			.into_iter()
+			.any(|block| jumps_from_inner_loop(block, label)),
+	})
+}
+
+fn jumps_to(body: &[Statement], label: Label) -> bool {
+	body.iter().any(|statement| match statement {
+		Statement::Break(target) | Statement::Continue(target) => *target == label,
+		other => other
+			.blocks()
+			.into_iter()
+			.any(|block| jumps_to(block, label)),
+	})
+}
+
+fn mark_assigned(statements: &[Statement], assigned: &mut [bool]) {
+	for statement in statements {
+		if let Statement::Assign { local, .. } = statement {
+			assigned[local.index()] = true;
+		}
+		for block in statement.blocks() {
+			mark_assigned(block, assigned);
+		}
+	}
+}
+
+fn quoted(text: &str) -> String {
+	let mut quoted = String::from("\"");
+	escape(text, '"', &mut quoted);
+	quoted.push('"');
+	quoted
+}
+
+/// Writes `text` inside a literal closed by `quote`. A template also escapes `${`, and `\0`
+/// becomes `\x00` before a digit, where strict code reads an octal escape.
+fn escape(text: &str, quote: char, output: &mut String) {
+	let mut characters = text.chars().peekable();
+	while let Some(character) = characters.next() {
+		match character {
+			'\\' => output.push_str("\\\\"),
+			'\n' => output.push_str("\\n"),
+			'\r' => output.push_str("\\r"),
+			'\t' => output.push_str("\\t"),
+			'\0' if characters.peek().is_some_and(char::is_ascii_digit) => output.push_str("\\x00"),
+			'\0' => output.push_str("\\0"),
+			'$' if quote == '`' && characters.peek() == Some(&'{') => output.push_str("\\$"),
+			control if control.is_control() => {
+				output.push_str(&format!("\\u{:04x}", control as u32));
+			}
+			other if other == quote => {
+				output.push('\\');
+				output.push(other);
+			}
+			other => output.push(other),
+		}
+	}
+}

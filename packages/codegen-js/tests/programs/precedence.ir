@@ -1,0 +1,74 @@
+-- The printer writes the parentheses the precedence needs, and only those.
+-- prints: false
+-- prints: 5
+-- prints: true
+-- prints: 6
+-- prints: 2
+-- prints: false
+-- prints: 4 2
+file "main.fa"
+entry %entry
+
+function %entry(): Void {
+	local a: Int53 = 4
+	local b: Int53 = 2
+	local flag: Boolean = true
+	local %0: Boolean = less(b, a)
+	local %1: Boolean = not(%0)
+	call console.log(%1)
+	local %2: Int53 = subtract(b, -7)
+	local %3: Int53 = subtract(a, %2)
+	local %4: Int53 = negate(%3)
+	call console.log(%4)
+	local %5: Boolean = less(a, b)
+	local %6: Boolean = less(b, a)
+	local %7: Boolean = not_equal(%5, %6)
+	call console.log(%7)
+	local %8: Int53
+	if flag {
+		%8 = a
+	} else {
+		%8 = b
+	}
+	local %9: Int53 = add(%8, b)
+	call console.log(%9)
+	local %10: Int53 = multiply(a, b)
+	local %11: Int53 = subtract(%10, 6)
+	call console.log(%11)
+	local %12: Boolean = flag
+	local %13: Boolean = not(%12)
+	if %13 {
+		%12 = false
+	}
+	if %12 {
+		%12 = equal(a, b)
+	}
+	call console.log(%12)
+	local %14: Int53
+	if flag {
+		local %15: Boolean = less(a, b)
+		local %16: Int53
+		if %15 {
+			%16 = b
+		} else {
+			%16 = a
+		}
+		%14 = %16
+	} else {
+		%14 = 0
+	}
+	local %17: Int53
+	if %12 {
+		%17 = 1
+	} else {
+		local %18: Boolean = less(a, b)
+		local %19: Int53
+		if %18 {
+			%19 = 2
+		} else {
+			%19 = b
+		}
+		%17 = %19
+	}
+	call console.log(%14, %17)
+}

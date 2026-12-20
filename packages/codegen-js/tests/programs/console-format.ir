@@ -1,0 +1,21 @@
+-- Bun reads the `%` directives of a string argument that other arguments follow; Fa writes
+-- the text as it is. Such a call gets one argument, a template. One argument is never read so.
+-- prints: 100%d 1
+-- prints: %s 2
+-- prints: 50%
+-- prints: % 3
+-- prints: 4 %d 5
+-- prints: 6 7 %s
+file "main.fa"
+entry %entry
+
+function %entry(): Void {
+	call console.log("100%d", 1)
+	local text: String = "%s"
+	call console.log(text, 2)
+	call console.log("50%")
+	call console.log("%", 3)
+	local format: String = "%d"
+	call console.log(4, format, 5)
+	call console.log(6, 7, text)
+}

@@ -25,7 +25,7 @@ The JavaScript tree holds only what the output uses: declarations, assignments, 
 
 ### 3.1 Module
 
-The output is one ECMAScript module: the functions in the order of the IR, then the statements of the entry at the top level, then the helpers the program uses. When the entry holds a `return`, its statements go in a function `$entry` that the module calls.
+The output is one ECMAScript module: the functions in the order of the IR, then the statements of the entry at the top level, then the helpers the program uses. When the entry holds a `return`, or when a function calls it, its statements go in a function that the module calls: `$entry` for `%entry`.
 
 ### 3.2 Names
 
@@ -33,8 +33,8 @@ The output is one ECMAScript module: the functions in the order of the IR, then 
 | --- | --- |
 | `name` | `name` |
 | `name.1` | `name$1` |
-| `%0` | `$0` |
-| A name that is a reserved word of JavaScript, a global the output uses (`console`, `process`, `BigInt`, `String`), or a local that has the name of a function of the program | The name followed by `$` |
+| `%0`, `%entry` | `$0`, `$entry` |
+| A name that is a reserved word of JavaScript, a global the output uses (`console`, `process`, `BigInt`, `String`, `Number`), a helper, or a local that has the name of a function of the program | The name followed by `$`, as many times as it takes to be free |
 
 No identifier of Fa contains `$`, so these names and the helpers never meet a source name. A local that has the name of a function is renamed because JavaScript hides the function in the whole block, the initializer of the local included.
 
@@ -59,12 +59,16 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `not` | `!a` |
 | `concatenate` | `a + b` |
 | `to_text` | `String(a)`; `a` for a string |
-| `console.log`, `console.error` | `console.log(a, b)`, `console.error(a, b)` |
-| An integer, a Boolean, a string constant | `42`, `-7`, `true`, `"text"` with the escapes of JavaScript |
+| `console.log`, `console.error` | `console.log(a, b)`, `console.error(a, b)`, or one template: see below |
+| An integer, a Boolean, a string constant | `42`, `-7`, `true`, `"text"` with the escapes of JavaScript. A null character before a digit is `\x00`, because strict code reads `\01` as an octal escape. |
 
 **An integer is never `-0`.** JavaScript prints `-0` and Fa has one zero. Only a multiplication and a negation can make it, so they are written `a * b + 0` and `0 - a`, and no other operation has to care.
 
 **Strings compare like in the IR.** `<` on two JavaScript strings compares UTF-16 code units.
+
+**A console call writes its texts as they are.** JavaScript reads the directives `%s`, `%d` and the others in a string argument that other arguments follow: Node in the first argument, Bun in any of them. So when a string that may hold a `%` is followed by another argument, the call takes one argument instead, a template that joins the arguments with one space: `` console.log(`${text} ${count}`) ``. A single argument is never read so, and the other calls keep their arguments.
+
+**`else { if … }` is written `else if`** by the printer, in both styles: the block holds one statement and declares nothing.
 
 ### 3.4 Checks and stops
 
@@ -73,7 +77,9 @@ An operation with `or stop` calls a helper. The helper computes with numbers, an
 ```js
 function $add(left, right, type, place) {
 	const result = left + right;
-	if (!Number.isSafeInteger(result)) $overflow(BigInt(left) + BigInt(right), type, place);
+	if (!Number.isSafeInteger(result)) {
+		$overflow(BigInt(left) + BigInt(right), type, place);
+	}
 	return result;
 }
 
@@ -87,6 +93,8 @@ function $overflow(exact, type, place) {
 
 An integer type that is not `Int53`: the wider ones are `BigInt` values, and the narrower ones need their own bounds in the helpers. Both arrive at level 1.
 
+An integer constant outside `Int53`, wherever it stands: a number cannot hold it exactly.
+
 ## 4. Presentation
 
 Each rewrite works on the JavaScript tree and keeps the order in which the calls and the checks run.
@@ -94,24 +102,26 @@ Each rewrite works on the JavaScript tree and keeps the order in which the calls
 | Rewrite | From | To | Why the order holds |
 | --- | --- | --- | --- |
 | Fold a temporary | `const $0 = f(a); const $1 = $0 + b;` | `const $1 = f(a) + b;` | See below |
-| Drop an unused name | `const $0 = f(a);` never read | `f(a);` | The call still runs |
+| Drop an unused temporary | `const $0 = f(a);` never read | `f(a);`, or nothing when the value holds no call and no check | The call still runs |
 | `while` | `while (true) { if (!c) break; … }` | `while (c) { … }` | The test runs at the start of each round in both forms |
 | `&&` | `let $0 = a; if ($0) { $0 = b(); }` | `a && b()` | `b()` runs only when `a` is true in both forms |
 | `\|\|` | `let $0 = a; if (!$0) { $0 = b(); }` | `a \|\| b()` | `b()` runs only when `a` is false |
 | Conditional | `let $0; if (c) { $0 = a; } else { $0 = b; }` | `c ? a : b` | One side runs in both forms |
-| `else if` | `else { if (c) { … } }` | `else if (c) { … }` | Same statements |
 | Template | `"fib(" + String(i) + ") = " + String(n)` | `` `fib(${i}) = ${n}` `` | Same operands in the same order |
 
-**Folding a temporary** replaces its single read by its value. It applies when all of these hold:
+**Folding a temporary** replaces its single read by its value. The last declaration before a statement folds into it when all of these hold:
 
-- the temporary is declared with a value and read exactly once in the function;
-- the read is in a later statement of the same block (the test of an `if` and the operand of a `return` count);
-- every statement between the declaration and the read is itself a temporary folded into that same statement;
-- in the reading statement, the folded temporaries appear from left to right in the order of their declarations.
+- its local is a temporary, read exactly once in the function and never assigned;
+- the read is at a place that runs every time the statement runs: not the right side of `&&` or `||`, not a side of a conditional, not the test of a loop;
+- no call and no check of the statement runs before that read.
 
-So the calls and the checks run in the order of the IR. A local read moves earlier or later only across folded temporaries, never across an assignment, and no statement of level 0 changes a local of another function.
+Declarations fold one at a time, from the last one backwards, each judged on the statement as the previous folds left it. So the calls and the checks run in the order of the IR. A local read moves only across folded temporaries, never across an assignment, and no statement of level 0 changes a local of another function.
 
-The rewrites of `&&`, `||` and the conditional apply only when each side is one expression after folding. Their result is a temporary like any other, so it folds again into the statement that reads it.
+A local of the source keeps its declaration, read or not: only the temporaries of the lowering fold and disappear.
+
+**`&&`, `||` and the conditional** apply when each side is one expression after folding, and when no side reads the local: the new form declares it in the same statement. They apply to a named local as well as to a temporary, since the lowering writes a declaration straight into the declared local. The result of a temporary folds again into the statement that reads it. A conditional inside the first side of a conditional takes parentheses.
+
+**A template** needs a text among the joined values: `a + b` on two strings stays as it is. An integer or a Boolean constant is written as its text, and a template without any value is a plain string.
 
 ## 5. Tests
 
@@ -129,3 +139,4 @@ Decided by Fable on 2026-12-20.
 - **`-0` is prevented where it is made**, not hidden where it is printed. One rule in two operations, instead of one in every place that can observe a number.
 - **A JavaScript tree between the IR and the text.** Folding needs nested expressions, which the IR does not have by design. The tree is small and private to the generator.
 - **The helpers are written at the end of the module**, only the ones the program uses. A shared runtime module arrives with the modules of level 2.
+- **One template for a console call that JavaScript could format.** The other way, a helper that escapes `%`, would change the text of every such call and hide the arguments.

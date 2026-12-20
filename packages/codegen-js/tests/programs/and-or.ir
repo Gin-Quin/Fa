@@ -1,0 +1,45 @@
+-- `and` and `or` are `&&` and `||`, which run their right side only when it decides.
+-- The third `and` keeps its `if`: its right side takes two statements. The last one keeps its
+-- `if` as well, because its right side reads the local, which `const flag = flag && !flag`
+-- could not.
+-- prints: check 1
+-- prints: false
+-- prints: check 2
+-- prints: true
+-- prints: check 3
+-- prints: false
+-- prints: false
+file "main.fa"
+entry %entry
+
+function check(value: Int53): Boolean {
+	call console.log("check", value)
+	return true
+}
+
+function %entry(): Void {
+	local %0: Boolean = call check(1)
+	local both: Boolean = not(%0)
+	if both {
+		both = call check(9)
+	}
+	call console.log(both)
+	local either: Boolean = false
+	local %1: Boolean = not(either)
+	if %1 {
+		either = call check(2)
+	}
+	call console.log(either)
+	local %2: Boolean = call check(3)
+	local %3: Boolean = not(%2)
+	if %3 {
+		call console.log("never")
+		%3 = true
+	}
+	call console.log(%3)
+	local flag: Boolean = true
+	if flag {
+		flag = not(flag)
+	}
+	call console.log(flag)
+}

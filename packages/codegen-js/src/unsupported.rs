@@ -1,0 +1,116 @@
+//! What the JavaScript of level 0 refuses: the integers outside `Int53`. The wider ones are
+//! `BigInt` values and the narrower ones need their own bounds in the helpers: both arrive at
+//! level 1.
+
+use std::fmt::{self, Display, Formatter};
+
+use fa_ir::{Block, Constant, Function, Operand, Program, Range, Statement, Type, Value};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsupported {
+	/// The name of the function that holds the refused construct.
+	pub function: String,
+	pub refused: Refused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+	Local {
+		name: String,
+		value_type: Type,
+	},
+	Result(Type),
+	/// An integer constant, which a number would round.
+	Constant(i128),
+}
+
+impl Display for Unsupported {
+	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		let function = &self.function;
+		match &self.refused {
+			Refused::Local { name, value_type } => write!(
+				output,
+				"the local `{name}` of the function `{function}` has the type {value_type}"
+			)?,
+			Refused::Result(value_type) => write!(
+				output,
+				"the result of the function `{function}` has the type {value_type}"
+			)?,
+			Refused::Constant(value) => write!(
+				output,
+				"the constant {value} in the function `{function}` is outside Int53"
+			)?,
+		}
+		output.write_str(": the JavaScript of level 0 writes only the integers of Int53")
+	}
+}
+
+pub fn check(program: &Program) -> Result<(), Unsupported> {
+	for function in &program.functions {
+		if let Some(refused) = refused(function) {
+			return Err(Unsupported {
+				function: function.name.clone(),
+				refused,
+			});
+		}
+	}
+	Ok(())
+}
+
+fn refused(function: &Function) -> Option<Refused> {
+	let is_other_integer =
+		|value_type: Type| matches!(value_type, Type::Integer(range) if range != Range::INT53);
+	if is_other_integer(function.result) {
+		return Some(Refused::Result(function.result));
+	}
+	if let Some(local) = function
+		.locals
+		.iter()
+		.find(|local| is_other_integer(local.value_type))
+	{
+		return Some(Refused::Local {
+			name: local.name.clone(),
+			value_type: local.value_type,
+		});
+	}
+	let mut operands = Vec::new();
+	collect_operands(&function.body, &mut operands);
+	operands.into_iter().find_map(|operand| match operand {
+		Operand::Constant(Constant::Integer(value)) if !Range::INT53.contains(*value) => {
+			Some(Refused::Constant(*value))
+		}
+		_ => None,
+	})
+}
+
+fn collect_operands<'program>(block: &'program Block, operands: &mut Vec<&'program Operand>) {
+	for statement in &block.statements {
+		match statement {
+			Statement::Declare { value, .. } => value
+				.iter()
+				.for_each(|value| value_operands(value, operands)),
+			Statement::Assign { value, .. } => value_operands(value, operands),
+			Statement::Call(call) => operands.extend(&call.arguments),
+			Statement::If {
+				condition,
+				then_block,
+				else_block,
+			} => {
+				operands.push(condition);
+				collect_operands(then_block, operands);
+				collect_operands(else_block, operands);
+			}
+			Statement::Loop { body, .. } => collect_operands(body, operands),
+			Statement::Return(value) => operands.extend(value),
+			Statement::Break(_) | Statement::Continue(_) => {}
+		}
+	}
+}
+
+fn value_operands<'program>(value: &'program Value, operands: &mut Vec<&'program Operand>) {
+	match value {
+		Value::Use(operand) | Value::Unary { operand, .. } => operands.push(operand),
+		Value::Binary { left, right, .. } => operands.extend([left, right]),
+		Value::Call(call) => operands.extend(&call.arguments),
+	}
+}

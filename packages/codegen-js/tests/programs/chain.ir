@@ -1,0 +1,28 @@
+-- The comparison chain `1 < middle() <= 3` of the lowering: the middle is read twice, so it
+-- keeps its name, and the second link runs only when the first holds.
+-- prints: middle
+-- prints: true
+-- prints: middle
+-- prints: false
+file "main.fa"
+entry %entry
+
+function middle(value: Int53): Int53 {
+	call console.log("middle")
+	return value
+}
+
+function %entry(): Void {
+	local %0: Int53 = call middle(2)
+	local %1: Boolean = less(1, %0)
+	if %1 {
+		%1 = less_or_equal(%0, 3)
+	}
+	call console.log(%1)
+	local %2: Int53 = call middle(0)
+	local %3: Boolean = less(1, %2)
+	if %3 {
+		%3 = less_or_equal(%2, 3)
+	}
+	call console.log(%3)
+}

@@ -1,0 +1,26 @@
+-- Concatenations that join texts and values are a template. Two strings without a text stay
+-- an addition, and a sum of integers is a value of the template.
+-- prints: 1 + 2 = 3, true
+-- prints: ab
+-- prints: ${x} `a`
+file "main.fa"
+entry %entry
+
+function %entry(): Void {
+	local %0: String = to_text(1)
+	local %1: String = concatenate(%0, " + 2 = ")
+	local %2: Int53 = add(1, 2)
+	local %3: String = to_text(%2)
+	local %4: String = concatenate(%1, %3)
+	local %5: String = concatenate(%4, ", ")
+	local %6: String = to_text(true)
+	local %7: String = concatenate(%5, %6)
+	call console.log(%7)
+	local a: String = "a"
+	local b: String = "b"
+	local %8: String = concatenate(a, b)
+	call console.log(%8)
+	local %9: String = concatenate("${x} `", a)
+	local %10: String = concatenate(%9, "`")
+	call console.log(%10)
+}

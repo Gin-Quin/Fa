@@ -1,0 +1,57 @@
+//! Each program of `tests/programs/` beside the JavaScript expected for it. With
+//! `UPDATE_GOLDEN=1`, the test writes the generated JavaScript instead: read every changed file.
+
+mod support;
+
+use std::env;
+use std::fs;
+use std::path::Path;
+
+use fa_codegen_js::Style;
+
+fn folder() -> &'static Path {
+	Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programs"))
+}
+
+#[test]
+fn every_program_generates_exactly_the_javascript_beside_it() {
+	let programs = support::programs(folder());
+	assert!(!programs.is_empty(), "no program in {}", folder().display());
+	let update = env::var_os("UPDATE_GOLDEN").is_some_and(|value| value == "1");
+	let mut failures = Vec::new();
+	for (path, text) in programs {
+		let golden = path.with_extension("js");
+		let generated = match support::javascript(&text, Style::Presented) {
+			Ok(generated) => generated,
+			Err(message) => {
+				failures.push(format!("{}: {message}", path.display()));
+				continue;
+			}
+		};
+		if update {
+			fs::write(&golden, &generated)
+				.unwrap_or_else(|error| panic!("{}: {error}", golden.display()));
+			continue;
+		}
+		let expected = fs::read_to_string(&golden).unwrap_or_default();
+		if generated != expected {
+			let difference = support::difference(&expected, &generated);
+			failures.push(format!(
+				"{} (- expected, + generated):\n{difference}",
+				golden.display()
+			));
+		}
+	}
+	assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+}
+
+#[test]
+fn every_program_runs_as_it_announces_in_both_styles() {
+	let mut failures = Vec::new();
+	for (path, text) in support::programs(folder()) {
+		if let Err(message) = support::run_in_both_styles(&path, &text) {
+			failures.push(format!("{}: {message}", path.display()));
+		}
+	}
+	assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+}

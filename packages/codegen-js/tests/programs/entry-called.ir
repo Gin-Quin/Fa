@@ -1,0 +1,12 @@
+-- An entry that a function calls is a function too, called once at the top level.
+-- prints: main
+file "main.fa"
+entry main
+
+function again(): Void {
+	call main()
+}
+
+function main(): Void {
+	call console.log("main")
+}

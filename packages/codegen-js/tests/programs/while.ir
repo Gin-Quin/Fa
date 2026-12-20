@@ -1,0 +1,35 @@
+-- A loop that starts with its test and a `break` is a `while`. A loop whose test comes later,
+-- or whose `break` leaves another loop, stays a `while (true)`.
+-- prints: 0
+-- prints: 1
+-- prints: 2
+-- prints: done 3
+file "main.fa"
+entry %entry
+
+function %entry(): Void {
+	local i: Int53 = 0
+	loop @0 {
+		local %0: Boolean = less(i, 3)
+		local %1: Boolean = not(%0)
+		if %1 {
+			break @0
+		}
+		call console.log(i)
+		i = add(i, 1)
+	}
+	loop @1 {
+		call console.log("done", i)
+		local %2: Boolean = equal(i, 3)
+		if %2 {
+			break @1
+		}
+	}
+	loop @2 {
+		loop @3 {
+			if true {
+				break @2
+			}
+		}
+	}
+}

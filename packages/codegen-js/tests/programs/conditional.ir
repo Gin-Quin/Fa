@@ -1,0 +1,44 @@
+-- An `if` that gives a value on each side is a conditional, which folds into its reader.
+-- A side that does not give a value keeps the `if`. A test computed before the declaration
+-- still folds into the conditional: the declaration runs nothing.
+-- prints: yes
+-- prints: 2
+-- prints: 20
+file "main.fa"
+entry %entry
+
+function pick(flag: Boolean): Int53 {
+	local %0: Int53
+	if flag {
+		%0 = 1
+	} else {
+		return 2
+	}
+	return %0
+}
+
+function is_big(value: Int53): Boolean {
+	local %0: Boolean = greater(value, 10)
+	return %0
+}
+
+function %entry(): Void {
+	local %0: Boolean = less(1, 2)
+	local %1: String
+	if %0 {
+		%1 = "yes"
+	} else {
+		%1 = "no"
+	}
+	call console.log(%1)
+	local %2: Int53 = call pick(false)
+	call console.log(%2)
+	local %3: Boolean = call is_big(20)
+	local %4: Int53
+	if %3 {
+		%4 = 20
+	} else {
+		%4 = 0
+	}
+	call console.log(%4)
+}

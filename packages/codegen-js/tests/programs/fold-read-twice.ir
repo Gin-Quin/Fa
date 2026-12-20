@@ -1,0 +1,16 @@
+-- A temporary read twice keeps its name: folding it would run the call twice.
+-- prints: f 3
+-- prints: 9
+file "main.fa"
+entry %entry
+
+function f(value: Int53): Int53 {
+	call console.log("f", value)
+	return value
+}
+
+function %entry(): Void {
+	local %0: Int53 = call f(3)
+	local %1: Int53 = multiply(%0, %0)
+	call console.log(%1)
+}

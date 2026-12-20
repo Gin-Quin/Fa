@@ -1,0 +1,12 @@
+-- An entry with a `return` is the function `$entry`, which the module calls.
+-- prints: before
+file "main.fa"
+entry %entry
+
+function %entry(): Void {
+	call console.log("before")
+	if true {
+		return
+	}
+	call console.log("after")
+}

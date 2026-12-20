@@ -1,0 +1,18 @@
+-- Names that JavaScript reserves, reads or hides take a `$`: a reserved word, a global the
+-- output uses, a local named like a function. A shadowed local `name.1` is `name$1`.
+-- prints: 1 2 3 4 5
+file "main.fa"
+entry %entry
+
+function first(): Int53 {
+	return 1
+}
+
+function %entry(): Void {
+	local first: Int53 = call first()
+	local new: Int53 = 2
+	local console: Int53 = 3
+	local first.1: Int53 = 4
+	local Number: Int53 = 5
+	call console.log(first, new, console, first.1, Number)
+}

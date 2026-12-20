@@ -1,0 +1,29 @@
+-- An `else` that holds only an `if` is an `else if`.
+-- prints: small
+-- prints: medium
+-- prints: large
+file "main.fa"
+entry %entry
+
+function describe(size: Int53): String {
+	local %0: Boolean = less(size, 10)
+	if %0 {
+		return "small"
+	} else {
+		local %1: Boolean = less(size, 100)
+		if %1 {
+			return "medium"
+		} else {
+			return "large"
+		}
+	}
+}
+
+function %entry(): Void {
+	local %0: String = call describe(1)
+	call console.log(%0)
+	local %1: String = call describe(50)
+	call console.log(%1)
+	local %2: String = call describe(500)
+	call console.log(%2)
+}

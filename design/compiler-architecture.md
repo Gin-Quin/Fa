@@ -93,6 +93,7 @@ Run these from the repository root.
 | The IR, its text form or its validator | `cargo test -p fa-ir`. A valid program is a file of `packages/ir/tests/programs/`, a broken rule a file of `packages/ir/tests/invalid/<Rule>/`, a syntax error a file of `packages/ir/tests/parse_errors/`. |
 | The rules of the checker | `cargo test -p fa-checker`. A rule is a case file of `packages/checker/tests/cases/<area>/`, with the diagnostics it expects in trailing comments. The conformance programs of level 0 are checked the same way. |
 | The interpreter | `cargo test -p fa-interpreter` runs every program of `conformance/ir/level-0/` and compares its output, its exit status and its standard error with what the program announces. |
+| The JavaScript generator | `cargo test -p fa-codegen-js` needs Bun. An example is an IR program of `packages/codegen-js/tests/programs/` beside the JavaScript expected for it (`UPDATE_GOLDEN=1` rewrites the files: read every change). Every program of `conformance/ir/level-0/` is also generated in both styles and run. |
 | The conformance programs or their expectations | `cargo test -p fa-conformance` checks that every program of `conformance/level-0/` parses and announces what it expects. |
 | Anything | `just test` runs every test of the workspace. |
 

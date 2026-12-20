@@ -1,0 +1,28 @@
+-- A declaration that stays before a statement does not fold into it later, when the statement
+-- has become an `&&`: its call would run after a call it preceded.
+-- prints: first
+-- prints: second
+-- prints: second
+-- prints: true
+file "main.fa"
+entry %entry
+
+function first(): Boolean {
+	call console.log("first")
+	return true
+}
+
+function second(): Boolean {
+	call console.log("second")
+	return true
+}
+
+function %entry(): Void {
+	local %0: Boolean = call first()
+	local %1: Boolean = call second()
+	local %2: Boolean = equal(%1, %0)
+	if %2 {
+		%2 = call second()
+	}
+	call console.log(%2)
+}

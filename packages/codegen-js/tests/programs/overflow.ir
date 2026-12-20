@@ -1,0 +1,18 @@
+-- A checked operation calls its helper. The output written before the stop is kept.
+-- prints: 9007199254740991
+-- prints: 0
+-- exit: 101
+-- stderr: stop: integer overflow: 9007199254740992 doesn't fit in Integer
+-- stderr:   at main.fa:7:3
+file "main.fa"
+entry %entry
+
+function %entry(): Void {
+	local big: Int53 = 9007199254740991
+	call console.log(big)
+	local zero: Int53 = multiply(-3, 0)
+	call console.log(zero)
+	local %0: Int53 = negate(big) or stop "Integer" at 6:1
+	local %1: Int53 = add(big, 1) or stop "Integer" at 7:3
+	call console.log(%1)
+}

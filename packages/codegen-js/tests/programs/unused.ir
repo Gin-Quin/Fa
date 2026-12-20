@@ -1,0 +1,17 @@
+-- A result nobody reads loses its name; its call still runs, and a value without effect goes.
+-- A local of the source keeps its name even when nobody reads it.
+-- prints: f 1
+-- prints: f 2
+file "main.fa"
+entry %entry
+
+function f(value: Int53): Int53 {
+	call console.log("f", value)
+	return value
+}
+
+function %entry(): Void {
+	local %0: Int53 = call f(1)
+	local %1: Boolean = less(2, 3)
+	local kept: Int53 = call f(2)
+}

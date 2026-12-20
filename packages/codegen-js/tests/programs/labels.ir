@@ -1,0 +1,22 @@
+-- A jump to the innermost loop names no label. A jump to an outer loop labels that loop.
+-- prints: 0 0
+-- prints: 1 0
+-- prints: 2 0
+file "main.fa"
+entry %entry
+
+function %entry(): Void {
+	local i: Int53 = 0
+	loop @0 {
+		loop @1 {
+			local %0: Boolean = equal(i, 3)
+			if %0 {
+				break @0
+			}
+			local j: Int53 = 0
+			call console.log(i, j)
+			i = add(i, 1)
+			continue @0
+		}
+	}
+}

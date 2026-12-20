@@ -1,0 +1,11 @@
+const a = 4;
+const b = 2;
+const flag = true;
+console.log(!(b < a));
+console.log(0 - (a - (b - -7)));
+console.log(a < b !== b < a);
+console.log((flag ? a : b) + b);
+console.log(a * b + 0 - 6);
+const $12 = (flag || false) && a === b;
+console.log($12);
+console.log(flag ? (a < b ? b : a) : 0, $12 ? 1 : a < b ? 2 : b);

@@ -1,0 +1,23 @@
+-- The second call is read first: only it folds, so `f` still runs before `g`.
+-- prints: f 1
+-- prints: g 2
+-- prints: 1
+file "main.fa"
+entry %entry
+
+function f(value: Int53): Int53 {
+	call console.log("f", value)
+	return value
+}
+
+function g(value: Int53): Int53 {
+	call console.log("g", value)
+	return value
+}
+
+function %entry(): Void {
+	local %0: Int53 = call f(1)
+	local %1: Int53 = call g(2)
+	local %2: Int53 = subtract(%1, %0)
+	call console.log(%2)
+}

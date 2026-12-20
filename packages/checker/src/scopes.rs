@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use fa_parser::SourceSpan;
 
 use crate::checked::{LocalId, Type};
-use crate::facts::{Condition, DroppedBounds, Facts};
+use crate::facts::{Condition, DroppedBounds, Facts, Side};
 use crate::intervals::Interval;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +52,7 @@ pub struct Jumps {
 pub struct LoopPass {
 	/// Indexed by the syntax node of the loop body.
 	pub dropped: HashMap<usize, DroppedBounds>,
-	/// Whether the pass changed what the next one reads: a bound dropped, a result inferred.
+	/// Whether the pass changed what the next one reads: loop facts changed or a result was inferred.
 	pub changed: bool,
 	pub rehearsing: bool,
 }
@@ -102,7 +102,7 @@ impl<'tree> Body<'tree> {
 	}
 
 	/// Declares a local in the innermost scope, or gives the local of the same name that this
-	/// scope already has. An integer or a `Boolean` holds any value of its type.
+	/// scope already has. An integer or a `Boolean` parameter holds any value of its type.
 	pub fn declare(
 		&mut self,
 		name: &'tree str,
@@ -125,8 +125,10 @@ impl<'tree> Body<'tree> {
 		if let Some(scope) = self.scopes.last_mut() {
 			scope.push(local);
 		}
-		if let Some(range) = value_type.and_then(Interval::of_type) {
-			self.facts.declare(local, range);
+		if kind == LocalKind::Parameter
+			&& let Some(range) = value_type.and_then(Interval::of_type)
+		{
+			self.facts.declare(local, range, Side::within(range));
 		}
 		Ok(local)
 	}

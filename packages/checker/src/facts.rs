@@ -1,29 +1,52 @@
-//! The facts at one point of a body (`design/checker.md` section 6): what the checker knows
-//! about its integer and Boolean places. A fact is a bound `left − right <= maximum` between two
-//! terms, each a place or zero. The bounds against zero are one interval per place. A bound
-//! between two places is kept when it says more than their intervals. The set is closed: what a
-//! chain of bounds gives is stored as each bound is learned, so a question needs no search.
+//! The facts at one point of a body (design/checker.md, section 6): bounds between values,
+//! which never change. A place names a value plus a constant, so a copy and an exact offset
+//! state nothing and a write forgets nothing. The interval of each value is kept tight as the
+//! bounds are learned. A bound between two values is stored as stated, and a question searches
+//! the chains.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::rc::Rc;
 
 use crate::checked::LocalId;
 use crate::intervals::Interval;
 
-/// A value read from a place, with the number of times the place had been written then.
+type ValueId = usize;
+
+/// A value plus a constant: what a place names, and what an expression computed exactly is.
+/// It stays true when the place is written, because a value never changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Read {
-	pub place: LocalId,
-	pub writes: u32,
+pub struct Origin {
+	value: ValueId,
+	offset: i128,
 }
 
-/// One side of a bound: its interval when it was computed, and the place it was read from, if
-/// any, with the constant added to that place. A place written since then counts by this
-/// interval only.
+impl Origin {
+	pub fn plus(self, constant: i128) -> Self {
+		Self {
+			offset: self.offset + constant,
+			..self
+		}
+	}
+}
+
+/// One side of a bound: a value plus a constant, when the expression is one, and the interval
+/// read with it. The interval stands alone when the facts no longer know the value: a join
+/// drops a value that only one of its paths knew.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Side {
 	pub interval: Interval,
-	pub read: Option<Read>,
-	pub offset: i128,
+	pub origin: Option<Origin>,
+}
+
+impl Side {
+	/// A side that is no value of the facts: a literal, the result of an operation.
+	pub fn within(interval: Interval) -> Self {
+		Self {
+			interval,
+			origin: None,
+		}
+	}
 }
 
 /// `left − right <= maximum`.
@@ -51,123 +74,6 @@ pub enum Proof {
 	Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PlaceFacts {
-	/// The range of the type of the place.
-	range: Interval,
-	interval: Interval,
-	writes: u32,
-}
-
-/// The facts at one point of a body, for each place declared so far.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Facts {
-	/// Indexed by local: `None` for a local that is not an integer or a Boolean.
-	places: Vec<Option<PlaceFacts>>,
-	/// `left − right <= maximum` between two places, the tightest known.
-	relations: BTreeMap<(LocalId, LocalId), i128>,
-	is_reached: bool,
-}
-
-/// A term of a bound.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Term {
-	Zero,
-	Place(LocalId),
-}
-
-/// The bounds a loop has lost on the ways back to its start.
-#[derive(Default)]
-pub struct DroppedBounds {
-	/// Identified by their two terms, independently of their maximum.
-	dropped: HashSet<(Term, Term)>,
-	/// The pairs of places related at the start of the loop or on a way back: the start keeps
-	/// what its entrance knows of each one that is not dropped.
-	pairs: BTreeSet<(LocalId, LocalId)>,
-}
-
-impl DroppedBounds {
-	/// The facts at the start of the loop: those of its entrance without the dropped bounds, and
-	/// everything that the bounds kept between two places still give.
-	pub fn apply(&self, start: &mut Facts) {
-		let kept: Vec<_> = start
-			.relations
-			.keys()
-			.chain(&self.pairs)
-			.filter(|(left, right)| {
-				let pair = (Term::Place(*left), Term::Place(*right));
-				!self.dropped.contains(&pair)
-			})
-			.filter_map(|&(left, right)| {
-				let maximum = start.tightest(Term::Place(left), Term::Place(right))?;
-				Some(((left, right), maximum))
-			})
-			.collect();
-		for &(left, right) in &self.dropped {
-			if let (Term::Place(place), Term::Zero) = (left, right)
-				&& let Some(facts) = start.place_mut(place)
-			{
-				facts.interval.maximum = facts.range.maximum;
-			}
-			if let (Term::Zero, Term::Place(place)) = (left, right)
-				&& let Some(facts) = start.place_mut(place)
-			{
-				facts.interval.minimum = facts.range.minimum;
-			}
-		}
-		start.rebuild(kept);
-	}
-
-	/// Compare the joined ways back with the start. A write on an earlier round also
-	/// invalidates a read from before the loop, even if neither bound changed.
-	pub fn update(&mut self, start: &Facts, back: &Facts, exit: &mut Facts) -> bool {
-		if !back.is_reached {
-			return false;
-		}
-		let before = (self.dropped.len(), self.pairs.len());
-		for (index, (first, last)) in start.places.iter().zip(&back.places).enumerate() {
-			let (Some(first), Some(last)) = (first, last) else {
-				continue;
-			};
-			let place = Term::Place(LocalId(index as u32));
-			if last.interval.maximum > first.interval.maximum {
-				self.dropped.insert((place, Term::Zero));
-			}
-			if last.interval.minimum < first.interval.minimum {
-				self.dropped.insert((Term::Zero, place));
-			}
-			if let Some(Some(after)) = exit.places.get_mut(index) {
-				after.writes = after.writes.max(last.writes);
-			}
-		}
-		for &(left, right) in start.relations.keys().chain(back.relations.keys()) {
-			let pair = (Term::Place(left), Term::Place(right));
-			let (Some(first), Some(last)) = (
-				start.tightest(pair.0, pair.1),
-				back.tightest(pair.0, pair.1),
-			) else {
-				continue;
-			};
-			self.pairs.insert((left, right));
-			if last > first {
-				self.dropped.insert(pair);
-			}
-		}
-		(self.dropped.len(), self.pairs.len()) != before
-	}
-}
-
-impl Side {
-	/// A value known by its interval only.
-	pub fn value(interval: Interval) -> Self {
-		Side {
-			interval,
-			read: None,
-			offset: 0,
-		}
-	}
-}
-
 impl Bound {
 	/// `not (left − right <= maximum)` is `right − left <= −maximum − 1`.
 	fn negation(self) -> Bound {
@@ -189,10 +95,10 @@ impl Condition {
 		})
 	}
 
-	/// A Boolean is true: it is 1. This says nothing of a value without a place, like the
-	/// result of a call, and never holds for the literal `false`.
+	/// A Boolean is true: it is 1. This says nothing of the result of a call, which is no value
+	/// of the facts, and never holds for the literal `false`.
 	pub fn holds(boolean: Side) -> Self {
-		Condition::at_most(Side::value(Interval::exact(0)), boolean, -1)
+		Condition::at_most(Side::within(Interval::exact(0)), boolean, -1)
 	}
 
 	/// `left == right`: two bounds.
@@ -204,316 +110,385 @@ impl Condition {
 	}
 }
 
+#[derive(Clone, Copy)]
+struct Place {
+	/// The range of its type: what a loop leaves of an end that it drops.
+	range: Interval,
+	origin: Origin,
+}
+
+/// The stated bounds, ordered by the value that a search starts from: `(a, b)` holds the
+/// tightest `k` stated for `a − b <= k`, or for `b − a <= k` in the index that reads backward.
+#[derive(Clone, Default)]
+struct Edges {
+	weights: BTreeMap<(ValueId, ValueId), i128>,
+}
+
+impl Edges {
+	fn from(&self, source: ValueId) -> impl Iterator<Item = (ValueId, i128)> {
+		self.weights
+			.range((source, 0)..=(source, ValueId::MAX))
+			.map(|(&(_, target), &weight)| (target, weight))
+	}
+
+	/// The shortest chain from `source` to each value that its chains reach, itself included.
+	/// A bound can be negative, so a value is visited again when a shorter chain reaches it:
+	/// this ends because `learn` refuses the bound that would close a chain below zero.
+	fn chains(&self, source: ValueId) -> HashMap<ValueId, i128> {
+		let mut shortest = HashMap::from([(source, 0)]);
+		let mut pending = VecDeque::from([source]);
+		while let Some(value) = pending.pop_front() {
+			let distance = shortest[&value];
+			for (target, weight) in self.from(value) {
+				let candidate = distance + weight;
+				if shortest.get(&target).is_none_or(|&known| candidate < known) {
+					shortest.insert(target, candidate);
+					pending.push_back(target);
+				}
+			}
+		}
+		shortest
+	}
+}
+
+#[derive(Clone)]
+pub struct Facts {
+	/// The number of the next value. Every path of a body draws from the same sequence, so two
+	/// paths that meet never give one number to two values.
+	next: Rc<Cell<ValueId>>,
+	places: Vec<Option<Place>>,
+	intervals: HashMap<ValueId, Interval>,
+	forward: Edges,
+	backward: Edges,
+	is_reached: bool,
+}
+
 impl Facts {
-	/// The facts at the start of a body: reached, and no place yet.
 	pub fn new() -> Self {
-		Facts {
+		Self::empty(Rc::default())
+	}
+
+	fn empty(next: Rc<Cell<ValueId>>) -> Self {
+		Self {
+			next,
 			places: Vec::new(),
-			relations: BTreeMap::new(),
+			intervals: HashMap::new(),
+			forward: Edges::default(),
+			backward: Edges::default(),
 			is_reached: true,
 		}
 	}
 
-	/// Whether some way of running the code reaches this point.
 	pub fn is_reached(&self) -> bool {
 		self.is_reached
 	}
 
-	/// The code after a `return`, a `break`, a `continue` or a `loop` without `break`.
 	pub fn never_reached(&mut self) {
 		self.is_reached = false;
 	}
 
-	/// A new place, which holds any value of its type.
-	pub fn declare(&mut self, place: LocalId, range: Interval) {
+	fn fresh(&mut self, interval: Interval) -> Origin {
+		let value = self.next.get();
+		self.next.set(value + 1);
+		self.intervals.insert(value, interval);
+		Origin { value, offset: 0 }
+	}
+
+	fn origin(&mut self, side: Side) -> Origin {
+		self.resolve(side)
+			.origin
+			.unwrap_or_else(|| self.fresh(side.interval))
+	}
+
+	pub fn declare(&mut self, place: LocalId, range: Interval, initial: Side) {
+		let origin = self.origin(initial);
+		self.name(place, Place { range, origin });
+	}
+
+	fn name(&mut self, place: LocalId, named: Place) {
 		let index = place.0 as usize;
 		if self.places.len() <= index {
 			self.places.resize(index + 1, None);
 		}
-		if let Some(facts) = self.places.get_mut(index) {
-			*facts = Some(PlaceFacts {
-				range,
-				interval: range,
-				writes: 0,
-			});
+		self.places[index] = Some(named);
+	}
+
+	fn place(&self, place: LocalId) -> Option<Place> {
+		*self.places.get(place.0 as usize)?
+	}
+
+	fn interval_of(&self, origin: Origin) -> Interval {
+		let interval = self.intervals[&origin.value];
+		Interval {
+			minimum: interval.minimum + origin.offset,
+			maximum: interval.maximum + origin.offset,
 		}
 	}
 
-	fn place(&self, place: LocalId) -> Option<&PlaceFacts> {
-		self.places.get(place.0 as usize)?.as_ref()
-	}
-
-	fn place_mut(&mut self, place: LocalId) -> Option<&mut PlaceFacts> {
-		self.places.get_mut(place.0 as usize)?.as_mut()
-	}
-
-	pub fn interval(&self, place: LocalId) -> Option<Interval> {
-		Some(self.place(place)?.interval)
-	}
-
-	/// A value read from the place now.
-	pub fn read(&self, place: LocalId) -> Option<Read> {
-		let writes = self.place(place)?.writes;
-		Some(Read { place, writes })
-	}
-
-	/// The place is written: it holds any value of its type again, and its bounds with the other
-	/// places are gone. What a chain through it gave them stays.
-	pub fn forget(&mut self, place: LocalId) {
-		if let Some(facts) = self.place_mut(place) {
-			facts.interval = facts.range;
-			facts.writes += 1;
-		}
-		self.relations
-			.retain(|&(left, right), _| left != place && right != place);
-	}
-
-	/// The place is written with this value. A value that is the place itself plus a constant
-	/// moves every bound of the place by that constant.
-	pub fn assign(&mut self, place: LocalId, value: Side) {
-		if let (Term::Place(source), added) = self.term(value)
-			&& source == place
-		{
-			self.shift(place, added.minimum);
-			return;
-		}
-		self.forget(place);
-		let (Some(interval), read) = (self.interval(place), self.read(place)) else {
-			return;
-		};
-		let place = Side {
-			interval,
-			read,
-			offset: 0,
-		};
-		self.learn(Bound {
-			left: place,
-			right: value,
-			maximum: 0,
-		});
-		self.learn(Bound {
-			left: value,
-			right: place,
-			maximum: 0,
-		});
-	}
-
-	/// The place gains `offset`, which the operation computed exactly.
-	fn shift(&mut self, place: LocalId, offset: i128) {
-		if let Some(facts) = self.place_mut(place) {
-			facts.interval = Interval {
-				minimum: facts.interval.minimum + offset,
-				maximum: facts.interval.maximum + offset,
-			};
-			facts.writes += 1;
-		}
-		for (&(left, right), maximum) in &mut self.relations {
-			if left == place {
-				*maximum += offset;
-			} else if right == place {
-				*maximum -= offset;
-			}
-		}
-	}
-
-	/// A side now: its term, and the interval of what it adds to that term. A place written
-	/// since the side was read counts by the interval read.
-	fn term(&self, side: Side) -> (Term, Interval) {
-		match side.read {
-			Some(read)
-				if self
-					.place(read.place)
-					.is_some_and(|facts| facts.writes == read.writes) =>
-			{
-				(Term::Place(read.place), Interval::exact(side.offset))
-			}
-			_ => (Term::Zero, side.interval),
-		}
-	}
-
-	fn term_interval(&self, term: Term) -> Option<Interval> {
-		match term {
-			Term::Zero => Some(Interval::exact(0)),
-			Term::Place(place) => self.interval(place),
-		}
-	}
-
-	/// The tightest known `left − right <= maximum`: the bound stored for the pair, or else the
-	/// one their intervals give. `None` for a place without facts.
-	fn tightest(&self, left: Term, right: Term) -> Option<i128> {
-		let through_zero = self.term_interval(left)?.maximum - self.term_interval(right)?.minimum;
-		Some(match (left, right) {
-			_ if left == right => 0,
-			(Term::Place(first), Term::Place(second)) => self
-				.relations
-				.get(&(first, second))
-				.map_or(through_zero, |&stored| stored.min(through_zero)),
-			_ => through_zero,
+	pub fn read(&self, place: LocalId) -> Option<Side> {
+		let origin = self.place(place)?.origin;
+		Some(Side {
+			interval: self.interval_of(origin),
+			origin: Some(origin),
 		})
 	}
 
-	/// The bound stored for two places, when it says more than their intervals.
-	fn relation(&self, left: LocalId, right: LocalId) -> Option<i128> {
-		let stored = *self.relations.get(&(left, right))?;
-		let through_zero = self.interval(left)?.maximum - self.interval(right)?.minimum;
-		(stored < through_zero).then_some(stored)
+	/// A write: the place names the value of the side, or a new value with its interval.
+	/// Nothing is forgotten of the value it named.
+	pub fn assign(&mut self, place: LocalId, side: Side) {
+		if let Some(current) = self.place(place) {
+			let origin = self.origin(side);
+			self.name(place, Place { origin, ..current });
+		}
 	}
 
-	/// Whether the bound holds, from the facts alone.
+	fn resolve(&self, side: Side) -> Side {
+		match side.origin {
+			Some(origin) if self.intervals.contains_key(&origin.value) => Side {
+				interval: self.interval_of(origin),
+				..side
+			},
+			_ => Side::within(side.interval),
+		}
+	}
+
+	/// Chains through zero are already accounted for by the intervals.
+	fn difference(&self, left: ValueId, right: ValueId, chain: Option<&i128>) -> i128 {
+		let through_zero = self.intervals[&left].maximum - self.intervals[&right].minimum;
+		chain.map_or(through_zero, |&weight| weight.min(through_zero))
+	}
+
+	fn between_values(&self, left: ValueId, right: ValueId) -> i128 {
+		self.difference(left, right, self.forward.chains(left).get(&right))
+	}
+
+	fn tightest(&self, left: Side, right: Side) -> i128 {
+		match (left.origin, right.origin) {
+			(Some(a), Some(b)) => self.between_values(a.value, b.value) + a.offset - b.offset,
+			_ => left.interval.maximum - right.interval.minimum,
+		}
+	}
+
 	pub fn prove(&self, bound: Bound) -> Proof {
-		let ((left, left_added), (right, right_added)) =
-			(self.term(bound.left), self.term(bound.right));
-		let (Some(at_most), Some(reverse)) =
-			(self.tightest(left, right), self.tightest(right, left))
-		else {
-			return Proof::Unknown;
-		};
-		if at_most + left_added.maximum - right_added.minimum <= bound.maximum {
+		let left = self.resolve(bound.left);
+		let right = self.resolve(bound.right);
+		if self.tightest(left, right) <= bound.maximum {
 			Proof::Always
-		} else if -reverse + left_added.minimum - right_added.maximum > bound.maximum {
+		} else if -self.tightest(right, left) > bound.maximum {
 			Proof::Never
 		} else {
 			Proof::Unknown
 		}
 	}
 
-	/// The bound holds from here, with everything that the chains through it give. A bound
-	/// that never holds leaves the facts as they were, and the code is never reached.
+	/// Store only information not already given by the intervals.
+	fn store(&mut self, left: ValueId, right: ValueId, maximum: i128) {
+		if left != right
+			&& maximum < self.intervals[&left].maximum - self.intervals[&right].minimum
+			&& self
+				.forward
+				.weights
+				.get(&(left, right))
+				.is_none_or(|&old| maximum < old)
+		{
+			self.forward.weights.insert((left, right), maximum);
+			self.backward.weights.insert((right, left), maximum);
+		}
+	}
+
 	pub fn learn(&mut self, bound: Bound) {
 		if self.prove(bound) == Proof::Never {
-			self.is_reached = false;
+			self.never_reached();
 			return;
 		}
-		let ((left, left_added), (right, right_added)) =
-			(self.term(bound.left), self.term(bound.right));
-		self.add(
-			left,
-			right,
-			bound.maximum - left_added.minimum + right_added.maximum,
-		);
-	}
-
-	/// `left − right <= maximum`, which the facts allow. The set is closed, so a new chain is a
-	/// bound to `left`, this one, then a bound from `right`. Only the terms stored against `left`
-	/// and `right`, zero and themselves can start or end one: a chain through zero at both ends
-	/// would need `left − right` below what the intervals allow.
-	fn add(&mut self, left: Term, right: Term, maximum: i128) {
-		if self
-			.tightest(left, right)
-			.is_none_or(|known| known <= maximum)
-		{
-			return;
+		let left = self.resolve(bound.left);
+		let right = self.resolve(bound.right);
+		if let (Some(a), Some(b)) = (left.origin, right.origin) {
+			self.store(a.value, b.value, bound.maximum - a.offset + b.offset);
 		}
-		let sources = self.chained(left, |&(source, target)| (target, source));
-		let targets = self.chained(right, |&pair| pair);
-		let mut chains = Vec::with_capacity(sources.len() * targets.len());
-		for &source in &sources {
-			for &target in &targets {
-				if let (false, Some(to_left), Some(from_right)) = (
-					source == target,
-					self.tightest(source, left),
-					self.tightest(right, target),
-				) {
-					chains.push((source, target, to_left + maximum + from_right));
-				}
-			}
-		}
-		// the intervals first, so that a bound between two places is kept only when it says more
-		for &(source, target, maximum) in &chains {
-			match (source, target) {
-				(Term::Place(place), Term::Zero) => {
-					if let Some(facts) = self.place_mut(place) {
-						facts.interval.maximum = facts.interval.maximum.min(maximum);
-					}
-				}
-				(Term::Zero, Term::Place(place)) => {
-					if let Some(facts) = self.place_mut(place) {
-						facts.interval.minimum = facts.interval.minimum.max(-maximum);
-					}
-				}
-				_ => {}
-			}
-		}
-		for (source, target, maximum) in chains {
-			if let (Term::Place(first), Term::Place(second)) = (source, target)
-				&& self
-					.tightest(source, target)
-					.is_some_and(|known| maximum < known)
-			{
-				self.relations.insert((first, second), maximum);
-			}
-		}
-	}
-
-	/// The term itself, and for a place, zero and every place it is stored with: `ends` turns a
-	/// stored pair into `(term, other place)`.
-	fn chained(
-		&self,
-		term: Term,
-		ends: impl Fn(&(LocalId, LocalId)) -> (LocalId, LocalId),
-	) -> Vec<Term> {
-		let mut terms = vec![term];
-		if let Term::Place(place) = term {
-			terms.push(Term::Zero);
-			let others = self.relations.keys().map(ends);
-			terms.extend(
-				others
-					.filter(|&(first, _)| first == place)
-					.map(|(_, other)| Term::Place(other)),
+		if let Some(a) = left.origin {
+			self.tighten(
+				a.value,
+				Interval {
+					maximum: right.interval.maximum + bound.maximum - a.offset,
+					..self.intervals[&a.value]
+				},
 			);
 		}
-		terms
-	}
-
-	/// The facts of the intervals alone, with these bounds between two places learned again.
-	fn rebuild(&mut self, bounds: Vec<((LocalId, LocalId), i128)>) {
-		self.relations.clear();
-		for ((left, right), maximum) in bounds {
-			self.add(Term::Place(left), Term::Place(right), maximum);
+		if let Some(b) = right.origin {
+			self.tighten(
+				b.value,
+				Interval {
+					minimum: left.interval.minimum - bound.maximum - b.offset,
+					..self.intervals[&b.value]
+				},
+			);
 		}
 	}
 
-	/// Two ways meet: each place holds what either way gives it, and each pair of places that
-	/// either way relates keeps the larger of its two tightest bounds. A way never reached does
-	/// not count. A place declared on one way only is out of scope after the meeting.
+	/// For a − b <= k, a higher minimum of a raises that of b, and
+	/// a lower maximum of b lowers that of a.
+	fn tighten(&mut self, value: ValueId, interval: Interval) {
+		let mut pending = vec![(value, interval)];
+		while let Some((value, limit)) = pending.pop() {
+			let old = self.intervals[&value];
+			let minimum = old.minimum.max(limit.minimum);
+			let maximum = old.maximum.min(limit.maximum);
+			if minimum > maximum {
+				self.never_reached();
+				return;
+			}
+			if minimum > old.minimum {
+				for (other, weight) in self.forward.from(value) {
+					pending.push((
+						other,
+						Interval {
+							minimum: minimum - weight,
+							..self.intervals[&other]
+						},
+					));
+				}
+			}
+			if maximum < old.maximum {
+				for (other, weight) in self.backward.from(value) {
+					pending.push((
+						other,
+						Interval {
+							maximum: maximum + weight,
+							..self.intervals[&other]
+						},
+					));
+				}
+			}
+			self.intervals.insert(value, Interval { minimum, maximum });
+		}
+	}
+
+	fn places(&self) -> impl Iterator<Item = (LocalId, Place)> + '_ {
+		self.places
+			.iter()
+			.enumerate()
+			.filter_map(|(index, place)| Some((LocalId(index as u32), (*place)?)))
+	}
+
+	fn common_places<'a>(
+		&'a self,
+		other: &'a Self,
+	) -> impl Iterator<Item = (LocalId, Place, Place)> + 'a {
+		self.places()
+			.filter_map(|(place, first)| Some((place, first, other.place(place)?)))
+	}
+
+	/// Search once in each direction for a rewritten place. The other path
+	/// may have a different set of locals, so compare only common places.
+	fn differences<'a>(
+		&'a self,
+		place: LocalId,
+		other: &'a Self,
+	) -> impl Iterator<Item = (Pair, Difference)> + 'a {
+		let origin = self.place(place).unwrap().origin;
+		let forward = self.forward.chains(origin.value);
+		let backward = self.backward.chains(origin.value);
+		self.common_places(other)
+			.filter(move |(neighbor, _, _)| *neighbor != place)
+			.flat_map(move |(neighbor, current, _)| {
+				let target = current.origin;
+				let bound = |left: Origin, right: Origin, chain: Option<&i128>| Difference {
+					maximum: self.difference(left.value, right.value, chain) + left.offset
+						- right.offset,
+					linked: chain.is_some(),
+				};
+				[
+					(
+						(place, neighbor),
+						bound(origin, target, forward.get(&target.value)),
+					),
+					(
+						(neighbor, place),
+						bound(target, origin, backward.get(&target.value)),
+					),
+				]
+			})
+	}
+
+	fn compare<'a>(
+		&'a self,
+		other: &'a Self,
+		place: LocalId,
+	) -> impl Iterator<Item = (Pair, Difference, Difference)> + 'a {
+		self.differences(place, other)
+			.zip(other.differences(place, self))
+			.map(|((pair, first), (_, second))| (pair, first, second))
+	}
+
 	pub fn join(&mut self, other: Facts) {
-		if !other.is_reached && self.is_reached {
+		if self.is_reached != other.is_reached {
+			if other.is_reached {
+				*self = other;
+			}
 			return;
 		}
-		if !self.is_reached && other.is_reached {
-			*self = other;
-			return;
+
+		let mut joined = Self::empty(self.next.clone());
+		joined.is_reached = self.is_reached;
+		// Shared values survive even if neither path still names them.
+		for (&value, &interval) in &self.intervals {
+			if let Some(&second) = other.intervals.get(&value) {
+				joined.intervals.insert(value, interval.hull(second));
+			}
 		}
-		let pairs: BTreeSet<(LocalId, LocalId)> = self
-			.relations
-			.keys()
-			.chain(other.relations.keys())
-			.copied()
-			.filter(|&(left, right)| {
-				self.relation(left, right).is_some() || other.relation(left, right).is_some()
-			})
-			.collect();
-		let joined = pairs
-			.into_iter()
-			.filter_map(|(left, right)| {
-				let (left_term, right_term) = (Term::Place(left), Term::Place(right));
-				let first = self.tightest(left_term, right_term)?;
-				let second = other.tightest(left_term, right_term)?;
-				Some(((left, right), first.max(second)))
-			})
-			.collect();
-		self.places.truncate(other.places.len());
-		for (facts, other) in self.places.iter_mut().zip(other.places) {
-			*facts = match (*facts, other) {
-				(Some(facts), Some(other)) => Some(PlaceFacts {
-					range: facts.range,
-					interval: facts.interval.hull(other.interval),
-					writes: facts.writes.max(other.writes),
-				}),
-				_ => None,
+		let mut rewritten = Vec::new();
+		for (place, first, second) in self.common_places(&other) {
+			let origin = if first.origin == second.origin {
+				first.origin
+			} else {
+				rewritten.push(place);
+				joined.fresh(
+					self.interval_of(first.origin)
+						.hull(other.interval_of(second.origin)),
+				)
 			};
+			let range = first.range;
+			joined.name(place, Place { range, origin });
 		}
-		self.rebuild(joined);
+
+		// Every retained bound holds on both paths, so the hulls are already tight.
+		let statements = self.forward.weights.iter().chain(
+			other
+				.forward
+				.weights
+				.iter()
+				.filter(|(pair, _)| !self.forward.weights.contains_key(pair)),
+		);
+		for (&(left, right), &maximum) in statements {
+			if !joined.intervals.contains_key(&left) || !joined.intervals.contains_key(&right) {
+				continue;
+			}
+			let pair = (left, right);
+			let first = self.forward.weights.get(&pair);
+			let second = other.forward.weights.get(&pair);
+			let kept = if first == second {
+				maximum
+			} else {
+				self.between_values(left, right)
+					.max(other.between_values(left, right))
+			};
+			joined.store(left, right, kept);
+		}
+		for place in rewritten {
+			for ((left, right), first, second) in self.compare(&other, place) {
+				if first.linked || second.linked {
+					let a = joined.place(left).unwrap().origin;
+					let b = joined.place(right).unwrap().origin;
+					joined.store(
+						a.value,
+						b.value,
+						first.maximum.max(second.maximum) - a.offset + b.offset,
+					);
+				}
+			}
+		}
+		*self = joined;
 	}
 
 	/// The facts when the condition is true and when it is false, in one visit of its tree.
@@ -547,9 +522,123 @@ impl Facts {
 	}
 }
 
+type Pair = (LocalId, LocalId);
+
+struct Difference {
+	maximum: i128,
+	linked: bool,
+}
+
+/// What the rehearsals of a loop found so far (section 6.5). It names places: the values of a
+/// rehearsal do not survive it.
+#[derive(Default)]
+pub struct DroppedBounds {
+	/// The places that a way back rewrites: each names a new value at the start.
+	rewritten: BTreeSet<LocalId>,
+	/// The rewritten places whose lower end a way back weakens, then those for the upper end:
+	/// the range of the type is left.
+	lower: BTreeSet<LocalId>,
+	upper: BTreeSet<LocalId>,
+	/// The pairs that a chain links at the entrance or on a way back: the start states the
+	/// bound that the entrance gives for each one.
+	candidates: BTreeSet<Pair>,
+	/// The candidates whose bound a way back weakens.
+	dropped: BTreeSet<Pair>,
+}
+
+impl DroppedBounds {
+	/// Makes the facts at the entrance of the loop those of its start. Every bound of the
+	/// entrance is read before any value is replaced.
+	pub fn apply(&mut self, start: &mut Facts) {
+		let mut kept = BTreeMap::new();
+		for &place in &self.rewritten {
+			if start.place(place).is_none() {
+				continue;
+			}
+			for (pair, bound) in start.differences(place, start) {
+				if bound.linked {
+					self.candidates.insert(pair);
+				}
+				if self.candidates.contains(&pair) && !self.dropped.contains(&pair) {
+					kept.insert(pair, bound.maximum);
+				}
+			}
+		}
+		for &place in &self.rewritten {
+			if let Some(current) = start.place(place) {
+				let mut interval = start.interval_of(current.origin);
+				if self.lower.contains(&place) {
+					interval.minimum = current.range.minimum;
+				}
+				if self.upper.contains(&place) {
+					interval.maximum = current.range.maximum;
+				}
+				start.assign(place, Side::within(interval));
+			}
+		}
+		for ((left, right), maximum) in kept {
+			start.learn(Bound {
+				left: start.read(left).unwrap(),
+				right: start.read(right).unwrap(),
+				maximum,
+			});
+		}
+	}
+
+	/// Compares the ways back with the start, and says whether the next rehearsal starts with
+	/// other facts: a place newly rewritten, a new candidate, an end or a bound dropped.
+	pub fn update(&mut self, start: &Facts, back: &Facts) -> bool {
+		if !back.is_reached {
+			return false;
+		}
+		let mut changed = false;
+		for (place, first, last) in start.common_places(back) {
+			if first.origin != last.origin {
+				changed |= self.rewritten.insert(place);
+			}
+			if !self.rewritten.contains(&place) {
+				continue;
+			}
+			let first = start.interval_of(first.origin);
+			let last = back.interval_of(last.origin);
+			if last.minimum < first.minimum {
+				changed |= self.lower.insert(place);
+			}
+			if last.maximum > first.maximum {
+				changed |= self.upper.insert(place);
+			}
+			for (pair, first, last) in start.compare(back, place) {
+				if first.linked || last.linked {
+					changed |= self.candidates.insert(pair);
+				}
+				if self.candidates.contains(&pair) && last.maximum > first.maximum {
+					changed |= self.dropped.insert(pair);
+				}
+			}
+		}
+		changed
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	impl Facts {
+		fn interval(&self, place: LocalId) -> Option<Interval> {
+			Some(self.read(place)?.interval)
+		}
+
+		fn parameter(&mut self, place: LocalId, range: Interval) {
+			self.declare(place, range, Side::within(range));
+		}
+
+		/// A write of a value known by the type of the place only.
+		fn forget(&mut self, place: LocalId) {
+			let range = self.place(place).unwrap().range;
+			self.assign(place, Side::within(range));
+		}
+	}
 
 	const X: LocalId = LocalId(0);
 	const Y: LocalId = LocalId(1);
@@ -561,8 +650,8 @@ mod tests {
 	/// `x` in 0..10 and `y` in −5..5.
 	fn facts() -> Facts {
 		let mut facts = Facts::new();
-		facts.declare(X, between(0, 10));
-		facts.declare(Y, between(-5, 5));
+		facts.parameter(X, between(0, 10));
+		facts.parameter(Y, between(-5, 5));
 		facts
 	}
 
@@ -571,8 +660,7 @@ mod tests {
 		let interval = facts.interval(place).unwrap();
 		Side {
 			interval: between(interval.minimum + offset, interval.maximum + offset),
-			read: facts.read(place),
-			offset,
+			origin: Some(facts.place(place).unwrap().origin.plus(offset)),
 		}
 	}
 
@@ -581,7 +669,7 @@ mod tests {
 	}
 
 	fn exact(value: i128) -> Side {
-		Side::value(Interval::exact(value))
+		Side::within(Interval::exact(value))
 	}
 
 	fn at_most(left: Side, right: Side, maximum: i128) -> Bound {
@@ -596,7 +684,7 @@ mod tests {
 	fn unbounded(count: u32) -> Facts {
 		let mut facts = Facts::new();
 		for index in 0..count {
-			facts.declare(LocalId(index), between(-(1 << 63), (1 << 63) - 1));
+			facts.parameter(LocalId(index), between(-(1 << 63), (1 << 63) - 1));
 		}
 		facts
 	}
@@ -645,11 +733,12 @@ mod tests {
 	}
 
 	#[test]
-	fn a_place_written_since_it_was_read_counts_by_the_interval_read() {
+	fn a_side_read_before_a_write_still_compares_the_old_value() {
 		let mut facts = facts();
 		let x = place(&facts, X);
 		facts.assign(X, exact(5));
 		facts.learn(at_most(exact(7), x, -1));
+		assert_eq!(facts.prove(at_most(x, exact(8), -1)), Proof::Never);
 		assert_eq!(facts.interval(X), Some(Interval::exact(5)));
 		assert!(facts.is_reached());
 	}
@@ -661,14 +750,13 @@ mod tests {
 		assert_eq!(facts.interval(X), Some(Interval::exact(4)));
 		facts.forget(X);
 		assert_eq!(facts.interval(X), Some(between(0, 10)));
-		assert_eq!(facts.read(X).map(|read| read.writes), Some(2));
 	}
 
 	#[test]
 	fn a_join_holds_both_ways_and_ignores_a_way_never_reached() {
 		let mut first = facts();
+		let mut second = first.clone();
 		first.assign(X, exact(2));
-		let mut second = facts();
 		second.assign(X, exact(7));
 		let mut joined = first.clone();
 		joined.join(second.clone());
@@ -730,9 +818,9 @@ mod tests {
 		let mut facts = facts();
 		// y − x <= 5 follows from the intervals
 		facts.learn(at_most(place(&facts, Y), place(&facts, X), 5));
-		assert!(facts.relations.is_empty());
+		assert!(facts.forward.weights.is_empty());
 		learn_less(&mut facts, X, Y);
-		assert_eq!(facts.relations.get(&(X, Y)), Some(&-1));
+		assert_eq!(facts.forward.weights.len(), 1);
 		assert_eq!(prove_at_most(&facts, X, Y, -1), Proof::Always);
 		assert_eq!(prove_at_most(&facts, Y, X, 0), Proof::Never);
 	}
@@ -814,7 +902,7 @@ mod tests {
 		assert_eq!(prove_at_most(&facts, i, j, -1), Proof::Always);
 		assert_eq!(prove_at_most(&facts, j, n, 0), Proof::Always);
 		// a value whose addition may overflow is known by its interval only
-		facts.assign(j, Side::value(between(0, 5)));
+		facts.assign(j, Side::within(between(0, 5)));
 		assert_eq!(prove_at_most(&facts, j, n, 0), Proof::Unknown);
 		assert_eq!(prove_at_most(&facts, i, n, -1), Proof::Always);
 	}
@@ -840,14 +928,16 @@ mod tests {
 		let (i, n) = (LocalId(0), LocalId(1));
 		let mut first = unbounded(2);
 		// i == 0 and n >= 1
+		let mut second = first.clone();
+		let mut third = first.clone();
 		first.assign(i, exact(0));
 		first.learn(at_most(exact(1), place(&first, n), 0));
-		let mut second = unbounded(2);
+
 		learn_less(&mut second, i, n);
 		first.join(second.clone());
 		assert_eq!(prove_at_most(&first, i, n, -1), Proof::Always);
 		// a way where `i` may pass `n` loses the relation
-		let mut third = unbounded(2);
+
 		third.assign(i, exact(5));
 		third.assign(n, exact(5));
 		second.join(third);
@@ -860,7 +950,7 @@ mod tests {
 		let (u, v, w) = (LocalId(0), LocalId(1), LocalId(2));
 		let mut first = Facts::new();
 		for place in [u, v, w] {
-			first.declare(place, between(0, 10));
+			first.parameter(place, between(0, 10));
 		}
 		let mut second = first.clone();
 		// u <= v and w == 10 on one way, u == 0 and v <= w on the other: u <= w on both, and
@@ -882,8 +972,8 @@ mod tests {
 		// i = i + 1
 		back.assign(i, plus(&back, i, 1));
 		let mut dropped = DroppedBounds::default();
-		let mut exit = entry.clone();
-		assert!(dropped.update(&entry, &back, &mut exit));
+
+		assert!(dropped.update(&entry, &back));
 		let mut start = entry.clone();
 		dropped.apply(&mut start);
 		assert_eq!(prove_at_most(&start, i, n, 0), Proof::Unknown);
@@ -898,13 +988,139 @@ mod tests {
 		back.learn(at_most(place(&back, b), place(&back, c), 0));
 		let mut entry = back.clone();
 		entry.learn(at_most(place(&entry, a), place(&entry, c), -5));
+		back.forget(a);
+		back.learn(at_most(place(&back, a), place(&back, b), 0));
 		let mut dropped = DroppedBounds::default();
-		let mut exit = entry.clone();
-		assert!(dropped.update(&entry, &back, &mut exit));
+
+		assert!(dropped.update(&entry, &back));
 		let mut start = entry.clone();
 		dropped.apply(&mut start);
 		assert_eq!(prove_at_most(&start, a, c, -5), Proof::Unknown);
 		assert_eq!(prove_at_most(&start, a, c, 0), Proof::Always);
+	}
+
+	#[test]
+	fn copies_and_offsets_share_a_value_without_stating_a_bound() {
+		let mut facts = unbounded(3);
+		let source = place(&facts, X);
+		facts.assign(Y, source);
+		facts.assign(LocalId(2), plus(&facts, Y, 3));
+		facts.assign(Y, plus(&facts, Y, 1));
+		assert_eq!(
+			place(&facts, Y).origin,
+			Some(source.origin.unwrap().plus(1))
+		);
+		assert_eq!(prove_at_most(&facts, LocalId(2), Y, 2), Proof::Always);
+		assert!(facts.forward.weights.is_empty());
+		assert_eq!(facts.intervals.len(), 3);
+	}
+
+	#[test]
+	fn a_write_leaves_the_old_value_and_its_copies_bound_to_the_limit() {
+		let (index, limit, copy) = (X, Y, LocalId(2));
+		let mut facts = unbounded(3);
+		learn_less(&mut facts, index, limit);
+		let old = place(&facts, index);
+		facts.assign(copy, plus(&facts, index, 1));
+		facts.assign(index, exact(5));
+		assert_eq!(
+			facts.prove(at_most(old, place(&facts, limit), -1)),
+			Proof::Always
+		);
+		assert_eq!(prove_at_most(&facts, copy, limit, 0), Proof::Always);
+		assert_eq!(prove_at_most(&facts, index, limit, 0), Proof::Unknown);
+	}
+
+	#[test]
+	fn a_search_revisits_a_value_reached_later_by_a_shorter_chain() {
+		let (middle, last) = (LocalId(2), LocalId(3));
+		let mut facts = unbounded(4);
+		learn_less(&mut facts, X, Y);
+		learn_less(&mut facts, Y, last);
+		learn_less(&mut facts, X, middle);
+		learn_less(&mut facts, middle, Y);
+		assert_eq!(prove_at_most(&facts, X, last, -3), Proof::Always);
+		assert_eq!(facts.forward.weights.len(), 4);
+	}
+
+	#[test]
+	fn a_join_keeps_identical_origins_and_replaces_different_offsets() {
+		let mut first = facts();
+		let other = first.clone();
+		let before = place(&first, X).origin.unwrap();
+		first.assign(X, plus(&first, X, 1));
+		let unchanged = place(&first, Y);
+		first.join(other);
+		assert_eq!(place(&first, Y), unchanged);
+		assert_ne!(place(&first, X).origin.unwrap().value, before.value);
+		assert_eq!(first.interval(X), Some(between(0, 11)));
+	}
+
+	#[test]
+	fn a_join_keeps_matching_statements_and_searches_when_they_differ() {
+		let middle = LocalId(2);
+		let mut first = unbounded(3);
+		learn_less(&mut first, X, middle);
+		let mut second = first.clone();
+		learn_less(&mut first, middle, Y);
+		learn_less(&mut second, X, Y);
+		first.join(second);
+		assert_eq!(prove_at_most(&first, X, middle, -1), Proof::Always);
+		assert_eq!(prove_at_most(&first, X, Y, -1), Proof::Always);
+		assert_eq!(prove_at_most(&first, X, Y, -2), Proof::Unknown);
+	}
+
+	#[test]
+	fn a_join_links_two_new_values_when_one_path_has_a_chain() {
+		let middle = LocalId(2);
+		let mut first = unbounded(3);
+		let mut second = first.clone();
+		learn_less(&mut first, X, middle);
+		learn_less(&mut first, middle, Y);
+		second.assign(X, exact(1));
+		second.assign(Y, exact(3));
+		second.assign(middle, exact(20));
+		first.join(second);
+		assert_eq!(prove_at_most(&first, X, Y, -2), Proof::Always);
+	}
+
+	#[test]
+	fn a_join_drops_private_values_and_invents_no_relation_between_literals() {
+		let mut first = facts();
+		let mut second = first.clone();
+		first.assign(X, exact(1));
+		first.assign(Y, exact(1));
+		second.assign(X, exact(2));
+		second.assign(Y, exact(2));
+		let one = place(&first, X);
+		let two = place(&second, X);
+		assert_ne!(one.origin, two.origin);
+		first.join(second);
+		for side in [one, two] {
+			assert!(!first.intervals.contains_key(&side.origin.unwrap().value));
+		}
+		assert_eq!(first.interval(X), Some(between(1, 2)));
+		assert_eq!(first.interval(Y), Some(between(1, 2)));
+		assert_eq!(prove_at_most(&first, X, Y, 0), Proof::Unknown);
+		assert_eq!(prove_at_most(&first, Y, X, 0), Proof::Unknown);
+	}
+
+	#[test]
+	fn a_loop_keeps_an_entrance_bound_when_only_the_way_back_links_the_places() {
+		let mut entry = unbounded(2);
+		entry.assign(X, exact(0));
+		entry.learn(at_most(exact(0), place(&entry, Y), 0));
+		let mut back = entry.clone();
+		learn_less(&mut back, X, Y);
+		back.assign(X, plus(&back, X, 1));
+		let mut dropped = DroppedBounds::default();
+		assert!(dropped.update(&entry, &back));
+		let mut start = entry.clone();
+		dropped.apply(&mut start);
+		assert_ne!(place(&start, X).origin, place(&entry, X).origin);
+		assert_eq!(place(&start, Y).origin, place(&entry, Y).origin);
+		assert_eq!(prove_at_most(&start, X, Y, 0), Proof::Always);
+		assert_eq!(prove_at_most(&start, X, Y, -1), Proof::Unknown);
 	}
 
 	/// The reference: every pair of terms in a matrix, zero first, closed by all-pairs shortest
@@ -964,15 +1180,6 @@ mod tests {
 			self.close();
 		}
 
-		fn shift(&mut self, place: usize, offset: i128) {
-			for other in 0..self.bounds.len() {
-				if other != place {
-					self.bounds[place][other] += offset;
-					self.bounds[other][place] -= offset;
-				}
-			}
-		}
-
 		fn join(&mut self, other: Dense) {
 			if !other.is_reached {
 				return;
@@ -981,28 +1188,20 @@ mod tests {
 				*self = other;
 				return;
 			}
-			let says_more = |dense: &Dense, first: usize, last: usize| {
-				dense.bounds[first][last] < dense.bounds[first][0] + dense.bounds[0][last]
-			};
-			let size = self.bounds.len();
-			let mut joined = vec![vec![0; size]; size];
-			for first in 0..size {
-				for last in 0..size {
-					let larger = self.bounds[first][last].max(other.bounds[first][last]);
-					let is_pair = first != 0 && last != 0 && first != last;
-					joined[first][last] = if !is_pair
-						|| says_more(self, first, last)
-						|| says_more(&other, first, last)
-					{
-						larger
-					} else {
-						self.bounds[first][0].max(other.bounds[first][0])
-							+ self.bounds[0][last].max(other.bounds[0][last])
-					};
+			for (row, second) in self.bounds.iter_mut().zip(other.bounds) {
+				for (bound, other) in row.iter_mut().zip(second) {
+					*bound = (*bound).max(other);
 				}
 			}
-			self.bounds = joined;
-			self.close();
+		}
+
+		fn assign(&mut self, place: usize, source: usize, offset: i128) {
+			for other in 0..self.bounds.len() {
+				if other != place {
+					self.bounds[place][other] = self.bounds[source][other] + offset;
+					self.bounds[other][place] = self.bounds[other][source] - offset;
+				}
+			}
 		}
 	}
 
@@ -1030,19 +1229,32 @@ mod tests {
 		}
 	}
 
+	fn stated_pairs(facts: &Facts) -> Vec<(usize, usize)> {
+		let mut pairs = Vec::new();
+		for (left, first) in facts.places() {
+			for (right, second) in facts.places() {
+				let values = (first.origin.value, second.origin.value);
+				if values.0 == values.1 || facts.forward.weights.contains_key(&values) {
+					pairs.push((left.0 as usize + 1, right.0 as usize + 1));
+				}
+			}
+		}
+		pairs
+	}
+
 	/// One random learn, forget, assignment or shift, on both. A join forks two copies.
 	fn step(
 		random: &mut Random,
 		facts: &mut Facts,
 		dense: &mut Dense,
 		log: &mut Vec<String>,
-		may_join: bool,
+		mode: Comparison,
 	) {
 		let size = dense.bounds.len();
 		let place = 1 + random.below(size as u64 - 1) as usize;
 		let other = random.below(size as u64) as usize;
 		let constant = random.between(-6, 6);
-		match random.below(if may_join { 6 } else { 5 }) {
+		match random.below(if mode == Comparison::Exact { 5 } else { 6 }) {
 			0 | 1 => {
 				let (left_offset, right_offset) = (random.between(-2, 2), random.between(-2, 2));
 				log.push(format!(
@@ -1064,34 +1276,80 @@ mod tests {
 			3 if other != place => {
 				log.push(format!("t{place} = t{other} + {constant}"));
 				facts.assign(LocalId(place as u32 - 1), side(facts, other, constant));
-				dense.forget(place);
-				dense.learn(place, other, constant);
-				dense.learn(other, place, -constant);
+				dense.assign(place, other, constant);
 			}
 			3 | 4 => {
 				log.push(format!("t{place} += {constant}"));
 				facts.assign(LocalId(place as u32 - 1), side(facts, place, constant));
-				dense.shift(place, constant);
+				dense.assign(place, place, constant);
 			}
 			_ => {
 				log.push("fork".to_string());
 				let (mut first, mut first_dense) = (facts.clone(), dense.clone());
 				for _ in 0..1 + random.below(3) {
-					step(random, &mut first, &mut first_dense, log, false);
+					step(random, &mut first, &mut first_dense, log, Comparison::Exact);
 				}
 				log.push("other way".to_string());
 				for _ in 0..1 + random.below(3) {
-					step(random, facts, dense, log, false);
+					step(random, facts, dense, log, Comparison::Exact);
 				}
 				log.push("join".to_string());
+				let mut stated = BTreeSet::new();
+				if mode == Comparison::Direct {
+					for path in [&first, &*facts] {
+						if path.is_reached() {
+							stated.extend(stated_pairs(path));
+						}
+					}
+				}
 				facts.join(first);
 				dense.join(first_dense);
+				if mode == Comparison::Direct && dense.is_reached {
+					// Start the next comparison from identical facts. The soundness
+					// run keeps the full dense history for the same sequence.
+					for (left, row) in dense.bounds.iter_mut().enumerate() {
+						for (right, bound) in row.iter_mut().enumerate() {
+							let actual =
+								facts.tightest(side(facts, left, 0), side(facts, right, 0));
+							if stated.contains(&(left, right)) {
+								assert_eq!(
+									actual,
+									*bound,
+									"t{left} - t{right}\n{}",
+									log.join("\n")
+								);
+							}
+							*bound = actual;
+						}
+					}
+				}
 			}
 		}
 	}
 
 	#[test]
-	fn the_closed_facts_answer_like_the_dense_reference() {
+	fn without_joins_every_answer_matches_the_dense_reference() {
+		compare_with_dense(Comparison::Exact);
+	}
+
+	#[test]
+	fn joins_never_prove_more_than_the_dense_reference() {
+		compare_with_dense(Comparison::Sound);
+	}
+
+	#[test]
+	fn each_join_preserves_every_directly_stated_pair() {
+		compare_with_dense(Comparison::Direct);
+	}
+
+	#[derive(PartialEq, Eq, Clone, Copy)]
+	enum Comparison {
+		Exact,
+		Sound,
+		Direct,
+	}
+
+	fn compare_with_dense(mode: Comparison) {
 		for seed in 1..=3000_u64 {
 			let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
 			let count = 4 + random.below(3) as usize;
@@ -1103,16 +1361,18 @@ mod tests {
 				.collect();
 			let mut facts = Facts::new();
 			for (index, range) in ranges.iter().enumerate() {
-				facts.declare(LocalId(index as u32), *range);
+				facts.parameter(LocalId(index as u32), *range);
 			}
 			let mut dense = Dense::new(&ranges);
-			let mut log = vec![format!("ranges {ranges:?}")];
+			let mut log = vec![format!("seed {seed}, ranges {ranges:?}")];
 			for _ in 0..12 {
-				step(&mut random, &mut facts, &mut dense, &mut log, true);
+				step(&mut random, &mut facts, &mut dense, &mut log, mode);
 				let failure = |message: String| {
-					panic!("seed {seed}: {message}\n{}", log.join("\n"));
+					panic!("{message}\n{}", log.join("\n"));
 				};
-				if facts.is_reached() != dense.is_reached {
+				if facts.is_reached() != dense.is_reached
+					&& (mode != Comparison::Sound || dense.is_reached)
+				{
 					failure(format!(
 						"reached {} against {}",
 						facts.is_reached(),
@@ -1124,13 +1384,12 @@ mod tests {
 				}
 				for left in 0..=count {
 					for right in 0..=count {
-						let term = |index: usize| match index {
-							0 => Term::Zero,
-							_ => Term::Place(LocalId(index as u32 - 1)),
-						};
 						let expected = dense.bounds[left][right];
-						let tightest = facts.tightest(term(left), term(right));
-						if tightest != Some(expected) {
+						let tightest =
+							facts.tightest(side(&facts, left, 0), side(&facts, right, 0));
+						if tightest < expected
+							|| (mode != Comparison::Sound && tightest != expected)
+						{
 							failure(format!(
 								"t{left} − t{right}: {tightest:?} against {expected}"
 							));
@@ -1149,7 +1408,9 @@ mod tests {
 							} else {
 								Proof::Unknown
 							};
-							if proof != wanted {
+							if proof != wanted
+								&& (mode != Comparison::Sound || proof != Proof::Unknown)
+							{
 								failure(format!(
 									"prove t{left} − t{right} <= {maximum}: {proof:?} against {wanted:?}"
 								));

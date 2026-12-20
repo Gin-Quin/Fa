@@ -8,6 +8,7 @@ use crate::check::{Checker, checked_body};
 use crate::checked::{ArithmeticOperator, Block, Body as CheckedBody, Statement, Type};
 use crate::codes;
 use crate::expressions::{BlockValue, ConditionOf, Effects, Value, Wants};
+use crate::intervals::Interval;
 use crate::scopes::{Body, Jumps, LocalKind, ReturnRule, gather};
 use crate::syntax::{self, View, later};
 
@@ -215,7 +216,7 @@ fn expression_statement<'tree>(
 	Some((Statement::Expression(value.expression), value.effects))
 }
 
-/// Rehearse the outermost loop until a pass drops nothing. Only the dropped bounds
+/// Rehearse the outermost loop until its facts stabilize. Only the loop decisions
 /// survive a rehearsal. Inner loops take part in the same pass, even in a condition.
 fn loop_statement<'tree>(
 	checker: &mut Checker<'tree>,
@@ -270,7 +271,7 @@ fn loop_pass<'tree>(
 	let back = std::mem::replace(&mut body.facts, exit);
 	body.rejoin(jumps.breaks);
 	let dropped = checker.loops.dropped.get_mut(&loop_body)?;
-	checker.loops.changed |= dropped.update(&start, &back, &mut body.facts);
+	checker.loops.changed |= dropped.update(&start, &back);
 
 	let block = block?;
 	if let Some(condition) = condition {
@@ -337,8 +338,8 @@ fn declaration<'tree>(
 	let local = checker.declare(body, name, kind, value_type);
 	let value = value?;
 	// the interval comes from the value, with its own type, until a write replaces it
-	if let Some(local) = local {
-		body.facts.assign(local, value.side());
+	if let (Some(local), Some(range)) = (local, value_type.and_then(Interval::of_type)) {
+		body.facts.declare(local, range, value.side());
 	}
 	let effects = value.effects.then(AN_EFFECT);
 	Some((

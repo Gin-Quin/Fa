@@ -10,7 +10,7 @@ use crate::checked::{
 	IntegerType, LocalId, Overflow, Statement, Target, TemplatePart, Type,
 };
 use crate::codes;
-use crate::facts::{Condition, Facts, Read, Side};
+use crate::facts::{Condition, Facts, Origin, Side};
 use crate::intervals::{self, Interval, Verdict};
 use crate::scopes::{Body, gather};
 use crate::statements;
@@ -57,9 +57,8 @@ pub struct Value {
 	/// For an integer or a `Boolean`, the interval of its value: `None` stands for the range of
 	/// its type.
 	pub interval: Option<Interval>,
-	/// The place the value was read from, if it is that place plus `offset`, computed exactly.
-	pub read: Option<Read>,
-	pub offset: i128,
+	/// The immutable value and exact offset, when known.
+	origin: Option<Origin>,
 	/// For a comparison, `not`, `and` or `or`, what it says when it is true.
 	condition: Option<Condition>,
 	pub effects: Effects,
@@ -74,8 +73,7 @@ impl Value {
 				span,
 			},
 			interval: None,
-			read: None,
-			offset: 0,
+			origin: None,
 			condition: None,
 			effects: Effects::NONE,
 		}
@@ -85,8 +83,7 @@ impl Value {
 	pub fn side(&self) -> Side {
 		Side {
 			interval: known(self.interval, self.value_type()),
-			read: self.read,
-			offset: self.offset,
+			origin: self.origin,
 		}
 	}
 
@@ -103,10 +100,8 @@ impl Value {
 			.map(|interval| interval.minimum)
 	}
 
-	/// This value plus `constant`, as a place and an offset, when this value is a place plus
-	/// an offset.
-	fn offset_by(&self, constant: Option<i128>) -> Option<(Read, i128)> {
-		Some((self.read?, self.offset + constant?))
+	fn offset_by(&self, constant: Option<i128>) -> Option<Origin> {
+		Some(self.origin?.plus(constant?))
 	}
 
 	fn with(mut self, interval: Option<Interval>, effects: Effects) -> Self {
@@ -588,8 +583,10 @@ impl<'tree> Checker<'tree> {
 		body.mark_read(local);
 		let value_type = body.local(local)?.value_type?;
 		let mut value = Value::new(ExpressionKind::Local(local), value_type, span);
-		value.interval = body.facts.interval(local);
-		value.read = body.facts.read(local);
+		if let Some(side) = body.facts.read(local) {
+			value.interval = Some(side.interval);
+			value.origin = side.origin;
+		}
 		Some(value)
 	}
 
@@ -735,7 +732,7 @@ impl<'tree> Checker<'tree> {
 				);
 				let (overflow, interval) = self.overflow(verdict, destination, span)?;
 				// an offset is a fact only when its operation has no check (section 6.6)
-				let place = match (overflow, operator) {
+				let origin = match (overflow, operator) {
 					(Overflow::Impossible, ArithmeticOperator::Add) => left
 						.offset_by(right.constant())
 						.or_else(|| right.offset_by(left.constant())),
@@ -752,10 +749,7 @@ impl<'tree> Checker<'tree> {
 				};
 				let value_type = Type::Integer(destination);
 				let mut value = Value::new(kind, value_type, span).with(Some(interval), effects);
-				if let Some((read, offset)) = place {
-					value.read = Some(read);
-					value.offset = offset;
-				}
+				value.origin = origin;
 				Some(value)
 			}
 			(Type::String, Type::String, ArithmeticOperator::Add) => {

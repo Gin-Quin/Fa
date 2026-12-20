@@ -1,0 +1,22 @@
+-- A tuple is a value like an object: a parameter, a result, the value of an `if`, of a `do` and
+-- of a `loop`, an optional, and a local that a loop changes.
+function divide = (a: Integer, b: Integer<min = 1>): Tuple<Integer, Integer> => (a // b, a %% b)
+function swapped = (pair: Tuple<Integer, Integer>): Tuple<Integer, Integer> => (pair[1], pair[0])
+mutable counts = (0, 0)
+while counts[0] < 10 {
+	counts = (counts[0] + 1, counts[1] + 2)
+}
+let chosen = if counts[0] > 5 { divide(17, 5) } else { swapped(counts) }
+let doubled = do {
+	mutable twice = chosen
+	twice[1] *= 2
+	twice
+}
+let found = loop {
+	counts[0] -= 1
+	if counts[0] < 5 {
+		break counts
+	}
+}
+let maybe = if found[0] > 0 { found } else { none }
+console.log(chosen, doubled, found, maybe is none)

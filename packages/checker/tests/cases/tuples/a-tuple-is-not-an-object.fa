@@ -1,0 +1,11 @@
+-- A tuple and an object are different types, even with the same item and field types. A tuple
+-- type takes no braces and is not called.
+type Point = { x: Integer, y: Integer }
+type Pair = Tuple<Integer, Integer>
+let pair: Pair = (3, 4)
+let point: Point = pair -- error: E-TYPE-1
+let literal: Point = (3, 4) -- error: E-TYPE-1
+let braces: Pair = { x = 3, y = 4 } -- error: E-TYPE-1
+let typed = Pair { x = 3 } -- error: E-TYPE-1
+let called = Pair(3, 4) -- error: E-OBJ-6
+let same = pair == Point { x = 3, y = 4 } -- error: E-CMP-1

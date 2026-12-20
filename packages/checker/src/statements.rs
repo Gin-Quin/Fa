@@ -555,8 +555,11 @@ fn declaration<'tree>(
 	if let (Some(index), Some(value)) = (value_index, &value) {
 		checker.written_twice(written, index, value);
 	}
-	let declaration = format!("{keyword} {text}");
-	let value = value.and_then(|value| checker.named(value, written, text, &declaration));
+	let (subject, example) = (
+		format!("`{text}`"),
+		format!("{keyword} {text}: Integer? = none"),
+	);
+	let value = value.and_then(|value| checker.named(value, written, &subject, &example));
 	let local = checker.declare(body, name, kind, value.as_ref().map(|(_, named)| *named))?;
 	let (value, _) = value?;
 	Some(initialize(body, local, value, written.flatten()))
@@ -591,15 +594,16 @@ pub fn initialize(
 }
 
 impl<'tree> Checker<'tree> {
-	/// The type that a value gives to a name, a local or a field: the written type, which may be
-	/// wider, or else the type of the value. A value without type (`Void`), a `none` without a
-	/// written type and a written type with an error give none.
+	/// The type that a value gives to a name, a local, a field or an item of a tuple: the written
+	/// type, which may be wider, or else the type of the value. A value without type (`Void`), a
+	/// `none` without a written type and a written type with an error give none. `example` shows
+	/// where `subject` writes its type.
 	pub fn named(
 		&mut self,
 		value: Value,
 		written: Option<Option<Type>>,
-		name: &str,
-		declaration: &str,
+		subject: &str,
+		example: &str,
 	) -> Option<(Value, Type)> {
 		if value.value_type() == Type::Void && written != Some(None) {
 			self.error(
@@ -612,9 +616,7 @@ impl<'tree> Checker<'tree> {
 		if value.value_type() == Type::None && written.is_none() {
 			self.error(
 				codes::NO_TYPE,
-				format!(
-					"`none` gives no type to `{name}`: write the type, like `{declaration}: Integer? = none`"
-				),
+				format!("`none` gives no type to {subject}: write the type, like `{example}`"),
 				value.span(),
 			);
 			return None;
@@ -712,10 +714,8 @@ fn assigned_place<'tree>(
 	target: usize,
 ) -> Option<AssignedPlace> {
 	let span = checker.span(target);
-	let (root, is_field) = match syntax::view(checker.tree, target) {
-		View::Access(operands) => (operands[0], true),
-		_ => (target, false),
-	};
+	let root = syntax::place_root(checker.tree, target);
+	let is_field = root != syntax::ungrouped(checker.tree, target);
 	let name = match syntax::view(checker.tree, root) {
 		View::Name(name) => checker.text(name),
 		View::Invalid => return None,

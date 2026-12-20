@@ -1,0 +1,160 @@
+//! Tuples: object types whose fields are named by their positions, `0`, `1`, …, so that only
+//! their written forms are their own (design/checker.md, section 5.19).
+
+use fa_parser::SourceSpan;
+
+use crate::check::Checker;
+use crate::checked::{ExpressionKind, Field, Type};
+use crate::codes;
+use crate::scopes::Body;
+use crate::syntax::{self, View, later};
+use crate::values::{Effects, Value, Wants};
+
+impl<'tree> Checker<'tree> {
+	/// `Tuple<Integer, String>`: at least two items, each a type that has values.
+	pub fn tuple_type(&mut self, items: &[usize], span: SourceSpan) -> Option<Type> {
+		if items.len() < 2 {
+			self.error(
+				codes::TOO_FEW_ITEMS,
+				"A tuple has at least two items: write the type of the value itself",
+				span,
+			);
+			return None;
+		}
+		let mut fields = Some(Vec::with_capacity(items.len()));
+		for (position, &item) in items.iter().enumerate() {
+			let field = self
+				.written_type(item, false)
+				.map(|value_type| Field::new(position.to_string(), value_type));
+			match (field, &mut fields) {
+				(Some(field), Some(fields)) => fields.push(field),
+				_ => fields = None,
+			}
+		}
+		Some(Type::Object(self.types.add_object(fields?)))
+	}
+
+	/// `(1, "one")`: each item goes into the item of the expected tuple type, when it has as many,
+	/// as an argument into its parameter. Otherwise each item has the type that a declaration
+	/// without a type gives its value. The items are evaluated in the written order.
+	pub fn tuple_literal(
+		&mut self,
+		body: &mut Body<'tree>,
+		items: &'tree [usize],
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
+		let expected = match self.wanted(wants) {
+			Wants::Type(Type::Object(tuple))
+				if self.types.is_tuple(tuple) && self.types.fields(tuple).len() == items.len() =>
+			{
+				Some(tuple)
+			}
+			_ => None,
+		};
+		let mut given = Some(Vec::with_capacity(items.len()));
+		let mut fields = Vec::with_capacity(items.len());
+		let mut effects = Effects::NONE;
+		for (position, &item) in items.iter().enumerate() {
+			let checked = match expected {
+				Some(tuple) => {
+					let item_type = self.types.fields(tuple)[position].value_type;
+					let value = self.operand(body, item, Wants::Type(item_type));
+					value.map(|value| (value, item_type))
+				}
+				None => self
+					.operand_or_void(body, item, Wants::Value)
+					.and_then(|value| {
+						self.named(value, None, "this item", "Tuple<Integer?, String>")
+					}),
+			};
+			match (checked, &mut given) {
+				(Some((value, value_type)), Some(given)) => {
+					effects = effects.then(value.effects);
+					given.push((position, value.expression));
+					fields.push(Field::new(position.to_string(), value_type));
+				}
+				_ => given = None,
+			}
+		}
+		let kind = ExpressionKind::Object(given?);
+		let tuple = Type::Object(self.types.add_object(fields));
+		Some(Value::new(kind, tuple, span).with(None, effects))
+	}
+
+	/// `a, b` without parentheses. Braces that hold fields, like `=> { x = 0, y = 0 }`, are a
+	/// block whose statement is such a list.
+	pub fn tuple_without_parentheses(
+		&mut self,
+		items: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		let text = self.tree.source.get(span.start..span.end).unwrap_or("…");
+		let holds_fields = items.iter().any(|&item| {
+			matches!(
+				syntax::view(self.tree, item),
+				View::Assignment { operator: None, .. }
+			)
+		});
+		let (code, message) = match holds_fields {
+			true => (
+				codes::BLOCK_OF_FIELDS,
+				format!(
+					"Braces that hold statements are a block, not an object: write the type before them, like `Point {{ {text} }}`"
+				),
+			),
+			false => (
+				codes::TUPLE_WITHOUT_PARENTHESES,
+				format!("A tuple is written between parentheses: write `({text})`"),
+			),
+		};
+		self.error(code, message, span);
+		None
+	}
+
+	/// `pair[0]`: the item at a position written as an integer literal, so that its type is
+	/// known. An index of any other value is the index of an array.
+	pub fn item(
+		&mut self,
+		body: &mut Body<'tree>,
+		target: usize,
+		index: usize,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let tuple = self.operand(body, target, Wants::Operand)?;
+		self.present(&tuple, "[…]")?;
+		let id = match tuple.value_type() {
+			Type::Object(id) if self.types.is_tuple(id) => id,
+			_ => {
+				self.later(later("an index of a value that is not a tuple", 1), span);
+				return None;
+			}
+		};
+		let count = self.types.fields(id).len();
+		let index_span = self.span(index);
+		let (code, problem) = match syntax::view(self.tree, index) {
+			View::Integer(literal) => match literal.to_i128().map(usize::try_from) {
+				Some(Ok(position)) if position < count => {
+					return Some(self.field_at(tuple, id, position, span));
+				}
+				_ => (
+					codes::INDEX_OUTSIDE,
+					format!("This tuple has {count} items"),
+				),
+			},
+			View::Invalid => return None,
+			_ => (
+				codes::COMPUTED_INDEX,
+				"A tuple is indexed by an integer literal, so that the type of its item is known"
+					.to_string(),
+			),
+		};
+		let last = count - 1;
+		self.error(
+			code,
+			format!("{problem}: write `[0]` to `[{last}]`"),
+			index_span,
+		);
+		None
+	}
+}

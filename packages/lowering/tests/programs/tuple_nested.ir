@@ -1,0 +1,21 @@
+file "tuple_nested.fa"
+entry %entry
+
+function %entry(): Void {
+	local %0: { x: Int53, y: Int53 } = record(1, 2)
+	local %1: { x: Int53, y: Int53 } = record(3, 4)
+	local %2: ({ x: Int53, y: Int53 }, { x: Int53, y: Int53 }) = record(%0, %1)
+	local line: { ends: ({ x: Int53, y: Int53 }, { x: Int53, y: Int53 }), label: String } = record(%2, "a")
+	line.ends[1].x = 9
+	local %3: Boolean = greater(line.ends[0].x, 0)
+	local found: ({ ends: ({ x: Int53, y: Int53 }, { x: Int53, y: Int53 }), label: String }, Int53)?
+	if %3 {
+		found = record(line, 1)
+	} else {
+		found = none
+	}
+	local %4: Boolean = not_equal(found, none)
+	if %4 {
+		call console.log(found[0].ends[1].x, found[1])
+	}
+}

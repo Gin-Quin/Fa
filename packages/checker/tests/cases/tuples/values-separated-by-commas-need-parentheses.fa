@@ -1,0 +1,7 @@
+-- A tuple is written between parentheses. Braces after `=>` are a block, so a block that holds
+-- fields asks for the type before the braces.
+type Point = { x: Integer, y: Integer }
+let pair = 1, 2 -- error: E-TUP-5
+function origin = (): Point => { x = 0, y = 0 } -- error: E-OBJ-14
+function corner = (): Point => Point { x = 1, y = 1 }
+console.log(corner())

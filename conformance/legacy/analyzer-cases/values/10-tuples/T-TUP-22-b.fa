@@ -1,3 +1,0 @@
--- brief: ⇒ E-TUP-3
-let pair = (1, "one")
-let v = pair[-1]                 -- error: E-TUP-3

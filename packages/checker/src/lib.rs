@@ -18,6 +18,7 @@ mod objects;
 mod scopes;
 mod statements;
 mod syntax;
+mod tuples;
 mod values;
 mod when;
 

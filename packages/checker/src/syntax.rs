@@ -76,6 +76,16 @@ pub enum View<'tree> {
 	},
 	/// `a.b.c`: the first operand is an expression, the others are names.
 	Access(&'tree [usize]),
+	/// `(a, b)`, or `a, b` without its parentheses.
+	Tuple {
+		items: &'tree [usize],
+		is_grouped: bool,
+	},
+	/// `target[index]`.
+	Index {
+		target: usize,
+		index: usize,
+	},
 	/// `{ … }`: an object literal, or an object type where a type is written.
 	Object(&'tree [usize]),
 	/// `Point { … }`: an object literal after its type.
@@ -195,8 +205,8 @@ pub fn marked_name(text: &str) -> Option<Later> {
 	}
 }
 
-pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
-	let index = ungrouped(tree, index);
+pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
+	let index = ungrouped(tree, written);
 	match node(tree, index) {
 		Node::Integer(literal) => View::Integer(*literal),
 		Node::Number(value) => View::Float(*value),
@@ -256,6 +266,14 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 			arguments: parameters,
 		},
 		Node::Access { operands } if !operands.is_empty() => View::Access(operands),
+		Node::Tuple { items } => View::Tuple {
+			items,
+			is_grouped: index != written,
+		},
+		Node::Index { target, index } => View::Index {
+			target: *target,
+			index: *index,
+		},
 		Node::Members { items } => View::Object(items),
 		Node::MemberIndex { target, members } => View::TypedObject {
 			type_name: *target,
@@ -382,6 +400,17 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 		Node::Invalid => View::Invalid,
 		Node::Placeholder => View::Placeholder,
 		other => View::Later(later_construct(other), declared_name(other)),
+	}
+}
+
+/// The root of a place, before its first field or item: `line` in `line.ends[1].x`.
+pub fn place_root(tree: &TypedSyntaxTree, mut index: usize) -> usize {
+	loop {
+		index = match view(tree, index) {
+			View::Access(operands) => operands[0],
+			View::Index { target, .. } => target,
+			_ => return ungrouped(tree, index),
+		};
 	}
 }
 
@@ -694,8 +723,7 @@ fn later_construct(node: &Node) -> Later {
 		Node::BigInteger(_) => later("a big integer", 1),
 		Node::Percentage { .. } => later("a percentage", 1),
 		Node::List { .. } => later("an array", 1),
-		Node::Tuple { .. } | Node::TuplePattern { .. } => later("a tuple", 1),
-		Node::Index { .. } => later("an index `[…]`", 1),
+		Node::TuplePattern { .. } => later("a tuple pattern", 1),
 		Node::OptionalAccess { .. } => later("`?.`", 1),
 		Node::ImplicitMember { .. } => later("an enumeration member", 1),
 		Node::For {

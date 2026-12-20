@@ -162,24 +162,31 @@ impl<'tree> Checker<'tree> {
 		let wants = written.flatten().map_or(Wants::Value, Wants::Type);
 		let value = self.operand_or_void(body, index, wants)?;
 		self.written_twice(written, index, &value);
-		self.named(value, written, name, name)
+		let (subject, example) = (format!("`{name}`"), format!("{name}: Integer? = none"));
+		self.named(value, written, &subject, &example)
 	}
 
-	/// `{ x: Integer, y: Integer }`: an object type is named by its fields.
+	/// `{ x: Integer, y: Integer }`: an object type is named by its fields, and a tuple type by
+	/// its items, `Tuple<Integer, String>`.
 	pub fn object_name(&self, object: ObjectId) -> String {
+		let is_tuple = self.types.is_tuple(object);
 		let fields: Vec<String> = self
 			.types
 			.fields(object)
 			.iter()
-			.map(|field| format!("{}: {}", field.name, self.type_name(field.value_type)))
+			.map(|field| match is_tuple {
+				true => self.type_name(field.value_type),
+				false => format!("{}: {}", field.name, self.type_name(field.value_type)),
+			})
 			.collect();
-		match fields.is_empty() {
-			true => "{}".to_string(),
-			false => format!("{{ {} }}", fields.join(", ")),
+		match (is_tuple, fields.is_empty()) {
+			(true, _) => format!("Tuple<{}>", fields.join(", ")),
+			(false, true) => "{}".to_string(),
+			(false, false) => format!("{{ {} }}", fields.join(", ")),
 		}
 	}
 
-	/// `Point(3, 4)`: an object type is not called.
+	/// `Point(3, 4)`: an object type is not called, nor a tuple type.
 	pub fn constructor_call(
 		&mut self,
 		name: &str,
@@ -192,10 +199,16 @@ impl<'tree> Checker<'tree> {
 			.iter()
 			.map(|field| format!("{} = …", field.name))
 			.collect();
-		let message = format!(
-			"An object is created with braces, not called: write `{name} {{ {} }}`",
-			fields.join(", ")
-		);
+		let message = match self.types.is_tuple(object) {
+			true => format!(
+				"A tuple is written with parentheses, not called: write `({})`",
+				vec!["…"; fields.len()].join(", ")
+			),
+			false => format!(
+				"An object is created with braces, not called: write `{name} {{ {} }}`",
+				fields.join(", ")
+			),
+		};
 		self.error(codes::CONSTRUCTOR_CALL, message, span);
 		None
 	}
@@ -215,7 +228,7 @@ impl<'tree> Checker<'tree> {
 		let expected = match written {
 			Some(written) => Some(self.literal_type(written)?),
 			None => match self.wanted(wants) {
-				Wants::Type(Type::Object(object)) => Some(object),
+				Wants::Type(Type::Object(object)) if !self.types.is_tuple(object) => Some(object),
 				_ => None,
 			},
 		};
@@ -244,15 +257,17 @@ impl<'tree> Checker<'tree> {
 	fn literal_type(&mut self, written: usize) -> Option<ObjectId> {
 		let span = self.span(written);
 		let value_type = self.written_type(written, false)?;
-		let Type::Object(object) = value_type else {
-			let message = format!(
-				"{} is not an object type, so it takes no fields: write the value without braces",
-				self.describe(value_type)
-			);
-			self.error(codes::TYPE_MISMATCH, message, span);
-			return None;
-		};
-		Some(object)
+		match value_type {
+			Type::Object(object) if !self.types.is_tuple(object) => Some(object),
+			_ => {
+				let message = format!(
+					"{} is not an object type, so it takes no fields: write the value without braces",
+					self.describe(value_type)
+				);
+				self.error(codes::TYPE_MISMATCH, message, span);
+				None
+			}
+		}
 	}
 
 	/// `name: Type = Type { … }`: a declaration or a field that writes its type, then a literal
@@ -344,12 +359,9 @@ impl<'tree> Checker<'tree> {
 			}
 			None => {
 				let (value, value_type) = self.field_initializer(body, text, value, written)?;
-				literal.fields.push(Field {
-					name: text.to_string(),
-					value_type,
-					default: None,
-					readonly: false,
-				});
+				literal
+					.fields
+					.push(Field::new(text.to_string(), value_type));
 				(literal.fields.len() - 1, value)
 			}
 		};
@@ -493,13 +505,25 @@ impl<'tree> Checker<'tree> {
 			self.error(codes::UNKNOWN_MEMBER, message, name.span());
 			return None;
 		};
-		let value_type = fields[position].value_type;
+		Some(self.field_at(object, id, position, span))
+	}
+
+	/// The field at this position of an object of type `id`, or the item of a tuple, known by
+	/// its type only.
+	pub fn field_at(
+		&self,
+		object: Value,
+		id: ObjectId,
+		position: usize,
+		span: SourceSpan,
+	) -> Value {
+		let value_type = self.types.fields(id)[position].value_type;
 		let effects = object.effects;
 		let kind = ExpressionKind::Field {
 			object: Box::new(object.expression),
 			field: position,
 		};
-		Some(Value::new(kind, value_type, span).with(None, effects))
+		Value::new(kind, value_type, span).with(None, effects)
 	}
 }
 

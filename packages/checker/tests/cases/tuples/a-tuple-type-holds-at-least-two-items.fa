@@ -1,0 +1,14 @@
+-- `Tuple<…>` writes the type of each item, at least two, each a type that has values. A type
+-- declared with `type` may name it, a tuple may hold tuples and objects, and it may be optional.
+type Point = { x: Integer, y: Integer }
+type Entry = Tuple<Integer, String>
+let entry: Entry = (1, "one")
+let pair: Tuple<Integer, String> = entry
+let nested: Tuple<Tuple<Integer, Integer>, Point> = ((1, 2), { x = 3, y = 4 })
+let maybe: Tuple<Integer, Boolean>? = none
+let written: Optional<Tuple<Integer, Boolean>> = (1, true)
+console.log(pair, nested, maybe, written)
+let single: Tuple<Integer> = 1 -- error: E-TUP-1
+let empty: Tuple<> = 1 -- error: syntax
+let unknown: Tuple<Integer, Unknown> = (1, 2) -- error: TY007
+let nothing: Tuple<Integer, Void> = (1, 2) -- error: E-DECL-9

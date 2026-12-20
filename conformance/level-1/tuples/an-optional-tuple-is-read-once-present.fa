@@ -1,0 +1,15 @@
+function find = (key: Integer): Tuple<Integer, String>? => if key > 0 { (key, "found") } else { none }
+let found = find(3)
+let missing = find(0)
+if found is not none {
+	console.log(found[1], found == (3, "found"))
+}
+console.log(found, missing, missing == none, "{missing}")
+mutable maybe: Tuple<Integer, String?>? = (1, none)
+if maybe is not none {
+	maybe[1] = "set"
+}
+console.log(maybe)
+-- prints: found true
+-- prints: (3, "found") none true none
+-- prints: (1, "set")

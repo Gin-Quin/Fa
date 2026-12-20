@@ -1,0 +1,19 @@
+file "tuples.fa"
+entry %entry
+
+function divide(a: Int53, b: Integer<1, 9007199254740991>): (Int53, Int53) {
+	local %0: Int53 = floor_divide(a, b)
+	local %1: Int53 = floor_remainder(a, b)
+	local %2: (Int53, Int53) = record(%0, %1)
+	return %2
+}
+
+function %entry(): Void {
+	local pair: (Int53, Int53) = call divide(17, 5)
+	local before: (Int53, Int53) = pair
+	pair[0] = 2
+	pair[1] = add(pair[1], pair[0]) or stop "Integer" at 5:1
+	local %0: Boolean = equal(pair, before)
+	local %1: String = to_text(pair[1])
+	call console.log(pair, before, %0, %1)
+}

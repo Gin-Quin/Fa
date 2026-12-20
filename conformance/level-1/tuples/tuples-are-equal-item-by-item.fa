@@ -1,3 +1,2 @@
--- brief: → `true true`
 console.log((1, "a") == (1, "a"), (1, "a") != (2, "a"))
 -- prints: true true

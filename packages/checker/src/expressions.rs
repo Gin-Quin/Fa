@@ -284,6 +284,12 @@ impl<'tree> Checker<'tree> {
 			View::TypedObject { type_name, members } => {
 				self.object_literal(body, Some(type_name), members, span, wants)
 			}
+			View::Tuple {
+				items,
+				is_grouped: true,
+			} => self.tuple_literal(body, items, span, wants),
+			View::Tuple { items, .. } => self.tuple_without_parentheses(items, span),
+			View::Index { target, index } => self.item(body, target, index, span),
 			View::If { .. } => self.if_expression(body, index, wants),
 			View::When { subject, branches } => {
 				self.when_expression(body, subject, branches, span, wants)
@@ -324,7 +330,7 @@ impl<'tree> Checker<'tree> {
 			View::Invalid => return None,
 			View::EmptyGroup => {
 				self.error(
-					codes::EMPTY_GROUP,
+					codes::TOO_FEW_ITEMS,
 					"`()` is not a value: write a value between the parentheses",
 					span,
 				);

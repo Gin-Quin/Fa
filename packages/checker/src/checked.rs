@@ -83,7 +83,8 @@ pub enum Type {
 	None,
 	/// `T?`: the values of `T`, which is never an optional nor `None`, and `none`.
 	Optional(TypeId),
-	/// An object: its fields in order, held by [`Types`].
+	/// An object: its fields in order, held by [`Types`]. A tuple is an object whose fields are
+	/// named by their positions, `0`, `1`, … ([`Types::is_tuple`]).
 	Object(ObjectId),
 	/// The type of an expression that gives no value.
 	Void,
@@ -124,6 +125,18 @@ pub struct Field {
 	pub readonly: bool,
 	/// The syntax node of the default expression, used only while checking literals.
 	pub(crate) default: Option<usize>,
+}
+
+impl Field {
+	/// A field that may change and has no default: one that a literal gives, an item of a tuple.
+	pub fn new(name: String, value_type: Type) -> Field {
+		Field {
+			name,
+			value_type,
+			readonly: false,
+			default: None,
+		}
+	}
 }
 
 /// The types that other types hold and the object types, each once, including defaults and `readonly`.
@@ -171,6 +184,14 @@ impl Types {
 
 	pub fn fields(&self, id: ObjectId) -> &[Field] {
 		&self.objects[id.0 as usize]
+	}
+
+	/// Whether the object type is a tuple: its fields are named by their positions. A name of the
+	/// source never starts with a digit.
+	pub fn is_tuple(&self, id: ObjectId) -> bool {
+		self.fields(id)
+			.first()
+			.is_some_and(|field| field.name == "0")
 	}
 }
 

@@ -1,0 +1,24 @@
+-- `pair[0]` reads an item, at any depth and mixed with fields. The index is an integer literal
+-- from zero to the number of items less one, so that the type of the item is known. Through a
+-- value that may be `none`, a test must prove it present first.
+type Point = { x: Integer, y: Integer }
+type Line = { ends: Tuple<Point, Point> }
+function readIndex = (): Integer => 0
+let pair = (1, "one")
+let line = Line { ends = ({ x = 1, y = 2 }, { x = 3, y = 4 }) }
+let nested = ((1, 2), (3, (4, "four")))
+let number: Integer = pair[0]
+let text: String = pair[1]
+console.log(number, text, line.ends[1].x, nested[1][1][1], (5, 6)[1])
+let maybe: Tuple<Integer, Integer>? = if number > 0 { (1, 2) } else { none }
+if maybe is not none {
+	console.log(maybe[0])
+}
+let computed = pair[readIndex()] -- error: E-TUP-2
+let negative = pair[-1] -- error: E-TUP-3
+let past = pair[2] -- error: E-TUP-3
+let dotted = pair.0 -- error: E-TUP-4
+let absent = maybe[1] -- error: E-OPT-1
+let field = pair.x -- error: E-OBJ-5
+let point = Point { x = 1, y = 2 }
+let index = point[0] -- error: E-LEVEL-1

@@ -81,11 +81,12 @@ The checker finds the types and functions of the file, reads the predicate signa
 | Module | Decides |
 | --- | --- |
 | `syntax.rs` | The shape of each node, after removing its groups, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
-| `check.rs` | The entry point, the state shared by all bodies (functions, declared types, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers, optionals, object types and declared names included), the store of the types that optionals hold and the optional of a type, and the checked program at the end. |
+| `check.rs` | The entry point, the state shared by all bodies (functions, declared types, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers, optionals, object and tuple types and declared names included), the store of the types that optionals hold and the optional of a type, and the checked program at the end. |
 | `objects.rs` | The types declared with `type` and their resolution, object types, object literals, the read of a field, the call of an object type, defaults and writable paths. |
+| `tuples.rs` | The written forms of tuples: the type `Tuple<…>`, the literal `(a, b)`, commas without parentheses, and the read of an item `pair[0]`. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
-| `statements.rs` | Blocks, declarations, the type that a value gives to a name or a field, assignments of a local or of a field, loops (a `loop` as a statement or as a value), `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked, warned about and left out. |
+| `statements.rs` | Blocks, declarations, the type that a value gives to a name or a field, assignments of a local, of a field or of an item, loops (a `loop` as a statement or as a value), `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked, warned about and left out. |
 | `values.rs` | What checking an expression gives: its type, its interval, its condition and its effects, a block as a value, one way to a joined value, and what the place of an expression wants of it. |
 | `expressions.rs` | The dispatch over the kinds of expression, whether a value goes where a type is expected (an integer: whether it fits), literals, templates, names, and the read of a local narrowed by the facts. |
 | `arithmetic.rs` | Negation and the arithmetic operators, the type each result is checked against, the overflow verdict, and the divisor and exponent that the facts must prove valid. |
@@ -150,8 +151,9 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-OBJ-2` | An object literal omits a required field with no default. | Documented |
 | `E-OBJ-3` | A field given twice in an object literal. | Documented |
 | `E-OBJ-5` | A field that an object does not have, or a member of `console` other than `log` and `error`. | Documented |
-| `E-OBJ-6` | An object type called like a function: `Point(3, 4)`. | Documented |
+| `E-OBJ-6` | An object type called like a function: `Point(3, 4)`, or a tuple type: `Pair(3, 4)`. | Documented |
 | `E-OBJ-10` | An assignment to a `readonly` field or through one. | Documented |
+| `E-OBJ-14` | A block that holds fields separated by commas, as braces after `=>`: `=> { x = 0, y = 0 }`. The message asks for the type before the braces. | Documented |
 | `E-OPT-1` | A value that may be `none` where `none` is not accepted, or an operand that may be `none` of an arithmetic operation, an ordering, `not`, a prefix `-`, `+` on strings or a compound assignment. | Documented |
 | `E-OPT-2` | The literal `none` where `none` is not accepted. | Documented |
 | `E-OPT-6` | `??` after a value that is not an optional by its type, narrowing included: never `none`, or always (`None`). | Documented |
@@ -160,7 +162,11 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-STR-7` | `+` between a string and a value that is not a string. | Documented |
 | `E-STR-11` | An interpolated expression without a value. | Documented |
 | `E-STR-12` | A printed expression without a value. | Documented |
-| `E-TUP-1` | `()` used as a value. | Documented |
+| `E-TUP-1` | `()` used as a value, or a tuple type of fewer than two items: `Tuple<Integer>`. | Documented |
+| `E-TUP-2` | An index of a tuple that is not an integer literal. | Documented |
+| `E-TUP-3` | An index of a tuple that is negative or past its last item. | Documented |
+| `E-TUP-4` | `pair.0`: the parser asks for `pair[0]`. | Parser |
+| `E-TUP-5` | Values separated by commas outside parentheses: `let pair = 1, 2`. | New |
 | `E-TYPE-1` | A value whose type is not the written one: declaration, assignment, argument, result, `return`. | Documented |
 | `E-WHEN-1` | A `when` leaves a possible value unhandled. | Documented |
 | `E-WHEN-3` | A pattern cannot match any value of the subject type. | Documented |
@@ -845,6 +851,58 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 - **An object that is never `none` beside `none` is `E-CMP-1`**, as an `Integer` beside `none` is, and not the warning of `is none`: “an object beside `none`” in the decision reads as an optional object.
 
 **Still missing.** A field of an optional field is not narrowed (`if line.start is not none { line.start.x }` is `E-OPT-1`): only a local has a place in the facts. An object where one with other fields or another order is expected (the copy that narrows), and so a comparison of two such objects, methods, private fields, spreads, `.=`, `?.`, generic types and fields in clauses.
+
+### 5.19 Tuples
+
+The documentation is [tuples](../documentation/values/tuples.md) (the top, "Accessing elements", "Tuples and objects", "Comparing tuples", "No unit tuple"). The IR is the one of [tuples](intermediate-representation.md#tuples): a record whose fields are named by their positions.
+
+**Accepted.**
+
+| Construct | Rule |
+| --- | --- |
+| `Tuple<Integer, String>` | A tuple type, written anywhere a type is written: at least two items, each a type that has values. A `type` may name it, it may be optional, it may hold tuples and objects and be held by them. Messages name it `Tuple<Integer, String>`. |
+| `(1, "one")` | Each item goes into the item of the expected tuple type, when it has as many, as an argument into its parameter: a literal adapts, a proved integer fits a range, a `T` and `none` go into a `T?`. Without such a type, each item has the type that a declaration without a type gives its value: `(1, "one")` is a `Tuple<Integer, String>`, `(1, none)` is `E-DECL-11`, an item without value `E-DECL-9`. The items are evaluated in the written order. `(value)` is the value itself. |
+| `pair[0]`, `line.ends[1].x` | The item, on any expression of a tuple type, at any depth and mixed with fields. The index is an integer literal from 0 to the number of items less one: any other expression is `E-TUP-2`, a negative index or one past the last item `E-TUP-3`, and both messages show the indexes to write. Through a value that may be `none`, `E-OPT-1`. An item read has the type of the item and no fact. |
+| `pair[0] = value`, `line.ends[1].x += 1` | On a `mutable` local, as a field is assigned. An item of a `let` or of a parameter is `E-DECL-4`. |
+| A tuple | A value: a local, a parameter, a result, the value of an `if`, a `do`, a `loop`, an optional. A store copies it. |
+| `pair == other`, `maybe != none` | As two objects: the same tuple type, optional or not on either side, item by item and deep. Tuples of other lengths or item types are `E-CMP-1`, `<` and the other orders `E-CMP-2`. |
+| `console.log(pair)`, `"{pair}"` | As any value, with the text of the IR: `(1, "one")`. |
+
+**Refused.**
+
+| Construct | Code |
+| --- | --- |
+| `Tuple<Integer>`, `()` as a value | `E-TUP-1`; `Tuple<>` is a syntax error |
+| `pair.0` | `E-TUP-4`, from the parser |
+| `let pair = 1, 2` | `E-TUP-5`, which shows the parentheses |
+| `=> { x = 0, y = 0 }` | `E-OBJ-14`: braces after `=>` are a block, whose statement is `x = 0, y = 0`. The message asks for the type before the braces, like `Point { x = 0, y = 0 }` |
+| A tuple where an object is expected, an object where a tuple is expected, a tuple compared with an object | `E-TYPE-1`, `E-CMP-1`: the names of their fields differ |
+| `Pair { … }`, `Pair(1, 2)` for `type Pair = Tuple<…>` | `E-TYPE-1` (not an object type), `E-OBJ-6`, which shows the parentheses |
+| `let (a, b) = pair`, `for (a, b) in` | `E-LEVEL-1` (destructuring, level 2) |
+| A tuple pattern in `when` | `E-WHEN-5` |
+| An index of a value that is not a tuple | `E-LEVEL-1` (arrays) |
+
+**The checked program.** Nothing new. A tuple type is `Type::Object` of the fields `0`, `1`, … in `Types`, which `Types::is_tuple` recognizes: a name of the source never starts with a digit. A literal is `ExpressionKind::Object` with the position of each item, an item read `ExpressionKind::Field`, an item assigned a position of the path of `Statement::Assign`. The [lowering](lowering.md#3-expressions) writes the record of the IR whose fields are named by their positions, which is the tuple of the IR, with no line of its own.
+
+**Where a tuple takes the path of an object.** Everything but the written forms: `Types` holds it once, so two tuple types with the same items are one type and two of other lengths are two; `goes_into`, joins, optionals, narrowing, `Checker::compared` and `comparable`, printing, the facts (no interval), the depth, the place of a read (`objects::place`) and its assignment, and the lowering. A literal checks each item through `Checker::operand`, as an argument, or `Checker::named`, the rule of a declaration, as an object literal checks a field. An item read and a field read build their expression with `Checker::field_at`, after `Checker::present`.
+
+**Where it has a line of its own.** `object_name` names a tuple by its items, `constructor_call` shows parentheses, `written_type` sends `Tuple<…>` to `tuple_type`, an object literal never takes a tuple type as its own (so `{ x = 1 }` where a tuple is expected is the plain `E-TYPE-1`), and `syntax::place_root` crosses `[…]` as well as `.` to find the local an assignment changes. `syntax::view` tells `(a, b)` from `a, b`, which loses its parentheses only there.
+
+**Decided by Fable on 2026-12-20.**
+
+- **A tuple type is an object type whose fields are named by their positions**, `0`, `1`, … in order, held by `Types` like any object type. Everything an object does, a tuple does by the same code. A tuple is never an object and two tuples of different lengths are different types: the names differ. The lowering gives the IR the record with those names.
+- **Only the written forms are new**, each where the form of an object is written or read: the type `Tuple<…>` with at least two items and its name in messages; the value `(…)`, each item checked like a field of an object literal, in the written order, with the number of items expected; `()` keeps its diagnostic and `(value)` stays a parenthesized expression; an item `pair[0]` with an integer literal index, at any depth and mixed with fields; `pair[0] = 2` and `pair[0] += 1` on a `mutable` local.
+- **Not in this slice**: destructuring (level 2), `for (a, b) in`, a tuple pattern in `when`, the orders on tuples, a tuple where an object is expected and the reverse.
+
+**Decided while building it.**
+
+- **A literal with another number of items than the expected tuple type is checked without it**, then refused by `E-TYPE-1` as any value of another type: “Expected a `Tuple<Integer, Integer>` here, but this is a `Tuple<Integer, Integer, Integer>`”. No count of its own.
+- **Commas without parentheses are not a tuple** (`E-TUP-5`). The documentation writes every tuple value between parentheses. The parser reads `a, b` as a tuple anywhere, and so `=> { x = 0, y = 0 }`, a block, holds the tuple `x = 0, y = 0`: when an item is an assignment, the error is `E-OBJ-14`, the code the previous implementation gave this mistake.
+- **`Tuple<>` is a syntax error** of the parser, which refuses an empty `<>`.
+- **The index is checked by its syntax alone.** A computed index is not checked further, so its own errors wait until it is written as a literal. A compile-time constant, which the documentation also accepts, comes with constants.
+- **`E-DECL-4` keeps its message**, which speaks of fields, for an item of a `let` too.
+
+**Still missing.** Destructuring (level 2), a tuple pattern in `when`, `for (a, b) in`, a constant as an index, arrays.
 
 ## 6. Facts and contracts
 

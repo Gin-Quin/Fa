@@ -1,0 +1,15 @@
+-- What comes with later slices keeps its refusal: destructuring, a destructuring `for`, a tuple
+-- pattern in `when`, and an index of a value that is not a tuple.
+let pair = (1, "one")
+let (number, text) = pair -- error: E-LEVEL-1
+for (key, value) in 0..3 { -- error: E-LEVEL-1
+	console.log(key, value)
+}
+let name = when pair is {
+	(1, "one") => "one" -- error: E-WHEN-5
+	else => "other"
+}
+let numbers = [1, 2, 3] -- error: E-LEVEL-1
+let count = 3
+let item = count[0] -- error: E-LEVEL-1
+console.log(name, numbers, item)

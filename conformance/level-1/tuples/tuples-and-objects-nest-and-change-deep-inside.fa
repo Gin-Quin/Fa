@@ -1,0 +1,12 @@
+type Point = { x: Integer, y: Integer }
+type Line = { ends: Tuple<Point, Point>, label: String }
+mutable line = Line { ends = ({ x = 1, y = 2 }, { x = 3, y = 4 }), label = "edge" }
+let before = line
+line.ends[1].x = 9
+line.ends[0].y += 10
+mutable nested = ((1, "one"), (2.5, (true, "deep")))
+nested[1][1][1] = "changed"
+console.log(line, before)
+console.log(nested, nested[1][1][0], line.ends[1] == { x = 9, y = 4 })
+-- prints: { ends = ({ x = 1, y = 12 }, { x = 9, y = 4 }), label = "edge" } { ends = ({ x = 1, y = 2 }, { x = 3, y = 4 }), label = "edge" }
+-- prints: ((1, "one"), (2.5, (true, "changed"))) true true

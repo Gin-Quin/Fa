@@ -111,8 +111,15 @@ pub const FALLBACK_NOT_OPTIONAL: &str = "E-OPT-6";
 /// `Void?` or `Never?`: an optional of a type without values.
 pub const OPTIONAL_WITHOUT_VALUES: &str = "E-OPT-9";
 
-/// An empty group `()` used as a value.
-pub const EMPTY_GROUP: &str = "E-TUP-1";
+/// An empty group `()` used as a value, or a tuple type of fewer than two items: no tuple is
+/// empty or holds one item.
+pub const TOO_FEW_ITEMS: &str = "E-TUP-1";
+/// An index of a tuple that is not an integer literal.
+pub const COMPUTED_INDEX: &str = "E-TUP-2";
+/// An index of a tuple that is negative or past its last item.
+pub const INDEX_OUTSIDE: &str = "E-TUP-3";
+/// Values separated by commas outside parentheses: `let pair = 1, 2`.
+pub const TUPLE_WITHOUT_PARENTHESES: &str = "E-TUP-5";
 /// A value whose type is not the expected one.
 pub const TYPE_MISMATCH: &str = "E-TYPE-1";
 
@@ -144,6 +151,8 @@ pub const UNKNOWN_MEMBER: &str = "E-OBJ-5";
 pub const CONSTRUCTOR_CALL: &str = "E-OBJ-6";
 /// An assignment to or through a readonly field.
 pub const READONLY_FIELD: &str = "E-OBJ-10";
+/// A block that holds fields, as braces after `=>`: `=> { x = 0, y = 0 }`.
+pub const BLOCK_OF_FIELDS: &str = "E-OBJ-14";
 /// A type name that does not exist.
 pub const UNKNOWN_TYPE: &str = "TY007";
 

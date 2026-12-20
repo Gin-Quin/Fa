@@ -1,0 +1,21 @@
+-- `pair[0] = value` and `pair[0] += value` change an item of a `mutable` local, at any depth and
+-- mixed with fields, as a field is assigned: the value goes into the item as into a local of its
+-- type. Immutability is deep.
+type Point = { x: Integer, y: Integer }
+type Line = { ends: Tuple<Point, Point> }
+function moved = (pair: Tuple<Integer, Integer>): Tuple<Integer, Integer> => {
+	pair[0] = 1 -- error: E-DECL-4
+	pair
+}
+mutable pair = (1, "one")
+mutable line = Line { ends = ({ x = 1, y = 2 }, { x = 3, y = 4 }) }
+pair[0] = 2
+pair[0] += 1
+pair[1] = pair[1] + "!"
+line.ends[1].x = 9
+line.ends[0] = { x = 0, y = 0 }
+console.log(pair, line, moved((1, 2)))
+let fixed = (1, 2)
+fixed[0] = 3 -- error: E-DECL-4
+pair[1] = 3 -- error: E-TYPE-1
+pair[2] = 3 -- error: E-TUP-3

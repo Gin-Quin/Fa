@@ -1,0 +1,5 @@
+-- A tuple is printed as any value, by the console and in a template.
+let pair = (1, "one")
+let maybe: Tuple<Integer, Boolean?>? = (2, none)
+console.log(pair, maybe, "{pair} and {maybe}")
+console.error(((1, 2), { x = 3 }))

@@ -1,0 +1,6 @@
+function divide = (a: Integer, b: Integer<min = 1>): Tuple<Integer, Integer> => (a // b, a %% b)
+let result = divide(17, 5)
+console.log(result[0], result[1])
+console.log(divide(-7, 2))
+-- prints: 3 2
+-- prints: (-4, 1)

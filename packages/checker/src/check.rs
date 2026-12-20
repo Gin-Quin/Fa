@@ -302,6 +302,9 @@ impl<'tree> Checker<'tree> {
 			if let ("Optional", [inner]) = (name, arguments) {
 				return self.written_optional(*inner, span);
 			}
+			if name == "Tuple" {
+				return self.tuple_type(arguments, span);
+			}
 		}
 		let name = match syntax::view(self.tree, index) {
 			View::Optional(inner) => return self.written_optional(inner, span),

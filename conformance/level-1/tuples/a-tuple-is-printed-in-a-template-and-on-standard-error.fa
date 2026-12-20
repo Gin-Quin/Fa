@@ -1,0 +1,6 @@
+let pair = (1, "one \"quoted\"")
+let mixed: Tuple<Float, Boolean, Integer?, { name: String }> = (-0.5, true, none, { name = "point" })
+console.log("pair {pair}, mixed {mixed}")
+console.error(pair, mixed[3])
+-- prints: pair (1, "one \"quoted\""), mixed (-0.5, true, none, { name = "point" })
+-- stderr: (1, "one \"quoted\"") { name = "point" }

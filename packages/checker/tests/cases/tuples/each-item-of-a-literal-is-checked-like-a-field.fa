@@ -1,0 +1,16 @@
+-- Each item of `(…)` goes into the item of the expected tuple type, as an
+-- argument into its parameter: a literal adapts, a proved integer fits a range, a `T` and `none`
+-- go into a `T?`. Without an expected type, an item has the type that a declaration without a
+-- type gives its value. `()` is not a value and `(value)` is the value itself.
+function shifted = (value: Integer<min = 0, max = 9>): Tuple<UInt8, Float> => (value + 1, 2)
+let inferred = (1, "one", 2.5, true)
+let adapted: Tuple<Float, Integer?> = (1, none)
+let fits: Tuple<UInt8, String> = (200, "two hundred")
+let grouped: Integer = (7)
+console.log(inferred, adapted, fits, grouped, shifted(3))
+let large: Tuple<UInt8, String> = (300, "three hundred") -- error: E-NUM-6
+let wrong: Tuple<Integer, String> = (1, 1) -- error: E-TYPE-1
+let untyped = (1, none) -- error: E-DECL-11
+let silent = (1, console.log("no value")) -- error: E-DECL-9
+let longer: Tuple<Integer, Integer> = (1, 2, 3) -- error: E-TYPE-1
+let unit = () -- error: E-TUP-1

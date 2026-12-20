@@ -8,7 +8,7 @@ use crate::check::{Checker, checked_body};
 use crate::checked::{Builtin, Callee, ExpressionKind, Function, FunctionId, Type};
 use crate::codes;
 use crate::expressions::{Effects, Value, Wants};
-use crate::scopes::{Body, LocalKind, ReturnRule};
+use crate::scopes::{Body, LocalKind, LoopPass, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, Parameter, View, later};
 
@@ -250,7 +250,11 @@ impl<'tree> Checker<'tree> {
 			})
 		});
 		self.caller = caller;
-		self.loops = loops;
+		// A rehearsal that infers a result is not the last one: the next pass reads that result.
+		self.loops = LoopPass {
+			changed: true,
+			..loops
+		};
 		if let Some(entry) = self.functions.get_mut(function) {
 			entry.checked = checked;
 			if entry.result == ResultState::Pending {

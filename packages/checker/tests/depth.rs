@@ -174,6 +174,17 @@ fn nested_counters(before_inner: &str) {
 	assert_eq!(checked.program.unwrap().entry.locals.len(), 100);
 }
 
+/// The deep call cannot infer the result of `later`, one level too deep: the rehearsal skips
+/// its statement, and the next call infers the result. The loop is rehearsed again with it.
+#[test]
+fn a_result_inferred_during_a_rehearsal_starts_another_pass() {
+	let source = format!(
+		"function run = () => {{\nmutable value = 0\nwhile value < 1 {{\nvalue += {}later()\nlater()\n}}\nlet small: UInt8 = value\nconsole.log(small)\n}}\nfunction later = () => 10\nrun()\n",
+		"1 + ".repeat(253)
+	);
+	assert_eq!(codes(&checked(&source)), ["E-NUM-14"]);
+}
+
 #[test]
 fn nested_counters_share_the_passes_of_the_outermost_loop() {
 	// Each continue can reach its own loop start even on the first pass, when

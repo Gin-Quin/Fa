@@ -52,6 +52,7 @@ pub struct Jumps {
 pub struct LoopPass {
 	/// Indexed by the syntax node of the loop body.
 	pub dropped: HashMap<usize, DroppedBounds>,
+	/// Whether the pass changed what the next one reads: a bound dropped, a result inferred.
 	pub changed: bool,
 	pub rehearsing: bool,
 }

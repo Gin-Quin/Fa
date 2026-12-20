@@ -236,6 +236,10 @@ fn loop_statement<'tree>(
 	}
 	checker.loops.rehearsing = false;
 	let result = loop_pass(checker, body, condition, loop_body);
+	assert!(
+		!checker.loops.changed,
+		"the last walk of a loop reads what its last rehearsal read"
+	);
 	checker.loops.dropped.clear();
 	result
 }

@@ -1,13 +1,13 @@
-//! The walk over one file: the state shared by every body, the diagnostics, the types written
-//! in the source and the checked program at the end.
+//! The walk over one file: the state shared by every body, the diagnostics, the names the
+//! checker refuses, the types written in the source and the checked program at the end.
 
 use fa_parser::{Diagnostic, Name, Node, SourceSpan, TypedSyntaxTree};
 
-use crate::checked::{Body as CheckedBody, Local, Program, Target, Type};
+use crate::checked::{Body as CheckedBody, Local, MAXIMUM_DEPTH, Program, Target, Type};
 use crate::codes;
 use crate::functions::FunctionEntry;
-use crate::scopes::{Body, LocalState};
-use crate::syntax::{self, Later, View};
+use crate::scopes::{Body, LocalKind, LocalState};
+use crate::syntax::{self, Later, View, later};
 use crate::{Checked, statements};
 
 pub struct Checker<'tree> {
@@ -16,36 +16,40 @@ pub struct Checker<'tree> {
 	pub diagnostics: Vec<Diagnostic>,
 	pub functions: Vec<FunctionEntry<'tree>>,
 	/// The names of the values declared at the top level, which a function can't read yet.
-	pub top_level_values: Vec<&'tree str>,
+	pub top_level_values: Vec<Name>,
+	/// How deep the code being checked nests: see [`Checker::nested`].
+	depth: usize,
 }
 
-/// The names of the standard library and of the types of later levels: using one is not a typo.
-const LATER_NAMES: &[&str] = &[
-	"Array",
-	"BigInt",
-	"Byte",
-	"Float",
-	"Float32",
-	"Float64",
-	"Int8",
-	"Int16",
-	"Int32",
-	"Int64",
-	"Int128",
-	"Map",
-	"Math",
-	"Never",
-	"None",
-	"Optional",
-	"Percentage",
-	"Set",
-	"Tuple",
-	"UInt8",
-	"UInt16",
-	"UInt32",
-	"UInt64",
-	"UInt128",
+/// The names of the prelude (`documentation/architecture/modules.md#prelude`), by the level
+/// that brings them. Level 0 uses some of them, and no declaration can take any of them.
+const PRELUDE: &[(u8, &str)] = &[
+	(0, "Boolean Integer String Void console"),
+	(
+		1,
+		"Array BigInt Byte Bytes Capitalize DeepKeys Enum Error Errors Fields \
+		 Float Float32 Float64 GrowingArray GrowingMap GrowingSet Int8 Int16 \
+		 Int32 Int64 Int128 Keys Lowercase Map Math Never None Omit Optional \
+		 Parameters Partial Percentage Pick Range Record Required Return Set \
+		 Tuple Type UInt8 UInt16 UInt32 UInt64 UInt128 Union Uppercase Values \
+		 ArithmeticError DivisionByZero IndexError KeyNotFound ParseError \
+		 Utf8Error arguments",
+	),
+	(2, "std"),
+	(5, "Cancelled Task"),
+	(6, "Subscription"),
+	(
+		7,
+		"CArray CStruct Columnar GrowingColumnar GrowingPool Pool Schema",
+	),
 ];
+
+fn prelude_level(name: &str) -> Option<u8> {
+	PRELUDE
+		.iter()
+		.find(|(_, names)| names.split_whitespace().any(|prelude| prelude == name))
+		.map(|(level, _)| *level)
+}
 
 pub fn check(tree: &TypedSyntaxTree, target: Target) -> Checked {
 	let mut checker = Checker {
@@ -54,13 +58,13 @@ pub fn check(tree: &TypedSyntaxTree, target: Target) -> Checked {
 		diagnostics: Vec::new(),
 		functions: Vec::new(),
 		top_level_values: Vec::new(),
+		depth: 0,
 	};
 	let statements = match syntax::node(tree, tree.root) {
 		Node::Module { statements } => statements.as_slice(),
 		_ => &[],
 	};
-	checker.collect_signatures(statements);
-	checker.check_functions();
+	checker.check_functions(statements);
 	let entry = statements::top_level(&mut checker, statements);
 	checker.finish(entry)
 }
@@ -84,6 +88,13 @@ impl<'tree> Checker<'tree> {
 			.push(Diagnostic::warning(message, span).with_code(code));
 	}
 
+	pub fn error_count(&self) -> usize {
+		self.diagnostics
+			.iter()
+			.filter(|diagnostic| diagnostic.is_error())
+			.count()
+	}
+
 	pub fn later(&mut self, later: Later, span: SourceSpan) {
 		let Later { construct, level } = later;
 		self.error(
@@ -93,22 +104,119 @@ impl<'tree> Checker<'tree> {
 		);
 	}
 
-	/// Reports a name that nothing declares, unless it names a part of a later level.
-	pub fn undeclared(&mut self, name: &str, span: SourceSpan) {
-		if LATER_NAMES.contains(&name) {
-			self.later(
-				Later {
-					construct: "the standard library and its types",
-					level: 1,
-				},
+	/// Runs `check` on code that nests `levels` deeper, or refuses the code when it would pass
+	/// `MAXIMUM_DEPTH`: the checker and every later stage walk it with plain recursion.
+	pub fn nested<T>(
+		&mut self,
+		body: &mut Body<'tree>,
+		span: SourceSpan,
+		levels: usize,
+		check: impl FnOnce(&mut Self, &mut Body<'tree>) -> Option<T>,
+	) -> Option<T> {
+		if self.depth + levels > MAXIMUM_DEPTH {
+			self.error(
+				codes::DEPTH_LIMIT,
+				format!(
+					"This code nests deeper than {MAXIMUM_DEPTH} levels: split it into smaller parts"
+				),
 				span,
 			);
-		} else {
-			self.error(
+			return None;
+		}
+		self.depth += levels;
+		let result = check(self, body);
+		self.depth -= levels;
+		result
+	}
+
+	/// Whether the parser reported an error on this code: the checker reports nothing more.
+	pub fn parser_reported(&self, span: SourceSpan) -> bool {
+		self.tree.diagnostics.iter().any(|diagnostic| {
+			diagnostic.is_error()
+				&& span.start < diagnostic.span.end.max(diagnostic.span.start + 1)
+				&& diagnostic.span.start < span.end.max(span.start + 1)
+		})
+	}
+
+	/// The refusal of a name that a declaration can't take at level 0, if any.
+	pub fn refused_name(&self, name: Name, is_parameter: bool) -> Option<Later> {
+		let text = self.text(name);
+		if let Some(later) = syntax::marked_name(text) {
+			return Some(later);
+		}
+		if is_parameter && text == "self" {
+			return Some(later("a method (`self`)", 2));
+		}
+		prelude_level(text).map(|_| later("a declaration that shadows a name of the prelude", 2))
+	}
+
+	/// Declares a local, after refusing its name or a second declaration in the same scope.
+	/// A refused local is still declared, without type, so that its uses report nothing.
+	pub fn declare(
+		&mut self,
+		body: &mut Body<'tree>,
+		name: Name,
+		kind: LocalKind,
+		value_type: Option<Type>,
+		interval: Option<crate::intervals::Interval>,
+	) -> Option<crate::checked::LocalId> {
+		let text = self.text(name);
+		let refused = self.refused_name(name, kind == LocalKind::Parameter);
+		if let Some(later) = refused {
+			self.later(later, name.span());
+		}
+		let value_type = value_type.filter(|_| refused.is_none());
+		// a module value shares its scope with the functions
+		let is_function =
+			|local: &LocalState| local.is_module_value && self.function_named(text).is_some();
+		match body.declare(text, name.span(), kind, value_type, interval) {
+			Ok(local) if !body.local(local).is_some_and(is_function) => {
+				return refused.is_none().then_some(local);
+			}
+			Ok(_) => {}
+			// the name is used by this declaration, which takes the place of the first one
+			Err(existing) => body.mark_read(existing),
+		}
+		self.error(
+			codes::DECLARED_TWICE,
+			format!("`{text}` is already declared in this scope: give this value another name"),
+			name.span(),
+		);
+		None
+	}
+
+	/// The name of the value declared at the top level with this text, if any.
+	pub fn top_level_value(&self, text: &str) -> Option<Name> {
+		self.top_level_values
+			.iter()
+			.copied()
+			.find(|name| self.text(*name) == text)
+	}
+
+	/// Reports a name that is neither a local nor a function.
+	pub fn unknown_name(&mut self, body: &Body<'tree>, name: &str, span: SourceSpan) {
+		let declaration = self
+			.top_level_value(name)
+			.map(|declaration| declaration.span());
+		let is_top_level = body.return_rule == crate::scopes::ReturnRule::TopLevel;
+		match (prelude_level(name), declaration) {
+			(Some(level), _) if level > 0 => {
+				self.later(later("this part of the prelude", level), span);
+			}
+			(_, Some(declaration)) if is_top_level && span.end <= declaration.start => {
+				self.later(
+					later("a top-level value used above its declaration", 2),
+					span,
+				);
+			}
+			(_, Some(_)) if !is_top_level => {
+				self.later(later("reading a top-level value in a function", 2), span);
+			}
+			_ => self.error(
 				codes::UNDECLARED,
 				format!("`{name}` is not declared: declare it with `let` or `mutable` first"),
 				span,
-			);
+			),
 		}
 	}
 
@@ -118,18 +226,12 @@ impl<'tree> Checker<'tree> {
 		let name = match syntax::view(self.tree, index) {
 			View::Name(name) => self.text(name),
 			View::Invalid => return None,
-			View::Later(later) => {
+			View::Later(later, _) => {
 				self.later(later, span);
 				return None;
 			}
 			_ => {
-				self.later(
-					Later {
-						construct: "this type",
-						level: 1,
-					},
-					span,
-				);
+				self.later(syntax::later("this type", 1), span);
 				return None;
 			}
 		};
@@ -146,51 +248,40 @@ impl<'tree> Checker<'tree> {
 				);
 				None
 			}
-			_ if LATER_NAMES.contains(&name) => {
-				self.later(
-					Later {
-						construct: "this type",
-						level: 1,
-					},
-					span,
-				);
-				None
-			}
 			_ => {
-				self.error(
-					codes::UNKNOWN_TYPE,
-					format!("`{name}` is not a type: use `Integer`, `Boolean` or `String`"),
-					span,
-				);
+				match prelude_level(name) {
+					Some(level) => self.later(later("this type", level), span),
+					None => self.error(
+						codes::UNKNOWN_TYPE,
+						format!("`{name}` is not a type: use `Integer`, `Boolean` or `String`"),
+						span,
+					),
+				}
 				None
 			}
 		}
 	}
 
-	/// Reports the parameters and the local values that are never read.
-	pub fn report_unused(&mut self, body: &Body<'tree>) {
-		let unused: Vec<(String, SourceSpan)> = body
-			.unused()
-			.map(|local| (local.name.to_string(), local.name_span))
-			.collect();
-		for (name, span) in unused {
-			self.warning(
-				codes::UNUSED_VALUE,
-				format!("`{name}` is never used: remove it, or start its name with `_`"),
-				span,
+	/// Reports the parameters and the local values never read, unless the body has an error:
+	/// then a use may be missing because of it.
+	pub fn report_unused(&mut self, body: &Body<'tree>, errors_before: usize) {
+		if self.error_count() > errors_before {
+			return;
+		}
+		for local in body.unused() {
+			let message = format!(
+				"`{}` is never used: remove it, or start its name with `_`",
+				local.name
 			);
+			self.warning(codes::UNUSED_VALUE, message, local.name_span);
 		}
 	}
 
 	fn finish(mut self, entry: Option<CheckedBody>) -> Checked {
-		self.diagnostics = without_parser_overlaps(self.diagnostics, self.tree);
-		self.diagnostics
-			.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
-		let has_errors = self.tree.has_errors()
-			|| self
-				.diagnostics
-				.iter()
-				.any(|diagnostic| diagnostic.is_error());
+		let mut diagnostics = std::mem::take(&mut self.diagnostics);
+		diagnostics.retain(|diagnostic| !self.parser_reported(diagnostic.span));
+		diagnostics.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
+		let has_errors = self.tree.has_errors() || diagnostics.iter().any(Diagnostic::is_error);
 		let functions: Option<Vec<_>> = self
 			.functions
 			.iter_mut()
@@ -206,7 +297,7 @@ impl<'tree> Checker<'tree> {
 		};
 		Checked {
 			program,
-			diagnostics: self.diagnostics,
+			diagnostics,
 		}
 	}
 }
@@ -220,35 +311,12 @@ pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<Chec
 			|LocalState {
 			     name, value_type, ..
 			 }| {
-				value_type.map(|value_type| Local {
+				Some(Local {
 					name: name.to_string(),
-					value_type,
+					value_type: value_type?,
 				})
 			},
 		)
 		.collect::<Option<Vec<_>>>()?;
 	Some(CheckedBody { locals, block })
-}
-
-/// A diagnostic of the checker on code that the parser already reported is a consequence of
-/// that error: it is left out.
-fn without_parser_overlaps(
-	diagnostics: Vec<Diagnostic>,
-	tree: &TypedSyntaxTree,
-) -> Vec<Diagnostic> {
-	let parser_errors: Vec<SourceSpan> = tree
-		.diagnostics
-		.iter()
-		.filter(|diagnostic| diagnostic.is_error())
-		.map(|diagnostic| diagnostic.span)
-		.collect();
-	diagnostics
-		.into_iter()
-		.filter(|diagnostic| {
-			!parser_errors.iter().any(|parser_error| {
-				diagnostic.span.start < parser_error.end.max(parser_error.start + 1)
-					&& parser_error.start < diagnostic.span.end.max(diagnostic.span.start + 1)
-			})
-		})
-		.collect()
 }

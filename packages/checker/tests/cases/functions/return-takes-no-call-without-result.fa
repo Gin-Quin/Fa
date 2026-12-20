@@ -1,0 +1,8 @@
+function logged = (x: Integer) => {
+	return console.log(x) -- error: FN013
+}
+function quiet = (): Void => {
+	return console.log(1) -- error: E-TYPE-1
+}
+logged(1)
+quiet()

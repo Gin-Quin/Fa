@@ -1,0 +1,7 @@
+function half = (x: Integer) => x / 2 -- error: E-LEVEL-1
+function add = () => {
+	mutable x = 0
+	x += missing -- error: E-DECL-1
+}
+console.log(half(2))
+add()

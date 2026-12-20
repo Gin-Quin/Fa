@@ -1,0 +1,2 @@
+let a = b -- error: E-LEVEL-1
+let b = 1

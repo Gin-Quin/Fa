@@ -42,8 +42,8 @@ pub struct Body<'tree> {
 	pub locals: Vec<LocalState<'tree>>,
 	scopes: Vec<Vec<LocalId>>,
 	pub return_rule: ReturnRule,
-	/// For each loop around the code, whether a `break` leaves it.
-	pub loops: Vec<bool>,
+	/// The number of loops around the code.
+	pub loop_depth: usize,
 	/// The first `return` without a value, for a function whose result is inferred.
 	pub bare_return: Option<SourceSpan>,
 }
@@ -54,7 +54,7 @@ impl<'tree> Body<'tree> {
 			locals: Vec::new(),
 			scopes: vec![Vec::new()],
 			return_rule,
-			loops: Vec::new(),
+			loop_depth: 0,
 			bare_return: None,
 		}
 	}
@@ -101,22 +101,23 @@ impl<'tree> Body<'tree> {
 	}
 
 	fn in_innermost_scope(&self, name: &str) -> Option<LocalId> {
-		let scope = self.scopes.last()?;
-		scope
-			.iter()
-			.copied()
-			.find(|local| self.local(*local).is_some_and(|state| state.name == name))
+		self.find(self.scopes.last()?, name)
 	}
 
 	/// The innermost local of this name.
 	pub fn lookup(&self, name: &str) -> Option<LocalId> {
-		self.scopes.iter().rev().find_map(|scope| {
-			scope
-				.iter()
-				.rev()
-				.copied()
-				.find(|local| self.local(*local).is_some_and(|state| state.name == name))
-		})
+		self.scopes
+			.iter()
+			.rev()
+			.find_map(|scope| self.find(scope, name))
+	}
+
+	fn find(&self, scope: &[LocalId], name: &str) -> Option<LocalId> {
+		scope
+			.iter()
+			.rev()
+			.copied()
+			.find(|local| self.local(*local).is_some_and(|state| state.name == name))
 	}
 
 	pub fn local(&self, local: LocalId) -> Option<&LocalState<'tree>> {

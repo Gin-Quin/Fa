@@ -6,6 +6,11 @@
 
 use fa_parser::SourceSpan;
 
+/// No block and no expression of a checked program nests deeper than this. A chain of `n`
+/// operands, of `n` comparisons or of `n` `else if` counts `n` levels. Every later stage
+/// walks the checked program with plain recursion and relies on this bound.
+pub const MAXIMUM_DEPTH: usize = 256;
+
 /// What the program is compiled for. It sets the bounds of `Integer`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Target {

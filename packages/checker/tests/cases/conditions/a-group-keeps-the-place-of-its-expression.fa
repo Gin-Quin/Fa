@@ -1,0 +1,8 @@
+function choose = (flag: Boolean): Integer => (if flag { return 1 } else { return 2 })
+function nothing = () => (if 1 < 2 { console.log(1) })
+function one = () => 1
+let a: (Integer) = (one)()
+mutable m = 0
+(m) = a + choose(true)
+nothing()
+console.log(m)

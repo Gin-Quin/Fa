@@ -1,22 +1,17 @@
-//! The view of the syntax tree: the only module that matches on `fa_parser::Node`. It turns a
-//! node into the shape the checker reads, and names the construct of every node that level 0
-//! does not accept.
+//! The view of the syntax tree: the only module that matches on `fa_parser::Node`. A group
+//! disappears here, before anything classifies the node. Every construct that level 0 does
+//! not accept is named here with its level.
 
-use fa_parser::nodes::{ComparisonOperator, CompoundOperator, IntegerLiteral, StringPart};
+use fa_parser::nodes::{CompoundOperator, IntegerLiteral, StringPart};
 use fa_parser::{Name, Node, SourceSpan, TypedSyntaxTree};
 
-use crate::checked::ArithmeticOperator;
+use crate::checked::{ArithmeticOperator, ComparisonOperator};
+use crate::scopes::LocalKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogicOperator {
 	And,
 	Or,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeclarationKind {
-	Let,
-	Mutable,
 }
 
 /// A construct of a later level, as the diagnostic names it.
@@ -26,32 +21,27 @@ pub struct Later {
 	pub level: u8,
 }
 
-/// The shape of a node.
+pub const fn later(construct: &'static str, level: u8) -> Later {
+	Later { construct, level }
+}
+
 pub enum View<'tree> {
 	Integer(IntegerLiteral),
 	Boolean(bool),
 	String(&'tree str),
 	Template(&'tree [StringPart]),
 	Name(Name),
-	/// `(expression)`.
-	Group(usize),
 	Negate(usize),
 	Not(usize),
-	/// `a + b + c`, with at least two operands, folded from the left.
+	/// `a + b + c`, folded from the left.
 	Arithmetic {
 		operator: ArithmeticOperator,
 		operands: &'tree [usize],
 	},
-	/// `a == b` or `a != b`.
-	Equality {
-		is_equal: bool,
-		left: usize,
-		right: usize,
-	},
-	/// `a < b <= c`.
+	/// `a < b <= c`, and `a == b` as a chain of one.
 	Comparison {
 		operands: &'tree [usize],
-		operators: &'tree [ComparisonOperator],
+		operators: Vec<ComparisonOperator>,
 	},
 	/// `a and b and c`, folded from the left.
 	Logic {
@@ -72,7 +62,8 @@ pub enum View<'tree> {
 	},
 	Block(&'tree [usize]),
 	Declaration {
-		kind: DeclarationKind,
+		/// `Let` or `Mutable`.
+		kind: LocalKind,
 		name: Name,
 		type_expression: Option<usize>,
 		value: Option<usize>,
@@ -91,46 +82,39 @@ pub enum View<'tree> {
 	Break(Option<usize>),
 	Continue,
 	Return(Option<usize>),
-	Function(FunctionView<'tree>),
+	/// A function declaration, read by [`signature`].
+	Function(Name),
 	/// `()`.
 	EmptyGroup,
-	/// Code the parser could not read: it already reported it.
-	Invalid,
 	/// `...`, which leaves out code in an example.
 	Placeholder,
-	Later(Later),
-}
-
-/// A function declaration: `function name = (parameters): Result => body`.
-pub struct FunctionView<'tree> {
-	pub name: Name,
-	/// The parameters, when the declaration has the shape of level 0.
-	pub signature: Result<SignatureView<'tree>, (Later, SourceSpan)>,
-}
-
-pub struct SignatureView<'tree> {
-	pub parameters: &'tree [usize],
-	pub result_type: Option<usize>,
-	pub body: usize,
-}
-
-/// A parameter: `name: Type`.
-pub enum ParameterView {
-	Typed {
-		name: Name,
-		type_expression: usize,
-	},
-	Untyped(Name),
-	/// A parameter of a later level, with its name when it has one.
-	Later(Later, Option<Name>),
+	/// Code the parser could not read: it already reported it.
 	Invalid,
+	/// A construct of a later level, with the name it declares, if any.
+	Later(Later, Option<Name>),
 }
 
-const fn later(construct: &'static str, level: u8) -> Later {
-	Later { construct, level }
+impl View<'_> {
+	/// Whether the node is a statement, which never gives the value of a block. An `if`
+	/// without `else` is one.
+	pub fn is_statement(&self) -> bool {
+		matches!(
+			self,
+			View::If {
+				else_body: None,
+				..
+			} | View::Declaration { .. }
+				| View::Assignment { .. }
+				| View::While { .. }
+				| View::Loop(_)
+				| View::Break(_)
+				| View::Continue
+				| View::Return(_)
+				| View::Function(_)
+		)
+	}
 }
 
-/// The node at `index`, or `Invalid` for an index outside the tree.
 pub fn node(tree: &TypedSyntaxTree, index: usize) -> &Node {
 	tree.nodes.get(index).unwrap_or(&Node::Invalid)
 }
@@ -142,31 +126,60 @@ pub fn span(tree: &TypedSyntaxTree, index: usize) -> SourceSpan {
 		.unwrap_or(SourceSpan::new(0, 0))
 }
 
+/// The expression inside any number of parentheses.
+pub fn ungrouped(tree: &TypedSyntaxTree, mut index: usize) -> usize {
+	while let Node::Group { expression } = node(tree, index) {
+		index = *expression;
+	}
+	index
+}
+
+/// A name that has a meaning of its own: `@` for compile-time code, `#` for private members.
+pub fn marked_name(text: &str) -> Option<Later> {
+	match text.as_bytes().first() {
+		Some(b'@') => Some(later("compile-time code (`@`)", 7)),
+		Some(b'#') => Some(later("a private member (`#`)", 1)),
+		_ => None,
+	}
+}
+
 pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
+	let index = ungrouped(tree, index);
 	match node(tree, index) {
 		Node::Integer(literal) => View::Integer(*literal),
 		Node::Boolean(value) => View::Boolean(*value),
 		Node::StringLiteral(text) => View::String(text),
 		Node::StringTemplate { parts } => View::Template(parts),
-		Node::Identifier { name } => View::Name(*name),
-		Node::Group { expression } => View::Group(*expression),
+		Node::Identifier { name } => match marked_name(tree.name(*name)) {
+			Some(later) => View::Later(later, None),
+			None => View::Name(*name),
+		},
 		Node::EmptyGroup => View::EmptyGroup,
 		Node::Negate { right } => View::Negate(*right),
 		Node::Not { right } => View::Not(*right),
 		Node::Add { operands } => arithmetic(ArithmeticOperator::Add, operands),
 		Node::Subtract { operands } => arithmetic(ArithmeticOperator::Subtract, operands),
 		Node::Multiply { operands } => arithmetic(ArithmeticOperator::Multiply, operands),
-		Node::Equal { operands } => equality(true, operands),
-		Node::NotEqual { operands } => equality(false, operands),
+		Node::Equal { operands } => equality(ComparisonOperator::Equal, operands),
+		Node::NotEqual { operands } => equality(ComparisonOperator::NotEqual, operands),
 		Node::Comparison {
 			operands,
 			operators,
 		} if operands.len() == operators.len() + 1 => View::Comparison {
 			operands,
-			operators,
+			operators: operators
+				.iter()
+				.map(|operator| ordering(*operator))
+				.collect(),
 		},
-		Node::And { operands } => logic(LogicOperator::And, operands),
-		Node::Or { operands } => logic(LogicOperator::Or, operands),
+		Node::And { operands } if operands.len() >= 2 => View::Logic {
+			operator: LogicOperator::And,
+			operands,
+		},
+		Node::Or { operands } if operands.len() >= 2 => View::Logic {
+			operator: LogicOperator::Or,
+			operands,
+		},
 		Node::FunctionCall {
 			function,
 			parameters,
@@ -190,17 +203,22 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 			name,
 			type_expression,
 			expression,
-		} => declaration(DeclarationKind::Let, *name, *type_expression, *expression),
+		} => View::Declaration {
+			kind: LocalKind::Let,
+			name: *name,
+			type_expression: *type_expression,
+			value: *expression,
+		},
 		Node::Mutable {
 			name,
 			type_expression,
 			expression,
-		} => declaration(
-			DeclarationKind::Mutable,
-			*name,
-			*type_expression,
-			*expression,
-		),
+		} => View::Declaration {
+			kind: LocalKind::Mutable,
+			name: *name,
+			type_expression: *type_expression,
+			value: *expression,
+		},
 		Node::Assignment {
 			name,
 			type_expression: None,
@@ -227,21 +245,18 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 		Node::Break { expression } => View::Break(*expression),
 		Node::Continue => View::Continue,
 		Node::Return { expression } => View::Return(*expression),
-		Node::Function {
-			name,
-			is_async,
-			parameters,
-			type_expression,
-			expression,
-			..
-		} => View::Function(FunctionView {
-			name: *name,
-			signature: signature(tree, *is_async, parameters, *type_expression, *expression),
-		}),
+		Node::Function { name, .. } => View::Function(*name),
+		Node::GenericApplication { target, .. } if is_named(tree, *target, "Integer") => {
+			View::Later(later("a ranged integer", 1), None)
+		}
 		Node::Invalid => View::Invalid,
 		Node::Placeholder => View::Placeholder,
-		other => View::Later(later_construct(other)),
+		other => View::Later(later_construct(other), declared_name(other)),
 	}
+}
+
+fn is_named(tree: &TypedSyntaxTree, index: usize, text: &str) -> bool {
+	matches!(node(tree, index), Node::Identifier { name } if tree.name(*name) == text)
 }
 
 fn arithmetic(operator: ArithmeticOperator, operands: &[usize]) -> View<'_> {
@@ -251,111 +266,132 @@ fn arithmetic(operator: ArithmeticOperator, operands: &[usize]) -> View<'_> {
 	View::Arithmetic { operator, operands }
 }
 
-fn equality(is_equal: bool, operands: &[usize]) -> View<'_> {
-	match operands {
-		[left, right] => View::Equality {
-			is_equal,
-			left: *left,
-			right: *right,
-		},
-		_ => View::Invalid,
-	}
-}
-
-fn logic(operator: LogicOperator, operands: &[usize]) -> View<'_> {
-	if operands.len() < 2 {
+fn equality(operator: ComparisonOperator, operands: &[usize]) -> View<'_> {
+	if operands.len() != 2 {
 		return View::Invalid;
 	}
-	View::Logic { operator, operands }
+	View::Comparison {
+		operands,
+		operators: vec![operator],
+	}
 }
 
-fn declaration(
-	kind: DeclarationKind,
-	name: Name,
-	type_expression: Option<usize>,
-	value: Option<usize>,
-) -> View<'static> {
-	View::Declaration {
-		kind,
-		name,
+fn ordering(operator: fa_parser::nodes::ComparisonOperator) -> ComparisonOperator {
+	use fa_parser::nodes::ComparisonOperator as Syntax;
+	match operator {
+		Syntax::LessThan => ComparisonOperator::Less,
+		Syntax::LessThanOrEqual => ComparisonOperator::LessOrEqual,
+		Syntax::GreaterThan => ComparisonOperator::Greater,
+		Syntax::GreaterThanOrEqual => ComparisonOperator::GreaterOrEqual,
+	}
+}
+
+/// The name that a refused declaration declares, so that its uses report nothing more.
+fn declared_name(node: &Node) -> Option<Name> {
+	match node {
+		Node::Use { name, .. }
+		| Node::Static { name, .. }
+		| Node::State { name, .. }
+		| Node::Derived { name, .. }
+		| Node::Type { name, .. }
+		| Node::Namespace { name, .. } => Some(*name),
+		_ => None,
+	}
+}
+
+/// A function declaration of level 0: its parameters, its written result and its body.
+pub struct Signature<'tree> {
+	pub parameters: &'tree [usize],
+	pub result_type: Option<usize>,
+	pub body: usize,
+}
+
+/// The signature of the function declared at `index`, or the construct of a later level that
+/// it uses, with the span to show.
+pub fn signature(
+	tree: &TypedSyntaxTree,
+	index: usize,
+) -> Result<Signature<'_>, (Later, SourceSpan)> {
+	let Node::Function {
+		is_async,
+		parameters: generics,
 		type_expression,
-		value,
-	}
-}
-
-fn signature<'tree>(
-	tree: &'tree TypedSyntaxTree,
-	is_async: bool,
-	generic_parameters: &[usize],
-	function_type: Option<usize>,
-	expression: usize,
-) -> Result<SignatureView<'tree>, (Later, SourceSpan)> {
-	let refuse = |construct, level| Err((later(construct, level), span(tree, expression)));
-	if is_async {
-		return refuse("an `async` function", 5);
-	}
-	if !generic_parameters.is_empty() {
-		return refuse("a generic function", 2);
-	}
-	if function_type.is_some() {
-		return refuse("a function declared with a function type", 2);
-	}
-	let Node::ArrowFunction { signature, body } = node(tree, expression) else {
+		expression,
+		..
+	} = node(tree, index)
+	else {
+		return Err((later("this declaration", 1), span(tree, index)));
+	};
+	let refuse = |construct, level| Err((later(construct, level), span(tree, index)));
+	let arrow = node(tree, ungrouped(tree, *expression));
+	let Node::ArrowFunction { signature, body } = arrow else {
 		return refuse("a function declared with another function", 2);
 	};
-	if signature.is_async {
-		return refuse("an `async` function", 5);
+	if *is_async || signature.is_async {
+		refuse("an `async` function", 5)
+	} else if !generics.is_empty() || !signature.generics.is_empty() {
+		refuse("a generic function", 2)
+	} else if type_expression.is_some() {
+		refuse("a function declared with a function type", 2)
+	} else if signature.errors.is_some() {
+		refuse("`throws`", 1)
+	} else if !signature.requirements.is_empty() {
+		refuse("`requires`", 3)
+	} else if !signature.mutations.is_empty() || !signature.invalidations.is_empty() {
+		refuse("an effect (`mutates`, `invalidates`)", 3)
+	} else {
+		Ok(Signature {
+			parameters: &signature.parameters,
+			result_type: signature.return_type_expression,
+			body: *body,
+		})
 	}
-	if !signature.generics.is_empty() {
-		return refuse("a generic function", 2);
-	}
-	if signature.errors.is_some() {
-		return refuse("`throws`", 1);
-	}
-	if !signature.requirements.is_empty() {
-		return refuse("`requires`", 3);
-	}
-	if !signature.mutations.is_empty() || !signature.invalidations.is_empty() {
-		return refuse("an effect (`mutates`, `invalidates`)", 3);
-	}
-	Ok(SignatureView {
-		parameters: &signature.parameters,
-		result_type: signature.return_type_expression,
-		body: *body,
-	})
 }
 
-pub fn parameter(tree: &TypedSyntaxTree, index: usize) -> ParameterView {
+/// A parameter: `name: Type`, or a refusal.
+pub enum Parameter {
+	Typed { name: Name, type_expression: usize },
+	Untyped(Name),
+	Later(Later),
+	Invalid,
+}
+
+pub fn parameter(tree: &TypedSyntaxTree, index: usize) -> Parameter {
 	match node(tree, index) {
 		Node::Assignment {
 			name,
 			type_expression,
 			expression,
 		} => match (node(tree, *name), type_expression, expression) {
-			(Node::Identifier { name }, _, Some(_)) => {
-				ParameterView::Later(later("a default value of a parameter", 2), Some(*name))
-			}
-			(Node::Identifier { name }, Some(type_expression), None) => ParameterView::Typed {
+			(_, _, Some(_)) => Parameter::Later(later("a default value of a parameter", 2)),
+			(Node::Identifier { name }, Some(type_expression), None) => Parameter::Typed {
 				name: *name,
 				type_expression: *type_expression,
 			},
-			(Node::Spread { right }, _, _) => variadic(tree, *right),
-			_ => ParameterView::Later(later("a destructured parameter", 2), None),
+			(Node::Spread { .. }, _, _) => Parameter::Later(later("a variadic parameter", 2)),
+			_ => Parameter::Later(later("a destructured parameter", 2)),
 		},
-		Node::Identifier { name } => ParameterView::Untyped(*name),
-		Node::Invalid => ParameterView::Invalid,
-		Node::Spread { right } => variadic(tree, *right),
-		_ => ParameterView::Later(later("a destructured parameter", 2), None),
+		Node::Identifier { name } => Parameter::Untyped(*name),
+		Node::Invalid => Parameter::Invalid,
+		Node::Spread { .. } => Parameter::Later(later("a variadic parameter", 2)),
+		_ => Parameter::Later(later("a destructured parameter", 2)),
 	}
 }
 
-/// `...name: Type`, which the parser reads as a spread of the name.
-fn variadic(tree: &TypedSyntaxTree, name: usize) -> ParameterView {
-	let name = match node(tree, name) {
-		Node::Identifier { name } => Some(*name),
-		_ => None,
-	};
-	ParameterView::Later(later("a variadic parameter", 2), name)
+/// The names called in a body, like `f` in `f(1)`, without recursion: a body can be deep.
+pub fn called_names(tree: &TypedSyntaxTree, body: usize) -> Vec<Name> {
+	let mut names = Vec::new();
+	let mut pending = vec![body];
+	while let Some(index) = pending.pop() {
+		let current = node(tree, index);
+		if let Node::FunctionCall { function, .. } = current
+			&& let Node::Identifier { name } = node(tree, ungrouped(tree, *function))
+		{
+			names.push(*name);
+		}
+		current.for_each_child(|child| pending.push(child));
+	}
+	names
 }
 
 /// The construct of a node that level 0 does not accept.
@@ -397,6 +433,7 @@ fn later_construct(node: &Node) -> Later {
 		Node::Is { .. } => later("`is`", 1),
 		Node::IsIn { .. } => later("`is in`", 1),
 		Node::Range { .. } => later("a range", 1),
+		Node::Readonly { .. } => later("`readonly`", 1),
 		Node::Assignment { .. } => later("a member declaration", 1),
 		Node::GenericApplication { .. } => later("a generic application `<…>`", 2),
 		Node::ArrowFunction { .. } => later("a lambda", 2),
@@ -419,7 +456,6 @@ fn later_construct(node: &Node) -> Later {
 		Node::In { .. } | Node::InRelation { .. } | Node::Relation { .. } | Node::Link { .. } => {
 			later("a reference type", 3)
 		}
-		Node::Readonly { .. } => later("`readonly`", 1),
 		Node::Requires { .. } | Node::Provide { .. } => later("a requirement", 3),
 		Node::Effect { .. } => later("an effect (`mutates`, `invalidates`)", 3),
 		Node::Await { .. } => later("`await`", 5),

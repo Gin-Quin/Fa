@@ -1,5 +1,5 @@
 function again = (n: Integer): Integer => if n > 0 { again(n - 1) } else { 0 }
 function forever = (n: Integer) => forever(n) -- error: EFF020
-function ping = (n: Integer) => pong(n)
+function ping = (n: Integer) => pong(n) -- error: EFF020
 function pong = (n: Integer) => ping(n) -- error: EFF020
 console.log(again(3), forever(1), ping(2))

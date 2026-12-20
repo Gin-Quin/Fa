@@ -228,6 +228,54 @@ fn no_statement_follows_a_loop_without_break() {
 }
 
 #[test]
+fn a_break_never_reached_does_not_end_the_loop() {
+	let program = program("loop {\n\tcontinue\n\tbreak\n}\nconsole.log(2)\n");
+	let statements = &program.entry.block.statements;
+	assert_eq!(statements.len(), 1);
+	let Statement::Loop { body } = &statements[0] else {
+		panic!("not a loop: {statements:?}");
+	};
+	assert!(matches!(body.statements.as_slice(), [Statement::Continue]));
+}
+
+/// The text that the only diagnostic of `source` points at.
+fn pointed_text(source: &str) -> (String, String) {
+	let tree = fa_parser::parse(source);
+	let checked = check(&tree, Target::JavaScript);
+	let [diagnostic] = checked.diagnostics.as_slice() else {
+		panic!("not one diagnostic: {:?}", checked.diagnostics);
+	};
+	let span = diagnostic.span;
+	(
+		source[span.start..span.end].to_string(),
+		diagnostic.message.clone(),
+	)
+}
+
+#[test]
+fn a_diagnostic_on_a_group_covers_its_parentheses() {
+	let (text, _) = pointed_text("if 1 + (2) {\n\tconsole.log(3)\n}\n");
+	assert_eq!(text, "1 + (2)");
+}
+
+#[test]
+fn a_refused_async_function_points_at_its_declaration() {
+	let (text, message) = pointed_text("async function f = () => 1\n");
+	assert!(text.starts_with("async"), "{text}");
+	assert!(message.contains("`async`"), "{message}");
+}
+
+#[test]
+fn a_ranged_integer_is_named_with_its_level() {
+	let (text, message) = pointed_text("let x: Integer<min = 0> = 1\n");
+	assert_eq!(text, "Integer<min = 0>");
+	assert!(
+		message.contains("ranged integer") && message.contains("level 1"),
+		"{message}"
+	);
+}
+
+#[test]
 fn the_sum_of_two_literals_cannot_overflow() {
 	let program = program("let sum = 1 + 2\nconsole.log(sum)\n");
 	assert_eq!(overflow(value_of(&program, 0)), Overflow::Impossible);

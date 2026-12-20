@@ -1,6 +1,7 @@
-//! Expressions: their types, their intervals, and the shapes of the checked program they become.
+//! Expressions: their types, their intervals, what evaluating them may do, and the shapes of
+//! the checked program they become.
 
-use fa_parser::nodes::{ComparisonOperator as SyntaxComparison, IntegerLiteral, StringPart};
+use fa_parser::nodes::{IntegerLiteral, StringPart};
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
@@ -12,13 +13,49 @@ use crate::codes;
 use crate::intervals::{self, Interval, Verdict};
 use crate::scopes::Body;
 use crate::statements;
-use crate::syntax::{self, Later, LogicOperator, View};
+use crate::syntax::{self, LogicOperator, View, later};
+
+/// What running some code may do: have an effect, reach a `break` of the innermost loop
+/// around it, and complete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Effects {
+	pub has_effect: bool,
+	pub breaks: bool,
+	pub completes: bool,
+}
+
+impl Effects {
+	pub const NONE: Effects = Effects {
+		has_effect: false,
+		breaks: false,
+		completes: true,
+	};
+
+	/// Code that has an effect, may reach a `break`, and may complete.
+	pub const fn effect(breaks: bool, completes: bool) -> Effects {
+		Effects {
+			has_effect: true,
+			breaks,
+			completes,
+		}
+	}
+
+	/// The effects of two pieces of code run one after the other.
+	pub fn then(self, next: Effects) -> Effects {
+		Effects {
+			has_effect: self.has_effect || next.has_effect,
+			breaks: self.breaks || next.breaks,
+			completes: self.completes && next.completes,
+		}
+	}
+}
 
 /// A checked expression, with the interval of its value when it is an integer (`None` for the
-/// bounds of `Integer`).
+/// bounds of `Integer`) and its effects.
 pub struct Value {
 	pub expression: Expression,
 	pub interval: Option<Interval>,
+	pub effects: Effects,
 }
 
 impl Value {
@@ -30,84 +67,71 @@ impl Value {
 				span,
 			},
 			interval: None,
+			effects: Effects::NONE,
 		}
 	}
 
-	fn with_interval(mut self, interval: Interval) -> Self {
-		self.interval = Some(interval);
+	fn with(mut self, interval: Option<Interval>, effects: Effects) -> Self {
+		self.interval = interval;
+		self.effects = effects;
 		self
 	}
 
-	fn value_type(&self) -> Type {
+	pub fn value_type(&self) -> Type {
 		self.expression.value_type
 	}
 
-	fn span(&self) -> SourceSpan {
+	pub fn span(&self) -> SourceSpan {
 		self.expression.span
-	}
-}
-
-/// Whether the place of an expression needs a value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wants {
-	/// An initializer, an operand, an argument, a declared result.
-	Value,
-	/// The body of a function whose result is inferred: an `if` without `else` gives nothing.
-	Any,
-}
-
-/// How the code at the end of a block or a body ends.
-pub enum Outcome {
-	Value {
-		value_type: Type,
-		interval: Option<Interval>,
-		span: SourceSpan,
-	},
-	/// It completes without a value.
-	Void,
-	/// It never completes: it returns, or leaves a loop.
-	Leaves,
-}
-
-/// An expression at the end of a block, with how it ends.
-pub struct Ending {
-	pub expression: Expression,
-	pub interval: Option<Interval>,
-	pub outcome: Outcome,
-}
-
-impl Ending {
-	fn of(value: Value) -> Self {
-		let outcome = if value.value_type() == Type::Void {
-			Outcome::Void
-		} else {
-			Outcome::Value {
-				value_type: value.value_type(),
-				interval: value.interval,
-				span: value.span(),
-			}
-		};
-		Ending {
-			expression: value.expression,
-			interval: value.interval,
-			outcome,
-		}
 	}
 
 	/// The block made of this expression alone.
-	pub fn into_block(self) -> (Block, Outcome) {
-		let block = match self.outcome {
-			Outcome::Value { .. } => Block {
+	pub fn into_block(self) -> BlockValue {
+		let has_value = self.effects.completes && self.value_type() != Type::Void;
+		let value_type = if has_value {
+			self.value_type()
+		} else {
+			Type::Void
+		};
+		let block = if has_value {
+			Block {
 				statements: Vec::new(),
 				result: Some(Box::new(self.expression)),
-			},
-			Outcome::Void | Outcome::Leaves => Block {
+			}
+		} else {
+			Block {
 				statements: vec![Statement::Expression(self.expression)],
 				result: None,
-			},
+			}
 		};
-		(block, self.outcome)
+		BlockValue {
+			block,
+			value_type,
+			interval: self.interval,
+			effects: self.effects,
+		}
 	}
+}
+
+/// A checked block: its value is its result, `Void` when it has none.
+pub struct BlockValue {
+	pub block: Block,
+	pub value_type: Type,
+	pub interval: Option<Interval>,
+	pub effects: Effects,
+}
+
+/// What the place of an expression does with its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wants {
+	/// A statement: the value is dropped, an `if` needs no `else`.
+	Discard,
+	/// The body of a function whose result is inferred: any value, or none.
+	Any,
+	/// A value of any type.
+	Value,
+	/// A value of this type.
+	Type(Type),
 }
 
 /// `an Integer`, `a Boolean`, …
@@ -121,110 +145,109 @@ pub fn describe(value_type: Type) -> &'static str {
 }
 
 impl<'tree> Checker<'tree> {
-	/// Checks an expression whose value is used.
-	pub fn value(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
-		let ending = self.tail(body, index, Wants::Value)?;
-		match ending.outcome {
-			Outcome::Leaves => {
-				let span = self.span(index);
-				self.later(
-					Later {
-						construct: "a value that never exists (`Never`)",
-						level: 1,
-					},
-					span,
-				);
-				None
-			}
-			Outcome::Value { .. } | Outcome::Void => Some(Value {
-				expression: ending.expression,
-				interval: ending.interval,
-			}),
-		}
+	/// Checks an expression, one level deeper, and its type when one is expected.
+	pub fn value(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
+		self.checked_value(body, index, wants, false)
 	}
 
-	/// Checks an expression at the end of a block, which may be an `if` that never completes.
-	pub fn tail(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Ending> {
-		match syntax::view(self.tree, index) {
-			View::If {
-				condition,
-				then_body,
-				else_body,
-			} => self.if_value(body, index, condition, then_body, else_body, wants),
-			_ => self.expression(body, index).map(Ending::of),
-		}
+	/// The last expression of a block: a value of the expected type, or no value, which leaves
+	/// the block without one for its caller to report.
+	pub fn tail(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
+		self.checked_value(body, index, wants, true)
 	}
 
-	/// Reports `E-TYPE-1` when the value is not of the expected type.
-	pub fn expect_type(
+	fn checked_value(
 		&mut self,
-		value_type: Type,
-		span: SourceSpan,
-		expected: Type,
-		place: &str,
-	) -> bool {
-		if value_type == expected {
-			return true;
+		body: &mut Body<'tree>,
+		index: usize,
+		wants: Wants,
+		accepts_void: bool,
+	) -> Option<Value> {
+		let span = self.span(index);
+		let value = self.nested(body, span, 1, |checker, body| {
+			checker.expression(body, index, wants)
+		})?;
+		if let Wants::Type(expected) = wants
+			&& value.effects.completes
+			&& !(accepts_void && value.value_type() == Type::Void)
+			&& value.value_type() != expected
+		{
+			self.error(
+				codes::TYPE_MISMATCH,
+				format!(
+					"Expected {} here, but this is {}",
+					describe(expected),
+					describe(value.value_type())
+				),
+				value.span(),
+			);
+			return None;
 		}
-		self.error(
-			codes::TYPE_MISMATCH,
-			format!(
-				"{place} expects {}, but this is {}",
-				describe(expected),
-				describe(value_type)
-			),
-			span,
-		);
-		false
+		Some(value)
 	}
 
-	fn expression(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
+	/// Checks an expression whose value is used: it must complete.
+	pub fn operand(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
+		let value = self.value(body, index, wants)?;
+		if !value.effects.completes {
+			self.later(
+				later("a value that never exists (`Never`)", 1),
+				value.span(),
+			);
+			return None;
+		}
+		Some(value)
+	}
+
+	/// Every arm is a call: the frame of this function is on the stack once per level of
+	/// nesting, and it stays small only that way.
+	fn expression(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
 		let span = self.span(index);
 		match syntax::view(self.tree, index) {
-			View::Integer(literal) => self.literal(literal, span),
-			View::Boolean(value) => Some(Value::new(
-				ExpressionKind::Boolean(value),
-				Type::Boolean,
-				span,
-			)),
-			View::String(text) => Some(Value::new(
-				ExpressionKind::String(text.to_string()),
-				Type::String,
-				span,
-			)),
 			View::Template(parts) => self.template(body, parts, span),
-			View::Name(name) => self.name(body, name),
-			View::Group(inner) => self.value(body, inner),
+			View::Name(name) => self.name(body, name, span),
 			View::Negate(operand) => self.negate(body, operand, span),
-			View::Not(operand) => {
-				let operand = self.boolean(body, operand)?;
-				Some(Value::new(
-					ExpressionKind::Not(Box::new(operand)),
-					Type::Boolean,
-					span,
-				))
+			View::Not(operand) => self.not(body, operand, span),
+			View::Arithmetic { operator, operands } => {
+				self.arithmetic(body, operator, operands, span)
 			}
-			View::Arithmetic { operator, operands } => self.arithmetic(body, operator, operands),
-			View::Equality {
-				is_equal,
-				left,
-				right,
-			} => self.equality(body, is_equal, left, right, span),
 			View::Comparison {
 				operands,
 				operators,
 			} => self.comparison(body, operands, operators, span),
-			View::Logic { operator, operands } => self.logic(body, operator, operands),
+			View::Logic { operator, operands } => self.logic(body, operator, operands, span),
 			View::Call { callee, arguments } => self.call(body, index, callee, arguments),
-			View::If { .. } => self.value(body, index),
-			View::Invalid => None,
+			View::If { .. } => self.if_expression(body, index, wants),
+			view => self.simple(view, span),
+		}
+	}
+
+	/// A literal, or an expression refused without looking inside.
+	fn simple(&mut self, view: View<'tree>, span: SourceSpan) -> Option<Value> {
+		let refusal = match view {
+			View::Integer(literal) => return self.literal(literal, span),
+			View::Boolean(value) => {
+				return Some(Value::new(
+					ExpressionKind::Boolean(value),
+					Type::Boolean,
+					span,
+				));
+			}
+			View::String(text) => {
+				return Some(Value::new(
+					ExpressionKind::String(text.to_string()),
+					Type::String,
+					span,
+				));
+			}
+			View::Invalid => return None,
 			View::EmptyGroup => {
 				self.error(
 					codes::EMPTY_GROUP,
 					"`()` is not a value: write a value between the parentheses",
 					span,
 				);
-				None
+				return None;
 			}
 			View::Placeholder => {
 				self.error(
@@ -232,25 +255,48 @@ impl<'tree> Checker<'tree> {
 					"`...` leaves out code in an example: write the code it stands for",
 					span,
 				);
-				None
+				return None;
 			}
-			View::Later(later) => {
-				self.later(later, span);
-				None
-			}
-			other => {
-				self.later(statement_as_value(&other), span);
-				None
-			}
-		}
+			View::Later(later, _) => later,
+			View::Access(_) => later("a field or a method used as a value", 1),
+			View::Function(_) => later("a function declared inside a block", 2),
+			_ => later("a statement used as a value", 1),
+		};
+		self.later(refusal, span);
+		None
+	}
+
+	fn not(&mut self, body: &mut Body<'tree>, operand: usize, span: SourceSpan) -> Option<Value> {
+		let operand = self.boolean(body, operand)?;
+		let effects = operand.effects;
+		let kind = ExpressionKind::Not(Box::new(operand.expression));
+		Some(Value::new(kind, Type::Boolean, span).with(None, effects))
+	}
+
+	/// `a + b + c`, folded from the left: each operator nests one level deeper.
+	fn arithmetic(
+		&mut self,
+		body: &mut Body<'tree>,
+		operator: ArithmeticOperator,
+		operands: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		self.nested(body, span, operands.len() - 1, |checker, body| {
+			let mut values = checker.operands(body, operands)?.into_iter();
+			let first = values.next()?;
+			values.try_fold(first, |left, right| checker.binary(operator, left, right))
+		})
 	}
 
 	fn literal(&mut self, literal: IntegerLiteral, span: SourceSpan) -> Option<Value> {
+		if self.parser_reported(span) {
+			return None;
+		}
 		let native = Interval::bounds(Target::Native);
-		let value = literal
+		let Some(value) = literal
 			.to_i128()
-			.filter(|value| native.contains(Interval::exact(*value)));
-		let Some(value) = value else {
+			.filter(|value| native.contains(Interval::exact(*value)))
+		else {
 			self.error(
 				codes::LITERAL_TOO_LARGE,
 				format!("{literal} doesn't fit in an `Integer`, which holds −2^63 to 2^63 − 1"),
@@ -268,9 +314,9 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
+		let kind = ExpressionKind::Integer(value);
 		Some(
-			Value::new(ExpressionKind::Integer(value), Type::Integer, span)
-				.with_interval(Interval::exact(value)),
+			Value::new(kind, Type::Integer, span).with(Some(Interval::exact(value)), Effects::NONE),
 		)
 	}
 
@@ -281,25 +327,25 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let mut checked = Some(Vec::new());
+		let mut effects = Effects::NONE;
 		for part in parts {
 			let part = match part {
 				StringPart::Literal(text) => Some(TemplatePart::Text(text.clone())),
-				StringPart::Expression(index) => self.interpolated(body, *index),
+				StringPart::Expression(index) => self.interpolated(body, *index).map(|value| {
+					effects = effects.then(value.effects);
+					TemplatePart::Expression(value.expression)
+				}),
 			};
 			match (&mut checked, part) {
 				(Some(checked), Some(part)) => checked.push(part),
 				_ => checked = None,
 			}
 		}
-		Some(Value::new(
-			ExpressionKind::Template(checked?),
-			Type::String,
-			span,
-		))
+		Some(Value::new(ExpressionKind::Template(checked?), Type::String, span).with(None, effects))
 	}
 
-	fn interpolated(&mut self, body: &mut Body<'tree>, index: usize) -> Option<TemplatePart> {
-		let value = self.value(body, index)?;
+	fn interpolated(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
+		let value = self.operand(body, index, Wants::Value)?;
 		if value.value_type() == Type::Void {
 			self.error(
 				codes::INTERPOLATE_VOID,
@@ -308,21 +354,14 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		Some(TemplatePart::Expression(value.expression))
+		Some(value)
 	}
 
-	fn name(&mut self, body: &mut Body<'tree>, name: Name) -> Option<Value> {
+	fn name(&mut self, body: &mut Body<'tree>, name: Name, span: SourceSpan) -> Option<Value> {
 		let text = self.text(name);
-		let span = name.span();
 		let Some(local) = body.lookup(text) else {
 			if self.function_named(text).is_some() {
-				self.later(
-					Later {
-						construct: "a function used as a value",
-						level: 2,
-					},
-					span,
-				);
+				self.later(later("a function used as a value", 2), span);
 			} else {
 				self.unknown_name(body, text, span);
 			}
@@ -330,11 +369,11 @@ impl<'tree> Checker<'tree> {
 		};
 		body.mark_read(local);
 		let state = body.local(local)?;
-		let value = Value::new(ExpressionKind::Local(local), state.value_type?, span);
-		Some(match state.interval {
-			Some(interval) => value.with_interval(interval),
-			None => value,
-		})
+		let interval = state.interval;
+		Some(
+			Value::new(ExpressionKind::Local(local), state.value_type?, span)
+				.with(interval, Effects::NONE),
+		)
 	}
 
 	/// The interval of an integer value.
@@ -348,50 +387,45 @@ impl<'tree> Checker<'tree> {
 		operand: usize,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let operand = self.value(body, operand)?;
+		let operand = self.operand(body, operand, Wants::Value)?;
 		if operand.value_type() != Type::Integer {
 			self.not_a_number(&operand, "`-`");
 			return None;
 		}
 		let verdict = intervals::negate(self.interval(&operand), self.target);
 		let (overflow, interval) = self.overflow(verdict, span)?;
+		let effects = operand.effects;
 		let kind = ExpressionKind::Negate {
 			operand: Box::new(operand.expression),
 			overflow,
 		};
-		Some(Value::new(kind, Type::Integer, span).with_interval(interval))
+		Some(Value::new(kind, Type::Integer, span).with(Some(interval), effects))
 	}
 
 	/// The verdict of an operation, or an error when it always overflows.
 	fn overflow(&mut self, verdict: Verdict, span: SourceSpan) -> Option<(Overflow, Interval)> {
-		match verdict {
-			Verdict::Impossible(interval) => Some((Overflow::Impossible, interval)),
-			Verdict::Possible(interval) => Some((Overflow::Possible, interval)),
-			Verdict::Certain(interval) => {
-				let fits_native = !interval.is_disjoint(Interval::bounds(Target::Native));
-				let (code, bounds) = if fits_native {
-					(
-						codes::OUTSIDE_JAVASCRIPT_BOUNDS,
-						"±(2^53 − 1) on JavaScript",
-					)
-				} else {
-					(codes::CERTAIN_OVERFLOW, "−2^63 to 2^63 − 1")
-				};
-				let result = if interval.minimum == interval.maximum {
-					format!("is {}", interval.minimum)
-				} else {
-					format!("is between {} and {}", interval.minimum, interval.maximum)
-				};
-				self.error(
-					code,
-					format!(
-						"this always overflows: its result {result}, outside the `Integer` bounds {bounds}"
-					),
-					span,
-				);
-				None
-			}
-		}
+		let interval = match verdict {
+			Verdict::Impossible(interval) => return Some((Overflow::Impossible, interval)),
+			Verdict::Possible(interval) => return Some((Overflow::Possible, interval)),
+			Verdict::Certain(interval) => interval,
+		};
+		let (code, bounds) = if interval.is_disjoint(Interval::bounds(Target::Native)) {
+			(codes::CERTAIN_OVERFLOW, "−2^63 to 2^63 − 1")
+		} else {
+			(
+				codes::OUTSIDE_JAVASCRIPT_BOUNDS,
+				"±(2^53 − 1) on JavaScript",
+			)
+		};
+		self.error(
+			code,
+			format!(
+				"This always overflows: its result is between {} and {}, outside the `Integer` bounds {bounds}",
+				interval.minimum, interval.maximum
+			),
+			span,
+		);
+		None
 	}
 
 	fn not_a_number(&mut self, operand: &Value, operator: &str) {
@@ -405,24 +439,29 @@ impl<'tree> Checker<'tree> {
 		);
 	}
 
-	/// The values of several operands, every one checked even when an earlier one has an error.
-	fn values(&mut self, body: &mut Body<'tree>, operands: &[usize]) -> Option<Vec<Value>> {
-		let values: Vec<Option<Value>> = operands
-			.iter()
-			.map(|&operand| self.value(body, operand))
-			.collect();
-		values.into_iter().collect()
+	/// The values of several operands.
+	pub fn operands(&mut self, body: &mut Body<'tree>, operands: &[usize]) -> Option<Vec<Value>> {
+		self.each(body, operands, |checker, body, operand| {
+			checker.operand(body, operand, Wants::Value)
+		})
 	}
 
-	fn arithmetic(
+	/// The values that `check` gives for several operands, every one checked even when an
+	/// earlier one has an error.
+	fn each(
 		&mut self,
 		body: &mut Body<'tree>,
-		operator: ArithmeticOperator,
 		operands: &[usize],
-	) -> Option<Value> {
-		let mut values = self.values(body, operands)?.into_iter();
-		let first = values.next()?;
-		values.try_fold(first, |left, right| self.binary(operator, left, right))
+		mut check: impl FnMut(&mut Self, &mut Body<'tree>, usize) -> Option<Value>,
+	) -> Option<Vec<Value>> {
+		let mut values = Some(Vec::with_capacity(operands.len()));
+		for &operand in operands {
+			match (check(self, body, operand), &mut values) {
+				(Some(value), Some(values)) => values.push(value),
+				_ => values = None,
+			}
+		}
+		values
 	}
 
 	/// `left operator right`, on two integers or, for `+`, on two strings.
@@ -433,13 +472,10 @@ impl<'tree> Checker<'tree> {
 		right: Value,
 	) -> Option<Value> {
 		let span = SourceSpan::new(left.span().start, right.span().end);
-		let symbol = match operator {
-			ArithmeticOperator::Add => "`+`",
-			ArithmeticOperator::Subtract => "`-`",
-			ArithmeticOperator::Multiply => "`*`",
-		};
-		match (left.value_type(), right.value_type()) {
-			(Type::Integer, Type::Integer) => {
+		let effects = left.effects.then(right.effects);
+		let (left_type, right_type) = (left.value_type(), right.value_type());
+		match (left_type, right_type, operator) {
+			(Type::Integer, Type::Integer, _) => {
 				let verdict = intervals::arithmetic(
 					operator,
 					self.interval(&left),
@@ -453,17 +489,18 @@ impl<'tree> Checker<'tree> {
 					right: Box::new(right.expression),
 					overflow,
 				};
-				Some(Value::new(kind, Type::Integer, span).with_interval(interval))
+				Some(Value::new(kind, Type::Integer, span).with(Some(interval), effects))
 			}
-			(Type::String, Type::String) if operator == ArithmeticOperator::Add => {
+			(Type::String, Type::String, ArithmeticOperator::Add) => {
 				let kind = ExpressionKind::Concatenate {
 					left: Box::new(left.expression),
 					right: Box::new(right.expression),
 				};
-				Some(Value::new(kind, Type::String, span))
+				Some(Value::new(kind, Type::String, span).with(None, effects))
 			}
-			(Type::String, _) | (_, Type::String) if operator == ArithmeticOperator::Add => {
-				let other = if left.value_type() == Type::String {
+			(Type::String, _, ArithmeticOperator::Add)
+			| (_, Type::String, ArithmeticOperator::Add) => {
+				let other = if left_type == Type::String {
 					&right
 				} else {
 					&left
@@ -478,123 +515,111 @@ impl<'tree> Checker<'tree> {
 				);
 				None
 			}
-			(Type::Integer, _) => {
-				self.not_a_number(&right, symbol);
-				None
-			}
 			_ => {
-				self.not_a_number(&left, symbol);
+				let symbol = match operator {
+					ArithmeticOperator::Add => "`+`",
+					ArithmeticOperator::Subtract => "`-`",
+					ArithmeticOperator::Multiply => "`*`",
+				};
+				let wrong = if left_type == Type::Integer {
+					&right
+				} else {
+					&left
+				};
+				self.not_a_number(wrong, symbol);
 				None
 			}
 		}
 	}
 
-	fn equality(
-		&mut self,
-		body: &mut Body<'tree>,
-		is_equal: bool,
-		left: usize,
-		right: usize,
-		span: SourceSpan,
-	) -> Option<Value> {
-		let left = self.value(body, left);
-		let right = self.value(body, right);
-		let (left, right) = (left?, right?);
-		if left.value_type() != right.value_type() || left.value_type() == Type::Void {
-			self.error(
-				codes::INCOMPATIBLE_COMPARISON,
-				format!(
-					"This compares {} with {}: compare two values of the same type",
-					describe(left.value_type()),
-					describe(right.value_type())
-				),
-				span,
-			);
-			return None;
-		}
-		let operator = if is_equal {
-			ComparisonOperator::Equal
-		} else {
-			ComparisonOperator::NotEqual
-		};
-		let kind = ExpressionKind::Comparison {
-			first: Box::new(left.expression),
-			rest: vec![(operator, right.expression)],
-		};
-		Some(Value::new(kind, Type::Boolean, span))
-	}
-
+	/// A chain of comparisons; `a == b` is a chain of one.
 	fn comparison(
 		&mut self,
 		body: &mut Body<'tree>,
 		operands: &[usize],
-		operators: &[SyntaxComparison],
+		operators: Vec<ComparisonOperator>,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let values = self.values(body, operands)?;
+		self.nested(body, span, operands.len() - 1, |checker, body| {
+			checker.comparison_chain(body, operands, &operators, span)
+		})
+	}
+
+	fn comparison_chain(
+		&mut self,
+		body: &mut Body<'tree>,
+		operands: &[usize],
+		operators: &[ComparisonOperator],
+		span: SourceSpan,
+	) -> Option<Value> {
+		let values = self.operands(body, operands)?;
+		let is_ordering = |operator: &ComparisonOperator| {
+			!matches!(
+				operator,
+				ComparisonOperator::Equal | ComparisonOperator::NotEqual
+			)
+		};
 		let ascending = operators.iter().all(|operator| {
 			matches!(
 				operator,
-				SyntaxComparison::LessThan | SyntaxComparison::LessThanOrEqual
+				ComparisonOperator::Less | ComparisonOperator::LessOrEqual
 			)
 		});
 		let descending = operators.iter().all(|operator| {
 			matches!(
 				operator,
-				SyntaxComparison::GreaterThan | SyntaxComparison::GreaterThanOrEqual
+				ComparisonOperator::Greater | ComparisonOperator::GreaterOrEqual
 			)
 		});
-		if !ascending && !descending {
-			self.error(
-				codes::MIXED_CHAIN,
-				"A chain of comparisons goes in one direction: use `<` and `<=`, or `>` and `>=`",
-				span,
-			);
-			return None;
-		}
-		if let Some(unordered) = values
-			.iter()
-			.find(|value| !matches!(value.value_type(), Type::Integer | Type::String))
-		{
-			self.error(
-				codes::NOT_ORDERED,
-				format!(
+		let first_type = values.first()?.value_type();
+		if operators.iter().any(is_ordering) {
+			if !ascending && !descending {
+				self.error(
+					codes::MIXED_CHAIN,
+					"A chain of comparisons goes in one direction: use `<` and `<=`, or `>` and `>=`",
+					span,
+				);
+				return None;
+			}
+			if let Some(unordered) = values
+				.iter()
+				.find(|value| !matches!(value.value_type(), Type::Integer | Type::String))
+			{
+				let message = format!(
 					"{} has no order: only integers and strings are compared with `<`",
 					describe(unordered.value_type())
-				),
-				span,
+				);
+				self.error(codes::NOT_ORDERED, message, span);
+				return None;
+			}
+		}
+		if let Some(other) = values
+			.iter()
+			.find(|value| value.value_type() != first_type || first_type == Type::Void)
+		{
+			let message = format!(
+				"This compares {} with {}: compare two values of the same type",
+				describe(first_type),
+				describe(other.value_type())
 			);
+			self.error(codes::INCOMPATIBLE_COMPARISON, message, span);
 			return None;
 		}
+		let effects = values
+			.iter()
+			.fold(Effects::NONE, |effects, value| effects.then(value.effects));
 		let mut values = values.into_iter();
 		let first = values.next()?;
-		let compared = first.value_type();
-		if let Some(other) = values
-			.as_slice()
-			.iter()
-			.find(|value| value.value_type() != compared)
-		{
-			self.error(
-				codes::INCOMPATIBLE_COMPARISON,
-				format!(
-					"This compares {} with {}: compare two values of the same type",
-					describe(compared),
-					describe(other.value_type())
-				),
-				span,
-			);
-			return None;
-		}
 		let rest = operators
 			.iter()
-			.zip(values)
-			.map(|(operator, value)| (ordering(*operator), value.expression))
+			.copied()
+			.zip(values.map(|value| value.expression))
 			.collect();
 		let kind = ExpressionKind::Comparison {
 			first: Box::new(first.expression),
 			rest,
 		};
-		Some(Value::new(kind, Type::Boolean, span))
+		Some(Value::new(kind, Type::Boolean, span).with(None, effects))
 	}
 
 	fn logic(
@@ -602,31 +627,36 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		operator: LogicOperator,
 		operands: &[usize],
+		span: SourceSpan,
 	) -> Option<Value> {
-		let values: Vec<Option<Expression>> = operands
-			.iter()
-			.map(|&operand| self.boolean(body, operand))
-			.collect();
-		let mut values = values.into_iter().collect::<Option<Vec<_>>>()?.into_iter();
+		self.nested(body, span, operands.len() - 1, |checker, body| {
+			checker.logic_chain(body, operator, operands)
+		})
+	}
+
+	fn logic_chain(
+		&mut self,
+		body: &mut Body<'tree>,
+		operator: LogicOperator,
+		operands: &[usize],
+	) -> Option<Value> {
+		let mut values = self.each(body, operands, Self::boolean)?.into_iter();
 		let first = values.next()?;
-		let folded = values.fold(first, |left, right| {
-			let span = SourceSpan::new(left.span.start, right.span.end);
-			let (left, right) = (Box::new(left), Box::new(right));
+		Some(values.fold(first, |left, right| {
+			let span = SourceSpan::new(left.span().start, right.span().end);
+			let effects = left.effects.then(right.effects);
+			let (left, right) = (Box::new(left.expression), Box::new(right.expression));
 			let kind = match operator {
 				LogicOperator::And => ExpressionKind::And { left, right },
 				LogicOperator::Or => ExpressionKind::Or { left, right },
 			};
-			Value::new(kind, Type::Boolean, span).expression
-		});
-		Some(Value {
-			expression: folded,
-			interval: None,
-		})
+			Value::new(kind, Type::Boolean, span).with(None, effects)
+		}))
 	}
 
 	/// An expression that must be a `Boolean`.
-	pub fn boolean(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Expression> {
-		let value = self.value(body, index)?;
+	pub fn boolean(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
+		let value = self.operand(body, index, Wants::Value)?;
 		if value.value_type() != Type::Boolean {
 			self.error(
 				codes::NOT_BOOLEAN,
@@ -638,7 +668,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		Some(value.expression)
+		Some(value)
 	}
 
 	/// The condition of an `if` or a `while`.
@@ -647,9 +677,9 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		index: usize,
 		is_loop: bool,
-	) -> Option<Expression> {
+	) -> Option<Value> {
 		let condition = self.boolean(body, index)?;
-		if let ExpressionKind::Boolean(value) = condition.kind {
+		if let ExpressionKind::Boolean(value) = condition.expression.kind {
 			let advice = if is_loop && value {
 				"use `loop` to repeat forever"
 			} else {
@@ -658,28 +688,67 @@ impl<'tree> Checker<'tree> {
 			self.warning(
 				codes::CONSTANT_CONDITION,
 				format!("This condition is always {value}: {advice}"),
-				condition.span,
+				condition.span(),
 			);
 		}
 		Some(condition)
 	}
 
-	/// An `if` whose value may be used.
-	fn if_value(
+	/// An `if`, as a statement or as a value: `wants` says which. An `else if` chain is
+	/// checked link by link, without recursion, but each link nests one level deeper.
+	fn if_expression(
 		&mut self,
 		body: &mut Body<'tree>,
 		index: usize,
-		condition: usize,
-		then_body: usize,
-		else_body: Option<usize>,
 		wants: Wants,
-	) -> Option<Ending> {
+	) -> Option<Value> {
+		let mut links = Vec::new();
+		let mut last_else = Some(index);
+		while let Some(current) = last_else {
+			let View::If {
+				condition,
+				then_body,
+				else_body,
+			} = syntax::view(self.tree, current)
+			else {
+				break;
+			};
+			links.push((current, condition, then_body));
+			last_else = else_body;
+		}
 		let span = self.span(index);
-		let condition = self.condition(body, condition, false);
-		let Some(else_body) = else_body else {
-			let then_wants = (wants == Wants::Value).then_some(wants);
-			let then_block = statements::block(self, body, then_body, then_wants);
-			if wants == Wants::Value {
+		self.nested(
+			body,
+			span,
+			links.len().saturating_sub(1),
+			|checker, body| checker.if_chain(body, &links, last_else, wants),
+		)
+	}
+
+	/// The links of an `if` chain, each an `if`, its condition and its block, then the last
+	/// `else` block, if any.
+	fn if_chain(
+		&mut self,
+		body: &mut Body<'tree>,
+		links: &[(usize, usize, usize)],
+		last_else: Option<usize>,
+		wants: Wants,
+	) -> Option<Value> {
+		let needs_else = matches!(wants, Wants::Value | Wants::Type(_));
+		let branch_wants = if last_else.is_none() && !needs_else {
+			Wants::Discard
+		} else {
+			wants
+		};
+		let mut branches = Vec::with_capacity(links.len());
+		for &(_, condition, then_body) in links {
+			branches.push(self.if_branch(body, condition, then_body, branch_wants));
+		}
+		let else_branch = match last_else {
+			Some(last_else) => Some(statements::block(self, body, last_else, branch_wants)),
+			None if needs_else => {
+				let (last, _, _) = links.last()?;
+				let span = self.span(*last);
 				self.error(
 					codes::IF_WITHOUT_ELSE,
 					"An `if` used as a value needs an `else`, so that it always has a value",
@@ -687,109 +756,99 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			let kind = ExpressionKind::If {
-				condition: Box::new(condition?),
-				then_block: then_block?.0,
-				else_block: None,
-			};
-			return Some(Ending::of(Value::new(kind, Type::Void, span)));
+			None => None,
 		};
-		let then_branch = statements::block(self, body, then_body, Some(wants));
-		let else_branch = match syntax::view(self.tree, else_body) {
-			View::If { .. } => self.tail(body, else_body, wants).map(Ending::into_block),
-			_ => statements::block(self, body, else_body, Some(wants)),
-		};
-		let ((then_block, then_outcome), (else_block, else_outcome)) = (then_branch?, else_branch?);
-		let outcome = self.join(then_outcome, else_outcome, then_body, else_body)?;
-		let (value_type, interval) = match &outcome {
-			Outcome::Value {
-				value_type,
-				interval,
-				..
-			} => (*value_type, *interval),
-			Outcome::Void | Outcome::Leaves => (Type::Void, None),
-		};
-		let kind = ExpressionKind::If {
-			condition: Box::new(condition?),
-			then_block,
-			else_block: Some(else_block),
-		};
-		let outcome = match outcome {
-			Outcome::Value {
-				value_type,
-				interval,
-				..
-			} => Outcome::Value {
-				value_type,
-				interval,
-				span,
-			},
-			other => other,
-		};
-		Some(Ending {
-			expression: Expression {
-				kind,
-				value_type,
-				span,
-			},
-			interval,
-			outcome,
-		})
+		self.build_if(links, branches, else_branch, last_else)
 	}
 
-	/// How an `if` ends, from how its two branches end.
+	fn if_branch(
+		&mut self,
+		body: &mut Body<'tree>,
+		condition: usize,
+		then_body: usize,
+		wants: Wants,
+	) -> (Option<Value>, Option<BlockValue>) {
+		let condition = self.condition(body, condition, false);
+		(condition, statements::block(self, body, then_body, wants))
+	}
+
+	/// The `if` of a checked chain, built from its last link: the `if` of each link is the
+	/// `else` block of the link before.
+	fn build_if(
+		&mut self,
+		links: &[(usize, usize, usize)],
+		branches: Vec<(Option<Value>, Option<BlockValue>)>,
+		else_branch: Option<Option<BlockValue>>,
+		last_else: Option<usize>,
+	) -> Option<Value> {
+		let mut else_branch = else_branch
+			.map(|branch| branch.ok_or(()))
+			.transpose()
+			.ok()?;
+		let mut else_body = last_else;
+		let mut value: Option<Value> = None;
+		for (&(index, _, then_body), (condition, then_branch)) in links.iter().zip(branches).rev() {
+			if let Some(inner) = value.take() {
+				else_branch = Some(inner.into_block());
+			}
+			let (condition, then_branch) = (condition?, then_branch?);
+			let (value_type, interval) =
+				self.join(&then_branch, else_branch.as_ref(), then_body, else_body)?;
+			let else_effects = else_branch.as_ref().map(|branch| branch.effects);
+			let effects = Effects::effect(
+				then_branch.effects.breaks || else_effects.is_some_and(|effects| effects.breaks),
+				then_branch.effects.completes
+					|| else_effects.is_none_or(|effects| effects.completes),
+			);
+			let kind = ExpressionKind::If {
+				condition: Box::new(condition.expression),
+				then_block: then_branch.block,
+				else_block: else_branch.take().map(|branch| branch.block),
+			};
+			let span = self.span(index);
+			value = Some(
+				Value::new(kind, value_type, span).with(interval, condition.effects.then(effects)),
+			);
+			else_body = Some(index);
+		}
+		value
+	}
+
+	/// The type and the interval of an `if`, from the values of the branches that complete.
 	fn join(
 		&mut self,
-		then_outcome: Outcome,
-		else_outcome: Outcome,
+		then_branch: &BlockValue,
+		else_branch: Option<&BlockValue>,
 		then_body: usize,
-		else_body: usize,
-	) -> Option<Outcome> {
-		match (then_outcome, else_outcome) {
-			(Outcome::Leaves, Outcome::Leaves) => Some(Outcome::Leaves),
-			(value @ Outcome::Value { .. }, Outcome::Leaves)
-			| (Outcome::Leaves, value @ Outcome::Value { .. }) => Some(value),
-			(Outcome::Void | Outcome::Leaves, Outcome::Void | Outcome::Leaves) => {
-				Some(Outcome::Void)
-			}
-			(Outcome::Value { .. }, Outcome::Void) => self.branch_without_value(else_body),
-			(Outcome::Void, Outcome::Value { .. }) => self.branch_without_value(then_body),
-			(
-				Outcome::Value {
-					value_type,
-					interval,
-					span,
-				},
-				Outcome::Value {
-					value_type: other_type,
-					interval: other_interval,
-					..
-				},
-			) => {
-				if value_type != other_type {
-					let span = SourceSpan::new(span.start, self.span(else_body).end);
-					self.later(
-						Later {
-							construct: "a union of two types",
-							level: 1,
-						},
-						span,
-					);
-					return None;
-				}
-				let interval = interval
-					.zip(other_interval)
+		else_body: Option<usize>,
+	) -> Option<(Type, Option<Interval>)> {
+		let (Some(else_branch), Some(else_body)) = (else_branch, else_body) else {
+			return Some((Type::Void, None));
+		};
+		let completing =
+			|branch: &BlockValue| branch.effects.completes.then_some(branch.value_type);
+		match (completing(then_branch), completing(else_branch)) {
+			(Some(first), Some(second)) if first == second => {
+				let interval = then_branch
+					.interval
+					.zip(else_branch.interval)
 					.map(|(first, second)| first.hull(second));
-				Some(Outcome::Value {
-					value_type,
-					interval,
-					span,
-				})
+				Some((first, interval))
+			}
+			(Some(value_type), None) => Some((value_type, then_branch.interval)),
+			(None, Some(value_type)) => Some((value_type, else_branch.interval)),
+			(None, None) => Some((Type::Void, None)),
+			(Some(Type::Void), Some(_)) => self.branch_without_value(then_body),
+			(Some(_), Some(Type::Void)) => self.branch_without_value(else_body),
+			(Some(_), Some(_)) => {
+				let span = SourceSpan::new(self.span(then_body).start, self.span(else_body).end);
+				self.later(later("a union of two types", 1), span);
+				None
 			}
 		}
 	}
 
-	fn branch_without_value(&mut self, branch: usize) -> Option<Outcome> {
+	fn branch_without_value(&mut self, branch: usize) -> Option<(Type, Option<Interval>)> {
 		let span = self.span(branch);
 		self.error(
 			codes::BRANCH_WITHOUT_VALUE,
@@ -798,33 +857,4 @@ impl<'tree> Checker<'tree> {
 		);
 		None
 	}
-}
-
-fn ordering(operator: SyntaxComparison) -> ComparisonOperator {
-	match operator {
-		SyntaxComparison::LessThan => ComparisonOperator::Less,
-		SyntaxComparison::LessThanOrEqual => ComparisonOperator::LessOrEqual,
-		SyntaxComparison::GreaterThan => ComparisonOperator::Greater,
-		SyntaxComparison::GreaterThanOrEqual => ComparisonOperator::GreaterOrEqual,
-	}
-}
-
-/// A statement written where a value is expected.
-fn statement_as_value(view: &View<'_>) -> Later {
-	let construct = match view {
-		View::Declaration { .. } | View::Assignment { .. } => {
-			"a declaration or an assignment used as a value"
-		}
-		View::Function(_) => "a function declared inside a block",
-		View::While { .. } | View::Loop(_) => "a loop used as a value",
-		View::Block(_) => "a block used as a value",
-		View::Access(_) => "a field or a method used as a value",
-		_ => "`return`, `break` or `continue` used as a value (`Never`)",
-	};
-	let level = if matches!(view, View::Function(_)) {
-		2
-	} else {
-		1
-	};
-	Later { construct, level }
 }

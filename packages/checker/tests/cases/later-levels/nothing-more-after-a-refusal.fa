@@ -1,0 +1,20 @@
+let x = missing -- error: E-DECL-1
+x()
+function f = (y: Integer = 1) => y -- error: E-LEVEL-1
+f()
+function g = ({z: Integer}) => z -- error: E-LEVEL-1
+g(1)
+function h = (): Float => { -- error: E-LEVEL-1
+	return 1
+}
+h()
+static s = 1 -- error: E-LEVEL-1
+console.log(s)
+function outer = () => {
+	function inner = () => 1 -- error: E-LEVEL-1
+	inner()
+}
+outer()
+let big = 1_ -- error: E-NUM-2
+let y = big - 9007199254740991 - 1
+console.log(y)

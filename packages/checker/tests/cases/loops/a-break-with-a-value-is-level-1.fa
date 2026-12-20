@@ -1,0 +1,10 @@
+let x = 1
+function f = () => {
+	loop {
+		break x -- error: E-LEVEL-1
+	}
+}
+loop {
+	break x -- error: E-LEVEL-1
+}
+f()

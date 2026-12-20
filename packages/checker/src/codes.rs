@@ -2,6 +2,8 @@
 
 /// A construct of a later level of the language.
 pub const LATER_LEVEL: &str = "E-LEVEL-1";
+/// Code that nests deeper than `checked::MAXIMUM_DEPTH`.
+pub const DEPTH_LIMIT: &str = "E-LIMIT-1";
 
 /// A condition, or an operand of `not`, `and` or `or`, that is not a `Boolean`.
 pub const NOT_BOOLEAN: &str = "E-BOOL-1";

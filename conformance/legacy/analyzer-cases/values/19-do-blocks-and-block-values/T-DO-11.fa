@@ -1,6 +1,0 @@
--- error: E-DECL-1
--- brief: ⇒ E-DECL-1 (scoped)
-do {
-let a = 1
-}
-console.log(a)

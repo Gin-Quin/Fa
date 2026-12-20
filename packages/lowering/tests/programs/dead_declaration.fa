@@ -1,5 +1,5 @@
 function done = () => {
 	return
-	let _unused = 1
+	let _unused = 1 -- warning: W-DO-2
 }
 done()

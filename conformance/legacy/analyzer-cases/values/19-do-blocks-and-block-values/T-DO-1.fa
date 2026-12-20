@@ -1,9 +1,0 @@
--- brief: → `Hello World!`
-let helloWorld = do {
-mutable hello = "Hello"
-hello += " World"
-hello += "!"
-hello
-}
-console.log(helloWorld)
--- prints: Hello World!

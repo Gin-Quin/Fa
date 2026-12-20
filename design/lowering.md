@@ -52,7 +52,7 @@ An arithmetic operation that the checker marks as possibly overflowing ends with
 
 The [proof of the divisor or exponent](checker.md#512-integer-division-remainder-and-power) leaves no test in the IR. The [average of two bytes](../packages/lowering/tests/programs/floor_divide.ir) and a [decimal digit](../packages/lowering/tests/programs/floor_remainder.ir) fit their destinations. The [square of a byte](../packages/lowering/tests/programs/power.ir) can overflow and carries `or stop`. The checker has already turned each compound assignment into an assignment of the same operation.
 
-**An operand that a later operand assigns** is read into a temporary first. Only an `if` used as a value can hold an assignment, so the case is rare.
+**An operand that a later operand assigns** is read into a temporary first. Only an `if`, a `do` or a `loop` used as a value can hold an assignment ([example](../packages/lowering/tests/programs/do_order.ir)), so the case is rare.
 
 ```
 -- x + if ready { x = 1; 2 } else { 3 }
@@ -123,10 +123,12 @@ if c {
 | `x = value` | The statements of the value, whose last operation assigns `x` |
 | An expression | Its statements. A result that nobody reads still gets its temporary. |
 | `if c { … } else { … }` | `if c { … } else { … }` |
-| `loop { … }` | `loop @0 { … }` |
+| `loop { … }` | `loop @0 { … }`. Used as a value, `local %0: Int53` before it, without a value, as for an `if` value |
+| `do { … }` | The statements of the block in place, then its result written to the destination of the `do`, which needs no temporary of its own |
 | `while c { … }` | `loop @0 { local %0: Boolean = not(c)`, `if %0 { break @0 }`, then the body `}` |
 | `for i in start..end { … }` | `local i: Int53 = start`, the end read once, then `loop @0 { local %0: Boolean = less(i, end)`, `local %1: Boolean = not(%0)`, `if %1 { break @0 }`, the body, then `i = add(i, 1) }` |
 | `break`, `continue` | `break @0`, `continue @0` with the label of the innermost loop. In a `for`, the statements that advance the counter come before the `continue`. |
+| `break value` | In a loop value, the statements of the value, whose last operation assigns the local of the loop, then `break @0`. In a `loop` used as a statement, the value is evaluated, then dropped. |
 | `return value` | The statements of the value, then `return operand` |
 | `assert c` | The statements of `c`, `local %0: Boolean = not(c)`, then `if %0 { stop "assertion failed" at line:column }`, at the first character of the `assert` |
 | The result of the body of a function | The same as `return value` |
@@ -141,9 +143,9 @@ The counter advances at the end of the body, when the body completes ([section 5
 
 For [`..=`](../packages/lowering/tests/programs/for_inclusive.ir), advancing leaves the loop at `i == end` before adding one. Neither bounded form can overflow. An [open range](../packages/lowering/tests/programs/for_open.ir) has no test and its addition has `or stop "Integer"` at the first character of the range. The engines see only the ordinary IR of loops, comparisons and addition.
 
-**Writing to the named value.** A declaration receives the last operation of its value directly, whatever the value: an `if`, an `and`, an `or` or a chain use the declared local in place of their temporary, because the value cannot read a local that does not exist yet.
+**Writing to the named value.** A declaration receives the last operation of its value directly, whatever the value: an `if`, a `loop`, an `and`, an `or` or a chain use the declared local in place of their temporary, and a `do` gives the declaration to its result, because the value cannot read a local that does not exist yet.
 
-An assignment receives it directly only when the value is one operation. An `if`, an `and`, an `or` or a chain goes through a temporary, then `x = %0`: the value may read `x` after its first step wrote it.
+An assignment receives it directly only when the value is one operation. An `if`, a `loop`, an `and`, an `or` or a chain goes through a temporary, then `x = %0`: the value may read `x` after its first step wrote it. A `do` gives the assignment to its result, which follows the same rule, since its statements have run.
 
 ```
 -- flag = other and flag
@@ -156,7 +158,7 @@ flag = %0
 
 ## 5. Tests
 
-A test is a Fa program and the IR text expected for it, for one target. The harness also checks that every result passes the validator, on every program the checker accepts in its own cases and in the [conformance programs](../conformance/README.md).
+A test is a Fa program and the IR text expected for it, for one target. The program reports no diagnostic but the ones it announces, like `-- warning: W-DO-2` on a statement never reached. The harness also checks that every result passes the validator, on every program the checker accepts in its own cases and in the [conformance programs](../conformance/README.md).
 
 ## 6. Decisions
 

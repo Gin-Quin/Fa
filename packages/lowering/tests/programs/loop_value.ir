@@ -1,0 +1,38 @@
+file "loop_value.fa"
+entry %entry
+
+function root(target: Int53): Int53 {
+	local candidate: Int53 = 1
+	local found: Int53
+	loop @0 {
+		local %0: Int53 = multiply(candidate, candidate) or stop "Integer" at 4:6
+		local %1: Boolean = greater_or_equal(%0, target)
+		if %1 {
+			found = candidate
+			break @0
+		}
+		candidate = add(candidate, 1) or stop "Integer" at 7:3
+	}
+	return found
+}
+
+function steps(limit: Int53): Int53 {
+	local count: Int53 = 0
+	local %0: Int53
+	loop @0 {
+		count = add(count, 1) or stop "Integer" at 14:3
+		local %1: Boolean = greater_or_equal(count, limit)
+		if %1 {
+			%0 = multiply(count, 2) or stop "Integer" at 16:10
+			break @0
+		}
+	}
+	local %2: Int53 = add(100, %0) or stop "Integer" at 13:9
+	return %2
+}
+
+function %entry(): Void {
+	local %0: Int53 = call root(50)
+	local %1: Int53 = call steps(3)
+	call console.log(%0, %1)
+}

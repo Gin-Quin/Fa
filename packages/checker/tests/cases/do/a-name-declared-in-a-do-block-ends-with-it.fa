@@ -1,0 +1,11 @@
+let total = 1
+let doubled = do {
+	let total = 2
+	total * 2
+}
+do {
+	let inner = 3
+	console.log(inner)
+}
+console.log(total, doubled)
+console.log(inner) -- error: E-DECL-1

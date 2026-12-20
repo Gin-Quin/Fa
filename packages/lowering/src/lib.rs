@@ -63,6 +63,7 @@ impl Context<'_> {
 			enclosing: Enclosing {
 				label: Label(0),
 				counter: None,
+				result: None,
 			},
 			block: Block::default(),
 		};
@@ -100,6 +101,8 @@ struct Enclosing {
 	label: Label,
 	/// The counter of a `for`, which a `continue` advances first.
 	counter: Option<Counter>,
+	/// The value of a `loop` used as a value, which a `break` assigns before leaving.
+	result: Option<LocalId>,
 }
 
 /// The counter of a `for` and the end of its range, read once before the loop.
@@ -200,15 +203,22 @@ impl Builder<'_> {
 		Operand::Local(local)
 	}
 
-	fn statements(&mut self, block: &checked::Block, result: Option<LocalId>) {
+	/// The statements of a block, then its result: written to `destination`, or returned by the
+	/// function when there is none.
+	fn statements(
+		&mut self,
+		block: &checked::Block,
+		destination: Option<Destination>,
+	) -> Option<Operand> {
 		for statement in &block.statements {
 			self.statement(statement);
 		}
-		if let Some(expression) = &block.result {
-			if let Some(local) = result {
-				self.expression(expression, Destination::Assign(local));
-			} else {
-				self.return_value(Some(expression));
+		let result = block.result.as_ref()?;
+		match destination {
+			Some(destination) => Some(self.expression(result, destination)),
+			None => {
+				self.return_value(Some(result));
+				None
 			}
 		}
 	}
@@ -226,17 +236,27 @@ impl Builder<'_> {
 			Expression(expression) => {
 				self.evaluate(expression);
 			}
-			While { condition, body } => self.repetition(Some(condition), body),
-			Loop { body } => self.repetition(None, body),
+			While { condition, body } => self.repetition(Some(condition), body, None),
 			For {
 				local,
 				range,
 				body,
 				body_completes,
 			} => self.for_range(*local, range, body, *body_completes),
-			Break => self.emit(Statement::Break(self.enclosing.label)),
+			Break(value) => {
+				match (value, self.enclosing.result) {
+					(Some(value), Some(result)) => {
+						self.expression(value, Destination::Assign(result));
+					}
+					(Some(value), None) => {
+						self.evaluate(value);
+					}
+					(None, _) => {}
+				}
+				self.emit(Statement::Break(self.enclosing.label));
+			}
 			Continue => {
-				let Enclosing { label, counter } = self.enclosing.clone();
+				let Enclosing { label, counter, .. } = self.enclosing.clone();
 				if let Some(counter) = &counter {
 					self.advance(label, counter);
 				}
@@ -281,14 +301,24 @@ impl Builder<'_> {
 		self.when(leave, |builder| builder.emit(Statement::Break(label)));
 	}
 
-	fn repetition(&mut self, condition: Option<&Expression>, body: &checked::Block) {
+	fn repetition(
+		&mut self,
+		condition: Option<&Expression>,
+		body: &checked::Block,
+		result: Option<LocalId>,
+	) {
 		self.labeled_loop(|builder, label| {
 			if let Some(condition) = condition {
 				let test = builder.operand(condition);
 				builder.leave_unless(label, test);
 			}
 			let counter = None;
-			builder.loop_body(Enclosing { label, counter }, body);
+			let enclosing = Enclosing {
+				label,
+				counter,
+				result,
+			};
+			builder.loop_body(enclosing, body);
 		});
 	}
 
@@ -325,6 +355,7 @@ impl Builder<'_> {
 			let enclosing = Enclosing {
 				label,
 				counter: Some(counter.clone()),
+				result: None,
 			};
 			builder.loop_body(enclosing, body);
 			if body_completes {
@@ -379,9 +410,15 @@ impl Builder<'_> {
 		alternative: Option<&checked::Block>,
 		result: Option<LocalId>,
 	) {
-		let then_block = self.nested(|builder| builder.statements(consequent, result));
+		let then_block = self.nested(|builder| {
+			builder.statements(consequent, result.map(Destination::Assign));
+		});
 		let else_block = alternative
-			.map(|block| self.nested(|builder| builder.statements(block, result)))
+			.map(|block| {
+				self.nested(|builder| {
+					builder.statements(block, result.map(Destination::Assign));
+				})
+			})
 			.unwrap_or_default();
 		self.emit(Statement::If {
 			condition,
@@ -407,6 +444,10 @@ impl Builder<'_> {
 				let condition = self.operand(condition);
 				self.conditional(condition, then_block, else_block.as_ref(), None);
 			}
+			ExpressionKind::Do(block) => {
+				self.statements(block, None);
+			}
+			ExpressionKind::Loop { body } => self.repetition(None, body, None),
 			_ => {}
 		}
 		None
@@ -500,13 +541,28 @@ impl Builder<'_> {
 				else_block,
 			} => {
 				let condition = self.operand(condition);
-				let local = self.local(destination, expression.value_type);
-				self.emit(Statement::Declare { local, value: None });
+				let local = self.result(destination, expression.value_type);
 				self.conditional(condition, then_block, else_block.as_ref(), Some(local));
+				return Operand::Local(local);
+			}
+			Do(block) => {
+				let result = self.statements(block, Some(destination));
+				return result.expect("a `do` with a value ends with its result");
+			}
+			Loop { body } => {
+				let local = self.result(destination, expression.value_type);
+				self.repetition(None, body, Some(local));
 				return Operand::Local(local);
 			}
 		};
 		self.write(destination, expression.value_type, value)
+	}
+
+	/// The local that each way of an `if` or a `loop` assigns, declared without a value.
+	fn result(&mut self, destination: Destination, value_type: Type) -> LocalId {
+		let local = self.local(destination, value_type);
+		self.emit(Statement::Declare { local, value: None });
+		local
 	}
 
 	fn overflow(&self, overflow: checked::Overflow, expression: &Expression) -> Overflow {
@@ -639,7 +695,7 @@ impl Builder<'_> {
 fn multiple_writes(kind: &ExpressionKind) -> bool {
 	use ExpressionKind::*;
 	match kind {
-		And { .. } | Or { .. } | If { .. } => true,
+		And { .. } | Or { .. } | If { .. } | Loop { .. } => true,
 		Comparison { rest, .. } => rest.len() > 1,
 		_ => false,
 	}

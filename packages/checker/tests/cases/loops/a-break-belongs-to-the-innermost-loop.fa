@@ -1,0 +1,47 @@
+function search = (limit: Integer): Integer => {
+	mutable total = 0
+	for row in 0..limit {
+		let found = loop {
+			if total > 10 {
+				break total
+			}
+			total += row
+			if row == 0 {
+				break 0
+			}
+		}
+		if found > 100 {
+			break
+		}
+		console.log(found)
+	}
+	let last = loop {
+		for column in 0..3 {
+			if column == 1 {
+				continue
+			}
+			if column == 2 {
+				break
+			}
+			console.log(column)
+		}
+		break total
+	}
+	return last
+}
+function rehearsed = (limit: Integer): Integer => {
+	mutable step = 0
+	mutable sum = 0
+	while step < limit {
+		step += 1
+		let part = loop {
+			if sum > 3 {
+				break 1
+			}
+			break step
+		}
+		sum = part
+	}
+	return sum
+}
+console.log(search(4), rehearsed(5))

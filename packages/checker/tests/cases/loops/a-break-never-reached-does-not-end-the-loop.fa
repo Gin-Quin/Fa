@@ -1,11 +1,11 @@
 function first = (): Integer => {
 	loop {
 		return 1
-		break
+		break -- warning: W-DO-2
 	}
 }
 loop {
 	continue
-	break
+	break -- warning: W-DO-2
 }
-console.log(first())
+console.log(first()) -- warning: W-DO-2

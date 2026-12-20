@@ -1,0 +1,8 @@
+function sum = (start: Int8): Integer => {
+	mutable value: Integer = start
+	return value + do {
+		value = 10
+		value * 2
+	}
+}
+console.log(sum(1))

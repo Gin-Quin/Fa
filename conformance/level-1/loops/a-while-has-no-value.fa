@@ -1,0 +1,1 @@
+let y = while false { } -- error: E-LOOP-6

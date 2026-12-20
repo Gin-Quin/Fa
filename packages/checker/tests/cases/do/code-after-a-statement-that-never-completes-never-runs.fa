@@ -1,0 +1,53 @@
+function afterReturn = (): Integer => {
+	return 1
+	console.log("once") -- warning: W-DO-2
+	console.log("not twice")
+}
+function afterIf = (flag: Boolean) => {
+	if flag { return } else { return }
+	console.log(flag) -- warning: W-DO-2
+}
+function afterDo = (flag: Boolean) => {
+	do {
+		console.log(flag)
+		return
+	}
+	console.log(flag) -- warning: W-DO-2
+}
+function afterLoop = () => {
+	loop { }
+	console.log("never") -- warning: W-DO-2
+}
+function afterJumps = (flag: Boolean, other: Boolean) => {
+	while flag {
+		continue
+		console.log("never") -- warning: W-DO-2
+	}
+	while other {
+		break
+		console.log("never") -- warning: W-DO-2
+	}
+}
+function afterOpenRange = () => {
+	for 0.. { }
+	console.log("never") -- warning: W-DO-2
+}
+function decidedByFacts = () => {
+	if false { -- warning: W-BOOL-1
+		console.log("never")
+	}
+	assert false -- warning: W-BOOL-1
+	console.log("never")
+}
+function afterError = (): Integer => {
+	return missing -- error: E-DECL-1
+	console.log("unreached")
+}
+console.log(afterReturn())
+afterIf(true)
+afterDo(true)
+afterJumps(false, false)
+decidedByFacts()
+console.log(afterError())
+afterLoop()
+afterOpenRange()

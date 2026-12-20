@@ -1,0 +1,13 @@
+function greeting = (name: String): String => {
+	do {
+		let shout = name + "!"
+		console.log(shout)
+	}
+	let text = do {
+		mutable text = "Hello"
+		text = text + " " + name
+		text
+	}
+	return text
+}
+console.log(greeting("World"))

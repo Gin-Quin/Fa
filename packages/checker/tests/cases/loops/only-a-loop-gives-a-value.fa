@@ -1,0 +1,26 @@
+let fromFor = for i in 0..3 { } -- error: E-LOOP-6
+let fromWhile = while false { } -- error: E-LOOP-6
+for i in 0..3 {
+	break i -- error: E-LOOP-7
+}
+mutable count = 0
+while count < 3 {
+	count += 1
+	break count -- error: E-LOOP-7
+}
+let withoutValue = loop {
+	count += 1
+	if count > 3 {
+		break -- error: E-LOOP-11
+	}
+	break count
+}
+loop {
+	count += 1
+	if count > 5 {
+		break count -- warning: W-LOOP-1
+	}
+}
+let never = loop { -- error: E-LEVEL-1
+	count += 1
+}

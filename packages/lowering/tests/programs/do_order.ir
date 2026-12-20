@@ -1,0 +1,16 @@
+file "do_order.fa"
+entry %entry
+
+function sum(start: Int8): Int53 {
+	local value: Int53 = start
+	local %0: Int53 = value
+	value = 10
+	local %1: Int53 = multiply(value, 2)
+	local %2: Int53 = add(%0, %1)
+	return %2
+}
+
+function %entry(): Void {
+	local %0: Int53 = call sum(1)
+	call console.log(%0)
+}

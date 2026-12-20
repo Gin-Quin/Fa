@@ -1,6 +1,0 @@
--- warning: W-DO-2
--- brief: ⇒ W-DO-2
-function f = (): Integer => {
-return 1
-console.log("x")
-}

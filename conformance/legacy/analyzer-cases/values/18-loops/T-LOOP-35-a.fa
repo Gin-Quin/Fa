@@ -1,3 +1,0 @@
--- error: E-LOOP-6
--- brief: ⇒ E-LOOP-6
-let x = for i in 0..3 { }

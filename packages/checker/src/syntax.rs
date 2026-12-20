@@ -90,6 +90,8 @@ pub enum View<'tree> {
 		body: usize,
 	},
 	Loop(usize),
+	/// `do { … }`.
+	Do(usize),
 	Break(Option<usize>),
 	Continue,
 	Return(Option<usize>),
@@ -297,6 +299,7 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 			body: *body,
 		},
 		Node::Loop { body } => View::Loop(*body),
+		Node::Do { body } => View::Do(*body),
 		Node::Break { expression } => View::Break(*expression),
 		Node::Continue => View::Continue,
 		Node::Return { expression } => View::Return(*expression),
@@ -569,7 +572,6 @@ fn later_construct(node: &Node) -> Later {
 			..
 		} => later("a parallel `for`", 1),
 		Node::WhileLet { .. } => later("`while let`", 1),
-		Node::Do { .. } => later("a `do` block", 1),
 		Node::Try { .. } => later("`try`", 1),
 		Node::Throw { .. } => later("`throw`", 1),
 		Node::Catch { .. } => later("`catch`", 1),

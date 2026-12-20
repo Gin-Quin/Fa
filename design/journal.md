@@ -125,3 +125,22 @@ What the slice taught:
 Known limit, the same as for `while`: an end of an interval that a round moves takes the bound of its type. After `for i in 0..10 { last = i }`, `last` is known to be at least 0, not at most 9.
 
 The workspace passes 728 tests.
+
+## 2026-12-20 — Division with a proof, and blocks that give a value
+
+Two slices were written side by side, each in its own worktree, and landed one after the other.
+
+**Integer `//`, `%%` and `**`.** The divisor must be proved different from zero, and the exponent at least zero. Nothing was added to the facts: the proof is the one of a `where` at a call, so a literal, a ranged type, a test, an `assert`, a clause of the function and a saved test all work with no rule of their own. A divisor that is always zero is `E-NUM-12`. One that is not proved is `E-ERR-3`, the code that the documentation gives to an error that nothing handles: it is the final diagnostic, and handling arrives with errors.
+
+**`do` blocks, `loop` as a value, `break` with a value.** A `do` is an expression that holds a block. A `loop` has one representation, statement or value, and the values of its `break`s are joined by the code that joins the branches of an `if`. Code after a statement that never completes now warns (`W-DO-2`).
+
+What the slices taught:
+
+- **A proof follows the order of evaluation.** In `10 // d // check(d)`, a guarantee of `check` cannot prove the first division, which runs before the call. Each operation of a chain is now proved before the next operand is read.
+- **An exact interval can cost too much.** The remainder of a constant by a wide range of divisors has one quotient per divisor: 9·10^7 of them for a prime near 2^53, and 3.5 s. The interval follows the first 64 quotients exactly, then says what is always true of the rest: a remainder is below its divisor.
+- **JavaScript is exact where it is proved to be.** `Math.floor(a / b)` is the exact quotient of two safe integers: a quotient that is not whole is at least `1/|b|` away from a whole number, and the rounding error is smaller. The remainder adds the divisor only when the signs differ, since `((a % b) + b) % b` can pass 2^53. A power is computed by multiplications, since `**` on numbers is not required to be exact. Both operations give `-0` where Fa says `0`.
+- **Two representations of one construct are one too many.** The loop statement and the loop value would have been two; the engineer removed the statement, as `if` already had none.
+
+Known limits: `if d < 0 or d > 0` does not prove `d != 0` (a remembered condition is matched as written); a `loop` value without `break`, a call that never returns and a jump used as an operand wait for `Never` (slice 5b).
+
+The workspace passes 734 tests.

@@ -1,9 +1,9 @@
 function pick = (flag: Boolean) => if flag { 1 } else {
 	loop {}
-	return
+	return -- warning: W-DO-2
 }
 function nested = (flag: Boolean) => if flag { 1 } else {
 	loop {}
-	if flag { return } else {}
+	if flag { return } else {} -- warning: W-DO-2
 }
 console.log(pick(true), nested(true))

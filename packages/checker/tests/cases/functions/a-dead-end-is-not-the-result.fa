@@ -1,14 +1,15 @@
 function first = (): Integer => {
 	return 1
-	false
+	false -- warning: W-DO-2
 }
 function second = (): Integer => {
 	loop {}
+	console.log("never") -- warning: W-DO-2
 	missing -- error: E-DECL-1
 }
 function branch = (flag: Boolean): Integer => if flag {
 	return 1
-	false
+	false -- warning: W-DO-2
 } else {
 	2
 }

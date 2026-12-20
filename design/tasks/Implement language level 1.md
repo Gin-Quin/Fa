@@ -29,7 +29,8 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 3f | `predicate`: a Boolean function whose call gives its condition | Nothing: a function like another | Landed on 2026-12-20 |
 | 3g | A `let` that saves a test (`let missing = isMissing(value)`): the place keeps the condition of its value | Nothing | Landed on 2026-12-20: the facts remember tests, which also keep an `or` and the negation of an `and` as written ([section 5.9](../checker.md#59-a-test-that-the-facts-remember)) |
 | 4 | `for` over a range | Nothing: a `loop` | Landed on 2026-12-20 ([section 5.10](../checker.md#510-for-over-a-range)) |
-| 5 | `do` blocks, `loop` as a value, `break` with a value, `Never` | Nothing, or labeled blocks | |
+| 5 | `do` blocks, `loop` as a value, `break` with a value | Nothing | Landed on 2026-12-20 ([section 5.11](../checker.md#511-do-blocks-and-loop-as-a-value)) |
+| 5b | `Never`: as a written type, a call that never returns, a jump used as an operand (`1 + return`) | Nothing | |
 | 6 | Floats: `Float`, `Float32`, `/`, their operations and printing | Float types, constants and operations | |
 | 7 | Integer `//`, `%%`, `**` with a proven divisor and exponent | Three operations with `or stop` | Landed on 2026-12-20 ([section 5.12](../checker.md#512-integer-division-remainder-and-power)) |
 | 8 | Optionals: `T?`, `none`, `is none`, `??`, narrowing | Optional values | |

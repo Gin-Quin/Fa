@@ -1,0 +1,15 @@
+mutable row = 0
+let found = loop {
+	row += 1
+	let column = loop {
+		if row * 3 > 7 {
+			break row * 3
+		}
+		break 0
+	}
+	if column > 0 {
+		break column + 100
+	}
+}
+console.log(row, found)
+-- prints: 3 109

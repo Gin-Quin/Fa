@@ -1,0 +1,15 @@
+let greeting = do {
+	mutable text = "Hello"
+	text = text + "!"
+	text
+}
+let count = do {
+	let first = 2
+	first * 3
+}
+let checked: String = greeting
+let small: Integer<min = 6, max = 6> = count
+console.log(checked, small)
+let wrong: Boolean = do {
+	1 -- error: E-TYPE-1
+}

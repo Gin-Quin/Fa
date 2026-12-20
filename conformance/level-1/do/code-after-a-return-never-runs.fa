@@ -1,0 +1,6 @@
+function f = (): Integer => {
+	return 1
+	console.log("x") -- warning: W-DO-2
+}
+console.log(f())
+-- prints: 1

@@ -36,6 +36,8 @@ pub const VOID_VALUE: &str = "E-DECL-9";
 /// A declaration without a value.
 pub const NO_INITIALIZER: &str = "E-DECL-10";
 
+/// A `do` block without a value where a value is wanted.
+pub const DO_WITHOUT_VALUE: &str = "E-DO-1";
 /// `return` outside a function.
 pub const RETURN_OUTSIDE_FUNCTION: &str = "E-DO-2";
 
@@ -53,6 +55,12 @@ pub const BRANCH_WITHOUT_VALUE: &str = "E-IF-3";
 pub const RANGE_INDEX: &str = "E-LOOP-3";
 /// A range without a starting value in a `for`.
 pub const MISSING_START: &str = "E-RNG-3";
+/// A `for` or a `while` used as a value.
+pub const LOOP_WITHOUT_VALUE: &str = "E-LOOP-6";
+/// `break` with a value in a `for` or a `while`.
+pub const BREAK_VALUE_OUTSIDE_LOOP_VALUE: &str = "E-LOOP-7";
+/// `break` without a value in a `loop` used as a value.
+pub const BREAK_WITHOUT_VALUE: &str = "E-LOOP-11";
 /// `break` or `continue` outside a loop.
 pub const OUTSIDE_LOOP: &str = "E-LOOP-12";
 /// `break` followed by a label.
@@ -114,3 +122,7 @@ pub const CONSTANT_CONDITION: &str = "W-BOOL-1";
 pub const UNUSED_VALUE: &str = "W-DECL-2";
 /// A value computed without effect, then dropped.
 pub const DROPPED_VALUE: &str = "W-DO-1";
+/// Code after a statement that never completes.
+pub const NEVER_RUNS: &str = "W-DO-2";
+/// `break` with a value in a `loop` used as a statement: the value is dropped.
+pub const DROPPED_BREAK_VALUE: &str = "W-LOOP-1";

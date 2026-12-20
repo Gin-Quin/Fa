@@ -9,7 +9,7 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 1. **One shape per meaning.** `a += 1` is an assignment of `a + 1`. `a == b` is a chain of one comparison. A group `(a)` disappears. The lowering never sees two forms of the same thing.
 2. **Every name is an identifier.** A use of a value holds a `LocalId`, a call holds a `FunctionId` or a built-in. No later stage looks a name up.
 3. **Every expression has its type**, and every arithmetic operation says whether its result can overflow.
-4. **No dead code.** A block holds no statement after one that never completes (`return`, `break`, `continue`, a `loop` without `break`, an `if` whose two blocks never complete). The checker checks such a statement, then leaves it out.
+4. **No dead code.** A block holds no statement after one that never completes by its kind (`return`, `break`, `continue`, a `loop` without `break`, an `if` or a `do` whose blocks never complete). The checker checks such a statement, warns `W-DO-2` on the first one of the block, then leaves it out.
 5. **A program with an error has no checked program.** The lowering never has to doubt its input.
 6. **Bounded depth.** No block and no expression nests deeper than `MAXIMUM_DEPTH` (256). A chain of operands, of comparisons or of `else if` counts one level per link, as the checked program nests it: `n` operands are `n − 1` levels, and the operands one more. Code beyond the bound gets `E-LIMIT-1`, which asks to split it. Every later stage walks the checked program with plain recursion and relies on this bound, and the checker respects it in its own walk.
 
@@ -64,7 +64,7 @@ Decided by Fable on 2026-12-20. Each of these narrows the language for now, and 
 - **`console.log()` without argument writes an empty line**, as in JavaScript. The documentation does not say it.
 - **A declaration cannot take a name of the [prelude](../documentation/architecture/modules.md#prelude)** (`console`, `Integer`, `Math`, …). The documentation allows it with a warning. Level 0 refuses it with `E-LEVEL-1`, so that `console.log` and the written types always mean the prelude. Shadowing arrives with the name lookup of level 2.
 - **A top-level value used above its declaration is refused with `E-LEVEL-1`.** The documentation initializes module values in the order of their dependencies, which level 2 brings.
-- **Only a `loop` without `break` never completes.** The documentation gives it the type `Never` and says nothing of `while true`, which completes.
+- **Only a `loop` without `break` never completes.** The documentation gives it the type `Never` and says nothing of `while true`, which completes: the code after a `while true` is kept, and the code after a `loop` without `break` warns `W-DO-2`.
 - **A function whose body never completes has no result**: its inferred type is `Void`. `Never` arrives at level 1.
 - **`return` takes no value in a function that gives none**, not even a call without result: `return console.log(text)` is refused like `return 1`. The documentation says that `return` has no value there.
 - **A name marked with `@` or `#` is refused where the checker meets it**, at its declaration and at its uses. Under a refused construct nothing is visited, as for any refusal: a function whose parameter is marked is refused once, at the parameter.
@@ -84,8 +84,8 @@ The checker first reads the signature of every top-level function, so that a cal
 | `check.rs` | The entry point, the state shared by all bodies (functions, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers included), and the checked program at the end. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
-| `statements.rs` | Blocks, declarations, assignments, loops, `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked and left out. |
-| `expressions.rs` | The type, the interval, the condition and the effects of each expression, the type each arithmetic result is checked against, whether an integer fits the type expected, the facts through `and`, `or` and a chain of comparisons, and `if`, as a statement or as a value, in one walk. |
+| `statements.rs` | Blocks, declarations, assignments, loops (a `loop` as a statement or as a value), `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked, warned about and left out. |
+| `expressions.rs` | The type, the interval, the condition and the effects of each expression, the type each arithmetic result is checked against, whether an integer fits the type expected, the facts through `and`, `or` and a chain of comparisons, `if`, as a statement or as a value, in one walk, the join of the values of several ways, and `do` blocks. |
 | `scopes.rs` | The state of one body: locals, scopes, the facts at the point reached, the rule of its `return`, the number of loops around the code. |
 | `facts.rs` | The facts of section 6: the value that each place names, the interval of each value and the bounds stated between two values, conditions, and the operations learn, prove, write and join, the two outcomes of a condition and what a loop keeps from one rehearsal to the next. |
 | `intervals.rs` | Interval arithmetic and the overflow verdict of each operation against a range. |
@@ -101,7 +101,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 
 | Code | Condition | Origin |
 | --- | --- | --- |
-| `E-LEVEL-1` | A construct of a later level; the message names it and its level. This includes a name starting with `@` or `#`, a `self` parameter, a declaration that takes a name of the prelude, a name of the prelude of a later level, a name of the prelude used as a value (level 0 only calls `console.log` and `console.error`), `break` followed by a value, and a top-level value used above its declaration or in a function. | Architecture rule 5 |
+| `E-LEVEL-1` | A construct of a later level; the message names it and its level. This includes a name starting with `@` or `#`, a `self` parameter, a declaration that takes a name of the prelude, a name of the prelude of a later level, a name of the prelude used as a value (level 0 only calls `console.log` and `console.error`), and a top-level value used above its declaration or in a function. | Architecture rule 5 |
 | `E-LIMIT-1` | Code that nests deeper than `MAXIMUM_DEPTH` (rule 6): “This code nests deeper than 256 levels: split it into smaller parts”, followed, inside a chain of inferred results, by “or write the result type of `f`”. Reported once per file. | New |
 | `E-BOOL-1` | A condition, or an operand of `not`, `and`, `or`, that is not a `Boolean`. | Documented |
 | `E-CMP-1` | `==`, `!=` or a comparison between two types. | Documented |
@@ -117,11 +117,15 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-DECL-3` | An assignment to a `let`, a parameter or a function. | Documented |
 | `E-DECL-9` | A value without type (`Void`) given a name, or `Void` written as the type of a value. | Documented |
 | `E-DECL-10` | A declaration without a value. | Documented |
+| `E-DO-1` | A `do` block without a value where a value is wanted. | Documented |
 | `E-DO-2` | `return` at the top level. | Documented |
 | `E-ERR-3` | An operation can throw `DivisionByZero` or `ArithmeticError` and nothing handles it. | Documented |
 | `E-IF-1` | An `if` used as a value without `else`. | Documented |
 | `E-IF-3` | A branch without a value where the other one has one. | Documented |
 | `E-LOOP-3` | A second name in a `for` over a range. A range has no index. | Decided |
+| `E-LOOP-6` | A `for` or a `while` used as a value. | Documented |
+| `E-LOOP-7` | `break` with a value in a `for` or a `while`. | Documented |
+| `E-LOOP-11` | `break` without a value in a `loop` used as a value. | Documented |
 | `E-LOOP-12` | `break` or `continue` outside a loop. | Documented |
 | `E-LOOP-14` | `break` followed by a name that is not a value, a function nor a name of the prelude: a label. | Documented |
 | `E-NUM-7` | An integer literal outside −2^63 to 2^63 − 1. | Documented |
@@ -147,6 +151,8 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `W-BOOL-1` | A condition of `if`, `while`, `assert`, `where` or `ensures` that the facts decide, a literal `true` or `false` included ([section 5.2](#52-facts-in-branches)). | Documented |
 | `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_`. A top-level value is a module value, never reported. | Documented |
 | `W-DO-1` | A value computed without effect, then dropped: an expression statement, or the end of a block whose value is dropped. | Documented |
+| `W-DO-2` | The first statement of a block after one that never completes by its kind: it never runs. | Documented |
+| `W-LOOP-1` | `break` with a value in a `loop` used as a statement: the value is computed, then dropped. | Documented |
 
 "Documented" means the code of the previous implementation's registry, for a condition the documentation states. The parser reports the lexical codes (`E-LEX-*`, `E-NUM-1` to `E-NUM-5`, `E-STR-1` to `E-STR-6`, `E-DECL-8`) itself.
 
@@ -418,7 +424,45 @@ The design is [section 6.5](#65-loops). The documentation is [`for`](../document
 - **An empty range.** Check the body as code never reached. There is no written condition to warn about.
 - **Rehearsals.** Walk the same code as on the last pass, silently.
 
-**Still missing.** Iteration over collections, strings and iterators, patterns, range values, slicing, `is in` and `break` with a value.
+**Still missing.** Iteration over collections, strings and iterators, patterns, range values, slicing and `is in`.
+
+### 5.11 `do` blocks and `loop` as a value
+
+The documentation is [`do`](../documentation/control-flow/do.md), [`loop` as an expression](../documentation/control-flow/loops.md#loop-as-an-expression), [`break` and `continue`](../documentation/control-flow/loops.md#break-and-continue) and [`if` as an expression](../documentation/control-flow/conditionals.md#if-as-an-expression).
+
+**Accepted.**
+
+| Construct | Rule |
+| --- | --- |
+| `do { … }` | An expression whose value is the value of its block, with its type and its interval. It is part of the body around it: its own scope, the facts that flow in and out, and `return`, `break`, `continue` acting on the function or the loop around. The expected type goes down to its last expression, as for a branch. Used as a statement, its value is not wanted, and its own statements warn. |
+| `let x = do { let a = 1 }`, `let y = do { }` | `E-DO-1`: a value is wanted where the block gives none. |
+| `loop { … }` used as a value | Its type is the join of the values of its `break`s, by the rule and the code of the branches of an `if`: each is checked against the expected type when there is one, a literal adapts to the others, two overlapping integer types are `E-IF-2`. Its interval is the join of their intervals. |
+| `break value` | Gives the value of the innermost `loop`. Without a value in a `loop` used as a value: `E-LOOP-11`. With a value in a `for` or a `while`: `E-LOOP-7`. In a `loop` used as a statement: `W-LOOP-1`, the value is computed, then dropped. |
+| `for` or `while` used as a value | `E-LOOP-6`: they may run zero times. |
+| A `loop` used as a value without any `break` | It never completes, like an `if` whose two branches leave: `Checker::completing` refuses it where a value is needed, with `E-LEVEL-1` (“a value that never exists (`Never`)”), until `Never` arrives. |
+| The first statement after one that never completes by its kind | `W-DO-2`, once per block, “This code never runs”. Nothing when the statement before it has an error, and nothing in a rehearsal. Code that only the facts never reach (after `if false`, after an `assert` that always fails) gets `W-BOOL-1` on its cause instead. |
+
+**The checked program.** `ExpressionKind::Do` holds the `Block`. `ExpressionKind::Loop` holds the body: a `loop` used as a statement is a `Statement::Expression` of type `Void`, so there is one representation of a `loop`. `Statement::Break` holds an optional value. The [lowering](lowering.md#4-statements) writes the statements of a `do` in place, then its result into its destination, and gives a loop value a local that each `break` assigns ([example](../packages/lowering/tests/programs/loop_value.ir)).
+
+**Decided by Fable on 2026-12-20.**
+
+- **A `do` block is an expression whose value is the value of its block.** One new kind of expression, and nothing else new.
+- **`E-DO-1`** for a `do` without a value where a value is wanted.
+- **The lowering writes the statements of the block in place**, then its result into the destination it was given: no temporary of its own, no new IR.
+- **`W-DO-2` for code that is never reached by its kind**, once per block, and still checked then left out (rule 4).
+- **Only `loop` is a value** (`E-LOOP-6` for `for` and `while`).
+- **One representation of a `loop` and of a `break`.** The type of a loop value is the join of its `break` values, as for the branches of an `if`.
+- **A loop value is declared before the loop without a value**, as an `if` value, and each `break` assigns it before leaving. A declaration receives it directly.
+- **A rehearsal of a loop and its last walk take the same path**: the values of the `break`s are joined again at each pass.
+
+**Decided while building it.**
+
+- **A `loop` at the end of a block is a statement**, as the documentation says of a block that ends with a loop: `do { loop { break 1 } }` has no value. A `loop` is a value where an expression is expected: after `=`, as an operand, after `return`, as the body of a function written as an expression.
+- **A `do` hands its place down as it is**: as an operand, its arithmetic is an intermediate result, exactly as written in place. A `do` used as a statement counts as an effect, like an `if`, so that only its own statements warn `W-DO-1`.
+- **Every `break` checked counts in the type of the loop**, one that is never reached included, as every branch of an `if` does. A join that fails reports at the first `break` value of the join and keeps the type joined before.
+- **A `loop` used as a statement keeps its nesting**: it is checked as a statement, one level for its block, as before this slice. A loop value nests one level more, as any expression.
+
+**Still missing.** `Never` as a written type, a call that never returns and a jump used as an operand (`1 + return`) keep their `E-LEVEL-1` until slice 5b. `start do`, `provide` and `throw` stay at their levels.
 
 ### 5.12 Integer division, remainder and power
 

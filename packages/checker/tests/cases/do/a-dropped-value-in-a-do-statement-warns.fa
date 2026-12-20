@@ -1,0 +1,9 @@
+let total = 1
+do {
+	console.log(total)
+	total + 1 -- warning: W-DO-1
+}
+do {
+	console.log(total)
+}
+do { }

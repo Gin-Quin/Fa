@@ -1,0 +1,23 @@
+mutable step = 0
+let fromDo = loop {
+	step += 1
+	do {
+		let doubled = step * 2
+		if doubled > 4 {
+			break doubled
+		}
+	}
+}
+let fromIf = loop {
+	step += 1
+	let label = if step > 5 {
+		break "done at {step}"
+	} else {
+		"step {step}"
+	}
+	console.log(label)
+}
+console.log(fromDo, fromIf)
+-- prints: step 4
+-- prints: step 5
+-- prints: 6 done at 6

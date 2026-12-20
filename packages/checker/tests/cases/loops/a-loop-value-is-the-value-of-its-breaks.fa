@@ -1,0 +1,68 @@
+function root = (target: Integer): Integer => {
+	mutable candidate = 1
+	let found = loop {
+		if candidate * candidate >= target {
+			break candidate
+		}
+		candidate += 1
+	}
+	return found
+}
+function sign = (value: Integer): String => loop {
+	if value < 0 {
+		break "negative"
+	}
+	break "positive"
+}
+function digit = (start: Integer): Integer<min = 0, max = 9> => {
+	mutable value = start
+	let found = loop {
+		if value >= 0 and value <= 9 {
+			break value
+		}
+		value = value - 10
+		if value < -100 {
+			break 0
+		}
+	}
+	return found
+}
+function expected = (start: Int8): Integer<min = 0, max = 9> => {
+	let small: Integer<min = 0, max = 9> = loop {
+		if start == 1 {
+			break 3
+		}
+		break start -- error: E-NUM-14
+	}
+	return small
+}
+function adapts = (level: Int8): Int8 => {
+	let value = loop {
+		if level > 0 {
+			break 0
+		}
+		break level
+	}
+	return value
+}
+function overlap = (first: Int8, second: UInt8) => {
+	let value = loop {
+		if first > 0 {
+			break first -- error: E-IF-2
+		}
+		break second
+	}
+	console.log(value)
+}
+function mixed = (flag: Boolean) => {
+	let value = loop {
+		if flag {
+			break 1 -- error: E-LEVEL-1
+		}
+		break "one"
+	}
+	console.log(value)
+}
+console.log(root(50), sign(1), digit(25), expected(1), adapts(1))
+overlap(1, 2)
+mixed(true)

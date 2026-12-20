@@ -238,6 +238,31 @@ fn deep_code_under_the_limit_is_accepted() {
 	assert_accepted(&nested_blocks(124, "console.log(1)"));
 }
 
+/// `do` blocks and loops nest until the checker or the parser refuses them, without
+/// overflowing the stack: a loop value nests four levels with its `break`.
+#[test]
+fn do_blocks_and_loop_values_nest_down_to_what_the_parser_accepts() {
+	for (start, open, middle, close) in [
+		("let x = ", "do {\n", "1", "\n}"),
+		("", "do {\n", "console.log(1)", "\n}"),
+		("let x = ", "loop {\nbreak ", "1", "\n}"),
+		("", "loop {\n", "break", "\n}"),
+	] {
+		let deepest = (1..=MAXIMUM_DEPTH)
+			.filter(|&count| {
+				let (open, close) = (open.repeat(count), close.repeat(count));
+				let source = format!("{start}{open}{middle}{close}\n");
+				let tree = fa_parser::parse(&source);
+				!tree.has_errors() && check(&tree, Target::JavaScript).program.is_some()
+			})
+			.max();
+		assert!(
+			deepest.is_some_and(|deepest| deepest >= 63),
+			"{open:?}: {deepest:?}"
+		);
+	}
+}
+
 fn nested_counters(before_inner: &str) {
 	let source = format!(
 		"function skip = (): Boolean => false\n{}{}",

@@ -1,7 +1,0 @@
--- brief: → `0 / 2`
-for i in 0..3 {
-do { if i == 1 { continue } }
-console.log(i)
-}
--- prints: 0
--- prints: 2

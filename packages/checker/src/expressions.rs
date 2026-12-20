@@ -137,7 +137,7 @@ impl Value {
 		Some(self.origin?.plus(constant?))
 	}
 
-	fn with(mut self, interval: Option<Interval>, effects: Effects) -> Self {
+	pub fn with(mut self, interval: Option<Interval>, effects: Effects) -> Self {
 		self.interval = interval;
 		self.effects = effects;
 		self
@@ -191,6 +191,45 @@ pub struct BlockValue {
 	pub value_type: Type,
 	pub interval: Option<Interval>,
 	pub effects: Effects,
+}
+
+/// What a join reads of one way to a value: a branch of an `if`, the value of a `break`.
+#[derive(Clone, Copy)]
+pub struct Way {
+	/// `None` for a way that never completes: it adds nothing.
+	value_type: Option<Type>,
+	interval: Option<Interval>,
+	/// A literal, or an `if` whose values are: it adapts to the other ways.
+	is_literal: bool,
+	span: SourceSpan,
+}
+
+impl Way {
+	fn of_branch(branch: &BlockValue, span: SourceSpan) -> Way {
+		Way {
+			value_type: branch.effects.completes.then_some(branch.value_type),
+			interval: branch.interval,
+			is_literal: branch.block.result.as_deref().is_none_or(is_literal),
+			span,
+		}
+	}
+
+	pub fn of_value(value: &Value) -> Way {
+		Way {
+			value_type: Some(value.value_type()),
+			interval: value.interval,
+			is_literal: is_literal(&value.expression),
+			span: value.span(),
+		}
+	}
+
+	pub fn value_type(&self) -> Type {
+		self.value_type.unwrap_or(Type::Void)
+	}
+
+	pub fn interval(&self) -> Option<Interval> {
+		self.interval
+	}
 }
 
 /// What the place of an expression does with its value.
@@ -373,7 +412,9 @@ impl<'tree> Checker<'tree> {
 			let fits = match (expected, value.value_type()) {
 				// An exact offset in a clause can exceed even its own type.
 				(Type::Integer(expected), Type::Integer(_)) => {
-					self.fits(&value.expression, value.interval, expected, body.offsets)
+					let is_literal = matches!(value.expression.kind, ExpressionKind::Integer(_));
+					let interval = known(value.interval, value.value_type());
+					self.fits(value.span(), is_literal, interval, expected, body.offsets)
 				}
 				_ if value.value_type() == expected => true,
 				_ => {
@@ -393,11 +434,11 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 		}
-		if matches!(wants, Wants::Result(_))
-			&& value.effects.completes
-			&& !is_void
-			&& !matches!(value.expression.kind, ExpressionKind::If { .. })
-		{
+		let hands_down = matches!(
+			value.expression.kind,
+			ExpressionKind::If { .. } | ExpressionKind::Do(_) | ExpressionKind::Loop { .. }
+		);
+		if matches!(wants, Wants::Result(_)) && value.effects.completes && !is_void && !hands_down {
 			let returned = value.saved(&mut body.facts);
 			self.prove_guarantees(body, Some(returned), value.span());
 		}
@@ -405,22 +446,22 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Whether an integer value goes where `expected` is: its interval must be inside the range.
-	/// `rule` chooses the advice: a clause holds no test.
+	/// A literal of one value is named by that value. `rule` chooses the advice: a clause holds
+	/// no test.
 	fn fits(
 		&mut self,
-		expression: &Expression,
-		interval: Option<Interval>,
+		span: SourceSpan,
+		is_literal: bool,
+		interval: Interval,
 		expected: IntegerType,
 		rule: OffsetRule,
 	) -> bool {
-		let interval = known(interval, expression.value_type);
 		let range = Interval::of(expected);
 		if range.contains(interval) {
 			return true;
 		}
-		let span = expression.span;
-		let (code, subject, [be, fit, exceed]) = match expression.kind {
-			ExpressionKind::Integer(value) => (
+		let (code, subject, [be, fit, exceed]) = match interval.minimum {
+			value if is_literal && value == interval.maximum => (
 				codes::LITERAL_DOES_NOT_FIT,
 				value.to_string(),
 				["is", "doesn't fit", "exceeds"],
@@ -499,6 +540,10 @@ impl<'tree> Checker<'tree> {
 			View::Logic { operator, operands } => self.logic(body, operator, operands, span),
 			View::Call { callee, arguments } => self.call(body, index, callee, arguments),
 			View::If { .. } => self.if_expression(body, index, wants),
+			View::Do(block) => self.do_block(body, block, span, wants),
+			View::Loop(loop_body) => {
+				statements::loop_expression(self, body, loop_body, span, wants)
+			}
 			view => self.simple(view, span),
 		}
 	}
@@ -543,6 +588,14 @@ impl<'tree> Checker<'tree> {
 			View::Later(later, _) => later,
 			View::Access(_) => later("a field or a method used as a value", 1),
 			View::Function { .. } => later("a function declared inside a block", 2),
+			View::For(_) | View::While { .. } => {
+				self.error(
+					codes::LOOP_WITHOUT_VALUE,
+					"A `for` or a `while` may run zero times, so it has no value: use a `loop` and `break` with the value",
+					span,
+				);
+				return None;
+			}
 			_ => later("a statement used as a value", 1),
 		};
 		self.later(refusal, span);
@@ -1201,6 +1254,31 @@ impl<'tree> Checker<'tree> {
 		(Some(condition), when_true, when_false)
 	}
 
+	/// A `do` block, part of the body around it: its value is the value of its block, which
+	/// gets what the place of the `do` wants.
+	fn do_block(
+		&mut self,
+		body: &mut Body<'tree>,
+		block: usize,
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
+		let block = statements::block(self, body, block, wants)?;
+		let wants_value = !matches!(wants, Wants::Discard | Wants::Any);
+		if wants_value && block.effects.completes && block.value_type == Type::Void {
+			self.error(
+				codes::DO_WITHOUT_VALUE,
+				"This `do` block gives no value: end it with the expression that gives it",
+				span,
+			);
+			return None;
+		}
+		// like an `if`, a `do` that drops its value is a statement, whose own code warns
+		let effects = Effects::effect(block.effects.breaks, block.effects.completes);
+		let kind = ExpressionKind::Do(block.block);
+		Some(Value::new(kind, block.value_type, span).with(block.interval, effects))
+	}
+
 	/// An `if`, as a statement or as a value: `wants` says which. An `else if` chain is
 	/// checked link by link, without recursion, but each link nests one level deeper.
 	fn if_expression(
@@ -1301,8 +1379,15 @@ impl<'tree> Checker<'tree> {
 				else_branch = Some(inner.into_block());
 			}
 			let (condition, then_branch) = (condition?, then_branch?);
-			let branches = (&then_branch, else_branch.as_ref());
-			let (value_type, interval) = self.join(branches, then_body, else_body, wants)?;
+			let (value_type, interval) = match (&else_branch, else_body) {
+				(Some(else_branch), Some(else_body)) => {
+					let then_way = Way::of_branch(&then_branch, self.span(then_body));
+					let else_way = Way::of_branch(else_branch, self.span(else_body));
+					let joined = self.join(then_way, else_way, wants)?;
+					(joined.value_type(), joined.interval)
+				}
+				_ => (Type::Void, None),
+			};
 			let else_effects = else_branch.as_ref().map(|branch| branch.effects);
 			let effects = Effects::effect(
 				then_branch.effects.breaks || else_effects.is_some_and(|effects| effects.breaks),
@@ -1323,75 +1408,67 @@ impl<'tree> Checker<'tree> {
 		value
 	}
 
-	/// The type and the interval of an `if`, from the values of the branches that complete.
-	fn join(
-		&mut self,
-		(then_branch, else_branch): (&BlockValue, Option<&BlockValue>),
-		then_body: usize,
-		else_body: Option<usize>,
-		wants: Wants,
-	) -> Option<(Type, Option<Interval>)> {
-		let (Some(else_branch), Some(else_body)) = (else_branch, else_body) else {
-			return Some((Type::Void, None));
-		};
-		let completing =
-			|branch: &BlockValue| branch.effects.completes.then_some(branch.value_type);
-		match (completing(then_branch), completing(else_branch)) {
-			(Some(first), Some(second)) if first == second => {
-				let interval = then_branch
-					.interval
-					.zip(else_branch.interval)
-					.map(|(first, second)| first.hull(second));
-				Some((first, interval))
+	/// The type and the interval of the values of two ways, from those that complete: the
+	/// branches of an `if`, or the `break`s of a `loop` one after the other.
+	pub fn join(&mut self, first: Way, second: Way, wants: Wants) -> Option<Way> {
+		let span = SourceSpan::new(first.span.start, second.span.end);
+		let (value_type, interval) = match (first.value_type, second.value_type) {
+			(Some(first_type), Some(second_type)) if first_type == second_type => {
+				let interval = first.interval.zip(second.interval);
+				(
+					first.value_type,
+					interval.map(|(first, second)| first.hull(second)),
+				)
 			}
-			(Some(value_type), None) => Some((value_type, then_branch.interval)),
-			(None, Some(value_type)) => Some((value_type, else_branch.interval)),
-			(None, None) => Some((Type::Void, None)),
-			(Some(Type::Void), Some(_)) => self.branch_without_value(then_body),
-			(Some(_), Some(Type::Void)) => self.branch_without_value(else_body),
-			(Some(Type::Integer(first)), Some(Type::Integer(second))) => {
-				let branches = [(then_branch, second), (else_branch, first)];
-				let integer = self.join_integers(branches, wants, then_body, else_body)?;
-				let interval = known(then_branch.interval, then_branch.value_type)
-					.hull(known(else_branch.interval, else_branch.value_type));
-				Some((Type::Integer(integer), Some(interval)))
+			(_, None) => (first.value_type, first.interval),
+			(None, _) => (second.value_type, second.interval),
+			(Some(Type::Void), _) => return self.way_without_value(first.span),
+			(_, Some(Type::Void)) => return self.way_without_value(second.span),
+			(Some(Type::Integer(first_type)), Some(Type::Integer(second_type))) => {
+				let ways = [(first, second_type), (second, first_type)];
+				let integer = self.join_integers(ways, wants, span)?;
+				let interval = known(first.interval, Type::Integer(first_type))
+					.hull(known(second.interval, Type::Integer(second_type)));
+				(Some(Type::Integer(integer)), Some(interval))
 			}
-			(Some(_), Some(_)) => {
-				let span = SourceSpan::new(self.span(then_body).start, self.span(else_body).end);
+			_ => {
 				self.later(later("a union of two types", 1), span);
-				None
+				return None;
 			}
-		}
+		};
+		Some(Way {
+			value_type,
+			interval: value_type.and(interval),
+			is_literal: first.is_literal && second.is_literal,
+			span,
+		})
 	}
 
-	/// The type of an `if` whose branches give two integer types: the type expected, or else
-	/// the type of the branch that is not a literal, which the literal must fit. Each branch
-	/// comes with the type of the other one.
+	/// The type of two ways that give two integer types: the type expected, or else the type of
+	/// the way that is not a literal, which the literal must fit. Each way comes with the type of
+	/// the other one.
 	fn join_integers(
 		&mut self,
-		branches: [(&BlockValue, IntegerType); 2],
+		ways: [(Way, IntegerType); 2],
 		wants: Wants,
-		then_body: usize,
-		else_body: usize,
+		span: SourceSpan,
 	) -> Option<IntegerType> {
 		if let Wants::Type(Type::Integer(expected)) = wants.value() {
 			return Some(expected);
 		}
-		for (branch, other) in branches {
-			if let Some(literal) = &branch.block.result
-				&& is_literal(literal)
-			{
-				let fits = self.fits(literal, branch.interval, other, OffsetRule::Checked);
+		for (way, other) in ways {
+			if way.is_literal {
+				let interval = known(way.interval, way.value_type());
+				let fits = self.fits(way.span, true, interval, other, OffsetRule::Checked);
 				return fits.then_some(other);
 			}
 		}
-		let [(_, second), (_, first)] = branches;
-		let span = SourceSpan::new(self.span(then_body).start, self.span(else_body).end);
+		let [(_, second), (_, first)] = ways;
 		if Interval::of(first).is_disjoint(Interval::of(second)) {
 			self.later(later("a union of two types", 1), span);
 		} else {
 			let message = format!(
-				"The branches give {} and {}, whose ranges overlap: write the type of the value",
+				"The values are {} and {}, whose ranges overlap: write the type of the value",
 				self.describe(Type::Integer(first)),
 				self.describe(Type::Integer(second))
 			);
@@ -1400,8 +1477,7 @@ impl<'tree> Checker<'tree> {
 		None
 	}
 
-	fn branch_without_value(&mut self, branch: usize) -> Option<(Type, Option<Interval>)> {
-		let span = self.span(branch);
+	fn way_without_value(&mut self, span: SourceSpan) -> Option<Way> {
 		self.error(
 			codes::BRANCH_WITHOUT_VALUE,
 			"This branch gives no value, but the other one does: end it with a value",

@@ -232,7 +232,11 @@ fn only_the_guarded_increment_can_skip_its_check() {
 	let Statement::While { body: guarded, .. } = &statements[1] else {
 		panic!("not a while");
 	};
-	let Statement::Loop { body: unguarded } = &statements[3] else {
+	let Statement::Expression(Expression {
+		kind: ExpressionKind::Loop { body: unguarded },
+		..
+	}) = &statements[3]
+	else {
 		panic!("not a loop");
 	};
 	for (body, expected) in [
@@ -257,7 +261,11 @@ fn a_break_never_reached_does_not_end_the_loop() {
 	let program = program("loop {\n\tcontinue\n\tbreak\n}\nconsole.log(2)\n");
 	let statements = &program.entry.block.statements;
 	assert_eq!(statements.len(), 1);
-	let Statement::Loop { body } = &statements[0] else {
+	let Statement::Expression(Expression {
+		kind: ExpressionKind::Loop { body },
+		..
+	}) = &statements[0]
+	else {
 		panic!("not a loop: {statements:?}");
 	};
 	assert!(matches!(body.statements.as_slice(), [Statement::Continue]));

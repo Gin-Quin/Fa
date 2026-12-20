@@ -1,0 +1,7 @@
+mutable i = 0
+let r = loop {
+	i += 1
+	if i > 3 {
+		break -- error: E-LOOP-11
+	}
+}

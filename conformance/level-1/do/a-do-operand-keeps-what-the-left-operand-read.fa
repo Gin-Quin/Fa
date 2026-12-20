@@ -1,0 +1,20 @@
+mutable count = 1
+let total = count + do {
+	count = 10
+	console.log(count)
+	count * 2
+}
+console.log(total, count)
+let before = do {
+	console.log("first")
+	1
+} + do {
+	console.log("second")
+	2
+}
+console.log(before)
+-- prints: 10
+-- prints: 21 10
+-- prints: first
+-- prints: second
+-- prints: 3

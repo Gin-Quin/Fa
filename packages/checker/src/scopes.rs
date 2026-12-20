@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use fa_parser::SourceSpan;
 
 use crate::checked::{LocalId, Type};
+use crate::expressions::{Wants, Way};
 use crate::facts::{Condition, Facts, LoopFacts, Side};
 use crate::intervals::Interval;
 
@@ -40,10 +41,36 @@ pub enum ReturnRule {
 	NotWritten,
 }
 
-#[derive(Clone, Default)]
+/// What a `break` of the innermost loop does with a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BreakValue {
+	/// A `for` or a `while`, which may run zero times, has no value.
+	Refused,
+	/// A `loop` used as a statement drops it.
+	Dropped,
+	/// A `loop` used as a value gives it, where `Wants` says.
+	Given(Wants),
+}
+
+/// The ways out of the innermost loop body: its facts, and the join of the values of its
+/// `break`s so far.
+#[derive(Clone)]
 pub struct Jumps {
 	pub breaks: Option<Facts>,
 	pub continues: Option<Facts>,
+	pub break_value: BreakValue,
+	pub value: Option<Way>,
+}
+
+impl Jumps {
+	pub fn new(break_value: BreakValue) -> Self {
+		Jumps {
+			breaks: None,
+			continues: None,
+			break_value,
+			value: None,
+		}
+	}
 }
 
 /// All the loops in one outermost loop share a pass. A function called for its

@@ -1,8 +1,0 @@
-mutable candidate = 1
-loop {
-	candidate += 1
-	break candidate -- error: E-LEVEL-1
-}
-let root = loop { -- error: E-LEVEL-1
-	break
-}

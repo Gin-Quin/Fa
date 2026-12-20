@@ -1,0 +1,21 @@
+function store = (value: Integer) => {
+	let checked = do {
+		if value < 0 or value > 255 {
+			return
+		}
+		value + 0
+	}
+	let narrowed: UInt8 = value
+	let sum: UInt8 = checked
+	console.log(narrowed, sum)
+}
+function count = (start: Int8): Int8 => {
+	mutable value: Integer = start
+	do {
+		value = 5
+	}
+	let five: Integer<min = 5, max = 5> = value
+	return five
+}
+store(3)
+console.log(count(1))

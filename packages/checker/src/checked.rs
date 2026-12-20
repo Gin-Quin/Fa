@@ -202,11 +202,9 @@ pub enum Statement {
 		condition: Expression,
 		body: Block,
 	},
-	Loop {
-		body: Block,
-	},
-	/// Leaves the innermost loop.
-	Break,
+	/// Leaves the innermost loop. A `loop` used as a value takes the value; one used as a
+	/// statement drops it.
+	Break(Option<Expression>),
 	/// Starts the next round of the innermost loop.
 	Continue,
 	Return(Option<Expression>),
@@ -284,6 +282,13 @@ pub enum ExpressionKind {
 		condition: Box<Expression>,
 		then_block: Block,
 		else_block: Option<Block>,
+	},
+	/// A `do` block: its statements, then its result, which is its value.
+	Do(Block),
+	/// Repeats its body until a `break`, whose value is the value of the loop. A `loop` used as
+	/// a statement has the type `Void`.
+	Loop {
+		body: Block,
 	},
 }
 

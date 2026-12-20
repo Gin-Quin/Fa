@@ -1,7 +1,7 @@
 function first = (): Integer => {
 	for i in 7.. {
 		return i
-		continue
+		continue -- warning: W-DO-2
 	}
 }
 console.log(first())

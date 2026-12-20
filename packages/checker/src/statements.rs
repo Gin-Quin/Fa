@@ -6,13 +6,14 @@ use fa_parser::nodes::CompoundOperator;
 
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	ArithmeticOperator, Block, Body as CheckedBody, IntegerBase, LocalId, Range, Statement, Type,
+	ArithmeticOperator, Block, Body as CheckedBody, ExpressionKind, IntegerBase, LocalId, Range,
+	Statement, Type,
 };
 use crate::codes;
-use crate::expressions::{BlockValue, ConditionOf, Effects, Value, Wants};
+use crate::expressions::{BlockValue, ConditionOf, Effects, Value, Wants, Way};
 use crate::facts::{Condition, Facts, Side};
 use crate::intervals::Interval;
-use crate::scopes::{Body, Jumps, LocalKind, ReturnRule, gather};
+use crate::scopes::{Body, BreakValue, Jumps, LocalKind, ReturnRule, gather};
 use crate::syntax::{self, View, later};
 
 /// A checked statement, and what running it may do.
@@ -110,13 +111,28 @@ fn statements_of<'tree>(
 	// the work of each statement is in its own function, so that this frame, on the stack once
 	// per level of nesting, stays small
 	let mut is_valid = true;
+	let mut warned = false;
 	for &index in leading {
+		warn_never_runs(checker, index, &result, &mut warned);
 		is_valid &= run(checker, body, index, &mut result);
 	}
 	if let Some((_, last)) = tail {
+		warn_never_runs(checker, last, &result, &mut warned);
 		is_valid &= end_with(checker, body, last, wants, &mut result);
 	}
 	is_valid.then_some(result)
+}
+
+/// The first statement after one that never completes by its kind warns, once per block.
+fn warn_never_runs(checker: &mut Checker, index: usize, block: &BlockValue, warned: &mut bool) {
+	if !block.effects.completes && !std::mem::replace(warned, true) {
+		let span = checker.span(index);
+		checker.warning(
+			codes::NEVER_RUNS,
+			"This code never runs: the statement before it never completes",
+			span,
+		);
+	}
 }
 
 /// Checks a statement and appends it to the block, unless the block never reaches it.
@@ -186,10 +202,10 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 		View::While {
 			condition,
 			body: loop_body,
-		} => loop_statement(checker, body, Repetition::While(condition), loop_body),
-		View::Loop(loop_body) => loop_statement(checker, body, Repetition::Forever, loop_body),
-		View::Break(label) => jump(checker, body, span, true, label),
-		View::Continue => jump(checker, body, span, false, None),
+		} => while_statement(checker, body, condition, loop_body),
+		View::Loop(loop_body) => loop_statement(checker, body, span, loop_body),
+		View::Break(value) => break_statement(checker, body, span, value),
+		View::Continue => continue_statement(checker, body, span),
 		View::Return(value) => return_statement(checker, body, span, value),
 		View::Assert(condition) => assertion(checker, body, span, condition),
 		View::Function { name, .. } => {
@@ -222,15 +238,37 @@ fn expression_statement<'tree>(
 	Some((Statement::Expression(value.expression), value.effects))
 }
 
-enum Repetition {
-	Forever,
+enum Repetition<'counter> {
+	Forever(BreakValue),
 	While(usize),
-	For {
-		local: LocalId,
-		range: Box<Range>,
-		end: Option<Side>,
-		effects: Effects,
-	},
+	For(&'counter Counter),
+}
+
+/// The counter of a `for` and its range, read before the loop.
+struct Counter {
+	local: LocalId,
+	range: Box<Range>,
+	end: Option<Side>,
+	effects: Effects,
+}
+
+/// The condition of a loop, if any, its body, and the join of the values of its `break`s.
+type Pass = (Option<Value>, BlockValue, Option<Way>);
+
+fn while_statement<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	condition: usize,
+	loop_body: usize,
+) -> Checked {
+	let (condition, block, _) = repeat(checker, body, &Repetition::While(condition), loop_body)?;
+	let condition = condition?;
+	let effects = condition.effects.then(AN_EFFECT);
+	let statement = Statement::While {
+		condition: condition.expression,
+		body: block.block,
+	};
+	Some((statement, effects))
 }
 
 fn for_statement<'tree>(
@@ -239,10 +277,21 @@ fn for_statement<'tree>(
 	range: syntax::ForRange,
 ) -> Checked {
 	body.open_scope();
-	let result = match counter(checker, body, &range) {
-		Some(repetition) => loop_statement(checker, body, repetition, range.body),
-		None => None,
-	};
+	let result = counter(checker, body, &range).and_then(|counter| {
+		let (_, block, _) = repeat(checker, body, &Repetition::For(&counter), range.body)?;
+		// like a `loop`, a range without an end completes only through a `break`
+		let completes = counter.range.end.is_some() || block.effects.breaks;
+		let statement = Statement::For {
+			local: counter.local,
+			range: counter.range,
+			body_completes: block.effects.completes,
+			body: block.block,
+		};
+		Some((
+			statement,
+			counter.effects.then(Effects::effect(false, completes)),
+		))
+	});
 	body.close_scope();
 	result
 }
@@ -252,7 +301,7 @@ fn counter<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
 	range: &syntax::ForRange,
-) -> Option<Repetition> {
+) -> Option<Counter> {
 	let Some(start) = range.start else {
 		checker.error(
 			codes::MISSING_START,
@@ -288,7 +337,7 @@ fn counter<'tree>(
 	};
 	body.facts
 		.declare(local, Interval::bounds(checker.target), start.side());
-	Some(Repetition::For {
+	Some(Counter {
 		local,
 		effects: start
 			.effects
@@ -303,19 +352,53 @@ fn counter<'tree>(
 	})
 }
 
-/// Rehearse the outermost loop until its facts stabilize. Only the loop decisions
-/// survive a rehearsal. Inner loops take part in the same pass, even in a condition.
+/// A `loop` used as a statement, which drops its value. It nests like a `while`, one level for
+/// its block.
 fn loop_statement<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
-	repetition: Repetition,
+	span: fa_parser::SourceSpan,
 	loop_body: usize,
 ) -> Checked {
+	let value = loop_expression(checker, body, loop_body, span, Wants::Discard)?;
+	Some((Statement::Expression(value.expression), value.effects))
+}
+
+/// A `loop`, as a statement or as a value: `wants` says which. Its value is the join of the
+/// values of its `break`s, and without a `break` it never completes.
+pub fn loop_expression<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	loop_body: usize,
+	span: fa_parser::SourceSpan,
+	wants: Wants,
+) -> Option<Value> {
+	let break_value = match wants {
+		Wants::Discard => BreakValue::Dropped,
+		wants => BreakValue::Given(wants),
+	};
+	let repetition = Repetition::Forever(break_value);
+	let (_, block, value) = repeat(checker, body, &repetition, loop_body)?;
+	let effects = Effects::effect(false, block.effects.breaks);
+	let kind = ExpressionKind::Loop { body: block.block };
+	let value_type = value.map_or(Type::Void, |value| value.value_type());
+	let interval = value.and_then(|value| value.interval());
+	Some(Value::new(kind, value_type, span).with(interval, effects))
+}
+
+/// Rehearse the outermost loop until its facts stabilize. Only the loop decisions
+/// survive a rehearsal. Inner loops take part in the same pass, even in a condition.
+fn repeat<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	repetition: &Repetition,
+	loop_body: usize,
+) -> Option<Pass> {
 	let outermost = !checker.loops.is_walking();
 	if outermost {
-		rehearse(checker, body, &repetition, loop_body);
+		rehearse(checker, body, repetition, loop_body);
 	}
-	let result = loop_pass(checker, body, &repetition, loop_body);
+	let result = loop_pass(checker, body, repetition, loop_body);
 	if outermost {
 		assert!(
 			!checker.loops.changed,
@@ -323,7 +406,7 @@ fn loop_statement<'tree>(
 		);
 		checker.loops.found.clear();
 	}
-	repetition.checked(result?)
+	result
 }
 
 fn rehearse<'tree>(
@@ -343,39 +426,11 @@ fn rehearse<'tree>(
 	checker.loops.rehearsing = false;
 }
 
-impl Repetition {
-	fn checked(self, (condition, block): (Option<Value>, BlockValue)) -> Checked {
-		let body = block.block;
-		let breaks = block.effects.breaks;
+impl Repetition<'_> {
+	fn break_value(&self) -> BreakValue {
 		match self {
-			// a `loop` completes only through a `break` that its body reaches
-			Self::Forever => Some((Statement::Loop { body }, Effects::effect(false, breaks))),
-			Self::While(_) => {
-				let condition = condition?;
-				let effects = condition.effects.then(AN_EFFECT);
-				let statement = Statement::While {
-					condition: condition.expression,
-					body,
-				};
-				Some((statement, effects))
-			}
-			Self::For {
-				local,
-				range,
-				effects,
-				..
-			} => {
-				// like a `loop`, a range without an end completes only through a `break`
-				let completes = range.end.is_some() || breaks;
-				let statement = Statement::For {
-					local,
-					range,
-					body_completes: block.effects.completes,
-					body,
-				};
-				let effects = effects.then(Effects::effect(false, completes));
-				Some((statement, effects))
-			}
+			Self::Forever(break_value) => *break_value,
+			_ => BreakValue::Refused,
 		}
 	}
 
@@ -387,12 +442,12 @@ impl Repetition {
 	) -> Option<(Option<Value>, Facts)> {
 		let (condition, enter, exit) = match self {
 			Self::While(index) => checker.condition(body, *index, ConditionOf::While),
-			Self::For {
+			Self::For(Counter {
 				local,
 				range,
 				end: Some(end),
 				..
-			} => {
+			}) => {
 				let maximum = if range.inclusive { 0 } else { -1 };
 				let test = Condition::at_most(body.facts.read(*local)?, *end, maximum);
 				let (enter, exit) = body.facts.outcomes(&test);
@@ -411,9 +466,9 @@ impl Repetition {
 	/// The last included value leaves the loop. Overflow stops the program, so it
 	/// contributes neither to the exit nor to the next round.
 	fn advance(&self, checker: &Checker, facts: &mut Facts, exit: &mut Facts) -> Option<()> {
-		let Self::For {
+		let Self::For(Counter {
 			local, range, end, ..
-		} = self
+		}) = self
 		else {
 			return Some(());
 		};
@@ -443,13 +498,13 @@ fn loop_pass<'tree>(
 	body: &mut Body<'tree>,
 	repetition: &Repetition,
 	loop_body: usize,
-) -> Option<(Option<Value>, BlockValue)> {
+) -> Option<Pass> {
 	let found = checker.loops.found.entry(loop_body).or_default();
 	found.apply(&mut body.facts);
 	let start = body.facts.clone();
 	let (condition, mut exit) = repetition.test(checker, body)?;
 	// A jump in the condition belongs to the enclosing loop.
-	let enclosing = body.jumps.replace(Jumps::default());
+	let enclosing = body.jumps.replace(Jumps::new(repetition.break_value()));
 	let block = block(checker, body, loop_body, Wants::Discard);
 	let jumps = std::mem::replace(&mut body.jumps, enclosing)?;
 	body.rejoin(jumps.continues);
@@ -458,7 +513,7 @@ fn loop_pass<'tree>(
 	body.rejoin(jumps.breaks);
 	let found = checker.loops.found.get_mut(&loop_body)?;
 	checker.loops.changed |= found.update(&start, &back);
-	Some((condition, block?))
+	Some((condition, block?, jumps.value))
 }
 
 const AN_EFFECT: Effects = Effects::effect(false, true);
@@ -640,54 +695,110 @@ fn assigned_local<'tree>(
 	None
 }
 
-/// `break` or `continue`.
-fn jump<'tree>(
+/// `break`, with or without a value, leaves the innermost loop: a `loop` used as a value
+/// takes its value.
+fn break_statement<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
 	span: fa_parser::SourceSpan,
-	is_break: bool,
-	label: Option<usize>,
+	value: Option<usize>,
 ) -> Checked {
-	let keyword = if is_break { "break" } else { "continue" };
-	let Some(jumps) = &mut body.jumps else {
+	let break_value = innermost_loop(checker, body, span, "break")?;
+	if value.is_some_and(|value| is_label(checker, body, value)) {
+		checker.error(
+			codes::LABELED_BREAK,
+			"Loops have no labels: `break` leaves the innermost loop. To leave several loops, put them in a function and `return`",
+			span,
+		);
+		return None;
+	}
+	let value = match (value, break_value) {
+		(Some(_), BreakValue::Refused) => {
+			checker.error(
+				codes::BREAK_VALUE_OUTSIDE_LOOP_VALUE,
+				"A `for` or a `while` has no value, so its `break` takes none: remove the value, or use a `loop`",
+				span,
+			);
+			return None;
+		}
+		(Some(value), BreakValue::Dropped) => {
+			let value = checker.operand(body, value, Wants::Discard)?;
+			checker.warning(
+				codes::DROPPED_BREAK_VALUE,
+				"This `loop` is a statement, so the value of its `break` is dropped: use the loop as a value, or remove the value",
+				value.span(),
+			);
+			Some(value)
+		}
+		(Some(value), BreakValue::Given(wants)) => {
+			let value = checker.operand(body, value, wants)?;
+			let jumps = body.jumps.as_mut()?;
+			let way = Way::of_value(&value);
+			jumps.value = Some(match jumps.value {
+				Some(joined) => checker.join(joined, way, wants)?,
+				None => way,
+			});
+			Some(value)
+		}
+		(None, BreakValue::Given(_)) => {
+			checker.error(
+				codes::BREAK_WITHOUT_VALUE,
+				"This `loop` is used as a value, so its `break` gives one: write the value after `break`",
+				span,
+			);
+			return None;
+		}
+		(None, _) => None,
+	};
+	let jumps = body.jumps.as_mut()?;
+	gather(&mut jumps.breaks, body.facts.clone());
+	body.facts.never_reached();
+	let effects = value.as_ref().map_or(Effects::NONE, |value| value.effects);
+	let statement = Statement::Break(value.map(|value| value.expression));
+	Some((statement, effects.then(Effects::effect(true, false))))
+}
+
+/// `continue` starts the next round of the innermost loop.
+fn continue_statement<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	span: fa_parser::SourceSpan,
+) -> Checked {
+	innermost_loop(checker, body, span, "continue")?;
+	let jumps = body.jumps.as_mut()?;
+	gather(&mut jumps.continues, body.facts.clone());
+	body.facts.never_reached();
+	Some((Statement::Continue, Effects::effect(false, false)))
+}
+
+/// What a `break` of the innermost loop does with a value, or an error outside a loop.
+fn innermost_loop(
+	checker: &mut Checker,
+	body: &Body,
+	span: fa_parser::SourceSpan,
+	keyword: &str,
+) -> Option<BreakValue> {
+	let break_value = body.jumps.as_ref().map(|jumps| jumps.break_value);
+	if break_value.is_none() {
 		checker.error(
 			codes::OUTSIDE_LOOP,
 			format!("`{keyword}` is only valid inside a loop: use `return` to leave a function"),
 			span,
 		);
-		return None;
-	};
-	if let Some(label) = label {
-		let is_label = match syntax::view(checker.tree, label) {
-			View::Name(name) => {
-				let text = checker.text(name);
-				body.lookup(text).is_none()
-					&& checker.function_named(text).is_none()
-					&& checker.top_level_value(text).is_none()
-					&& crate::check::prelude_level(text).is_none()
-			}
-			_ => false,
-		};
-		if is_label {
-			checker.error(
-				codes::LABELED_BREAK,
-				"Loops have no labels: `break` leaves the innermost loop. To leave several loops, put them in a function and `return`",
-				span,
-			);
-		} else {
-			checker.later(later("`break` with a value", 1), span);
-		}
-		return None;
 	}
-	let (statement, ways) = if is_break {
-		(Statement::Break, &mut jumps.breaks)
-	} else {
-		(Statement::Continue, &mut jumps.continues)
+	break_value
+}
+
+/// Whether the name after `break` names nothing that is a value: then it is a label.
+fn is_label(checker: &Checker, body: &Body, index: usize) -> bool {
+	let View::Name(name) = syntax::view(checker.tree, index) else {
+		return false;
 	};
-	gather(ways, body.facts.clone());
-	body.facts.never_reached();
-	let effects = Effects::effect(is_break, false);
-	Some((statement, effects))
+	let text = checker.text(name);
+	body.lookup(text).is_none()
+		&& checker.function_named(text).is_none()
+		&& checker.top_level_value(text).is_none()
+		&& crate::check::prelude_level(text).is_none()
 }
 
 /// `assert condition`: it stops the program when its condition is false, so the code after it

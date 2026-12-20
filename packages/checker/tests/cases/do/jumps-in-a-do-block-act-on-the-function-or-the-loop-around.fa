@@ -1,0 +1,27 @@
+function firstAbove = (limit: Integer): Integer => {
+	mutable candidate = 0
+	loop {
+		candidate += 1
+		let doubled = do {
+			if candidate > limit {
+				return candidate
+			}
+			if candidate == 2 {
+				continue
+			}
+			if candidate == 100 {
+				break
+			}
+			candidate * 2
+		}
+		console.log(doubled)
+	}
+	return 0
+}
+console.log(firstAbove(3))
+do {
+	return -- error: E-DO-2
+}
+do {
+	break -- error: E-LOOP-12
+}

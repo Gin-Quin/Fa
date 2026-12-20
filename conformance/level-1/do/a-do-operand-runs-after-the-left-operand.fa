@@ -1,11 +1,10 @@
--- brief: → `a / b / 3` (evaluation order kept by the JS lowering)
 function f = (): Integer => {
-console.log("a")
-1
+	console.log("a")
+	1
 }
 let x = f() + do {
-console.log("b")
-2
+	console.log("b")
+	2
 }
 console.log(x)
 -- prints: a

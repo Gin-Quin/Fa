@@ -31,6 +31,7 @@ pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
 					.as_ref()
 					.is_some_and(|block| block_writes(block, local))
 		}
+		Do(block) | Loop { body: block } => block_writes(block, local),
 	}
 }
 
@@ -44,6 +45,7 @@ pub(super) fn block_writes(block: &Block, local: LocalId) -> bool {
 		Declare { value, .. }
 		| Expression(value)
 		| Return(Some(value))
+		| Break(Some(value))
 		| Assert {
 			condition: value, ..
 		} => writes(value, local),
@@ -53,8 +55,7 @@ pub(super) fn block_writes(block: &Block, local: LocalId) -> bool {
 				|| block_writes(body, local)
 		}
 		While { condition, body } => writes(condition, local) || block_writes(body, local),
-		Loop { body } => block_writes(body, local),
-		Break | Continue | Return(None) => false,
+		Break(None) | Continue | Return(None) => false,
 	}) || block
 		.result
 		.as_ref()

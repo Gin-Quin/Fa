@@ -14,11 +14,20 @@ fn validated(path: &Path, target: Target, golden: bool) -> Option<String> {
 }
 
 /// The text of the lowered program, which must be valid and read back as itself. A source
-/// with a syntax error is never lowered, as in the driver.
+/// with a syntax error is never lowered, as in the driver. An example reports only the
+/// diagnostics it announces, like `-- warning: W-DO-2`.
 fn lowered(source: &str, file: &str, target: Target, golden: bool) -> Option<String> {
 	let tree = parse(source);
 	let checked = check(&tree, target);
-	if golden && let Some(diagnostic) = tree.diagnostics.iter().chain(&checked.diagnostics).next() {
+	let announced = fa_conformance::expectations(&tree)
+		.map(|expectations| expectations.diagnostics)
+		.unwrap_or_default();
+	let is_announced = |diagnostic: &&fa_parser::Diagnostic| {
+		let code = diagnostic.code.unwrap_or_default();
+		announced.iter().any(|expected| expected.code == code)
+	};
+	let mut reported = tree.diagnostics.iter().chain(&checked.diagnostics);
+	if golden && let Some(diagnostic) = reported.find(|diagnostic| !is_announced(diagnostic)) {
 		panic!("{file} ({target:?}): {diagnostic:?}");
 	}
 	if tree.has_errors() {

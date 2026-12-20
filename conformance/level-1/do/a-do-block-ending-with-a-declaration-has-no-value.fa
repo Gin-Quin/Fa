@@ -1,0 +1,3 @@
+let x = do { -- error: E-DO-1
+	let a = 1
+}

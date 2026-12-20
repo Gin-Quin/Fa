@@ -1,0 +1,20 @@
+function root = (target: Integer): Integer => {
+	mutable candidate = 1
+	let found = loop {
+		if candidate * candidate >= target {
+			break candidate
+		}
+		candidate += 1
+	}
+	return found
+}
+function steps = (limit: Integer): Integer => {
+	mutable count = 0
+	return 100 + loop {
+		count += 1
+		if count >= limit {
+			break count * 2
+		}
+	}
+}
+console.log(root(50), steps(3))

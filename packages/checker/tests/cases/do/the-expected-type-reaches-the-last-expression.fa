@@ -1,0 +1,16 @@
+function fill = (level: Int8): UInt8 => {
+	let filled: UInt8 = do {
+		console.log("filling")
+		200
+	}
+	let refused: UInt8 = do {
+		300 -- error: E-NUM-6
+	}
+	let unknown: UInt8 = do {
+		level -- error: E-NUM-14
+	}
+	return do {
+		filled
+	}
+}
+console.log(fill(1))

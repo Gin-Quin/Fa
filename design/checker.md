@@ -289,20 +289,22 @@ The documentation gives the rules: [range analysis](../documentation/values/numb
 
 ### 6.1 One form of fact
 
-A fact is a **bound**: `a − b <= k`, where `a` and `b` are each a place or zero, and `k` is a constant. The checker stores nothing else about integers and Booleans.
+A **value** is what a place holds at one moment: an integer or a Boolean, which never changes. A **place** names a value plus a constant, and a write makes it name another one. A fact is a **bound** between two values: `a − b <= k`, where `a` and `b` are each a value or zero, and `k` is a constant. The checker stores nothing else about integers and Booleans.
 
 | The source says | The facts hold |
 | --- | --- |
 | `x <= 9` | `x − 0 <= 9` |
 | `x >= 0` | `0 − x <= 0` |
 | `i < n` | `i − n <= −1` |
-| `j == i + 1` | `j − i <= 1` and `i − j <= −1` |
+| `let j = i + 1`, computed exactly | Nothing new: `j` names the value of `i`, plus 1 |
 | `ready`, a `Boolean` | `0 − ready <= −1`: a Boolean is 0 or 1 |
 | The type `Int8` | `x − 0 <= 127` and `0 − x <= 128` |
 
-- **The interval of a place is its two bounds against zero.** The range of a type, the narrowing by a comparison and a relation between two values are one mechanism.
+- **The interval of a value is its two bounds against zero.** The range of a type, the narrowing by a comparison and a relation between two values are one mechanism.
 - **The negation of a bound is a bound**: `not (a − b <= k)` is `b − a <= −k − 1`. The two branches of a test learn the same kind of fact.
 - **Bounds add up along a chain**: `i − n <= −1` and `n − 0 <= 10` give `i − 0 <= 9`. The tightest bound of each pair is the answer. A chain that gives `a − a < 0` says that the code is never reached.
+- **A copy and an exact offset cost nothing.** After `let j = i + 1`, every fact about `i` is a fact about `j`, and `i += 1` makes `i` name its old value plus 1. Only a test, a clause, a meeting of two paths and the start of a loop state a bound.
+- **A write forgets nothing.** The place names a new value. What was known of the old one stays true, for the places that still name it and for the chains through it: after `let j = i + 1`, a write of `i` leaves `j` with everything it knew.
 
 What a bound cannot say stays out until the slice that needs it: a value excluded from the middle of an interval (`divisor != 0`), the members of a union, the presence of an optional, a test kept as written. Each is a set beside the bounds, with the same four operations.
 
@@ -314,8 +316,8 @@ What a bound cannot say stays out until the slice that needs it: a value exclude
 | --- | --- | --- |
 | **Learn** | Add a bound, with everything the chains now give. | A branch of `if` or `while`, the code after `assert`, a declaration or an assignment (the place equals its value), the `where` clauses at the start of a body, the `ensures` clauses after a call. |
 | **Prove** | Answer whether a bound always holds, never holds, or is unknown. Nothing changes. | The overflow of an operation, a value where a type is expected, a condition already decided, a `where` clause at a call, an `ensures` clause at a `return`. |
-| **Forget** | A place is written: its bounds are those of its type again. | An assignment. Later, a call that `mutates`. |
-| **Join** | Two paths meet: each pair keeps the larger of its two tightest bounds, and the result is closed again (section 5.5). A path never reached does not count. | The end of an `if`, the start of a loop, the code after a `break`. |
+| **Forget** | A place is written: it names a new value, known by the range of its type. | An assignment of a value that is not a place plus a constant. Later, a call that `mutates`. |
+| **Join** | Two paths meet: a bound that one path states is kept when the other proves it, at the larger of their two tightest bounds ([section 6.9](#69-storage-and-cost)). A path never reached does not count. | The end of an `if`, the start of a loop, the code after a `break`. |
 
 A question that the facts leave unknown has the answer its rule gives, and the facts do not choose it: a compile error for a `where` or an `ensures`, a check at run time for an overflow, and later the `IndexError` path for an index.
 
@@ -323,14 +325,14 @@ A question that the facts leave unknown has the answer its rule gives, and the f
 
 | Expression | Besides its type |
 | --- | --- |
-| An integer | Its interval, as since level 0. When its value is a place plus a constant computed exactly (`i`, `i + 1`), that place and that constant too. |
+| An integer | Its interval, as since level 0. When it is a place plus a constant computed exactly (`i`, `i + 1`), the value that the place names and the constant too. |
 | A Boolean | Its **condition**: the bounds of a comparison, `not`, `and`, `or` of conditions, or else the bound “it is 1” on its own value, which decides a literal and says nothing of a call or of a comparison of strings. |
 
-A comparison is one or two bounds: `a == b` is `a − b <= 0 and b − a <= 0`, and `a != b` is its negation. A side that is not a place plus a constant counts by its interval.
+A comparison is one or two bounds: `a == b` is `a − b <= 0 and b − a <= 0`, and `a != b` is its negation. A side that is not a value plus a constant counts by its interval.
 
 The facts of the two outcomes of a condition come from **one visit** of its tree. For `left and right`, the right side is read with the facts of `left` true, the outcome true is the one of the right side, and the outcome false joins the two ways to be false. `or` is the mirror, and `not` exchanges the outcomes. The same visit checks the code of the right side, so `i >= 0 and i + 1 < length` proves its addition.
 
-A value read from a place remembers how many times the place was written. Used after another write (`x < { x = 5; 10 }`), it counts by its interval only. This counter is the "value identity" of the proposal: nothing else follows a value.
+An expression read from a place keeps the value it read. A later write changes what the place names and not that value: `x < { x = 5; 10 }` compares the old value with 10. This is the "value identity" of the proposal.
 
 ### 6.4 The flow in a body
 
@@ -339,14 +341,16 @@ The body being checked holds the facts at the point reached. Checking a statemen
 | Construct | Facts |
 | --- | --- |
 | A parameter, the result of a call | The range of its type. |
-| `let`, `mutable`, an assignment | Forget the place, then learn that it equals its value. `x += 1` moves every bound of `x` by one. |
+| `let`, `mutable`, an assignment | The place names the value of the expression: the same value plus a constant for a copy or an exact offset (`x += 1` included), a new value with the interval of the expression otherwise. |
 | `if` | The condition gives two sets of facts. Each block starts with its own, and their ends are joined. |
 | `return`, `break`, `continue`, a `loop` without `break` | The code after it is not reached, so the join after an early exit keeps the other path alone. |
 | A condition with an outcome never reached | The warning `W-BOOL-1`. The block of that outcome is still checked, as code that is never reached: a condition in it warns no second time, and its end does not count where the paths join. |
 
 ### 6.5 Loops
 
-The start of a loop joins the facts that enter it with those of the end of its body and of each `continue`. A bound that is weaker on the way back is **dropped**: only the type and the chains of the bounds kept bound it, and it never returns for that loop. This repeats until no bound drops. The code after the loop joins the facts of every `break` and, for a `while`, of its condition false.
+The start of a loop joins the facts that enter it with those of the end of its body and of each `continue`. A place that a way back **rewrites** (it names another value, or another constant, than at the start) names at the start a new value, the same for every round. That value starts with what the entrance knows: its interval, and for each **candidate** pair, the tightest bound that the entrance gives between the place and another place. A pair is a candidate when a chain of stated bounds links its two places at the entrance or on a way back. A bound that is weaker on the way back is **dropped**: only the type and the chains of the bounds kept bound it, and it never returns for that loop. This repeats until nothing changes: no place newly rewritten, no new candidate, no bound dropped. The code after the loop joins the facts of every `break` and, for a `while`, of its condition false.
+
+A place that no way back rewrites keeps its value, and so everything known of it: a loop needs no rule for what it does not write. With `mutable i = 0` and `while i < n { i += 1 }` on `n: Integer<min = 0>`, `i` is rewritten, the way back links it to `n`, and the entrance gives `i − n <= 0` from its intervals: the way back keeps it, and the loop ends with `i == n`.
 
 The checker rehearses an outermost loop in passes. Each pass starts with a copy of the body at the entrance and walks the loop once, inner loops included. Each loop starts without the bounds it has dropped so far. The checker joins the end of the body with the `continue` paths before comparing with the start. A bound weakens in that join exactly when it weakens on some way back.
 
@@ -380,7 +384,29 @@ Nothing new. A clause leaves no trace in the checked program, and a predicate is
 
 ### 6.9 Storage and cost
 
-The bounds against zero are one interval per place. The bounds between two places are kept only when they say more than the two intervals do, each closed with the others as it is learned. An `if` copies the facts and joins them, which costs the number of places of the body, and learns again each pair kept, each in a time that grows with the pairs stored. The first measure on a body of 10,000 values decides whether a branch must record its changes only.
+**The measure.** The first storage kept the set of bounds closed: every chain was stored as its last bound was learned. A body of 1,000 values that are each another one plus a constant, each tested against a limit, took 40 seconds to check, and the set grows with the square of the values related. The storage below replaces it. It is the one of the proposal: "store sparse edges per body, query requested pairs on demand".
+
+**What the facts hold**, for the path being checked:
+
+| Part | Content |
+| --- | --- |
+| A place | The value it names, a constant, and the range of its type. |
+| A value | Its interval, kept tight: learning a bound moves the ends of the intervals along the stated bounds until nothing moves. |
+| The stated bounds | For a pair of values, the tightest bound stated between them, when it says more than their two intervals. |
+
+A value has a number that no other value of the body takes, on any path, so that two paths that meet never confuse two values.
+
+**Prove** searches. The tightest `a − b` is the smaller of what the two intervals give and of the shortest chain of stated bounds from `a` to `b`. A question costs the bounds linked to its values, and a body states few: a copy and an offset state none.
+
+**Join.** Two paths meet with three rules.
+
+1. A place that names the same value and the same constant on both paths keeps them. Any other place names a **new value**, whose interval holds the two it replaces.
+2. A bound between two values that both paths know is kept when both paths prove it. Stated the same on both, it stays as it is. Stated on one, or differently, it becomes the larger of the two tightest bounds, each found by a search.
+3. A new value is bound to the value of each other place of both paths, a new value included, when a chain of stated bounds links the two on one path at least: by the larger of the two tightest bounds.
+
+A value that only one path knows goes away with its bounds. A relation that neither path states is not invented: after `if ready { a = 1; b = 1 } else { a = 2; b = 2 }`, `a` and `b` are each between 1 and 2 and nothing says that they are equal. The closed set of the documentation would know it, at the cost of every pair of values written in a branch.
+
+**Cost.** An `if` copies the facts and joins them, which costs the values and the bounds of the body, plus a search for each bound that differs and for each place rewritten. A write costs nothing. A chain of 10,000 tests `a < b`, `b < c` costs a search of the chain at each one, where the closed set stored 50 million bounds.
 
 ### 6.10 Slices
 
@@ -392,6 +418,7 @@ Each slice is one task and lands green. The relations between two places arrive 
 | Facts in loops | Section 6.5. |
 | `assert` | Learn its condition for the rest of the block. |
 | Relations | Bounds between two places, exact offsets, their join and their drop in a loop. A dense reference on small bodies checks every answer. |
+| Values | The storage of section 6.9: a place names a value plus a constant, the bounds are stored as stated and a question searches them. The same answers, at a cost that the body size bounds. |
 | Syntax of contracts | `where`, `ensures` and `predicate` in the parser and the formatter. |
 | Contracts | Section 6.7 for the functions of a file, on integers and Booleans. |
 

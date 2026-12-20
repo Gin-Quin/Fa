@@ -11,7 +11,7 @@ use std::thread;
 
 use fa_ir::{
 	BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Kind, Label, Location,
-	Operand, Overflow, Place, Program, Statement, Type, UnaryOperator, Value,
+	Member, Operand, Overflow, Place, Program, Statement, Type, UnaryOperator, Value,
 };
 
 const MAXIMUM_DEPTH: usize = 20_000;
@@ -153,7 +153,8 @@ impl<T> Drop for Metered<'_, T> {
 /// A value while the program runs. A string is shared by its holders, never copied.
 #[derive(Clone)]
 enum Datum<'run> {
-	Integer(i128),
+	/// Projection keeps the member for display only, and clears it in an integer place.
+	Integer(i128, Option<&'run Member>),
 	Float64(f64),
 	Boolean(bool),
 	Text(Rc<Metered<'run, String>>),
@@ -164,7 +165,7 @@ enum Datum<'run> {
 impl PartialEq for Datum<'_> {
 	fn eq(&self, other: &Self) -> bool {
 		match (self, other) {
-			(Self::Integer(left), Self::Integer(right)) => left == right,
+			(Self::Integer(left, _), Self::Integer(right, _)) => left == right,
 			(Self::Float64(left), Self::Float64(right)) => left == right,
 			(Self::Boolean(left), Self::Boolean(right)) => left == right,
 			(Self::Text(left), Self::Text(right)) => left.value == right.value,
@@ -193,7 +194,8 @@ impl PartialEq for Datum<'_> {
 impl Display for Datum<'_> {
 	fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
 		match self {
-			Datum::Integer(number) => number.fmt(formatter),
+			Datum::Integer(_, Some(member)) => formatter.write_str(&member.name),
+			Datum::Integer(number, None) => number.fmt(formatter),
 			Datum::Float64(number) => formatter.write_str(&float_text(*number)),
 			Datum::Boolean(boolean) => boolean.fmt(formatter),
 			Datum::Text(text) => formatter.write_str(&text.value),
@@ -254,7 +256,7 @@ impl fmt::Write for TextLength {
 impl Datum<'_> {
 	fn kind(&self) -> Kind {
 		match self {
-			Self::Integer(_) | Self::Float64(_) => Kind::Number,
+			Self::Integer(..) | Self::Float64(_) => Kind::Number,
 			Self::Boolean(_) => Kind::Boolean,
 			Self::Text(_) => Kind::String,
 			Self::Record(shape, _) => shape.kind().expect("record kind"),
@@ -293,7 +295,7 @@ impl Datum<'_> {
 
 	fn compare(&self, other: &Self, test: fn(Ordering) -> bool) -> bool {
 		let order = match (self, other) {
-			(Self::Integer(left), Self::Integer(right)) => left.partial_cmp(right),
+			(Self::Integer(left, _), Self::Integer(right, _)) => left.partial_cmp(right),
 			(Self::Float64(left), Self::Float64(right)) => left.partial_cmp(right),
 			(Self::Text(left), Self::Text(right)) => {
 				Some(left.value.encode_utf16().cmp(right.value.encode_utf16()))
@@ -364,7 +366,14 @@ impl<'run> Frame<'run, '_> {
 					}),
 				);
 			}
-			(Datum::Integer(number), Some(Type::Integer(range))) if range.contains(*number) => (),
+			(Datum::Integer(number, _), Some(Type::Integer(range))) if range.contains(*number) => {
+				return Ok(Datum::Integer(*number, None));
+			}
+			(Datum::Integer(number, _), Some(target))
+				if let Some(member) = target.member(*number) =>
+			{
+				return Ok(Datum::Integer(*number, Some(member)));
+			}
 			(Datum::Float64(_), Some(Type::Float64))
 			| (Datum::Boolean(_), Some(Type::Boolean))
 			| (Datum::Text(_), Some(Type::String))
@@ -491,7 +500,7 @@ impl<'run> Frame<'run, '_> {
 	/// Reading a place shares its value; reading a string constant creates a string.
 	fn read(&self, operand: &Operand) -> Result<Datum<'run>, i32> {
 		Ok(match operand {
-			Operand::Constant(Constant::Integer(number)) => Datum::Integer(*number),
+			Operand::Constant(Constant::Integer(number)) => Datum::Integer(*number, None),
 			Operand::Constant(Constant::Float64(number)) => Datum::Float64(number.value()),
 			Operand::Constant(Constant::Boolean(boolean)) => Datum::Boolean(*boolean),
 			Operand::Constant(Constant::None) => Datum::None,
@@ -595,10 +604,10 @@ impl<'run> Frame<'run, '_> {
 				operand,
 				overflow,
 			} => match (operator, self.read(operand)?) {
-				(Negate, Integer(value)) => self.integer_result(target, -value, overflow)?,
+				(Negate, Integer(value, _)) => self.integer_result(target, -value, overflow)?,
 				(Negate, Float64(value)) => Float64(-value),
 				(Not, Boolean(value)) => Boolean(!value),
-				(ToFloat, Integer(value)) => Float64(value as f64),
+				(ToFloat, Integer(value, _)) => Float64(value as f64),
 				(ToText, text @ Text(_)) => text,
 				(ToText, value) => self.to_text(&value)?,
 				_ => unreachable!("validated unary operation"),
@@ -625,7 +634,7 @@ impl<'run> Frame<'run, '_> {
 					(Subtract, Float64(left), Float64(right)) => Float64(left - right),
 					(Multiply, Float64(left), Float64(right)) => Float64(left * right),
 					(Divide, Float64(left), Float64(right)) => Float64(left / right),
-					(_, Integer(left), Integer(right)) => {
+					(_, Integer(left, _), Integer(right, _)) => {
 						let result = self.integer_operation(*operator, left, right, overflow)?;
 						self.integer_result(target, result, overflow)?
 					}
@@ -675,7 +684,7 @@ impl<'run> Frame<'run, '_> {
 		{
 			return Err(self.overflow(result, overflow));
 		}
-		self.project(Datum::Integer(result), target)
+		self.project(Datum::Integer(result, None), target)
 	}
 
 	fn overflow(&self, result: impl Display, overflow: &Overflow) -> i32 {

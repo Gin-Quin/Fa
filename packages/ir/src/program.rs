@@ -118,11 +118,27 @@ pub fn step(fields: &[Field], index: usize) -> String {
 	}
 }
 
+/// A named integer, in declaration order within its enumeration.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Member {
+	pub name: String,
+	pub value: i128,
+}
+
+/// The IR text and JavaScript lookup both omit the values when they are the positions.
+pub fn values_are_positions(members: &[Member]) -> bool {
+	members
+		.iter()
+		.enumerate()
+		.all(|(index, member)| member.value == index as i128)
+}
+
 /// A type is a tree: it prints without its program, and two types are equal when they are
 /// written alike.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
 	Integer(Range),
+	Enumeration(Vec<Member>),
 	Float64,
 	Boolean,
 	String,
@@ -138,7 +154,7 @@ pub enum Type {
 	Never,
 }
 
-/// The order of alternatives in a union. Integers and floats share one kind.
+/// The order of alternatives in a union. Integers, enumerations and floats share one kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
 	Number,
@@ -166,7 +182,7 @@ impl Record<'_> {
 impl Type {
 	pub fn kind(&self) -> Option<Kind> {
 		Some(match self {
-			Type::Integer(_) | Type::Float64 => Kind::Number,
+			Type::Integer(_) | Type::Enumeration(_) | Type::Float64 => Kind::Number,
 			Type::Boolean => Kind::Boolean,
 			Type::String => Kind::String,
 			Type::Record(fields) if is_tuple(field_names(fields)) => Kind::Tuple,
@@ -174,6 +190,14 @@ impl Type {
 			Type::None => Kind::None,
 			Type::Union(_) | Type::Void | Type::Never => return None,
 		})
+	}
+
+	/// The member named by an integer, if it belongs to this enumeration.
+	pub fn member(&self, value: i128) -> Option<&Member> {
+		let Type::Enumeration(members) = self else {
+			return None;
+		};
+		members.iter().find(|member| member.value == value)
 	}
 
 	/// Flatten and order the alternatives. Leave repeated kinds for ValidUnion.
@@ -306,7 +330,8 @@ impl Type {
 	/// Compare two alternatives of the same kind.
 	fn compatible(&self, other: &Type, accepts: fn(&Type, &Type) -> bool) -> bool {
 		match (self, other) {
-			(Type::Integer(_), Type::Integer(_)) => true,
+			(Type::Integer(_), Type::Integer(_) | Type::Enumeration(_))
+			| (Type::Enumeration(_), Type::Integer(_)) => true,
 			(Type::Record(expected), Type::Record(given)) => {
 				(!is_tuple(field_names(expected)) || expected.len() == given.len())
 					&& expected.iter().enumerate().all(|(index, field)| {

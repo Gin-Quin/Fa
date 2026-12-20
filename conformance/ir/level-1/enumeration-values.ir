@@ -1,0 +1,25 @@
+-- prints: blue true true false
+-- prints: 2 3
+-- prints: green 1 true
+file "main.fa"
+entry main
+
+function pass(color: Enum { red, green, blue }): Enum { red, green, blue } {
+	return color
+}
+
+function main(): Void {
+	local color: Enum { red, green, blue } = 2
+	local other: Enum { red, green, blue } = call pass(color)
+	local same: Boolean = equal(color, other)
+	local matches: Boolean = equal(2, color)
+	local different: Boolean = not_equal(color, 2)
+	call console.log(other, same, matches, different)
+	local number: Int53 = color
+	local next: Int53 = add(number, 1)
+	call console.log(number, next)
+	number = 1
+	color = number
+	local changed: Boolean = not_equal(color, other)
+	call console.log(color, number, changed)
+}

@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Enum { red, blue } = 0
+	local earlier: Boolean = less(x, x)
+}

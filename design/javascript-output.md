@@ -86,6 +86,8 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Integer `negate` without check | `0 - a` |
 | Float `multiply`, `divide`, `negate` | `a * b`, `a / b`, `-a` |
 | `to_float` | `a` (every supported integer is already an exact number) |
+| `local color: Enum { red, green } = 1` | `const color = 1;` |
+| `is(value, Enum { red, green })` | `typeof value === "number"` |
 | `none`, a union value | `undefined`, the value itself |
 | `is(value, String)`, `is(value, Int53)`, `is(value, Boolean)` | `typeof value === "string"`, `typeof value === "number"`, `typeof value === "boolean"` |
 | `is(value, None)` | `value === undefined` |
@@ -100,7 +102,8 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `less`, `less_or_equal`, `greater`, `greater_or_equal` | `a < b`, `a <= b`, `a > b`, `a >= b` |
 | `not` | `!a` |
 | `concatenate` | `a + b` |
-| `to_text` on scalars and scalar unions | `String(a)`, or `a` for a string. A possible `none` first gives `a ?? "none"` |
+| `to_text` or a console argument on an enumeration | `["red", "green"][color]` or `{0: "pending", 1: "active", 9: "archived"}[status]` |
+| `to_text` on other scalars and scalar unions | `String(a)`, or `a` for a string. A possible `none` first gives `a ?? "none"` |
 | `to_text` or a console argument on a record | `` `{ x = ${point.x}, y = ${point.y} }` `` or `"{}"`, and `` `(${pair[0]}, ${$quote(pair[1])})` `` for a tuple |
 | `console.log`, `console.error` | `console.log(a, b)`, `console.error(a, b)`, or one template: see below |
 | An integer, a Boolean, a string constant | `42`, `-7`, `true`, `"text"` with the escapes of JavaScript. A null character before a digit is `\x00`, because strict code reads `\01` as an octal escape. |
@@ -159,7 +162,9 @@ function $quote(text) {
 
 **A float console argument uses `String(value)`.** This gives [the printed form of the IR](intermediate-representation.md#25-values), including `0` for `-0.0`. A joined template already makes this conversion.
 
-**A scalar union containing `None` outside a record uses `x ?? "none"`** in `to_text`, a console argument or a template, before the conversion its inner type needs. So `to_text` of an `Int53?` is `String(x ?? "none")`, a console argument of a `Float64?` is `String(x ?? "none")`, the one of a `String?` is `x ?? "none"`, and a part of a template is `${x ?? "none"}`. The constant `none` is the text `"none"` there. The rule that joins console arguments counts an optional string as a string. JavaScript refuses `??` beside `&&` or `||` without parentheses, so the printer ranks `??` below `||`: each one is in parentheses inside the other.
+**An enumeration prints by looking up its name.** The names form an array when the values are their positions, otherwise an object keyed by value. The same lookup appears in a template, including a record or tuple, as in `` `{ color = ${["red", "green"][item.color]} }` ``. An optional gives `color === undefined ? "none" : ["red", "green"][color]`. Beside a string, `typeof value === "number" ? ["red", "green"][value] : value` keeps a string like `"1"` out of the lookup.
+
+**A scalar union of integers, floats, Booleans or strings with `None` outside a record uses `x ?? "none"`** in `to_text`, a console argument or a template, before the conversion its inner type needs. So `to_text` of an `Int53?` is `String(x ?? "none")`, a console argument of a `Float64?` is `String(x ?? "none")`, the one of a `String?` is `x ?? "none"`, and a part of a template is `${x ?? "none"}`. The constant `none` is the text `"none"` there. The rule that joins console arguments counts an optional string as a string. JavaScript refuses `??` beside `&&` or `||` without parentheses, so the printer ranks `??` below `||`: each one is in parentheses inside the other.
 
 **The console is the console of the host.** On a terminal, Bun and Node color the numbers and the Booleans that `console.log` receives, and what `console.error` writes. This is the presentation of the host, not a part of the program: the text of a program is what a pipe receives, and the tests run without colors.
 
@@ -227,7 +232,7 @@ Decided by Fable on 2026-12-20.
 
 ### 3.5 Refused integers
 
-The generator accepts every integer type contained in `Int53`. It refuses a local, parameter, field or result whose range extends past either bound, and any constant outside `Int53`, wherever it occurs.
+The generator accepts every integer type contained in `Int53`. It refuses a local, parameter, field or result whose range extends past either bound, and any constant or enumeration member outside `Int53`, wherever it occurs.
 
 ## 4. Presentation
 
@@ -368,4 +373,11 @@ Decided by Fable on 2026-12-20.
 
 - **Use JavaScript values directly.** A number, Boolean or string uses `typeof`. The value `undefined` identifies `None`. A tuple and an object both have type `"object"`, so when both occur, `Array.isArray(value)` selects the tuple. Its negation selects the object if those are the only alternatives. With scalars too the object test is `typeof value === "object" && !Array.isArray(value)`.
 - **Guard record operations by kind.** The [sharing rule](#record-sharing) still decides when to copy. Equality reads the accepting record's fields for each shared kind. A scalar uses strict equality, preserving the rules for NaN and both zeros.
-- **Use the selected value's text.** A scalar union gives `String(value)` in `to_text` or `${value}` in a template. A possible `none` gives `value ?? "none"`. Records use their usual templates. Inside a record, a string beside a number gives `typeof item === "string" ? $quote(item) : item`. Both consoles and `to_text` use the same branches.
+- **Use the selected value's text.** A scalar union without an enumeration gives `String(value)` in `to_text` or `${value}` in a template. A possible `none` gives `value ?? "none"`. Records use their usual templates. Inside a record, a string beside a number gives `typeof item === "string" ? $quote(item) : item`. Both consoles and `to_text` use the same branches.
+
+### Enumerations
+
+Decided by Fable on 2026-12-20.
+
+- **Keep the underlying number.** Copies, `===`, `!==` and the number kind test apply directly. Every member must fit `Int53`.
+- **Write the lookup where the name is printed.** Both consoles and `to_text` use the same [printed form](#33-statements-and-values), including the usual branches for unions and absence. Sharing a single table per enumeration can wait for the work on sharing record templates.

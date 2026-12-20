@@ -54,7 +54,8 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 14 | Named unions | Tagged unions | |
 | 15 | Errors, part 1: `throw`, `throws`, `try`, `catch`, `do … catch` | Failure: handler blocks, exit 1 | |
 | 16 | Errors, part 2: built-in errors, unproven `//` `%%` `**`, narrowing conversions | Operations that throw | |
-| 17 | Enumerations | Enumeration values | |
+| 17a | Enumerations in the IR and the engines | `Type::Enumeration` with integer values | Implemented on 2026-12-20 in the [IR and interpreter](../intermediate-representation.md#enumerations) and [JavaScript](../javascript-output.md#enumerations) |
+| 17b | Enumerations in the checker and the lowering | Nothing | |
 | 18 | Arrays, part 1: literals, index, length, `get`, equality, printing | Values on the heap, bound checks | |
 | 19 | `for` over an array | Nothing: an index loop | |
 | 20 | Arrays, part 2: `push`, `pop`, `insert`, slicing, `while let` | Built-in array operations | |
@@ -76,10 +77,10 @@ The documentation leaves these open. Each one blocks the slice named, not the on
 | --- | --- |
 | Is the loop variable of a range a ranged type or an `Integer` with a fact? [Decided](../checker.md#510-for-over-a-range) on 2026-12-20. An immutable `Integer` with bounds in the facts. | — |
 | The text of the other stops of this level. [Decided for slice 4](../checker.md#510-for-over-a-range) on 2026-12-20. An open range uses the ordinary integer overflow stop. [Decided for slice 7](../checker.md#512-integer-division-remainder-and-power) on 2026-12-20. Division, remainder and power use the same stop. | — |
-| Are the methods of built-in types (`push`, `toString()`, `isNaN()`, `wrappingAdd`) level 1, when methods are level 2? | 6c, 16, 17, 20, 22 |
+| Are the methods of built-in types (`push`, `toString()`, `isNaN()`, `wrappingAdd`) level 1, when methods are level 2? | 6c, 16, 17b, 20, 22 |
 | Where do `do`, `loop` as a value, `is in`, string operations, `BigInt` and `Percentage` belong? The level table does not name them. | 5, 22, 27 |
 | How does an error that leaves the program print? | 15 |
-| How do enumeration members, union members and built-in errors print? | 14, 16, 17 |
+| How do union members and built-in errors print? [Enumeration members](../intermediate-representation.md#enumerations) print their names. | 14, 16 |
 | What does an array do before ownership exists (level 3): copy on every store, or refuse what level 3 will refuse? | 18 to 20 |
 | Can an `Int64` above 2^53 pass as an `Integer` on JavaScript? | 25 |
 | Do default arguments belong to level 1 or 2? Two design notes disagree. | — |

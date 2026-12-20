@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Enum { %0 }
+}

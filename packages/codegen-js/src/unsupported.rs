@@ -84,6 +84,9 @@ fn outside_int53(value_type: &Type) -> bool {
 	match value_type {
 		Type::Union(types) => types.iter().any(outside_int53),
 		Type::Integer(range) => !Range::INT53.includes(*range),
+		Type::Enumeration(members) => members
+			.iter()
+			.any(|member| !Range::INT53.contains(member.value)),
 		Type::Record(fields) => fields.iter().any(|field| outside_int53(&field.value_type)),
 		_ => false,
 	}

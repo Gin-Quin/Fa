@@ -149,6 +149,18 @@ fn ranges_and_escapes_have_a_single_printed_spelling() {
 }
 
 #[test]
+fn enumeration_values_equal_to_their_positions_are_implicit() {
+	let program = parse(
+		r#"file "x" entry main function main(): Void {
+			local color: Enum { red = 0, green = 1 }
+		}"#,
+	)
+	.unwrap();
+	assert!(program.to_string().contains("Enum { red, green }"));
+	assert_eq!(parse(&program.to_string()).unwrap(), program);
+}
+
+#[test]
 fn an_unknown_operand_does_not_invent_a_type() {
 	let mut program = parse(
 		r#"file "x" entry main function main(): Void {

@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Enum { red } = 0
+	local sum: Int53 = add(x, 1)
+}

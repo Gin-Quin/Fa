@@ -1,0 +1,7 @@
+-- error: 6:32: expected "=", found "}"
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Enum { red = 1, blue }
+}

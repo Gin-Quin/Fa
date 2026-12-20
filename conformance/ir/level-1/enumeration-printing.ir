@@ -1,0 +1,31 @@
+-- prints: red
+-- prints: color = red
+-- prints: { color = red, size = 3 } (green, "text")
+-- prints: red red
+-- prints: none none
+-- prints: archived 9
+-- stderr: archived
+file "main.fa"
+entry main
+
+function show(value: Enum { red, green }?): Void {
+	local text: String = to_text(value)
+	call console.log(value, text)
+}
+
+function main(): Void {
+	local color: Enum { red, green } = 0
+	call console.log(color)
+	local %0: String = to_text(color)
+	local %1: String = concatenate("color = ", %0)
+	call console.log(%1)
+	local item: { color: Enum { red, green }, size: Int53 } = record(color, 3)
+	local pair: (Enum { red, green }, String) = record(1, "text")
+	call console.log(item, pair)
+	call show(color)
+	call show(none)
+	local status: Enum { pending = 0, active = 1, archived = 9 } = 9
+	local number: Int53 = status
+	call console.log(status, number)
+	call console.error(status)
+}

@@ -285,6 +285,20 @@ impl Printer<'_> {
 					.collect();
 				(format!("{{{}}}", fields.join(", ")), PRIMARY)
 			}
+			Expression::MemberName(members, value) => {
+				let index = self.expression(value, CONDITIONAL);
+				let names = if fa_ir::values_are_positions(members) {
+					let names: Vec<_> = members.iter().map(|member| quoted(&member.name)).collect();
+					format!("[{}]", names.join(", "))
+				} else {
+					let fields: Vec<_> = members
+						.iter()
+						.map(|member| property(&member.value.to_string(), quoted(&member.name)))
+						.collect();
+					format!("{{{}}}", fields.join(", "))
+				};
+				(format!("{names}[{index}]"), PRIMARY)
+			}
 			Expression::Integer(value) if *value < 0 => (value.to_string(), UNARY),
 			Expression::Integer(value) => (value.to_string(), PRIMARY),
 			Expression::Float64(value) if value.value().is_sign_negative() => {

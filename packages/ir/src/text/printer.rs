@@ -12,6 +12,20 @@ impl Display for Type {
 			Type::Void => output.write_str("Void"),
 			Type::Never => output.write_str("Never"),
 			Type::None => output.write_str("None"),
+			Type::Enumeration(members) => {
+				let pinned = !values_are_positions(members);
+				output.write_str("Enum {")?;
+				for (index, member) in members.iter().enumerate() {
+					if index > 0 {
+						output.write_str(",")?;
+					}
+					write!(output, " {}", member.name)?;
+					if pinned {
+						write!(output, " = {}", member.value)?;
+					}
+				}
+				output.write_str(" }")
+			}
 			Type::Record(fields) if is_tuple(field_names(fields)) => {
 				output.write_str("(")?;
 				for (index, field) in fields.iter().enumerate() {

@@ -1,0 +1,17 @@
+-- prints: true green { item = green }
+-- prints: false 1 { item = "1" }
+-- prints: false none { item = none }
+file "main.fa"
+entry main
+
+function show(value: Enum { red, green } | String | None): Void {
+	local named: Boolean = is(value, Enum { red, green })
+	local box: { item: Enum { red, green } | String | None } = record(value)
+	call console.log(named, value, box)
+}
+
+function main(): Void {
+	call show(1)
+	call show("1")
+	call show(none)
+}

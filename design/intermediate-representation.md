@@ -75,6 +75,7 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | Type | Text form | Values |
 | --- | --- | --- |
 | Integer | `Integer<minimum, maximum>` | The integers of the range, bounds included |
+| Enumeration | `Enum { red, green, blue }`, `Enum { pending = 0, active = 1, archived = 9 }` | The integers named by its members |
 | Float | `Float64` | IEEE 754 binary64 on every target |
 | Boolean | `Boolean` | `true`, `false` |
 | String | `String` | A sequence of Unicode characters, compared by UTF-16 code unit |
@@ -91,6 +92,10 @@ At level 0, every bound and every integer constant is between −2^63 and 2^63 �
 
 A value of an integer type can go where any integer type is expected: a declaration, an assignment, an argument, a `return`, the result of a call. When the range expected is not wider, the checker proved that the value is inside it, as it does for arithmetic without `or stop`. The validator cannot verify this proof and trusts it; the other engines trust it too. The interpreter verifies it each time an integer enters a local, a parameter or a result: when the value is outside the range, it writes `internal error: 11 is outside Integer<0, 10> (function main of main.fa)` to the standard error and exits with the status 70. No statement runs after it. A constant is exact, so it must be inside the range it goes to.
 
+An **enumeration** lists its members in declaration order. Each member names a distinct nonnegative integer. The names, values and order determine the type. Distinguishing source declarations that give the same IR type is the checker’s responsibility.
+
+The integer rule above also applies between an integer type and an enumeration in either direction. A constant entering an enumeration must be the value of a member. For a place or call result the validator trusts the proof and the interpreter verifies membership at each store, argument and result. For example, storing `5` from an integer local in `Enum { red, green, blue }` gives `internal error: 5 is outside Enum { red, green, blue } (function main of main.fa)` and status 70. One enumeration accepts another only when they are the same type.
+
 A record holds its fields in order. Each field has a unique source identifier and a type with values. A record can contain other records, as in `{ name: String, position: { x: Int53, y: Int53 } }`. It can have optional fields and can itself be optional, as in `{ name: String? }?`.
 
 A **tuple** is a record whose fields are named by their positions, `0`, `1`, … in order, with at least two items, as in `(Int53, { x: Int53 }?)`. A field of an object is named by an identifier, which never starts with a digit, so the names of a record say which of the two it is (`fa_ir::is_tuple`).
@@ -101,7 +106,7 @@ The rule applies to declarations, assignments of locals and fields, operands of 
 
 A **union** has at least two alternatives, one per kind, in this order.
 
-1. A number, either one integer range or `Float64`
+1. A number (one integer range, one enumeration or `Float64`)
 2. `Boolean`
 3. `String`
 4. A tuple
@@ -124,7 +129,7 @@ Reading a place copies its value, including all nested records. After `local sec
 
 | Constant | Text form | Type |
 | --- | --- | --- |
-| Integer | `42`, `-7` | Any integer type that contains it |
+| Integer | `42`, `-7` | Any integer range or enumeration that contains it |
 | Float | `2.0`, `0.1`, `1e21`, `-0.0`, `NaN`, `Infinity`, `-Infinity` | `Float64` |
 | Boolean | `true`, `false` | `Boolean` |
 | String | `"text"` | `String` |
@@ -158,9 +163,11 @@ A value is one operation. It is the right side of a declaration or of an assignm
 
 **A record takes its shape from the destination**, which must contain exactly one record alternative. If both an object and a tuple are possible, construct the record in a local of its own type first. Each operand fits its field as an argument fits a parameter. A constant must fit exactly. Build a nested record in its own local first.
 
-**`is` tests only the kind.** For `x: Int8 | String`, `is(x, Int8)` tests for a number. `is(x, Int53)` is invalid because the type must match an alternative exactly. No range or field check runs.
+**`is` tests only the kind.** For `x: Int8 | String`, `is(x, Int8)` tests for a number. `is(x, Int53)` is invalid because the type must match an alternative exactly. For `y: Enum { red, blue } | String`, `is(y, Enum { red, blue })` tests for a number in the same way. No range, membership or field check runs.
 
 **Unions compare by their shared kinds.** At least one kind must be shared, and every shared pair must compare under its usual rule. Two integer ranges compare, but an integer and a float cannot compare even when both unions also contain `String`. Two values are equal if they hold the same kind and their contents compare equal. Thus `Int53?` and `String?` can be equal only when both hold `none`. Either operand of type `None` can always compare with the other.
+
+**An enumeration compares for equality** with the same enumeration or with an integer, including a constant. Both `equal` and `not_equal` compare the underlying numbers. Arithmetic, `to_float` and ordering require a prior store into an integer place. For example, `local number: Int53 = color` implements `Integer(color)`.
 
 **Integer arithmetic is exact.** `add`, `subtract`, `multiply`, `floor_divide`, `floor_remainder`, `power` and `negate` compute the mathematical result, then compare it with the range of the place that receives it. The operation says what happens outside the range.
 
@@ -185,7 +192,7 @@ The [checker](checker.md#512-integer-division-remainder-and-power) promises the 
 
 Two records are equal when all the selected fields are equal. The empty object compares equal to every present object. A NaN in a compared field makes a record unequal even to itself. An absent optional record compares like any other `none`.
 
-**To text** gives the decimal digits of an integer with a leading `-` when it is negative, `true` or `false` for a Boolean, the string itself for a string, and `none` for `none`. A union gives the text of the alternative held, including the quotes for a string inside a record or tuple.
+**To text** gives the decimal digits of an integer with a leading `-` when it is negative, `true` or `false` for a Boolean, the string itself for a string, and `none` for `none`. An enumeration gives the member name without quotes, even inside a record or tuple, as in `{ color = red, size = 3 }` and `(green, "text")`. A union gives the text of the alternative held, including the quotes for a string inside a record or tuple.
 
 A record prints the fields of the operand type in their declared order as `{ x = 1, y = 2 }`, or `{}` when empty. Each field uses its own printed form, including nested records. Inside a record a string has double quotes. A backslash, double quote, line feed, carriage return, tab and null character become `\\`, `\"`, `\n`, `\r`, `\t` and `\0` respectively. Every other character stays as it is. Thus `{ name = "none", point = { x = 1 }, label = none }` distinguishes a string from an absent value. A tuple prints its items in order between parentheses, separated by `, `, each as a field prints: `(1, "one", (2, none), { x = 3 })`.
 
@@ -244,7 +251,9 @@ operand    = [ "@" ] place | integer | float | "true" | "false" | "none" | strin
 float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infinity" | "-Infinity"
 exponent   = "e" [ "+" | "-" ] number
 type       = alternative { "|" alternative }
-alternative = ( named_type | record_type | tuple_type ) { "?" }
+alternative = ( named_type | enumeration | record_type | tuple_type ) { "?" }
+enumeration = "Enum" "{" [ identifier { "," identifier } | pinned { "," pinned } ] "}"
+pinned     = identifier "=" integer
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
 field      = identifier ":" type
@@ -256,6 +265,8 @@ callee     = function_name | "console.log" | "console.error"
 ```
 
 An `identifier` is ASCII letters, digits and `_`, not starting with a digit. A `number` is decimal digits, an `integer` a number with an optional `-` before it. A `string` stands on one line, with the escapes of [constants](#24-operands-and-constants).
+
+An enumeration either gives every member a value or leaves them all implicit. Implicit values start at zero and count up in declaration order. The printer omits all values exactly when each equals its position, even if the text pinned them. The empty `Enum { }` parses so the validator can report `ValidEnumeration`. A member constant is an integer, as in `local color: Enum { red, green, blue } = 2`.
 
 A place is one token, its brackets included. In `point.1.x` the local is `point.1` and the field is `x`: a dot followed by digits stays the suffix of a local name. In `pair.1[0]` the local is `pair.1` and the step selects the first item. A tuple type of one item parses, for the validator to refuse it. In an operand, `@` explicitly marks a place read. The printer uses it only for `@NaN` and `@Infinity`, so a function may use both a named float constant and a local of the same name.
 
@@ -336,6 +347,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `NoVoidLocal` | gives no local the type `Void` or `Never`, so no operand has them either. |
 | `ValidNames` | gives each function and each local a name of the [text form](#27-text-form) that is not a reserved word. |
 | `ValidRange` | gives each integer type a minimum that is not above its maximum, and keeps every bound and every integer constant between −2^63 and 2^63 − 1. |
+| `ValidEnumeration` | gives an enumeration at least one member, distinct source identifiers and distinct integer values from 0 through 2^63 − 1. |
 | `ValidUnion` | gives a union at least two alternatives with values, each a single kind in strictly increasing [kind order](#23-types). This rejects nested unions in memory, repeated kinds (including `T??` and `None?`), `Void` and `Never`. |
 | `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct source identifiers, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). The same rules apply inside each field type. |
 | `ValidPath` | selects a field or item of an existing record alternative at every step. |
@@ -343,18 +355,18 @@ The validator checks a program before any engine reads it. It reports every brok
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local or its fields only after its declaration, inside the block that declares it. |
 | `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning a field reads the local. |
-| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Records also admit `to_text`. Arithmetic and ordering refuse records. |
+| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Records also admit `to_text`. Arithmetic and ordering refuse records and enumerations. Enumeration equality requires the same enumeration or an integer. |
 | `ResultType` | checks each store by the [rule of types](#23-types). A `record` requires one record shape and one argument per field, checked as for a call. Float arithmetic and `to_float` require a `Float64` alternative. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values). |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never a union. |
 | `KnownCallee` | calls functions that exist. |
-| `CallArguments` | gives each call the number and the types of arguments its callee takes. Both console calls accept every type with values. A function argument follows the [rule of types](#23-types), including an object with more fields. A constant must be inside its range. |
+| `CallArguments` | gives each call the number and the types of arguments its callee takes. Both console calls accept every type with values. A function argument follows the [rule of types](#23-types), including an object with more fields. A constant must be inside its range or belong to its enumeration. |
 | `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void` or `Never`. |
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
 | `BoundedNesting` | nests at most 512 blocks inside one another, the body of the function not counted. |
 | `NothingAfterExit` | writes no statement after one that never completes: a `return`, a `stop`, a `break`, a `continue`, a call of a function that returns `Never`, a loop without `break`, an `if` whose two blocks never complete. A local that every other path assigns counts as assigned after such an `if`. |
-| `ReturnValue` | returns a value that the [rule of types](#23-types) accepts for the result type (an object may have extra fields, a constant must be inside its range), no value from a function that returns `Void`, and never returns from a function that returns `Never`. |
+| `ReturnValue` | returns a value that the [rule of types](#23-types) accepts for the result type (an object may have extra fields, a constant must be inside its range or belong to its enumeration), no value from a function that returns `Void`, and never returns from a function that returns `Never`. |
 | `AlwaysReturns` | ends every path of a function that returns a value with a `return` or a `stop`, and never reaches the end of a function that returns `Never`. |
 
 ## 5. The crate
@@ -476,3 +488,12 @@ Decided by Fable on 2026-12-20.
 - **One type tree, one constructor.** A type is a tree, so it prints alone and two types are equal when they are written alike: a table of types with identifiers would make a type print only with its program. The [kind order](#23-types) gives each union a single printed form. Each engine reads the same alternatives, including `None`.
 - **The value identifies the alternative.** An interpreter record keeps a reference to its field layout. The field names distinguish a tuple from an object. There is no union tag. Projection selects fields by name at a store, while a path selects its record by position.
 - **Only the kind test needs a new operation.** Existing stores carry proofs. Equality compares contents and printing follows the held value. Two object alternatives, literal types and named unions remain for later slices.
+
+### Enumerations
+
+Decided by Fable on 2026-12-20.
+
+- **The type holds the names.** `Type::Enumeration` holds ordered pairs of names and integer values. The [text form](#27-text-form) writes either all values or none. Nominal identity and member types belong to the checker.
+- **The value is an integer.** Constants and stores in either direction use the [integer rules](#23-types) with a membership check in place of a range check. Equality compares the integers directly. The number kind gives `is`, unions and optionals their usual behavior. Arithmetic and ordering require an integer local first.
+- **Only the printed form needs the name.** The interpreter borrows the matching member when it verifies a store and clears it on a store into an integer. This lets both consoles and `to_text` print a name even in a nested record without looking up the operand type again. An absent optional still prints `none`.
+- The checker and lowering follow separately. `members`, `toString()`, `parse`, a member as a type and `Fields` are outside this slice.

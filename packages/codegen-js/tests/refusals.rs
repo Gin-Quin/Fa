@@ -95,3 +95,10 @@ fn an_integer_outside_int53_in_a_nested_record_is_refused() {
 	function main(): Void { local wide: { inner: { count: Int64? }? } }"#;
 	assert!(matches!(refusal(text).refused, Refused::Local { .. }));
 }
+
+#[test]
+fn an_enumeration_with_a_member_outside_int53_is_refused() {
+	let text = r#"file "main.fa" entry main
+	function main(): Void { local wide: { state: Enum { small = 0, large = 9007199254740992 }? } }"#;
+	assert!(matches!(refusal(text).refused, Refused::Local { .. }));
+}

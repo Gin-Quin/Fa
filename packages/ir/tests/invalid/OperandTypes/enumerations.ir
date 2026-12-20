@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Enum { red } = 0
+	local y: Enum { green } = 0
+	local same: Boolean = equal(x, y)
+}

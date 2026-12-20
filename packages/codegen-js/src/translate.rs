@@ -649,7 +649,7 @@ fn contains_string(value_type: &Type) -> bool {
 	})
 }
 
-/// Only strings inside records and records themselves need a branch.
+/// Branch by kind only for alternatives that need their own printed form.
 fn shown(value: Expression, value_type: &Type, inside_record: bool) -> Expression {
 	let none = || Expression::String("none".into());
 	let place = match &value {
@@ -659,7 +659,7 @@ fn shown(value: Expression, value_type: &Type, inside_record: bool) -> Expressio
 	};
 	let plain = *value_type == Type::None
 		|| value_type.alternatives().iter().any(|member| match member {
-			Type::Record(_) | Type::None => false,
+			Type::Record(_) | Type::Enumeration(_) | Type::None => false,
 			Type::String => !inside_record,
 			_ => true,
 		});
@@ -676,6 +676,12 @@ fn shown(value: Expression, value_type: &Type, inside_record: bool) -> Expressio
 			Some(other) => Expression::conditional(test_kind(place, value_type, kind), text, other),
 		});
 	};
+	if let Some(Type::Enumeration(members)) = value_type.alternative(Kind::Number) {
+		branch(
+			Kind::Number,
+			Expression::MemberName(members.clone(), Box::new(Expression::Place(place.clone()))),
+		);
+	}
 	if inside_record && value_type.alternatives().contains(&Type::String) {
 		branch(
 			Kind::String,

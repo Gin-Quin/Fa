@@ -149,6 +149,7 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		UniqueLocalNames,
 		NoVoidLocal,
 		ValidRange,
+		ValidEnumeration,
 		ValidUnion,
 		ValidRecord,
 		ReadOnlyParameterFields,
@@ -187,5 +188,5 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		assert_eq!(reported, rule);
 		covered.insert(reported);
 	}
-	assert_eq!(covered.len(), 26);
+	assert_eq!(covered.len(), 27);
 }

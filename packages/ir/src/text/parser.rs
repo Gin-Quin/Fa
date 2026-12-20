@@ -204,20 +204,26 @@ impl<'text> Parser<'text> {
 		let token = self.take();
 		match token.text {
 			"{" => {
-				let mut fields = Vec::new();
-				if !self.consume("}") {
-					loop {
-						let name = self.name()?.text.to_owned();
-						self.require(":")?;
-						let value_type = self.value_type()?;
-						fields.push(Field { name, value_type });
-						if !self.consume(",") {
-							break;
-						}
-					}
-					self.require("}")?;
-				}
+				let fields = self.named_items(|parser, name, _| {
+					parser.require(":")?;
+					let value_type = parser.value_type()?;
+					Ok(Field { name, value_type })
+				})?;
 				Ok(Type::Record(fields))
+			}
+			"Enum" => {
+				self.require("{")?;
+				let pinned = self.second() == "=";
+				let members = self.named_items(|parser, name, position| {
+					let value = if pinned {
+						parser.require("=")?;
+						parser.integer()?
+					} else {
+						position as i128
+					};
+					Ok(Member { name, value })
+				})?;
+				Ok(Type::Enumeration(members))
 			}
 			// A tuple is the record whose fields are named by their positions. One item parses,
 			// for the validator to refuse it (`ValidRecord`).
@@ -256,6 +262,25 @@ impl<'text> Parser<'text> {
 				.map(|(_, range)| Type::Integer(range))
 				.ok_or_else(|| token.error(format!("unknown type {name:?}"))),
 		}
+	}
+
+	/// Fields or enumeration members after the opening brace.
+	fn named_items<Item>(
+		&mut self,
+		mut read: impl FnMut(&mut Self, String, usize) -> Parsed<Item>,
+	) -> Parsed<Vec<Item>> {
+		let mut items = Vec::new();
+		if !self.consume("}") {
+			loop {
+				let name = self.name()?.text.to_owned();
+				items.push(read(self, name, items.len())?);
+				if !self.consume(",") {
+					break;
+				}
+			}
+			self.require("}")?;
+		}
+		Ok(items)
 	}
 
 	fn integer(&mut self) -> Parsed<i128> {

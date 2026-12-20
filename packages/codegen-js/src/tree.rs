@@ -1,6 +1,6 @@
 //! The JavaScript the generator writes, as a tree: only what the output uses.
 
-use fa_ir::{Builtin, Float64, FunctionId, Label, LocalId, Place, Record, Type};
+use fa_ir::{Builtin, Float64, FunctionId, Label, LocalId, Member, Place, Record, Type};
 
 /// A function of the program, or the statements of the entry written at the top level.
 pub struct Function {
@@ -59,6 +59,7 @@ pub enum Expression {
 	Not(Box<Expression>),
 	Negate(Box<Expression>),
 	TypeOf(Box<Expression>),
+	MemberName(Vec<Member>, Box<Expression>),
 	Binary {
 		operator: Operator,
 		left: Box<Expression>,
@@ -307,6 +308,7 @@ impl Expression {
 			| Expression::Undefined => Vec::new(),
 			Expression::Not(operand)
 			| Expression::Negate(operand)
+			| Expression::MemberName(_, operand)
 			| Expression::TypeOf(operand) => vec![operand],
 			Expression::Binary { left, right, .. } => vec![left, right],
 			Expression::Conditional {
@@ -337,6 +339,7 @@ impl Expression {
 			| Expression::Undefined => Vec::new(),
 			Expression::Not(operand)
 			| Expression::Negate(operand)
+			| Expression::MemberName(_, operand)
 			| Expression::TypeOf(operand) => vec![operand],
 			Expression::Binary { left, right, .. } => vec![left, right],
 			Expression::Conditional {

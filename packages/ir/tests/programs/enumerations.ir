@@ -1,0 +1,15 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local color: Enum { red, green, blue } = 2
+	local number: Int53 = color
+	color = number
+	local same: Boolean = equal(color, color)
+	local different: Boolean = not_equal(0, color)
+	local status: Enum { pending = 0, active = 1, archived = 9 }? = 9
+	local item: { color: Enum { red, green, blue } } = record(color)
+	local pair: (Enum { red, green, blue }, String) = record(item.color, "text")
+	local value: Enum { red, green, blue } | String = pair[0]
+	local named: Boolean = is(value, Enum { red, green, blue })
+}

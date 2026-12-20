@@ -1,0 +1,9 @@
+-- exit: 70
+-- stderr: internal error: 5 is outside Enum { red, green, blue } (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local number: Int53 = 5
+	local color: Enum { red, green, blue } = number
+}

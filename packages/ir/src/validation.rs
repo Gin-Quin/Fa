@@ -18,6 +18,7 @@ pub enum Rule {
 	NoVoidLocal,
 	ValidNames,
 	ValidRange,
+	ValidEnumeration,
 	ValidUnion,
 	ValidRecord,
 	ValidPath,
@@ -242,6 +243,24 @@ impl<'program> Validator<'program, '_> {
 					);
 				}
 				self.written_type(&field.value_type);
+			}
+		}
+		if let Type::Enumeration(members) = value_type {
+			let mut names = HashSet::new();
+			let mut values = HashSet::new();
+			if members.is_empty()
+				|| members.iter().any(|member| {
+					!identifier(&member.name)
+						|| is_reserved(&member.name)
+						|| !names.insert(&member.name)
+						|| member.value < 0
+						|| !Range::INT64.contains(member.value)
+						|| !values.insert(member.value)
+				}) {
+				self.report(
+					Rule::ValidEnumeration,
+					format!("invalid enumeration {value_type}"),
+				);
 			}
 		}
 		let Type::Integer(range) = value_type else {

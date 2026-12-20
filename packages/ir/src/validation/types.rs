@@ -294,15 +294,17 @@ enum Output {
 }
 
 /// Whether a value of the type `given`, read from `operand`, goes where `expected` is expected. An
-/// integer constant must be inside the range of the integers expected; any other value follows
+/// integer constant must fit the range or name a member of the enumeration. Other values follow
 /// `Type::accepts`.
 fn fits(expected: &Type, given: &Type, operand: Option<&Operand>) -> bool {
-	match (expected.alternative(Kind::Number), operand) {
-		(Some(Type::Integer(range)), Some(Operand::Constant(Constant::Integer(value)))) => {
-			range.contains(*value)
-		}
-		_ => expected.accepts(given),
+	if let Some(Operand::Constant(Constant::Integer(value))) = operand {
+		return match expected.alternative(Kind::Number) {
+			Some(Type::Integer(range)) => range.contains(*value),
+			Some(number) => number.member(*value).is_some(),
+			None => false,
+		};
 	}
+	expected.accepts(given)
 }
 
 fn integer(value_type: &Type) -> bool {

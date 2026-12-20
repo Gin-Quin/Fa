@@ -1,0 +1,9 @@
+-- prints: last 9223372036854775807
+file "main.fa"
+entry main
+
+function main(): Void {
+	local state: Enum { last = 9223372036854775807 } = 9223372036854775807
+	local number: Int64 = state
+	call console.log(state, number)
+}

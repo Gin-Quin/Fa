@@ -1,0 +1,4 @@
+if true { -- warning: W-BOOL-1
+}
+else { -- error: E-LEX-5
+}

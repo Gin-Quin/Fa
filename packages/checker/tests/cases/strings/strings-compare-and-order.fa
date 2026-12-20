@@ -1,0 +1,3 @@
+let a = "apple"
+let b = "banana"
+console.log(a == b, a != b, a < b, "a" <= a <= "b")

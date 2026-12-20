@@ -1,0 +1,7 @@
+mutable count = 0
+count = "zero" -- error: E-TYPE-1
+mutable name = "Ana"
+name += 1 -- error: E-STR-7
+name -= "a" -- error: E-NUM-18
+count += true -- error: E-NUM-18
+console.log(count, name)

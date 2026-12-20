@@ -1,4 +1,0 @@
--- error: E-IF-1
--- brief: ⇒ E-IF-1
-let c = true
-let x = if c { 1 }

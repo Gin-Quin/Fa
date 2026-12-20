@@ -1,8 +1,0 @@
--- brief: → `3`
-mutable i = 0
-loop {
-i += 1
-if i == 3 { break }
-}
-console.log(i)
--- prints: 3

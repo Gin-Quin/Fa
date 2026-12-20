@@ -1,0 +1,8 @@
+mutable remaining = 3
+while remaining > 0 {
+console.log(remaining)
+remaining -= 1
+}
+-- prints: 3
+-- prints: 2
+-- prints: 1

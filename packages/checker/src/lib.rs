@@ -1,10 +1,19 @@
 //! The checker of Fa: it resolves the names, gives every expression its type and reports what
 //! is wrong. `design/checker.md` describes it.
 
+mod check;
 pub mod checked;
+mod codes;
+mod expressions;
+mod functions;
+mod intervals;
+mod scopes;
+mod statements;
+mod syntax;
 
+pub use check::check;
 pub use checked::{Program, Target};
-pub use fa_parser::{Diagnostic, Severity, SourceSpan};
+pub use fa_parser::{Diagnostic, Severity, SourceMap, SourceSpan};
 
 /// What the checker found in a syntax tree.
 #[derive(Clone, Debug)]

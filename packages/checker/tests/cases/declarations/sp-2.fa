@@ -1,0 +1,2 @@
+function log = (message: String) => console.log(message)
+let result = log("done") -- error: E-DECL-9

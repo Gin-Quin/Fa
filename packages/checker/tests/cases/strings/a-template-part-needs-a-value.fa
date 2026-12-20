@@ -1,0 +1,1 @@
+console.log("result: {console.log("x")}") -- error: E-STR-11

@@ -1,0 +1,1 @@
+let a = 1_ -- error: E-NUM-2

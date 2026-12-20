@@ -1,0 +1,6 @@
+function addOne = (x: Integer) => x + 1
+function greet = (name: String) => "Hello, {name}"
+function isPositive = (x: Integer) => x > 0
+function shout = (text: String) => console.log(text)
+shout(greet("Fa"))
+console.log(addOne(1), isPositive(-2))

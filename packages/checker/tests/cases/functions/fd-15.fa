@@ -1,0 +1,3 @@
+function g = (x: Integer) => {
+	return x -- error: FN013
+}

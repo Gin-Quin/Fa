@@ -1,0 +1,2 @@
+console.log("abc" < "abd", "b" > "abc")
+-- prints: true true

@@ -1,3 +1,0 @@
--- error: E-STR-3
--- brief: ⇒ E-STR-3
-let s = "\u{D800}"

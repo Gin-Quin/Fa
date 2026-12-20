@@ -1,0 +1,1 @@
+let c = 0b2 -- error: E-NUM-3

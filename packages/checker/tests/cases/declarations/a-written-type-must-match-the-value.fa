@@ -1,0 +1,4 @@
+let count: String = 12 -- error: E-TYPE-1
+let ready: Integer = true -- error: E-TYPE-1
+let name: Boolean = "Fa" -- error: E-TYPE-1
+console.log(count, ready, name)

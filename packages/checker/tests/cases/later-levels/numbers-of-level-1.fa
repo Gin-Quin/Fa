@@ -1,0 +1,5 @@
+let ratio = 0.5 -- error: E-LEVEL-1
+let big = 12n -- error: E-LEVEL-1
+let half = 50% -- error: E-LEVEL-1
+let small: Int8 = 1 -- error: E-LEVEL-1
+let ranged: Integer<min = 0> = 1 -- error: E-LEVEL-1

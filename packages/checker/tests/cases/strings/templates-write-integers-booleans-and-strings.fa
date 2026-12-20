@@ -1,0 +1,5 @@
+let name = "Fa"
+let count = 2
+let ready = true
+console.log("{name} has {count} parts, ready: {ready}, sum: {count + 1}")
+console.log("Braces: {{ and }}")

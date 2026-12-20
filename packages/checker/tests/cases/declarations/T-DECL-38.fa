@@ -1,0 +1,3 @@
+function f = (a: Integer) => {
+let a = 2 -- error: E-DECL-2
+}

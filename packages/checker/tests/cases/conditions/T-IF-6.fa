@@ -1,0 +1,11 @@
+let value = 12
+let maximum = 10
+let clamped = if value > maximum {
+console.log("clamping")
+maximum
+} else {
+value
+}
+console.log(clamped)
+-- prints: clamping
+-- prints: 10

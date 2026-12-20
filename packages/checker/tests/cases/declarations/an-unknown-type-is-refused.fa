@@ -1,0 +1,4 @@
+let count: Number = 1 -- error: TY007
+let ratio: Float = 1 -- error: E-LEVEL-1
+let nothing: Void = console.log("") -- error: E-DECL-9
+console.log(count, ratio, nothing)

@@ -74,6 +74,16 @@ name = "fa-ir"
 version = "0.1.0"
 
 [[package]]
+name = "fa-lowering"
+version = "0.1.0"
+dependencies = [
+ "fa-checker",
+ "fa-conformance",
+ "fa-ir",
+ "fa-parser",
+]
+
+[[package]]
 name = "fa-native-api"
 version = "0.1.0"
 

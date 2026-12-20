@@ -8,6 +8,7 @@ members = [
     "packages/ir",
     "packages/checker",
     "packages/conformance",
+    "packages/lowering",
     "packages/interpreter",
     "packages/codegen-js",
 ]

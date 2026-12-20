@@ -1,0 +1,4 @@
+let a = true
+let b = false
+let c = 1 < 2
+console.log(a and b, a or b and c, not a, not a and b, not 1 == 2)

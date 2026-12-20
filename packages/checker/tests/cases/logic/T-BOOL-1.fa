@@ -1,0 +1,3 @@
+let isVisible: Boolean = true
+console.log(isVisible, not isVisible)
+-- prints: true false

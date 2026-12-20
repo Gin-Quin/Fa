@@ -5,3 +5,6 @@ edition = "2024"
 
 [dependencies]
 fa-parser = { path = "../parser" }
+
+[dev-dependencies]
+fa-conformance = { path = "../conformance" }

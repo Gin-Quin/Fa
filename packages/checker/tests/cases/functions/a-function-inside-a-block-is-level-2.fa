@@ -1,0 +1,4 @@
+function outer = () => {
+	function inner = () => 1 -- error: E-LEVEL-1
+}
+outer()

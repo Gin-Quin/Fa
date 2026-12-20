@@ -1,0 +1,7 @@
+mutable count = 0
+while true { -- warning: W-BOOL-1
+	count += 1
+	if count > 3 {
+		break
+	}
+}

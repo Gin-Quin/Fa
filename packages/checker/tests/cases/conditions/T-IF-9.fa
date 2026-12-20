@@ -1,0 +1,2 @@
+let c = true
+let x = if c { 1 } -- error: E-IF-1

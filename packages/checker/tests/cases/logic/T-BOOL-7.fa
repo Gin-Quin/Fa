@@ -1,0 +1,2 @@
+let count = 0
+if count { } -- error: E-BOOL-1

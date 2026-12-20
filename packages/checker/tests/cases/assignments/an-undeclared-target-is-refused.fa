@@ -1,0 +1,3 @@
+total = 12 -- error: E-DECL-1
+function answer = () => 42
+answer = 1 -- error: E-DECL-3

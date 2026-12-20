@@ -1,0 +1,6 @@
+let a = 22 / 7 -- error: E-LEVEL-1
+let b = 22 // 7 -- error: E-LEVEL-1
+let c = 10 %% 3 -- error: E-LEVEL-1
+let d = 7 ** 2 -- error: E-LEVEL-1
+let e = 1.5 -- error: E-LEVEL-1
+console.log(a, b, c, d, e)

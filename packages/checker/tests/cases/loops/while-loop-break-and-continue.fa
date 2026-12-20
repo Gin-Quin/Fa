@@ -1,0 +1,19 @@
+mutable remaining = 10
+while remaining > 0 {
+	remaining -= 1
+	if remaining == 5 {
+		continue
+	}
+	if remaining == 2 {
+		break
+	}
+	console.log(remaining)
+}
+mutable count = 0
+loop {
+	count += 1
+	if count > 3 {
+		break
+	}
+}
+console.log(count)

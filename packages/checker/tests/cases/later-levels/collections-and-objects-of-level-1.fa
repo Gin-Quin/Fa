@@ -1,0 +1,4 @@
+let numbers = [1, 2, 3] -- error: E-LEVEL-1
+let pair = (1, "one") -- error: E-LEVEL-1
+let point = { x = 1, y = 2 } -- error: E-LEVEL-1
+type Point = { x: Integer } -- error: E-LEVEL-1

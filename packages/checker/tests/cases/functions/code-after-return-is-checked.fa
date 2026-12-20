@@ -1,0 +1,5 @@
+function first = (): Integer => {
+	return 1
+	missing -- error: E-DECL-1
+}
+console.log(first())

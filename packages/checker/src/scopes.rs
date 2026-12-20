@@ -1,0 +1,180 @@
+//! The state of the body being checked: its locals, its scopes, what its `return` expects and
+//! the loops around the code.
+
+use fa_parser::SourceSpan;
+
+use crate::checked::{LocalId, Type};
+use crate::intervals::Interval;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalKind {
+	Parameter,
+	Let,
+	Mutable,
+}
+
+pub struct LocalState<'tree> {
+	pub name: &'tree str,
+	pub name_span: SourceSpan,
+	pub kind: LocalKind,
+	/// `None` when the value has an error: its uses then report nothing more.
+	pub value_type: Option<Type>,
+	/// For a `let` integer, the interval of its value; otherwise the bounds of its type.
+	pub interval: Option<Interval>,
+	pub is_read: bool,
+	/// A value of the outermost scope of the top level is a module value, which is never
+	/// reported as unused.
+	pub is_module_value: bool,
+}
+
+/// What a `return` of the body expects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReturnRule {
+	/// The top level, which has no `return`.
+	TopLevel,
+	/// A function whose result type is written.
+	Written(Type),
+	/// A function whose result type is not written: `return` has no value.
+	NotWritten,
+}
+
+pub struct Body<'tree> {
+	pub locals: Vec<LocalState<'tree>>,
+	scopes: Vec<Vec<LocalId>>,
+	pub return_rule: ReturnRule,
+	/// For each loop around the code, whether a `break` leaves it.
+	pub loops: Vec<bool>,
+	/// The first `return` without a value, for a function whose result is inferred.
+	pub bare_return: Option<SourceSpan>,
+}
+
+impl<'tree> Body<'tree> {
+	pub fn new(return_rule: ReturnRule) -> Self {
+		Body {
+			locals: Vec::new(),
+			scopes: vec![Vec::new()],
+			return_rule,
+			loops: Vec::new(),
+			bare_return: None,
+		}
+	}
+
+	pub fn open_scope(&mut self) {
+		self.scopes.push(Vec::new());
+	}
+
+	pub fn close_scope(&mut self) {
+		self.scopes.pop();
+	}
+
+	fn is_outermost_scope(&self) -> bool {
+		self.scopes.len() == 1
+	}
+
+	/// Declares a local in the innermost scope, or gives the local of the same name that this
+	/// scope already has.
+	pub fn declare(
+		&mut self,
+		name: &'tree str,
+		name_span: SourceSpan,
+		kind: LocalKind,
+		value_type: Option<Type>,
+		interval: Option<Interval>,
+	) -> Result<LocalId, LocalId> {
+		if let Some(existing) = self.in_innermost_scope(name) {
+			return Err(existing);
+		}
+		let local = LocalId(self.locals.len() as u32);
+		self.locals.push(LocalState {
+			name,
+			name_span,
+			kind,
+			value_type,
+			interval,
+			is_read: false,
+			is_module_value: self.return_rule == ReturnRule::TopLevel && self.is_outermost_scope(),
+		});
+		if let Some(scope) = self.scopes.last_mut() {
+			scope.push(local);
+		}
+		Ok(local)
+	}
+
+	fn in_innermost_scope(&self, name: &str) -> Option<LocalId> {
+		let scope = self.scopes.last()?;
+		scope
+			.iter()
+			.copied()
+			.find(|local| self.local(*local).is_some_and(|state| state.name == name))
+	}
+
+	/// The innermost local of this name.
+	pub fn lookup(&self, name: &str) -> Option<LocalId> {
+		self.scopes.iter().rev().find_map(|scope| {
+			scope
+				.iter()
+				.rev()
+				.copied()
+				.find(|local| self.local(*local).is_some_and(|state| state.name == name))
+		})
+	}
+
+	pub fn local(&self, local: LocalId) -> Option<&LocalState<'tree>> {
+		self.locals.get(local.0 as usize)
+	}
+
+	pub fn mark_read(&mut self, local: LocalId) {
+		if let Some(state) = self.locals.get_mut(local.0 as usize) {
+			state.is_read = true;
+		}
+	}
+
+	/// The locals never read, that their name does not mark as unused on purpose.
+	pub fn unused(&self) -> impl Iterator<Item = &LocalState<'tree>> {
+		self.locals.iter().filter(|local| {
+			!local.is_read && !local.is_module_value && !local.name.starts_with('_')
+		})
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn span() -> SourceSpan {
+		SourceSpan::new(0, 0)
+	}
+
+	fn declare<'tree>(body: &mut Body<'tree>, name: &'tree str) -> Result<LocalId, LocalId> {
+		body.declare(name, span(), LocalKind::Let, Some(Type::Integer), None)
+	}
+
+	#[test]
+	fn an_inner_scope_shadows_and_closing_it_restores_the_outer_value() {
+		let mut body = Body::new(ReturnRule::NotWritten);
+		let outer = declare(&mut body, "value").unwrap();
+		body.open_scope();
+		let inner = declare(&mut body, "value").unwrap();
+		assert_ne!(outer, inner);
+		assert_eq!(body.lookup("value"), Some(inner));
+		body.close_scope();
+		assert_eq!(body.lookup("value"), Some(outer));
+	}
+
+	#[test]
+	fn a_name_declared_twice_in_one_scope_gives_the_first_local() {
+		let mut body = Body::new(ReturnRule::NotWritten);
+		let first = declare(&mut body, "value").unwrap();
+		assert_eq!(declare(&mut body, "value"), Err(first));
+	}
+
+	#[test]
+	fn top_level_values_are_module_values_but_inner_ones_are_not() {
+		let mut body = Body::new(ReturnRule::TopLevel);
+		declare(&mut body, "module").unwrap();
+		body.open_scope();
+		declare(&mut body, "inner").unwrap();
+		let unused: Vec<&str> = body.unused().map(|local| local.name).collect();
+		assert_eq!(unused, ["inner"]);
+	}
+}

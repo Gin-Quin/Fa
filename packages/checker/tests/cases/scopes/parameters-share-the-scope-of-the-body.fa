@@ -1,0 +1,12 @@
+function shadow = (value: Integer): Integer => {
+	let value = 2 -- error: E-DECL-2
+	value
+}
+function nested = (value: Integer): Integer => {
+	if value > 0 {
+		let value = 3
+		return value
+	}
+	value
+}
+console.log(shadow(1), nested(1))

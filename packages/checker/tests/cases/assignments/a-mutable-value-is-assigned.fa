@@ -1,0 +1,9 @@
+mutable count = 10
+count = 1
+count += 2
+count -= 3
+count *= 4
+mutable name = "Ana"
+name += "!"
+name = "Bao"
+console.log(count, name)

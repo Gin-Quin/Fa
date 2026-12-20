@@ -1,3 +1,0 @@
--- error: E-STR-5
--- brief: ⇒ E-STR-5
-let s = "a {} b"

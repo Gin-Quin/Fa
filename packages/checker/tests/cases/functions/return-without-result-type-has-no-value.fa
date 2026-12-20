@@ -1,0 +1,15 @@
+function noType = (x: Integer) => {
+	return x -- error: FN013
+}
+function early = (x: Integer) => {
+	if x > 0 {
+		return
+	}
+	console.log(x)
+}
+function silent = (): Void => {
+	return 1 -- error: E-TYPE-1
+}
+noType(1)
+early(2)
+silent()

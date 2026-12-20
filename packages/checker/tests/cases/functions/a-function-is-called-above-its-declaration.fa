@@ -1,0 +1,2 @@
+console.log(later())
+function later = () => true

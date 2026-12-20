@@ -1,0 +1,3 @@
+let c = true
+mutable n = 0
+let x = if c { n = 1 } else { 2 } -- error: E-IF-3

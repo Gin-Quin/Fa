@@ -1,0 +1,5 @@
+let score = 3
+let a = "Score: " + score -- error: E-STR-7
+let b = score + "points" -- error: E-STR-7
+let c = "yes" + true -- error: E-STR-7
+console.log(a, b, c)

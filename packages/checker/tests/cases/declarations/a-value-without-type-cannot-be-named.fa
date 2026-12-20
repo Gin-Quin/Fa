@@ -1,0 +1,2 @@
+let nothing = console.log("hello") -- error: E-DECL-9
+mutable silence = console.error("bye") -- error: E-DECL-9

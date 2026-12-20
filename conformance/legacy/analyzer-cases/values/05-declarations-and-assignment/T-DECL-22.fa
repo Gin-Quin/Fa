@@ -1,4 +1,0 @@
--- error: E-DECL-3
--- brief: ⇒ E-DECL-3
-let myValue = 12
-myValue += 1

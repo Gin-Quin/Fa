@@ -1,0 +1,3 @@
+let first = "Ada"
+let full = first + " " + "Lovelace"
+console.log(full)

@@ -1,0 +1,5 @@
+let message = "First line
+Second line"
+console.log(message)
+-- prints: First line
+-- prints: Second line

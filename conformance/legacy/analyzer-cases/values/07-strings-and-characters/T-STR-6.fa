@@ -1,4 +1,0 @@
--- brief: → `Hello Fa`
-let name = "Fa"
-console.log("Hello {name}")
--- prints: Hello Fa

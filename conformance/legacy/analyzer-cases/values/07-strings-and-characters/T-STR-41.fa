@@ -1,3 +1,0 @@
--- error: E-STR-2
--- brief: ⇒ E-STR-2
-let s = "\x80"

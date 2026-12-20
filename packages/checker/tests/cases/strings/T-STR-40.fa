@@ -1,0 +1,1 @@
+let s = "\q" -- error: E-STR-1

@@ -1,0 +1,6 @@
+break -- error: E-LOOP-12
+continue -- error: E-LOOP-12
+function leave = () => {
+	break -- error: E-LOOP-12
+}
+leave()

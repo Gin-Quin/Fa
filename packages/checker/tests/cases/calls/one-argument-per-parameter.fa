@@ -1,0 +1,4 @@
+function add = (a: Integer, b: Integer): Integer => a + b
+console.log(add(1, 2))
+console.log(add(1)) -- error: FN024
+console.log(add(1, 2, 3)) -- error: FN025

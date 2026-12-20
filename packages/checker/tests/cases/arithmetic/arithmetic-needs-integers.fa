@@ -1,0 +1,5 @@
+let a = true + 1 -- error: E-NUM-18
+let b = 2 * "three" -- error: E-NUM-18
+let c = -false -- error: E-NUM-18
+let d = "a" - "b" -- error: E-NUM-18
+console.log(a, b, c, d)

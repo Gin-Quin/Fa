@@ -1,0 +1,8 @@
+function name = (): String => 42 -- error: E-TYPE-1
+function count = (): Integer => {
+	return "many" -- error: E-TYPE-1
+}
+function empty = (): Integer => {
+	return -- error: FN011
+}
+console.log(name(), count(), empty())

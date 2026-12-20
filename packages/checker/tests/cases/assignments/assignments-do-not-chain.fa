@@ -1,0 +1,4 @@
+mutable a = 1
+mutable b = 2
+a = b = 3 -- error: E-DECL-8
+console.log(a, b)

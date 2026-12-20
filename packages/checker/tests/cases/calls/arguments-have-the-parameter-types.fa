@@ -1,0 +1,3 @@
+function repeat = (text: String, times: Integer): String => "{text}{times}"
+console.log(repeat("a", 2))
+console.log(repeat(2, "a")) -- error: E-TYPE-1, E-TYPE-1

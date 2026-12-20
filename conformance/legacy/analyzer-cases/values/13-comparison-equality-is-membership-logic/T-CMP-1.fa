@@ -1,3 +1,0 @@
--- brief: → `true true true`
-console.log(42 == 42, 42 != 0, "a" == "a")
--- prints: true true true

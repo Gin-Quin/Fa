@@ -1,0 +1,12 @@
+function t = (): Boolean => {
+	console.log("t")
+	true
+}
+function f = (): Boolean => {
+	console.log("f")
+	false
+}
+let r = t() or f()
+console.log(r)
+-- prints: t
+-- prints: true

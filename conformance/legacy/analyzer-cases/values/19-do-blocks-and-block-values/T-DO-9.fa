@@ -1,4 +1,0 @@
--- warning: W-DO-1
--- brief: ⇒ W-DO-1
-let a = 1
-a + 1

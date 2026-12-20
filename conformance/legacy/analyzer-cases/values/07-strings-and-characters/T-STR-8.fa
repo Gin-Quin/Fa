@@ -1,3 +1,0 @@
--- brief: → `Braces: { and }`
-console.log("Braces: {{ and }}")
--- prints: Braces: { and }

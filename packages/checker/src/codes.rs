@@ -1,0 +1,84 @@
+//! The diagnostic codes of level 0. `design/checker.md` lists where each one comes from.
+
+/// A construct of a later level of the language.
+pub const LATER_LEVEL: &str = "E-LEVEL-1";
+
+/// A condition, or an operand of `not`, `and` or `or`, that is not a `Boolean`.
+pub const NOT_BOOLEAN: &str = "E-BOOL-1";
+/// `==`, `!=` or an ordering between values of different types.
+pub const INCOMPATIBLE_COMPARISON: &str = "E-CMP-1";
+/// An ordering on a type that has no order.
+pub const NOT_ORDERED: &str = "E-CMP-2";
+/// A chain of comparisons that mixes directions.
+pub const MIXED_CHAIN: &str = "E-CMP-3";
+
+/// A name that is not declared.
+pub const UNDECLARED: &str = "E-DECL-1";
+/// A name declared twice in one scope.
+pub const DECLARED_TWICE: &str = "E-DECL-2";
+/// An assignment to a value that is not `mutable`.
+pub const NOT_MUTABLE: &str = "E-DECL-3";
+/// A value of type `Void` given a name, or a value annotated `Void`.
+pub const VOID_VALUE: &str = "E-DECL-9";
+/// A declaration without a value.
+pub const NO_INITIALIZER: &str = "E-DECL-10";
+
+/// `return` outside a function.
+pub const RETURN_OUTSIDE_FUNCTION: &str = "E-DO-2";
+
+/// An `if` used as a value without `else`.
+pub const IF_WITHOUT_ELSE: &str = "E-IF-1";
+/// A branch without a value where the `if` gives one.
+pub const BRANCH_WITHOUT_VALUE: &str = "E-IF-3";
+
+/// `break` or `continue` outside a loop.
+pub const OUTSIDE_LOOP: &str = "E-LOOP-12";
+/// `break` followed by a label.
+pub const LABELED_BREAK: &str = "E-LOOP-14";
+
+/// An integer literal outside the bounds of `Integer`.
+pub const LITERAL_TOO_LARGE: &str = "E-NUM-7";
+/// An arithmetic result that is always outside the bounds of `Integer`.
+pub const CERTAIN_OVERFLOW: &str = "E-NUM-10";
+/// An arithmetic operator on a value that is not a number.
+pub const NOT_NUMBER: &str = "E-NUM-18";
+/// On JavaScript, an integer that is always outside ±(2^53 − 1).
+pub const OUTSIDE_JAVASCRIPT_BOUNDS: &str = "E-NUM-19";
+
+/// `+` between a string and a value that is not a string.
+pub const CONCATENATE_NOT_STRING: &str = "E-STR-7";
+/// An interpolated expression without a value.
+pub const INTERPOLATE_VOID: &str = "E-STR-11";
+/// A printed expression without a value.
+pub const PRINT_VOID: &str = "E-STR-12";
+
+/// An empty group `()` used as a value.
+pub const EMPTY_GROUP: &str = "E-TUP-1";
+/// A value whose type is not the expected one.
+pub const TYPE_MISMATCH: &str = "E-TYPE-1";
+
+/// A function that calls itself without a declared result type.
+pub const RECURSION_WITHOUT_TYPE: &str = "EFF020";
+/// A function with a result type that can end without a value.
+pub const MISSING_RESULT: &str = "FN011";
+/// `return` with a value in a function without a result type.
+pub const RETURN_WITHOUT_TYPE: &str = "FN013";
+/// A call that leaves out an argument.
+pub const MISSING_ARGUMENT: &str = "FN024";
+/// A call with more arguments than parameters.
+pub const TOO_MANY_ARGUMENTS: &str = "FN025";
+/// A parameter without a type.
+pub const UNTYPED_PARAMETER: &str = "FN061";
+/// A call of something that is not a function.
+pub const NOT_CALLABLE: &str = "FN064";
+/// A member that `console` does not have.
+pub const UNKNOWN_MEMBER: &str = "E-OBJ-5";
+/// A type name that does not exist.
+pub const UNKNOWN_TYPE: &str = "TY007";
+
+/// A condition that is a literal `true` or `false`.
+pub const CONSTANT_CONDITION: &str = "W-BOOL-1";
+/// A local value or a parameter that is never read.
+pub const UNUSED_VALUE: &str = "W-DECL-2";
+/// A value computed without effect, then dropped.
+pub const DROPPED_VALUE: &str = "W-DO-1";

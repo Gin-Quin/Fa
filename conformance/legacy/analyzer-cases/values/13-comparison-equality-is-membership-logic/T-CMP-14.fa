@@ -1,3 +1,0 @@
--- brief: → `true true`
-console.log("abc" < "abd", "b" > "abc")
--- prints: true true

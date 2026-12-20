@@ -1,0 +1,5 @@
+let largest = 9007199254740991
+let smallest = -9007199254740991
+let javascriptTooLarge = 9007199254740992 -- error: E-NUM-19
+let huge = 10_000_000_000_000_000_000 -- error: E-NUM-7
+console.log(largest, smallest, javascriptTooLarge, huge)

@@ -1,0 +1,11 @@
+let temperature = 20
+if temperature > 30 {
+	console.log("hot")
+} else if temperature > 15 {
+	console.log("mild")
+} else {
+	console.log("cold")
+}
+if temperature == 20 {
+	console.log("twenty")
+}

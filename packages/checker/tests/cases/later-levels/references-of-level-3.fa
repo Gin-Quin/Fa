@@ -1,0 +1,3 @@
+mutable count = 1
+use alias = count -- error: E-LEVEL-1
+let copied = copy count -- error: E-LEVEL-1

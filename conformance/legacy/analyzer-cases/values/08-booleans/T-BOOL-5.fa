@@ -1,5 +1,0 @@
--- brief: → `true` (`not (a == b)`)
-let a = true
-let b = false
-console.log(not a == b)
--- prints: true

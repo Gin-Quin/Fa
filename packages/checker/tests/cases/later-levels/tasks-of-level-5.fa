@@ -1,0 +1,1 @@
+async function load = () => 1 -- error: E-LEVEL-1

@@ -1,0 +1,5 @@
+function f = (flag: Boolean): Integer => {
+	if flag {
+		return 1
+	}
+} -- error: FN011

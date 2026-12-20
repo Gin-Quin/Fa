@@ -1,4 +1,0 @@
--- brief: → `42`
-let answer = 42
-console.log(answer)
--- prints: 42

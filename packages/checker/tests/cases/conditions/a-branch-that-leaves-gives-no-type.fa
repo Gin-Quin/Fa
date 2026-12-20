@@ -1,0 +1,5 @@
+function size = (flag: Boolean): Integer => {
+	let value = if flag { 3 } else { return 0 }
+	value
+}
+console.log(size(true))

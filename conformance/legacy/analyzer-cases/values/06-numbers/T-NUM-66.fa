@@ -1,3 +1,0 @@
--- error: E-NUM-7
--- brief: ⇒ E-NUM-7
-let huge = 10_000_000_000_000_000_000

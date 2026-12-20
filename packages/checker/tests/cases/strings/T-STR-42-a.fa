@@ -1,0 +1,1 @@
+let s = "\u{D800}" -- error: E-STR-3

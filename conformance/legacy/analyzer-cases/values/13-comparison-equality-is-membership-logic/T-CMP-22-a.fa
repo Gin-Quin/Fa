@@ -1,3 +1,0 @@
--- error: E-CMP-2
--- brief: ⇒ E-CMP-2
-let a = true < false

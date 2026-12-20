@@ -1,0 +1,4 @@
+function log = (m: String) => {
+console.log(m)
+}
+console.log("{log("a")}") -- error: E-STR-11

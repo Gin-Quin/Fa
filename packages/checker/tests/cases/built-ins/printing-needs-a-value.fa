@@ -1,0 +1,1 @@
+console.log(console.log("inner")) -- error: E-STR-12

@@ -1,0 +1,11 @@
+function compute = (used: Integer, unused: Integer, _ignored: Integer): Integer => { -- warning: W-DECL-2
+	let local = 2 -- warning: W-DECL-2
+	let _kept = 3
+	mutable written = 0 -- warning: W-DECL-2
+	written = 1
+	used
+}
+let moduleValue = 1
+if compute(1, 2, 3) > 0 {
+	let inner = 4 -- warning: W-DECL-2
+}

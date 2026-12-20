@@ -1,0 +1,2 @@
+let myValue = 12
+myValue += 1 -- error: E-DECL-3

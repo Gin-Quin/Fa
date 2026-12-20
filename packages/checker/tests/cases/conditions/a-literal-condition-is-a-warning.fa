@@ -1,0 +1,6 @@
+if true { -- warning: W-BOOL-1
+	console.log("always")
+}
+if false { -- warning: W-BOOL-1
+	console.log("never")
+}

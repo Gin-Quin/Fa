@@ -1,0 +1,2 @@
+let score = 42
+let label = "Score: " + score -- error: E-STR-7

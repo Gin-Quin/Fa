@@ -1,0 +1,19 @@
+function classify = (value: Integer): String => {
+	if value < 0 {
+		return "negative"
+	}
+	if value == 0 {
+		return "zero"
+	}
+	"positive"
+}
+function missing = (flag: Boolean): Integer => {
+	if flag {
+		return 1
+	}
+} -- error: FN011
+function declared = (x: Integer): Integer => {
+	let y = x
+	console.log(y)
+} -- error: FN011
+console.log(classify(1), missing(true), declared(2))

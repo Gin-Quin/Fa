@@ -1,5 +1,0 @@
--- error: E-DECL-2
--- brief: ⇒ E-DECL-2
-function f = (a: Integer) => {
-let a = 2
-}

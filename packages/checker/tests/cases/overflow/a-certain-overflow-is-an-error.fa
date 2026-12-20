@@ -1,0 +1,6 @@
+let largest = 9007199254740991
+let sum = largest + 1 -- error: E-NUM-19
+let product = 3037000499 * 3037000499 -- error: E-NUM-19
+let cube = 4294967296 * 4294967296 * 4294967296 -- error: E-NUM-10
+let negated = -largest
+console.log(sum, product, cube, negated)

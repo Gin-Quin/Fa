@@ -1,0 +1,1 @@
+let a = 0XFF -- error: E-NUM-3

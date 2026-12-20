@@ -1,0 +1,9 @@
+let count = 12
+let typed: Integer = 12
+let name = "Fa"
+let label: String = "Fa"
+let ready = true
+let checked: Boolean = false
+mutable total = 0
+mutable greeting: String = "hello"
+console.log(count, typed, name, label, ready, checked, total, greeting)

@@ -1,0 +1,4 @@
+mutable count = 1
+count += 1
+let doubled = count * 2
+console.log(doubled)

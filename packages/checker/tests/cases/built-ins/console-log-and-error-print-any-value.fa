@@ -1,0 +1,3 @@
+console.log("Total:", 3, true)
+console.error("warning")
+console.log()

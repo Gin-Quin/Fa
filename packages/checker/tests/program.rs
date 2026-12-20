@@ -1,0 +1,310 @@
+//! The shape of the checked program: one form per meaning, every name resolved.
+
+use fa_checker::check;
+use fa_checker::checked::{
+	ArithmeticOperator, Callee, ComparisonOperator, Expression, ExpressionKind, FunctionId,
+	LocalId, Overflow, Program, Statement, Target, TemplatePart, Type,
+};
+
+fn program_for(source: &str, target: Target) -> Program {
+	let tree = fa_parser::parse(source);
+	let checked = check(&tree, target);
+	let errors: Vec<&str> = checked
+		.diagnostics
+		.iter()
+		.map(|diagnostic| diagnostic.message.as_str())
+		.collect();
+	checked
+		.program
+		.unwrap_or_else(|| panic!("no checked program: {errors:?}"))
+}
+
+fn program(source: &str) -> Program {
+	program_for(source, Target::JavaScript)
+}
+
+/// The value of the top-level statement at `position`, a declaration or an assignment.
+fn value_of(program: &Program, position: usize) -> &Expression {
+	match &program.entry.block.statements[position] {
+		Statement::Declare { value, .. } | Statement::Assign { value, .. } => value,
+		other => panic!("not a declaration nor an assignment: {other:?}"),
+	}
+}
+
+fn integer(expression: &Expression) -> i128 {
+	match expression.kind {
+		ExpressionKind::Integer(value) => value,
+		ref other => panic!("not an integer: {other:?}"),
+	}
+}
+
+fn local(expression: &Expression) -> LocalId {
+	match expression.kind {
+		ExpressionKind::Local(local) => local,
+		ref other => panic!("not a local: {other:?}"),
+	}
+}
+
+fn overflow(expression: &Expression) -> Overflow {
+	match expression.kind {
+		ExpressionKind::Arithmetic { overflow, .. } | ExpressionKind::Negate { overflow, .. } => {
+			overflow
+		}
+		ref other => panic!("not arithmetic: {other:?}"),
+	}
+}
+
+#[test]
+fn a_compound_assignment_assigns_the_operation_on_the_local() {
+	let program = program("mutable total = 1\ntotal += 2\nconsole.log(total)\n");
+	let Statement::Assign {
+		local: assigned,
+		value,
+	} = &program.entry.block.statements[1]
+	else {
+		panic!("not an assignment");
+	};
+	let ExpressionKind::Arithmetic {
+		operator,
+		left,
+		right,
+		..
+	} = &value.kind
+	else {
+		panic!("not arithmetic: {value:?}");
+	};
+	assert_eq!(*assigned, LocalId(0));
+	assert_eq!(*operator, ArithmeticOperator::Add);
+	assert_eq!(local(left), LocalId(0));
+	assert_eq!(integer(right), 2);
+	assert_eq!(value.value_type, Type::Integer);
+}
+
+#[test]
+fn a_chain_of_comparisons_is_one_comparison_with_each_operand_once() {
+	let program = program("let inside = 1 < 2 <= 3\nconsole.log(inside)\n");
+	let ExpressionKind::Comparison { first, rest } = &value_of(&program, 0).kind else {
+		panic!("not a comparison");
+	};
+	assert_eq!(integer(first), 1);
+	let rest: Vec<(ComparisonOperator, i128)> = rest
+		.iter()
+		.map(|(operator, operand)| (*operator, integer(operand)))
+		.collect();
+	assert_eq!(
+		rest,
+		[
+			(ComparisonOperator::Less, 2),
+			(ComparisonOperator::LessOrEqual, 3)
+		]
+	);
+}
+
+#[test]
+fn equality_is_a_chain_of_one_comparison() {
+	let program = program("let same = 1 != 2\nconsole.log(same)\n");
+	let value = value_of(&program, 0);
+	let ExpressionKind::Comparison { first, rest } = &value.kind else {
+		panic!("not a comparison");
+	};
+	assert_eq!(integer(first), 1);
+	assert_eq!(rest.len(), 1);
+	assert_eq!(rest[0].0, ComparisonOperator::NotEqual);
+	assert_eq!(value.value_type, Type::Boolean);
+}
+
+#[test]
+fn a_template_keeps_its_parts_in_order() {
+	let program = program("let count = 2\nlet text = \"{count} items\"\nconsole.log(text)\n");
+	let ExpressionKind::Template(parts) = &value_of(&program, 1).kind else {
+		panic!("not a template");
+	};
+	assert_eq!(parts.len(), 2);
+	assert!(
+		matches!(&parts[0], TemplatePart::Expression(expression) if local(expression) == LocalId(0))
+	);
+	assert_eq!(parts[1], TemplatePart::Text(" items".to_string()));
+}
+
+#[test]
+fn a_group_disappears() {
+	let program = program("let value = (4)\nconsole.log(value)\n");
+	assert_eq!(integer(value_of(&program, 0)), 4);
+}
+
+#[test]
+fn the_last_expression_of_a_block_body_is_its_result() {
+	let program = program(
+		"function next = (x: Integer): Integer => {\n\tlet y = x + 1\n\ty\n}\nconsole.log(next(1))\n",
+	);
+	let function = &program.functions[0];
+	assert_eq!(function.parameter_count, 1);
+	assert_eq!(function.result, Type::Integer);
+	assert_eq!(function.body.block.statements.len(), 1);
+	let result = function.body.block.result.as_deref().expect("a result");
+	assert_eq!(local(result), LocalId(1));
+}
+
+#[test]
+fn an_expression_body_is_the_result_of_its_block() {
+	let program = program("function answer = () => 42\nconsole.log(answer())\n");
+	let function = &program.functions[0];
+	assert_eq!(function.result, Type::Integer);
+	assert!(function.body.block.statements.is_empty());
+	assert_eq!(
+		integer(function.body.block.result.as_deref().expect("a result")),
+		42
+	);
+}
+
+#[test]
+fn a_function_is_called_above_its_declaration() {
+	let program = program("console.log(later())\nfunction later = () => true\n");
+	let Statement::Expression(print) = &program.entry.block.statements[0] else {
+		panic!("not an expression");
+	};
+	let ExpressionKind::Call { arguments, .. } = &print.kind else {
+		panic!("not a call");
+	};
+	let ExpressionKind::Call {
+		callee,
+		arguments: none,
+	} = &arguments[0].kind
+	else {
+		panic!("not a call");
+	};
+	assert_eq!(*callee, Callee::Function(FunctionId(0)));
+	assert!(none.is_empty());
+	assert_eq!(arguments[0].value_type, Type::Boolean);
+}
+
+#[test]
+fn shadowing_gives_two_locals() {
+	let program = program(
+		"let value = 1\nif value > 0 {\n\tlet value = value + 1\n\tconsole.log(value)\n}\n",
+	);
+	let names: Vec<&str> = program
+		.entry
+		.locals
+		.iter()
+		.map(|local| local.name.as_str())
+		.collect();
+	assert_eq!(names, ["value", "value"]);
+	let Statement::Expression(condition) = &program.entry.block.statements[1] else {
+		panic!("not an if");
+	};
+	let ExpressionKind::If { then_block, .. } = &condition.kind else {
+		panic!("not an if");
+	};
+	let Statement::Declare {
+		local: inner,
+		value,
+	} = &then_block.statements[0]
+	else {
+		panic!("not a declaration");
+	};
+	assert_eq!(*inner, LocalId(1));
+	let ExpressionKind::Arithmetic { left, .. } = &value.kind else {
+		panic!("not arithmetic");
+	};
+	assert_eq!(local(left), LocalId(0));
+}
+
+#[test]
+fn no_statement_follows_a_return() {
+	let program = program(
+		"function first = (): Integer => {\n\treturn 1\n\tconsole.log(\"never\")\n\t2\n}\nconsole.log(first())\n",
+	);
+	let block = &program.functions[0].body.block;
+	assert_eq!(block.statements.len(), 1);
+	assert!(matches!(block.statements[0], Statement::Return(Some(_))));
+	assert!(block.result.is_none());
+}
+
+#[test]
+fn no_statement_follows_a_loop_without_break() {
+	let program = program("loop {\n\tconsole.log(1)\n}\nconsole.log(2)\n");
+	assert_eq!(program.entry.block.statements.len(), 1);
+}
+
+#[test]
+fn the_sum_of_two_literals_cannot_overflow() {
+	let program = program("let sum = 1 + 2\nconsole.log(sum)\n");
+	assert_eq!(overflow(value_of(&program, 0)), Overflow::Impossible);
+}
+
+#[test]
+fn a_let_keeps_the_interval_of_its_value() {
+	let program = program("let a = 1000\nlet b = a * a\nconsole.log(b)\n");
+	assert_eq!(overflow(value_of(&program, 1)), Overflow::Impossible);
+}
+
+#[test]
+fn a_mutable_value_has_the_bounds_of_its_type() {
+	let program = program("mutable count = 1\nlet next = count + 1\nconsole.log(next)\n");
+	assert_eq!(overflow(value_of(&program, 1)), Overflow::Possible);
+}
+
+#[test]
+fn negating_a_literal_cannot_overflow() {
+	let program = program("let a = 5\nlet b = -a\nconsole.log(b)\n");
+	assert_eq!(overflow(value_of(&program, 1)), Overflow::Impossible);
+}
+
+#[test]
+fn the_javascript_bound_is_an_error_only_for_javascript() {
+	let source = "let next = 9007199254740991 + 1\nconsole.log(next)\n";
+	let tree = fa_parser::parse(source);
+	let checked = check(&tree, Target::JavaScript);
+	assert!(checked.program.is_none());
+	let codes: Vec<Option<&str>> = checked
+		.diagnostics
+		.iter()
+		.map(|diagnostic| diagnostic.code)
+		.collect();
+	assert_eq!(codes, [Some("E-NUM-19")]);
+	let native = program_for(source, Target::Native);
+	assert_eq!(native.target, Target::Native);
+	assert_eq!(overflow(value_of(&native, 0)), Overflow::Impossible);
+}
+
+#[test]
+fn an_if_statement_has_no_value_and_its_else_if_is_a_block() {
+	let program = program(
+		"let a = 1\nif a > 1 {\n\tconsole.log(1)\n} else if a > 0 {\n\tconsole.log(0)\n}\n",
+	);
+	let Statement::Expression(statement) = &program.entry.block.statements[1] else {
+		panic!("not an if");
+	};
+	assert_eq!(statement.value_type, Type::Void);
+	let ExpressionKind::If { else_block, .. } = &statement.kind else {
+		panic!("not an if");
+	};
+	let else_block = else_block.as_ref().expect("an else");
+	assert!(
+		matches!(&else_block.statements[..], [Statement::Expression(inner)] if matches!(inner.kind, ExpressionKind::If { .. }))
+	);
+}
+
+#[test]
+fn an_if_value_gives_its_value_through_the_results_of_its_blocks() {
+	let program = program(
+		"let flag = 1 < 2\nlet label = if flag { \"yes\" } else { \"no\" }\nconsole.log(label)\n",
+	);
+	let value = value_of(&program, 1);
+	assert_eq!(value.value_type, Type::String);
+	let ExpressionKind::If {
+		then_block,
+		else_block,
+		..
+	} = &value.kind
+	else {
+		panic!("not an if");
+	};
+	assert!(then_block.result.is_some());
+	assert!(
+		else_block
+			.as_ref()
+			.is_some_and(|block| block.result.is_some())
+	);
+}

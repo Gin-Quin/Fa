@@ -1,0 +1,1 @@
+let t = true + 1 -- error: E-NUM-18

@@ -1,3 +1,0 @@
--- warning: W-BOOL-1
--- brief: ⇒ W-BOOL-1 (suggests `loop`)
-while true { break }

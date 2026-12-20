@@ -1,0 +1,9 @@
+function addOne = (x: Integer): Integer => {
+	let result = x + 1
+	result
+}
+function greet = (name: String) => {
+	console.log("Hello, {name}!")
+}
+greet("Fa")
+console.log(addOne(1))

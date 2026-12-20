@@ -1,0 +1,1 @@
+let a = "1" == 1 -- error: E-CMP-1

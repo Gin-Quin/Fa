@@ -1,0 +1,2 @@
+--- one-line block --- console.log("x")
+-- prints: x

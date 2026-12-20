@@ -1,5 +1,0 @@
--- warning: WFN001
--- brief: ✓ fd-3: WFN001 (warning) and returns nothing
-function addOne = (x: Integer) => {
-	x + 1
-}

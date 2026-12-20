@@ -1,0 +1,2 @@
+console.log("é" == "e\u{301}")
+-- prints: false

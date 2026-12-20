@@ -1,0 +1,3 @@
+let _1 = 3
+console.log(_1)
+-- prints: 3

@@ -1,0 +1,4 @@
+let a = 1
+console.log(a == a == true) -- error: E-CMP-3
+console.log(a != 2 != false) -- error: E-CMP-3
+console.log((a == a) == true)

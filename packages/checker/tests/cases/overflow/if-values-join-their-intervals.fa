@@ -1,0 +1,5 @@
+let flag = 1 < 2
+let small = if flag { 1 } else { 9007199254740991 }
+let fine = small - 1
+let over = small + 9007199254740991 -- error: E-NUM-19
+console.log(fine, over)

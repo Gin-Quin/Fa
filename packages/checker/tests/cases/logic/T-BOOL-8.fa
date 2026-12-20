@@ -1,0 +1,2 @@
+let name = ""
+if not name { } -- error: E-BOOL-1

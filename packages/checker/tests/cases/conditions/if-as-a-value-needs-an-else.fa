@@ -1,0 +1,3 @@
+let score = 60
+let label = if score >= 50 { "pass" } -- error: E-IF-1
+console.log(label)

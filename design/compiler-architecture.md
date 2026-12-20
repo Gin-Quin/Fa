@@ -91,6 +91,7 @@ Run these from the repository root.
 | Syntax or recovery | `cargo test -p fa-parser` (see the [parser guide](../packages/parser/README.md#tests)) |
 | Formatting | `cargo test -p fa-formatter --test corpus -- --nocapture` checks tree preservation, idempotence and comments on every `.fa` file of the repository. |
 | The IR, its text form or its validator | `cargo test -p fa-ir`. A valid program is a file of `packages/ir/tests/programs/`, a broken rule a file of `packages/ir/tests/invalid/<Rule>/`, a syntax error a file of `packages/ir/tests/parse_errors/`. |
+| The rules of the checker | `cargo test -p fa-checker`. A rule is a case file of `packages/checker/tests/cases/<area>/`, with the diagnostics it expects in trailing comments. The conformance programs of level 0 are checked the same way. |
 | The conformance programs or their expectations | `cargo test -p fa-conformance` checks that every program of `conformance/level-0/` parses and announces what it expects. |
 | Anything | `just test` runs every test of the workspace. |
 

@@ -1,0 +1,2 @@
+if true { console.log("a") } -- warning: W-BOOL-1
+-- prints: a

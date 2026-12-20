@@ -1,0 +1,6 @@
+let low = 0
+let value = 5
+let high = 10
+console.log(low <= value < high, high > value >= low, low < value <= value < high)
+console.log(low < value > high) -- error: E-CMP-3
+console.log(low <= value >= high) -- error: E-CMP-3

@@ -1,0 +1,4 @@
+let isAllowed = false
+	or true
+console.log(isAllowed)
+-- prints: true

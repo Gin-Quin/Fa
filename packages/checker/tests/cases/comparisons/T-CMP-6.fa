@@ -1,0 +1,7 @@
+function f = (): Integer => {
+console.log("f")
+5
+}
+console.log(0 < f() <= 10)
+-- prints: f
+-- prints: true

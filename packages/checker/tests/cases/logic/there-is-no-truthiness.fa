@@ -1,0 +1,10 @@
+let count = 3
+console.log(count and true) -- error: E-BOOL-1
+console.log(false or "yes") -- error: E-BOOL-1
+console.log(not count) -- error: E-BOOL-1
+if count { -- error: E-BOOL-1
+	console.log(count)
+}
+while "always" { -- error: E-BOOL-1
+	console.log(count)
+}

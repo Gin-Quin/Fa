@@ -1,4 +1,0 @@
--- error: E-BOOL-1
--- brief: ⇒ E-BOOL-1
-let name = ""
-if not name { }

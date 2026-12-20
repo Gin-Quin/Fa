@@ -1,3 +1,0 @@
--- error: E-LOOP-12
--- brief: ⇒ E-LOOP-12
-function f = () => { continue }

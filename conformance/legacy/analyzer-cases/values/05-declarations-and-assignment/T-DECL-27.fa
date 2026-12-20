@@ -1,5 +1,0 @@
--- error: E-DECL-8
--- brief: ⇒ E-DECL-8
-mutable a = 1
-mutable b = 2
-a = b = 3

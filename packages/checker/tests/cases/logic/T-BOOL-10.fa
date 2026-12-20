@@ -1,0 +1,1 @@
+let x = true < false -- error: E-CMP-2

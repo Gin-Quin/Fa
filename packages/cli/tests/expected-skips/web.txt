@@ -1,2 +1,0 @@
-# Known failures on web; every entry is executed.
-# An unlisted failure, listed success or stale entry fails tests/programs.rs.

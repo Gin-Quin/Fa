@@ -1,8 +1,8 @@
 # Components and renderers
 
-The design record of Fa's user interfaces: what a component is, how it reaches a screen, which renderers are planned, and what stays open. The specification is [`documentation/advanced/components.md`](../documentation/advanced/components.md); this file holds the reasons, the rejected alternatives and the plan. The decisions are dated in [`decisions.md`](decisions.md) and implementation starts with [application startup](tasks/Specify%20application%20startup.md).
+The design record of Fa's user interfaces: what a component is, how it reaches a screen, which renderers are planned, and what stays open. The specification is [`documentation/advanced/components.md`](../documentation/advanced/components.md); this file holds the reasons, the rejected alternatives and the plan. The decisions are dated in [`decisions.md`](decisions.md).
 
-Nothing here is implemented. Written by the lead on 2026-12-03, from the discussion with the owner of 2026-12-02 and 2026-12-03.
+Nothing here is implemented. Written by the lead on 2026-12-03, from the discussion with the owner of 2026-12-02 and 2026-12-03, against the previous implementation: where a section names the analyzer or the backends, read it as an intention to restate when [level 6](compiler-architecture.md#language-levels) is designed.
 
 ## 1. What the owner asked for
 

@@ -17,9 +17,9 @@ function loadScore = (): Integer throws ApiError requires session: Session => {
 
 ## Status
 
-Fa already checks, compiles and runs programs on Bun, Node.js, the web, native code and WebAssembly. The toolchain includes a test runner, formatter, language server, packages, workspaces and hot reloading.
+The compiler is being rebuilt from a clean base, one language level at a time. Each step lands with its tests before the next one starts. The [compiler architecture](design/compiler-architecture.md) describes the pipeline and where the rebuild stands.
 
-Fa is still experimental: expect bugs and breaking changes. Some combinations of references, tasks and reactivity still have correctness and memory-safety bugs; compilation is not yet a guarantee of correct execution. UI components and their renderers are specified but not implemented. See the [task notes](design/tasks/) for known limitations.
+The parser, the formatter and the documentation are in place. The documentation describes the language as designed: most of it cannot run yet. The previous implementation remains in the history of this repository, up to commit `bdd0f5c22`.
 
 ## Built for AI agents
 
@@ -141,58 +141,22 @@ people.delete(bao) -- `ana.bestFriend` becomes `none`
 
 The full documentation lives in [`documentation/`](documentation) and is published by the website in [`packages/website`](packages/website).
 
-## Getting started
+## Building and testing
 
-On Linux x86-64, follow [installation](documentation/getting-started/installation.md) to use a locally built archive with Bun and LLVM included, then skip to [Hello world](#hello-world). See [packaging](scripts/packaging.md) to produce the archive.
-
-### Building from source
-
-Install [Rust](https://rustup.rs) to build the compiler and [Bun](https://bun.sh) to run programs with the default target, run tests and use development mode. LLVM is optional for JavaScript targets.
-
-From a checkout of this repository:
+Install [Rust](https://rustup.rs), [Bun](https://bun.sh) and [just](https://just.systems).
 
 ```bash
-cargo build -p fa --release
-export PATH="$PWD/target/release:$PATH"
+cargo build --workspace
+just test
 ```
 
-### Hello world
+`just test` runs every test of the workspace. Use `cargo test -p fa-parser` to select a package.
 
-Save this as `hello.fa`:
-
-```fa
-console.log("Hello, world")
-```
-
-```bash
-fa check hello.fa
-fa run hello.fa
-fa build hello.fa --target=node
-node build/node/main.js
-```
-
-`fa run` uses Bun by default. The Node.js command needs Node.js installed. For a larger project, `fa new package hello` creates a package; inside it, use `fa test` for tests and `fa develop` for hot reloading.
-
-See [installation](documentation/getting-started/installation.md) for native and WebAssembly setup, editor support and the command list.
+- **Website** — Run `cargo build -p fa-parser` before [checking the landing page snippets](packages/website/README.md#commands). The check uses `target/debug/fa-parser`.
+- **Conformance programs** — [`conformance/`](conformance/README.md) holds the programs that every engine must run with the same result.
 
 ## Browsing tasks
 
 Run `just tasks list` to see the [task notes](design/tasks/) in priority order. See [the CLI examples](AGENTS.md#task-cli) for filters and full text.
 
 In Obsidian, open the repository root as a vault and open [tasks.base](design/tasks.base). **Table** shows all tasks. **Next** shows open tasks ranked P1 through P5. **By tag** groups by the first tag. Filter the **Tags** column in **Table** to match any tag. **Board** uses the optional [Kanban Base](https://community.obsidian.md/plugins/kanban-base) plugin. Dragging a card between columns updates its `status`.
-
-## Testing the compiler
-
-Run `just test` from the repository root with `just` and `jq` installed. Install Bun and Node.js for the JavaScript targets. The [test runner](scripts/test-workspace.sh) runs up to three test binaries concurrently by default (`FA_TEST_JOBS`). It keeps the 20 most recent failure logs in `target/test-failures/`. Use `just test -p fa-parser` to select a package or `just test --light` to omit the heavy suites.
-
-- **Native and WebAssembly** — Set `LLVM_SYS_181_PREFIX` before building or the LLVM tests are skipped. On Debian or Ubuntu, run `just setup-llvm` and export the variable it prints. To regenerate the C runtime IR, install Clang 18 too with `FA_LLVM_WITH_CLANG=1 scripts/setup-llvm.sh`. If the loader cannot find `libLLVM-18.so.18.1`, add the local library directory to its search path (default x86-64 installation below).
-
-  ```bash
-  export LD_LIBRARY_PATH="$HOME/.local/llvm18/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-  ```
-
-- **Static LLVM on Linux** — With LLVM configured as above and development libraries for zlib, zstd, libxml2 and tinfo available, run [`scripts/test-static-llvm.sh`](scripts/test-static-llvm.sh) to build the release binaries and check their dependencies, the standalone CLI, native JIT, linked executable and WebAssembly output.
-
-- **Website** — Run `cargo build -p fa-parser` before [checking the landing page snippets](packages/website/README.md#commands). The check uses `target/debug/fa-parser`.
-
-See [compiler tests by component](design/compiler-architecture.md#testing) for focused checks and full test suites.

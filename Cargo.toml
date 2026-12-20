@@ -3,21 +3,9 @@ resolver = "2"
 members = [
     "packages/parser",
     "packages/codebase-parser",
-    "packages/language-server",
-    "packages/codegen-llvm",
     "packages/native-api",
-    "packages/codegen-js",
-    "packages/analyzer",
-    "packages/interpreter",
-    "packages/cli",
     "packages/formatter",
 ]
 
 [profile.dev]
 debug = "line-tables-only"
-
-# The compile-time interpreter runs in every analysis of the tests: unoptimized,
-# `division-boundaries-bigint.fa` takes 3.8 s to analyze instead of 0.3 s
-# (2026-12-01); a rebuild after an edit of the interpreter takes 8 s instead of 3.
-[profile.dev.package.fa-interpreter]
-opt-level = 1

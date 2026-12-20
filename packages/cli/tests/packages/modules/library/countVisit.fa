@@ -1,3 +1,0 @@
-export function = () mutates visits => {
-	visits += 1
-}

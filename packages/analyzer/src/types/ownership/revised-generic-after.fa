@@ -1,3 +1,0 @@
-type Choice<Item> = Union { Data = Array<Item>, Empty }
-type Concrete = Choice<Integer>
-type FreshArgument = Choice<String>

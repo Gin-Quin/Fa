@@ -2,9 +2,9 @@
 
 Keep a decision here when a future contributor could reasonably choose differently without knowing **why** we chose this rule. Use a heading that states the choice under the relevant topic. Explain the reason briefly. Include the date and who decided when known. Revise an existing entry in place when the choice changes, preserving links to it.
 
-[Language documentation](../documentation/README.md) defines the language. Link to it or to the [compiler architecture](compiler-architecture.md) and component designs for details. The [journal](journal.md) records landings. Keep measurements and review history in the relevant report and pending work in [task notes](tasks/).
+[Language documentation](../documentation/README.md) defines the language. Link to it or to the [compiler architecture](compiler-architecture.md) and component designs for details. The entries here record the language and its observable behavior, which every engine of the compiler must respect.
 
-For older task names, code comments and superseded choices, search the [historical record through 2026-12-13](archive/decisions-2026-12-13.md). Its entries describe different stages of the compiler.
+Decisions about the internals of the previous implementation were removed on 2026-12-20 and remain in the repository history (commit `bdd0f5c22`).
 
 - [Language and evaluation](#language-and-evaluation)
 - [Ownership and references](#ownership-and-references)
@@ -60,7 +60,7 @@ Fable, 2026-12-11. Callback arguments, 2026-12-12.
 
 - A list literal prefers the array alternative of an expected [union](../documentation/types/unions.md), then its sole collection alternative. Reject an ambiguous choice (`CL026`). Choosing the first canonical member could silently remove duplicates by constructing a set.
 - A numeric literal keeps its type if accepted, otherwise it adapts to a single suitable member, with the usual range check. An expected `Unknown` supplies no context for a conditional. Its branches determine its type.
-- The analyzer selects the member at a conversion. Engines convert and tag the value accordingly. Several members can share a machine representation, so a tag alone may still require a test on the payload. For an implicit argument such as the item a built-in gives its callback, use the built-in's signature.
+- The compiler selects the member once at a conversion. Every engine converts and tags the value accordingly. For an implicit argument such as the item a built-in gives its callback, use the built-in's signature.
 
 A common field or method is available without narrowing when every alternative supports it. A common method dispatches to the actual alternative and exposes the union of possible results and effects. See [structural typing](../documentation/advanced/structural-typing.md).
 
@@ -76,7 +76,7 @@ Lead, 2026-11-16. Fable, 2026-12-11.
 
 A declared object enumerates fields in declaration order. An anonymous type uses field names in UTF-16 order. This lets a projection control what its consumer sees even when two declarations share storage layout. An alias that supplies no fields inherits the original order.
 
-Keep declared order in the type store and carry it through substitution and module interfaces. Printing, key operations and JSON must agree even across files. Changing an exported order invalidates readers. The runtime union tag identifies a representation and cannot recover a declaration. See [remaining cases in O34c](tasks/Complete%20static%20type%20field%20enumeration.md).
+Carry declared order through substitution and imports. Printing, key operations and JSON must agree even across files. The runtime union tag identifies a representation and cannot recover a declaration.
 
 ### Field sets share the representation of key sets
 
@@ -114,19 +114,19 @@ Unique ownership takes precedence throughout owned data. A task or resource with
 
 Lead, 2026-11-17 to 2026-12-01.
 
-Use control-flow liveness over places. A textual last read can run again in a loop, be bypassed by an error, or precede a later read through an alias, closure or task. The engines consume the same move fact. They may share immutable storage when no change or destruction can expose the choice.
+Use control-flow liveness over places. A textual last read can run again in a loop, be bypassed by an error, or precede a later read through an alias, closure or task. One place in the compiler decides each move, and every engine uses that decision without deciding a move itself. Engines may share immutable storage when no change or destruction can expose the choice.
 
 - Sibling reads in one construction can observe a source before its transfer. In `{ items, count = items.length }` either field can come first. Two transfers still conflict, and a sibling write counts as a use.
 - A move invalidates references into the moved value. Reassigning the vacated local can give it a new owner. A partial move must leave every remaining field with exactly one destruction path.
 - A conditional argument supplies a value of its own. Determine transfers from each reachable result, including a handler or loop exit. Treating the selected branch as a writable place would permit mutation through an expression that has no stable address.
 
-See [last uses](../documentation/advanced/memory-management.md#last-uses-and-moves) and [resolved forms](resolved-forms.md).
+See [last uses](../documentation/advanced/memory-management.md#last-uses-and-moves).
 
 ### Who owns an argument
 
 Fable, 2026-12-11.
 
-The function type says who owns each parameter. The call records ownership per argument when binding it to that parameter. Engines and lifetime checks read this record. Inferring ownership from the supplied expression fails when a resource enters a task-bearing union or when a generic parameter is specialized.
+The function type says who owns each parameter. Each argument takes the ownership of the parameter it binds to, and every engine and lifetime check follows that ownership. Inferring ownership from the supplied expression fails when a resource enters a task-bearing union or when a generic parameter is specialized.
 
 Ordinary parameters borrow, including resources. Preserve the declared task-consuming contract through function values, adapters and generic substitution. A method's `self` always borrows, including in an unbound call. Reject a conversion that would change the contract. Whether a particular function keeps a value beyond a call is a separate fact of its declaration.
 
@@ -144,13 +144,13 @@ A changed argument must be reachable by the callee only through the parameter, i
 
 Lead and reference review, 2026-11-16.
 
-For [reference results](../documentation/advanced/owned-references.md#returning-a-reference), keep the data type for layout and a separate symbolic owner path in the callable interface. Equal structural types cannot establish that two results belong to the same collection. Preserve paths through substitution, imports, interface hashing and function values. A method's `self` denotes its first argument. Only infer freshness across a direct call when every reachable reference result is fresh.
+For [reference results](../documentation/advanced/owned-references.md#returning-a-reference), keep the data type and a separate symbolic owner path in the function's signature. Equal structural types cannot establish that two results belong to the same collection. Preserve paths through substitution, imports and function values. A method's `self` denotes its first argument. Only infer freshness across a direct call when every reachable reference result is fresh.
 
 ### Mutating a member through a wider union parameter (2026-12-12)
 
 A parameter cannot be replaced (`EFF006`), a variadic item cannot be replaced (`EFF016`), and the caller lends exclusive access (`REF013`). These rules let native code lend a projected view and write changed fields back on success or error. Preserve extra fields, check writable fields as for a plain parameter and skip absent optionals. JavaScript accessors expose only the selected fields so extra keys cannot identify another alternative.
 
-Since 2026-12-13, a kept task can retain the view beyond the call, including a projected columnar row. A call known to return an independent task still writes back immediately. Keep the view and destination with the task and write back changes on completion, error or cancellation. See the [structural typing contract](../documentation/advanced/structural-typing.md) and [task representation](async.md#32-task-representation).
+Since 2026-12-13, a kept task can retain the view beyond the call, including a projected columnar row. A call known to return an independent task still writes back immediately. Keep the view and destination with the task and write back changes on completion, error or cancellation. See the [structural typing contract](../documentation/advanced/structural-typing.md).
 
 ### Escaping closures own their captures
 
@@ -208,7 +208,7 @@ Keep a segmented [GrowingArray](../documentation/collections/growing-collections
 
 ### Relations and one-way links have different owners
 
-Lead, 2026-11-16. [Pool links, option A](pool-links.md).
+Lead, 2026-11-16.
 
 Keep ordinary stored references as [relations](../documentation/advanced/relations.md) with maintained reverse sides. The contextual `link` modifier selects a one-way edge to a whole element of a growing pool or array inside a complete owner. A collection chooses the unsigned index width. Exhaustion stops before publication, since widening could change the layout of every holder.
 
@@ -266,7 +266,7 @@ Fable, 2026-12-10.
 
 Another task can change a module-level `mutable` or `state` value during a wait. Refuse lending such a place to a kept task or awaited async call at the caller, including through a method receiver. A copied value, a shared handle and a value accessible only to the top level do not create this conflict.
 
-Suppress cooperative yields throughout a loop that must keep access to a shared collection, including nested loops. The analyzer marks the back-edges where tasks can interleave. Both engines use that answer, so facts about a live reference remain valid.
+Suppress cooperative yields throughout a loop that must keep access to a shared collection, including nested loops. The compiler decides once where tasks can interleave, and every engine uses that answer, so facts about a live reference remain valid.
 
 ### Cancellation unwinds the cancelled task's scopes
 
@@ -274,13 +274,13 @@ Lead, 2026-11-25. Owner and Fable, 2026-12-10.
 
 [Cancellation](../documentation/advanced/concurrency.md#cancelling-a-task) destroys owned values and cancels child tasks at a suspension point. The cancelled task skips its own handlers. Its waiter can catch `Cancelled`. Include that error unless the task is proven fresh and cannot have been cancelled. An absence of visible `cancel()` calls in the waiter says little about a task obtained from storage or another function.
 
-On native targets a cancellation can occur while a task is running code that borrows another frame. Defer destruction of the running chain and its lenders until the chain stops. Freeing a lender during the call would invalidate live addresses. See the [executor design](async.md).
+On native targets a cancellation can occur while a task is running code that borrows another frame. Defer destruction of the running chain and its lenders until the chain stops. Freeing a lender during the call would invalidate live addresses.
 
 ### Async scheduler: wakes before yields
 
 Lead, after the B2 benchmarks.
 
-Serve woken tasks before tasks that voluntarily yielded or exhausted their budget. With a single queue, a timer could wait behind every CPU-bound task. Give yielded tasks a guaranteed share when both queues have work, and check timers during a tick. See the [executor design](async.md).
+Serve woken tasks before tasks that voluntarily yielded or exhausted their budget. With a single queue, a timer could wait behind every CPU-bound task. Give yielded tasks a guaranteed share when both queues have work, and check timers during a tick.
 
 ### WorkerPool state must survive a restart
 
@@ -322,33 +322,13 @@ Reject a derived value that depends on a noncopyable ordinary mutable local. Rea
 
 ### Components separate elements from mounted instances
 
-Owner and lead, 2026-12-02 and 2026-12-03. [Planned feature](tasks/Specify%20application%20startup.md).
+Owner and lead, 2026-12-02 and 2026-12-03. Planned feature.
 
 An element describes what to create. Placing it twice creates two scopes, each with its own lifetime. A component reads live properties, can receive a mutable place from its parent and renders one root. A separate mount step allows creation during a build without running host effects. Collection identity determines which child instances survive an edit.
 
 Choose the renderer by target at build time. Typed primitives have host implementations with a function per property. Static calls avoid a generic tagged value at every update and keep platform nodes outside Fa. This requires no general JavaScript binding. See the [component design](components.md) and [language proposal](../documentation/advanced/components.md).
 
 ## Compiler and runtime
-
-### Replace the analyzer one responsibility at a time
-
-Lead, 2026-11-25. Adopted direction, with progress tracked in the [task notes](tasks/).
-
-Keep published facts stable while replacing their producers. The [analyzer audit](reviews/analyzer-size-2026-11-25.md) found that a complete rewrite would reproduce thousands of dependencies for little additional reduction. Remove the old implementation in the same series. Compare published results before and after each replacement.
-
-- **Resolved forms.** A semantic choice common to compile time, JavaScript and LLVM belongs in the analyzer. Migrate one family to [resolved forms](resolved-forms.md) across all three engines together. Track remaining raw syntax readers with a check that only allows their number to fall. Adopt a Fa prelude with generated built-in identities to remove independent string dispatch.
-- **Data layout.** Measure each table's access pattern and total memory before replacing it. Dense arrays suit frequent node lookups, while sparse tables can waste space if allocated per node. Move to a flat syntax tree last, once engines no longer depend on its shape. See the [analyzer data model](analyzer-data-model.md).
-- **Build inputs.** Preserve the dependency of a compilation on files and static inputs it reads. Remove redundant published facts once all consumers use their replacement. A representation change alone must preserve behavior.
-
-### Publish proofs across compilation units
-
-Lead, 2026-11-04 and 2026-11-05.
-
-[Parallel compilation](parallel-pipeline.md) must keep memory bounded. Publish claims in interfaces, combine whole-program facts, then generate a unit with the facts it needs. JavaScript package builds use the program's proofs too. Reanalyzing a unit can cost less than retaining every tree. Reuse an object only while the answers it consulted remain valid.
-
-- **Dense maps.** Stable chunks protect references across growth. Allow entries to move only when no reference or iteration can observe it. A use in another unit can rule out the optimization.
-- **Index proofs for fields.** A local initializer cannot prove an invariant about every later write. Account for all writers and invalidate facts at the affected path. Changing a narrowed payload preserves its tag only when the operation cannot replace the containing value.
-- **Generic function tables per unit.** Let each unit request instances and reference shared symbols. Define tables and indices in the driver after all instance requests have been discovered. Independent discovery passes could disagree about table positions.
 
 <a id="local-immutable-collections-on-the-stack-user-decision-2026-11-15"></a>
 
@@ -360,55 +340,15 @@ Use read-only storage for immutable constants and bounded frame storage for elig
 
 Pass small results by value when the target can do so cheaply. Build larger fresh results directly in caller storage when possible. A local may use that storage only if **every successful exit returns that local**. Otherwise another branch can overwrite live data that still needs destruction. Error paths must clean up exactly the initialized parts.
 
-### Native representation and optimization choices
-
-Lead and native backend, November 2026.
-
-- **Packed arrays** can store tagged variable-size payloads in sequence when all uses allow sequential decoding. **Compressed links** for recursive values require a proven common region and offsets that fit. Retain the general representation when the proof fails.
-- **Fields never written after construction** can support specialized reads when all units agree. A missing writer or an assumption invalid under wrapping makes the proof unsafe.
-- **Full LTO when it fits the memory budget.** Prefer full link-time optimization for release builds because cross-unit inlining can remove substantial code. Use ThinLTO above the memory budget. Keep ordinary objects for the development path.
-- **Keep repeated call chains shared in synchronous release builds** (2026-12-13). A unit cannot see the other units that call its exports. Inlining a chain into each caller can make a single function dominate optimization time. Keep full LTO for whole-program analysis and [split native code generation afterwards](../benchmarks/results/2026-12-13-llvm-ir.md#isolating-the-changes).
-- **No huge-page advice for the heap by default.** Measurements showed unpredictable system time under defragmentation. Require consistent gains before changing the default.
-
-See the [LLVM design](compilation-with-llvm.md) and [whole-program facts](parallel-pipeline.md#whole-program-facts-in-builds-per-unit-2026-11-04).
-
-### One feature set for every build
-
-Build audit, 2026-12-06.
-
-Keep the dependency features of a crate the same when selected alone and through the workspace. Cargo unifies features over the selected packages, so alternating between the two commands can otherwise rebuild the same dependencies. Check the resolved features after a dependency change. See the [analyzer manifest](../packages/analyzer/Cargo.toml).
-
-### Tier 1 runtime in C, shipped as IR
-
-LLVM backend milestones M1 and M2. Lazy loading, 2026-12-10.
-
-Check in target-specific LLVM IR generated from the [C runtime](../packages/codegen-llvm/runtime/fa_runtime.c). Contributors can build the compiler without regenerating the runtime with Clang. Use bitcode to bring in what a small program reaches. Parsing and verifying the entire runtime dominated the fixed cost of small builds.
-
-Use explicit error results on native and WebAssembly so handlers and destruction work without stack unwinding. The WebAssembly target uses a generated JavaScript loader and only the host functions imported by the module. Keep freestanding code independent of libc and report operations that need unavailable host services.
-
-### An object cache for whole modules (perf/llvm-object-cache, 2026-12-01)
-
-Revised 2026-12-06. Cache the result of emission from verified bitcode. A hit skips optimization and object generation. Linking still runs. Keep JIT objects and IR dumps outside this cache.
-
-The key includes the module, target, resolved options, cache format, emission code and the identity of the LLVM binary actually loaded. Version numbers alone can identify different builds. Disable cross-process reuse when that identity is unavailable. Whole-module bitcode already captures changes in lowering. Unit and runtime caches need the broader backend fingerprint because they can hit before bitcode exists.
-
 ## Toolchain and distribution
-
-### Interpreter scope and JIT for native tests
-
-Owner, 2026-11-14.
-
-Keep the interpreter for [compile-time evaluation](../documentation/advanced/metaprogramming.md). A runtime interpreter would add another implementation of I/O, tasks, workers and foreign calls. The default `fa run` compiles for Bun. Native runs and [native tests](../documentation/architecture/testing.md) can use LLVM's JIT in `fa-native` with the native lowering and no separate link step.
-
-Compile a native test module once and isolate each test body in a child process. Retain the linked path where the JIT or process isolation is unavailable. This keeps a test's process state, failure or exit from leaking into another test.
 
 ### Compile-time execution has explicit inputs and bounds
 
 Interpreter brief §12, 2026-11-06. Owner, 2026-12-12.
 
-Check purity transitively and bound steps, calls, memory and type applications. Explicit continuation frames keep the evaluation limit independent of the host stack, including recursion through callbacks. Use the target's arithmetic. Resolve file inputs relative to the reading source within its permitted root.
+Check purity transitively and bound steps, calls, memory and type applications. The evaluation limit is independent of the host stack, including recursion through callbacks. Use the target's arithmetic. Resolve file inputs relative to the reading source within its permitted root.
 
-Expose [configuration at compile time](../documentation/architecture/configuration.md#configuration-at-compile-time) through static namespaces in `std`. Package metadata belongs to the source file's package. Build, development and test options follow the root program's merged configuration. The command supplies one build start to all units, targets and helpers. Include static inputs a unit reads in its cache key. Calling the clock remains impure.
+Expose [configuration at compile time](../documentation/architecture/configuration.md#configuration-at-compile-time) through static namespaces in `std`. Package metadata belongs to the source file's package. Build, development and test options follow the root program's merged configuration. One build supplies the same build start to all its targets. A change to a static input that compilation reads must invalidate the compiled result. Calling the clock remains impure.
 
 ### Resolve dependencies for the whole workspace
 
@@ -416,7 +356,7 @@ Lead and tooling audit, 2026-11-17.
 
 Use one [lockfile](../documentation/architecture/dependencies.md) per workspace and resolve one version per repository and major across its packages. Keep a locked version while it satisfies the ranges, except on update. Skip a mismatched Git tag with a warning during resolution and fail an explicit request for it. One bad tag should not block unrelated upgrades.
 
-Path dependencies outside a workspace are locked by content. Inside a workspace they must name member packages. Reject cycles between packages because the resolver builds and caches each as a unit. The language server uses the same resolution as the CLI without rewriting the lockfile.
+Path dependencies outside a workspace are locked by content. Inside a workspace they must name member packages. Reject cycles between packages because the resolver builds and caches each as a unit. Editor tooling uses the same resolution as the command line without rewriting the lockfile.
 
 ### Reload compatible modules during development
 
@@ -438,7 +378,7 @@ Use Fa's JSON error messages and positions across engines. On JavaScript the nat
 
 Lead, 2026-11-17 and 2026-12-09.
 
-Use the [Rust registry](../packages/analyzer/src/diagnostics/codes/) for diagnostic codes. Explain the problem in the user's names and the documentation's vocabulary. Put related locations in notes, suppress cascades such as ownership errors on ill-typed stores and publish exact fixes as edits that `fa check --fix` can apply. See the [diagnostic style decisions](reviews/diagnostics-2026-11-17.md).
+Keep diagnostic codes in one registry. Explain the problem in the user's names and the documentation's vocabulary. Put related locations in notes, suppress cascades such as ownership errors on ill-typed stores and publish exact fixes as edits that `fa check --fix` can apply.
 
 ### Formatting must reach a fixed point in one pass
 
@@ -452,19 +392,11 @@ Use the `fa planned` fence for specified features the parser does not accept yet
 
 Fable, 2026-12-10.
 
-Use a task completion, channel, lock or program exit to determine observable order. A timer can test a real wait or cancellation, but scheduling delays must never decide which expected line appears first. Exercise changed timer fixtures [under stalls](../scripts/stall-fixtures.sh) to expose races without replacing the real scheduler.
-
-### Benchmark ports keep the source's integer widths
-
-Lead, 2026-11-04 and 2026-11-16.
-
-Compare [benchmark ports](../benchmarks/README.md) with the same data structure, field widths and construction and traversal passes. Disclose reservation differences and label alternative representations separately. Equal checksums alone can hide a different workload.
+Use a task completion, channel, lock or program exit to determine observable order. A timer can test a real wait or cancellation, but scheduling delays must never decide which expected line appears first. Exercise changed timer fixtures under stalls to expose races without replacing the real scheduler.
 
 ### Compiler distribution
 
-Owner decision, 2026-12-13. Adopted for the first public alpha. [Linux x86-64 packaging](../scripts/packaging.md) and [installation](../documentation/getting-started/installation.md).
+Owner decision, 2026-12-13. Adopted for the first public alpha. See [installation](../documentation/getting-started/installation.md).
 
-- **One public command.** Keep the existing split. `fa` invokes the private `fa-native` helper only when an operation needs the LLVM backend for `native`, `native-freestanding` or `wasm`. The native JIT and test isolation stay in `fa-native`.
-- **LLVM 18.** Official builds link LLVM statically into `fa-native` (`FA_LLVM_LINK=static`). `fa` stays independent of LLVM so commands such as `version` and `check` avoid its startup cost. Contributors can still build without LLVM for JavaScript work.
-- **One archive per host platform.** Add only `bin/` to the user's `PATH`. It contains only `fa`. Ship `fa-native`, a pinned Bun and the required LLVM tools (`ld.lld`, `wasm-ld`, `llvm-ar`, `llvm-objcopy`) as private executables under `libexec/`, with their license notices in the archive. Resolve the tools relative to the installed `fa` so moving the installation works independently of the build machine's LLVM prefix.
+- **One public command.** Users put only `fa` on their `PATH`. `fa` invokes the private `fa-native` helper only when an operation needs the LLVM backend for `native`, `native-freestanding` or `wasm`.
 - **Host requirements.** Users need no separate Bun or LLVM installation. Document remaining system dependencies per platform, including the C compiler driver and system libraries used to link hosted native executables.

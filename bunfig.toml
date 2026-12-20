@@ -12,13 +12,6 @@ ignorePatterns = [
 	"*.md",
 	"*.toml",
 	"/documentation/",
-	# the records of the measurements, as their scripts wrote them
-	"/design/*.json",
-	"/design/archive/*.json",
-	"/idea/",
-	"/packages/benchmark-typescript/fixtures/",
 	"/packages/codebase-parser/",
-	"/packages/codegen-js/tests/golden/",
-	"/packages/language-server/",
 	"/packages/parser/",
 ]

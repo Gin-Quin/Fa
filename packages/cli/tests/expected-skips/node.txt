@@ -1,3 +1,0 @@
-# Known failures on node; every entry is executed.
-# An unlisted failure, listed success or stale entry fails tests/programs.rs.
-codegen-llvm/tests/programs/async-net.fa: Deferred to the std.net decision: node:net binds asynchronously, so listener.port is 0 immediately after construction; preserve the explicit host while deciding synchronous port discovery.

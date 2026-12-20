@@ -9,7 +9,9 @@
 ## Project records
 
 - `documentation/` defines the language (including `:::implementation` notes). See [formatting code examples](documentation/README.md#formatting-code-examples) and [website page/article registration](packages/website/README.md#how-it-works).
-- `design/` holds [compiler-architecture.md](design/compiler-architecture.md), component designs, [decisions.md](design/decisions.md), [tasks/](design/tasks/) and `journal.md`. `design/reviews/` and `design/archive/` are historical.
+- `design/` holds [compiler-architecture.md](design/compiler-architecture.md) (the pipeline, the rules of the rebuild and where it stands), component designs, [decisions.md](design/decisions.md), [tasks/](design/tasks/) and `journal.md`.
+- `conformance/` holds the programs that every engine must run with the same result. See its [README](conformance/README.md).
+- The previous implementation and its records are in the history up to commit `bdd0f5c22` (local branch `backup/main-2026-12-19`). Nothing returns from it without being read and simplified.
 
 ### Task notes
 
@@ -32,10 +34,8 @@ Task notes live in `design/tasks/` (one note per problem/action) and use YAML fr
 
 ## Validation
 
-See the [test setup](README.md#testing-the-compiler).
+See the [test setup](README.md#building-and-testing).
 
 - Rust: `cargo fmt --all`, `cargo clippy --workspace --all-targets` and `just test`.
 - JS, TS or Svelte: `bun fmt`, then `bun run check && bun run check:snippets && bun run check:articles && bun run build` in `packages/website`.
-- Component checks (JS runtime, analyzer boundary, etc.): see [tests by component](design/compiler-architecture.md#tests-by-component).
-- String changes: [full differential suite](packages/cli/tests/strings-differential/README.md) with LLVM enabled.
-- Native C runtime: regenerate IR with `packages/codegen-llvm/runtime/generate.sh` after editing `fa_runtime.c`.
+- Component checks: see [tests by component](design/compiler-architecture.md#tests-by-component).

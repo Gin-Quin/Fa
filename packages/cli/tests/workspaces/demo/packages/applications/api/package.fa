@@ -1,4 +1,0 @@
-export = {
-	name = "api"
-	targets = ["bun"]
-}

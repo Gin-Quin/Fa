@@ -1,0 +1,10 @@
+[package]
+name = "fa-interpreter"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+fa-ir = { path = "../ir" }
+
+[dev-dependencies]
+fa-conformance = { path = "../conformance" }

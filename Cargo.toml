@@ -8,6 +8,8 @@ members = [
     "packages/ir",
     "packages/checker",
     "packages/conformance",
+    "packages/interpreter",
+    "packages/codegen-js",
 ]
 
 [profile.dev]

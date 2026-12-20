@@ -7,6 +7,7 @@ Fa programs with their expected behavior. Every engine must run an admitted prog
 | Folder | Content |
 | --- | --- |
 | `level-N/` | The programs admitted at language level N. All of them pass on every active engine. |
+| `ir/level-N/` | Programs written in the [text form of the intermediate representation](../design/intermediate-representation.md#27-text-form). Every engine runs them, so that an engine is tested without the stages before it. |
 | `legacy/` | The programs of the previous implementation, not sorted and not run. |
 
 The [compiler architecture](../design/compiler-architecture.md#language-levels) lists the levels. A level folder appears when work on its level begins.
@@ -36,6 +37,6 @@ An expectation is a `--` comment whose first word is a key followed by a colon.
 | `code -- error: CODE` | The checker reports this diagnostic on this line. |
 | `code -- warning: CODE` | The checker reports this warning on this line. |
 
-A program without `-- error:` must check without errors. A `--` inside a string is not a comment.
+A program without `-- error:` must check without errors. In a program of `ir/`, an expectation is a comment alone on its line. A `--` inside a string is not a comment.
 
 The legacy collections use more keys (`-- file:`, `-- pending:`, `-- skip-target:`, `-- type name: Type` and others). Each one is added to this table when a level needs it.

@@ -244,7 +244,7 @@ Each parameter and each `local` statement makes one local, in the order of the t
 
 **Some broken rules cannot be written in the text form**: an identifier outside its table, a local declared twice or never. The validator reports an identifier of a local outside its table under `UsedInScope`, one of a function under `KnownCallee`, the entry under `EntryExists`, and a number of parameters above the number of locals under `DeclaredOnce`. The tests of these cases change a parsed program.
 
-Integer constants and bounds are `i128`. The 128-bit unsigned type of level 1 needs a wider representation.
+Integer constants and bounds are `i128`, and an engine computes the exact result of an operation in 128 bits. That is always enough for operands of 64 bits. The 128-bit types of level 1 need a wider representation.
 
 ## 6. What the later levels add
 

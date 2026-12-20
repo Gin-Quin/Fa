@@ -18,10 +18,19 @@ use crate::syntax::{self, Bound, LogicOperator, Pattern, later};
 /// to the interval known on entry.
 struct Patterns {
 	local: LocalId,
+	subject_type: Type,
 	value_type: Type,
+	none_remaining: bool,
 	remaining: Option<IntegerSet>,
 	strings: Vec<String>,
 	floats: Vec<f64>,
+}
+
+#[derive(Clone, Copy)]
+enum Test {
+	Present,
+	Literal(usize),
+	Bound(Bound),
 }
 
 impl Patterns {
@@ -53,12 +62,30 @@ impl Patterns {
 		}
 	}
 
-	fn missing(&self, checker: &Checker, known: Interval) -> Option<String> {
+	fn is_empty(&self) -> bool {
+		!self.none_remaining
+			&& (self.value_type == Type::None
+				|| self.remaining.as_ref().is_some_and(IntegerSet::is_empty))
+	}
+
+	fn missing(&self, checker: &Checker, subject: &Value) -> Option<String> {
+		if self.none_remaining {
+			return Some(unhandled("none"));
+		}
+		if self.is_empty() {
+			return None;
+		}
 		let Some(remaining) = &self.remaining else {
 			return Some(format!(
 				"A `{}` always needs an `else` branch",
-				checker.type_name(self.value_type)
+				checker.type_name(self.subject_type)
 			));
+		};
+		// An optional's interval describes its presence, not the value it holds.
+		let known = if self.subject_type.may_be_none() {
+			Interval::of_type(self.value_type)?
+		} else {
+			subject.side().interval
 		};
 		let bounds = Interval::bounds(checker.target);
 		let Interval { minimum, maximum } = remaining.first_in(known)?;
@@ -73,10 +100,12 @@ impl Patterns {
 		} else {
 			format!("{minimum}..={maximum}")
 		};
-		Some(format!(
-			"`{missing}` is not handled: add a branch for it or an `else`"
-		))
+		Some(unhandled(&missing))
 	}
+}
+
+fn unhandled(missing: &str) -> String {
+	format!("`{missing}` is not handled: add a branch for it or an `else`")
 }
 
 fn insert<T: PartialEq>(values: &mut Vec<T>, value: T) -> bool {
@@ -100,10 +129,6 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let subject = self.operand(body, subject, Wants::Value)?;
-		if subject.value_type().may_be_none() {
-			self.later(later("`when` on an optional", 1), subject.span());
-			return None;
-		}
 		if subject.value_type() == Type::Void {
 			self.error(
 				codes::VOID_VALUE,
@@ -160,10 +185,14 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let subject = self.local_value(body, local, span)?;
+		let subject_type = subject.value_type();
+		let value_type = self.without_none(subject_type).unwrap_or(Type::None);
 		let mut patterns = Patterns {
 			local,
-			value_type: subject.value_type(),
-			remaining: Interval::of_type(subject.value_type()).map(IntegerSet::new),
+			subject_type,
+			value_type,
+			none_remaining: subject_type.may_be_none(),
+			remaining: Interval::of_type(value_type).map(IntegerSet::new),
 			strings: Vec::new(),
 			floats: Vec::new(),
 		};
@@ -177,17 +206,14 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		if let ChainEnd::Else(index) = end {
-			if patterns
-				.remaining
-				.is_some_and(|remaining| remaining.is_empty())
-			{
+			if patterns.is_empty() {
 				self.warning(
 					codes::REDUNDANT_ELSE,
 					"Earlier branches cover every value: remove the `else`",
 					self.span(index),
 				);
 			}
-		} else if let Some(message) = patterns.missing(self, subject.side().interval) {
+		} else if let Some(message) = patterns.missing(self, &subject) {
 			self.error(codes::INCOMPLETE_WHEN, message, span);
 			return None;
 		}
@@ -235,11 +261,18 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(Value, bool)> {
 		let span = self.span(index);
 		match syntax::pattern(self.tree, index) {
-			Pattern::Literal => self.literal_test(body, patterns, index),
-			Pattern::Range(bounds) if matches!(patterns.value_type, Type::Integer(_)) => {
-				self.range_pattern(body, patterns, &bounds, span)
+			Pattern::None if patterns.subject_type.may_be_none() => {
+				let test = self.pattern_presence(body, patterns.local, false, span)?;
+				Some((test, std::mem::take(&mut patterns.none_remaining)))
 			}
-			Pattern::Range(_) => self.impossible_pattern(patterns, span),
+			Pattern::Literal => {
+				self.value_pattern(body, patterns, vec![Test::Literal(index)], span)
+			}
+			Pattern::Range(bounds) if matches!(patterns.value_type, Type::Integer(_)) => {
+				let tests = bounds.into_iter().map(Test::Bound).collect();
+				self.value_pattern(body, patterns, tests, span)
+			}
+			Pattern::None | Pattern::Range(_) => self.impossible_pattern(patterns, span),
 			Pattern::Tuple => {
 				self.error(
 					codes::TUPLE_PATTERN,
@@ -262,10 +295,60 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(Value, bool)> {
 		let message = format!(
 			"This pattern cannot match {}",
-			self.describe(patterns.value_type)
+			self.describe(patterns.subject_type)
 		);
 		self.error(codes::IMPOSSIBLE_PATTERN, message, span);
 		None
+	}
+
+	fn pattern_presence(
+		&mut self,
+		body: &mut Body<'tree>,
+		local: LocalId,
+		present: bool,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let subject = self.local_value(body, local, span)?;
+		self.none_test(subject, present, span)
+	}
+
+	/// Presence, when needed, is the first operand of the same `and` as the bounds.
+	fn value_pattern(
+		&mut self,
+		body: &mut Body<'tree>,
+		patterns: &mut Patterns,
+		mut tests: Vec<Test>,
+		span: SourceSpan,
+	) -> Option<(Value, bool)> {
+		if patterns.none_remaining {
+			tests.insert(0, Test::Present);
+		}
+		let mut range = Some(Interval::bounds(self.target));
+		let mut literal_coverage = None;
+		let mut test = self.nested(span, tests.len().saturating_sub(1), |checker| {
+			checker.logic_chain(
+				body,
+				LogicOperator::And,
+				&tests,
+				span,
+				|checker, body, test| match test {
+					Test::Present => checker.pattern_presence(body, patterns.local, true, span),
+					Test::Literal(index) => {
+						let (test, adds) = checker.literal_test(body, patterns, index)?;
+						literal_coverage = Some(adds);
+						Some(test)
+					}
+					Test::Bound(bound) => checker.range_test(body, patterns, bound, &mut range),
+				},
+			)
+		})?;
+		// A computed bound can stop (for instance on overflow), even when
+		// another alternative makes the final branch exhaustive.
+		test.effects.has_effect |= range.is_none();
+		let Some(adds) = literal_coverage.or_else(|| patterns.cover(range)) else {
+			return self.impossible_pattern(patterns, span);
+		};
+		Some((test, adds))
 	}
 
 	fn literal_test(
@@ -275,7 +358,7 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 	) -> Option<(Value, bool)> {
 		let span = self.span(index);
-		let subject = self.local_value(body, patterns.local, span)?;
+		let subject = self.pattern_value(body, patterns, span)?;
 		let literal = self.operand(body, index, Wants::Operand)?;
 		let literal = self.adapted(literal, patterns.value_type)?;
 		let Some(adds) = patterns.literal(&literal) else {
@@ -285,30 +368,19 @@ impl<'tree> Checker<'tree> {
 		Some((test, adds))
 	}
 
-	fn range_pattern(
+	/// The right side of the presence test reads the inner type even when
+	/// earlier patterns leave only `none` and this side is unreachable.
+	fn pattern_value(
 		&mut self,
 		body: &mut Body<'tree>,
-		patterns: &mut Patterns,
-		bounds: &[Bound],
+		patterns: &Patterns,
 		span: SourceSpan,
-	) -> Option<(Value, bool)> {
-		let mut range = Some(Interval::bounds(self.target));
-		let mut test = self.nested(span, bounds.len().saturating_sub(1), |checker| {
-			checker.logic_chain(
-				body,
-				LogicOperator::And,
-				bounds,
-				span,
-				|checker, body, bound| checker.range_test(body, patterns.local, bound, &mut range),
-			)
-		})?;
-		// A computed bound can stop (for instance on overflow), even when
-		// another alternative makes the final branch exhaustive.
-		test.effects.has_effect |= range.is_none();
-		let Some(adds) = patterns.cover(range) else {
-			return self.impossible_pattern(patterns, span);
-		};
-		Some((test, adds))
+	) -> Option<Value> {
+		let mut subject = self.local_value(body, patterns.local, span)?;
+		if !body.facts.is_reached() && subject.value_type() == Type::None {
+			subject.expression.value_type = patterns.value_type;
+		}
+		Some(subject)
 	}
 
 	/// Only literal bounds contribute to coverage. Every bound contributes
@@ -316,7 +388,7 @@ impl<'tree> Checker<'tree> {
 	fn range_test(
 		&mut self,
 		body: &mut Body<'tree>,
-		local: LocalId,
+		patterns: &Patterns,
 		bound: Bound,
 		range: &mut Option<Interval>,
 	) -> Option<Value> {
@@ -324,7 +396,7 @@ impl<'tree> Checker<'tree> {
 			Bound::Start(index) => {
 				let span = self.span(index);
 				let lower = self.operand(body, index, Wants::Operand)?;
-				let subject = self.local_value(body, local, span)?;
+				let subject = self.pattern_value(body, patterns, span)?;
 				*range = range
 					.zip(integer_literal(&lower))
 					.map(|(range, minimum)| Interval { minimum, ..range });
@@ -336,7 +408,7 @@ impl<'tree> Checker<'tree> {
 			}
 			Bound::End(index, inclusive) => {
 				let span = self.span(index);
-				let subject = self.local_value(body, local, span)?;
+				let subject = self.pattern_value(body, patterns, span)?;
 				let upper = self.operand(body, index, Wants::Operand)?;
 				*range = range
 					.zip(integer_literal(&upper))

@@ -1,0 +1,32 @@
+file "when_optional_call.fa"
+entry %entry
+
+function read(): Int53? {
+	return 2
+}
+
+function %entry(): Void {
+	local %0: Int53? = call read()
+	local %1: Boolean = not_equal(%0, none)
+	if %1 {
+		local %2: Int53 = %0
+		%1 = less_or_equal(0, %2)
+	}
+	if %1 {
+		local %3: Int53 = %0
+		%1 = less(%3, 5)
+	}
+	local result: String
+	if %1 {
+		result = "small"
+	} else {
+		local %4: Boolean = equal(%0, none)
+		local %5: String
+		if %4 {
+			%5 = "absent"
+		} else {
+			%5 = "other"
+		}
+		result = %5
+	}
+}

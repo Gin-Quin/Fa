@@ -1,0 +1,6 @@
+function missing = (flag: Boolean?) => when flag is { true => 1, false => 0 } -- error: E-WHEN-1
+function partial = (flag: Boolean?) => when flag is { none => 0, true => 1 } -- error: E-WHEN-1
+function ranges = (number: Integer?) => when number is { ..0 => 0, 0.. => 1 } -- error: E-WHEN-1
+function gap = (number: Integer?) => when number is { none => 0, ..5 => 1 } -- error: E-WHEN-1
+function text = (word: String?) => when word is { none => 0, "yes" => 1 } -- error: E-WHEN-1
+function ratio = (value: Float?) => when value is { 1 => 1, none => 0 } -- error: E-WHEN-1

@@ -1,0 +1,18 @@
+function missing = (value: None) => "{value}"
+function show = (number: Integer?) => when number is {
+	none => missing(number)
+	0 => "zero"
+	else => "{number + 1}"
+}
+function sign = (number: Integer?) => when number is {
+	..0 => -1
+	none => 0
+	0.. => 1
+}
+function adjust = (number: Integer?): Integer => {
+	if number is none { return 0 }
+	when number is { ..0 => number - 1, 0.. => number + 1 }
+}
+console.log(show(none), show(0), show(3)) -- prints: none zero 4
+console.log(sign(-2), sign(none), sign(0)) -- prints: -1 0 1
+console.log(adjust(none), adjust(-1), adjust(1)) -- prints: 0 -2 2

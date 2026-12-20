@@ -1,0 +1,13 @@
+mutable number: Integer? = none
+number = 0
+loop {
+	when number is {
+		none => break
+		0 => { number = number + 1 }
+		else => {
+			console.log(number + 1)
+			number = none
+		}
+	}
+}
+-- prints: 2

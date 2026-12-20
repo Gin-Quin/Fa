@@ -1472,13 +1472,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let value = self.operand(body, value, Wants::Operand)?;
 		if let Type::Optional(_) = value.value_type() {
-			let operator = if negated {
-				ComparisonOperator::NotEqual
-			} else {
-				ComparisonOperator::Equal
-			};
-			let none = Value::new(ExpressionKind::None, Type::None, span);
-			return self.compared(vec![value, none], &[operator], span);
+			return self.none_test(value, negated, span);
 		}
 		let is_always_none = value.value_type() == Type::None;
 		let reason = if is_always_none {
@@ -1501,6 +1495,23 @@ impl<'tree> Checker<'tree> {
 			result: Some(Box::new(always.expression)),
 		};
 		Some(Value::new(ExpressionKind::Do(block), Type::Boolean, span).with(None, effects))
+	}
+
+	/// A written presence test on an optional, or a test supplied by a pattern.
+	pub fn none_test(&mut self, value: Value, negated: bool, span: SourceSpan) -> Option<Value> {
+		if !matches!(value.value_type(), Type::Optional(_)) {
+			return Some(Value::boolean(
+				(value.value_type() == Type::None) != negated,
+				span,
+			));
+		}
+		let operator = if negated {
+			ComparisonOperator::NotEqual
+		} else {
+			ComparisonOperator::Equal
+		};
+		let none = Value::new(ExpressionKind::None, Type::None, span);
+		self.compared(vec![value, none], &[operator], span)
 	}
 
 	/// The operands of a chain of comparisons. One after the second runs only when the

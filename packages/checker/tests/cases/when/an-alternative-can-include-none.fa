@@ -1,0 +1,12 @@
+function adjust = (number: Integer?) => when number is {
+	none | 0 => 0
+	else => number + 1
+}
+function keep = (number: Integer?) => when number is {
+	0 | none => number ?? 1
+	else => number * 2
+}
+function label = (text: String?) => when text is {
+	none | "" => "empty"
+	else => text + "!"
+}

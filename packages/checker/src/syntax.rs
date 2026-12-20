@@ -770,6 +770,7 @@ pub enum Bound {
 }
 
 pub enum Pattern {
+	None,
 	Literal,
 	Range(Vec<Bound>),
 	Tuple,
@@ -791,7 +792,7 @@ pub fn pattern(tree: &TypedSyntaxTree, index: usize) -> Pattern {
 			Pattern::Range(lower.into_iter().chain(upper).collect())
 		}
 		Node::Tuple { .. } | Node::Parameters { .. } => Pattern::Tuple,
-		Node::None => Pattern::Later(later("a `none` pattern", 1)),
+		Node::None => Pattern::None,
 		Node::Identifier { .. } | Node::Access { .. } => {
 			Pattern::Later(later("a type or member pattern", 1))
 		}

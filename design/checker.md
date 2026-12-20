@@ -707,7 +707,7 @@ Facts about what an optional holds (`if maybe == 42`, then `maybe` is 42), `?.`,
 
 ### 5.17 `when`
 
-The documentation is [`when`](../documentation/control-flow/conditionals.md#when), [`if` as an expression](../documentation/control-flow/conditionals.md#if-as-an-expression) and [matching a range](../documentation/values/ranges.md#matching-a-range).
+The documentation is [`when`](../documentation/control-flow/conditionals.md#when), [`if` as an expression](../documentation/control-flow/conditionals.md#if-as-an-expression), [matching a range](../documentation/values/ranges.md#matching-a-range) and [optional narrowing](../documentation/values/optionals.md#narrowing).
 
 **Accepted.**
 
@@ -717,6 +717,8 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 | `-1`, `true`, `-0.5`, `"yes"` | Equality with the subject. An integer literal beside a float adapts as in a comparison. |
 | `low..high`, `low..=high`, `low..`, `..high`, `..=high`, `..` | An integer subject and integer expressions as bounds. The lower bound is included. Only `..=` includes the upper bound. An omitted bound gives no test. |
 | `"y" \| "yes"` | Alternatives in source order. The first match skips the rest. |
+| `none` | Matches the single value of `None`, including in an alternative such as `none \| 0`. |
+| A subject of type `T?` | A literal other than `none` or a range tests the value of type `T` only if present. A local narrows as in an `if`. |
 | `else` | Last. Required for a string or a float. For integers and Booleans the patterns alone can cover all possible values. |
 
 **Refused.**
@@ -728,7 +730,8 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 | A noninteger bound | The diagnostic of the ordering, like `E-CMP-1` for a string or `E-NUM-11` for a float |
 | A tuple pattern, an `else` before another branch | `E-WHEN-5`, `E-WHEN-8` |
 | A guard, `else as`, a missing subject | The parser reports `E-WHEN-4`, `E-WHEN-6`, `E-WHEN-7` |
-| An optional subject, `none`, a type or member pattern, a binding with `as` | `E-LEVEL-1` |
+| `none` on a subject whose type on entry excludes it, or a value pattern on `None` | `E-WHEN-3` |
+| A type or member pattern, a binding with `as` | `E-LEVEL-1` |
 | A `when` in a clause or predicate | `E-CONTRACT-2` |
 
 **The checked program.** [A statement on a local](../packages/lowering/tests/programs/when_statement.ir) is an `If` chain. [A value on a call](../packages/lowering/tests/programs/when_value.ir) is a `Do` block with a declaration and the chain as its result. A branch without braces goes through the same block checker as a block of one item. Nothing changes in the lowering, the IR or the engines.
@@ -737,19 +740,29 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 
 - **A `when` is an `if` chain.** `compared` builds `subject == literal` and the comparisons of `low <= subject and subject < high`. `logic_chain` joins the bounds with `and` and the alternatives with `or`. Each takes the same path through the facts as a written test. `if_chain` takes its tests from the caller and checks the blocks, their effects and their values with the same `Wants` and `join`.
 - **The subject runs once.** A local is read under its own name, so a branch learns about that local. Any other subject initializes an unnamed immutable local before the chain.
-- **The patterns of this slice** are the four kinds of literal, ranges, alternatives and a final `else`. A binding, a type, a member and `none` wait for their slices.
+- **The patterns of this slice** are the four kinds of literal, ranges, alternatives and a final `else`. Slice 12b adds `none`.
 - **A pattern must be possible by type.** A literal or range outside the type is an error. Facts that exclude it at this point do not make it an error.
 - **Every value must be handled.** Literals and ranges with literal bounds count. The interval known on entry counts too. After `if count < 0 { return }`, `0` and `1..` suffice. Without a written `else`, the last branch becomes the `else`, with the facts of its test and no conditional jump.
 - **Both warnings use the whole type.** A branch that adds no values gets `W-WHEN-1`. Repeated strings and floats count by equality, so `0.0` covers `-0.0`. An `else` after the whole type is covered gets `W-WHEN-2`, including for ranged integers. The generated comparisons never warn `W-BOOL-1`.
 - **One set of integers suffices.** [`IntegerSet`](../packages/checker/src/integer_set.rs) starts with the range of the type, `0..=1` for a Boolean. Removing an interval says whether anything changed. Emptiness decides the warning on `else`. The first remaining run inside the interval known on entry gives the exhaustiveness error.
+
+**Optional subjects (12b). Decided by Fable on 2026-12-20.**
+
+- **`none` is `subject is none`.** Both use `none_test`. In [the matching branch](../packages/lowering/tests/programs/when_optional_local.ir) a local has type `None`. After the test fails, later branches and the `else` read the inner type.
+- **A value pattern tests presence first.** Until `none` is handled, `subject is not none` starts the same `and` chain as the literal comparison or range bounds. The bounds run only for a present value. Alternatives keep their `or`, so `none | 0` leaves both possibilities in the branch. Generated tests give no constant-test diagnostics.
+- **Coverage adds one value.** `none_remaining` starts true if the read on entry can be `none`. The first `none` clears it. The existing sets cover the inner type in full because the optional's interval describes presence. A `Boolean?` needs `none`, `true` and `false`, an `Integer?` can use `none`, `..0` and `0..`, and a `String?` needs `else`. A missing `none` gives “`none` is not handled” (`E-WHEN-1`). A second `none` warns `W-WHEN-1`, and an `else` after all values including `none` warns `W-WHEN-2`.
+- **[A call](../packages/lowering/tests/programs/when_optional_call.ir) or any other nonlocal subject** initializes the same unnamed local once, with its optional type. The facts narrow it like a named local.
+- **The type on entry decides which patterns are possible.** A proved present subject needs only its inner values and refuses `none` with `E-WHEN-3`. Type and member patterns and bindings with `as` still wait.
 
 **Decided while building it.**
 
 - **A chain with only its final branch** gives that block as a `Do`. A block that gives only integer literals keeps their ability to adapt in a join, including through the declaration of a subject.
 - **A computed bound can have effects.** In `..limit() | 0..` after a negative case, the last branch is certain but the call still runs. A final test with computed bounds runs as a statement in that block, preserving short circuiting and possible stops. A final test of literals alone disappears.
 - **A subject of type `Void`** gets `E-DECL-9` because there is no value to hold. A loop rehearsal checks the same patterns and coverage as the final pass.
+- **A subject of type `None`**, including an optional proved absent, is covered by `none` alone. When several cases are missing, the message names `none` first.
+- **A covered value pattern still checks against the inner type.** After `..` leaves only `none`, the right side of the next presence test is unreachable. Its generated comparisons still check their operands against the inner type.
 
-**Still missing.** `none` and optional subjects (12b), type and member patterns, bindings with `as`, and static values as patterns. A stored range and `is` with a range are separate work.
+**Still missing.** Type and member patterns, bindings with `as`, and static values as patterns. A stored range and `is` with a range are separate work.
 
 ### 5.18 Types and objects
 

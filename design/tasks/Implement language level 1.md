@@ -45,7 +45,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 10 | Objects, part 2: spreads, `.=`, `readonly`, `?.` | Nothing | |
 | 11 | Tuples | Positional records | |
 | 12a | `when` on integers, Booleans, floats and strings, with literal patterns, ranges and alternatives | Nothing beyond `if` chains | Landed on 2026-12-20 ([section 5.17](../checker.md#517-when)) |
-| 12b | `when` on optionals and the `none` pattern | Nothing beyond `if` chains | |
+| 12b | `when` on optionals and the `none` pattern | Nothing beyond `if` chains | Landed on 2026-12-20 ([section 5.17](../checker.md#517-when)) |
 | 13 | Literal types and anonymous unions | Union values by kind | |
 | 14 | Named unions | Tagged unions | |
 | 15 | Errors, part 1: `throw`, `throws`, `try`, `catch`, `do … catch` | Failure: handler blocks, exit 1 | |

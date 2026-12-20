@@ -350,13 +350,14 @@ fn nested_matches_fit_the_test_thread() {
 		("when true is { true => ", " }"),
 		("when 1 is { (", ").. => 1, else => 2 }"),
 		("when 1 is { 0..(", ") => 1, else => 2 }"),
+		("when number is { 0..(", ") => 1, else => 2 }"),
 		("when 1 is { 0 | (", ").. => 1, else => 2 }"),
 		("when flag is { true => ", ", else => 2 }"),
 	] {
 		let mut deepest = 0;
 		for count in 1..=MAXIMUM_DEPTH {
 			let source = format!(
-				"let flag = true\nlet result = {}2{}\n",
+				"let flag = true\nlet number: Integer? = none\nlet result = {}2{}\n",
 				open.repeat(count),
 				close.repeat(count)
 			);

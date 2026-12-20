@@ -1,0 +1,16 @@
+function adjust = (number: Integer?) => when number is {
+	none | 0 => 0
+	else => number + 1
+}
+function label = (word: String?) => when word is {
+	"" | none => "empty"
+	else => word + "!"
+}
+function scale = (value: Float?) => when value is {
+	1 => "one"
+	none => "absent"
+	else => "other"
+}
+console.log(adjust(none), adjust(0), adjust(1)) -- prints: 0 0 2
+console.log(label(none), label(""), label("yes")) -- prints: empty empty yes!
+console.log(scale(none), scale(1.0), scale(0.5)) -- prints: absent one other

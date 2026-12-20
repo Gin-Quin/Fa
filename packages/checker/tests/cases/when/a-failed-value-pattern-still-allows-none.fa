@@ -1,0 +1,8 @@
+function choose = (number: Integer?) => when number is {
+	0..5 => number + 1
+	else => number + 2 -- error: E-OPT-1
+}
+function mixed = (number: Integer?) => when number is {
+	none | 0 => number + 1 -- error: E-OPT-1
+	else => number + 2
+}

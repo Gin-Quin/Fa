@@ -1,0 +1,18 @@
+let absent = when 3 is { none => 0, else => 1 } -- error: E-WHEN-3
+function present = (number: Integer?) => {
+	if number is none { return }
+	when number is {
+		none => console.log(0) -- error: E-WHEN-3
+		else => console.log(number)
+	}
+}
+function wrong = (number: UInt8?) => when number is {
+	..0 => 0 -- error: E-WHEN-3
+	256 => 1 -- error: E-WHEN-3
+	true => 2 -- error: E-WHEN-3
+	else => 3
+}
+function alwaysAbsent = (number: None) => when number is {
+	0 => 0 -- error: E-WHEN-3
+	none => 1
+}

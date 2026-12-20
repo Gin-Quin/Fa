@@ -1,0 +1,2 @@
+function read = (): Integer? => 2
+let result = when read() is { 0..5 => 1, none => 2, else => 3 }

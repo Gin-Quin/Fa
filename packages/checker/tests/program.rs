@@ -655,18 +655,29 @@ fn an_unhandled_arithmetic_error_points_to_the_value_to_test() {
 
 #[test]
 fn an_incomplete_match_names_the_first_gap() {
-	for (branches, gap) in [
-		("..5 => 1, 6..9 => 2", "5"),
-		("..=100 => 1", "101.."),
-		("..0 => 1, 10.. => 2", "0..=9"),
+	for (subject, branches, gap) in [
+		("Integer", "..5 => 1, 6..9 => 2", "5"),
+		("Integer", "..=100 => 1", "101.."),
+		("Integer", "..0 => 1, 10.. => 2", "0..=9"),
+		("Integer?", "..0 => 1, 0.. => 2", "none"),
+		("Integer?", "none => 1, ..5 => 2", "5.."),
+		("Boolean?", "true => 1, false => 2", "none"),
+		("Boolean?", "none => 1, true => 2", "false"),
 	] {
 		let expression = format!("when number is {{ {branches} }}");
 		let (text, message) =
-			pointed_text(&format!("function f = (number: Integer) => {expression}"));
+			pointed_text(&format!("function f = (number: {subject}) => {expression}"));
 		assert_eq!(text, expression);
 		assert!(
 			message.starts_with(&format!("`{gap}` is not handled")),
 			"{message}"
 		);
 	}
+}
+
+#[test]
+fn an_optional_string_still_needs_an_else() {
+	let (_, message) =
+		pointed_text(r#"function f = (text: String?) => when text is { none => 0, "yes" => 1 }"#);
+	assert_eq!(message, "A `String?` always needs an `else` branch");
 }

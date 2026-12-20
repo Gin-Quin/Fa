@@ -1,0 +1,21 @@
+function read = (number: Integer?): Integer? => {
+	console.log("read {number}")
+	number
+}
+function limit = (): Integer => {
+	console.log("limit")
+	5
+}
+function show = (number: Integer?) => when read(number) is {
+	0 => "zero"
+	1..limit() => "small"
+	none => "missing"
+	else => "other"
+}
+console.log(show(none)) -- prints: read none
+-- prints: missing
+console.log(show(0)) -- prints: read 0
+-- prints: zero
+console.log(show(2)) -- prints: read 2
+-- prints: limit
+-- prints: small

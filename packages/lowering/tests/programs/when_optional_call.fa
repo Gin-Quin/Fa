@@ -1,0 +1,6 @@
+function read = (): Integer? => 2
+let result = when read() is {
+	0..5 => "small"
+	none => "absent"
+	else => "other"
+}

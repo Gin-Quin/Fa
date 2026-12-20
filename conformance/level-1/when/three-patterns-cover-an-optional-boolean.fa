@@ -1,0 +1,6 @@
+function choose = (flag: Boolean?) => when flag is {
+	true => 1
+	false => 0
+	none => -1
+}
+console.log(choose(true), choose(false), choose(none)) -- prints: 1 0 -1

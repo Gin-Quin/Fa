@@ -1,0 +1,10 @@
+function sign = (number: Integer?): Integer => {
+	if number is none { return 0 }
+	when number is { ..0 => -1, 0.. => 1 }
+}
+function absent = (number: Integer?) => {
+	if number is none {
+		when number is { none => console.log(number) }
+	}
+}
+let only = when none is { none => 0 }

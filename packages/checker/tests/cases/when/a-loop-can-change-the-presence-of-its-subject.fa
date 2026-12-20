@@ -1,0 +1,9 @@
+mutable number: Integer? = none
+number = 0
+loop {
+	when number is {
+		none => break
+		0 => { number = number + 1 }
+		else => { number = none }
+	}
+}

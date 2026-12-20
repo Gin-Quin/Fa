@@ -1,0 +1,30 @@
+file "when_optional_local.fa"
+entry %entry
+
+function adjust(number: Int53?): Int53 {
+	local %0: Boolean = equal(number, none)
+	local %1: Int53
+	if %0 {
+		%1 = 0
+	} else {
+		local %2: Int53 = number
+		local %3: Boolean = less_or_equal(1, %2)
+		if %3 {
+			local %4: Int53 = number
+			%3 = less(%4, 5)
+		}
+		local %5: Int53
+		if %3 {
+			local %6: Int53 = number
+			%5 = add(%6, 1) or stop "Integer" at 3:10
+		} else {
+			local %7: Int53 = number
+			%5 = subtract(%7, 1) or stop "Integer" at 4:10
+		}
+		%1 = %5
+	}
+	return %1
+}
+
+function %entry(): Void {
+}

@@ -1,0 +1,10 @@
+mutable total = 0
+while total < 10 {
+	for i in 0..3 {
+		if i == 1 { continue }
+		while total < i { total += 1 }
+		if total >= 10 { break }
+		total += 1
+	}
+}
+let result: Integer<min = 10> = total

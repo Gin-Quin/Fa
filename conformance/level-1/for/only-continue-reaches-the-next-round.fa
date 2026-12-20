@@ -1,0 +1,7 @@
+for i in 0.. {
+	console.log(i)
+	if i < 2 { continue } else { break }
+}
+-- prints: 0
+-- prints: 1
+-- prints: 2

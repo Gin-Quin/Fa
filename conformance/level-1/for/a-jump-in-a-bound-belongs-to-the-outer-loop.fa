@@ -1,0 +1,10 @@
+for i in 0..3 {
+	for j in 0..(if i == 1 { continue } else { 1 }) {
+		console.log(i, j)
+	}
+	console.log("done")
+}
+-- prints: 0 0
+-- prints: done
+-- prints: 2 0
+-- prints: done

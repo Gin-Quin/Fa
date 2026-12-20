@@ -289,3 +289,14 @@ fn blocks_and_chains_add_up() {
 		&chain("console.log(", "1 + ", 100, "1)"),
 	));
 }
+
+#[test]
+fn nested_ranges_share_the_passes_of_the_outermost_loop() {
+	let source = format!(
+		"{}console.log(1)\n{}",
+		"for 0..2 {\n".repeat(124),
+		"}\n".repeat(124)
+	);
+	assert_accepted(&source);
+	assert_refused(&chain("for 0..2 {\n", "1 + ", MAXIMUM_DEPTH - 1, "1\n}"));
+}

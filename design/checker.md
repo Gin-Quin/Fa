@@ -35,7 +35,7 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 
 Everything else the parser accepts gets one `E-LEVEL-1` error that names the construct and its level. The checker gives the refused expression no type and reports nothing more about it.
 
-The main ones: floats, `/`, `//`, `%%`, `**`, the integers that [section 5.1](#51-sized-and-ranged-integers) still refuses (`Int64`, `UInt64`, `Int128`, `UInt128`, conversions, constants and methods of integers), objects, arrays, tuples, type declarations, unions, optionals, `when`, `for`, `throws`, `try`, `catch`, tests (level 1); generics, methods, destructuring, default and named arguments, function values and lambdas, functions declared inside a block, a function that reads a top-level value, `import`, `export` (level 2); `use`, `copy`, references (level 3); `async`, `await`, `start` (level 5); a name that starts with `@` (level 7).
+The main ones: floats, `/`, `//`, `%%`, `**`, the integers that [section 5.1](#51-sized-and-ranged-integers) still refuses (`Int64`, `UInt64`, `Int128`, `UInt128`, conversions, constants and methods of integers), objects, arrays, tuples, type declarations, unions, optionals, `when`, `for` other than [over a range](#510-for-over-a-range), `throws`, `try`, `catch`, tests (level 1); generics, methods, destructuring, default and named arguments, function values and lambdas, functions declared inside a block, a function that reads a top-level value, `import`, `export` (level 2); `use`, `copy`, references (level 3); `async`, `await`, `start` (level 5); a name that starts with `@` (level 7).
 
 A name with a meaning of its own is refused as an ordinary name: `self` as a parameter (methods, level 2), a name that starts with `#` (private members, level 1).
 
@@ -120,6 +120,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-DO-2` | `return` at the top level. | Documented |
 | `E-IF-1` | An `if` used as a value without `else`. | Documented |
 | `E-IF-3` | A branch without a value where the other one has one. | Documented |
+| `E-LOOP-3` | A second name in a `for` over a range. A range has no index. | Decided |
 | `E-LOOP-12` | `break` or `continue` outside a loop. | Documented |
 | `E-LOOP-14` | `break` followed by a name that is not a value, a function nor a name of the prelude: a label. | Documented |
 | `E-NUM-7` | An integer literal outside −2^63 to 2^63 − 1. | Documented |
@@ -127,6 +128,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-NUM-18` | `-`, `*`, prefix `-`, or `+` without a string, on a value that is not an integer. | Documented |
 | `E-NUM-19` | On JavaScript, a literal or a result always outside ±(2^53 − 1) but inside the range of its type on native code. | Documented |
 | `E-OBJ-5` | A member of `console` other than `log` and `error`. | Documented |
+| `E-RNG-3` | A range without a start as the iterable of a `for`. | Decided |
 | `E-STR-7` | `+` between a string and a value that is not a string. | Documented |
 | `E-STR-11` | An interpolated expression without a value. | Documented |
 | `E-STR-12` | A printed expression without a value. | Documented |
@@ -207,7 +209,7 @@ The design is [section 6](#6-facts-and-contracts), sections 6.1 to 6.4 and 6.6, 
 | `not`, `and`, `or` | The tree of their conditions. The right side of `and` is checked with the left side true, the one of `or` with it false. |
 | `if`, `else if`, `else` | Each block starts with the facts of its condition; their ends are joined. |
 | `return`, `break`, `continue`, a `loop` without `break` | The code after is never reached. |
-| `while`, `loop` | [Section 5.3](#53-facts-in-loops). |
+| `while`, `loop`, `for` | [Section 5.3](#53-facts-in-loops). |
 | A condition of `if` or `while` that the facts decide, a literal included | `W-BOOL-1`, “This condition is always false: remove the test”. A condition with an effect is told “only its effects matter”: removing it would remove what it runs. |
 
 **Decided for this slice.**
@@ -228,9 +230,10 @@ The design is [section 6.5](#65-loops), on intervals. The documentation is [rang
 
 | Construct | Facts |
 | --- | --- |
-| The start of a `while` or a `loop` | Each end of an interval keeps its bound on entry if it holds at the end of the body and at every `continue`. Otherwise it takes the bound of its type. |
+| The start of a `while`, `loop` or `for` | Each end of an interval keeps its bound on entry if it holds at the end of the body and at every `continue`. Otherwise it takes the bound of its type. |
 | The body of a `while` | The facts at the start, with the condition true. |
-| After the loop | The join of every `break` and, for a `while`, the condition false. A way never reached does not count. |
+| The body of a [`for`](#510-for-over-a-range) | The counter is within the bounds. Every way back advances it by one. |
+| After the loop | The join of every `break`, the false condition of a `while` or a bounded `for`, and the end of the last included round. A way never reached does not count. |
 
 With `mutable i = 0` and `while i < 10 { i += 1 }`, the first round loses `i <= 0`. The body keeps `0 <= i <= 9`, so the addition needs no check. After the loop the checker knows `i >= 10`. In `loop { i += 1 }`, the addition can wrap once the upper bound is lost, so the next round loses `i >= 0` too.
 
@@ -387,6 +390,34 @@ The design is the end of [section 6.1](#61-one-form-of-fact): a test is a Boolea
 
 **Known limits.** A mutable Boolean that a loop rewrites is a new value at the start of the loop, so `while more { …; more = i < n }` narrows nothing. A Boolean fixed through an equality with another Boolean is not followed. A test whose side is no value is not remembered. The documentation drops a saved test at the first write to one of its places; here it speaks of the values, which is more precise and as safe: a place read before the write keeps the narrowing, the written place does not get it.
 
+### 5.10 `for` over a range
+
+The design is [section 6.5](#65-loops). The documentation is [`for`](../documentation/control-flow/loops.md#for) and [iterating over a range](../documentation/values/ranges.md#iterating-over-a-range).
+
+**Accepted.**
+
+| Statement | Rounds |
+| --- | --- |
+| `for i in low..high { … }` | Count up by one from `low` while `i < high`. |
+| `for i in low..=high { … }` | Include `high`. Equal bounds give one round. |
+| `for i in low.. { … }` | Count until a `break`, a `return` or an overflow. |
+| `for low..high { … }` | Any of the three forms can omit the name. |
+
+**The checked program.** One `Statement::For` holds the local, the range (start, optional end, inclusion and span) and the body. The local has an empty name when the binding is omitted. It also tells whether the body completes: the [lowering](lowering.md#4-statements) advances the counter at the end of the body only then, which keeps the IR free of statements never reached.
+
+**Decided by Fable on 2026-12-20.**
+
+- **Bounds.** Read the start and then the end once, before the first round. Both take any integer type of this level. A reversed range is empty.
+- **The variable.** It is an immutable `Integer`, as in the ranges page. The facts give `0 <= count < 10` in `for count in 0..10`, so `mutable total = count` can grow past 9. Assignment gets `E-DECL-3` and an unused name gets `W-DECL-2`.
+- **The passes.** The variable is the counter. Join the end of the body and every `continue` before advancing it. The usual loop facts keep `low <= i` and the test gives `i < high`, enough to prove a callee's `where`. A write to `high` leaves the counter below the value read on entry. The new value needs its own proof.
+- **The statement.** Keep the `for` intact until lowering. It gives no value. A range without an end completes only through a `break`, as for `loop`.
+- **The increment.** Lower to one loop, the one of a `while` on the counter. The counter advances at the end of the body and before each `continue`. A bounded increment needs no check. Leave after the last included value, even at the maximum. An open range uses the ordinary integer overflow stop at the range.
+- **Refusals.** A missing start gets `E-RNG-3`, a second name `E-LOOP-3`. Other iterables, destructuring, parallel and compile-time loops and ranges as values get `E-LEVEL-1`.
+- **An empty range.** Check the body as code never reached. There is no written condition to warn about.
+- **Rehearsals.** Walk the same code as on the last pass, silently.
+
+**Still missing.** Iteration over collections, strings and iterators, patterns, range values, slicing, `is in` and `break` with a value.
+
 ## 6. Facts and contracts
 
 The documentation gives the rules: [range analysis](../documentation/values/numbers.md#range-analysis), [narrowing](../documentation/control-flow/conditionals.md#narrowing) and [what the compiler proves](../documentation/functions/contracts.md#what-the-compiler-proves) for a contract. The [contracts proposal](contracts.md) asks for one flow of facts that a branch, a call and a return share, and leaves its representation to decide. This section is that decision. Decided by Fable on 2026-12-20.
@@ -456,7 +487,7 @@ The body being checked holds the facts at the point reached. Checking a statemen
 
 ### 6.5 Loops
 
-The start of a loop joins the facts that enter it with those of the end of its body and of each `continue`. A place that a way back **rewrites** (it names another value, or another constant, than at the start) names at the start a new value, the same for every round. That value starts with what the entrance knows: its interval, and for each **candidate** pair, the tightest bound that the entrance gives between the place and another place. A pair is a candidate when a chain of stated bounds links its two places at the entrance or on a way back. A bound that is weaker on the way back is **dropped**: only the type and the chains of the bounds kept bound it, and it never returns for that loop. This repeats until nothing changes: no place newly rewritten, no new candidate, no bound dropped. The code after the loop joins the facts of every `break` and, for a `while`, of its condition false.
+The start of a loop joins the facts that enter it with those of the end of its body and of each `continue`. A place that a way back **rewrites** (it names another value, or another constant, than at the start) names at the start a new value, the same for every round. That value starts with what the entrance knows: its interval, and for each **candidate** pair, the tightest bound that the entrance gives between the place and another place. A pair is a candidate when a chain of stated bounds links its two places at the entrance or on a way back. A bound that is weaker on the way back is **dropped**: only the type and the chains of the bounds kept bound it, and it never returns for that loop. This repeats until nothing changes: no place newly rewritten, no new candidate, no bound dropped. The code after the loop joins the facts of every `break` and of the other exits in [section 5.3](#53-facts-in-loops).
 
 A place that no way back rewrites keeps its value, and so everything known of it: a loop needs no rule for what it does not write. With `mutable i = 0` and `while i < n { i += 1 }` on `n: Integer<min = 0>`, `i` is rewritten, the way back links it to `n`, and the entrance gives `i − n <= 0` from its intervals: the way back keeps it, and the loop ends with `i == n`.
 

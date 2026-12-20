@@ -1,0 +1,7 @@
+let start: Int8 = -1
+let end: UInt8 = 2
+for count in start..end {
+	mutable total = count
+	total += 500
+	console.log(total)
+}

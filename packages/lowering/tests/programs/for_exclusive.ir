@@ -1,0 +1,18 @@
+file "for_exclusive.fa"
+entry %entry
+
+function %entry(): Void {
+	local n: Int53 = 3
+	local i: Int53 = 0
+	local %0: Int53 = n
+	loop @0 {
+		local %1: Boolean = less(i, %0)
+		local %2: Boolean = not(%1)
+		if %2 {
+			break @0
+		}
+		call console.log(i)
+		n = subtract(n, 1) or stop "Integer" at 4:2
+		i = add(i, 1)
+	}
+}

@@ -1,0 +1,15 @@
+file "for_unnamed.fa"
+entry %entry
+
+function %entry(): Void {
+	local %0: Int53 = 1
+	loop @0 {
+		local %1: Boolean = less(%0, 3)
+		local %2: Boolean = not(%1)
+		if %2 {
+			break @0
+		}
+		call console.log("hello")
+		%0 = add(%0, 1)
+	}
+}

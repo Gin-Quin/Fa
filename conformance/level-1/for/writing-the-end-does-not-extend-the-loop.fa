@@ -1,0 +1,4 @@
+mutable n = 3
+for 0..n { n += 1 }
+console.log(n)
+-- prints: 6

@@ -1,0 +1,11 @@
+for i in 1..=2 {
+	for j in 0..5 {
+		if j == 1 { continue }
+		if j == 3 { break }
+		console.log(i, j)
+	}
+}
+-- prints: 1 0
+-- prints: 1 2
+-- prints: 2 0
+-- prints: 2 2

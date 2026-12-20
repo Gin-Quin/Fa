@@ -62,7 +62,7 @@ pub struct Body {
 	pub block: Block,
 }
 
-/// A parameter, or a value declared with `let` or `mutable`.
+/// A parameter, a declaration or a loop counter (empty name for an omitted binding).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Local {
 	pub name: String,
@@ -190,6 +190,14 @@ pub enum Statement {
 	},
 	/// An expression whose value is not used.
 	Expression(Expression),
+	/// A count through a range. The counter advances at each `continue` and, when the body
+	/// completes, at its end.
+	For {
+		local: LocalId,
+		range: Box<Range>,
+		body: Block,
+		body_completes: bool,
+	},
 	While {
 		condition: Expression,
 		body: Block,
@@ -208,6 +216,14 @@ pub enum Statement {
 		condition: Expression,
 		span: SourceSpan,
 	},
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Range {
+	pub start: Expression,
+	pub end: Option<Expression>,
+	pub inclusive: bool,
+	pub span: SourceSpan,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

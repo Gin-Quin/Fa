@@ -1,0 +1,9 @@
+function bound = (n: Integer): Integer => {
+	console.log("bound {n}")
+	return n
+}
+for i in bound(1)..bound(3) { console.log(i) }
+-- prints: bound 1
+-- prints: bound 3
+-- prints: 1
+-- prints: 2

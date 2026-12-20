@@ -120,14 +120,21 @@ if c {
 | `if c { … } else { … }` | `if c { … } else { … }` |
 | `loop { … }` | `loop @0 { … }` |
 | `while c { … }` | `loop @0 { local %0: Boolean = not(c)`, `if %0 { break @0 }`, then the body `}` |
-| `break`, `continue` | `break @0`, `continue @0` with the label of the innermost loop |
+| `for i in start..end { … }` | `local i: Int53 = start`, the end read once, then `loop @0 { local %0: Boolean = less(i, end)`, `local %1: Boolean = not(%0)`, `if %1 { break @0 }`, the body, then `i = add(i, 1) }` |
+| `break`, `continue` | `break @0`, `continue @0` with the label of the innermost loop. In a `for`, the statements that advance the counter come before the `continue`. |
 | `return value` | The statements of the value, then `return operand` |
 | `assert c` | The statements of `c`, `local %0: Boolean = not(c)`, then `if %0 { stop "assertion failed" at line:column }`, at the first character of the `assert` |
 | The result of the body of a function | The same as `return value` |
 
 A function that returns nothing and the entry end without `return`.
 
-A `break` or a `continue` in the condition of a `while` belongs to the loop around that `while`: the checker reads the condition before it enters the loop.
+A `break` or a `continue` in the condition of a `while` or the bounds of a `for` belongs to the surrounding loop.
+
+**A `for` over a range.** Lower the start into the counter, a temporary when the name is omitted. Read the end once, [saving a local](../packages/lowering/tests/programs/for_exclusive.ir) if the body can assign it. The loop is the one of a `while`: it tests `i < end`, or `i <= end` for `..=`, before each round.
+
+The counter advances at the end of the body, when the body completes ([section 5.10](checker.md#510-for-over-a-range)), and before each [`continue`](../packages/lowering/tests/programs/for_jumps.ir). The same statements are written at each of these places, so that the IR needs no jump forward and a `for` costs what the `while` written by hand costs. Decided by Fable on 2026-12-20: a second loop that runs the body once, which a `continue` leaves to reach one increment, wraps every body and shows in the JavaScript as `while (true) { …; break }`.
+
+For [`..=`](../packages/lowering/tests/programs/for_inclusive.ir), advancing leaves the loop at `i == end` before adding one. Neither bounded form can overflow. An [open range](../packages/lowering/tests/programs/for_open.ir) has no test and its addition has `or stop "Integer"` at the first character of the range. The engines see only the ordinary IR of loops, comparisons and addition.
 
 **Writing to the named value.** A declaration receives the last operation of its value directly, whatever the value: an `if`, an `and`, an `or` or a chain use the declared local in place of their temporary, because the value cannot read a local that does not exist yet.
 

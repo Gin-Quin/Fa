@@ -28,7 +28,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 3e | `ensures`: proved at each return, learned after a call | Nothing | Landed on 2026-12-20 |
 | 3f | `predicate`: a Boolean function whose call gives its condition | Nothing: a function like another | Landed on 2026-12-20 |
 | 3g | A `let` that saves a test (`let missing = isMissing(value)`): the place keeps the condition of its value | Nothing | Landed on 2026-12-20: the facts remember tests, which also keep an `or` and the negation of an `and` as written ([section 5.9](../checker.md#59-a-test-that-the-facts-remember)) |
-| 4 | `for` over a range | Nothing: a `loop` | |
+| 4 | `for` over a range | Nothing: a `loop` | Landed on 2026-12-20 ([section 5.10](../checker.md#510-for-over-a-range)) |
 | 5 | `do` blocks, `loop` as a value, `break` with a value, `Never` | Nothing, or labeled blocks | |
 | 6 | Floats: `Float`, `Float32`, `/`, their operations and printing | Float types, constants and operations | |
 | 7 | Integer `//`, `%%`, `**` with a proven divisor and exponent | Three operations with `or stop` | |
@@ -61,8 +61,8 @@ The documentation leaves these open. Each one blocks the slice named, not the on
 
 | Question | Blocks |
 | --- | --- |
-| Is the loop variable of a range a ranged type or an `Integer` with a fact? Two pages disagree. | 4 |
-| The text of the other stops of this level | 4, 7 |
+| Is the loop variable of a range a ranged type or an `Integer` with a fact? [Decided](../checker.md#510-for-over-a-range) on 2026-12-20. An immutable `Integer` with bounds in the facts. | — |
+| The text of the other stops of this level. [Decided for slice 4](../checker.md#510-for-over-a-range) on 2026-12-20. An open range uses the ordinary integer overflow stop. | 7 |
 | Are the methods of built-in types (`push`, `toString()`, `isNaN()`, `wrappingAdd`) level 1, when methods are level 2? | 6, 16, 17, 20, 22 |
 | Where do `do`, `loop` as a value, `is in`, string operations, `BigInt` and `Percentage` belong? The level table does not name them. | 5, 22, 27 |
 | How does an error that leaves the program print? | 15 |

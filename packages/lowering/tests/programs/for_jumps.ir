@@ -1,0 +1,24 @@
+file "for_jumps.fa"
+entry %entry
+
+function %entry(): Void {
+	local i: Int53 = 0
+	loop @0 {
+		local %0: Boolean = less(i, 10)
+		local %1: Boolean = not(%0)
+		if %1 {
+			break @0
+		}
+		local %2: Boolean = equal(i, 2)
+		if %2 {
+			i = add(i, 1)
+			continue @0
+		}
+		local %3: Boolean = equal(i, 5)
+		if %3 {
+			break @0
+		}
+		call console.log(i)
+		i = add(i, 1)
+	}
+}

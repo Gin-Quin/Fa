@@ -25,6 +25,16 @@ pub const fn later(construct: &'static str, level: u8) -> Later {
 	Later { construct, level }
 }
 
+pub struct ForRange {
+	pub name: Option<Name>,
+	pub index: Option<Name>,
+	pub start: Option<usize>,
+	pub end: Option<usize>,
+	pub inclusive: bool,
+	pub span: SourceSpan,
+	pub body: usize,
+}
+
 pub enum View<'tree> {
 	Integer(IntegerLiteral),
 	Boolean(bool),
@@ -74,6 +84,7 @@ pub enum View<'tree> {
 		operator: Option<CompoundOperator>,
 		value: usize,
 	},
+	For(ForRange),
 	While {
 		condition: usize,
 		body: usize,
@@ -111,6 +122,7 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 			View::If { .. }
 			| View::Declaration { .. }
 			| View::Assignment { .. }
+			| View::For(_)
 			| View::While { .. }
 			| View::Loop(_)
 			| View::Break(_)
@@ -245,6 +257,38 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 			operator: Some(*operator),
 			value: *expression,
 		},
+		Node::For {
+			is_compile_time: false,
+			parallel: None,
+			pattern,
+			index,
+			iterable,
+			body,
+		} => {
+			let iterable = ungrouped(tree, *iterable);
+			let Node::Range {
+				start,
+				end,
+				inclusive,
+			} = node(tree, iterable)
+			else {
+				return View::Later(later("a `for` over something other than a range", 1), None);
+			};
+			let name = match pattern.map(|pattern| node(tree, pattern)) {
+				None => None,
+				Some(Node::Identifier { name }) => Some(*name),
+				_ => return View::Later(later("a destructuring `for`", 2), None),
+			};
+			View::For(ForRange {
+				name,
+				index: *index,
+				start: *start,
+				end: *end,
+				inclusive: *inclusive,
+				span: span(tree, iterable),
+				body: *body,
+			})
+		}
 		Node::While { expression, body } => View::While {
 			condition: *expression,
 			body: *body,
@@ -523,7 +567,7 @@ fn later_construct(node: &Node) -> Later {
 		Node::For {
 			is_compile_time: false,
 			..
-		} => later("a `for` loop", 1),
+		} => later("a parallel `for`", 1),
 		Node::WhileLet { .. } => later("`while let`", 1),
 		Node::Do { .. } => later("a `do` block", 1),
 		Node::Try { .. } => later("`try`", 1),

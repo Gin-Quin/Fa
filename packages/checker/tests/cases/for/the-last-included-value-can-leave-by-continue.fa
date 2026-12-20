@@ -1,0 +1,6 @@
+mutable result = 0
+for i in 3..=3 {
+	result = i
+	continue
+}
+let three: Integer<min = 3, max = 3> = result

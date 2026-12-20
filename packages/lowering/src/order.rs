@@ -34,7 +34,7 @@ pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
 	}
 }
 
-fn block_writes(block: &Block, local: LocalId) -> bool {
+pub(super) fn block_writes(block: &Block, local: LocalId) -> bool {
 	use Statement::*;
 	block.statements.iter().any(|statement| match statement {
 		Assign {
@@ -47,6 +47,11 @@ fn block_writes(block: &Block, local: LocalId) -> bool {
 		| Assert {
 			condition: value, ..
 		} => writes(value, local),
+		For { range, body, .. } => {
+			writes(&range.start, local)
+				|| range.end.as_ref().is_some_and(|end| writes(end, local))
+				|| block_writes(body, local)
+		}
 		While { condition, body } => writes(condition, local) || block_writes(body, local),
 		Loop { body } => block_writes(body, local),
 		Break | Continue | Return(None) => false,

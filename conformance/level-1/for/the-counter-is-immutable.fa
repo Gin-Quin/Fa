@@ -1,0 +1,1 @@
+for i in 0..3 { i = 5 } -- error: E-DECL-3

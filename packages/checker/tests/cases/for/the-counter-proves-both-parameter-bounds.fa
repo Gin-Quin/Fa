@@ -1,0 +1,11 @@
+function show = (low: Integer, i: Integer, high: Integer) where low <= i and i < high => console.log(i)
+
+function visit = (low: Integer, high: Integer) => {
+	for i in low..high {
+		show(low, i, high)
+		for j in i..high {
+			show(low, j, high)
+			show(i, j, high)
+		}
+	}
+}

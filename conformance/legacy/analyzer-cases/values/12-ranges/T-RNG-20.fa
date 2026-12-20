@@ -1,3 +1,0 @@
--- error: E-RNG-3
--- brief: ⇒ E-RNG-3
-for i in ..10 { }

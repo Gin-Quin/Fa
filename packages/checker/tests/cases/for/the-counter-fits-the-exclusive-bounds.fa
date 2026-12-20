@@ -1,0 +1,4 @@
+for count in 0..10 {
+	let digit: Integer<min = 0, max = 9> = count
+	console.log(digit)
+}

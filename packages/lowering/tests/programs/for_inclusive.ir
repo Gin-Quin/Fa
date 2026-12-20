@@ -1,0 +1,19 @@
+file "for_inclusive.fa"
+entry %entry
+
+function %entry(): Void {
+	local i: Int53 = 1
+	loop @0 {
+		local %0: Boolean = less_or_equal(i, 3)
+		local %1: Boolean = not(%0)
+		if %1 {
+			break @0
+		}
+		call console.log(i)
+		local %2: Boolean = equal(i, 3)
+		if %2 {
+			break @0
+		}
+		i = add(i, 1)
+	}
+}

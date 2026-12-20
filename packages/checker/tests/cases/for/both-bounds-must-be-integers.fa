@@ -1,0 +1,2 @@
+for false..3 { } -- error: E-TYPE-1
+for 1.."three" { } -- error: E-TYPE-1

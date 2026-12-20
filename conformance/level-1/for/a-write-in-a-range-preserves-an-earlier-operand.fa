@@ -1,0 +1,13 @@
+mutable n = 3
+function ready = (): Boolean => true
+console.log(n, if ready() {
+	for i in 0..n {
+		n -= 1
+		console.log(i)
+	}
+	n
+} else { 0 })
+-- prints: 0
+-- prints: 1
+-- prints: 2
+-- prints: 3 0

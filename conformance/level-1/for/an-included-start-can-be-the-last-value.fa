@@ -1,0 +1,2 @@
+for i in 4..=4 { console.log(i) }
+-- prints: 4

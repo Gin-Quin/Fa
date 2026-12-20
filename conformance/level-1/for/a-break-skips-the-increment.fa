@@ -1,0 +1,5 @@
+for i in 9007199254740991.. {
+	console.log(i)
+	break
+}
+-- prints: 9007199254740991

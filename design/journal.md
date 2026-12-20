@@ -111,3 +111,17 @@ Three engineers wrote the slices in turn, and two independent reviews read them:
 Still out, each at its level: `old`, `new` and `mutates`, clauses on a lambda and on a function type, exported and generic predicates, and what a condition reads besides integers and Booleans (a field, `length`, `is none`).
 
 The workspace passes 727 tests.
+
+## 2026-12-20 — `for` counts through a range
+
+`for i in low..high`, `low..=high` and `low..` run on the interpreter and on JavaScript. The counter is an immutable `Integer`, and the facts know it between the bounds read on entry: a `for i in 0..length` proves the `where 0 <= i and i < length` of a callee without a test. The IR gained nothing: a `for` is the `loop` of a `while` on its counter.
+
+What the slice taught:
+
+- **A `for` is checked as the loop it is.** `while`, `loop` and `for` share one walk: each says how a round starts (its test) and how it goes back (the counter advances), and the facts of loops do the rest. Nothing of the rehearsals is new.
+- **The last included value leaves before the addition.** In `low..=high` the round of `high` leaves the loop instead of adding one, so neither bounded form can overflow, even at the largest integer, and the addition has no check. An open range has the ordinary overflow stop.
+- **A `continue` advances the counter where it stands.** The first lowering wrapped every body in a second loop that ran once, so that a `continue` could jump forward to one increment. The IR was right and the JavaScript read `while (true) { …; break }` around every body. The increment is now written at the end of the body and before each `continue`: a `for` costs what the `while` written by hand costs, and the checker tells the lowering one thing, whether the body completes.
+
+Known limit, the same as for `while`: an end of an interval that a round moves takes the bound of its type. After `for i in 0..10 { last = i }`, `last` is known to be at least 0, not at most 9.
+
+The workspace passes 728 tests.

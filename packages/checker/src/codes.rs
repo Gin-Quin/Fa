@@ -46,6 +46,10 @@ pub const OVERLAPPING_BRANCHES: &str = "E-IF-2";
 /// A branch without a value where the `if` gives one.
 pub const BRANCH_WITHOUT_VALUE: &str = "E-IF-3";
 
+/// A second binding on a range.
+pub const RANGE_INDEX: &str = "E-LOOP-3";
+/// A range without a starting value in a `for`.
+pub const MISSING_START: &str = "E-RNG-3";
 /// `break` or `continue` outside a loop.
 pub const OUTSIDE_LOOP: &str = "E-LOOP-12";
 /// `break` followed by a label.

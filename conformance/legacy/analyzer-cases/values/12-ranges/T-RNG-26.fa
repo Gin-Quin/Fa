@@ -1,3 +1,0 @@
--- error: E-DECL-3
--- brief: ⇒ E-DECL-3
-for i in 0..3 { i = 5 }

@@ -60,7 +60,10 @@ impl Context<'_> {
 			bindings: HashMap::new(),
 			temporary_count: 0,
 			label_count: 0,
-			enclosing: Label(0),
+			enclosing: Enclosing {
+				label: Label(0),
+				counter: None,
+			},
 			block: Block::default(),
 		};
 		for (index, parameter) in body.locals.iter().take(parameter_count).enumerate() {
@@ -87,8 +90,25 @@ struct Builder<'source> {
 	bindings: HashMap<checked::LocalId, LocalId>,
 	temporary_count: usize,
 	label_count: u32,
-	enclosing: Label,
+	enclosing: Enclosing,
 	block: Block,
+}
+
+/// The loop that a `break` leaves and that a `continue` starts again.
+#[derive(Clone)]
+struct Enclosing {
+	label: Label,
+	/// The counter of a `for`, which a `continue` advances first.
+	counter: Option<Counter>,
+}
+
+/// The counter of a `for` and the end of its range, read once before the loop.
+#[derive(Clone)]
+struct Counter {
+	local: LocalId,
+	end: Option<Operand>,
+	inclusive: bool,
+	span: SourceSpan,
 }
 
 enum Destination {
@@ -117,6 +137,9 @@ impl Builder<'_> {
 
 	fn named(&mut self, local: checked::LocalId) -> Destination {
 		let name = self.source[local.0 as usize].name.as_str();
+		if name.is_empty() {
+			return Destination::Declare(local, self.temporary_name());
+		}
 		let count = self.names.entry(name).or_default();
 		let unique = match *count {
 			0 => name.to_owned(),
@@ -124,6 +147,12 @@ impl Builder<'_> {
 		};
 		*count += 1;
 		Destination::Declare(local, unique)
+	}
+
+	fn temporary_name(&mut self) -> String {
+		let name = format!("%{}", self.temporary_count);
+		self.temporary_count += 1;
+		name
 	}
 
 	// Only emitted declarations get a local. Dead declarations can still have checked identifiers.
@@ -135,11 +164,7 @@ impl Builder<'_> {
 				self.bindings.insert(source, local);
 				(name, self.source[source.0 as usize].value_type)
 			}
-			_ => {
-				let name = format!("%{}", self.temporary_count);
-				self.temporary_count += 1;
-				(name, value_type)
-			}
+			_ => (self.temporary_name(), value_type),
 		};
 		let value_type = self.value_type(value_type);
 		self.locals.push(Local { name, value_type });
@@ -203,8 +228,20 @@ impl Builder<'_> {
 			}
 			While { condition, body } => self.repetition(Some(condition), body),
 			Loop { body } => self.repetition(None, body),
-			Break => self.emit(Statement::Break(self.enclosing)),
-			Continue => self.emit(Statement::Continue(self.enclosing)),
+			For {
+				local,
+				range,
+				body,
+				body_completes,
+			} => self.for_range(*local, range, body, *body_completes),
+			Break => self.emit(Statement::Break(self.enclosing.label)),
+			Continue => {
+				let Enclosing { label, counter } = self.enclosing.clone();
+				if let Some(counter) = &counter {
+					self.advance(label, counter);
+				}
+				self.emit(Statement::Continue(label));
+			}
 			Return(value) => self.return_value(value.as_ref()),
 			Assert { condition, span } => {
 				let test = self.operand(condition);
@@ -225,21 +262,105 @@ impl Builder<'_> {
 		self.emit(Statement::Return(value));
 	}
 
-	fn repetition(&mut self, condition: Option<&Expression>, body: &checked::Block) {
+	fn labeled_loop(&mut self, build: impl FnOnce(&mut Self, Label)) {
 		let label = Label(self.label_count);
 		self.label_count += 1;
-		let body = self.nested(|builder| {
+		let body = self.nested(|builder| build(builder, label));
+		self.emit(Statement::Loop { label, body });
+	}
+
+	// A jump in a condition or a bound belongs to the surrounding loop.
+	fn loop_body(&mut self, enclosing: Enclosing, body: &checked::Block) {
+		let outer = mem::replace(&mut self.enclosing, enclosing);
+		self.statements(body, None);
+		self.enclosing = outer;
+	}
+
+	fn leave_unless(&mut self, label: Label, test: Operand) {
+		let leave = self.invert(test);
+		self.when(leave, |builder| builder.emit(Statement::Break(label)));
+	}
+
+	fn repetition(&mut self, condition: Option<&Expression>, body: &checked::Block) {
+		self.labeled_loop(|builder, label| {
 			if let Some(condition) = condition {
 				let test = builder.operand(condition);
-				let leave = builder.invert(test);
-				builder.when(leave, |builder| builder.emit(Statement::Break(label)));
+				builder.leave_unless(label, test);
 			}
-			// A jump in the condition belongs to the surrounding loop.
-			let outer = mem::replace(&mut builder.enclosing, label);
-			builder.statements(body, None);
-			builder.enclosing = outer;
+			let counter = None;
+			builder.loop_body(Enclosing { label, counter }, body);
 		});
-		self.emit(Statement::Loop { label, body });
+	}
+
+	/// A `while` on the counter, which the end of the body and each `continue` advance.
+	fn for_range(
+		&mut self,
+		local: checked::LocalId,
+		range: &checked::Range,
+		body: &checked::Block,
+		body_completes: bool,
+	) {
+		let destination = self.named(local);
+		self.expression(&range.start, destination);
+		let counter = Counter {
+			local: self.binding(local),
+			end: range
+				.end
+				.as_ref()
+				.map(|end| self.preserve(end, |local| order::block_writes(body, local))),
+			inclusive: range.inclusive,
+			span: range.span,
+		};
+		self.labeled_loop(|builder, label| {
+			if let Some(end) = &counter.end {
+				let within = if counter.inclusive {
+					BinaryOperator::LessOrEqual
+				} else {
+					BinaryOperator::Less
+				};
+				let test = binary(within, Operand::Local(counter.local), end.clone());
+				let test = builder.write(Destination::Temporary, Type::Boolean, test);
+				builder.leave_unless(label, test);
+			}
+			let enclosing = Enclosing {
+				label,
+				counter: Some(counter.clone()),
+			};
+			builder.loop_body(enclosing, body);
+			if body_completes {
+				builder.advance(label, &counter);
+			}
+		});
+	}
+
+	/// Add one to the counter for the next round. With an end, the addition cannot overflow:
+	/// the test of the loop keeps the counter below an excluded end, and the round of an
+	/// included end leaves the loop here.
+	fn advance(&mut self, label: Label, counter: &Counter) {
+		let current = Operand::Local(counter.local);
+		let overflow = match &counter.end {
+			Some(end) => {
+				if counter.inclusive {
+					let last = binary(BinaryOperator::Equal, current.clone(), end.clone());
+					let last = self.write(Destination::Temporary, Type::Boolean, last);
+					self.when(last, |builder| builder.emit(Statement::Break(label)));
+				}
+				Overflow::Impossible
+			}
+			None => Overflow::Stop {
+				type_name: "Integer".to_owned(),
+				location: self.location(counter.span),
+			},
+		};
+		self.emit(Statement::Assign {
+			local: counter.local,
+			value: Value::Binary {
+				operator: BinaryOperator::Add,
+				left: current,
+				right: Operand::Constant(Constant::Integer(1)),
+				overflow,
+			},
+		});
 	}
 
 	fn when(&mut self, condition: Operand, build: impl FnOnce(&mut Self)) {
@@ -306,12 +427,22 @@ impl Builder<'_> {
 		{
 			return self.before(part, later);
 		}
-		if let ExpressionKind::Local(local) = first.kind
-			&& later.into_iter().any(|next| order::writes(next, local))
+		self.preserve(first, |local| {
+			later.into_iter().any(|next| order::writes(next, local))
+		})
+	}
+
+	fn preserve(
+		&mut self,
+		expression: &Expression,
+		written: impl FnOnce(checked::LocalId) -> bool,
+	) -> Operand {
+		if let ExpressionKind::Local(local) = expression.kind
+			&& written(local)
 		{
-			return self.expression(first, Destination::Temporary);
+			return self.expression(expression, Destination::Temporary);
 		}
-		self.operand(first)
+		self.operand(expression)
 	}
 
 	fn expression(&mut self, expression: &Expression, destination: Destination) -> Operand {

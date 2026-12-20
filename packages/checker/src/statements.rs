@@ -5,9 +5,12 @@ use fa_parser::Name;
 use fa_parser::nodes::CompoundOperator;
 
 use crate::check::{Checker, checked_body};
-use crate::checked::{ArithmeticOperator, Block, Body as CheckedBody, Statement, Type};
+use crate::checked::{
+	ArithmeticOperator, Block, Body as CheckedBody, IntegerBase, LocalId, Range, Statement, Type,
+};
 use crate::codes;
 use crate::expressions::{BlockValue, ConditionOf, Effects, Value, Wants};
+use crate::facts::{Condition, Facts, Side};
 use crate::intervals::Interval;
 use crate::scopes::{Body, Jumps, LocalKind, ReturnRule, gather};
 use crate::syntax::{self, View, later};
@@ -179,11 +182,12 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 			operator,
 			value,
 		} => assignment(checker, body, index, target, operator, value),
+		View::For(range) => for_statement(checker, body, range),
 		View::While {
 			condition,
 			body: loop_body,
-		} => loop_statement(checker, body, Some(condition), loop_body),
-		View::Loop(loop_body) => loop_statement(checker, body, None, loop_body),
+		} => loop_statement(checker, body, Repetition::While(condition), loop_body),
+		View::Loop(loop_body) => loop_statement(checker, body, Repetition::Forever, loop_body),
 		View::Break(label) => jump(checker, body, span, true, label),
 		View::Continue => jump(checker, body, span, false, None),
 		View::Return(value) => return_statement(checker, body, span, value),
@@ -218,76 +222,243 @@ fn expression_statement<'tree>(
 	Some((Statement::Expression(value.expression), value.effects))
 }
 
+enum Repetition {
+	Forever,
+	While(usize),
+	For {
+		local: LocalId,
+		range: Box<Range>,
+		end: Option<Side>,
+		effects: Effects,
+	},
+}
+
+fn for_statement<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	range: syntax::ForRange,
+) -> Checked {
+	body.open_scope();
+	let result = match counter(checker, body, &range) {
+		Some(repetition) => loop_statement(checker, body, repetition, range.body),
+		None => None,
+	};
+	body.close_scope();
+	result
+}
+
+/// Both bounds are read before the counter is declared, outside the loop's passes.
+fn counter<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	range: &syntax::ForRange,
+) -> Option<Repetition> {
+	let Some(start) = range.start else {
+		checker.error(
+			codes::MISSING_START,
+			"This range has no start: a `for` counts up from its start",
+			range.span,
+		);
+		return None;
+	};
+	if let Some(index) = range.index {
+		checker.error(
+			codes::RANGE_INDEX,
+			"A range has no index: remove the second name",
+			index.span(),
+		);
+		return None;
+	}
+	let integer = Type::Integer(IntegerBase::Integer.whole(checker.target));
+	let start = checker.operand(body, start, Wants::Type(integer));
+	let end = match range.end {
+		Some(end) => Some(checker.operand(body, end, Wants::Type(integer))?),
+		None => None,
+	};
+	let start = start?;
+	let local = match range.name {
+		Some(name) => checker.declare(body, name, LocalKind::Let, Some(integer))?,
+		None => {
+			let local = body
+				.declare("", range.span, LocalKind::Let, Some(integer))
+				.ok()?;
+			body.mark_read(local);
+			local
+		}
+	};
+	body.facts
+		.declare(local, Interval::bounds(checker.target), start.side());
+	Some(Repetition::For {
+		local,
+		effects: start
+			.effects
+			.then(end.as_ref().map_or(Effects::NONE, |end| end.effects)),
+		end: end.as_ref().map(Value::side),
+		range: Box::new(Range {
+			start: start.expression,
+			end: end.map(|end| end.expression),
+			inclusive: range.inclusive,
+			span: range.span,
+		}),
+	})
+}
+
 /// Rehearse the outermost loop until its facts stabilize. Only the loop decisions
 /// survive a rehearsal. Inner loops take part in the same pass, even in a condition.
 fn loop_statement<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
-	condition: Option<usize>,
+	repetition: Repetition,
 	loop_body: usize,
 ) -> Checked {
-	if checker.loops.is_walking() {
-		return loop_pass(checker, body, condition, loop_body);
+	let outermost = !checker.loops.is_walking();
+	if outermost {
+		rehearse(checker, body, &repetition, loop_body);
 	}
+	let result = loop_pass(checker, body, &repetition, loop_body);
+	if outermost {
+		assert!(
+			!checker.loops.changed,
+			"the last walk of a loop reads what its last rehearsal read"
+		);
+		checker.loops.found.clear();
+	}
+	repetition.checked(result?)
+}
+
+fn rehearse<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &Body<'tree>,
+	repetition: &Repetition,
+	loop_body: usize,
+) {
 	checker.loops.rehearsing = true;
 	loop {
 		checker.loops.changed = false;
-		loop_pass(checker, &mut body.clone(), condition, loop_body);
+		loop_pass(checker, &mut body.clone(), repetition, loop_body);
 		if !checker.loops.changed {
 			break;
 		}
 	}
 	checker.loops.rehearsing = false;
-	let result = loop_pass(checker, body, condition, loop_body);
-	assert!(
-		!checker.loops.changed,
-		"the last walk of a loop reads what its last rehearsal read"
-	);
-	checker.loops.found.clear();
-	result
+}
+
+impl Repetition {
+	fn checked(self, (condition, block): (Option<Value>, BlockValue)) -> Checked {
+		let body = block.block;
+		let breaks = block.effects.breaks;
+		match self {
+			// a `loop` completes only through a `break` that its body reaches
+			Self::Forever => Some((Statement::Loop { body }, Effects::effect(false, breaks))),
+			Self::While(_) => {
+				let condition = condition?;
+				let effects = condition.effects.then(AN_EFFECT);
+				let statement = Statement::While {
+					condition: condition.expression,
+					body,
+				};
+				Some((statement, effects))
+			}
+			Self::For {
+				local,
+				range,
+				effects,
+				..
+			} => {
+				// like a `loop`, a range without an end completes only through a `break`
+				let completes = range.end.is_some() || breaks;
+				let statement = Statement::For {
+					local,
+					range,
+					body_completes: block.effects.completes,
+					body,
+				};
+				let effects = effects.then(Effects::effect(false, completes));
+				Some((statement, effects))
+			}
+		}
+	}
+
+	/// Enter the body and save the other outcome for the exit. Only a written condition warns.
+	fn test<'tree>(
+		&self,
+		checker: &mut Checker<'tree>,
+		body: &mut Body<'tree>,
+	) -> Option<(Option<Value>, Facts)> {
+		let (condition, enter, exit) = match self {
+			Self::While(index) => checker.condition(body, *index, ConditionOf::While),
+			Self::For {
+				local,
+				range,
+				end: Some(end),
+				..
+			} => {
+				let maximum = if range.inclusive { 0 } else { -1 };
+				let test = Condition::at_most(body.facts.read(*local)?, *end, maximum);
+				let (enter, exit) = body.facts.outcomes(&test);
+				(None, enter, exit)
+			}
+			_ => {
+				let mut exit = body.facts.clone();
+				exit.never_reached();
+				return Some((None, exit));
+			}
+		};
+		body.facts = enter;
+		Some((condition, exit))
+	}
+
+	/// The last included value leaves the loop. Overflow stops the program, so it
+	/// contributes neither to the exit nor to the next round.
+	fn advance(&self, checker: &Checker, facts: &mut Facts, exit: &mut Facts) -> Option<()> {
+		let Self::For {
+			local, range, end, ..
+		} = self
+		else {
+			return Some(());
+		};
+		if range.inclusive || end.is_none() {
+			let limit = end.unwrap_or_else(|| {
+				Side::within(Interval::exact(checker.target.integer_bounds().1))
+			});
+			let more = Condition::at_most(facts.read(*local)?, limit, -1);
+			let (back, last) = facts.outcomes(&more);
+			*facts = back;
+			if range.inclusive {
+				exit.join(last);
+			}
+		}
+		let current = facts.read(*local)?;
+		let next = Side {
+			interval: current.interval.plus(1),
+			origin: current.origin.map(|origin| origin.plus(1)),
+		};
+		facts.assign(*local, next);
+		Some(())
+	}
 }
 
 fn loop_pass<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
-	condition: Option<usize>,
+	repetition: &Repetition,
 	loop_body: usize,
-) -> Checked {
+) -> Option<(Option<Value>, BlockValue)> {
 	let found = checker.loops.found.entry(loop_body).or_default();
 	found.apply(&mut body.facts);
 	let start = body.facts.clone();
-	let (condition, exit) = if let Some(index) = condition {
-		let (condition, when_true, when_false) = checker.condition(body, index, ConditionOf::While);
-		body.facts = when_true;
-		(Some(condition), when_false)
-	} else {
-		let mut exit = start.clone();
-		exit.never_reached();
-		(None, exit)
-	};
+	let (condition, mut exit) = repetition.test(checker, body)?;
 	// A jump in the condition belongs to the enclosing loop.
 	let enclosing = body.jumps.replace(Jumps::default());
 	let block = block(checker, body, loop_body, Wants::Discard);
 	let jumps = std::mem::replace(&mut body.jumps, enclosing)?;
 	body.rejoin(jumps.continues);
+	repetition.advance(checker, &mut body.facts, &mut exit)?;
 	let back = std::mem::replace(&mut body.facts, exit);
 	body.rejoin(jumps.breaks);
 	let found = checker.loops.found.get_mut(&loop_body)?;
 	checker.loops.changed |= found.update(&start, &back);
-
-	let block = block?;
-	if let Some(condition) = condition {
-		let condition = condition?;
-		let effects = condition.effects.then(AN_EFFECT);
-		let statement = Statement::While {
-			condition: condition.expression,
-			body: block.block,
-		};
-		return Some((statement, effects));
-	}
-	// a `loop` completes only through a `break` that its body reaches
-	let effects = Effects::effect(false, block.effects.breaks);
-	Some((Statement::Loop { body: block.block }, effects))
+	Some((condition, block?))
 }
 
 const AN_EFFECT: Effects = Effects::effect(false, true);

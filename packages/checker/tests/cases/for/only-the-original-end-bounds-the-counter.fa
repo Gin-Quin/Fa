@@ -1,0 +1,10 @@
+function show = (i: Integer, length: Integer) where 0 <= i and i < length => console.log(i)
+
+function visit = (length: Integer) => {
+	mutable n = length
+	for i in 0..n {
+		n -= 1
+		show(i, length)
+		show(i, n) -- error: E-CONTRACT-1
+	}
+}

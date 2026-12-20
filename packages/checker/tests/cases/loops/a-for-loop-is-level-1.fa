@@ -1,3 +1,0 @@
-for count in 0..10 { -- error: E-LEVEL-1
-	console.log(count)
-}

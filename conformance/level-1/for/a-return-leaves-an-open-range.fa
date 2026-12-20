@@ -1,0 +1,8 @@
+function first = (): Integer => {
+	for i in 7.. {
+		return i
+		continue
+	}
+}
+console.log(first())
+-- prints: 7

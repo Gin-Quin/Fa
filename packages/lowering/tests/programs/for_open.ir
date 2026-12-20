@@ -1,0 +1,10 @@
+file "for_open.fa"
+entry %entry
+
+function %entry(): Void {
+	local i: Int53 = 2
+	loop @0 {
+		call console.log(i)
+		i = add(i, 1) or stop "Integer" at 1:10
+	}
+}

@@ -1,0 +1,15 @@
+type Direction = "north" | "south" | "east" | "west"
+
+function heading = (wanted: Direction?): Direction => wanted ?? "north"
+
+function describe = (wanted: Direction?): String => when wanted is {
+	none => "anywhere"
+	"north" | "south" => "vertical"
+	"east" | "west" => "horizontal"
+}
+
+console.log(heading(none), heading("west"), describe(none), describe("east"))
+let absent: Direction? = none
+console.log(absent, absent ?? "south")
+-- prints: north west anywhere horizontal
+-- prints: none south

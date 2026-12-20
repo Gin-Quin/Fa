@@ -1,0 +1,35 @@
+type Direction = "north" | "south" | "east" | "west"
+
+function degrees = (direction: Direction): Integer => when direction is {
+	"north" => 0
+	"east" => 90
+	"south" | "west" => 180
+}
+
+function mixed = (mode: "auto" | Integer): Integer => when mode is {
+	"auto" => 0
+	Integer => mode
+}
+
+function optional = (maybe: Direction?): String => when maybe is {
+	none => "nowhere"
+	"north" | "south" => "vertical"
+	"east" | "west" => "horizontal"
+}
+
+function chosen = (flag: Boolean, direction: Direction): Direction => {
+	let first: Direction = if flag { "north" } else { direction }
+	let second: Direction = when flag is {
+		true => "east"
+		false => first
+	}
+	return second
+}
+
+function plain = (flag: Boolean): String => {
+	let answer = if flag { "yes" } else { "no" }
+	let text: String = answer
+	return text
+}
+
+console.log(degrees("west"), mixed("auto"), optional(none), chosen(true, "south"), plain(false))

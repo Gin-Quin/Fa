@@ -1,0 +1,36 @@
+type Direction = "north" | "south" | "east" | "west"
+
+function missing = (direction: Direction): Integer => when direction is { -- error: E-WHEN-1
+	"north" => 0
+	"south" => 1
+	"east" => 2
+}
+
+function impossible = (direction: Direction): Integer => when direction is {
+	"north" | "south" => 0
+	"east" | "west" => 1
+	"up" => 2 -- error: E-WHEN-3
+}
+
+function repeated = (direction: Direction): Integer => when direction is {
+	"north" => 0
+	"south" | "north" => 1
+	"north" => 2 -- warning: W-WHEN-1
+	"east" | "west" => 3
+	else => 4 -- warning: W-WHEN-2
+}
+
+function tests = (direction: Direction, greeting: "hello") => {
+	console.log(direction == "up") -- error: E-CMP-1
+	console.log(direction is "up") -- error: E-CMP-7
+	console.log(direction is "north" | "up") -- error: E-CMP-7
+	console.log(direction is String) -- warning: W-CMP-1
+	console.log(greeting is not "hello") -- error: E-CMP-7
+}
+
+function narrowing = (mode: "auto" | Integer, direction: Direction) => {
+	console.log(mode + 1) -- error: E-NAR-1
+	console.log(mode < "manual") -- error: E-NAR-1
+	console.log("mode: " + mode) -- error: E-NAR-1
+	console.log(-direction) -- error: E-NUM-18
+}

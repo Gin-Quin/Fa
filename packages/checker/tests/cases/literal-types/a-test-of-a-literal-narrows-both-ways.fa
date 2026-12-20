@@ -1,0 +1,77 @@
+type Direction = "north" | "south" | "east" | "west"
+type Vertical = "north" | "south"
+
+function equality = (direction: Direction) => {
+	if direction == "north" {
+		let only: "north" = direction
+		console.log(only)
+	} else {
+		let rest: "south" | "east" | "west" = direction
+		console.log(rest)
+	}
+	if "south" != direction {
+		let rest: "north" | "east" | "west" = direction
+		console.log(rest)
+	}
+}
+
+function patterns = (direction: Direction) => {
+	if direction is "east" {
+		let east: "east" = direction
+		console.log(east)
+	}
+	if direction is not "east" | "west" {
+		let vertical: Vertical = direction
+		console.log(vertical)
+	}
+	if direction is Vertical {
+		let vertical: Vertical = direction
+		console.log(vertical)
+	}
+	let saved = direction == "west"
+	if saved {
+		let west: "west" = direction
+		console.log(west)
+	}
+}
+
+function early = (direction: Direction): Vertical => {
+	if direction == "east" or direction is "west" {
+		return "north"
+	}
+	return direction
+}
+
+function optional = (maybe: Direction?): Vertical? => {
+	if maybe == "west" {
+		let west: "west" = maybe
+		console.log(west)
+	}
+	if maybe is none | "east" | "west" {
+		return none
+	}
+	return maybe
+}
+
+function other = (mode: "auto" | "none" | Integer): Integer => {
+	if mode == "auto" {
+		return 0
+	}
+	if mode is "none" {
+		return -1
+	}
+	return mode + 1
+}
+
+function changing = () => {
+	mutable direction: Direction = "north"
+	let first: Direction = direction
+	direction = "south"
+	let second: "south" = direction
+	console.log(first, second)
+}
+
+equality("north")
+patterns("east")
+console.log(early("west"), optional("south"), other("auto"))
+changing()

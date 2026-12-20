@@ -1,0 +1,14 @@
+type Direction = "north" | "south" | "east" | "west"
+type Move = { direction: Direction, steps: Integer }
+
+let move: Move = { direction = "east", steps = 3 }
+let other = Move { direction = "west", steps = 3 }
+let pair: Tuple<Direction, "on" | "off"> = ("north", "on")
+console.log(move, pair)
+console.log(move == other, move.direction == "east", pair == ("north", "on"), pair[1] != "off")
+mutable changing = move
+changing.direction = "west"
+console.log(changing == other, changing.direction)
+-- prints: { direction = "east", steps = 3 } ("north", "on")
+-- prints: false true true true
+-- prints: true west

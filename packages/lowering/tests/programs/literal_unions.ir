@@ -1,0 +1,37 @@
+file "literal_unions.fa"
+entry %entry
+
+function size(mode: Int53 | String): Int53 {
+	local %0: Boolean = equal(mode, "auto")
+	local %1: Int53
+	if %0 {
+		%1 = 0
+	} else {
+		local %2: Boolean = equal(mode, "fixed")
+		local %3: Int53
+		if %2 {
+			%3 = 10
+		} else {
+			%3 = mode
+		}
+		%1 = %3
+	}
+	return %1
+}
+
+function label(maybe: String?): String {
+	local %0: Boolean = equal(maybe, none)
+	if %0 {
+		return "none"
+	}
+	local %1: String = maybe
+	return %1
+}
+
+function %entry(): Void {
+	local %0: Int53 = call size("auto")
+	local %1: Int53 = call size(3)
+	local %2: String = call label(none)
+	local %3: String = call label("high")
+	call console.log(%0, %1, %2, %3)
+}

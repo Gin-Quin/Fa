@@ -19,7 +19,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let operand = self.operand(body, operand, Wants::Value)?;
-		self.present(&operand, "not")?;
+		let operand = self.present(operand, "not")?;
 		let operand = self.as_boolean(operand)?;
 		Some(Self::negation(operand).at(span))
 	}

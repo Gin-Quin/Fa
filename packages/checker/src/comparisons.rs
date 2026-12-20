@@ -3,7 +3,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ComparisonOperator, ExpressionKind, Kind, Type};
+use crate::checked::{ComparisonOperator, ExpressionKind, Type};
 use crate::codes;
 use crate::facts::{Condition, Side};
 use crate::intervals::Interval;
@@ -75,8 +75,16 @@ fn equality_condition(checker: &Checker, left: &Value, right: &Value) -> Option<
 				.or_else(|| Some(Condition::equal(left.side(), right.side())));
 		}
 	};
+	// a `String` beside a union of literals is in no alternative of its own
+	let alternatives = checker.types.alternatives(union);
+	if !alternatives
+		.iter()
+		.any(|&item| checker.types.holds(item, other))
+	{
+		return None;
+	}
 	let position = value.holds(checker, union, other);
-	if other == Type::None {
+	if other.has_one_value() {
 		return Some(position);
 	}
 	let test = Condition::holds(Side::within(Interval::of_type(Type::Boolean)?));
@@ -133,15 +141,17 @@ impl<'tree> Checker<'tree> {
 		operators: &[ComparisonOperator],
 		span: SourceSpan,
 	) -> Option<Value> {
-		// an integer literal in a chain of floats, optional or not, is a float
-		if values.iter().any(|value| {
-			self.types.alternative(value.value_type(), Kind::Number) == Some(Type::Float)
-		}) {
-			values = values
-				.into_iter()
-				.map(|value| self.adapted(value, Type::Float))
-				.collect::<Option<_>>()?;
-		}
+		// a literal adapts to the other operands: an integer literal in a chain of floats,
+		// optional or not, is a float, and a string literal beside literal types is one
+		let types: Vec<Type> = values.iter().map(Value::value_type).collect();
+		values = values
+			.into_iter()
+			.map(|value| {
+				types
+					.iter()
+					.try_fold(value, |value, &other| self.adapted(value, other))
+			})
+			.collect::<Option<_>>()?;
 		let is_ordering = |operator: &ComparisonOperator| {
 			!matches!(
 				operator,
@@ -160,7 +170,6 @@ impl<'tree> Checker<'tree> {
 				ComparisonOperator::Greater | ComparisonOperator::GreaterOrEqual
 			)
 		});
-		let first_type = values.first()?.value_type();
 		if operators.iter().any(is_ordering) {
 			if !ascending && !descending {
 				self.error(
@@ -170,9 +179,10 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			for value in &values {
-				self.present(value, operators[0].symbol())?;
-			}
+			values = values
+				.into_iter()
+				.map(|value| self.present(value, operators[0].symbol()))
+				.collect::<Option<_>>()?;
 			if let Some(unordered) = values
 				.iter()
 				.find(|value| !value.value_type().is_number() && value.value_type() != Type::String)
@@ -195,6 +205,7 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 		}
+		let first_type = values.first()?.value_type();
 		if let Some(position) = values.iter().position(|value| {
 			!self.comparable(value.value_type(), first_type) || first_type == Type::Void
 		}) {

@@ -1,0 +1,15 @@
+type Direction = "north" | "south" | "east" | "west"
+type Greeting = "hello"
+
+function operations = (direction: Direction, greeting: Greeting, text: String) => {
+	let joined: String = greeting + " " + direction
+	let ordered: Boolean = direction < "south" and greeting <= text
+	let equal: Boolean = direction == text and greeting != text
+	let printed = "{greeting} {direction}"
+	let matched = when greeting is {
+		"hello" => 1
+	}
+	console.log(joined, ordered, equal, printed, matched, direction, greeting)
+}
+
+operations("east", "hello", "world")

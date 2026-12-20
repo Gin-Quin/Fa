@@ -85,7 +85,7 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		let operand = self.operand(body, operand, Wants::Operand)?;
-		self.present(&operand, "-")?;
+		let operand = self.present(operand, "-")?;
 		let (value_type, overflow, interval) = match operand.value_type() {
 			Type::Float => (Type::Float, Overflow::Impossible, None),
 			Type::Integer(_) => {
@@ -297,8 +297,8 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		use ArithmeticOperator::*;
-		self.present(&left, operator.symbol())?;
-		self.present(&right, operator.symbol())?;
+		let left = self.present(left, operator.symbol())?;
+		let right = self.present(right, operator.symbol())?;
 		let mut left = self.adapted(left, right.value_type())?;
 		let mut right = self.adapted(right, left.value_type())?;
 		let span = SourceSpan::new(left.span().start, right.span().end);

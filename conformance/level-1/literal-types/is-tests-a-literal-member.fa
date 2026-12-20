@@ -1,0 +1,3 @@
+let value: "north" | "south" | Integer = "south"
+console.log(value is "south")
+-- prints: true

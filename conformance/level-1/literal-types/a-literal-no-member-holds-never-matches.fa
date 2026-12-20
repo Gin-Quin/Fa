@@ -1,2 +1,2 @@
 let value: "north" | "south" | Integer = "south"
-console.log(value is "south")
+console.log(value is "east") -- error: E-CMP-7

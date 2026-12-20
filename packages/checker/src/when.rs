@@ -95,6 +95,11 @@ impl Alternative {
 			(Remaining::Floats(floats), ExpressionKind::Float(bits)) => {
 				Some(insert(floats, f64::from_bits(*bits)))
 			}
+			// the literal of a literal type covers its one value
+			(Remaining::All, _) if self.value_type == value.value_type() => {
+				self.remaining = Remaining::Empty;
+				Some(true)
+			}
 			(Remaining::Empty, _) if self.value_type == value.value_type() => Some(false),
 			_ => None,
 		}
@@ -572,9 +577,15 @@ impl<'tree> Checker<'tree> {
 		if !self.types.alternatives(union).contains(&alternative) {
 			return Some(Value::boolean(false, span));
 		}
-		if alternative == Type::None {
-			let none = Value::new(ExpressionKind::None, Type::None, span);
-			return self.compared(vec![subject, none], &[ComparisonOperator::Equal], span);
+		// an alternative of one value is tested by equality with that value
+		let single = match alternative {
+			Type::None => Some(ExpressionKind::None),
+			Type::Literal(id) => Some(ExpressionKind::String(self.types.literal(id).to_string())),
+			_ => None,
+		};
+		if let Some(kind) = single {
+			let value = Value::new(kind, alternative, span);
+			return self.compared(vec![subject, value], &[ComparisonOperator::Equal], span);
 		}
 		let mut test = Value::new(
 			ExpressionKind::Is { local, alternative },
@@ -596,11 +607,10 @@ impl<'tree> Checker<'tree> {
 		let span = self.span(index);
 		let literal = self.operand(body, index, Wants::Operand)?;
 		let literal = self.adapted(literal, patterns.subject_type)?;
-		let kind = self.types.kind(literal.value_type());
 		let Some(item) = patterns
 			.alternatives
 			.iter_mut()
-			.find(|item| self.types.kind(item.value_type) == kind)
+			.find(|item| self.types.holds(item.value_type, literal.value_type()))
 		else {
 			return patterns.exclude(span);
 		};

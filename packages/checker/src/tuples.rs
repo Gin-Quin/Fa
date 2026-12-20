@@ -127,7 +127,7 @@ impl<'tree> Checker<'tree> {
 
 	/// The item of a tuple value at the position written by `index`.
 	pub fn item_of(&mut self, tuple: Value, index: usize, span: SourceSpan) -> Option<Value> {
-		self.present(&tuple, "[…]")?;
+		let tuple = self.present(tuple, "[…]")?;
 		let id = match tuple.value_type() {
 			Type::Object(id) if self.types.is_tuple(id) => id,
 			_ => {

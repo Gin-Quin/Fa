@@ -84,6 +84,8 @@ pub enum Type {
 	Float,
 	Boolean,
 	String,
+	/// A string literal written as a type: its one value, held by [`Types`].
+	Literal(LiteralId),
 	/// At least two distinct alternatives, each with values and none itself a union.
 	Union(UnionId),
 	/// An object: its fields in order, held by [`Types`]. A tuple is an object whose fields are
@@ -106,6 +108,12 @@ impl Type {
 		!matches!(self, Type::Void | Type::Never)
 	}
 
+	/// Whether the type has a single value, `none` or a literal: an alternative of a union that
+	/// holds it is told apart by that value, and a test of it is an equality.
+	pub fn has_one_value(self) -> bool {
+		matches!(self, Type::None | Type::Literal(_))
+	}
+
 	/// Whether a value of this type can be `none`.
 	pub fn may_be_none(self) -> bool {
 		self == Type::None || self.is_optional()
@@ -125,6 +133,10 @@ pub struct UnionId {
 	pub(crate) length: u32,
 	has_none: bool,
 }
+
+/// The position of the string of a literal type in [`Types`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LiteralId(u32);
 
 /// The position of an enumeration, with its bounds available without the store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -186,10 +198,11 @@ impl Field {
 	}
 }
 
-/// One entry per enumeration declaration, union or object type.
+/// One entry per enumeration declaration, literal, union or object type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Types {
 	enumerations: Vec<Enumeration>,
+	literals: Vec<String>,
 	unions: Vec<Vec<Type>>,
 	objects: Vec<Vec<Field>>,
 }
@@ -217,7 +230,7 @@ impl Types {
 		Some(match value_type {
 			Type::Integer(_) | Type::Float | Type::Enumeration(_) => Kind::Number,
 			Type::Boolean => Kind::Boolean,
-			Type::String => Kind::String,
+			Type::String | Type::Literal(_) => Kind::String,
 			Type::Object(id) if self.is_tuple(id) => Kind::Tuple,
 			Type::Object(_) => Kind::Object,
 			Type::None => Kind::None,
@@ -237,6 +250,13 @@ impl Types {
 			.iter()
 			.copied()
 			.find(|&item| self.kind(item) == Some(kind))
+	}
+
+	/// Whether the alternative of a union holds the values of `given`: it is `given`, or it has
+	/// the same kind and more than one value.
+	pub(crate) fn holds(&self, alternative: Type, given: Type) -> bool {
+		alternative == given
+			|| (!alternative.has_one_value() && self.kind(alternative) == self.kind(given))
 	}
 
 	/// Whether every value of the given type goes where the expected type is wanted.
@@ -265,6 +285,7 @@ impl Types {
 				.iter()
 				.any(|&item| self.accepts_with(item, given, integers)),
 			(Type::Integer(expected), Type::Integer(given)) => integers(expected, given),
+			(Type::String, Type::Literal(_)) => true,
 			(Type::Object(expected), Type::Object(given)) => {
 				let tuple = self.is_tuple(expected);
 				if tuple != self.is_tuple(given) {
@@ -295,6 +316,15 @@ impl Types {
 
 	pub fn enumeration(&self, id: EnumerationId) -> &Enumeration {
 		&self.enumerations[id.index as usize]
+	}
+
+	/// The literal type of this string, held once.
+	pub fn add_literal(&mut self, text: &str) -> Type {
+		Type::Literal(LiteralId(position_of(&mut self.literals, text.to_string())))
+	}
+
+	pub fn literal(&self, id: LiteralId) -> &str {
+		&self.literals[id.0 as usize]
 	}
 
 	/// A field that the other object lacks. Tuples differ by length, never by name.

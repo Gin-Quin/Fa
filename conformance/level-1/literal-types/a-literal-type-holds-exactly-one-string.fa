@@ -1,0 +1,11 @@
+type Greeting = "hello"
+type Direction = "north" | "south" | "east" | "west"
+
+let greeting: Greeting = "hello"
+let heading: Direction = "west"
+let status = "ready"
+let changed = status + "!"
+console.log(greeting, heading, changed, greeting + ", " + heading, "{heading} is {greeting}")
+console.log(heading < "north", greeting == "hello", heading != "east")
+-- prints: hello west ready! hello, west west is hello
+-- prints: false true true

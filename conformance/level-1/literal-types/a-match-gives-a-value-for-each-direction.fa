@@ -1,0 +1,18 @@
+type Direction = "north" | "south" | "east" | "west"
+
+function degrees = (direction: Direction): Integer => when direction is {
+	"north" => 0
+	"east" => 90
+	"south" => 180
+	"west" => 270
+}
+
+function axis = (direction: Direction): String => when direction is {
+	"north" | "south" => "vertical"
+	"east" | "west" => "horizontal"
+}
+
+console.log(degrees("north"), degrees("east"), degrees("south"), degrees("west"))
+console.log(axis("south"), axis("east"))
+-- prints: 0 90 180 270
+-- prints: vertical horizontal

@@ -1,0 +1,17 @@
+type Direction = "north" | "south" | "east" | "west"
+function turn = (direction: Direction): Direction => when direction is {
+	"north" => "east"
+	"east" => "south"
+	"south" => "west"
+	"west" => "north"
+}
+function describe = (direction: Direction): String => {
+	if direction == "north" {
+		return "up"
+	}
+	if direction is "south" | "east" {
+		return "{direction} side"
+	}
+	return direction + "!"
+}
+console.log(turn("west"), describe("east"))

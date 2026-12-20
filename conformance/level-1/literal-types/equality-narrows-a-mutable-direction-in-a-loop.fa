@@ -1,0 +1,34 @@
+type Direction = "north" | "south" | "east" | "west"
+type Vertical = "north" | "south"
+
+function turn = (direction: Direction): Direction => {
+	if direction == "north" {
+		return "east"
+	}
+	if direction == "east" {
+		return "south"
+	}
+	if direction == "south" {
+		return "west"
+	}
+	let _west: "west" = direction
+	return "north"
+}
+
+mutable heading: Direction = "north"
+mutable steps = 0
+while steps < 5 {
+	if heading == "east" or heading == "west" {
+		console.log(steps, heading, "across")
+	} else {
+		let vertical: Vertical = heading
+		console.log(steps, vertical, "along")
+	}
+	heading = turn(heading)
+	steps += 1
+}
+-- prints: 0 north along
+-- prints: 1 east across
+-- prints: 2 south along
+-- prints: 3 west across
+-- prints: 4 north along

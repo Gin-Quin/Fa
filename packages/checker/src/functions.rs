@@ -562,7 +562,7 @@ impl<'tree> Checker<'tree> {
 		if let Type::Integer(integer) = destination
 			&& let Some(Type::Enumeration(id)) = self.without_none(value.value_type())
 		{
-			self.present(&value, &name)?;
+			let value = self.present(value, &name)?;
 			return self.enumeration_integer(&body.facts, value, id, integer, span);
 		}
 		match (destination, value.value_type()) {

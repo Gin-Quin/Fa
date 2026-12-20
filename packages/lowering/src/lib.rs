@@ -156,15 +156,20 @@ impl Builder<'_> {
 			),
 			Type::Float => fa_ir::Type::Float64,
 			Type::Boolean => fa_ir::Type::Boolean,
-			Type::String => fa_ir::Type::String,
+			Type::String | Type::Literal(_) => fa_ir::Type::String,
 			Type::None => fa_ir::Type::None,
-			Type::Union(union) => fa_ir::Type::union(
-				self.context
+			Type::Union(union) => {
+				// the literals of a union are one `String`, and follow each other in the store
+				let mut alternatives: Vec<_> = self
+					.context
 					.types
 					.alternatives(union)
 					.iter()
-					.map(|&alternative| self.value_type(alternative)),
-			),
+					.map(|&alternative| self.value_type(alternative))
+					.collect();
+				alternatives.dedup();
+				fa_ir::Type::union(alternatives)
+			}
 			Type::Object(object) => {
 				let fields = self.context.types.fields(object).iter();
 				fa_ir::Type::Record(
@@ -559,7 +564,7 @@ impl Builder<'_> {
 	) -> Operand {
 		if let ExpressionKind::Template(parts) = &first.kind
 			&& let [TemplatePart::Expression(part)] = parts.as_slice()
-			&& part.value_type == Type::String
+			&& self.value_type(part.value_type) == fa_ir::Type::String
 		{
 			return self.before(part, later);
 		}
@@ -701,7 +706,8 @@ impl Builder<'_> {
 		destination: Destination,
 	) -> Operand {
 		let read = Value::Use(Operand::Place(self.binding(local).into()));
-		let is_narrowed = self.source[local.0 as usize].value_type != value_type;
+		let declared = self.source[local.0 as usize].value_type;
+		let is_narrowed = self.value_type(declared) != self.value_type(value_type);
 		let destination = match destination {
 			Destination::Operand if is_narrowed && !matches!(value_type, Type::Object(_)) => {
 				Destination::Temporary
@@ -931,7 +937,7 @@ impl Builder<'_> {
 
 	fn template(&mut self, parts: &[TemplatePart], destination: Destination) -> Operand {
 		if let [TemplatePart::Expression(part)] = parts
-			&& part.value_type == Type::String
+			&& self.value_type(part.value_type) == fa_ir::Type::String
 		{
 			return self.expression(part, destination);
 		}
@@ -968,8 +974,8 @@ impl Builder<'_> {
 			TemplatePart::Expression(expression) => Some(expression),
 		});
 		let operand = self.before(expression, later);
-		match expression.value_type {
-			Type::String => Value::Use(operand),
+		match self.value_type(expression.value_type) {
+			fa_ir::Type::String => Value::Use(operand),
 			_ => unary(
 				UnaryOperator::ToText,
 				self.printed(expression.value_type, operand),

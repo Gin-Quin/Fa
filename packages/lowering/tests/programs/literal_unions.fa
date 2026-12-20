@@ -1,0 +1,12 @@
+function size = (mode: "auto" | "fixed" | Integer): Integer => when mode is {
+	"auto" => 0
+	"fixed" => 10
+	Integer => mode
+}
+function label = (maybe: "low" | "high" | None): String => {
+	if maybe is none {
+		return "none"
+	}
+	return maybe
+}
+console.log(size("auto"), size(3), label(none), label("high"))

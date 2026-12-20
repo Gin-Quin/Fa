@@ -308,10 +308,7 @@ impl<'tree> Checker<'tree> {
 		literal: &mut Literal<'tree>,
 	) -> Option<()> {
 		let source = self.operand(body, source, Wants::Value);
-		let object = source
-			.as_ref()
-			.and_then(|source| self.object_of(source, "..."));
-		let (Some(source), Some(object)) = (source, object) else {
+		let Some((source, object)) = source.and_then(|source| self.object_of(source, "...")) else {
 			// a source with an error may give any field
 			literal.positions = (0..literal.known().len()).collect();
 			return None;
@@ -370,10 +367,10 @@ impl<'tree> Checker<'tree> {
 
 	/// The object type of the source of a spread or of the target of `.=`: a value present by the
 	/// facts, of an object type that is not a tuple.
-	pub fn object_of(&mut self, value: &Value, operator: &str) -> Option<ObjectId> {
-		self.present(value, operator)?;
+	pub fn object_of(&mut self, value: Value, operator: &str) -> Option<(Value, ObjectId)> {
+		let value = self.present(value, operator)?;
 		match value.value_type() {
-			Type::Object(object) if !self.types.is_tuple(object) => Some(object),
+			Type::Object(object) if !self.types.is_tuple(object) => Some((value, object)),
 			other => {
 				let message = format!(
 					"{} is {}, which has no fields: `{operator}` takes an object",
@@ -713,7 +710,7 @@ impl<'tree> Checker<'tree> {
 
 	/// The field `name` of an object, known by its type only.
 	fn field(&mut self, object: Value, name: Name) -> Option<Value> {
-		self.present(&object, ".")?;
+		let object = self.present(object, ".")?;
 		let span = SourceSpan::new(object.span().start, name.span().end);
 		let text = self.text(name);
 		match object.value_type() {

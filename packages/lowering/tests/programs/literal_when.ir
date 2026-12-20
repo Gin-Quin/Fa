@@ -1,0 +1,51 @@
+file "literal_when.fa"
+entry %entry
+
+function turn(direction: String): String {
+	local %0: Boolean = equal(direction, "north")
+	local %1: String
+	if %0 {
+		%1 = "east"
+	} else {
+		local %2: Boolean = equal(direction, "east")
+		local %3: String
+		if %2 {
+			%3 = "south"
+		} else {
+			local %4: Boolean = equal(direction, "south")
+			local %5: String
+			if %4 {
+				%5 = "west"
+			} else {
+				%5 = "north"
+			}
+			%3 = %5
+		}
+		%1 = %3
+	}
+	return %1
+}
+
+function describe(direction: String): String {
+	local %0: Boolean = equal(direction, "north")
+	if %0 {
+		return "up"
+	}
+	local %1: Boolean = equal(direction, "south")
+	local %2: Boolean = not(%1)
+	if %2 {
+		%1 = equal(direction, "east")
+	}
+	if %1 {
+		local %3: String = concatenate(direction, " side")
+		return %3
+	}
+	local %4: String = concatenate(direction, "!")
+	return %4
+}
+
+function %entry(): Void {
+	local %0: String = call turn("west")
+	local %1: String = call describe("east")
+	call console.log(%0, %1)
+}

@@ -329,6 +329,7 @@ impl<'tree> Checker<'tree> {
 				return self.nested(span, 1, |checker| checker.object_type(members));
 			}
 			View::Name(name) => self.text(name),
+			View::String(text) => return Some(self.types.add_literal(text)),
 			View::Invalid => return None,
 			View::Later(later, _) => {
 				self.later(later, span);
@@ -389,7 +390,7 @@ impl<'tree> Checker<'tree> {
 		for &operand in operands {
 			if matches!(
 				syntax::view(self.tree, operand),
-				View::String(_) | View::Integer(_) | View::Boolean(_) | View::Float(_)
+				View::Integer(_) | View::Boolean(_) | View::Float(_)
 			) {
 				return refused(self);
 			}
@@ -405,7 +406,8 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// Written alternatives and inferred ones must be distinguishable after normalization.
+	/// Written alternatives and inferred ones must be distinguishable after normalization. Two
+	/// alternatives of one value are told apart by their values.
 	pub fn union(
 		&mut self,
 		types: impl IntoIterator<Item = Type>,
@@ -416,10 +418,9 @@ impl<'tree> Checker<'tree> {
 		let members = self.types.members(&value_type);
 		for (index, &first) in members.iter().enumerate() {
 			let kind = self.types.kind(first);
-			let Some(&second) = members[..index]
-				.iter()
-				.find(|&&other| self.types.kind(other) == kind)
-			else {
+			let Some(&second) = members[..index].iter().find(|&&other| {
+				self.types.kind(other) == kind && !(first.has_one_value() && other.has_one_value())
+			}) else {
 				continue;
 			};
 			let reason = match (first, second) {

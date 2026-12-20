@@ -1,0 +1,24 @@
+type Greeting = "hello"
+type Direction = "north" | "south" | "east" | "west"
+type Move = { direction: Direction, steps: Integer }
+
+function opposite = (direction: Direction): Direction => when direction is {
+	"north" => "south"
+	"south" => "north"
+	"east" => "west"
+	"west" => "east"
+}
+
+function welcome = (greeting: Greeting, move: Move, pair: Tuple<Direction, Greeting>, maybe: Direction?) => {
+	let text: String = greeting
+	let direction: String = move.direction
+	let wider: Direction | Integer = pair[0]
+	let first: Direction? = "north"
+	let absent: Direction? = none
+	console.log(text, direction, wider, first, absent, maybe)
+}
+
+let greeting: Greeting = "hello"
+let move: Move = { direction = "east", steps = 2 }
+welcome(greeting, move, ("west", "hello"), opposite("north"))
+welcome("hello", { direction = opposite(move.direction), steps = 1 }, (opposite("east"), greeting), none)

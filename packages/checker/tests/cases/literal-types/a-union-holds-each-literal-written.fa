@@ -1,0 +1,12 @@
+function absorbed = (wide: "north" | String, twice: "north" | "north", mode: "auto" | Integer, option: "none" | None) => {
+	let text: String = wide
+	let north: "north" = twice
+	console.log(text, north, mode, option)
+}
+
+absorbed("west", "north", 3, none)
+absorbed("north", "north", "auto", "none")
+
+let status = "ready"
+let changed: String = status + "!"
+console.log(changed)

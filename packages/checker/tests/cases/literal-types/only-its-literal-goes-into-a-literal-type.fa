@@ -1,0 +1,13 @@
+type Greeting = "hello"
+type Direction = "north" | "south" | "east" | "west"
+
+function refused = (text: String, flag: Boolean, direction: Direction) => {
+	let other: Greeting = "goodbye" -- error: E-TYPE-1
+	let computed: Greeting = text -- error: E-TYPE-1
+	let template: Greeting = "{text}" -- error: E-TYPE-1
+	let joined: Greeting = "hel" + "lo" -- error: E-TYPE-1
+	let up: Direction = "up" -- error: E-TYPE-1
+	let way: Direction = if flag { "north" } else { "down" } -- error: E-TYPE-1
+	let wider: Greeting = direction -- error: E-TYPE-1
+	let mode: "auto" | Integer = "manual" -- error: E-TYPE-1
+}

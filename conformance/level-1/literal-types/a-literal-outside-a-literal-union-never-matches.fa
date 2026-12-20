@@ -1,0 +1,2 @@
+let value: "north" | "south" = "south"
+console.log(value is "east") -- error: E-CMP-7

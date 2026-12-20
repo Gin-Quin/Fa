@@ -699,8 +699,7 @@ fn update<'tree>(
 	let View::Object(members) = syntax::view(checker.tree, value) else {
 		return None;
 	};
-	let target = place.read?;
-	let object = checker.object_of(&target, ".=")?;
+	let (target, object) = checker.object_of(place.read?, ".=")?;
 	checker.nested(span, 1, |checker| {
 		let fields = checker.updated_fields(body, object, members)?;
 		let paths: Vec<_> = fields

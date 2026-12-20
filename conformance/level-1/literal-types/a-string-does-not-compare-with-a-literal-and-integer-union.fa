@@ -1,0 +1,3 @@
+let value: "north" | "south" | Integer = "south"
+let other: String = "south"
+console.log(value == other) -- error: E-CMP-1

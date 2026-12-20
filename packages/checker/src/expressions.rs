@@ -33,6 +33,7 @@ impl<'tree> Checker<'tree> {
 			Type::Float => "Float".to_string(),
 			Type::Boolean => "Boolean".to_string(),
 			Type::String => "String".to_string(),
+			Type::Literal(id) => format!("\"{}\"", self.types.literal(id)),
 			Type::None => "None".to_string(),
 			Type::Union(union) => match self.types.alternatives(union) {
 				[Type::None, inner] => format!("{}?", self.type_name(*inner)),
@@ -62,8 +63,20 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	pub fn present(&mut self, value: &Value, operator: &str) -> Option<()> {
+	/// The value as an operation reads it: one alternative, which is not `none`. A literal type,
+	/// or a union of literals alone, is a `String` there, the facts of its position aside.
+	pub fn present(&mut self, value: Value, operator: &str) -> Option<Value> {
 		let actual = value.value_type();
+		let members = self.types.members(&actual);
+		if members.iter().all(|item| matches!(item, Type::Literal(_))) {
+			let Value {
+				expression,
+				effects,
+				..
+			} = value;
+			let kind = expression.kind;
+			return Some(Value::new(kind, Type::String, expression.span).with(None, effects));
+		}
 		if let Type::Union(union) = actual {
 			if !matches!(self.types.alternatives(union), [Type::None, _]) {
 				let message = format!(
@@ -75,7 +88,7 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 		} else if actual != Type::None {
-			return Some(());
+			return Some(value);
 		}
 		// `.` has a safe form, `?.`, which reads only a value that is there
 		let advice = if operator == "." {
@@ -154,11 +167,10 @@ impl<'tree> Checker<'tree> {
 	/// An already checked value. An integer can fit by its interval or compare
 	/// with an integer of another range even when its type alone is too wide.
 	pub fn position(&self, union: UnionId, given: Type) -> i128 {
-		let kind = self.types.kind(given);
 		self.types
 			.alternatives(union)
 			.iter()
-			.position(|&item| self.types.kind(item) == kind)
+			.position(|&item| self.types.holds(item, given))
 			.expect("a checked value has an alternative") as i128
 	}
 
@@ -215,6 +227,10 @@ impl<'tree> Checker<'tree> {
 					),
 				)
 			}
+			(Type::Literal(_), _) if let ExpressionKind::String(text) = &value.expression.kind => (
+				codes::TYPE_MISMATCH,
+				format!("\"{text}\" doesn't satisfy `{}`", self.type_name(expected)),
+			),
 			_ => {
 				let expected = self.describe(expected);
 				let actual = self.describe(actual);
@@ -375,11 +391,12 @@ impl<'tree> Checker<'tree> {
 			}
 			View::Boolean(value) => return Some(Value::boolean(value, span)),
 			View::String(text) => {
-				return Some(Value::new(
-					ExpressionKind::String(text.to_string()),
-					Type::String,
-					span,
-				));
+				let kind = ExpressionKind::String(text.to_string());
+				let value = Value::new(kind, Type::String, span);
+				return match wants.value() {
+					Wants::Type(expected) => self.adapted(value, expected),
+					_ => Some(value),
+				};
 			}
 			View::None => return Some(Value::new(ExpressionKind::None, Type::None, span)),
 			View::Invalid => return None,
@@ -485,14 +502,26 @@ impl<'tree> Checker<'tree> {
 		))
 	}
 
-	/// An integer literal beside a float is that float: `ratio * 2` multiplies by `2.0`.
-	pub fn adapted(&mut self, value: Value, other: Type) -> Option<Value> {
-		match value.expression.kind {
+	/// An integer literal beside a float is that float: `ratio * 2` multiplies by `2.0`. A string
+	/// literal beside a type that holds literals is a literal type, which that type may hold.
+	pub fn adapted(&mut self, mut value: Value, other: Type) -> Option<Value> {
+		match &value.expression.kind {
 			ExpressionKind::Integer(number)
 				if self.types.alternative(other, Kind::Number) == Some(Type::Float)
 					&& matches!(value.value_type(), Type::Integer(_)) =>
 			{
-				self.float_literal(number.unsigned_abs(), number < 0, value.span())
+				self.float_literal(number.unsigned_abs(), *number < 0, value.span())
+			}
+			ExpressionKind::String(text)
+				if value.value_type() == Type::String
+					&& self
+						.types
+						.members(&other)
+						.iter()
+						.any(|item| matches!(item, Type::Literal(_))) =>
+			{
+				value.expression.value_type = self.types.add_literal(text);
+				Some(value)
 			}
 			_ => Some(value),
 		}

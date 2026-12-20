@@ -1,0 +1,2 @@
+function f = (value: "north" | "south"): Integer => when value is { "north" => 1, "south" => 2, "east" => 3 } -- error: E-WHEN-3
+console.log(f("south"))

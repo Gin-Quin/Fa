@@ -1,6 +1,6 @@
 //! The JavaScript the generator writes, as a tree: only what the output uses.
 
-use fa_ir::{Builtin, Float64, FunctionId, Label, LocalId, Place};
+use fa_ir::{Builtin, Float64, FunctionId, Label, LocalId, Place, Type};
 
 /// A function of the program, or the statements of the entry written at the top level.
 pub struct Function {
@@ -44,7 +44,12 @@ pub enum Statement {
 
 pub enum Expression {
 	Place(Place),
-	Copy(Place),
+	/// A copy of the record at `place`, for a receiver of the type `target`: it can be `none`
+	/// only when both can.
+	Copy {
+		place: Place,
+		target: Type,
+	},
 	Object(Vec<(String, Expression)>),
 	Integer(i128),
 	Float64(Float64),
@@ -164,10 +169,34 @@ impl Expression {
 		}
 	}
 
-	/// Only a whole local can disappear into a use. A copy of a single-use
-	/// temporary disappears with it, since its initializer already owns its value.
+	/// Only a whole local can disappear into a use.
 	pub fn reads_local(&self, local: LocalId) -> bool {
-		matches!(self, Self::Place(place) | Self::Copy(place) if place.local == local && place.path.is_empty())
+		matches!(self, Self::Place(place) | Self::Copy { place, .. } if place.local == local && place.path.is_empty())
+	}
+
+	/// The expression that takes the place of this read of a temporary, given the value of the
+	/// temporary. A copy stays around every place the value may give, and disappears around a
+	/// value that is already new: an object, a call, a copy.
+	pub fn replaced_by(&self, value: Expression) -> Expression {
+		let Expression::Copy { target, .. } = self else {
+			return value;
+		};
+		match value {
+			Expression::Place(place) => Expression::Copy {
+				place,
+				target: target.clone(),
+			},
+			Expression::Conditional {
+				condition,
+				then_value,
+				else_value,
+			} => Expression::Conditional {
+				condition,
+				then_value: Box::new(self.replaced_by(*then_value)),
+				else_value: Box::new(self.replaced_by(*else_value)),
+			},
+			new => new,
+		}
 	}
 
 	/// The expression that is true when `self` is false. It removes a `!` rather than adds one.
@@ -182,7 +211,7 @@ impl Expression {
 	pub fn operands(&self) -> Vec<&Expression> {
 		match self {
 			Expression::Place(_)
-			| Expression::Copy(_)
+			| Expression::Copy { .. }
 			| Expression::Integer(_)
 			| Expression::Float64(_)
 			| Expression::Boolean(_)
@@ -210,7 +239,7 @@ impl Expression {
 	pub fn operands_mut(&mut self) -> Vec<&mut Expression> {
 		match self {
 			Expression::Place(_)
-			| Expression::Copy(_)
+			| Expression::Copy { .. }
 			| Expression::Integer(_)
 			| Expression::Float64(_)
 			| Expression::Boolean(_)
@@ -237,7 +266,7 @@ impl Expression {
 
 	/// Every local the expression reads, each time it appears.
 	pub fn reads(&self, found: &mut Vec<LocalId>) {
-		if let Expression::Place(place) | Expression::Copy(place) = self {
+		if let Expression::Place(place) | Expression::Copy { place, .. } = self {
 			found.push(place.local);
 		}
 		for operand in self.operands() {
@@ -266,7 +295,7 @@ impl Expression {
 	pub fn depth(&self) -> usize {
 		match self {
 			Self::Place(_)
-			| Self::Copy(_)
+			| Self::Copy { .. }
 			| Self::Integer(_)
 			| Self::Float64(_)
 			| Self::Boolean(_)

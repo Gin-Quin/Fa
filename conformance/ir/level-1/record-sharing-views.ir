@@ -1,0 +1,41 @@
+-- Where no change can be seen, the JavaScript shares the object and writes no copy: a view of
+-- a nested field, a record built in the function and returned, an `if` that picks one of two
+-- unchanged locals, and a parameter given to a local that nothing changes.
+-- prints: 1 2
+-- prints: 0 0
+-- prints: 9
+-- prints: 3
+file "records.fa"
+entry main
+
+function origin(): { x: Int53, y: Int53 } {
+	local point: { x: Int53, y: Int53 } = record(0, 0)
+	return point
+}
+
+function shown(point: { x: Int53 }): Void {
+	local view: { x: Int53 } = point
+	call console.log(view.x)
+}
+
+function main(): Void {
+	local %0: { x: Int53, y: Int53 } = record(1, 2)
+	local line: { start: { x: Int53, y: Int53 } } = record(%0)
+	local start: { x: Int53, y: Int53 } = line.start
+	call console.log(start.x, start.y)
+	local zero: { x: Int53, y: Int53 } = call origin()
+	call console.log(zero.x, zero.y)
+	local small: { x: Int53 } = record(1)
+	local large: { x: Int53 } = record(9)
+	local %1: Boolean = greater(small.x, large.x)
+	local %2: { x: Int53 }
+	if %1 {
+		%2 = small
+	} else {
+		%2 = large
+	}
+	local chosen: { x: Int53 } = %2
+	call console.log(chosen.x)
+	local three: { x: Int53 } = record(3)
+	call shown(three)
+}

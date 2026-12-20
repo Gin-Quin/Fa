@@ -1,0 +1,46 @@
+-- A result that a parameter reaches is a copy, so the caller can change it without changing
+-- the argument. Each line prints something else if the JavaScript shares the object instead.
+-- prints: 1 2
+-- prints: 1 3
+-- prints: 1 4
+-- prints: 1 5
+file "records.fa"
+entry main
+
+function identity(point: { x: Int53 }): { x: Int53 } {
+	return point
+}
+
+function wrapped(point: { x: Int53 }): { inner: { x: Int53 } } {
+	local wrapper: { inner: { x: Int53 } } = record(point)
+	return wrapper
+}
+
+function kept(point: { x: Int53 }): { x: Int53 } {
+	local same: { x: Int53 } = point
+	return same
+}
+
+function placed(point: { x: Int53 }): { inner: { x: Int53 } } {
+	local %0: { x: Int53 } = record(0)
+	local result: { inner: { x: Int53 } } = record(%0)
+	result.inner = point
+	return result
+}
+
+function main(): Void {
+	local source: { x: Int53 } = record(1)
+	local %0: { x: Int53 } = call identity(source)
+	local returned: { x: Int53 } = %0
+	returned.x = 2
+	call console.log(source.x, returned.x)
+	local box: { inner: { x: Int53 } } = call wrapped(source)
+	box.inner.x = 3
+	call console.log(source.x, box.inner.x)
+	local other: { x: Int53 } = call kept(source)
+	other.x = 4
+	call console.log(source.x, other.x)
+	local moved: { inner: { x: Int53 } } = call placed(source)
+	moved.inner.x = 5
+	call console.log(source.x, moved.inner.x)
+}

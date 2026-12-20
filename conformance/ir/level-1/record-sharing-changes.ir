@@ -1,0 +1,50 @@
+-- A store copies a record into or from a local whose field the function assigns. Each line
+-- prints something else if the JavaScript shares the object instead. A temporary that shares
+-- folds into a copy as a copy of its source.
+-- prints: 1 2
+-- prints: 3 4
+-- prints: 0 1
+-- prints: 1 2
+-- prints: 6 7
+-- prints: 1 9 8
+file "records.fa"
+entry main
+
+function main(): Void {
+	local first: { x: Int53 } = record(1)
+	local view: { x: Int53 } = first
+	first.x = 2
+	call console.log(view.x, first.x)
+	local base: { x: Int53 } = record(3)
+	local edited: { x: Int53 } = base
+	edited.x = 4
+	call console.log(base.x, edited.x)
+	local counter: { value: Int53 } = record(0)
+	loop @0 {
+		local %0: Boolean = less(counter.value, 2)
+		local %1: Boolean = not(%0)
+		if %1 {
+			break @0
+		}
+		local before: { value: Int53 } = counter
+		counter.value = add(counter.value, 1)
+		call console.log(before.value, counter.value)
+	}
+	local point: { x: Int53 } = record(6)
+	local %2: { x: Int53 } = point
+	local line: { start: { x: Int53 } } = record(%2)
+	line.start.x = 7
+	call console.log(point.x, line.start.x)
+	local small: { x: Int53 } = record(1)
+	local large: { x: Int53 } = record(9)
+	local %3: Boolean = greater(line.start.x, 0)
+	local %4: { x: Int53 }
+	if %3 {
+		%4 = small
+	} else {
+		%4 = large
+	}
+	local picked: { x: Int53 } = %4
+	picked.x = 8
+	call console.log(small.x, large.x, picked.x)
+}

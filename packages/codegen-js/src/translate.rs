@@ -2,7 +2,7 @@
 //! statement per statement of the IR.
 
 use fa_ir::{
-	BinaryOperator, Block, Builtin, Call, Callee, Constant, FunctionId, Location, Operand,
+	BinaryOperator, Block, Builtin, Call, Callee, Constant, FunctionId, LocalId, Location, Operand,
 	Overflow, Program, Range, Statement, Type, UnaryOperator, Value,
 };
 
@@ -18,8 +18,13 @@ pub fn module(program: &Program) -> tree::Module {
 	let mut concatenates = false;
 	for (index, function) in program.functions.iter().enumerate() {
 		let id = FunctionId(index as u32);
+		let mut changed = vec![false; function.locals.len()];
+		let mut returned = vec![false; function.locals.len()];
+		mark_locals(&function.body, &mut changed, &mut returned);
 		let mut translator = Translator {
 			function,
+			changed,
+			returned,
 			calls: Vec::new(),
 			returns: false,
 			loops: false,
@@ -71,10 +76,43 @@ fn has_cycle(calls: &[Vec<usize>], mut incoming: Vec<usize>) -> bool {
 	incoming.iter().any(|&count| count > 0)
 }
 
+/// Marks each local whose field the function assigns (changed), and each local at the root of a
+/// place that a `return` gives (returned), wherever the statement stands.
+fn mark_locals(block: &Block, changed: &mut [bool], returned: &mut [bool]) {
+	for statement in &block.statements {
+		match statement {
+			Statement::Assign { place, .. } if !place.path.is_empty() => {
+				changed[place.local.index()] = true;
+			}
+			Statement::Return(Some(Operand::Place(place))) => returned[place.local.index()] = true,
+			Statement::If {
+				then_block,
+				else_block,
+				..
+			} => {
+				mark_locals(then_block, changed, returned);
+				mark_locals(else_block, changed, returned);
+			}
+			Statement::Loop { body, .. } => mark_locals(body, changed, returned),
+			_ => {}
+		}
+	}
+}
+
+/// What receives a stored value: a local of the function, or the caller for a `return`.
+#[derive(Clone, Copy)]
+enum Receiver {
+	Local(LocalId),
+	Caller,
+}
+
 /// Record, in the same walk, what decides the shape of the entry (calls, `return`) and whether it
 /// needs the `try` (calls, loops, `concatenate`).
 struct Translator<'program> {
 	function: &'program fa_ir::Function,
+	/// Indexed by local: see [`mark_locals`].
+	changed: Vec<bool>,
+	returned: Vec<bool>,
 	calls: Vec<usize>,
 	returns: bool,
 	loops: bool,
@@ -94,13 +132,15 @@ impl Translator<'_> {
 		match statement {
 			Statement::Declare { local, value } => tree::Statement::Declare {
 				local: *local,
-				value: value
-					.as_ref()
-					.map(|value| self.value(&self.function.local(*local).value_type, value)),
+				value: value.as_ref().map(|value| {
+					let target = &self.function.local(*local).value_type;
+					self.value(Receiver::Local(*local), target, value)
+				}),
 			},
 			Statement::Assign { place, value } => tree::Statement::Assign {
 				place: place.clone(),
 				value: self.value(
+					Receiver::Local(place.local),
 					place.value_type(self.function).expect("validated place"),
 					value,
 				),
@@ -127,7 +167,11 @@ impl Translator<'_> {
 			Statement::Continue(label) => tree::Statement::Continue(*label),
 			Statement::Return(value) => {
 				self.returns = true;
-				tree::Statement::Return(value.as_ref().map(|value| self.store(value)))
+				tree::Statement::Return(
+					value
+						.as_ref()
+						.map(|value| self.store(Receiver::Caller, &self.function.result, value)),
+				)
 			}
 			Statement::Stop { reason, location } => tree::Statement::Expression(Expression::Call {
 				callee: tree::Callee::Stop,
@@ -140,9 +184,9 @@ impl Translator<'_> {
 		Expression::String(format!("{}:{location}", self.function.file))
 	}
 
-	fn value(&mut self, target: &Type, value: &Value) -> Expression {
+	fn value(&mut self, receiver: Receiver, target: &Type, value: &Value) -> Expression {
 		match value {
-			Value::Use(operand) => self.store(operand),
+			Value::Use(operand) => self.store(receiver, target, operand),
 			Value::Record(arguments) => {
 				let Some(Type::Record(fields)) = target.present() else {
 					unreachable!("validated record")
@@ -151,7 +195,10 @@ impl Translator<'_> {
 					fields
 						.iter()
 						.zip(arguments)
-						.map(|(field, operand)| (field.name.clone(), self.store(operand)))
+						.map(|(field, operand)| {
+							let value = self.store(receiver, &field.value_type, operand);
+							(field.name.clone(), value)
+						})
 						.collect(),
 				)
 			}
@@ -375,16 +422,35 @@ impl Translator<'_> {
 		}
 	}
 
-	/// A store owns its result. A call argument only borrows it.
-	fn store(&self, operand: &Operand) -> Expression {
+	/// A store of a record read from a place copies it, unless no change can be seen through
+	/// either name. A call argument is never copied: the callee cannot change it.
+	fn store(&self, receiver: Receiver, target: &Type, operand: &Operand) -> Expression {
+		let is_record = |value_type: Option<&Type>| matches!(value_type, Some(Type::Record(_)));
 		if let Operand::Place(place) = operand
-			&& matches!(
-				place.value_type(self.function).and_then(Type::present),
-				Some(Type::Record(_))
-			) {
-			return Expression::Copy(place.clone());
+			&& is_record(target.present())
+			&& is_record(place.value_type(self.function).and_then(Type::present))
+			&& !self.shares(receiver, place.local)
+		{
+			return Expression::Copy {
+				place: place.clone(),
+				target: target.clone(),
+			};
 		}
 		self.operand(operand)
+	}
+
+	/// The rule of `design/javascript-output.md` (record sharing): a local shares when neither it
+	/// nor its source is changed and it is not returned; a `return` shares unless it gives a
+	/// parameter.
+	fn shares(&self, receiver: Receiver, source: LocalId) -> bool {
+		match receiver {
+			Receiver::Local(local) => {
+				!self.changed[local.index()]
+					&& !self.returned[local.index()]
+					&& !self.changed[source.index()]
+			}
+			Receiver::Caller => source.index() >= self.function.parameter_count,
+		}
 	}
 
 	fn operand(&self, operand: &Operand) -> Expression {

@@ -256,12 +256,17 @@ impl Printer<'_> {
 	fn expression(&mut self, expression: &Expression, minimum: u8) -> String {
 		let (text, precedence) = match expression {
 			Expression::Place(place) => (self.place(place), PRIMARY),
-			Expression::Copy(place) => {
-				let value_type = place
+			Expression::Copy { place, target } => {
+				let source = place
 					.value_type(self.program.function(self.function))
 					.expect("validated place");
-				let text = copy_record(&self.place(place), value_type);
-				(text, if value_type.has_none() { AND } else { PRIMARY })
+				let text = copy_record(&self.place(place), source, target);
+				let precedence = if may_be_none(source, target) {
+					AND
+				} else {
+					PRIMARY
+				};
+				(text, precedence)
 			}
 			Expression::Object(fields) => {
 				let fields: Vec<_> = fields
@@ -371,24 +376,35 @@ impl Printer<'_> {
 	}
 }
 
-/// A spread copies all scalar fields. Override each record with its own copy.
-fn copy_record(source: &str, value_type: &Type) -> String {
-	let Some(Type::Record(fields)) = value_type.present() else {
-		unreachable!("copy of a record")
+/// A spread copies all scalar fields. Override each record with its own copy. The receiver
+/// decides whether a copy must keep `none`: where it cannot be `none`, the checker proved the
+/// record present.
+fn copy_record(source: &str, source_type: &Type, target: &Type) -> String {
+	// A value of the type `None` is `undefined`: there is nothing to copy.
+	let Some(Type::Record(source_fields)) = source_type.present() else {
+		return source.to_string();
+	};
+	let Some(Type::Record(fields)) = target.present() else {
+		unreachable!("copy into a record")
 	};
 	let mut entries = vec![format!("...{source}")];
-	for field in fields {
+	for (source_field, field) in source_fields.iter().zip(fields) {
 		if matches!(field.value_type.present(), Some(Type::Record(_))) {
 			let path = format!("{source}.{}", field.name);
-			entries.push(property(&field.name, copy_record(&path, &field.value_type)));
+			let copy = copy_record(&path, &source_field.value_type, &field.value_type);
+			entries.push(property(&field.name, copy));
 		}
 	}
 	let object = format!("{{{}}}", entries.join(", "));
-	if value_type.has_none() {
+	if may_be_none(source_type, target) {
 		format!("{source} && {object}")
 	} else {
 		object
 	}
+}
+
+fn may_be_none(source: &Type, target: &Type) -> bool {
+	source.has_none() && target.has_none()
 }
 
 fn property(name: &str, value: String) -> String {

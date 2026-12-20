@@ -43,6 +43,9 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"record-literals",
 		"record-optionals",
 		"record-optional-paths",
+		"record-sharing-changes",
+		"record-sharing-returns",
+		"record-sharing-views",
 	] {
 		let file = format!("{name}.ir");
 		let path = levels

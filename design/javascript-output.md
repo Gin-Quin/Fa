@@ -68,8 +68,8 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `x = value` | `x = value;` |
 | `record(1, none)` for `{ x: Int53, label: String? }` | `{x: 1, label: undefined}` |
 | `line.start.x`, `point.x = 2` | `line.start.x`, `point.x = 2;` |
-| A store of a record read from a place | `{...point}`, `{...line, start: {...line.start}}` or `point && {...point}` for an optional |
-| A record argument, a record result read from a place | `show(point);`, `return {...point};` |
+| A store of a record read from a place | `point` where no change can be seen (see below), otherwise `{...point}`, `{...line, start: {...line.start}}`, or `point && {...point}` when both sides can be `none` |
+| A record argument, a record result read from a place | `show(point);`, `return point;`, or `return {...point};` for a parameter |
 | `call f(a, b)` | `f(a, b);` |
 | `if c { … } else { … }` | `if (c) { … } else { … }` |
 | `loop @0 { … }` | `while (true) { … }` |
@@ -81,7 +81,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Integer `negate` without check | `0 - a` |
 | Float `multiply`, `divide`, `negate` | `a * b`, `a / b`, `-a` |
 | `to_float` | `a` (every supported integer is already an exact number) |
-| `none`, a value of `T?` | `undefined`, the value itself: nothing is boxed. Record stores still copy |
+| `none`, a value of `T?` | `undefined`, the value itself: nothing is boxed. Record stores follow the same rule |
 | Float constant | The IR spelling, including `-0.0`, `NaN`, `Infinity` and `-Infinity` |
 | `add`, `subtract`, `multiply`, `negate` with `or stop` | `$add(a, b, "Integer", "main.fa:5:6")`, with the bounds appended for a narrower destination, and likewise `$subtract`, `$multiply`, `$negate` |
 | `equal`, `not_equal` | `a === b`, `a !== b`, so `equal(x, none)` is `x === undefined` |
@@ -93,6 +93,24 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | An integer, a Boolean, a string constant | `42`, `-7`, `true`, `"text"` with the escapes of JavaScript. A null character before a digit is `\x00`, because strict code reads `\01` as an octal escape. |
 
 **A record literal lists every field in order.** An absent optional field stays in the object with the value `undefined`. A computed key `["__proto__"]` defines an ordinary field where a bare key would set the prototype. Assigning a field alone leaves the local binding `const`.
+
+**A record is shared where no change can be seen.** A JavaScript object is shared, a record of the IR is a value, so a store of a record read from a place copies it, except where nobody can see the difference. Before it translates a function, the generator reads two properties of each local from the whole function, whatever the order of the statements: a local is **changed** when one of its fields is assigned somewhere, and **returned** when a `return` gives a place rooted at it. A store of a record read from a place (a declaration or an assignment of a local, a store into a field, an operand of `record`, a `return`) then shares or copies:
+
+```rust
+match receiver {
+	// A store into a local, or into one of its fields, or an operand of `record` for it.
+	Receiver::Local(local) => !changed[local] && !returned[local] && !changed[source],
+	Receiver::Caller => !is_parameter(source),
+}
+```
+
+- A store into a local that is neither changed nor returned, read from a place whose local is not changed, shares: `const start = line.start;`.
+- A `return` of a place whose local is not a parameter shares: `return point;`.
+- Every other store copies: into a changed local, from a changed local, into a returned local, and a `return` of a place rooted at a parameter. A store into a field always copies, since it makes its local a changed one.
+
+**Why it is sound.** A shared object is never changed, since both of its names are locals that the function never changes and a function never changes its parameters. It never reaches the caller, since a returned local receives only copies and new values. It never reaches a changed local, since a store into one copies. A call argument is never a copy: the callee cannot change it, and a `return` of its parameter copies.
+
+**A copy of an optional record keeps `none` only when its receiver can be `none` too**: `point && {...point}`. Into a type without `none` the checker proved the record present, and the copy is `{...point}`. The same holds for each nested record, field by field.
 
 **An integer is never `-0`.** An integer product, floor quotient or remainder loses its negative zero with `+ 0`. Integer negation uses `0 - a`.
 
@@ -181,7 +199,7 @@ Each rewrite works on the JavaScript tree and keeps the order in which the calls
 | Rewrite | From | To | Why the order holds |
 | --- | --- | --- | --- |
 | Fold a temporary | `const $0 = f(a); const $1 = $0 + b;` | `const $1 = f(a) + b;` | See below |
-| Fold a record copy | `const $0 = {x: 1}; const line = {start: {...$0}};` | `const line = {start: {x: 1}};` | The initializer already owns its value and runs once |
+| Fold a record copy | `const $0 = {x: 1}; const line = {start: {...$0}};` | `const line = {start: {x: 1}};`, but `{start: {...point}}` from `const $0 = point;` | The initializer runs once. A new value needs no copy, a place keeps it |
 | Drop an unused temporary | `const $0 = f(a);` never read | `f(a);`, or nothing when the value holds no call and no check | The call still runs |
 | `while` | `while (true) { if (!c) break; … }` | `while (c) { … }` | The test runs at the start of each round in both forms |
 | `&&` | `let $0 = a; if ($0) { $0 = b(); }` | `a && b()` | `b()` runs only when `a` is true in both forms |
@@ -238,9 +256,21 @@ Decided by Fable on 2026-12-20.
 
 A record becomes an object literal in field order, including `undefined` for absent optional fields. A path uses the field names directly on either side of an assignment. The same `Int53` limit applies at every depth in the record type.
 
-JavaScript objects share storage on assignment. To preserve [record value semantics](intermediate-representation.md#records), the translator makes the copy decision in `Translator::store`. A declaration, assignment to a local or field, operand of `record` or return copies a record read from a place. A spread copies the scalar fields. Each nested record gets its own spread in the same literal. An optional uses `value && {...value}` to preserve absence. A call borrows its arguments because the callee cannot write through them. Its result already belongs to the caller.
+JavaScript objects share storage on assignment. To preserve [record value semantics](intermediate-representation.md#records), the translator makes the copy decision in `Translator::store`. A declaration, assignment to a local or field, operand of `record` or return copies a record read from a place, unless the [sharing rule](#record-sharing) shows that no change can be seen. A spread copies the scalar fields. Each nested record gets its own spread in the same literal. An optional uses `value && {...value}` to preserve absence when its receiver can be `none`. A call borrows its arguments because the callee cannot write through them. Its result already belongs to the caller.
 
-The tree keeps a copy as one node until printing. Folding a whole single-use temporary replaces that node with its initializer, which already gives an independent value. A literal can thus appear inside another literal, and a call runs once even if the result has several nested records. The same rules for order and number of reads apply as for other temporaries.
+The tree keeps a copy as one node until printing. Folding a whole single-use temporary into a copy removes the copy around an initializer that is already a new value (an object, a call, a copy) and keeps it around a place, on each side of a conditional. A literal can thus appear inside another literal, and a call runs once even if the result has several nested records. The same rules for order and number of reads apply as for other temporaries.
+
+### Record sharing
+
+Decided by Fable on 2026-12-20.
+
+Copying at every store protected nothing in most programs: `const address = user.address` when neither is ever changed, `return result` of a record built in the function. The generator now shares by the rule of [section 3.3](#33-statements-and-values), and copies only where a change could be seen. The rule reads two properties of each local from the whole function before translating it, so the order of the statements and the loops do not matter. Its soundness rests on two rules of the IR: a function never assigns a field through a parameter, and a call never copies its arguments.
+
+- **Both properties come from the whole function.** A local changed after a store, or in a later round of a loop, still makes that store copy.
+- **A store into a field always copies**, since it changes the local that receives it. An operand of `record` follows the local that receives the record.
+- **A fold keeps the copy around a place.** Once a temporary can share, `const $0 = point; const line = {start: {...$0}};` must become `{start: {...point}}`, never `{start: point}`. The copy disappears only around a value that is new.
+- **The `&&` of a copy follows its receiver.** The same store decides whether to copy and whether the copy keeps `none`, so both questions are answered at one place: the copy node holds the type of its receiver.
+- **What it leaves.** The rule looks at locals, not at the uses of each value: `local edited = base` copies when `edited` is changed, even if `base` is never read again, and `local line = record(point); return line` copies `point`, even though `point` dies with the call. The moves of level 3 decide these cases.
 
 ### Bounds on checked operations
 

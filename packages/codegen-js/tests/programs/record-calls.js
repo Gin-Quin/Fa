@@ -9,7 +9,7 @@ function identity(point) {
 function shifted(point) {
 	const next = {...point};
 	next.x = next.x + 1;
-	return {...next};
+	return next;
 }
 
 const source = {x: 1};

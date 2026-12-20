@@ -34,7 +34,7 @@ pub fn fold(
 		if depth > MAXIMUM_EXPRESSION_DEPTH {
 			break;
 		}
-		std::mem::swap(read, value);
+		*read = read.replaced_by(std::mem::replace(value, Expression::Undefined));
 		presented.pop();
 		if let Statement::Declare { local, .. } = &statement {
 			let previous = &mut presenter.depths[local.index()];

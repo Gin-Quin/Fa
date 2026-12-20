@@ -1,0 +1,13 @@
+file "choice.fa"
+entry %entry
+
+function %entry(): Void {
+	local c: Boolean = true
+	local %0: Int53
+	if c {
+		%0 = 1
+	} else {
+		%0 = 2
+	}
+	call console.log(%0)
+}

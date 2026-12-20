@@ -1,0 +1,10 @@
+file "dead_declaration.fa"
+entry %entry
+
+function done(): Void {
+	return
+}
+
+function %entry(): Void {
+	call done()
+}

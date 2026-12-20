@@ -1,0 +1,18 @@
+file "shadow.fa"
+entry %entry
+
+function show(name: String): Void {
+	local %0: Boolean = equal(name, "")
+	if %0 {
+		local name.1: String = "unknown"
+		call console.error(name.1)
+	} else {
+		local name.2: String = concatenate(name, "!")
+		call console.log(name.2)
+	}
+	call console.log(name)
+}
+
+function %entry(): Void {
+	call show("Fa")
+}

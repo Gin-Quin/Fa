@@ -1,0 +1,6 @@
+mutable x = 1
+let ready = true
+console.log(x < 2 < (if ready {
+	x = 5
+	4
+} else { 6 }))

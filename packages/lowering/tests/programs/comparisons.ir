@@ -1,0 +1,10 @@
+file "comparisons.fa"
+entry %entry
+
+function %entry(): Void {
+	local %0: Boolean = equal(true, false)
+	local %1: Boolean = not_equal("a", "b")
+	local %2: Boolean = greater("b", "a")
+	local %3: Boolean = greater_or_equal(3, 2)
+	call console.log(%0, %1, %2, %3)
+}

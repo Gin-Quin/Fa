@@ -1,0 +1,5 @@
+mutable number = 1
+number = number + 2
+number *= 3
+number = if number > 0 { number } else { -number }
+console.log(number)

@@ -1,0 +1,2 @@
+let c = true
+console.log(if c { 1 } else { 2 })

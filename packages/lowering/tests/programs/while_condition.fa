@@ -1,0 +1,6 @@
+let done = true
+loop {
+	while (if done { break } else { false }) {
+		continue
+	}
+}

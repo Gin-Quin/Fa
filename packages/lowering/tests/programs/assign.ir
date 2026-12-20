@@ -1,0 +1,17 @@
+file "assign.fa"
+entry %entry
+
+function %entry(): Void {
+	local number: Int53 = 1
+	number = add(number, 2) or stop "Integer" at 2:10
+	number = multiply(number, 3) or stop "Integer" at 3:1
+	local %0: Boolean = greater(number, 0)
+	local %1: Int53
+	if %0 {
+		%1 = number
+	} else {
+		%1 = negate(number)
+	}
+	number = %1
+	call console.log(number)
+}

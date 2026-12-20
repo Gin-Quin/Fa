@@ -1,0 +1,16 @@
+file "argument_order.fa"
+entry %entry
+
+function %entry(): Void {
+	local x: Int53 = 0
+	local ready: Boolean = true
+	local %0: Int53 = x
+	local %1: Int53
+	if ready {
+		x = 1
+		%1 = 2
+	} else {
+		%1 = 3
+	}
+	call console.log(%0, %1, x)
+}

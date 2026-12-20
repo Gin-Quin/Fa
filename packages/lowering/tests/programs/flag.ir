@@ -1,0 +1,13 @@
+file "flag.fa"
+entry %entry
+
+function %entry(): Void {
+	local other: Boolean = true
+	local flag: Boolean = false
+	local %0: Boolean = other
+	if %0 {
+		%0 = flag
+	}
+	flag = %0
+	call console.log(flag)
+}

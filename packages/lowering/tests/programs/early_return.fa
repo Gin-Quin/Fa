@@ -1,0 +1,5 @@
+function choose = (condition: Boolean): Integer => {
+	let result = if condition { return 1 } else { 2 }
+	result
+}
+console.log(choose(false))

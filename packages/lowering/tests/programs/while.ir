@@ -1,0 +1,15 @@
+file "while.fa"
+entry %entry
+
+function %entry(): Void {
+	local i: Int53 = 0
+	loop @0 {
+		local %0: Boolean = less(i, 10)
+		local %1: Boolean = not(%0)
+		if %1 {
+			break @0
+		}
+		call console.log(i)
+		i = add(i, 1) or stop "Integer" at 4:2
+	}
+}

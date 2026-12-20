@@ -1,0 +1,34 @@
+file "names.fa"
+entry %entry
+
+function negate(value: Int53): Int53 {
+	return value
+}
+
+function call(local: Int53): Int53 {
+	return local
+}
+
+function %entry(): Void {
+	local local: Int53 = 1
+	local file: Int53 = 2
+	local entry: Int53 = 3
+	local stop: Int53 = 4
+	local at: Int53 = 5
+	local add: Int53 = 6
+	local less: Int53 = 7
+	local to_text: Int53 = 8
+	local concatenate: Int53 = 9
+	local %0: Int53 = add(local, file)
+	local %1: Int53 = add(%0, entry)
+	local %2: Int53 = add(%1, stop)
+	local %3: Int53 = add(%2, at)
+	local %4: Int53 = add(%3, add)
+	local %5: Int53 = add(%4, less)
+	local %6: Int53 = add(%5, to_text)
+	local %7: Int53 = add(%6, concatenate)
+	call console.log(%7)
+	local %8: Int53 = call call(local)
+	local %9: Int53 = call negate(%8)
+	call console.log(%9)
+}

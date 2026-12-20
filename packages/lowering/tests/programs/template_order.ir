@@ -1,0 +1,17 @@
+file "template_order.fa"
+entry %entry
+
+function %entry(): Void {
+	local text: String = "a"
+	local change: Boolean = true
+	local %0: String = text
+	local %1: String
+	if change {
+		text = "b"
+		%1 = text
+	} else {
+		%1 = text
+	}
+	local %2: String = concatenate(%0, %1)
+	call console.log(%2)
+}

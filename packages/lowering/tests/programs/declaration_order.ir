@@ -1,0 +1,14 @@
+file "declaration_order.fa"
+entry %entry
+
+function %entry(): Void {
+	local choose: Boolean = true
+	local name: String
+	if choose {
+		local name.1: String = "first"
+		name = name.1
+	} else {
+		name = "last"
+	}
+	call console.log(name)
+}

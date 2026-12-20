@@ -1,0 +1,16 @@
+file "or.fa"
+entry %entry
+
+function b(): Boolean {
+	return false
+}
+
+function %entry(): Void {
+	local a: Boolean = true
+	local %0: Boolean = a
+	local %1: Boolean = not(%0)
+	if %1 {
+		%0 = call b()
+	}
+	call console.log(%0)
+}

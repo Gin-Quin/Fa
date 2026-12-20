@@ -1,0 +1,4 @@
+mutable flag = true
+flag = 1 < 2 < (if flag { 3 } else { 0 })
+flag = false or flag
+console.log(flag)

@@ -1,0 +1,11 @@
+function first = () => {
+	loop {
+		console.log(1 + 2)
+		break
+	}
+}
+first()
+loop {
+	console.log(not false)
+	break
+}

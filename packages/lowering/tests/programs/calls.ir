@@ -1,0 +1,17 @@
+file "calls.fa"
+entry %entry
+
+function combine(left: Int53, right: Int53): Int53 {
+	local %0: Int53 = add(left, right) or stop "Integer" at 2:55
+	return %0
+}
+
+function value(number: Int53): Int53 {
+	return number
+}
+
+function %entry(): Void {
+	local %0: Int53 = call value(1)
+	local %1: Int53 = call value(2)
+	local %2: Int53 = call combine(%0, %1)
+}

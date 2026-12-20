@@ -1,0 +1,21 @@
+file "while_condition.fa"
+entry %entry
+
+function %entry(): Void {
+	local done: Boolean = true
+	loop @0 {
+		loop @1 {
+			local %0: Boolean
+			if done {
+				break @0
+			} else {
+				%0 = false
+			}
+			local %1: Boolean = not(%0)
+			if %1 {
+				break @1
+			}
+			continue @1
+		}
+	}
+}

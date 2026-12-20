@@ -1,0 +1,15 @@
+file "void.fa"
+entry %entry
+
+function greet(name: String): Void {
+	local %0: Boolean = equal(name, "")
+	if %0 {
+		return
+	}
+	call console.log("Hello", name)
+}
+
+function %entry(): Void {
+	call greet("Fa")
+	call console.error()
+}

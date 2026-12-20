@@ -1,0 +1,19 @@
+file "numbering.fa"
+entry %entry
+
+function first(): Void {
+	loop @0 {
+		local %0: Int53 = add(1, 2)
+		call console.log(%0)
+		break @0
+	}
+}
+
+function %entry(): Void {
+	call first()
+	loop @0 {
+		local %0: Boolean = not(false)
+		call console.log(%0)
+		break @0
+	}
+}

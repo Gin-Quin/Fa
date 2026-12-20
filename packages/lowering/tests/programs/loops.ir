@@ -1,0 +1,21 @@
+file "loops.fa"
+entry %entry
+
+function %entry(): Void {
+	local count: Int53 = 0
+	loop @0 {
+		loop @1 {
+			count = add(count, 1) or stop "Integer" at 4:3
+			local %0: Boolean = less(count, 2)
+			if %0 {
+				continue @1
+			}
+			break @1
+		}
+		local %1: Boolean = greater(count, 4)
+		if %1 {
+			break @0
+		}
+		continue @0
+	}
+}

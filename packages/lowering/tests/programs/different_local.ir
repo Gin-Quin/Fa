@@ -1,0 +1,16 @@
+file "different_local.fa"
+entry %entry
+
+function %entry(): Void {
+	local x: Int53 = 0
+	local other: Int53 = 0
+	local ready: Boolean = true
+	local %0: Int53
+	if ready {
+		other = 1
+		%0 = 2
+	} else {
+		%0 = 3
+	}
+	call console.log(x, %0, other)
+}

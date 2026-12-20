@@ -1,0 +1,11 @@
+file "strings.fa"
+entry %entry
+
+function %entry(): Void {
+	local name: String = "Fa"
+	local greeting: String = concatenate("Hi ", name)
+	local answer: String = to_text(true)
+	local %0: String = concatenate(greeting, " = ")
+	local description: String = concatenate(%0, answer)
+	call console.log("", name, description)
+}

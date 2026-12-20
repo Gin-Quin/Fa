@@ -1,0 +1,28 @@
+file "template.fa"
+entry %entry
+
+function fib(n: Int53): Int53 {
+	local %0: Boolean = less(n, 2)
+	local %1: Int53
+	if %0 {
+		%1 = n
+	} else {
+		local %2: Int53 = subtract(n, 1) or stop "Integer" at 1:67
+		local %3: Int53 = call fib(%2)
+		local %4: Int53 = subtract(n, 2) or stop "Integer" at 1:80
+		local %5: Int53 = call fib(%4)
+		%1 = add(%3, %5) or stop "Integer" at 1:63
+	}
+	return %1
+}
+
+function %entry(): Void {
+	local i: Int53 = 4
+	local %0: String = to_text(i)
+	local %1: String = concatenate("fib(", %0)
+	local %2: String = concatenate(%1, ") = ")
+	local %3: Int53 = call fib(i)
+	local %4: String = to_text(%3)
+	local %5: String = concatenate(%2, %4)
+	call console.log(%5)
+}

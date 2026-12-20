@@ -1,0 +1,19 @@
+file "later_part.fa"
+entry %entry
+
+function %entry(): Void {
+	local text: String = "a"
+	local ready: Boolean = true
+	local %0: String = text
+	local %1: String = concatenate("start ", %0)
+	local %2: String = concatenate(%1, " then ")
+	local %3: String
+	if ready {
+		text = "b"
+		%3 = text
+	} else {
+		%3 = text
+	}
+	local %4: String = concatenate(%2, %3)
+	call console.log(%4)
+}

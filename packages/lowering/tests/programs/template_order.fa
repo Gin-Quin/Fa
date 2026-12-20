@@ -1,0 +1,6 @@
+mutable text = "a"
+let change = true
+console.log("{text}{if change {
+	text = "b"
+	text
+} else { text }}")

@@ -1,0 +1,13 @@
+function negate = (value: Integer) => value
+function call = (local: Integer) => local
+let local = 1
+let file = 2
+let entry = 3
+let stop = 4
+let at = 5
+let add = 6
+let less = 7
+let to_text = 8
+let concatenate = 9
+console.log(local + file + entry + stop + at + add + less + to_text + concatenate)
+console.log(negate(call(local)))

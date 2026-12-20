@@ -1,0 +1,20 @@
+file "later_operand.fa"
+entry %entry
+
+function %entry(): Void {
+	local x: Int53 = 1
+	local ready: Boolean = true
+	local %0: Int53 = x
+	local %1: Boolean = less(%0, 2)
+	if %1 {
+		local %2: Int53
+		if ready {
+			x = 5
+			%2 = 4
+		} else {
+			%2 = 6
+		}
+		%1 = less(2, %2)
+	}
+	call console.log(%1)
+}

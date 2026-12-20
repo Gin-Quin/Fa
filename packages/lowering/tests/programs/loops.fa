@@ -1,0 +1,10 @@
+mutable count = 0
+loop {
+	loop {
+		count += 1
+		if count < 2 { continue }
+		break
+	}
+	if count > 4 { break }
+	continue
+}

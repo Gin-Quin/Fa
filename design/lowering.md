@@ -7,7 +7,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 ## 1. Principles
 
 1. **The order of the source is the order of the statements.** Operands are evaluated from left to right, each one once.
-2. **A constant and a local are used where they are.** Only the result of an operation or of a call needs a temporary.
+2. **A constant and a local are used where they are.** Only the result of an operation or of a call needs a temporary. One exception keeps the order of the source: a local that a later operand of the same expression assigns is copied to a temporary when it is read.
 3. **The last operation writes to the value the source names.** In `let total = a + b`, the addition goes to `total`, not to a temporary copied into it.
 4. **No optimization.** `1 + 2` is an `add`. The lowering never folds, never removes and never reorders.
 
@@ -22,6 +22,8 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | A loop | A label `@0`, `@1`, … numbered in the order of the source in the function |
 | `Integer` | `Int53` for JavaScript, `Int64` for native code |
 | `Boolean`, `String`, no result | `Boolean`, `String`, `Void` |
+
+A local enters the IR when its declaration is lowered. A declaration that the checker removed because it can never run gives none.
 
 ## 3. Expressions
 
@@ -40,6 +42,23 @@ Each expression becomes statements, then an operand that holds its value.
 | `f(a, b)` without result | `call f(a, b)` | None |
 
 An arithmetic operation that the checker marks as possibly overflowing ends with `or stop "Integer" at line:column`. The place is the first character of the expression, both numbers counted from 1.
+
+**An operand that a later operand assigns** is read into a temporary first. Only an `if` used as a value can hold an assignment, so the case is rare.
+
+```
+-- x + if ready { x = 1; 2 } else { 3 }
+local %0: Int53 = x
+local %1: Int53
+if ready {
+	x = 1
+	%1 = 2
+} else {
+	%1 = 3
+}
+local %2: Int53 = add(%0, %1)
+```
+
+The rule holds for every list of operands: the two sides of an operation, the arguments of a call, the links of a chain, the parts of a template.
 
 **A chain of comparisons** tests each link only when the previous one is true. The middle operand is evaluated once.
 
@@ -102,6 +121,8 @@ if c {
 | The result of the body of a function | The same as `return value` |
 
 A function that returns nothing and the entry end without `return`.
+
+A `break` or a `continue` in the condition of a `while` belongs to the loop around that `while`: the checker reads the condition before it enters the loop.
 
 **Writing to the named value.** A declaration receives the last operation of its value directly, whatever the value: an `if`, an `and`, an `or` or a chain use the declared local in place of their temporary, because the value cannot read a local that does not exist yet.
 

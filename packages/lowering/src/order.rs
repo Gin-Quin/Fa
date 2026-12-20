@@ -1,0 +1,52 @@
+//! A local operand is read when its instruction runs. Preserve its earlier value if
+//! evaluating another operand can assign it before then.
+
+use fa_checker::checked::{Block, Expression, ExpressionKind, LocalId, Statement, TemplatePart};
+
+pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
+	use ExpressionKind::*;
+	let changes = |value: &Expression| writes(value, local);
+	match &expression.kind {
+		Integer(_) | Boolean(_) | String(_) | Local(_) => false,
+		Negate { operand, .. } | Not(operand) => changes(operand),
+		Arithmetic { left, right, .. }
+		| Concatenate { left, right }
+		| And { left, right }
+		| Or { left, right } => changes(left) || changes(right),
+		Comparison { first, rest } => {
+			changes(first) || rest.iter().any(|(_, value)| changes(value))
+		}
+		Call { arguments, .. } => arguments.iter().any(changes),
+		Template(parts) => parts
+			.iter()
+			.any(|part| matches!(part, TemplatePart::Expression(value) if changes(value))),
+		If {
+			condition,
+			then_block,
+			else_block,
+		} => {
+			changes(condition)
+				|| block_writes(then_block, local)
+				|| else_block
+					.as_ref()
+					.is_some_and(|block| block_writes(block, local))
+		}
+	}
+}
+
+fn block_writes(block: &Block, local: LocalId) -> bool {
+	use Statement::*;
+	block.statements.iter().any(|statement| match statement {
+		Assign {
+			local: target,
+			value,
+		} => *target == local || writes(value, local),
+		Declare { value, .. } | Expression(value) | Return(Some(value)) => writes(value, local),
+		While { condition, body } => writes(condition, local) || block_writes(body, local),
+		Loop { body } => block_writes(body, local),
+		Break | Continue | Return(None) => false,
+	}) || block
+		.result
+		.as_ref()
+		.is_some_and(|value| writes(value, local))
+}

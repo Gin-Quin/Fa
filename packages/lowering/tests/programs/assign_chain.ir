@@ -1,0 +1,24 @@
+file "assign_chain.fa"
+entry %entry
+
+function %entry(): Void {
+	local flag: Boolean = true
+	local %0: Boolean = less(1, 2)
+	if %0 {
+		local %1: Int53
+		if flag {
+			%1 = 3
+		} else {
+			%1 = 0
+		}
+		%0 = less(2, %1)
+	}
+	flag = %0
+	local %2: Boolean = false
+	local %3: Boolean = not(%2)
+	if %3 {
+		%2 = flag
+	}
+	flag = %2
+	call console.log(flag)
+}

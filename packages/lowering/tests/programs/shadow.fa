@@ -1,0 +1,11 @@
+function show = (name: String) => {
+	if name == "" {
+		let name = "unknown"
+		console.error(name)
+	} else {
+		let name = name + "!"
+		console.log(name)
+	}
+	console.log(name)
+}
+show("Fa")

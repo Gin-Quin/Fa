@@ -1,2 +1,522 @@
 //! The lowering of Fa: from the checked program to the intermediate representation.
 //! `design/lowering.md` specifies it.
+
+use std::collections::HashMap;
+use std::mem;
+
+use fa_checker::SourceMap;
+use fa_checker::checked::{
+	self, ArithmeticOperator, ComparisonOperator, Expression, ExpressionKind, Target, TemplatePart,
+	Type,
+};
+use fa_ir::{
+	BinaryOperator, Block, Call, Callee, Constant, Function, FunctionId, Label, Local, LocalId,
+	Location, Operand, Overflow, Program, Range, Statement, UnaryOperator, Value,
+};
+
+mod order;
+
+/// Lowers a checked program. `file` is the name written in the IR and in the messages of the
+/// runtime checks; `source_map` gives the line and the column of a span.
+pub fn lower(program: &checked::Program, file: &str, source_map: &SourceMap) -> Program {
+	let integer = match program.target {
+		Target::JavaScript => Range::INT53,
+		Target::Native => Range::INT64,
+	};
+	let context = Context {
+		integer,
+		source_map,
+		file,
+	};
+	let mut functions = Vec::new();
+	for function in &program.functions {
+		functions.push(context.function(
+			&function.name,
+			function.parameter_count,
+			function.result,
+			&function.body,
+		));
+	}
+	let entry = FunctionId(functions.len() as u32);
+	functions.push(context.function("%entry", 0, Type::Void, &program.entry));
+	Program { functions, entry }
+}
+
+struct Context<'source> {
+	integer: Range,
+	source_map: &'source SourceMap,
+	file: &'source str,
+}
+
+impl Context<'_> {
+	fn function(
+		&self,
+		name: &str,
+		parameter_count: usize,
+		result: Type,
+		body: &checked::Body,
+	) -> Function {
+		let mut builder = Builder {
+			context: self,
+			source: &body.locals,
+			names: HashMap::new(),
+			locals: Vec::new(),
+			bindings: HashMap::new(),
+			temporary_count: 0,
+			label_count: 0,
+			enclosing: Label(0),
+			block: Block::default(),
+		};
+		for (index, parameter) in body.locals.iter().take(parameter_count).enumerate() {
+			let destination = builder.named(checked::LocalId(index as u32));
+			builder.local(destination, parameter.value_type);
+		}
+		builder.statements(&body.block, None);
+		Function {
+			name: name.to_owned(),
+			file: self.file.to_owned(),
+			parameter_count,
+			result: builder.value_type(result),
+			locals: builder.locals,
+			body: builder.block,
+		}
+	}
+}
+
+struct Builder<'source> {
+	context: &'source Context<'source>,
+	source: &'source [checked::Local],
+	names: HashMap<&'source str, usize>,
+	locals: Vec<Local>,
+	bindings: HashMap<checked::LocalId, LocalId>,
+	temporary_count: usize,
+	label_count: u32,
+	enclosing: Label,
+	block: Block,
+}
+
+enum Destination {
+	Operand,
+	Temporary,
+	Declare(checked::LocalId, String),
+	Assign(LocalId),
+}
+
+impl Builder<'_> {
+	fn value_type(&self, value_type: Type) -> fa_ir::Type {
+		match value_type {
+			Type::Integer => fa_ir::Type::Integer(self.context.integer),
+			Type::Boolean => fa_ir::Type::Boolean,
+			Type::String => fa_ir::Type::String,
+			Type::Void => fa_ir::Type::Void,
+		}
+	}
+
+	fn binding(&self, local: checked::LocalId) -> LocalId {
+		self.bindings[&local]
+	}
+
+	fn named(&mut self, local: checked::LocalId) -> Destination {
+		let name = self.source[local.0 as usize].name.as_str();
+		let count = self.names.entry(name).or_default();
+		let unique = match *count {
+			0 => name.to_owned(),
+			number => format!("{name}.{number}"),
+		};
+		*count += 1;
+		Destination::Declare(local, unique)
+	}
+
+	// Only emitted declarations get a local. Dead declarations can still have checked identifiers.
+	fn local(&mut self, destination: Destination, value_type: Type) -> LocalId {
+		let local = LocalId(self.locals.len() as u32);
+		let name = match destination {
+			Destination::Declare(source, name) => {
+				self.bindings.insert(source, local);
+				name
+			}
+			_ => {
+				let name = format!("%{}", self.temporary_count);
+				self.temporary_count += 1;
+				name
+			}
+		};
+		let value_type = self.value_type(value_type);
+		self.locals.push(Local { name, value_type });
+		local
+	}
+
+	fn emit(&mut self, statement: Statement) {
+		self.block.statements.push(statement);
+	}
+
+	fn nested(&mut self, build: impl FnOnce(&mut Self)) -> Block {
+		let outer = mem::take(&mut self.block);
+		build(self);
+		mem::replace(&mut self.block, outer)
+	}
+
+	fn write(&mut self, destination: Destination, value_type: Type, value: Value) -> Operand {
+		let local = match (destination, value) {
+			(Destination::Operand, Value::Use(operand)) => return operand,
+			(Destination::Assign(local), value) => {
+				self.emit(Statement::Assign { local, value });
+				local
+			}
+			(destination, value) => {
+				let local = self.local(destination, value_type);
+				self.emit(Statement::Declare {
+					local,
+					value: Some(value),
+				});
+				local
+			}
+		};
+		Operand::Local(local)
+	}
+
+	fn statements(&mut self, block: &checked::Block, result: Option<LocalId>) {
+		for statement in &block.statements {
+			self.statement(statement);
+		}
+		if let Some(expression) = &block.result {
+			if let Some(local) = result {
+				self.expression(expression, Destination::Assign(local));
+			} else {
+				self.return_value(Some(expression));
+			}
+		}
+	}
+
+	fn statement(&mut self, statement: &checked::Statement) {
+		use checked::Statement::*;
+		match statement {
+			Declare { local, value } => {
+				let destination = self.named(*local);
+				self.expression(value, destination);
+			}
+			Assign { local, value } => {
+				self.expression(value, Destination::Assign(self.binding(*local)));
+			}
+			Expression(expression) => {
+				self.evaluate(expression);
+			}
+			While { condition, body } => self.repetition(Some(condition), body),
+			Loop { body } => self.repetition(None, body),
+			Break => self.emit(Statement::Break(self.enclosing)),
+			Continue => self.emit(Statement::Continue(self.enclosing)),
+			Return(value) => self.return_value(value.as_ref()),
+		}
+	}
+
+	fn return_value(&mut self, expression: Option<&Expression>) {
+		let value = expression.and_then(|expression| self.evaluate(expression));
+		self.emit(Statement::Return(value));
+	}
+
+	fn repetition(&mut self, condition: Option<&Expression>, body: &checked::Block) {
+		let label = Label(self.label_count);
+		self.label_count += 1;
+		let body = self.nested(|builder| {
+			if let Some(condition) = condition {
+				let test = builder.operand(condition);
+				let leave = builder.invert(test);
+				builder.when(leave, |builder| builder.emit(Statement::Break(label)));
+			}
+			// A jump in the condition belongs to the surrounding loop.
+			let outer = mem::replace(&mut builder.enclosing, label);
+			builder.statements(body, None);
+			builder.enclosing = outer;
+		});
+		self.emit(Statement::Loop { label, body });
+	}
+
+	fn when(&mut self, condition: Operand, build: impl FnOnce(&mut Self)) {
+		let then_block = self.nested(build);
+		self.emit(Statement::If {
+			condition,
+			then_block,
+			else_block: Block::default(),
+		});
+	}
+
+	fn conditional(
+		&mut self,
+		condition: Operand,
+		consequent: &checked::Block,
+		alternative: Option<&checked::Block>,
+		result: Option<LocalId>,
+	) {
+		let then_block = self.nested(|builder| builder.statements(consequent, result));
+		let else_block = alternative
+			.map(|block| self.nested(|builder| builder.statements(block, result)))
+			.unwrap_or_default();
+		self.emit(Statement::If {
+			condition,
+			then_block,
+			else_block,
+		});
+	}
+
+	fn evaluate(&mut self, expression: &Expression) -> Option<Operand> {
+		if expression.value_type != Type::Void {
+			return Some(self.operand(expression));
+		}
+		match &expression.kind {
+			ExpressionKind::Call { callee, arguments } => {
+				let call = self.call(*callee, arguments);
+				self.emit(Statement::Call(call));
+			}
+			ExpressionKind::If {
+				condition,
+				then_block,
+				else_block,
+			} => {
+				let condition = self.operand(condition);
+				self.conditional(condition, then_block, else_block.as_ref(), None);
+			}
+			_ => {}
+		}
+		None
+	}
+
+	fn operand(&mut self, expression: &Expression) -> Operand {
+		self.expression(expression, Destination::Operand)
+	}
+
+	fn before<'later>(
+		&mut self,
+		first: &Expression,
+		later: impl IntoIterator<Item = &'later Expression>,
+	) -> Operand {
+		if let ExpressionKind::Template(parts) = &first.kind
+			&& let [TemplatePart::Expression(part)] = parts.as_slice()
+			&& part.value_type == Type::String
+		{
+			return self.before(part, later);
+		}
+		if let ExpressionKind::Local(local) = first.kind
+			&& later.into_iter().any(|next| order::writes(next, local))
+		{
+			return self.expression(first, Destination::Temporary);
+		}
+		self.operand(first)
+	}
+
+	fn expression(&mut self, expression: &Expression, destination: Destination) -> Operand {
+		use ExpressionKind::*;
+		// A later step of the expression can still read the old value.
+		if matches!(destination, Destination::Assign(_)) && multiple_writes(&expression.kind) {
+			let operand = self.operand(expression);
+			return self.write(destination, expression.value_type, Value::Use(operand));
+		}
+		let value = match &expression.kind {
+			Integer(number) => Value::Use(Operand::Constant(Constant::Integer(*number))),
+			Boolean(boolean) => Value::Use(Operand::Constant(Constant::Boolean(*boolean))),
+			String(text) => string(text),
+			Local(local) => Value::Use(Operand::Local(self.binding(*local))),
+			Negate { operand, overflow } => Value::Unary {
+				operator: UnaryOperator::Negate,
+				operand: self.operand(operand),
+				overflow: self.overflow(*overflow, expression),
+			},
+			Arithmetic {
+				operator,
+				left,
+				right,
+				overflow,
+			} => Value::Binary {
+				operator: match operator {
+					ArithmeticOperator::Add => BinaryOperator::Add,
+					ArithmeticOperator::Subtract => BinaryOperator::Subtract,
+					ArithmeticOperator::Multiply => BinaryOperator::Multiply,
+				},
+				left: self.before(left, [right.as_ref()]),
+				right: self.operand(right),
+				overflow: self.overflow(*overflow, expression),
+			},
+			Concatenate { left, right } => binary(
+				BinaryOperator::Concatenate,
+				self.before(left, [right.as_ref()]),
+				self.operand(right),
+			),
+			Not(operand) => unary(UnaryOperator::Not, self.operand(operand)),
+			Call { callee, arguments } => Value::Call(self.call(*callee, arguments)),
+			Template(parts) => return self.template(parts, destination),
+			Comparison { first, rest } => {
+				let left = self.before(first, rest.iter().map(|(_, next)| next));
+				return self.comparison(left, rest, destination);
+			}
+			And { left, right } => return self.logic(left, right, false, destination),
+			Or { left, right } => return self.logic(left, right, true, destination),
+			If {
+				condition,
+				then_block,
+				else_block,
+			} => {
+				let condition = self.operand(condition);
+				let local = self.local(destination, expression.value_type);
+				self.emit(Statement::Declare { local, value: None });
+				self.conditional(condition, then_block, else_block.as_ref(), Some(local));
+				return Operand::Local(local);
+			}
+		};
+		self.write(destination, expression.value_type, value)
+	}
+
+	fn overflow(&self, overflow: checked::Overflow, expression: &Expression) -> Overflow {
+		if overflow == checked::Overflow::Impossible {
+			return Overflow::Impossible;
+		}
+		let start = expression.span.start;
+		let (line, column) = self.context.source_map.line_col(start).unwrap_or_default();
+		Overflow::Stop {
+			type_name: "Integer".into(),
+			location: Location {
+				line: (line + 1) as u32,
+				column: (column + 1) as u32,
+			},
+		}
+	}
+
+	fn call(&mut self, callee: checked::Callee, mut remaining: &[Expression]) -> Call {
+		use checked::Builtin::*;
+		let callee = match callee {
+			checked::Callee::Function(function) => Callee::Function(FunctionId(function.0)),
+			checked::Callee::Builtin(ConsoleLog) => Callee::Builtin(fa_ir::Builtin::ConsoleLog),
+			checked::Callee::Builtin(ConsoleError) => Callee::Builtin(fa_ir::Builtin::ConsoleError),
+		};
+		let mut arguments = Vec::new();
+		while let Some((first, rest)) = remaining.split_first() {
+			arguments.push(self.before(first, rest));
+			remaining = rest;
+		}
+		Call { callee, arguments }
+	}
+
+	fn invert(&mut self, operand: Operand) -> Operand {
+		let value = unary(UnaryOperator::Not, operand);
+		self.write(Destination::Temporary, Type::Boolean, value)
+	}
+
+	fn logic(
+		&mut self,
+		left: &Expression,
+		right: &Expression,
+		invert: bool,
+		destination: Destination,
+	) -> Operand {
+		let destination = match destination {
+			Destination::Operand => Destination::Temporary,
+			other => other,
+		};
+		let result = self.expression(left, destination);
+		if let Operand::Local(local) = result {
+			let test = Operand::Local(local);
+			let condition = if invert { self.invert(test) } else { test };
+			self.when(condition, |builder| {
+				builder.expression(right, Destination::Assign(local));
+			});
+		}
+		result
+	}
+
+	fn comparison(
+		&mut self,
+		left: Operand,
+		rest: &[(ComparisonOperator, Expression)],
+		destination: Destination,
+	) -> Operand {
+		let Some(((operator, expression), remaining)) = rest.split_first() else {
+			return left;
+		};
+		let right = self.before(expression, remaining.iter().map(|(_, next)| next));
+		let value = binary(comparison_operator(*operator), left, right.clone());
+		let result = self.write(destination, Type::Boolean, value);
+		if !remaining.is_empty()
+			&& let Operand::Local(local) = result
+		{
+			self.when(result.clone(), |builder| {
+				builder.comparison(right, remaining, Destination::Assign(local));
+			});
+		}
+		result
+	}
+
+	fn template(&mut self, parts: &[TemplatePart], destination: Destination) -> Operand {
+		if let [TemplatePart::Expression(part)] = parts
+			&& part.value_type == Type::String
+		{
+			return self.expression(part, destination);
+		}
+		let mut remaining = parts.iter();
+		let Some(first) = remaining.next() else {
+			return self.write(destination, Type::String, string(""));
+		};
+		let mut value = self.part(first, remaining.as_slice());
+		while let Some(part) = remaining.next() {
+			let left = self.write(Destination::Operand, Type::String, value);
+			let next = self.part(part, remaining.as_slice());
+			let right = self.write(Destination::Operand, Type::String, next);
+			value = binary(BinaryOperator::Concatenate, left, right);
+		}
+		self.write(destination, Type::String, value)
+	}
+
+	fn part(&mut self, part: &TemplatePart, rest: &[TemplatePart]) -> Value {
+		let expression = match part {
+			TemplatePart::Text(text) => return string(text),
+			TemplatePart::Expression(expression) => expression,
+		};
+		let later = rest.iter().filter_map(|part| match part {
+			TemplatePart::Text(_) => None,
+			TemplatePart::Expression(expression) => Some(expression),
+		});
+		let operand = self.before(expression, later);
+		match expression.value_type {
+			Type::String => Value::Use(operand),
+			_ => unary(UnaryOperator::ToText, operand),
+		}
+	}
+}
+
+fn multiple_writes(kind: &ExpressionKind) -> bool {
+	use ExpressionKind::*;
+	match kind {
+		And { .. } | Or { .. } | If { .. } => true,
+		Comparison { rest, .. } => rest.len() > 1,
+		_ => false,
+	}
+}
+
+fn comparison_operator(operator: ComparisonOperator) -> BinaryOperator {
+	match operator {
+		ComparisonOperator::Equal => BinaryOperator::Equal,
+		ComparisonOperator::NotEqual => BinaryOperator::NotEqual,
+		ComparisonOperator::Less => BinaryOperator::Less,
+		ComparisonOperator::LessOrEqual => BinaryOperator::LessOrEqual,
+		ComparisonOperator::Greater => BinaryOperator::Greater,
+		ComparisonOperator::GreaterOrEqual => BinaryOperator::GreaterOrEqual,
+	}
+}
+
+fn string(text: &str) -> Value {
+	Value::Use(Operand::Constant(Constant::String(text.to_owned())))
+}
+
+fn unary(operator: UnaryOperator, operand: Operand) -> Value {
+	Value::Unary {
+		operator,
+		operand,
+		overflow: Overflow::Impossible,
+	}
+}
+
+fn binary(operator: BinaryOperator, left: Operand, right: Operand) -> Value {
+	Value::Binary {
+		operator,
+		left,
+		right,
+		overflow: Overflow::Impossible,
+	}
+}

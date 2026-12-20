@@ -1,0 +1,15 @@
+file "arithmetic.fa"
+entry %entry
+
+function scale(number: Int53): Int53 {
+	local factor: Int53 = add(1, 2)
+	local %0: Int53 = negate(number)
+	local %1: Int53 = multiply(%0, factor) or stop "Integer" at 3:9
+	local %2: Int53 = subtract(%1, 1) or stop "Integer" at 3:9
+	return %2
+}
+
+function %entry(): Void {
+	local %0: Int53 = call scale(4)
+	call console.log(%0)
+}

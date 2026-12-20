@@ -1,0 +1,15 @@
+file "without_result.fa"
+entry %entry
+
+function done(): Void {
+	call console.log("done")
+}
+
+function twice(): Void {
+	call done()
+	call done()
+}
+
+function %entry(): Void {
+	call twice()
+}

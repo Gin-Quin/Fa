@@ -1,0 +1,33 @@
+file "declare.fa"
+entry %entry
+
+function next(): Int53 {
+	return 3
+}
+
+function %entry(): Void {
+	local first: Boolean = true
+	if first {
+		first = not(false)
+	}
+	local second: Boolean = first
+	local %0: Boolean = not(second)
+	if %0 {
+		second = false
+	}
+	local number: Int53
+	if second {
+		number = call next()
+	} else {
+		number = add(1, 2)
+	}
+	local inside: Boolean = less(0, number)
+	if inside {
+		local %1: Int53 = call next()
+		inside = less_or_equal(number, %1)
+		if inside {
+			inside = less(%1, 5)
+		}
+	}
+	call console.log(inside)
+}

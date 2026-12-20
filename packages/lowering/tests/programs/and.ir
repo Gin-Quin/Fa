@@ -1,0 +1,15 @@
+file "and.fa"
+entry %entry
+
+function b(): Boolean {
+	return false
+}
+
+function %entry(): Void {
+	local a: Boolean = true
+	local %0: Boolean = a
+	if %0 {
+		%0 = call b()
+	}
+	call console.log(%0)
+}

@@ -1,0 +1,6 @@
+function done = () => console.log("done")
+function twice = (): Void => {
+	done()
+	done()
+}
+twice()

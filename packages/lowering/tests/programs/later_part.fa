@@ -1,0 +1,6 @@
+mutable text = "a"
+let ready = true
+console.log("start {text} then {if ready {
+	text = "b"
+	text
+} else { text }}")

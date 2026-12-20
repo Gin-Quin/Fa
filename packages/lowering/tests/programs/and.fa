@@ -1,0 +1,3 @@
+function b = () => false
+let a = true
+console.log(a and b())

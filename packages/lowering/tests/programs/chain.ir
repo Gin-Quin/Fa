@@ -1,0 +1,17 @@
+file "chain.fa"
+entry %entry
+
+function b(): Int53 {
+	return 2
+}
+
+function %entry(): Void {
+	local a: Int53 = 1
+	local c: Int53 = 3
+	local %0: Int53 = call b()
+	local %1: Boolean = less(a, %0)
+	if %1 {
+		%1 = less_or_equal(%0, c)
+	}
+	call console.log(%1)
+}

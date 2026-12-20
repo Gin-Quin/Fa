@@ -1,0 +1,5 @@
+let name = "Fa"
+let greeting = "Hi " + name
+let answer = "{true}"
+let description = "{greeting} = {answer}"
+console.log("", "{name}", description)

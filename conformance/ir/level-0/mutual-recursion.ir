@@ -1,0 +1,29 @@
+-- prints: true false
+file "main.fa"
+entry main
+
+function main(): Void {
+	local first: Boolean = call even(8)
+	local second: Boolean = call even(9)
+	call console.log(first, second)
+}
+
+function even(number: Int53): Boolean {
+	local zero: Boolean = equal(number, 0)
+	if zero {
+		return true
+	}
+	local previous: Int53 = subtract(number, 1) or stop "Integer" at 5:13
+	local result: Boolean = call odd(previous)
+	return result
+}
+
+function odd(number: Int53): Boolean {
+	local zero: Boolean = equal(number, 0)
+	if zero {
+		return false
+	}
+	local previous: Int53 = subtract(number, 1) or stop "Integer" at 12:14
+	local result: Boolean = call even(previous)
+	return result
+}

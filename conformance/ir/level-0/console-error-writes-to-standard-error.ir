@@ -1,0 +1,9 @@
+-- prints: out
+-- stderr: error 7 false
+file "main.fa"
+entry main
+
+function main(): Void {
+	call console.error("error", 7, false)
+	call console.log("out")
+}

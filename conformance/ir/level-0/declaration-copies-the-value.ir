@@ -1,0 +1,10 @@
+-- prints: old new
+file "main.fa"
+entry main
+
+function main(): Void {
+	local name: String = "old"
+	local copy: String = name
+	name = "new"
+	call console.log(copy, name)
+}

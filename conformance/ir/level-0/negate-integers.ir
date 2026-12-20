@@ -1,0 +1,10 @@
+-- prints: -7 7 0
+file "main.fa"
+entry main
+
+function main(): Void {
+	local negative: Int53 = negate(7)
+	local positive: Int53 = negate(negative) or stop "Integer" at 2:5
+	local zero: Int53 = negate(0)
+	call console.log(negative, positive, zero)
+}

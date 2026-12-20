@@ -1,0 +1,11 @@
+-- exit: 101
+-- stderr: stop: integer overflow: 128 doesn't fit in Int8
+-- stderr:   at main.fa:2:9
+file "main.fa"
+entry main
+
+function main(): Void {
+	local value: Int8 = -128
+	value = negate(value) or stop "Int8" at 2:9
+	call console.log(value)
+}

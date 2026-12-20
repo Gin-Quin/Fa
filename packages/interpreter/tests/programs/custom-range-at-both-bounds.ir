@@ -1,0 +1,9 @@
+-- prints: 0 10
+file "main.fa"
+entry main
+
+function main(): Void {
+	local low: Integer<0, 10> = negate(0) or stop "Score" at 1:4
+	local high: Integer<0, 10> = add(9, 1) or stop "Score" at 2:4
+	call console.log(low, high)
+}

@@ -1,0 +1,11 @@
+-- prints: false true false
+file "main.fa"
+entry main
+
+function main(): Void {
+	local word: String = concatenate("b", "at")
+	local ascending: Boolean = equal("ant", word)
+	local same: Boolean = equal(word, "bat")
+	local descending: Boolean = equal(word, "ant")
+	call console.log(ascending, same, descending)
+}

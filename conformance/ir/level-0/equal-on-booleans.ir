@@ -1,0 +1,10 @@
+-- prints: true false true
+file "main.fa"
+entry main
+
+function main(): Void {
+	local both: Boolean = equal(true, true)
+	local different: Boolean = equal(false, true)
+	local neither: Boolean = equal(false, false)
+	call console.log(both, different, neither)
+}

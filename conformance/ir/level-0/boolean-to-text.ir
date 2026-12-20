@@ -1,0 +1,10 @@
+-- prints: truefalse
+file "main.fa"
+entry main
+
+function main(): Void {
+	local yes: String = to_text(true)
+	local no: String = to_text(false)
+	local result: String = concatenate(yes, no)
+	call console.log(result)
+}

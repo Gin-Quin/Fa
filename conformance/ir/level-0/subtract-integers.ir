@@ -1,0 +1,10 @@
+-- prints: -5 3 0
+file "main.fa"
+entry main
+
+function main(): Void {
+	local difference: Int53 = subtract(2, 7)
+	local positive: Int53 = subtract(difference, -8)
+	local zero: Int53 = subtract(positive, 3)
+	call console.log(difference, positive, zero)
+}

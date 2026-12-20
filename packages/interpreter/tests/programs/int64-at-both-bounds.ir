@@ -1,0 +1,9 @@
+-- prints: -9223372036854775808 9223372036854775807
+file "main.fa"
+entry main
+
+function main(): Void {
+	local low: Int64 = subtract(-9223372036854775807, 1) or stop "Int64" at 1:4
+	local high: Int64 = add(9223372036854775806, 1) or stop "Int64" at 2:4
+	call console.log(low, high)
+}

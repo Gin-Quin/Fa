@@ -1,0 +1,9 @@
+-- prints: -128 127
+file "main.fa"
+entry main
+
+function main(): Void {
+	local low: Int8 = subtract(-127, 1) or stop "Int8" at 1:4
+	local high: Int8 = add(126, 1) or stop "Int8" at 2:4
+	call console.log(low, high)
+}

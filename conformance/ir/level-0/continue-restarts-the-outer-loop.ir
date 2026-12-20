@@ -1,0 +1,25 @@
+-- prints: 1
+-- prints: 2
+-- prints: done
+file "main.fa"
+entry main
+
+function main(): Void {
+	local round: Int53 = 0
+	loop @1 {
+		round = add(round, 1)
+		local done: Boolean = greater(round, 2)
+		if done {
+			break @1
+		}
+		loop @2 {
+			call console.log(round)
+			if true {
+				continue @1
+			}
+			break @2
+		}
+		call console.log("between")
+	}
+	call console.log("done")
+}

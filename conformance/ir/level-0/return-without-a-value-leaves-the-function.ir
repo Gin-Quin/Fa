@@ -1,0 +1,17 @@
+-- prints: inside
+-- prints: after
+file "main.fa"
+entry main
+
+function main(): Void {
+	call visit()
+	call console.log("after")
+}
+
+function visit(): Void {
+	if true {
+		call console.log("inside")
+		return
+	}
+	call console.log("unreachable")
+}

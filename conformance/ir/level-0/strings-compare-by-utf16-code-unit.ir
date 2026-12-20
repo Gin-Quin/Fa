@@ -1,0 +1,8 @@
+-- prints: true
+file "main.fa"
+entry main
+
+function main(): Void {
+	local before: Boolean = less("𐀀", "")
+	call console.log(before)
+}

@@ -1,0 +1,10 @@
+-- prints: 5 -3 0
+file "main.fa"
+entry main
+
+function main(): Void {
+	local sum: Int53 = add(2, 3)
+	local negative: Int53 = add(-8, sum)
+	local zero: Int53 = add(negative, 3)
+	call console.log(sum, negative, zero)
+}

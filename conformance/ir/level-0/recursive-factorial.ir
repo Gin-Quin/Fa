@@ -1,0 +1,19 @@
+-- prints: 720
+file "main.fa"
+entry main
+
+function main(): Void {
+	local result: Int53 = call factorial(6)
+	call console.log(result)
+}
+
+function factorial(number: Int53): Int53 {
+	local done: Boolean = less_or_equal(number, 1)
+	if done {
+		return 1
+	}
+	local previous: Int53 = subtract(number, 1)
+	local smaller: Int53 = call factorial(previous)
+	local product: Int53 = multiply(number, smaller) or stop "Integer" at 5:9
+	return product
+}

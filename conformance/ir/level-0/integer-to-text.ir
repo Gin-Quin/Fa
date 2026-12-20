@@ -1,0 +1,11 @@
+-- prints: -42/0
+file "main.fa"
+entry main
+
+function main(): Void {
+	local negative: String = to_text(-42)
+	local zero: String = to_text(0)
+	local start: String = concatenate(negative, "/")
+	local result: String = concatenate(start, zero)
+	call console.log(result)
+}

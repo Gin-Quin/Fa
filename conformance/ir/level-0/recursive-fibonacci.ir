@@ -1,0 +1,21 @@
+-- prints: 55
+file "main.fa"
+entry main
+
+function main(): Void {
+	local result: Int53 = call fibonacci(10)
+	call console.log(result)
+}
+
+function fibonacci(number: Int53): Int53 {
+	local small: Boolean = less(number, 2)
+	if small {
+		return number
+	}
+	local previous: Int53 = subtract(number, 1)
+	local first: Int53 = call fibonacci(previous)
+	local earlier: Int53 = subtract(number, 2)
+	local second: Int53 = call fibonacci(earlier)
+	local sum: Int53 = add(first, second) or stop "Integer" at 5:9
+	return sum
+}

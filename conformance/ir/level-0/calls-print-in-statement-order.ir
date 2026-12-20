@@ -1,0 +1,16 @@
+-- prints: first
+-- prints: second
+-- prints: second first
+file "main.fa"
+entry main
+
+function main(): Void {
+	local first: String = call echo("first")
+	local second: String = call echo("second")
+	call console.log(second, first)
+}
+
+function echo(text: String): String {
+	call console.log(text)
+	return text
+}

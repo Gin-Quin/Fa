@@ -1,0 +1,9 @@
+-- prints: 0 255
+file "main.fa"
+entry main
+
+function main(): Void {
+	local low: UInt8 = subtract(1, 1) or stop "UInt8" at 1:4
+	local high: UInt8 = multiply(15, 17) or stop "UInt8" at 2:4
+	call console.log(low, high)
+}

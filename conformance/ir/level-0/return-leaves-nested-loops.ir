@@ -1,0 +1,20 @@
+-- prints: 42
+file "main.fa"
+entry main
+
+function main(): Void {
+	local result: Int53 = call search()
+	call console.log(result)
+}
+
+function search(): Int53 {
+	loop @0 {
+		loop @1 {
+			if true {
+				return 42
+			}
+			break @1
+		}
+		return 0
+	}
+}

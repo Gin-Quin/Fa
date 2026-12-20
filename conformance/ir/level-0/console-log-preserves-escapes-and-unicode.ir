@@ -1,0 +1,8 @@
+-- prints: café	"雪"\
+-- prints: 🌱
+file "main.fa"
+entry main
+
+function main(): Void {
+	call console.log("café\t\"雪\"\\\n🌱")
+}

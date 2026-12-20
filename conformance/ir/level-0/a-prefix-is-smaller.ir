@@ -1,0 +1,9 @@
+-- prints: true false
+file "main.fa"
+entry main
+
+function main(): Void {
+	local before: Boolean = less("star", "start")
+	local after: Boolean = greater("star", "start")
+	call console.log(before, after)
+}

@@ -1,0 +1,20 @@
+-- prints: 1
+-- prints: 3
+file "main.fa"
+entry main
+
+function main(): Void {
+	local count: Int53 = 0
+	loop @0 {
+		count = add(count, 1)
+		local skip: Boolean = equal(count, 2)
+		if skip {
+			continue @0
+		}
+		call console.log(count)
+		local done: Boolean = equal(count, 3)
+		if done {
+			break @0
+		}
+	}
+}

@@ -1,0 +1,21 @@
+-- prints: before
+-- prints: inside
+-- exit: 101
+-- stderr: stop: integer overflow: 999999998000000001 doesn't fit in Integer
+-- stderr:   at numbers.fa:12:17
+file "main.fa"
+entry main
+
+function main(): Void {
+	call console.log("before")
+	local result: Int53 = call square(999999999)
+	call console.log("after", result)
+}
+
+file "numbers.fa"
+function square(number: Int53): Int53 {
+	call console.log("inside")
+	local product: Int53 = multiply(number, number) or stop "Integer" at 12:17
+	call console.log(product)
+	return product
+}

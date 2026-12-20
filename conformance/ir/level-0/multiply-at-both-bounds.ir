@@ -1,0 +1,9 @@
+-- prints: -9007199254740991 9007199254740991
+file "main.fa"
+entry main
+
+function main(): Void {
+	local low: Int53 = multiply(9007199254740991, -1) or stop "Integer" at 1:9
+	local high: Int53 = multiply(low, -1) or stop "Integer" at 2:9
+	call console.log(low, high)
+}

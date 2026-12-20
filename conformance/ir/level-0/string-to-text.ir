@@ -1,0 +1,9 @@
+-- prints: hello world!
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = to_text("hello world")
+	local result: String = concatenate(text, "!")
+	call console.log(result)
+}

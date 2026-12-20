@@ -1,0 +1,9 @@
+-- prints: 12
+file "main.fa"
+entry main
+
+function main(): Void {
+	local count: Int53 = 4
+	count = multiply(count, 3)
+	call console.log(count)
+}

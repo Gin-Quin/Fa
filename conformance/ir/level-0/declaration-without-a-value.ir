@@ -1,0 +1,9 @@
+-- prints: 42
+file "main.fa"
+entry main
+
+function main(): Void {
+	local answer: Int53
+	answer = 42
+	call console.log(answer)
+}

@@ -1,0 +1,10 @@
+-- exit: 101
+-- stderr: stop: integer overflow: -1 doesn't fit in UInt8
+-- stderr:   at main.fa:3:2
+file "main.fa"
+entry main
+
+function main(): Void {
+	local value: UInt8 = subtract(0, 1) or stop "UInt8" at 3:2
+	call console.log(value)
+}

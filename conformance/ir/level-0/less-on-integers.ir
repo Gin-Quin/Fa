@@ -1,0 +1,10 @@
+-- prints: true false false
+file "main.fa"
+entry main
+
+function main(): Void {
+	local ascending: Boolean = less(-9, -2)
+	local same: Boolean = less(-2, -2)
+	local descending: Boolean = less(-2, -9)
+	call console.log(ascending, same, descending)
+}

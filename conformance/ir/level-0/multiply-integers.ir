@@ -1,0 +1,10 @@
+-- prints: -21 42 0
+file "main.fa"
+entry main
+
+function main(): Void {
+	local product: Int53 = multiply(-7, 3)
+	local positive: Int53 = multiply(product, -2)
+	local zero: Int53 = multiply(-7, 0)
+	call console.log(product, positive, zero)
+}

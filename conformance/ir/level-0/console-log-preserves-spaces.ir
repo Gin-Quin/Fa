@@ -1,0 +1,7 @@
+-- prints:   one  two   three
+file "main.fa"
+entry main
+
+function main(): Void {
+	call console.log("  one  two ", " three")
+}

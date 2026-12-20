@@ -1,0 +1,19 @@
+-- prints: yes no
+file "main.fa"
+entry main
+
+function main(): Void {
+	local first: String = call choose(true)
+	local second: String = call choose(false)
+	call console.log(first, second)
+}
+
+function choose(condition: Boolean): String {
+	local result: String
+	if condition {
+		result = "yes"
+	} else {
+		result = "no"
+	}
+	return result
+}

@@ -1,0 +1,9 @@
+-- prints: false true
+file "main.fa"
+entry main
+
+function main(): Void {
+	local first: Boolean = not(true)
+	local second: Boolean = not(first)
+	call console.log(first, second)
+}

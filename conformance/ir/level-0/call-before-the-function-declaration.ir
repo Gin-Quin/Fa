@@ -1,0 +1,11 @@
+-- prints: hello Fa
+file "main.fa"
+entry main
+
+function main(): Void {
+	call greet("Fa")
+}
+
+function greet(name: String): Void {
+	call console.log("hello", name)
+}

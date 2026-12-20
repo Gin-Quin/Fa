@@ -1,0 +1,19 @@
+-- prints: inside
+-- prints: outside
+file "main.fa"
+entry main
+
+function main(): Void {
+	loop @1 {
+		loop @2 {
+			call console.log("inside")
+			if true {
+				break @1
+			}
+			break @2
+		}
+		call console.log("between")
+		break @1
+	}
+	call console.log("outside")
+}

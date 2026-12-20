@@ -1,0 +1,14 @@
+-- prints: taken
+-- prints: done
+file "main.fa"
+entry main
+
+function main(): Void {
+	if true {
+		call console.log("taken")
+	}
+	if false {
+		call console.log("skipped")
+	}
+	call console.log("done")
+}

@@ -1,0 +1,7 @@
+-- prints: total -3 true and false
+file "main.fa"
+entry main
+
+function main(): Void {
+	call console.log("total", -3, true, "and", false)
+}

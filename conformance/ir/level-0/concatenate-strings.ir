@@ -1,0 +1,9 @@
+-- prints: sunflower
+file "main.fa"
+entry main
+
+function main(): Void {
+	local word: String = concatenate("sun", "flower")
+	local unchanged: String = concatenate(word, "")
+	call console.log(unchanged)
+}

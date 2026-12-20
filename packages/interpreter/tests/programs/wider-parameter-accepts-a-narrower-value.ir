@@ -1,0 +1,13 @@
+-- prints: -128
+file "main.fa"
+entry main
+
+function main(): Void {
+	local small: Int8 = -128
+	local wide: Int64 = call widen(small)
+	call console.log(wide)
+}
+
+function widen(value: Int64): Int64 {
+	return value
+}

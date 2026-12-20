@@ -1,0 +1,10 @@
+-- prints: 42
+file "main.fa"
+entry main
+
+function main(): Void {
+	local first: Int53 = add(5, 3)
+	local second: Int53 = subtract(first, 1)
+	local result: Int53 = multiply(second, 6)
+	call console.log(result)
+}

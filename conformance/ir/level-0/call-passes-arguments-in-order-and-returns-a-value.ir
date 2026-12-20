@@ -1,0 +1,13 @@
+-- prints: 7
+file "main.fa"
+entry main
+
+function main(): Void {
+	local result: Int53 = call difference(11, 4)
+	call console.log(result)
+}
+
+function difference(left: Int53, right: Int53): Int53 {
+	local result: Int53 = subtract(left, right) or stop "Integer" at 2:9
+	return result
+}

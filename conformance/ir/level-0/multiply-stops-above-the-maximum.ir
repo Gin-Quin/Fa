@@ -1,0 +1,12 @@
+-- prints: before
+-- exit: 101
+-- stderr: stop: integer overflow: 9007199254740992 doesn't fit in Integer
+-- stderr:   at main.fa:5:6
+file "main.fa"
+entry main
+
+function main(): Void {
+	call console.log("before")
+	local result: Int53 = multiply(4503599627370496, 2) or stop "Integer" at 5:6
+	call console.log("after", result)
+}

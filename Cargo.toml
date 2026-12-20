@@ -5,6 +5,9 @@ members = [
     "packages/codebase-parser",
     "packages/native-api",
     "packages/formatter",
+    "packages/ir",
+    "packages/checker",
+    "packages/conformance",
 ]
 
 [profile.dev]

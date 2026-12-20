@@ -25,10 +25,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "fa-checker"
+version = "0.1.0"
+dependencies = [
+ "fa-parser",
+]
+
+[[package]]
 name = "fa-codebase-parser"
 version = "0.1.0"
 dependencies = [
  "tempfile",
+]
+
+[[package]]
+name = "fa-conformance"
+version = "0.1.0"
+dependencies = [
+ "fa-parser",
 ]
 
 [[package]]
@@ -37,6 +51,10 @@ version = "0.1.0"
 dependencies = [
  "fa-parser",
 ]
+
+[[package]]
+name = "fa-ir"
+version = "0.1.0"
 
 [[package]]
 name = "fa-native-api"

@@ -58,7 +58,7 @@ function %entry(): Void {
 
 A program has functions and names one of them as its **entry**. The entry holds the top-level statements of the source. It takes no parameter and returns `Void`. Running a program means calling its entry.
 
-The name of a function written in the source is its identifier. A name made by the compiler starts with `%`, which no identifier contains. Function names are unique in a program.
+The name of a function written in the source is its identifier: letters, digits and `_`. A name made by the compiler starts with `%`, which no identifier contains. Function names are unique in a program.
 
 Each function records the source **file** it comes from, for the messages of the runtime checks.
 
@@ -115,7 +115,6 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | --- | --- |
 | `add(a, b)` | Cannot happen: the lowering proved it. No check is generated. |
 | `add(a, b) or stop "Integer" at 5:6` | The program [stops](#33-stops). The text is the name of the type in the source, then the line and the column of the operation. |
-| `add(a, b) or wrap` | The result wraps around the range (level 1, release builds). |
 
 **Strings compare by UTF-16 code unit.** `less("\u{10000}", "\u{FFFF}")` is true, because the first code unit of U+10000 is `D800`.
 
@@ -164,7 +163,7 @@ statement  = "local" name ":" type [ "=" value ]
 value      = operand
            | operation "(" operand { "," operand } ")" [ overflow ]
            | "call" callee "(" [ operand { "," operand } ] ")"
-overflow   = "or" "stop" string "at" number ":" number | "or" "wrap"
+overflow   = "or" "stop" string "at" number ":" number
 operand    = name | integer | "true" | "false" | string
 type       = "Boolean" | "String" | "Void" | "Integer" "<" integer "," integer ">" | range name
 name       = identifier [ "." number ] | "%" ( identifier | number )
@@ -172,7 +171,11 @@ label      = "@" number
 callee     = name | "console.log" | "console.error"
 ```
 
-A `file` line applies to the functions after it. A comment starts with `--` and ends with the line. One statement stands on one line, indented with one tab per block. An empty block is `{` then `}` on the next line.
+A `file` line applies to the functions after it. A comment starts with `--` and ends with the line. A statement whose second word is `=` is an assignment, so a local can be named `local`, `call`, `file` or `entry`. One statement stands on one line, indented with one tab per block. An empty block is `{` then `}` on the next line.
+
+The printer writes the `file` line of the first function, the `entry` line, an empty line, then the functions separated by an empty line. A function whose file differs from the file of the function before it is preceded by its `file` line.
+
+The parser accepts any spacing and any order of the lines the grammar allows. It needs one `entry` line, and a `file` line above the first function.
 
 ## 3. Meaning
 
@@ -213,7 +216,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. |
 | `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. |
 | `ResultType` | puts each value into a local whose type can hold it. A constant is in the range of its integer type. |
-| `OverflowOnArithmeticOnly` | writes `or stop` and `or wrap` only on `add`, `subtract`, `multiply` and `negate`. |
+| `OverflowOnArithmeticOnly` | writes `or stop` only on `add`, `subtract`, `multiply` and `negate`. |
 | `BooleanCondition` | tests a Boolean in each `if`. |
 | `KnownCallee` | calls functions that exist. |
 | `CallArguments` | gives each call the number and the types of arguments its callee takes. |
@@ -224,7 +227,26 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ReturnValue` | returns a value of the result type, and no value from a function that returns `Void`. |
 | `AlwaysReturns` | ends every path of a function that returns a value with a `return`. |
 
-## 5. What the later levels add
+## 5. The crate
+
+`fa-ir` depends on no other crate. An engine needs nothing else from the compiler.
+
+| Item | Role |
+| --- | --- |
+| `Program` and the types of `program.rs` | The data. A `FunctionId` and a `LocalId` are positions in the table of their program or function, never names. |
+| `Display` for `Program` | The text form. It never fails: an identifier outside its table is written `<function 7>` or `<local 7>`, which does not parse. |
+| `parse(text)` | Reads the text form. It stops at the first error and gives its line and its column. |
+| `validate(&program)` | Checks the [rules of validity](#4-validity) and gives every broken rule. It never panics, whatever the program. |
+
+**The parser resolves the names.** A use above the declaration in the text is accepted by the parser and reported by the validator (`UsedInScope`). A name that no parameter and no `local` statement of the function gives, a callee that no function of the text has and an entry that names no function are errors of the parser.
+
+Each parameter and each `local` statement makes one local, in the order of the text. When two locals have the same name, the name designates the first, and the validator reports `UniqueLocalNames`. Functions follow the same rule with `UniqueFunctionNames`.
+
+**Some broken rules cannot be written in the text form**: an identifier outside its table, a local declared twice or never. The validator reports an identifier of a local outside its table under `UsedInScope`, one of a function under `KnownCallee`, the entry under `EntryExists`, and a number of parameters above the number of locals under `DeclaredOnce`. The tests of these cases change a parsed program.
+
+Integer constants and bounds are `i128`. The 128-bit unsigned type of level 1 needs a wider representation.
+
+## 6. What the later levels add
 
 The IR grows by addition. These four properties of level 0 never change, because everything below relies on them.
 
@@ -235,13 +257,13 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 1 | **Places**: a field, an item or a payload of a local, on both sides of an assignment. Floats, sized integers, checked conversions, division. Objects, tuples, arrays, unions with a test of the member. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
+| 1 | **Places**: a field, an item or a payload of a local, on both sides of an assignment. Floats, sized integers, checked conversions, division, `or wrap` for the builds without overflow checks. Objects, tuples, arrays, unions with a test of the member. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
 | 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
 | 6 | The read and the write of an observed place as statements. `watch` and `derived` as closures. |
 
-## 6. Decisions
+## 7. Decisions
 
 Decided by Fable on 2026-12-20, from the [audit of the previous implementation](compiler-architecture.md#why-a-rebuild).
 

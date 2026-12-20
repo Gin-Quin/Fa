@@ -1,0 +1,263 @@
+//! The data of a program. `design/intermediate-representation.md` specifies every type of this
+//! file, section by section.
+
+/// A program: its functions, and the one that runs first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+	pub functions: Vec<Function>,
+	/// The function that holds the top-level statements of the source.
+	pub entry: FunctionId,
+}
+
+impl Program {
+	/// The function of a valid program. Panics when the identifier is outside the program.
+	pub fn function(&self, function: FunctionId) -> &Function {
+		&self.functions[function.index()]
+	}
+}
+
+/// The position of a function in [`Program::functions`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FunctionId(pub u32);
+
+impl FunctionId {
+	pub fn index(self) -> usize {
+		self.0 as usize
+	}
+}
+
+/// The position of a local in [`Function::locals`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LocalId(pub u32);
+
+impl LocalId {
+	pub fn index(self) -> usize {
+		self.0 as usize
+	}
+}
+
+/// The label of a loop, unique in its function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Label(pub u32);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Function {
+	pub name: String,
+	/// The source file the function comes from, for the messages of the runtime checks.
+	pub file: String,
+	/// The parameters are the first locals, in order.
+	pub parameter_count: usize,
+	pub result: Type,
+	pub locals: Vec<Local>,
+	pub body: Block,
+}
+
+impl Function {
+	/// The local of a valid function. Panics when the identifier is outside the function.
+	pub fn local(&self, local: LocalId) -> &Local {
+		&self.locals[local.index()]
+	}
+
+	pub fn parameters(&self) -> &[Local] {
+		&self.locals[..self.parameter_count]
+	}
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Local {
+	pub name: String,
+	pub value_type: Type,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Type {
+	Integer(Range),
+	Boolean,
+	String,
+	/// Only the result of a function that returns nothing.
+	Void,
+}
+
+impl Type {
+	/// Whether a value of the type `source` goes where `self` is expected without an operation:
+	/// the same type, or an integer whose range is inside the expected one.
+	pub fn accepts(self, source: Type) -> bool {
+		match (self, source) {
+			(Type::Integer(expected), Type::Integer(given)) => expected.includes(given),
+			_ => self == source,
+		}
+	}
+}
+
+/// The integers from `minimum` to `maximum`, bounds included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Range {
+	pub minimum: i128,
+	pub maximum: i128,
+}
+
+impl Range {
+	pub const INT8: Range = Range::new(i8::MIN as i128, i8::MAX as i128);
+	pub const INT16: Range = Range::new(i16::MIN as i128, i16::MAX as i128);
+	pub const INT32: Range = Range::new(i32::MIN as i128, i32::MAX as i128);
+	/// The integers a JavaScript number holds exactly: the `Integer` of the JavaScript targets.
+	pub const INT53: Range = Range::new(-((1 << 53) - 1), (1 << 53) - 1);
+	pub const INT64: Range = Range::new(i64::MIN as i128, i64::MAX as i128);
+	pub const UINT8: Range = Range::new(0, u8::MAX as i128);
+	pub const UINT16: Range = Range::new(0, u16::MAX as i128);
+	pub const UINT32: Range = Range::new(0, u32::MAX as i128);
+	pub const UINT64: Range = Range::new(0, u64::MAX as i128);
+
+	/// The ranges that have a name in the text form.
+	pub const NAMED: [(&'static str, Range); 9] = [
+		("Int8", Range::INT8),
+		("Int16", Range::INT16),
+		("Int32", Range::INT32),
+		("Int53", Range::INT53),
+		("Int64", Range::INT64),
+		("UInt8", Range::UINT8),
+		("UInt16", Range::UINT16),
+		("UInt32", Range::UINT32),
+		("UInt64", Range::UINT64),
+	];
+
+	pub const fn new(minimum: i128, maximum: i128) -> Range {
+		Range { minimum, maximum }
+	}
+
+	pub fn contains(self, value: i128) -> bool {
+		self.minimum <= value && value <= self.maximum
+	}
+
+	/// Whether every integer of `other` is in this range.
+	pub fn includes(self, other: Range) -> bool {
+		self.minimum <= other.minimum && other.maximum <= self.maximum
+	}
+}
+
+/// What an operation reads: a constant or a local.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Operand {
+	Constant(Constant),
+	/// Reads the local, which copies its value.
+	Local(LocalId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Constant {
+	Integer(i128),
+	Boolean(bool),
+	String(String),
+}
+
+/// One operation: the right side of a declaration or of an assignment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Value {
+	Use(Operand),
+	Unary {
+		operator: UnaryOperator,
+		operand: Operand,
+		overflow: Overflow,
+	},
+	Binary {
+		operator: BinaryOperator,
+		left: Operand,
+		right: Operand,
+		overflow: Overflow,
+	},
+	/// A call of a function that returns a value.
+	Call(Call),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnaryOperator {
+	Negate,
+	Not,
+	ToText,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BinaryOperator {
+	Add,
+	Subtract,
+	Multiply,
+	Equal,
+	NotEqual,
+	Less,
+	LessOrEqual,
+	Greater,
+	GreaterOrEqual,
+	Concatenate,
+}
+
+/// What an arithmetic operation does when its exact result is outside the range of the local
+/// that receives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Overflow {
+	/// It cannot happen: the lowering proved it, and no check is generated.
+	Impossible,
+	/// The program stops. The message names the type as the source writes it.
+	Stop {
+		type_name: String,
+		location: Location,
+	},
+}
+
+/// A place of the source file of the function, both counted from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Location {
+	pub line: u32,
+	pub column: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+	pub callee: Callee,
+	pub arguments: Vec<Operand>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Callee {
+	Function(FunctionId),
+	Builtin(Builtin),
+}
+
+/// The functions every engine provides. The list is closed: an engine matches on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Builtin {
+	ConsoleLog,
+	ConsoleError,
+}
+
+/// A scope: the locals declared in a block live until it ends.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Block {
+	pub statements: Vec<Statement>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Statement {
+	/// The local starts to exist in the current block, with a value or without one.
+	Declare {
+		local: LocalId,
+		value: Option<Value>,
+	},
+	Assign {
+		local: LocalId,
+		value: Value,
+	},
+	/// A call of a function that returns nothing.
+	Call(Call),
+	If {
+		condition: Operand,
+		then_block: Block,
+		else_block: Block,
+	},
+	Loop {
+		label: Label,
+		body: Block,
+	},
+	Break(Label),
+	Continue(Label),
+	Return(Option<Operand>),
+}

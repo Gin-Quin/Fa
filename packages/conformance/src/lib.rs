@@ -1,0 +1,184 @@
+//! The expectations a Fa program announces in its comments. `conformance/README.md` lists
+//! them. The tests of the checker and the conformance runs read them here.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use fa_parser::{Severity, TypedSyntaxTree};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Expectations {
+	/// The lines of standard output, in order.
+	pub prints: Vec<String>,
+	/// The exit status: 0 when the program announces none.
+	pub exit: i32,
+	/// Texts that standard error contains.
+	pub stderr: Vec<String>,
+	/// The diagnostics of the checker, in the order of the source.
+	pub diagnostics: Vec<ExpectedDiagnostic>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpectedDiagnostic {
+	/// The line of the comment, counted from 1.
+	pub line: usize,
+	pub severity: Severity,
+	pub code: String,
+}
+
+/// Reads the expectations of a parsed program. An error names the line of a comment that looks
+/// like an expectation and is not one, so that a misspelled key never hides a check.
+pub fn expectations(tree: &TypedSyntaxTree) -> Result<Expectations, String> {
+	let mut expectations = Expectations::default();
+	for comment in &tree.comments {
+		let text = &tree.source[comment.start..comment.end];
+		let Some((key, value)) = key_and_value(text) else {
+			continue;
+		};
+		let line = tree
+			.source_map
+			.line_col(comment.start)
+			.map_or(0, |(line, _)| line + 1);
+		match key {
+			"prints" => expectations.prints.push(value.to_string()),
+			"stderr" => expectations.stderr.push(value.to_string()),
+			"exit" => {
+				expectations.exit = value
+					.trim()
+					.parse()
+					.map_err(|_| format!("line {line}: `{value}` is not an exit status"))?;
+			}
+			"error" | "warning" => {
+				let severity = if key == "error" {
+					Severity::Error
+				} else {
+					Severity::Warning
+				};
+				for code in value.split(',') {
+					expectations.diagnostics.push(ExpectedDiagnostic {
+						line,
+						severity,
+						code: code.trim().to_string(),
+					});
+				}
+			}
+			_ => return Err(format!("line {line}: unknown expectation `{key}`")),
+		}
+	}
+	Ok(expectations)
+}
+
+/// Splits `-- key: value`. The key is one word of lowercase letters and hyphens, which tells an
+/// expectation from a sentence.
+fn key_and_value(comment: &str) -> Option<(&str, &str)> {
+	let text = comment.strip_prefix("--")?.trim_start();
+	let (key, value) = text.split_once(':')?;
+	let is_key = !key.is_empty()
+		&& key
+			.chars()
+			.all(|character| character.is_ascii_lowercase() || character == '-');
+	is_key.then(|| (key, value.strip_prefix(' ').unwrap_or(value)))
+}
+
+/// Every `.fa` file under a folder, sorted by path.
+pub fn programs(folder: &Path) -> Vec<PathBuf> {
+	let mut found = Vec::new();
+	collect_programs(folder, &mut found);
+	found.sort();
+	found
+}
+
+fn collect_programs(folder: &Path, found: &mut Vec<PathBuf>) {
+	let Ok(entries) = fs::read_dir(folder) else {
+		return;
+	};
+	for entry in entries.flatten() {
+		let path = entry.path();
+		if path.is_dir() {
+			collect_programs(&path, found);
+		} else if path.extension().is_some_and(|extension| extension == "fa") {
+			found.push(path);
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn read(source: &str) -> Result<Expectations, String> {
+		expectations(&fa_parser::parse(source))
+	}
+
+	#[test]
+	fn a_program_without_comment_expects_nothing() {
+		assert_eq!(read("let a = 1\n"), Ok(Expectations::default()));
+	}
+
+	#[test]
+	fn output_lines_keep_their_order_and_their_spaces() {
+		let expectations = read("-- prints: one\n-- prints:   two  \n-- prints:\n").unwrap();
+		assert_eq!(expectations.prints, ["one", "  two  ", ""]);
+	}
+
+	#[test]
+	fn exit_status_and_standard_error() {
+		let expectations = read("-- exit: 101\n-- stderr: stop: integer overflow\n").unwrap();
+		assert_eq!(expectations.exit, 101);
+		assert_eq!(expectations.stderr, ["stop: integer overflow"]);
+	}
+
+	#[test]
+	fn diagnostics_carry_the_line_of_their_comment() {
+		let source = "let a = 1\nlet a = 2 -- error: E-ONE, E-TWO\nlet b = a -- warning: W-ONE\n";
+		let diagnostics = read(source).unwrap().diagnostics;
+		let summary: Vec<(usize, Severity, &str)> = diagnostics
+			.iter()
+			.map(|diagnostic| {
+				(
+					diagnostic.line,
+					diagnostic.severity,
+					diagnostic.code.as_str(),
+				)
+			})
+			.collect();
+		assert_eq!(
+			summary,
+			[
+				(2, Severity::Error, "E-ONE"),
+				(2, Severity::Error, "E-TWO"),
+				(3, Severity::Warning, "W-ONE"),
+			]
+		);
+	}
+
+	#[test]
+	fn a_sentence_is_not_an_expectation() {
+		let source = "-- Note: this is prose\n-- the result is: 4\n-- no colon here\n";
+		assert_eq!(read(source), Ok(Expectations::default()));
+	}
+
+	#[test]
+	fn two_hyphens_in_a_string_are_not_a_comment() {
+		assert_eq!(
+			read("let text = \"-- prints: no\"\n"),
+			Ok(Expectations::default())
+		);
+	}
+
+	#[test]
+	fn an_unknown_key_is_refused() {
+		assert_eq!(
+			read("let a = 1\n-- print: typo\n"),
+			Err("line 2: unknown expectation `print`".to_string())
+		);
+	}
+
+	#[test]
+	fn an_exit_status_must_be_a_number() {
+		assert_eq!(
+			read("-- exit: later\n"),
+			Err("line 1: `later` is not an exit status".to_string())
+		);
+	}
+}

@@ -1,0 +1,17 @@
+//! The checker of Fa: it resolves the names, gives every expression its type and reports what
+//! is wrong. `design/checker.md` describes it.
+
+pub mod checked;
+
+pub use checked::{Program, Target};
+pub use fa_parser::{Diagnostic, Severity, SourceSpan};
+
+/// What the checker found in a syntax tree.
+#[derive(Clone, Debug)]
+pub struct Checked {
+	/// The checked program, when neither the parser nor the checker reported an error.
+	pub program: Option<Program>,
+	/// The errors and the warnings of the checker, in the order of the source. The diagnostics
+	/// of the parser stay in the syntax tree.
+	pub diagnostics: Vec<Diagnostic>,
+}

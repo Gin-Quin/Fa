@@ -67,6 +67,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `local x: T` | `let x;` |
 | `x = value` | `x = value;` |
 | `record(1, none)` for `{ x: Int53, label: String? }` | `{x: 1, label: undefined}` |
+| `record(inner, name)` for `{ inner: …, name: String }` | `{inner, name}`: see below |
 | `line.start.x`, `point.x = 2` | `line.start.x`, `point.x = 2;` |
 | A store of a record read from a place | `point` where no change can be seen (see below), otherwise `{...point}`, `{...line, start: {...line.start}}`, or `point && {...point}` when both sides can be `none` |
 | A record argument, a record result read from a place | `show(point);`, `return point;`, or `return {...point};` for a parameter |
@@ -95,6 +96,8 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | An integer, a Boolean, a string constant | `42`, `-7`, `true`, `"text"` with the escapes of JavaScript. A null character before a digit is `\x00`, because strict code reads `\01` as an octal escape. |
 
 **A record literal lists every field in order.** An absent optional field stays in the object with the value `undefined`. A computed key `["__proto__"]` defines an ordinary field where a bare key would set the prototype. Assigning a field alone leaves the local binding `const`.
+
+**A field named as the local that fills it is written once**, by the printer in both styles: `{inner, name}` for `{inner: inner, name: name}`. JavaScript reads the shorthand `{name}` as `{name: name}`, so the rule is only a matter of text. It applies when the value is the read of a whole local whose JavaScript name is the name of the field: never a copy, a path or a constant, and never the field `__proto__`, which keeps its computed key. A local renamed with `$` never matches, since no field name holds a `$`.
 
 **A record is shared where no change can be seen.** A JavaScript object is shared, a record of the IR is a value, so a store of a record read from a place copies it, except where nobody can see the difference. Before it translates a function, the generator reads two properties of each local from the whole function, whatever the order of the statements: a local is **changed** when one of its fields is assigned somewhere, and **returned** when a `return` gives a place rooted at it. A store of a record read from a place (a declaration or an assignment of a local, a store into a field, an operand of `record`, a `return`) then shares or copies:
 
@@ -225,12 +228,14 @@ Each rewrite works on the JavaScript tree and keeps the order in which the calls
 | `&&` | `let $0 = a; if ($0) { $0 = b(); }` | `a && b()` | `b()` runs only when `a` is true in both forms |
 | `\|\|` | `let $0 = a; if (!$0) { $0 = b(); }` | `a \|\| b()` | `b()` runs only when `a` is false |
 | Conditional | `let $0; if (c) { $0 = a; } else { $0 = b; }` | `c ? a : b` | One side runs in both forms |
+| `??` | `p === undefined ? b() : p`, `p !== undefined ? p : b()` | `p ?? b()` | See below |
+| Negated equality | `const $0 = a === b; if (!$0) …` | `if (a !== b) …` | The test reads the same operands; only the operator changes |
 | Template | `"fib(" + String(i) + ") = " + String(n)` | `` `fib(${i}) = ${n}` `` | Same operands in the same order |
 
 **Folding a temporary** replaces its single read by its value. The last declaration before a statement folds into it when all of these hold:
 
 - its local is a temporary, read exactly once in the function and never assigned;
-- the read is at a place that runs every time the statement runs: not the right side of `&&` or `||`, not a side of a conditional, not the test of a loop;
+- the read is at a place that runs every time the statement runs: not the right side of `&&`, `||` or `??`, not a side of a conditional, not the test of a loop;
 - no call and no check of the statement runs before that read;
 - the expression that results nests at most 128 deep (`MAXIMUM_EXPRESSION_DEPTH`).
 
@@ -243,6 +248,10 @@ A local of the source keeps its declaration, read or not: only the temporaries o
 **Dropping an unused temporary** happens in the same pass, when the presentation meets a declaration that nothing reads. It does not come back to an earlier declaration whose only reader it has just dropped: that one keeps its name.
 
 **`&&`, `||` and the conditional** apply when each side is one expression after folding, and when no side reads the local: the new form declares it in the same statement. They apply to a named local as well as to a temporary, since the lowering writes a declaration straight into the declared local. The result of a temporary folds again into the statement that reads it. A conditional inside the first side of a conditional takes parentheses.
+
+**`??`** applies to a conditional that tests a place against `undefined` and gives that same place on the other side, once the test that a merge left as a temporary has folded into it. Both forms read the place first, then run the other side only when the place is `undefined`: a value of Fa is never `null`, so `??` tests exactly that. Reading a place has no effect, so reading it once instead of twice changes only the count of its reads, and a temporary that held it folds in turn: `const $0 = find(1); console.log($0 === undefined ? fallback(2) : $0);` becomes `console.log(find(1) ?? fallback(2));`. The right side of `??` runs on some paths only, so nothing folds into it. A chain reads `first ?? second ?? -1`: the printer writes a `??` on the left of a `??` without parentheses, and keeps them around `&&`, `||` and a conditional. A copy folded into a `??` stays around each place it may give, as through a conditional, and the copy of its left side keeps `undefined`: `(first && {...first}) ?? {...second}`.
+
+**The negation of an equality is the other equality.** `Expression::negated` is the one place that negates: it removes a `!`, turns `===` into `!==` and back, and keeps the `!` before any other operand. The translation writes `!` through it, and so do the fold and the `while` rewrite: a read under a `!` takes the negated value of the temporary, so `const $0 = a === b; if (!$0)` becomes `if (a !== b)` and `while (true) { if (count === 3) break; … }` becomes `while (count !== 3)`. `!(a === b)` and `a !== b` agree on every value of JavaScript, `NaN` included. An ordering keeps its `!`: with `NaN`, `!(a < b)` is true and `a >= b` is false. The rule lives in the presentation because the direct translation never writes an equality under a `!`: the operand of `not` is always a local there.
 
 **A template** needs a text among the joined values: `a + b` on two strings stays as it is. An integer or a Boolean constant is written as its text, a template that becomes a value of another one gives it its parts, and a template without any value is a plain string.
 
@@ -298,6 +307,15 @@ Decided by Fable on 2026-12-20.
 
 - **Compare in place.** A record operand is a place, so each field read can repeat the path without repeating a call. A balanced tree of `&&` or `||` keeps the generator stack shallow even for a wide record. The printer writes the tests in order on one line.
 - **Use one template and one quoting helper.** `to_text` and both consoles share the template. The same template parts join with surrounding text or other console arguments. Only a string field needs `$quote`, and the printer includes it only when a call remains.
+
+### Presentation of `??`, negated equalities and shorthand fields
+
+Decided by Fable on 2026-12-20.
+
+- **`??` is written `??`.** A developer writes `name ?? "anonymous"`, not `name === undefined ? "anonymous" : name`. The rewrite belongs to the presentation: the direct translation has no conditional, only the `if` of the IR, and it stays the reference the presented style is compared with. It runs at the root of a statement after each fold, where the merge has just made the conditional, so it needs no second walk of the tree.
+- **The negation of an equality is the other equality**, in the presentation for the same reason: only a fold puts an equality under a `!`. Orderings keep their `!` because of `NaN`.
+- **Shorthand fields are printed**, in both styles: the shorthand is a spelling of the same object literal, like `else if` is a spelling of the same `if`.
+- **What it leaves.** A test written `undefined === p` is not recognized: the translation always puts the place on the left. A conditional whose test is a named local (`const missing = p === undefined;`) stays a conditional, since its test does not fold.
 
 ### Bounds on checked operations
 

@@ -269,9 +269,20 @@ impl Printer<'_> {
 				(text, precedence)
 			}
 			Expression::Object(fields) => {
+				// `{name}` when the value is the local of that name, which only a computed key
+				// `["__proto__"]` cannot be.
 				let fields: Vec<_> = fields
 					.iter()
-					.map(|(name, value)| property(name, self.expression(value, CONDITIONAL)))
+					.map(|(name, value)| match value {
+						Expression::Place(place)
+							if place.path.is_empty()
+								&& name != "__proto__"
+								&& self.local(place.local) == name =>
+						{
+							name.clone()
+						}
+						_ => property(name, self.expression(value, CONDITIONAL)),
+					})
 					.collect();
 				(format!("{{{}}}", fields.join(", ")), PRIMARY)
 			}
@@ -296,8 +307,14 @@ impl Printer<'_> {
 			} => {
 				let (symbol, precedence) = binary_operator(*operator);
 				let (left_minimum, right_minimum) = match operator {
-					// An operand that is `&&` or `||` stands in parentheses.
-					Operator::Coalesce => (EQUALITY, EQUALITY),
+					// `a ?? b ?? c` groups from the left, and `&&` or `||` stands in parentheses.
+					Operator::Coalesce => match **left {
+						Expression::Binary {
+							operator: Operator::Coalesce,
+							..
+						} => (COALESCE, EQUALITY),
+						_ => (EQUALITY, EQUALITY),
+					},
 					Operator::And | Operator::Or => (precedence, precedence),
 					_ => (precedence, precedence + 1),
 				};

@@ -1,0 +1,15 @@
+-- prints: { inner = { x = 1 }, name = "first" }
+-- prints: { inner = { x = 1 }, name = "second", count = 3, label = "next" }
+file "records.fa"
+entry main
+
+function main(): Void {
+	local inner: { x: Int53 } = record(1)
+	local name: String = "first"
+	local whole: { inner: { x: Int53 }, name: String } = record(inner, name)
+	call console.log(whole)
+	local label: String = "next"
+	local %0: Int53 = add(inner.x, 2) or stop "Integer" at 6:2
+	local %1: { inner: { x: Int53 }, name: String, count: Int53, label: String } = record(inner, "second", %0, label)
+	call console.log(%1)
+}

@@ -50,6 +50,10 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"record-optional-equality",
 		"record-printing",
 		"record-strings",
+		"optional-fallbacks",
+		"record-fallback-copies",
+		"negated-comparisons",
+		"record-shorthand-fields",
 	] {
 		let file = format!("{name}.ir");
 		let path = levels

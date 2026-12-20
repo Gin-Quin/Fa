@@ -241,7 +241,7 @@ impl Translator<'_> {
 					location,
 				} => self.checked(target, Helper::Negate, vec![value], type_name, *location),
 			},
-			UnaryOperator::Not => Expression::Not(Box::new(value)),
+			UnaryOperator::Not => value.negated(),
 			UnaryOperator::ToFloat => value,
 			UnaryOperator::ToText => {
 				let value_type = self.value_type(operand);

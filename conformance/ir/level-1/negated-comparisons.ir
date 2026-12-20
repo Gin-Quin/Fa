@@ -1,0 +1,55 @@
+-- prints: different
+-- prints: true false
+-- prints: true true true true
+-- prints: true true true true
+-- prints: true true true true
+-- prints: false false true true
+-- prints: found 4
+-- prints: missing
+file "negations.fa"
+entry main
+
+function equalities(left: Float64, right: Float64): Void {
+	local %0: Boolean = equal(left, right)
+	local %1: Boolean = not(%0)
+	if %1 {
+		call console.log("different")
+	}
+	local %2: Boolean = not_equal(left, right)
+	local %3: Boolean = not(%2)
+	local %4: Boolean = equal(left, left)
+	local %5: Boolean = not(%4)
+	call console.log(%5, %3)
+}
+
+function orderings(left: Float64, right: Float64): Void {
+	local %0: Boolean = less(left, right)
+	local below: Boolean = not(%0)
+	local %1: Boolean = less_or_equal(left, right)
+	local atMost: Boolean = not(%1)
+	local %2: Boolean = greater(left, right)
+	local above: Boolean = not(%2)
+	local %3: Boolean = greater_or_equal(left, right)
+	local atLeast: Boolean = not(%3)
+	call console.log(below, atMost, above, atLeast)
+}
+
+function surely(found: Int53?): Void {
+	local %0: Boolean = not_equal(found, none)
+	local %1: Boolean = not(%0)
+	if %1 {
+		call console.log("missing")
+		return
+	}
+	call console.log("found", found)
+}
+
+function main(): Void {
+	call equalities(NaN, NaN)
+	call orderings(NaN, 1.0)
+	call orderings(1.0, NaN)
+	call orderings(NaN, NaN)
+	call orderings(1.0, 2.0)
+	call surely(4)
+	call surely(none)
+}

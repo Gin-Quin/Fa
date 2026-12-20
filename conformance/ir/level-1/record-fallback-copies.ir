@@ -1,0 +1,30 @@
+-- prints: 3 1
+-- prints: 4 2
+file "records.fa"
+entry main
+
+function pick(first: { x: Int53 }?, second: { x: Int53 }): Void {
+	local %0: Boolean = equal(first, none)
+	local %1: { x: Int53 }
+	if %0 {
+		%1 = second
+	} else {
+		%1 = first
+	}
+	local result: { x: Int53 } = %1
+	result.x = add(result.x, 2) or stop "Integer" at 3:2
+	local %2: Boolean = equal(first, none)
+	if %2 {
+		call console.log(result.x, second.x)
+	} else {
+		local present: { x: Int53 } = first
+		call console.log(result.x, present.x)
+	}
+}
+
+function main(): Void {
+	local first: { x: Int53 } = record(1)
+	local second: { x: Int53 } = record(2)
+	call pick(first, second)
+	call pick(none, second)
+}

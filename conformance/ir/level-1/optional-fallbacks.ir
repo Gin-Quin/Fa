@@ -1,0 +1,93 @@
+-- prints: 5 7
+-- prints: 8 -1
+-- prints: 4 2 -1
+-- prints: 6
+-- prints: fallback
+-- prints: 3
+file "fallbacks.fa"
+entry main
+
+function find(key: Int53): Int53? {
+	local %0: Boolean = greater(key, 0)
+	if %0 {
+		return key
+	}
+	return none
+}
+
+function fallback(value: Int53): Int53 {
+	call console.log("fallback")
+	return value
+}
+
+function either(first: Int53?, second: Int53): Int53 {
+	local %0: Boolean = equal(first, none)
+	local %1: Int53
+	if %0 {
+		%1 = second
+	} else {
+		%1 = first
+	}
+	return %1
+}
+
+function orMinusOne(key: Int53): Int53 {
+	local found: Int53? = call find(key)
+	local %0: Boolean = not_equal(found, none)
+	local %1: Int53
+	if %0 {
+		%1 = found
+	} else {
+		%1 = -1
+	}
+	return %1
+}
+
+function chain(first: Int53?, second: Int53?): Int53 {
+	local %0: Boolean = equal(first, none)
+	local %1: Int53?
+	if %0 {
+		%1 = second
+	} else {
+		%1 = first
+	}
+	local %2: Boolean = equal(%1, none)
+	local %3: Int53
+	if %2 {
+		%3 = -1
+	} else {
+		%3 = %1
+	}
+	return %3
+}
+
+function main(): Void {
+	local %0: Int53 = call either(5, 6)
+	local %1: Int53 = call either(none, 7)
+	call console.log(%0, %1)
+	local %2: Int53 = call orMinusOne(8)
+	local %3: Int53 = call orMinusOne(-8)
+	call console.log(%2, %3)
+	local %4: Int53 = call chain(4, 5)
+	local %5: Int53 = call chain(none, 2)
+	local %6: Int53 = call chain(none, none)
+	call console.log(%4, %5, %6)
+	local %7: Int53? = call find(6)
+	local %8: Boolean = equal(%7, none)
+	local %9: Int53
+	if %8 {
+		%9 = call fallback(2)
+	} else {
+		%9 = %7
+	}
+	call console.log(%9)
+	local %10: Int53? = call find(-6)
+	local %11: Boolean = equal(%10, none)
+	local %12: Int53
+	if %11 {
+		%12 = call fallback(3)
+	} else {
+		%12 = %10
+	}
+	call console.log(%12)
+}

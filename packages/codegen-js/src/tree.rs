@@ -153,6 +153,42 @@ pub fn push_value(parts: &mut Vec<TemplatePart>, value: Expression) {
 	}
 }
 
+/// The value, copied for a receiver of the type `target` around each place it may give. The
+/// left side of `??` keeps `none`, which tells `??` to give its right side.
+fn copied(value: Expression, target: &Type) -> Expression {
+	match value {
+		Expression::Place(place) => Expression::Copy {
+			place,
+			target: target.clone(),
+		},
+		Expression::Conditional {
+			condition,
+			then_value,
+			else_value,
+		} => Expression::Conditional {
+			condition,
+			then_value: Box::new(copied(*then_value, target)),
+			else_value: Box::new(copied(*else_value, target)),
+		},
+		Expression::Binary {
+			operator: Operator::Coalesce,
+			left,
+			right,
+		} => {
+			let optional = match target {
+				Type::Optional(_) => target.clone(),
+				present => Type::Optional(Box::new(present.clone())),
+			};
+			Expression::binary(
+				Operator::Coalesce,
+				copied(*left, &optional),
+				copied(*right, target),
+			)
+		}
+		new => new,
+	}
+}
+
 /// Adds a text to the parts of a template, after the text that ends them if there is one.
 pub fn push_text(parts: &mut Vec<TemplatePart>, text: &str) {
 	match parts.last_mut() {
@@ -176,34 +212,36 @@ impl Expression {
 	}
 
 	/// The expression that takes the place of this read of a temporary, given the value of the
-	/// temporary. A copy stays around every place the value may give, and disappears around a
-	/// value that is already new: an object, a call, a copy.
+	/// temporary. A read under a `!` gives the negated value. A copy stays around every place
+	/// the value may give, and disappears around a value that is already new: an object, a call,
+	/// a copy.
 	pub fn replaced_by(&self, value: Expression) -> Expression {
-		let Expression::Copy { target, .. } = self else {
-			return value;
-		};
-		match value {
-			Expression::Place(place) => Expression::Copy {
-				place,
-				target: target.clone(),
-			},
-			Expression::Conditional {
-				condition,
-				then_value,
-				else_value,
-			} => Expression::Conditional {
-				condition,
-				then_value: Box::new(self.replaced_by(*then_value)),
-				else_value: Box::new(self.replaced_by(*else_value)),
-			},
-			new => new,
+		match self {
+			Expression::Not(read) => read.replaced_by(value).negated(),
+			Expression::Copy { target, .. } => copied(value, target),
+			_ => value,
 		}
 	}
 
-	/// The expression that is true when `self` is false. It removes a `!` rather than adds one.
+	/// The expression that is true when `self` is false. It removes a `!` rather than adds one,
+	/// and turns an equality into the other one, which holds for every value, `NaN` included.
+	/// An ordering keeps its `!`: `!(a < b)` is true where `a >= b` is false, with `NaN`.
 	pub fn negated(self) -> Expression {
 		match self {
 			Expression::Not(operand) => *operand,
+			Expression::Binary {
+				operator: operator @ (Operator::Equal | Operator::NotEqual),
+				left,
+				right,
+			} => Expression::Binary {
+				operator: if operator == Operator::Equal {
+					Operator::NotEqual
+				} else {
+					Operator::Equal
+				},
+				left,
+				right,
+			},
 			other => Expression::Not(Box::new(other)),
 		}
 	}

@@ -81,7 +81,11 @@ The two `fa compiler` commands are tools for the people who work on the compiler
 | The status of the program | `fa run` and `fa compiler interpret`, once the program runs: 0, or 101 for a stop |
 | 70 | An internal compiler error |
 
-Every message of the command itself goes to standard error and starts with `fa:`.
+Every message of the command itself goes to standard error, starts with `fa:` and is one line. An internal error is written as the driver gives it, which starts with `internal compiler error:`.
+
+The file name in a diagnostic and in a stop is the path as the person typed it.
+
+`fa run` writes the module in a new file of the system's temporary folder and removes it when Bun ends. A program that a signal ends gives the status 1.
 
 ## 3. Not yet
 

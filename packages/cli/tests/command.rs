@@ -1,0 +1,546 @@
+//! Runs the `fa` command on small files and compares everything it gives: standard output,
+//! standard error, the exit status and the files it writes.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use fa_driver::{Target, compile, javascript};
+
+#[derive(Debug, PartialEq)]
+struct Outcome {
+	status: i32,
+	output: String,
+	errors: String,
+}
+
+fn outcome(status: i32, output: &str, errors: &str) -> Outcome {
+	Outcome {
+		status,
+		output: output.to_owned(),
+		errors: errors.to_owned(),
+	}
+}
+
+/// A new folder for one test, with its files.
+fn folder(test: &str, files: &[(&str, &str)]) -> PathBuf {
+	let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
+		.join("cli")
+		.join(test);
+	let _ = fs::remove_dir_all(&folder);
+	for (name, text) in files {
+		let path = folder.join(name);
+		fs::create_dir_all(path.parent().unwrap()).unwrap();
+		fs::write(path, text).unwrap();
+	}
+	fs::create_dir_all(&folder).unwrap();
+	folder
+}
+
+/// The command, run in a folder.
+fn command(folder: &Path, arguments: &[&str]) -> Command {
+	let mut command = Command::new(env!("CARGO_BIN_EXE_fa"));
+	command
+		.args(arguments)
+		.current_dir(folder)
+		.env_remove("FORCE_COLOR");
+	command
+}
+
+fn finish(command: &mut Command) -> Outcome {
+	let output = command.output().unwrap();
+	Outcome {
+		status: output.status.code().unwrap(),
+		output: String::from_utf8(output.stdout).unwrap(),
+		errors: String::from_utf8(output.stderr).unwrap(),
+	}
+}
+
+fn fa(folder: &Path, arguments: &[&str]) -> Outcome {
+	finish(&mut command(folder, arguments))
+}
+
+fn read(path: PathBuf) -> String {
+	fs::read_to_string(path).unwrap()
+}
+
+fn files(folder: &Path) -> Vec<String> {
+	let mut names: Vec<String> = fs::read_dir(folder)
+		.unwrap()
+		.map(|entry| entry.unwrap().file_name().into_string().unwrap())
+		.collect();
+	names.sort();
+	names
+}
+
+const HELLO: &str = "console.log(\"Hello\")\n";
+const STOP: &str = "function increment = (value: Integer): Integer => value + 1\nconsole.log(\"before\")\nconsole.log(increment(9_007_199_254_740_991))\n";
+const STOP_ERRORS: &str =
+	"stop: integer overflow: 9007199254740992 doesn't fit in Integer\n  at examples/main.fa:1:51\n";
+const TYPE_ERROR: &str = "let total: Integer = \"text\"\nconsole.log(total)\n";
+const TYPE_DIAGNOSTIC: &str =
+	"examples/main.fa:1:22: error[E-TYPE-1]: Expected an `Integer` here, but this is a `String`\n";
+const SYNTAX_ERROR: &str = "let total: Integer = \"text\"\nlet x = (1 +\n";
+const SYNTAX_DIAGNOSTIC: &str =
+	"main.fa:3:1: error: Expected an expression after `+`, found the end of the file\n";
+
+// The help and the version
+
+#[test]
+fn help_writes_the_commands_on_standard_output() {
+	let folder = folder("help", &[]);
+	let help = fa(&folder, &["help"]);
+	assert_eq!(help.status, 0);
+	assert!(help.output.contains("  check <file.fa> "));
+	assert!(
+		help.output
+			.contains("\nFor the developers of the compiler:\n  compiler ir <file.fa> ")
+	);
+	assert_eq!(help.errors, "");
+	assert_eq!(fa(&folder, &["--help"]), help);
+}
+
+#[test]
+fn the_command_alone_writes_the_help_on_standard_error_and_fails() {
+	let folder = folder("alone", &[]);
+	let help = fa(&folder, &["help"]).output;
+	assert_eq!(fa(&folder, &[]), outcome(1, "", &help));
+}
+
+#[test]
+fn version_writes_the_version_of_the_crate() {
+	let folder = folder("version", &[]);
+	assert_eq!(fa(&folder, &["version"]), outcome(0, "fa 0.1.0\n", ""));
+}
+
+// The arguments
+
+#[test]
+fn an_unknown_command_is_refused() {
+	let folder = folder("unknown-command", &[]);
+	for (arguments, name) in [
+		(&["new", "package"][..], "new"),
+		(&["test"], "test"),
+		(&["compiler", "lower", "main.fa"], "compiler lower"),
+	] {
+		assert_eq!(
+			fa(&folder, arguments),
+			outcome(
+				1,
+				"",
+				&format!("fa: unknown command `{name}`; `fa help` lists the commands\n")
+			)
+		);
+	}
+}
+
+#[test]
+fn the_compiler_commands_need_a_command() {
+	let folder = folder("compiler-alone", &[]);
+	assert_eq!(
+		fa(&folder, &["compiler"]),
+		outcome(
+			1,
+			"",
+			"fa: `fa compiler` needs a command: `ir` or `interpret`\n"
+		)
+	);
+}
+
+#[test]
+fn an_option_that_is_not_built_yet_is_unknown() {
+	let folder = folder("unknown-option", &[("main.fa", HELLO)]);
+	for (arguments, message) in [
+		(
+			&["check", "--fix", "main.fa"][..],
+			"unknown option `--fix` for `fa check`",
+		),
+		(
+			&["check", "main.fa", "--format=json"],
+			"unknown option `--format=json` for `fa check`",
+		),
+		(
+			&["run", "--target=bun", "main.fa"],
+			"unknown option `--target=bun` for `fa run`",
+		),
+		(
+			&["build", "main.fa", "--target=bun"],
+			"unknown option `--target=bun` for `fa build`",
+		),
+		(
+			&["run", "main.fa", "--", "first"],
+			"unknown option `--` for `fa run`",
+		),
+		(
+			&["check", "main.fa", "--check"],
+			"unknown option `--check` for `fa check`",
+		),
+		(
+			&["format", "main.fa", "--output=out"],
+			"unknown option `--output=out` for `fa format`",
+		),
+	] {
+		assert_eq!(
+			fa(&folder, arguments),
+			outcome(1, "", &format!("fa: {message}\n"))
+		);
+	}
+}
+
+#[test]
+fn a_command_without_its_file_is_refused() {
+	let folder = folder("missing-file", &[]);
+	for command in ["check", "run", "build", "format"] {
+		assert_eq!(
+			fa(&folder, &[command]),
+			outcome(1, "", &format!("fa: `fa {command}` needs a file\n"))
+		);
+	}
+	assert_eq!(
+		fa(&folder, &["compiler", "interpret"]),
+		outcome(1, "", "fa: `fa compiler interpret` needs a file\n")
+	);
+}
+
+#[test]
+fn the_arguments_of_the_program_are_refused() {
+	let folder = folder("program-arguments", &[("main.fa", HELLO)]);
+	assert_eq!(
+		fa(&folder, &["run", "main.fa", "first"]),
+		outcome(
+			1,
+			"",
+			"fa: `fa run` takes one file: `first` is one too many\n"
+		)
+	);
+}
+
+#[test]
+fn help_and_version_take_no_argument() {
+	let folder = folder("help-argument", &[]);
+	assert_eq!(
+		fa(&folder, &["help", "run"]),
+		outcome(1, "", "fa: `fa help` takes no argument: `run`\n")
+	);
+	assert_eq!(
+		fa(&folder, &["version", "--short"]),
+		outcome(1, "", "fa: `fa version` takes no argument: `--short`\n")
+	);
+}
+
+#[test]
+fn a_file_that_does_not_end_with_fa_is_refused() {
+	let folder = folder("not-fa", &[("main.js", HELLO), ("main.fa", HELLO)]);
+	assert_eq!(
+		fa(&folder, &["run", "main.js"]),
+		outcome(
+			1,
+			"",
+			"fa: `main.js` is not a Fa file: its name does not end with `.fa`\n"
+		)
+	);
+	assert_eq!(
+		fa(&folder, &["format", "main.fa", "examples"]),
+		outcome(
+			1,
+			"",
+			"fa: `examples` is not a Fa file: its name does not end with `.fa`\n"
+		)
+	);
+	assert_eq!(read(folder.join("main.fa")), HELLO);
+}
+
+#[test]
+fn the_output_option_needs_a_directory() {
+	let folder = folder("output-without-directory", &[("main.fa", HELLO)]);
+	for option in ["--output", "--output="] {
+		assert_eq!(
+			fa(&folder, &["build", "main.fa", option]),
+			outcome(
+				1,
+				"",
+				"fa: `--output` needs a directory: `--output=<directory>`\n"
+			)
+		);
+	}
+	assert_eq!(
+		fa(&folder, &["build", "main.fa", "--output=a", "--output=b"]),
+		outcome(1, "", "fa: `--output` is given twice\n")
+	);
+	assert_eq!(files(&folder), ["main.fa"]);
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_named_with_the_reason() {
+	let folder = folder("unreadable", &[]);
+	for arguments in [
+		&["check", "missing.fa"][..],
+		&["run", "missing.fa"],
+		&["compiler", "ir", "missing.fa"],
+		&["format", "missing.fa"],
+	] {
+		assert_eq!(
+			fa(&folder, arguments),
+			outcome(
+				1,
+				"",
+				"fa: cannot read missing.fa: No such file or directory (os error 2)\n"
+			)
+		);
+	}
+}
+
+// fa check
+
+#[test]
+fn check_writes_nothing_for_a_right_program() {
+	let folder = folder("check-right", &[("main.fa", HELLO)]);
+	assert_eq!(fa(&folder, &["check", "main.fa"]), outcome(0, "", ""));
+}
+
+#[test]
+fn check_succeeds_with_a_warning_alone() {
+	let folder = folder("check-warning", &[("main.fa", "console.log(1)\n1 + 1\n")]);
+	assert_eq!(
+		fa(&folder, &["check", "main.fa"]),
+		outcome(
+			0,
+			"",
+			"main.fa:2:1: warning[W-DO-1]: This value is computed, then dropped: use it, or remove it\n"
+		)
+	);
+}
+
+#[test]
+fn check_names_the_file_as_it_is_typed_and_fails_on_an_error() {
+	let folder = folder("check-error", &[("examples/main.fa", TYPE_ERROR)]);
+	assert_eq!(
+		fa(&folder, &["check", "examples/main.fa"]),
+		outcome(1, "", TYPE_DIAGNOSTIC)
+	);
+}
+
+#[test]
+fn a_file_with_a_syntax_error_is_not_checked() {
+	let folder = folder("check-syntax", &[("main.fa", SYNTAX_ERROR)]);
+	assert_eq!(
+		fa(&folder, &["check", "main.fa"]),
+		outcome(1, "", SYNTAX_DIAGNOSTIC)
+	);
+}
+
+// fa run
+
+#[test]
+fn run_runs_the_program_with_bun() {
+	let folder = folder("run", &[("main.fa", HELLO)]);
+	assert_eq!(fa(&folder, &["run", "main.fa"]), outcome(0, "Hello\n", ""));
+}
+
+#[test]
+fn run_ends_with_status_101_when_the_program_stops() {
+	let folder = folder("run-stop", &[("examples/main.fa", STOP)]);
+	assert_eq!(
+		fa(&folder, &["run", "examples/main.fa"]),
+		outcome(101, "before\n", STOP_ERRORS)
+	);
+}
+
+#[test]
+fn run_does_not_run_a_program_with_an_error() {
+	let folder = folder("run-error", &[("examples/main.fa", TYPE_ERROR)]);
+	assert_eq!(
+		fa(&folder, &["run", "examples/main.fa"]),
+		outcome(1, "", TYPE_DIAGNOSTIC)
+	);
+}
+
+#[test]
+fn run_leaves_no_temporary_file() {
+	let folder = folder(
+		"run-temporary",
+		&[("main.fa", HELLO), ("temporary/.keep", "")],
+	);
+	let temporary = folder.join("temporary");
+	let run = finish(command(&folder, &["run", "main.fa"]).env("TMPDIR", &temporary));
+	assert_eq!(run, outcome(0, "Hello\n", ""));
+	assert_eq!(files(&temporary), [".keep"]);
+}
+
+#[test]
+fn run_without_bun_fails_with_a_message() {
+	let folder = folder("run-without-bun", &[("main.fa", HELLO)]);
+	let run = finish(
+		command(&folder, &["run", "main.fa"])
+			.env("PATH", "")
+			.env("HOME", &folder),
+	);
+	assert_eq!(
+		run,
+		outcome(
+			1,
+			"",
+			"fa: Bun is not found in PATH nor in ~/.bun/bin: `fa run` needs it\n"
+		)
+	);
+}
+
+// fa build
+
+fn module(source: &str) -> String {
+	let compilation = compile(source, "main.fa", Target::JavaScript).unwrap();
+	javascript(compilation.program.as_ref().unwrap()).unwrap()
+}
+
+#[test]
+fn build_writes_the_module_in_build_beside_the_file() {
+	let folder = folder("build", &[("examples/main.fa", HELLO)]);
+	assert_eq!(
+		fa(&folder, &["build", "examples/main.fa"]),
+		outcome(0, "", "")
+	);
+	assert_eq!(files(&folder.join("examples")), ["build", "main.fa"]);
+	assert_eq!(files(&folder.join("examples/build")), ["bun"]);
+	assert_eq!(files(&folder.join("examples/build/bun")), ["main.js"]);
+	let built = read(folder.join("examples/build/bun/main.js"));
+	assert_eq!(built.replace("examples/main.fa", "main.fa"), module(HELLO));
+}
+
+#[test]
+fn build_writes_the_module_in_the_output_directory() {
+	let folder = folder("build-output", &[("main.fa", HELLO)]);
+	assert_eq!(
+		fa(&folder, &["build", "main.fa", "--output=out/web"]),
+		outcome(0, "", "")
+	);
+	assert_eq!(files(&folder), ["main.fa", "out"]);
+	assert_eq!(files(&folder.join("out/web/bun")), ["main.js"]);
+	assert_eq!(read(folder.join("out/web/bun/main.js")), module(HELLO));
+}
+
+#[test]
+fn build_writes_nothing_for_a_program_with_an_error() {
+	let folder = folder("build-error", &[("examples/main.fa", TYPE_ERROR)]);
+	assert_eq!(
+		fa(&folder, &["build", "examples/main.fa"]),
+		outcome(1, "", TYPE_DIAGNOSTIC)
+	);
+	assert_eq!(files(&folder.join("examples")), ["main.fa"]);
+}
+
+#[test]
+fn build_names_a_directory_it_cannot_create_with_the_reason() {
+	let folder = folder("build-unwritable", &[("main.fa", HELLO)]);
+	assert_eq!(
+		fa(&folder, &["build", "main.fa", "--output=main.fa"]),
+		outcome(
+			1,
+			"",
+			"fa: cannot create main.fa/bun: Not a directory (os error 20)\n"
+		)
+	);
+}
+
+// fa format
+
+const FORMATTED: &str = "let total = 1 + 2\nconsole.log(total)\n";
+const UNFORMATTED: &str = "let total   =  1+2\n\n\n\nconsole.log(  total )\n";
+
+#[test]
+fn format_leaves_a_formatted_file_as_it_is() {
+	let folder = folder("format-formatted", &[("main.fa", FORMATTED)]);
+	assert_eq!(fa(&folder, &["format", "main.fa"]), outcome(0, "", ""));
+	assert_eq!(read(folder.join("main.fa")), FORMATTED);
+}
+
+#[test]
+fn format_rewrites_each_unformatted_file() {
+	let folder = folder(
+		"format-unformatted",
+		&[("first.fa", UNFORMATTED), ("second.fa", UNFORMATTED)],
+	);
+	assert_eq!(
+		fa(&folder, &["format", "first.fa", "second.fa"]),
+		outcome(0, "", "")
+	);
+	let expected = "let total = 1 + 2\n\nconsole.log(total)\n";
+	assert_eq!(read(folder.join("first.fa")), expected);
+	assert_eq!(read(folder.join("second.fa")), expected);
+}
+
+#[test]
+fn format_check_names_the_unformatted_files_and_changes_nothing() {
+	let folder = folder(
+		"format-check",
+		&[("formatted.fa", FORMATTED), ("unformatted.fa", UNFORMATTED)],
+	);
+	assert_eq!(
+		fa(
+			&folder,
+			&["format", "--check", "formatted.fa", "unformatted.fa"]
+		),
+		outcome(1, "unformatted.fa\n", "")
+	);
+	assert_eq!(read(folder.join("unformatted.fa")), UNFORMATTED);
+	assert_eq!(
+		fa(&folder, &["format", "formatted.fa", "--check"]),
+		outcome(0, "", "")
+	);
+}
+
+#[test]
+fn format_writes_the_syntax_errors_of_a_file_and_still_formats_the_others() {
+	let folder = folder(
+		"format-syntax",
+		&[("main.fa", SYNTAX_ERROR), ("other.fa", UNFORMATTED)],
+	);
+	assert_eq!(
+		fa(&folder, &["format", "main.fa", "other.fa"]),
+		outcome(1, "", SYNTAX_DIAGNOSTIC)
+	);
+	assert_eq!(read(folder.join("main.fa")), SYNTAX_ERROR);
+	assert_eq!(
+		read(folder.join("other.fa")),
+		"let total = 1 + 2\n\nconsole.log(total)\n"
+	);
+}
+
+// The commands for the developers of the compiler
+
+#[test]
+fn compiler_ir_writes_the_text_form_of_the_program() {
+	let folder = folder("ir", &[("main.fa", HELLO)]);
+	assert_eq!(
+		fa(&folder, &["compiler", "ir", "main.fa"]),
+		outcome(
+			0,
+			"file \"main.fa\"\nentry %entry\n\nfunction %entry(): Void {\n\tcall console.log(\"Hello\")\n}\n",
+			""
+		)
+	);
+}
+
+#[test]
+fn compiler_ir_writes_nothing_for_a_program_with_an_error() {
+	let folder = folder("ir-error", &[("examples/main.fa", TYPE_ERROR)]);
+	assert_eq!(
+		fa(&folder, &["compiler", "ir", "examples/main.fa"]),
+		outcome(1, "", TYPE_DIAGNOSTIC)
+	);
+}
+
+#[test]
+fn compiler_interpret_runs_the_program_on_the_interpreter() {
+	let folder = folder(
+		"interpret",
+		&[("main.fa", HELLO), ("examples/main.fa", STOP)],
+	);
+	assert_eq!(
+		fa(&folder, &["compiler", "interpret", "main.fa"]),
+		outcome(0, "Hello\n", "")
+	);
+	assert_eq!(
+		fa(&folder, &["compiler", "interpret", "examples/main.fa"]),
+		outcome(101, "before\n", STOP_ERRORS)
+	);
+}

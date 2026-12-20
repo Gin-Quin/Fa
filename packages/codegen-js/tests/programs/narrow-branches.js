@@ -12,7 +12,7 @@ function $add(left, right, type, place, minimum = Number.MIN_SAFE_INTEGER, maxim
 	return result;
 }
 
-function $subtract(left, right, type, place, minimum, maximum) {
+function $subtract(left, right, type, place, minimum = Number.MIN_SAFE_INTEGER, maximum = Number.MAX_SAFE_INTEGER) {
 	const result = left - right;
 	if (result < minimum || result > maximum) {
 		$overflow(BigInt(left) - BigInt(right), type, place);
@@ -20,7 +20,7 @@ function $subtract(left, right, type, place, minimum, maximum) {
 	return result;
 }
 
-function $negate(value, type, place, minimum, maximum) {
+function $negate(value, type, place, minimum = Number.MIN_SAFE_INTEGER, maximum = Number.MAX_SAFE_INTEGER) {
 	const result = 0 - value;
 	if (result < minimum || result > maximum) {
 		$overflow(-BigInt(value), type, place);

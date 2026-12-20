@@ -43,15 +43,17 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		printer.line("try {");
 		printer.block(&module.top_level.body);
 		printer.line("} catch (error) {");
-		printer.line("\t$limit(error);");
+		printer.depth += 1;
+		printer.line("$limit(error);");
+		printer.depth -= 1;
 		printer.line("}");
 	} else {
 		printer.statements(&module.top_level.body);
 	}
 	sections.push(std::mem::take(&mut printer.output));
 	if !printer.helpers.is_empty() {
-		for (helper, calls) in printer.helpers {
-			sections.push(helpers::text(helper, calls));
+		for (helper, bounded) in printer.helpers {
+			sections.push(helpers::text(helper, bounded));
 		}
 		sections.push(helpers::OVERFLOW.to_string());
 	}
@@ -66,8 +68,8 @@ struct Printer<'program> {
 	program: &'program Program,
 	names: &'program Names,
 	output: String,
-	/// The calls each helper must accept.
-	helpers: BTreeMap<Helper, helpers::Calls>,
+	/// The helpers the program calls, each with whether one of its calls passes bounds.
+	helpers: BTreeMap<Helper, bool>,
 	/// The function whose statements are printed, with the locals it assigns again and the
 	/// labels of the loops around the current statement.
 	function: FunctionId,
@@ -278,10 +280,7 @@ impl Printer<'_> {
 				helper,
 				explicit_bounds,
 			} => {
-				self.helpers
-					.entry(helper)
-					.or_default()
-					.record(explicit_bounds);
+				*self.helpers.entry(helper).or_default() |= explicit_bounds;
 				helpers::name(helper)
 			}
 			Callee::String => "String",

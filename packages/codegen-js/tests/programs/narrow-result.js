@@ -5,7 +5,7 @@ function sum(left, right) {
 console.log(sum(126, 1));
 console.log(sum(127, 1));
 
-function $add(left, right, type, place, minimum, maximum) {
+function $add(left, right, type, place, minimum = Number.MIN_SAFE_INTEGER, maximum = Number.MAX_SAFE_INTEGER) {
 	const result = left + right;
 	if (result < minimum || result > maximum) {
 		$overflow(BigInt(left) + BigInt(right), type, place);

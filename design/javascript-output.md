@@ -101,7 +101,7 @@ An operation with `or stop` checks the inclusive range of the local receiving th
 
 The helper computes with numbers. Every integer in the destination range is exact, and rounding a result outside the safe integers cannot bring it back inside. On failure the helper recomputes the exact result with `BigInt` for the [two lines of the stop](intermediate-representation.md#33-stops). The program exits with status 101.
 
-When all checked additions in the module go to `Int53`, the generator writes the original helper.
+A helper has two forms. When all checked additions in the module go to `Int53`, the generator writes the original helper.
 
 ```js
 function $add(left, right, type, place) {
@@ -118,10 +118,10 @@ function $overflow(exact, type, place) {
 }
 ```
 
-When all checked additions go to narrower ranges, the helper takes two more numbers.
+When at least one checked addition goes to a narrower range, the helper takes two more numbers, which default to the bounds of `Int53` for the calls that pass none.
 
 ```js
-function $add(left, right, type, place, minimum, maximum) {
+function $add(left, right, type, place, minimum = Number.MIN_SAFE_INTEGER, maximum = Number.MAX_SAFE_INTEGER) {
 	const result = left + right;
 	if (result < minimum || result > maximum) {
 		$overflow(BigInt(left) + BigInt(right), type, place);
@@ -130,7 +130,9 @@ function $add(left, right, type, place, minimum, maximum) {
 }
 ```
 
-When both forms occur, the same helper gives the last two parameters defaults of `Number.MIN_SAFE_INTEGER` and `Number.MAX_SAFE_INTEGER`. The printer makes this choice separately for each operation.
+The printer makes this choice separately for each operation. A program that only uses narrow ranges carries two default values it never uses. A third form without them would follow a second rule and need its own tests: one rule and one form less to test are worth more.
+
+Decided by Fable on 2026-12-20.
 
 ### 3.5 Refused integers
 
@@ -176,6 +178,8 @@ A local of the source keeps its declaration, read or not: only the temporaries o
 | Golden files | An IR program and the JavaScript expected for it, side by side |
 | Runs | Each program of the IR corpus (`conformance/ir/`) is generated, run with Bun, and compared with the output, the exit status and the standard error it announces |
 | Presentation off | The same runs with the direct translation only: both forms behave the same |
+| Limits (`tests/limits.rs`) | The `try` around the entry written only for a program that repeats, the rethrow of other errors by `$limit`, the folds and merges bounded in depth, and console calls of 256 arguments or with every byte of a string |
+| Refusals (`tests/refusals.rs`) | The locals, parameters, results and constants outside `Int53`, refused with their function and their name |
 
 ## 6. Decisions
 

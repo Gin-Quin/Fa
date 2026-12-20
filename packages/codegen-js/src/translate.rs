@@ -11,8 +11,8 @@ use crate::tree::{self, Expression, Helper, Operator};
 pub fn module(program: &Program) -> tree::Module {
 	let entry = program.entry;
 	let mut functions = Vec::with_capacity(program.functions.len());
-	let mut calls = vec![Vec::new(); program.functions.len()];
-	let mut incoming = vec![0; calls.len()];
+	let mut calls = Vec::with_capacity(program.functions.len());
+	let mut incoming = vec![0; program.functions.len()];
 	let mut entry_returns = false;
 	let mut loops = false;
 	let mut concatenates = false;
@@ -20,7 +20,7 @@ pub fn module(program: &Program) -> tree::Module {
 		let id = FunctionId(index as u32);
 		let mut translator = Translator {
 			function,
-			calls: &mut calls[index],
+			calls: Vec::new(),
 			returns: false,
 			loops: false,
 			concatenates: false,
@@ -30,9 +30,10 @@ pub fn module(program: &Program) -> tree::Module {
 		entry_returns |= id == entry && translator.returns;
 		loops |= translator.loops;
 		concatenates |= translator.concatenates;
-		for &callee in &calls[index] {
+		for &callee in &translator.calls {
 			incoming[callee] += 1;
 		}
+		calls.push(translator.calls);
 	}
 	// A `return` cannot stand at the top level, and a call needs a function.
 	let top_level = if entry_returns || incoming[entry.index()] != 0 {
@@ -70,11 +71,11 @@ fn has_cycle(calls: &[Vec<usize>], mut incoming: Vec<usize>) -> bool {
 	incoming.iter().any(|&count| count > 0)
 }
 
-/// Record the calls and constructs that determine the shape of the entry
-/// while translating the function, before presentation can hide them.
+/// Record, in the same walk, what decides the shape of the entry (calls, `return`) and whether it
+/// needs the `try` (calls, loops, `concatenate`).
 struct Translator<'program> {
 	function: &'program fa_ir::Function,
-	calls: &'program mut Vec<usize>,
+	calls: Vec<usize>,
 	returns: bool,
 	loops: bool,
 	concatenates: bool,

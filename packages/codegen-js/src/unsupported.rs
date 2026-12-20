@@ -57,7 +57,6 @@ pub fn check(program: &Program) -> Result<(), Unsupported> {
 }
 
 fn refused(function: &Function) -> Option<Refused> {
-	let outside_int53 = |value_type: Type| matches!(value_type, Type::Integer(range) if !Range::INT53.includes(range));
 	if outside_int53(function.result) {
 		return Some(Refused::Result(function.result));
 	}
@@ -79,6 +78,10 @@ fn refused(function: &Function) -> Option<Refused> {
 		}
 		_ => None,
 	})
+}
+
+fn outside_int53(value_type: Type) -> bool {
+	matches!(value_type, Type::Integer(range) if !Range::INT53.includes(range))
 }
 
 fn collect_operands<'program>(block: &'program Block, operands: &mut Vec<&'program Operand>) {

@@ -43,41 +43,34 @@ pub const LIMIT: &str = r#"function $limit(error) {
 }
 "#;
 
-#[derive(Default)]
-pub struct Calls {
-	with_bounds: bool,
-	without_bounds: bool,
-}
-
-impl Calls {
-	pub fn record(&mut self, explicit_bounds: bool) {
-		self.with_bounds |= explicit_bounds;
-		self.without_bounds |= !explicit_bounds;
-	}
-}
-
 /// Rounding cannot bring an unsafe result back inside any supported range.
 /// Only a stop needs the exact computation with `BigInt`.
-pub fn text(helper: Helper, calls: Calls) -> String {
-	let (operation, exact) = match helper {
-		Helper::Add => ("left + right", "BigInt(left) + BigInt(right)"),
-		Helper::Subtract => ("left - right", "BigInt(left) - BigInt(right)"),
+pub fn text(helper: Helper, bounded: bool) -> String {
+	let (operands, operation, exact) = match helper {
+		Helper::Add => (
+			"left, right",
+			"left + right",
+			"BigInt(left) + BigInt(right)",
+		),
+		Helper::Subtract => (
+			"left, right",
+			"left - right",
+			"BigInt(left) - BigInt(right)",
+		),
 		// `+ 0` turns the `-0` of a product into the one zero of Fa.
-		Helper::Multiply => ("left * right + 0", "BigInt(left) * BigInt(right)"),
-		Helper::Negate => ("0 - value", "-BigInt(value)"),
+		Helper::Multiply => (
+			"left, right",
+			"left * right + 0",
+			"BigInt(left) * BigInt(right)",
+		),
+		Helper::Negate => ("value", "0 - value", "-BigInt(value)"),
 	};
-	let operands = if helper == Helper::Negate {
-		"value"
-	} else {
-		"left, right"
-	};
-	let (bounds, outside) = if calls.with_bounds {
-		let bounds = if calls.without_bounds {
-			", minimum = Number.MIN_SAFE_INTEGER, maximum = Number.MAX_SAFE_INTEGER"
-		} else {
-			", minimum, maximum"
-		};
-		(bounds, "result < minimum || result > maximum")
+	// A call for `Int53` passes no bounds, so a bounded helper gives them their defaults.
+	let (bounds, outside) = if bounded {
+		(
+			", minimum = Number.MIN_SAFE_INTEGER, maximum = Number.MAX_SAFE_INTEGER",
+			"result < minimum || result > maximum",
+		)
 	} else {
 		("", "!Number.isSafeInteger(result)")
 	};

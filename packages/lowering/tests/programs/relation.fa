@@ -1,0 +1,9 @@
+function scaled = (i: Int8, n: Int8): Int8 => {
+	if i >= 0 and i < n {
+		if n <= 10 {
+			return i * 10
+		}
+	}
+	0
+}
+console.log(scaled(3, 5))

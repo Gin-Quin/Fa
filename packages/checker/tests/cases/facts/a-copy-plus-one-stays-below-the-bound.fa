@@ -1,0 +1,14 @@
+-- `let j = i + 1` learns `j − i <= 1` and `i − j <= −1`, so `i < n` gives `j <= n`.
+function step = (i: Integer, n: Integer) => {
+	if i < n {
+		let j = i + 1
+		if j > n { -- warning: W-BOOL-1
+			console.log("past the end")
+		}
+		if j < n {
+			console.log("before the end")
+		}
+	}
+}
+
+step(1, 3)

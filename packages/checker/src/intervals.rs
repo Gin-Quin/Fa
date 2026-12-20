@@ -69,14 +69,6 @@ impl Interval {
 	pub fn is_disjoint(self, other: Interval) -> bool {
 		self.maximum < other.minimum || other.maximum < self.minimum
 	}
-
-	/// The integers of both, which may be none: then the minimum is above the maximum.
-	pub fn intersection(self, other: Interval) -> Self {
-		Interval {
-			minimum: self.minimum.max(other.minimum),
-			maximum: self.maximum.min(other.maximum),
-		}
-	}
 }
 
 // The operands are always inside the bounds of a target, at most 2^63 in magnitude, so every

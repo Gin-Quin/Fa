@@ -86,7 +86,7 @@ The checker first reads the signature of every top-level function, so that a cal
 | `statements.rs` | Blocks, declarations, assignments, loops, `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked and left out. |
 | `expressions.rs` | The type, the interval, the condition and the effects of each expression, the type each arithmetic result is checked against, whether an integer fits the type expected, the facts through `and`, `or` and a chain of comparisons, and `if`, as a statement or as a value, in one walk. |
 | `scopes.rs` | The state of one body: locals, scopes, the facts at the point reached, the rule of its `return`, the number of loops around the code. |
-| `facts.rs` | The facts of section 6 on intervals: bounds, conditions, and the operations learn, prove, forget, join and the two outcomes of a condition. |
+| `facts.rs` | The facts of section 6: an interval per place and the closed bounds between two places, conditions, and the operations learn, prove, forget, join, the two outcomes of a condition and the bounds a loop drops. |
 | `intervals.rs` | Interval arithmetic and the overflow verdict of each operation against a range. |
 | `codes.rs` | The diagnostic codes, one line each. |
 
@@ -212,7 +212,7 @@ The design is [section 6](#6-facts-and-contracts), sections 6.1 to 6.4 and 6.6, 
 - **Code that is never reached is checked like any other code.** After `if i >= 10 { return }` on an `i` known to be at least 10, the rest is never reached and still reports a value that does not fit. The warning on the condition names the cause. Taking every proof as made in such code would be the other reading; it waits for a program that needs it.
 - **The write count of a place after a join is the larger of the two.** A side read before a write on any way counts by its interval only after the join.
 
-**Still missing.** A value excluded from the middle of an interval (`divisor != 0`), the relations between two places.
+**Still missing.** A value excluded from the middle of an interval (`divisor != 0`). The relations between two places are [section 5.5](#55-relations).
 
 ### 5.3 Facts in loops
 
@@ -254,6 +254,34 @@ The design is the use of **learn** in [section 6.2](#62-four-operations). The do
 
 **Still missing.** The `assert` of a `test` block, which fails the test instead of stopping the program, arrives with the tests.
 
+### 5.5 Relations
+
+The design is [section 6](#6-facts-and-contracts): 6.1, 6.3, 6.5, 6.6 and 6.9, for bounds between two places. The documentation is [what the compiler proves](../documentation/functions/contracts.md#what-the-compiler-proves) ("Comparisons", "Joins and loops") and [range analysis](../documentation/values/numbers.md#range-analysis).
+
+**Accepted.**
+
+| Construct | Facts |
+| --- | --- |
+| A comparison of two places, each plus a constant | A bound between the two places: `i + 1 < n` is `i − n <= −2`. A side that is not a place plus a constant counts by its interval. |
+| `i`, `i + c`, `c + i`, `i - c`, whose operation has no check | The place `i` and the offset `c`. An operation that may overflow gives its type only. |
+| `let j = i + 1`, `j = i + 1` | `j` forgets its bounds, then learns `j − i <= 1` and `i − j <= −1`, with every chain through them. |
+| `i = i + c`, `i += c`, exact | Every bound of `i` and its interval move by `c`. |
+| A chain `a < b`, `b < c` | `a − c <= −2`, stored when it is learned: the set is closed, so a question reads one pair. |
+| A chain back to its start below zero (`x < x`, `a < b < a`) | The code is never reached. |
+| The join of two ways | Each pair related on either way keeps the larger of its two tightest bounds, then the joined set is closed again. |
+| A loop | A pair weaker on a way back is dropped like an end of an interval. The start learns again what its entrance knew of the other pairs. |
+
+With `mutable i = 0` and `while i < n { i += 1 }` on `n: Integer<min = 0>`, the way back keeps `i − n <= 0`, which the entrance knew from `i == 0` and `n >= 0`. After the loop the checker knows `i == n`.
+
+**The checked program.** Its shape stays the same. Only the checks on arithmetic and the conditions decided change.
+
+**Decided for this slice.**
+
+- **A bound between two places is stored when it says more than their two intervals**, and kept closed as it is learned: learning `a − b <= k` relaxes each pair whose one end is `a`, `zero` or a place stored against `a`, and whose other end is `b`, `zero` or a place stored against `b`. A chain through zero at both ends would contradict the intervals, so no other pair can tighten.
+- **A constant is an operand whose interval is one value**, a literal or a place known exactly: with `k == 5`, `i + k` is `i` plus 5.
+- **A join closes its result again.** Two ways that each store a different half of a chain (`u <= v`, `w == 10` on one, `u == 0`, `v <= w` on the other) both prove `u <= w` without storing it. The join learns the joined pairs again on the joined intervals.
+- **A loop remembers every pair related at its start or on a way back.** The start of the next pass learns the bound its entrance gives for each one not dropped, even when the entrance knew it from its intervals only (`i == 0`, `n >= 0` give `i − n <= 0`). A pair met for the first time asks for one more pass, like a drop.
+
 ## 6. Facts and contracts
 
 The documentation gives the rules: [range analysis](../documentation/values/numbers.md#range-analysis), [narrowing](../documentation/control-flow/conditionals.md#narrowing) and [what the compiler proves](../documentation/functions/contracts.md#what-the-compiler-proves) for a contract. The [contracts proposal](contracts.md) asks for one flow of facts that a branch, a call and a return share, and leaves its representation to decide. This section is that decision. Decided by Fable on 2026-12-20.
@@ -286,7 +314,7 @@ What a bound cannot say stays out until the slice that needs it: a value exclude
 | **Learn** | Add a bound, with everything the chains now give. | A branch of `if` or `while`, the code after `assert`, a declaration or an assignment (the place equals its value), the `where` clauses at the start of a body, the `ensures` clauses after a call. |
 | **Prove** | Answer whether a bound always holds, never holds, or is unknown. Nothing changes. | The overflow of an operation, a value where a type is expected, a condition already decided, a `where` clause at a call, an `ensures` clause at a `return`. |
 | **Forget** | A place is written: its bounds are those of its type again. | An assignment. Later, a call that `mutates`. |
-| **Join** | Two paths meet: each pair keeps the larger of its two tightest bounds. A path never reached does not count. | The end of an `if`, the start of a loop, the code after a `break`. |
+| **Join** | Two paths meet: each pair keeps the larger of its two tightest bounds, and the result is closed again (section 5.5). A path never reached does not count. | The end of an `if`, the start of a loop, the code after a `break`. |
 
 A question that the facts leave unknown has the answer its rule gives, and the facts do not choose it: a compile error for a `where` or an `ensures`, a check at run time for an overflow, and later the `IndexError` path for an index.
 
@@ -317,7 +345,7 @@ The body being checked holds the facts at the point reached. Checking a statemen
 
 ### 6.5 Loops
 
-The start of a loop joins the facts that enter it with those of the end of its body and of each `continue`. A bound that is weaker on the way back is **dropped**: the type alone bounds it, and it never returns for that loop. This repeats until no bound drops. The code after the loop joins the facts of every `break` and, for a `while`, of its condition false.
+The start of a loop joins the facts that enter it with those of the end of its body and of each `continue`. A bound that is weaker on the way back is **dropped**: only the type and the chains of the bounds kept bound it, and it never returns for that loop. This repeats until no bound drops. The code after the loop joins the facts of every `break` and, for a `while`, of its condition false.
 
 The checker rehearses an outermost loop in passes. Each pass starts with a copy of the body at the entrance and walks the loop once, inner loops included. Each loop starts without the bounds it has dropped so far. The checker joins the end of the body with the `continue` paths before comparing with the start. A bound weakens in that join exactly when it weakens on some way back.
 
@@ -351,7 +379,7 @@ Nothing new. A clause leaves no trace in the checked program, and a predicate is
 
 ### 6.9 Storage and cost
 
-The bounds against zero are one interval per place. The bounds between two places are kept only when they say more than the two intervals do, each closed with the others as it is learned. An `if` copies the facts and joins them, which costs the number of places of the body. The first measure on a body of 10,000 values decides whether a branch must record its changes only.
+The bounds against zero are one interval per place. The bounds between two places are kept only when they say more than the two intervals do, each closed with the others as it is learned. An `if` copies the facts and joins them, which costs the number of places of the body, and learns again each pair kept, each in a time that grows with the pairs stored. The first measure on a body of 10,000 values decides whether a branch must record its changes only.
 
 ### 6.10 Slices
 

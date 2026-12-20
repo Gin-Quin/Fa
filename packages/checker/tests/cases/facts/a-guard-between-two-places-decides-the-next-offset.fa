@@ -1,0 +1,13 @@
+-- `i < n` is `i − n <= −1`, which is `i + 1 <= n`.
+function next = (i: Integer, n: Integer) => {
+	if i < n {
+		if i + 1 <= n { -- warning: W-BOOL-1
+			console.log("in bounds")
+		}
+		if i + 2 <= n {
+			console.log("one more")
+		}
+	}
+}
+
+next(1, 3)

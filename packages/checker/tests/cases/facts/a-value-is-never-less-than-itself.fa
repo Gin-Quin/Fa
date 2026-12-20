@@ -1,0 +1,10 @@
+function compare = (x: Integer) => {
+	if x < x { -- warning: W-BOOL-1
+		console.log("never")
+	}
+	if x <= x { -- warning: W-BOOL-1
+		console.log("always")
+	}
+}
+
+compare(3)

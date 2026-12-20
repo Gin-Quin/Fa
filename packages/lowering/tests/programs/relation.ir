@@ -1,0 +1,22 @@
+file "relation.fa"
+entry %entry
+
+function scaled(i: Int8, n: Int8): Int8 {
+	local %0: Boolean = greater_or_equal(i, 0)
+	if %0 {
+		%0 = less(i, n)
+	}
+	if %0 {
+		local %1: Boolean = less_or_equal(n, 10)
+		if %1 {
+			local %2: Int8 = multiply(i, 10)
+			return %2
+		}
+	}
+	return 0
+}
+
+function %entry(): Void {
+	local %0: Int8 = call scaled(3, 5)
+	call console.log(%0)
+}

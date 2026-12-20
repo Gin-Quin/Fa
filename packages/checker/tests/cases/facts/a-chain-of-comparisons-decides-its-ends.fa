@@ -1,0 +1,28 @@
+function order = (a: Integer, b: Integer, c: Integer) => {
+	if a < b and b < c {
+		if a < c { -- warning: W-BOOL-1
+			console.log("ordered")
+		}
+		if a + 2 <= c { -- warning: W-BOOL-1
+			console.log("two apart")
+		}
+	}
+	if a < b < c {
+		if c <= a { -- warning: W-BOOL-1
+			console.log("never")
+		}
+	}
+}
+
+-- `i < n` then `n <= 10` gives `i <= 9`: the interval of `n` tightens the one of `i`.
+function small = (i: Integer, n: Integer) => {
+	if i < n {
+		if n <= 10 {
+			let below: Integer<max = 9> = i
+			console.log(below)
+		}
+	}
+}
+
+order(1, 2, 3)
+small(1, 2)

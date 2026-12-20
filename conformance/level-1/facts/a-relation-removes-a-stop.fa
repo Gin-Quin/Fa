@@ -1,0 +1,13 @@
+-- `i < n` then `n <= 10` give `i <= 9` through the relation, so `i * 10` fits in an `Int8` and
+-- has no check. The intervals alone keep `i <= 126`, and a stop.
+function scaled = (i: Int8, n: Int8): Int8 => {
+	if i >= 0 and i < n {
+		if n <= 10 {
+			return i * 10
+		}
+	}
+	0
+}
+
+console.log(scaled(3, 5), scaled(9, 10), scaled(9, 20), scaled(-1, 5))
+-- prints: 30 90 0 0

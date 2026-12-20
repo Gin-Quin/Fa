@@ -1,0 +1,20 @@
+-- `i + 1` may overflow an `Int32`, so `j` is known by its type only (section 6.6).
+function unchecked = (i: Int32) => {
+	let j = i + 1
+	if j > i {
+		console.log("larger")
+	}
+}
+
+-- Below 100, the addition has no check, and `j − i <= 1` and `i − j <= −1` are facts.
+function exact = (i: Int32) => {
+	if i < 100 {
+		let j = i + 1
+		if j > i { -- warning: W-BOOL-1
+			console.log("larger")
+		}
+	}
+}
+
+unchecked(1)
+exact(1)

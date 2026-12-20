@@ -1,0 +1,18 @@
+-- The way back keeps `i − n <= 0`, which holds on entry since `n >= 0`. After the loop, the
+-- condition false adds `i >= n`.
+function count = (n: Integer<min = 0>) => {
+	mutable i = 0
+	while i < n {
+		i += 1
+	}
+	if i > n { -- warning: W-BOOL-1
+		console.log("past the end")
+	}
+	if i == n { -- warning: W-BOOL-1
+		console.log("at the end")
+	}
+	let natural: Integer<min = 0> = i
+	console.log(natural)
+}
+
+count(3)

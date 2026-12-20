@@ -1,0 +1,19 @@
+-- `i += 1` turns `i − n <= −1` into `i − n <= 0`.
+function advance = (start: Integer, n: Integer) => {
+	mutable i = start
+	if i < n {
+		i += 1
+		if i <= n { -- warning: W-BOOL-1
+			console.log("at most n")
+		}
+		if i < n {
+			console.log("maybe below")
+		}
+		i = i - 1
+		if i >= n { -- warning: W-BOOL-1
+			console.log("never")
+		}
+	}
+}
+
+advance(1, 3)

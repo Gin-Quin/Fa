@@ -57,8 +57,9 @@ pub struct Value {
 	/// For an integer or a `Boolean`, the interval of its value: `None` stands for the range of
 	/// its type.
 	pub interval: Option<Interval>,
-	/// The place the value was read from, if it is a name.
+	/// The place the value was read from, if it is that place plus `offset`, computed exactly.
 	pub read: Option<Read>,
+	pub offset: i128,
 	/// For a `Boolean`, what it says when it is true.
 	pub condition: Condition,
 	pub effects: Effects,
@@ -74,6 +75,7 @@ impl Value {
 			},
 			interval: None,
 			read: None,
+			offset: 0,
 			condition: Condition::Unknown,
 			effects: Effects::NONE,
 		}
@@ -84,7 +86,21 @@ impl Value {
 		Side {
 			interval: known(self.interval, self.value_type()),
 			read: self.read,
+			offset: self.offset,
 		}
+	}
+
+	/// The value of an integer that is a constant.
+	fn constant(&self) -> Option<i128> {
+		self.interval
+			.filter(|interval| interval.minimum == interval.maximum)
+			.map(|interval| interval.minimum)
+	}
+
+	/// This value plus `constant`, as a place and an offset, when this value is a place plus
+	/// an offset.
+	fn offset_by(&self, constant: Option<i128>) -> Option<(Read, i128)> {
+		Some((self.read?, self.offset + constant?))
 	}
 
 	fn with(mut self, interval: Option<Interval>, effects: Effects) -> Self {
@@ -727,6 +743,16 @@ impl<'tree> Checker<'tree> {
 					Interval::of(destination),
 				);
 				let (overflow, interval) = self.overflow(verdict, destination, span)?;
+				// an offset is a fact only when its operation has no check (section 6.6)
+				let place = match (overflow, operator) {
+					(Overflow::Impossible, ArithmeticOperator::Add) => left
+						.offset_by(right.constant())
+						.or_else(|| right.offset_by(left.constant())),
+					(Overflow::Impossible, ArithmeticOperator::Subtract) => {
+						left.offset_by(right.constant().map(|constant| -constant))
+					}
+					_ => None,
+				};
 				let kind = ExpressionKind::Arithmetic {
 					operator,
 					left: Box::new(left.expression),
@@ -734,7 +760,12 @@ impl<'tree> Checker<'tree> {
 					overflow,
 				};
 				let value_type = Type::Integer(destination);
-				Some(Value::new(kind, value_type, span).with(Some(interval), effects))
+				let mut value = Value::new(kind, value_type, span).with(Some(interval), effects);
+				if let Some((read, offset)) = place {
+					value.read = Some(read);
+					value.offset = offset;
+				}
+				Some(value)
 			}
 			(Type::String, Type::String, ArithmeticOperator::Add) => {
 				let kind = ExpressionKind::Concatenate {

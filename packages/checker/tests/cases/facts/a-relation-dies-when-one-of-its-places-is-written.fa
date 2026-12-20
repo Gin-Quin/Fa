@@ -1,0 +1,19 @@
+function read = (): Integer => 4
+
+function written = (start: Integer, n: Integer) => {
+	mutable i = start
+	mutable other = 0
+	if i < n {
+		other = 5
+		if i < n { -- warning: W-BOOL-1
+			console.log("still below")
+		}
+		i = read()
+		if i < n {
+			console.log("maybe below")
+		}
+	}
+	console.log(other)
+}
+
+written(1, 3)

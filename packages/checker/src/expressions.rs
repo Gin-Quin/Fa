@@ -77,6 +77,12 @@ impl Value {
 		self
 	}
 
+	/// The value of a folded chain, which covers the whole chain, parentheses included.
+	fn at(mut self, span: SourceSpan) -> Self {
+		self.expression.span = span;
+		self
+	}
+
 	pub fn value_type(&self) -> Type {
 		self.expression.value_type
 	}
@@ -164,9 +170,7 @@ impl<'tree> Checker<'tree> {
 		accepts_void: bool,
 	) -> Option<Value> {
 		let span = self.span(index);
-		let value = self.nested(body, span, 1, |checker, body| {
-			checker.expression(body, index, wants)
-		})?;
+		let value = self.nested(span, 1, |checker| checker.expression(body, index, wants))?;
 		if let Wants::Type(expected) = wants
 			&& value.effects.completes
 			&& !(accepts_void && value.value_type() == Type::Void)
@@ -189,6 +193,21 @@ impl<'tree> Checker<'tree> {
 	/// Checks an expression whose value is used: it must complete.
 	pub fn operand(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
 		let value = self.value(body, index, wants)?;
+		self.completing(value)
+	}
+
+	/// An operand that may give no value, which its caller reports with its own code.
+	pub fn operand_or_void(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		wants: Wants,
+	) -> Option<Value> {
+		let value = self.tail(body, index, wants)?;
+		self.completing(value)
+	}
+
+	fn completing(&mut self, value: Value) -> Option<Value> {
 		if !value.effects.completes {
 			self.later(
 				later("a value that never exists (`Never`)", 1),
@@ -233,6 +252,8 @@ impl<'tree> Checker<'tree> {
 					span,
 				));
 			}
+			// a string the parser reported has no value
+			View::String(_) if self.parser_reported(span) => return None,
 			View::String(text) => {
 				return Some(Value::new(
 					ExpressionKind::String(text.to_string()),
@@ -281,10 +302,11 @@ impl<'tree> Checker<'tree> {
 		operands: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		self.nested(body, span, operands.len() - 1, |checker, body| {
+		self.nested(span, operands.len() - 1, |checker| {
 			let mut values = checker.operands(body, operands)?.into_iter();
 			let first = values.next()?;
-			values.try_fold(first, |left, right| checker.binary(operator, left, right))
+			let value = values.try_fold(first, |left, right| checker.binary(operator, left, right));
+			value.map(|value| value.at(span))
 		})
 	}
 
@@ -540,7 +562,7 @@ impl<'tree> Checker<'tree> {
 		operators: Vec<ComparisonOperator>,
 		span: SourceSpan,
 	) -> Option<Value> {
-		self.nested(body, span, operands.len() - 1, |checker, body| {
+		self.nested(span, operands.len() - 1, |checker| {
 			checker.comparison_chain(body, operands, &operators, span)
 		})
 	}
@@ -629,8 +651,9 @@ impl<'tree> Checker<'tree> {
 		operands: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		self.nested(body, span, operands.len() - 1, |checker, body| {
-			checker.logic_chain(body, operator, operands)
+		self.nested(span, operands.len() - 1, |checker| {
+			let value = checker.logic_chain(body, operator, operands);
+			value.map(|value| value.at(span))
 		})
 	}
 
@@ -717,12 +740,9 @@ impl<'tree> Checker<'tree> {
 			last_else = else_body;
 		}
 		let span = self.span(index);
-		self.nested(
-			body,
-			span,
-			links.len().saturating_sub(1),
-			|checker, body| checker.if_chain(body, &links, last_else, wants),
-		)
+		self.nested(span, links.len().saturating_sub(1), |checker| {
+			checker.if_chain(body, &links, last_else, wants)
+		})
 	}
 
 	/// The links of an `if` chain, each an `if`, its condition and its block, then the last

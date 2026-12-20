@@ -1,1 +1,4 @@
 let s = "\q" -- error: E-STR-1
+console.log(s)
+s()
+let t = s - 1

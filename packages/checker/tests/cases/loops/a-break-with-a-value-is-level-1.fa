@@ -8,3 +8,9 @@ loop {
 	break x -- error: E-LEVEL-1
 }
 f()
+loop {
+	break arguments -- error: E-LEVEL-1
+}
+loop {
+	break console -- error: E-LEVEL-1
+}

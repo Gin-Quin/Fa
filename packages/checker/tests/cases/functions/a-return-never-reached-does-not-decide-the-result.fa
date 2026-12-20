@@ -1,0 +1,5 @@
+function pick = (flag: Boolean) => if flag { 1 } else {
+	loop {}
+	return
+}
+console.log(pick(true))

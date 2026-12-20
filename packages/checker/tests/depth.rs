@@ -46,22 +46,56 @@ fn chain(head: &str, link: &str, count: usize, tail: &str) -> String {
 	format!("{head}{}{tail}\n", link.repeat(count))
 }
 
-#[test]
-fn a_long_chain_of_inferred_functions_is_accepted() {
+/// `count` functions, each calling the next one, whose result is inferred.
+fn inferred_chain(count: usize) -> String {
 	let mut source = String::new();
-	for position in 0..302 {
+	for position in 0..count {
 		source.push_str(&format!(
 			"function f{position} = () => f{}()\n",
 			position + 1
 		));
 	}
-	source.push_str("function f302 = () => 1\nconsole.log(f0())\n");
-	assert_accepted(&source);
+	source + &format!("function f{count} = () => 1\nconsole.log(f0())\n")
+}
+
+#[test]
+fn a_long_chain_of_inferred_functions_is_refused() {
+	assert_refused(&inferred_chain(302));
+	let checked = checked(&inferred_chain(302));
+	assert!(
+		checked.diagnostics[0]
+			.message
+			.contains("write the result type of `f")
+	);
+}
+
+#[test]
+fn a_chain_of_inferred_functions_under_the_limit_is_accepted() {
+	assert_accepted(&inferred_chain(126));
 }
 
 #[test]
 fn a_long_else_if_chain_is_refused() {
 	assert_refused(&chain("", "if true {} else ", 535, "{}"));
+	assert_refused(&chain("", "if true {} else ", 3000, "{}"));
+}
+
+#[test]
+fn code_at_the_limit_reports_it_once() {
+	for count in 250..260 {
+		for source in [
+			chain("let x = ", "1 + ", count, "1"),
+			chain("let x = ", "1 < ", count, "1"),
+			chain("let x = ", "true and ", count, "true"),
+			chain("let b = true\n", "if b {} else ", count, "{}"),
+			chain("let b = true\nlet x = ", "if b { 1 } else ", count, "{ 1 }"),
+		] {
+			let checked = checked(&source);
+			let codes = codes(&checked);
+			let limits = codes.iter().filter(|code| **code == "E-LIMIT-1").count();
+			assert!(limits <= 1, "{count}: {codes:?}");
+		}
+	}
 }
 
 #[test]

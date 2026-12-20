@@ -23,10 +23,11 @@ pub fn top_level<'tree>(checker: &mut Checker<'tree>, statements: &[usize]) -> O
 		.copied()
 		.filter(|&statement| !matches!(syntax::view(checker.tree, statement), View::Function(_)))
 		.collect();
-	let errors_before = checker.error_count();
 	let mut body = Body::new(ReturnRule::TopLevel);
 	let block = statements_of(checker, &mut body, &statements, Wants::Discard);
-	checker.report_unused(&body, errors_before);
+	if block.is_some() {
+		checker.report_unused(&body);
+	}
 	checked_body(body, block?.block)
 }
 
@@ -39,7 +40,7 @@ pub fn function_body<'tree>(
 ) -> Option<BlockValue> {
 	if let View::Block(statements) = syntax::view(checker.tree, index) {
 		let span = checker.span(index);
-		return checker.nested(body, span, 1, |checker, body| {
+		return checker.nested(span, 1, |checker| {
 			statements_of(checker, body, statements, wants)
 		});
 	}
@@ -56,7 +57,7 @@ pub fn function_body<'tree>(
 			effects,
 		});
 	}
-	checker.value(body, index, wants).map(Value::into_block)
+	checker.tail(body, index, wants).map(Value::into_block)
 }
 
 /// A block in its own scope, one level deeper. Unless `wants` is `Discard`, its last
@@ -72,7 +73,7 @@ pub fn block<'tree>(
 	};
 	let span = checker.span(index);
 	body.open_scope();
-	let block = checker.nested(body, span, 1, |checker, body| {
+	let block = checker.nested(span, 1, |checker| {
 		statements_of(checker, body, statements, wants)
 	});
 	body.close_scope();
@@ -89,7 +90,7 @@ fn statements_of<'tree>(
 ) -> Option<BlockValue> {
 	let tail = match statements.split_last() {
 		Some((&last, leading))
-			if wants != Wants::Discard && !syntax::view(checker.tree, last).is_statement() =>
+			if wants != Wants::Discard && !syntax::is_statement(checker.tree, last) =>
 		{
 			Some((leading, last))
 		}
@@ -121,12 +122,16 @@ fn run<'tree>(
 	index: usize,
 	block: &mut BlockValue,
 ) -> bool {
+	let bare_return = body.bare_return;
 	let Some((statement, effects)) = statement(checker, body, index) else {
 		return false;
 	};
 	if block.effects.completes {
 		block.block.statements.push(statement);
 		block.effects = block.effects.then(effects);
+	} else {
+		// a `return` never reached does not decide the result
+		body.bare_return = bare_return;
 	}
 	true
 }
@@ -139,6 +144,12 @@ fn end_with<'tree>(
 	wants: Wants,
 	block: &mut BlockValue,
 ) -> bool {
+	// a dead end is checked on its own: it is not the value of the block
+	let wants = if block.effects.completes {
+		wants
+	} else {
+		Wants::Any
+	};
 	let Some(value) = checker.tail(body, index, wants) else {
 		return false;
 	};
@@ -250,10 +261,9 @@ fn declaration<'tree>(
 	value: Option<usize>,
 ) -> Checked {
 	let text = checker.text(name);
-	let keyword = if kind == LocalKind::Let {
-		"let"
-	} else {
-		"mutable"
+	let keyword = match kind {
+		LocalKind::Let => "let",
+		_ => "mutable",
 	};
 	let written = type_expression.map(|written| checker.written_type(written, false));
 	let wants = match written {
@@ -261,7 +271,7 @@ fn declaration<'tree>(
 		_ => Wants::Value,
 	};
 	let value = match value {
-		Some(value) => checker.operand(body, value, wants),
+		Some(value) => checker.operand_or_void(body, value, wants),
 		None => {
 			let span = name.span();
 			checker.error(
@@ -273,7 +283,7 @@ fn declaration<'tree>(
 		}
 	};
 	let value = value.filter(|value| {
-		let is_void = value.value_type() == Type::Void && written.is_none();
+		let is_void = value.value_type() == Type::Void && written != Some(None);
 		if is_void {
 			checker.error(
 				codes::VOID_VALUE,
@@ -440,6 +450,7 @@ fn jump<'tree>(
 				body.lookup(text).is_none()
 					&& checker.function_named(text).is_none()
 					&& checker.top_level_value(text).is_none()
+					&& crate::check::prelude_level(text).is_none()
 			}
 			_ => false,
 		};
@@ -508,12 +519,11 @@ fn return_statement<'tree>(
 			);
 			None
 		}
-		(ReturnRule::Written(Type::Void), Some(value)) => {
-			let span = value.map_or(span, |value| value.span());
+		(ReturnRule::Written(Type::Void), Some(Some(value))) => {
 			checker.error(
 				codes::TYPE_MISMATCH,
 				"This function gives no value: remove the value after `return`",
-				span,
+				value.span(),
 			);
 			None
 		}

@@ -67,7 +67,7 @@ Decided by Fable on 2026-12-20. Each of these narrows the language for now, and 
 - **Only a `loop` without `break` never completes.** The documentation gives it the type `Never` and says nothing of `while true`, which completes.
 - **A function whose body never completes has no result**: its inferred type is `Void`. `Never` arrives at level 1.
 - **`return` takes no value in a function that gives none**, not even a call without result: `return console.log(text)` is refused like `return 1`. The documentation says that `return` has no value there.
-- **A name marked with `@` or `#` is refused wherever it stands**, its declaration and each of its uses. An ordinary name whose declaration is refused stays silent afterwards.
+- **A name marked with `@` or `#` is refused where the checker meets it**, at its declaration and at its uses. Under a refused construct nothing is visited, as for any refusal: a function whose parameter is marked is refused once, at the parameter.
 
 ### 2.5 Reference rules
 
@@ -75,13 +75,13 @@ The documentation forbids assigning a value while an expression still holds it: 
 
 ## 3. Structure
 
-The checker reads the tree in three steps. It first reads the signature of every top-level function, so that a call can come before the declaration. It then builds the graph of the calls between functions: a function on a cycle without a written result type gets `EFF020`, and the bodies are checked callees first, so that an inferred result is known before its first call. Last, it checks the top-level statements. Each body is checked once, and no step recurses along a chain of functions.
+The checker first reads the signature of every top-level function, so that a call can come before the declaration. It then checks each body once, in the order of the file, or earlier: a call of a function without a written result whose body is not checked yet checks that body there, one level deeper (a long chain of such functions ends with `E-LIMIT-1`, which tells to write a result type). A call of a function whose body is being checked has no type and reports nothing. Every resolved call is recorded, dead code included, and at the end every function without a written result type that reaches itself through these calls gets `EFF020`, even when another function of the cycle has one. Last, the checker checks the top-level statements.
 
 | Module | Decides |
 | --- | --- |
 | `syntax.rs` | The shape of each node, after removing its groups, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
 | `check.rs` | The entry point, the state shared by all bodies (functions, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types, and the checked program at the end. |
-| `functions.rs` | Signatures, the call graph and its cycles, the order of the bodies, the result of each function (written, `Void` for a block, or inferred), and calls of functions and of `console`. |
+| `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `statements.rs` | Blocks, declarations, assignments, loops, `break`, `continue`, `return`, and the statements a block never reaches, which are checked and left out. |
 | `expressions.rs` | The type, the interval and the effects of each expression, and `if`, as a statement or as a value, in one walk. |
 | `scopes.rs` | The state of one body: locals, scopes, the rule of its `return`, the number of loops around the code. |
@@ -90,16 +90,16 @@ The checker reads the tree in three steps. It first reads the signature of every
 
 Every checked expression comes with its effects: whether it has an effect, whether it can reach a `break` of the innermost loop, and whether it completes. A block adds up the effects of the statements it reaches, so that a `loop` completes only when its body reaches a `break`, and a dropped value without effect gets `W-DO-1`. Where the type is expected (a written type, a parameter, a result), it is passed down, and each branch of an `if` is checked against it.
 
-The depth of rule 6 is one counter. A block or an expression adds one level, a chain of `n` operands, comparisons or `else if` adds `n − 1` levels before anything is built, and code beyond `MAXIMUM_DEPTH` gets one `E-LIMIT-1`. An `else if` chain is checked link by link, without recursion. The parser refuses code nested deeper than 128, and the functions on the recursive path keep small frames (each arm of a `match` is a call), so that the deepest code the parser accepts is checked on a 2 MB thread in a debug build.
+The depth of rule 6 is one counter. A block or an expression adds one level, a chain of `n` operands, comparisons or `else if` adds `n − 1` levels before anything is built, and code beyond `MAXIMUM_DEPTH` is not checked: the first gets `E-LIMIT-1`, once per file. An `else if` chain is parsed and checked link by link, without recursion. The parser refuses code nested deeper than 128, and the functions on the recursive path keep small frames (each arm of a `match` is a call), so that the deepest code the parser accepts is checked on a 2 MB thread in a debug build.
 
-Three rules keep one problem to one diagnostic. An expression with an error has no type, and what uses it reports nothing more: a name whose declaration failed or was refused is still declared, without type; a function with a refused signature is not checked and its calls report nothing. A diagnostic of the checker on a span that the parser already reported as an error is dropped, and a literal the parser reported has no value. `W-DECL-2` is reported only for a body without error.
+Three rules keep one problem to one diagnostic. An expression with an error has no type, and what uses it reports nothing more: a name whose declaration failed or was refused is still declared, without type; a function with a refused signature is not checked and its calls report nothing. A diagnostic of the checker on a span that the parser already reported as an error is dropped, and a literal the parser reported has no value. `W-DECL-2` is reported only for a body checked without error. A marked name (`@`, `#`) is refused where the checker meets it, and nothing under a refused construct is visited. A refused `type`, destructuring, `static` or `async` declaration may still report again at its uses: these cascades end when their level lands, and silencing them would need code that the level rewrites.
 
 ## 4. Diagnostics
 
 | Code | Condition | Origin |
 | --- | --- | --- |
-| `E-LEVEL-1` | A construct of a later level; the message names it and its level. This includes a name starting with `@` or `#`, a `self` parameter, a declaration that takes a name of the prelude, a name of the prelude of a later level, and a top-level value used above its declaration or in a function. | Architecture rule 5 |
-| `E-LIMIT-1` | Code that nests deeper than `MAXIMUM_DEPTH` (rule 6): “This code nests deeper than 256 levels: split it into smaller parts”. | New |
+| `E-LEVEL-1` | A construct of a later level; the message names it and its level. This includes a name starting with `@` or `#`, a `self` parameter, a declaration that takes a name of the prelude, a name of the prelude of a later level, a name of the prelude used as a value (level 0 only calls `console.log` and `console.error`), `break` followed by a value, and a top-level value used above its declaration or in a function. | Architecture rule 5 |
+| `E-LIMIT-1` | Code that nests deeper than `MAXIMUM_DEPTH` (rule 6): “This code nests deeper than 256 levels: split it into smaller parts”, followed, inside a chain of inferred results, by “or write the result type of `f`”. Reported once per file. | New |
 | `E-BOOL-1` | A condition, or an operand of `not`, `and`, `or`, that is not a `Boolean`. | Documented |
 | `E-CMP-1` | `==`, `!=` or a comparison between two types. | Documented |
 | `E-CMP-2` | An ordering on a `Boolean` (it is checked before `E-CMP-1`). | Documented |
@@ -113,7 +113,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-IF-1` | An `if` used as a value without `else`. | Documented |
 | `E-IF-3` | A branch without a value where the other one has one. | Documented |
 | `E-LOOP-12` | `break` or `continue` outside a loop. | Documented |
-| `E-LOOP-14` | `break` followed by a name that is not a value nor a function: a label. | Documented |
+| `E-LOOP-14` | `break` followed by a name that is not a value, a function nor a name of the prelude: a label. | Documented |
 | `E-NUM-7` | An integer literal outside −2^63 to 2^63 − 1. | Documented |
 | `E-NUM-10` | An operation whose result is always outside −2^63 to 2^63 − 1. | Documented |
 | `E-NUM-18` | `-`, `*`, prefix `-`, or `+` without a string, on a value that is not an integer. | Documented |
@@ -131,7 +131,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `FN025` | A call with more arguments than parameters. | Documented |
 | `FN061` | A parameter without a type. | Documented |
 | `FN064` | A call of a value that is not a function. | New |
-| `TY007` | A type name that does not exist, and is not in the prelude. | Documented |
+| `TY007` | A type name that does not exist, or a name of the prelude of level 0 that is not a type (`console`). | Documented |
 | `W-BOOL-1` | A condition that is a literal `true` or `false`. | Documented |
 | `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_`. A top-level value is a module value, never reported. | Documented |
 | `W-DO-1` | A value computed without effect, then dropped: an expression statement, or the end of a block whose value is dropped. | Documented |

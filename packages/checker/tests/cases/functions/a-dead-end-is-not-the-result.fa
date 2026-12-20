@@ -1,0 +1,15 @@
+function first = (): Integer => {
+	return 1
+	false
+}
+function second = (): Integer => {
+	loop {}
+	missing -- error: E-DECL-1
+}
+function branch = (flag: Boolean): Integer => if flag {
+	return 1
+	false
+} else {
+	2
+}
+console.log(first(), second(), branch(true))

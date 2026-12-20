@@ -94,24 +94,26 @@ pub enum View<'tree> {
 	Later(Later, Option<Name>),
 }
 
-impl View<'_> {
-	/// Whether the node is a statement, which never gives the value of a block. An `if`
-	/// without `else` is one.
-	pub fn is_statement(&self) -> bool {
-		matches!(
-			self,
+/// Whether the node is a statement, which never gives the value of a block. An `if` chain
+/// without a last `else` is one.
+pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
+	loop {
+		match view(tree, index) {
 			View::If {
-				else_body: None,
+				else_body: Some(else_body),
 				..
-			} | View::Declaration { .. }
-				| View::Assignment { .. }
-				| View::While { .. }
-				| View::Loop(_)
-				| View::Break(_)
-				| View::Continue
-				| View::Return(_)
-				| View::Function(_)
-		)
+			} => index = else_body,
+			View::If { .. }
+			| View::Declaration { .. }
+			| View::Assignment { .. }
+			| View::While { .. }
+			| View::Loop(_)
+			| View::Break(_)
+			| View::Continue
+			| View::Return(_)
+			| View::Function(_) => return true,
+			_ => return false,
+		}
 	}
 }
 
@@ -256,7 +258,7 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 }
 
 fn is_named(tree: &TypedSyntaxTree, index: usize, text: &str) -> bool {
-	matches!(node(tree, index), Node::Identifier { name } if tree.name(*name) == text)
+	matches!(node(tree, ungrouped(tree, index)), Node::Identifier { name } if tree.name(*name) == text)
 }
 
 fn arithmetic(operator: ArithmeticOperator, operands: &[usize]) -> View<'_> {
@@ -376,22 +378,6 @@ pub fn parameter(tree: &TypedSyntaxTree, index: usize) -> Parameter {
 		Node::Spread { .. } => Parameter::Later(later("a variadic parameter", 2)),
 		_ => Parameter::Later(later("a destructured parameter", 2)),
 	}
-}
-
-/// The names called in a body, like `f` in `f(1)`, without recursion: a body can be deep.
-pub fn called_names(tree: &TypedSyntaxTree, body: usize) -> Vec<Name> {
-	let mut names = Vec::new();
-	let mut pending = vec![body];
-	while let Some(index) = pending.pop() {
-		let current = node(tree, index);
-		if let Node::FunctionCall { function, .. } = current
-			&& let Node::Identifier { name } = node(tree, ungrouped(tree, *function))
-		{
-			names.push(*name);
-		}
-		current.for_each_child(|child| pending.push(child));
-	}
-	names
 }
 
 /// The construct of a node that level 0 does not accept.

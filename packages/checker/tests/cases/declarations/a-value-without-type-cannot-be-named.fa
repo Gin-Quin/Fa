@@ -1,2 +1,4 @@
 let nothing = console.log("hello") -- error: E-DECL-9
 mutable silence = console.error("bye") -- error: E-DECL-9
+let typed: Integer = console.log("typed") -- error: E-DECL-9
+mutable text: String = console.log("text") -- error: E-DECL-9

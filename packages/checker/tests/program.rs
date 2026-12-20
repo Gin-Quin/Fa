@@ -273,6 +273,82 @@ fn a_ranged_integer_is_named_with_its_level() {
 		message.contains("ranged integer") && message.contains("level 1"),
 		"{message}"
 	);
+	let (_, message) = pointed_text("let x: (Integer)<min = 0> = 1\n");
+	assert!(message.contains("ranged integer"), "{message}");
+}
+
+#[test]
+fn maps_and_sets_are_named_with_their_level() {
+	for name in ["Map", "Set", "GrowingMap", "GrowingSet"] {
+		let (_, message) = pointed_text(&format!("let x: {name} = 1\n"));
+		assert!(message.contains("level 2"), "{message}");
+	}
+}
+
+#[test]
+fn a_diagnostic_on_a_chain_covers_the_whole_chain() {
+	let (text, _) = pointed_text("if 1 + (2 + 3) {\n\tconsole.log(3)\n}\n");
+	assert_eq!(text, "1 + (2 + 3)");
+	let (text, _) = pointed_text("if (1 + 2) + 3 {\n\tconsole.log(3)\n}\n");
+	assert_eq!(text, "(1 + 2) + 3");
+	let (text, _) = pointed_text("let x: Integer = true and (true or false)\n");
+	assert_eq!(text, "true and (true or false)");
+}
+
+/// Every graph of calls between three functions, with every choice of written results: the
+/// functions without a written result that reach themselves get `EFF020`, and nothing else.
+#[test]
+fn every_unwritten_function_on_a_cycle_gets_eff020() {
+	let names = ["a", "b", "c"];
+	for edges in 0..512_u32 {
+		let calls = |from: usize, to: usize| edges & (1 << (from * 3 + to)) != 0;
+		// the functions that each function reaches, through one call or more
+		let mut reaches = [[false; 3]; 3];
+		for (from, row) in reaches.iter_mut().enumerate() {
+			for (to, cell) in row.iter_mut().enumerate() {
+				*cell = calls(from, to);
+			}
+		}
+		for middle in 0..3 {
+			for from in 0..3 {
+				for to in 0..3 {
+					reaches[from][to] |= reaches[from][middle] && reaches[middle][to];
+				}
+			}
+		}
+		for written in 0..8_u32 {
+			let mut source = String::new();
+			for (from, name) in names.iter().enumerate() {
+				let result = if written & (1 << from) != 0 {
+					": Integer"
+				} else {
+					""
+				};
+				let called: String = (0..3)
+					.filter(|&to| calls(from, to))
+					.map(|to| format!("{}() + ", names[to]))
+					.collect();
+				source.push_str(&format!("function {name} = (){result} => {called}1\n"));
+			}
+			source.push_str("console.log(a(), b(), c())\n");
+			let tree = fa_parser::parse(&source);
+			let checked = check(&tree, Target::JavaScript);
+			let mut found: Vec<usize> = checked
+				.diagnostics
+				.iter()
+				.map(|diagnostic| {
+					assert_eq!(diagnostic.code, Some("EFF020"), "{source}");
+					source[..diagnostic.span.start].matches('\n').count()
+				})
+				.collect();
+			found.sort();
+			let expected: Vec<usize> = (0..3)
+				.filter(|&function| written & (1 << function) == 0 && reaches[function][function])
+				.collect();
+			assert_eq!(found, expected, "{source}");
+			assert_eq!(checked.program.is_some(), expected.is_empty(), "{source}");
+		}
+	}
 }
 
 #[test]

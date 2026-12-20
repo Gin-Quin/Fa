@@ -1,0 +1,10 @@
+function shadowed = () => {
+	let shadowed = 1
+	console.log(shadowed)
+	shadowed() -- error: FN064
+}
+function outer = () => {
+	function inner = () => outer() -- error: E-LEVEL-1
+}
+shadowed()
+outer()

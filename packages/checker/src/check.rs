@@ -18,7 +18,13 @@ pub struct Checker<'tree> {
 	/// The names of the values declared at the top level, which a function can't read yet.
 	pub top_level_values: Vec<Name>,
 	/// How deep the code being checked nests: see [`Checker::nested`].
-	depth: usize,
+	pub depth: usize,
+	/// Whether `E-LIMIT-1` is reported: code beyond the limit is not checked, and reports once.
+	is_too_deep: bool,
+	/// The function whose body is being checked, which makes the calls.
+	pub caller: Option<usize>,
+	/// The function whose result a call is inferring, which `E-LIMIT-1` names.
+	pub inferring: Option<&'tree str>,
 }
 
 /// The names of the prelude (`documentation/architecture/modules.md#prelude`), by the level
@@ -28,14 +34,13 @@ const PRELUDE: &[(u8, &str)] = &[
 	(
 		1,
 		"Array BigInt Byte Bytes Capitalize DeepKeys Enum Error Errors Fields \
-		 Float Float32 Float64 GrowingArray GrowingMap GrowingSet Int8 Int16 \
-		 Int32 Int64 Int128 Keys Lowercase Map Math Never None Omit Optional \
-		 Parameters Partial Percentage Pick Range Record Required Return Set \
-		 Tuple Type UInt8 UInt16 UInt32 UInt64 UInt128 Union Uppercase Values \
-		 ArithmeticError DivisionByZero IndexError KeyNotFound ParseError \
-		 Utf8Error arguments",
+		 Float Float32 Float64 GrowingArray Int8 Int16 Int32 Int64 Int128 Keys \
+		 Lowercase Math Never None Omit Optional Parameters Partial Percentage \
+		 Pick Range Record Required Return Tuple Type UInt8 UInt16 UInt32 UInt64 \
+		 UInt128 Union Uppercase Values ArithmeticError DivisionByZero IndexError \
+		 KeyNotFound ParseError Utf8Error arguments",
 	),
-	(2, "std"),
+	(2, "GrowingMap GrowingSet Map Set std"),
 	(5, "Cancelled Task"),
 	(6, "Subscription"),
 	(
@@ -44,7 +49,7 @@ const PRELUDE: &[(u8, &str)] = &[
 	),
 ];
 
-fn prelude_level(name: &str) -> Option<u8> {
+pub fn prelude_level(name: &str) -> Option<u8> {
 	PRELUDE
 		.iter()
 		.find(|(_, names)| names.split_whitespace().any(|prelude| prelude == name))
@@ -59,6 +64,9 @@ pub fn check(tree: &TypedSyntaxTree, target: Target) -> Checked {
 		functions: Vec::new(),
 		top_level_values: Vec::new(),
 		depth: 0,
+		is_too_deep: false,
+		caller: None,
+		inferring: None,
 	};
 	let statements = match syntax::node(tree, tree.root) {
 		Node::Module { statements } => statements.as_slice(),
@@ -88,13 +96,6 @@ impl<'tree> Checker<'tree> {
 			.push(Diagnostic::warning(message, span).with_code(code));
 	}
 
-	pub fn error_count(&self) -> usize {
-		self.diagnostics
-			.iter()
-			.filter(|diagnostic| diagnostic.is_error())
-			.count()
-	}
-
 	pub fn later(&mut self, later: Later, span: SourceSpan) {
 		let Later { construct, level } = later;
 		self.error(
@@ -108,25 +109,35 @@ impl<'tree> Checker<'tree> {
 	/// `MAXIMUM_DEPTH`: the checker and every later stage walk it with plain recursion.
 	pub fn nested<T>(
 		&mut self,
-		body: &mut Body<'tree>,
 		span: SourceSpan,
 		levels: usize,
-		check: impl FnOnce(&mut Self, &mut Body<'tree>) -> Option<T>,
+		check: impl FnOnce(&mut Self) -> Option<T>,
 	) -> Option<T> {
-		if self.depth + levels > MAXIMUM_DEPTH {
-			self.error(
-				codes::DEPTH_LIMIT,
-				format!(
-					"This code nests deeper than {MAXIMUM_DEPTH} levels: split it into smaller parts"
-				),
-				span,
-			);
+		if !self.enter(levels, span) {
 			return None;
 		}
-		self.depth += levels;
-		let result = check(self, body);
+		let result = check(self);
 		self.depth -= levels;
 		result
+	}
+
+	/// Goes `levels` deeper, or reports once that the code is too deep.
+	pub fn enter(&mut self, levels: usize, span: SourceSpan) -> bool {
+		if self.depth + levels <= MAXIMUM_DEPTH {
+			self.depth += levels;
+			return true;
+		}
+		if !std::mem::replace(&mut self.is_too_deep, true) {
+			let advice = match self.inferring {
+				Some(name) => format!(", or write the result type of `{name}`"),
+				None => String::new(),
+			};
+			let message = format!(
+				"This code nests deeper than {MAXIMUM_DEPTH} levels: split it into smaller parts{advice}"
+			);
+			self.error(codes::DEPTH_LIMIT, message, span);
+		}
+		false
 	}
 
 	/// Whether the parser reported an error on this code: the checker reports nothing more.
@@ -200,9 +211,11 @@ impl<'tree> Checker<'tree> {
 			.map(|declaration| declaration.span());
 		let is_top_level = body.return_rule == crate::scopes::ReturnRule::TopLevel;
 		match (prelude_level(name), declaration) {
-			(Some(level), _) if level > 0 => {
-				self.later(later("this part of the prelude", level), span);
+			(Some(0), _) => {
+				let construct = "a name of the prelude used as a value (level 0 only calls `console.log` and `console.error`)";
+				self.later(later(construct, 2), span);
 			}
+			(Some(level), _) => self.later(later("this part of the prelude", level), span),
 			(_, Some(declaration)) if is_top_level && span.end <= declaration.start => {
 				self.later(
 					later("a top-level value used above its declaration", 2),
@@ -250,8 +263,8 @@ impl<'tree> Checker<'tree> {
 			}
 			_ => {
 				match prelude_level(name) {
-					Some(level) => self.later(later("this type", level), span),
-					None => self.error(
+					Some(level) if level > 0 => self.later(later("this type", level), span),
+					_ => self.error(
 						codes::UNKNOWN_TYPE,
 						format!("`{name}` is not a type: use `Integer`, `Boolean` or `String`"),
 						span,
@@ -262,12 +275,9 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// Reports the parameters and the local values never read, unless the body has an error:
-	/// then a use may be missing because of it.
-	pub fn report_unused(&mut self, body: &Body<'tree>, errors_before: usize) {
-		if self.error_count() > errors_before {
-			return;
-		}
+	/// Reports the parameters and the local values never read. Called only for a body checked
+	/// without error: in a body with one, a use may be missing because of it.
+	pub fn report_unused(&mut self, body: &Body<'tree>) {
 		for local in body.unused() {
 			let message = format!(
 				"`{}` is never used: remove it, or start its name with `_`",

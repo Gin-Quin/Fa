@@ -1,6 +1,6 @@
 //! Functions: their signatures, read before any body so that a function can be called above
-//! its declaration; the order of their bodies, callees first, so that an inferred result is
-//! known before its first call; and the calls.
+//! its declaration; their bodies, checked in order or earlier, when a call needs an inferred
+//! result; the calls; and the cycles of calls.
 
 use fa_parser::{Name, SourceSpan};
 
@@ -19,6 +19,9 @@ pub struct FunctionEntry<'tree> {
 	/// its calls report nothing more.
 	signature: Option<Signature<'tree>>,
 	result: ResultState,
+	is_checked: bool,
+	/// The functions that the body calls, dead code included.
+	callees: Vec<usize>,
 	/// The checked function, when its body has no error.
 	pub checked: Option<Function>,
 }
@@ -32,14 +35,16 @@ struct Signature<'tree> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ResultState {
 	Known(Type),
-	/// Given by the body, which is not checked yet.
+	/// Given by the body, which is not checked yet, or is being checked.
 	Pending,
 	/// The result can't be known: the error is already reported.
 	Failed,
 }
 
 impl<'tree> Checker<'tree> {
-	/// Reads every function of the file, then checks their bodies, each callee before its callers.
+	/// Reads every function of the file, then checks their bodies, then refuses the functions on
+	/// a cycle of calls without a written result type, even when another function of the cycle
+	/// has one: their result would depend on itself.
 	pub fn check_functions(&mut self, statements: &'tree [usize]) {
 		let mut declarations = Vec::new();
 		for &statement in statements {
@@ -54,14 +59,22 @@ impl<'tree> Checker<'tree> {
 		for (statement, name) in declarations {
 			self.read_function(statement, name);
 		}
-		let calls: Vec<Vec<usize>> = (0..self.functions.len())
-			.map(|function| self.calls(function))
-			.collect();
 		for function in 0..self.functions.len() {
-			self.refuse_unwritten_recursion(function, &calls);
-		}
-		for function in callees_first(&calls) {
 			self.check_function(function);
+		}
+		for function in 0..self.functions.len() {
+			let entry = &self.functions[function];
+			let is_written = entry
+				.signature
+				.as_ref()
+				.is_none_or(|signature| signature.is_result_written);
+			if !is_written && calls_itself(&self.functions, function) {
+				let message = format!(
+					"`{}` calls itself, directly or through other functions: write its result type, like `(…): Integer =>`",
+					entry.name
+				);
+				self.error(codes::RECURSION_WITHOUT_TYPE, message, entry.name_span);
+			}
 		}
 	}
 
@@ -88,6 +101,8 @@ impl<'tree> Checker<'tree> {
 			name_span: name.span(),
 			signature: signature.map(|(signature, _)| signature),
 			result,
+			is_checked: false,
+			callees: Vec::new(),
 			checked: None,
 		});
 	}
@@ -134,8 +149,8 @@ impl<'tree> Checker<'tree> {
 			Parameter::Typed {
 				name,
 				type_expression,
-			} => (name, type_expression),
-			Parameter::Untyped(name) => {
+			} => (name, Some(type_expression)),
+			Parameter::Untyped(name) if self.refused_name(name, true).is_none() => {
 				let text = self.text(name);
 				self.error(
 					codes::UNTYPED_PARAMETER,
@@ -144,6 +159,7 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
+			Parameter::Untyped(name) => (name, None),
 			Parameter::Later(later) => {
 				let span = self.span(index);
 				self.later(later, span);
@@ -152,7 +168,7 @@ impl<'tree> Checker<'tree> {
 			Parameter::Invalid => return None,
 		};
 		let text = self.text(name);
-		let value_type = self.written_type(type_expression, false);
+		let value_type = type_expression.and_then(|written| self.written_type(written, false));
 		if let Some(later) = self.refused_name(name, true) {
 			self.later(later, name.span());
 			return None;
@@ -168,48 +184,6 @@ impl<'tree> Checker<'tree> {
 		Some((name, text, value_type?))
 	}
 
-	/// The functions of the file that the body of `function` calls.
-	fn calls(&self, function: usize) -> Vec<usize> {
-		let Some(signature) = self
-			.functions
-			.get(function)
-			.and_then(|entry| entry.signature.as_ref())
-		else {
-			return Vec::new();
-		};
-		syntax::called_names(self.tree, signature.body)
-			.into_iter()
-			.filter_map(|name| self.function_named(self.text(name)))
-			.map(|function| function.0 as usize)
-			.collect()
-	}
-
-	/// A function on a cycle of calls needs a written result type, even when another function of
-	/// the cycle has one: its result would otherwise depend on itself.
-	fn refuse_unwritten_recursion(&mut self, function: usize, calls: &[Vec<usize>]) {
-		let Some(entry) = self.functions.get(function) else {
-			return;
-		};
-		let is_written = entry
-			.signature
-			.as_ref()
-			.is_none_or(|signature| signature.is_result_written);
-		if is_written || !reaches(calls, function, function) {
-			return;
-		}
-		let (name, span) = (entry.name, entry.name_span);
-		self.error(
-			codes::RECURSION_WITHOUT_TYPE,
-			format!(
-				"`{name}` calls itself, directly or through other functions: write its result type, like `(…): Integer =>`"
-			),
-			span,
-		);
-		if let Some(entry) = self.functions.get_mut(function) {
-			entry.result = ResultState::Failed;
-		}
-	}
-
 	pub fn function_named(&self, name: &str) -> Option<FunctionId> {
 		self.functions
 			.iter()
@@ -217,10 +191,15 @@ impl<'tree> Checker<'tree> {
 			.map(|position| FunctionId(position as u32))
 	}
 
+	/// Checks the body of a function once: in the order of the file, or earlier, when a call
+	/// needs its inferred result.
 	fn check_function(&mut self, function: usize) {
-		let Some(entry) = self.functions.get(function) else {
+		let Some(entry) = self.functions.get_mut(function) else {
 			return;
 		};
+		if std::mem::replace(&mut entry.is_checked, true) {
+			return;
+		}
 		let Some(signature) = &entry.signature else {
 			return;
 		};
@@ -237,7 +216,6 @@ impl<'tree> Checker<'tree> {
 			_ if is_block => (ReturnRule::NotWritten, Wants::Discard),
 			_ => (ReturnRule::NotWritten, Wants::Any),
 		};
-		let errors_before = self.error_count();
 		let mut body = Body::new(return_rule);
 		for &(name, text, value_type) in &parameters {
 			// the names are already checked: refused or repeated ones refuse the function
@@ -249,7 +227,9 @@ impl<'tree> Checker<'tree> {
 				None,
 			);
 		}
+		let caller = self.caller.replace(function);
 		let block = statements::function_body(self, &mut body, body_index, wants);
+		self.caller = caller;
 		let result = match (&block, result) {
 			(_, ResultState::Failed) | (None, _) => None,
 			(Some(block), ResultState::Known(expected)) => {
@@ -263,7 +243,9 @@ impl<'tree> Checker<'tree> {
 			}
 			(Some(block), ResultState::Pending) => self.inferred(&body, block.value_type),
 		};
-		self.report_unused(&body, errors_before);
+		if result.is_some() {
+			self.report_unused(&body);
+		}
 		let checked = block.zip(result).and_then(|(block, result)| {
 			let body = checked_body(body, block.block)?;
 			Some(Function {
@@ -321,21 +303,15 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let span = self.span(index);
 		let callee = self.callee(body, callee);
-		let parameters: Vec<Type> = match callee {
-			Some(Callee::Function(function)) => self
-				.functions
-				.get(function.0 as usize)
-				.and_then(|entry| entry.signature.as_ref())
-				.map(|signature| {
-					signature
-						.parameters
-						.iter()
-						.map(|(_, _, value_type)| *value_type)
-						.collect()
-				})
-				.unwrap_or_default(),
-			_ => Vec::new(),
+		let entry = match callee {
+			Some(Callee::Function(function)) => self.functions.get(function.0 as usize),
+			_ => None,
 		};
+		let signature = entry.and_then(|entry| entry.signature.as_ref());
+		let parameters: Vec<Type> = signature
+			.into_iter()
+			.flat_map(|signature| signature.parameters.iter().map(|parameter| parameter.2))
+			.collect();
 		let mut values = Some(Vec::with_capacity(arguments.len()));
 		let mut effects = Effects::NONE;
 		for (position, &argument) in arguments.iter().enumerate() {
@@ -406,6 +382,12 @@ impl<'tree> Checker<'tree> {
 					return None;
 				}
 				if let Some(function) = self.function_named(text) {
+					if let Some(caller) = self
+						.caller
+						.and_then(|caller| self.functions.get_mut(caller))
+					{
+						caller.callees.push(function.0 as usize);
+					}
 					return Some(Callee::Function(function));
 				}
 				self.unknown_name(body, text, span);
@@ -469,7 +451,7 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 	) -> Option<Type> {
 		let entry = self.functions.get(function.0 as usize)?;
-		let (name, result) = (entry.name, entry.result);
+		let (name, result, is_checked) = (entry.name, entry.result, entry.is_checked);
 		let parameters = &entry.signature.as_ref()?.parameters;
 		let count = parameters.len();
 		if let Some((_, missing, _)) = parameters.get(arguments.len()) {
@@ -486,53 +468,42 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		match result {
+		if result == ResultState::Pending && !is_checked {
+			// one level deeper: a chain of inferred functions nests like code
+			if !self.enter(1, span) {
+				return None;
+			}
+			let inferring = self.inferring.replace(name);
+			self.check_function(function.0 as usize);
+			self.inferring = inferring;
+			self.depth -= 1;
+		}
+		// a function being checked has no result yet: its call stays silent, and the cycle gets
+		// `EFF020` at the end
+		match self.functions.get(function.0 as usize)?.result {
 			ResultState::Known(result) => Some(result),
 			ResultState::Pending | ResultState::Failed => None,
 		}
 	}
 }
 
-/// Whether `target` can be reached from the callees of `start`.
-fn reaches(calls: &[Vec<usize>], start: usize, target: usize) -> bool {
-	let mut seen = vec![false; calls.len()];
-	let mut pending: Vec<usize> = calls.get(start).cloned().unwrap_or_default();
+/// Whether `start` reaches itself through its calls.
+fn calls_itself(functions: &[FunctionEntry], start: usize) -> bool {
+	let callees = |function: usize| {
+		functions
+			.get(function)
+			.map(|entry| entry.callees.as_slice())
+	};
+	let mut seen = vec![false; functions.len()];
+	let mut pending: Vec<usize> = callees(start).unwrap_or_default().to_vec();
 	while let Some(function) = pending.pop() {
-		if function == target {
+		if function == start {
 			return true;
 		}
 		if let Some(seen) = seen.get_mut(function).filter(|seen| !**seen) {
 			*seen = true;
-			pending.extend(calls.get(function).into_iter().flatten());
+			pending.extend(callees(function).into_iter().flatten());
 		}
 	}
 	false
-}
-
-/// Every function once, each after the functions it calls, except along a cycle.
-fn callees_first(calls: &[Vec<usize>]) -> Vec<usize> {
-	let mut order = Vec::with_capacity(calls.len());
-	let mut seen = vec![false; calls.len()];
-	for root in 0..calls.len() {
-		// each entry is a function and the position of its next callee to visit
-		let mut stack = vec![(root, 0)];
-		while let Some((function, next)) = stack.pop() {
-			if next == 0 {
-				match seen.get_mut(function) {
-					Some(seen) if !*seen => *seen = true,
-					_ => continue,
-				}
-			}
-			match calls.get(function).and_then(|callees| callees.get(next)) {
-				Some(&callee) => {
-					stack.push((function, next + 1));
-					if seen.get(callee) == Some(&false) {
-						stack.push((callee, 0));
-					}
-				}
-				None => order.push(function),
-			}
-		}
-	}
-	order
 }

@@ -1,0 +1,8 @@
+function divide = (): Void => {
+	return 1 / 2 -- error: E-LEVEL-1
+}
+function unknown = (): Void => {
+	return missing -- error: E-DECL-1
+}
+divide()
+unknown()

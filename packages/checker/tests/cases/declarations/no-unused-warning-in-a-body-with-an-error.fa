@@ -5,3 +5,7 @@ function add = () => {
 }
 console.log(half(2))
 add()
+function literal = (x: Integer) => {
+	1_ -- error: E-NUM-2
+}
+function again = (x: Integer) => again(1) -- error: EFF020

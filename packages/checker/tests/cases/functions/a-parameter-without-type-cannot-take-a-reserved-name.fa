@@ -1,0 +1,3 @@
+function method = (self) => 1 -- error: E-LEVEL-1
+function shadow = (Math) => 1 -- error: E-LEVEL-1
+function plain = (value) => 1 -- error: FN061

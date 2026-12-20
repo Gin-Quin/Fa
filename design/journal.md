@@ -250,3 +250,32 @@ What the slices taught:
 - **Landing in the order of arrival, one validation each.** Four engineers at a time worked side by side on the checker and the engines. Each branch was replayed on `main` and validated whole before the next; the conflicts were small because each task had been given the names of the others' files, and one line of lowering had to follow a change of the IR that landed between.
 
 The workspace passes 753 tests.
+
+## 2026-12-20 — Unions get names, and errors and arrays reach the engines
+
+Ten slices landed: the safe access `?.`, object spreads and `.=`, enumerations in the checker, unions by kind in the checker, named unions in the IR and then in the checker, errors in the IR and the engines, arrays in the IR and the engines, string literal types, and `//`, `%%` and `**` on floats.
+
+**Unions.** `String | Integer`, `"north" | "south"`, `type Shape = Union { Circle = { radius: Float }, Labelled = String, Point }`: written or inferred, narrowed by `is`, `==` and `when`, exhaustive without `else`.
+
+**Enumerations.** `type Color = Enum { red, green, blue }`, `.red` where the type is known, `Integer(color)`.
+
+**Objects.** `{ ...base, name = "Ada" }`, `point .= { x = 1, y = 2 }`, `user?.home?.city`.
+
+**Floats.** `7.5 // 2.0` is `3`, `7.5 %% 2.0` is `1.5`, `2.0 ** 10.0` is `1024`.
+
+**In the IR only, for now.** `throws`, `throw` and `do … catch`; `Array<Int53>`, `array(1, 2)`, `length(items)` and `items[index]`.
+
+What the slices taught:
+
+- **A named union is a union of members, so it had almost nothing of its own.** Each member is a type with its own kind, and the declaration names their union. Narrowing, coverage, joins and stores are those that `String | Integer` already had. What the slice wrote is what only a name brings: the declaration, the construction forms and the binding with `as`.
+- **An alternative with one value is one idea.** `none`, a string literal and a member without data are told apart by their value and tested by their position. The rule was written for `none`, generalized by the literal types, and the named unions joined it when the two branches were merged.
+- **An enumeration is an integer for the facts.** A member is an integer constant of the type of its enumeration. A `when` covers an enumeration as it covers a range of integers, with the set of values that existed.
+- **`?.` and `.=` gave the checked program nothing new.** A safe access is an `if` on `left == none`, with the test that `??` uses. An update is a `do` block of unnamed locals followed by assignments. The lowering did not change for either.
+- **Errors are three additions to the IR and no mark on a call.** A function has an error type, `throw` fails, `do … catch` handles the failures of its first block. A failure goes to the innermost handler or leaves the function, so `try` is what the checker asks of a call and the IR has no notion of it.
+- **An array is a record without fixed fields.** It took the constructors, the rule of stores, the sharing and the printing of records. Its own part is the item type, the length and the index step, which holds an operand and is always proven: an index that the checker cannot prove will be a test written by the lowering.
+- **The float quotient comes from the remainder.** `1.0 / 0.1` rounds up to `10`, while `0.1` goes 9 times into `1.0`. Computing `//` and `%%` together from the exact remainder, as for integers, keeps `(a // b) * b + a %% b` equal to `a` within rounding. A float power is the first result that two engines may round differently, because JavaScript engines do not agree with each other on it: the conformance programs use exact powers.
+- **Generated JavaScript runs under two engines before it lands.** A class declared after its first use passed under Bun and failed under Node. The failure constructor became a function declaration, which is hoisted, and every landing now runs its probes under Node too.
+- **A merge with many conflicts goes back to its engineer.** Two squashes met 12 and 7 files. The engineer who wrote the branch merged `main` into it, and made one design of the two works where a mechanical resolution would have kept two paths side by side.
+- **An engineer who checks the prompt against the documentation is right to stop.** One decision of a prompt contradicted the documentation of unions. The engineer said so with the line that contradicted it, and the prompt was wrong.
+
+The workspace passes 772 tests.

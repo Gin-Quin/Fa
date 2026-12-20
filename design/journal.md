@@ -62,3 +62,26 @@ Three things came out of the work and are now rules:
 Next come the bounds between two places (`i < n`), then `where`, `ensures` and `predicate` on the functions of a file.
 
 The workspace passes 683 tests.
+
+## 2026-12-20 — The facts are bounds between values
+
+The bounds between two places (`i < n`, `j == i + 1`) landed first with a closed set: every chain was stored as its last bound was learned. The first measure refused it. A body of 1,000 values, each another one plus a constant and each tested against a limit, took 40 seconds to check.
+
+The [storage that replaces it](checker.md#69-storage-and-cost) is the one the proposal asked for, and it made the rules shorter:
+
+- **A fact is a bound between two values, and a value never changes.** A place names a value plus a constant.
+- **A copy and an exact offset state nothing.** `let j = i + 1` makes `j` name the value of `i`, plus 1, and `i += 1` is the same rule.
+- **A write forgets nothing.** The place names another value, and what was known of the old one stays true for the places that still name it.
+- **A question searches** the chains of the bounds that the code stated. Nothing is stored for a pair that the code does not state.
+
+| Body, checked by a release build | Closed set | Stated bounds |
+| --- | --- | --- |
+| 1,000 related values, each tested | 39.8 s | 0.05 s |
+| 999 `assert a < b` in a chain | 7.8 s | 0.06 s |
+| 10,000 literals, each tested | 1.6 s | 3.5 s |
+
+One difference with the closed set is kept on purpose: where two paths meet, a relation that neither path states is not invented. After `if ready { a = 1; b = 1 } else { a = 2; b = 2 }`, nothing says that `a == b`.
+
+A literal condition is now decided by the facts like any other: `assert false` and a `while true` without `break` leave the code after them never reached, with no rule of their own.
+
+The workspace passes 709 tests.

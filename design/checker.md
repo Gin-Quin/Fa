@@ -595,6 +595,7 @@ The documentation is [numbers](../documentation/values/numbers.md#floats) and [a
 | --- | --- |
 | `0.5`, `1e6`, `-0.0`, `let x: Float64 = 2` | A `Float` constant |
 | `-x`, `x + 1`, `2 - x`, `x * y`, `x / y` on floats | A `Float`, with no overflow check |
+| `x // y`, `x %% y`, `x ** y`, `x // 0.0`, `2.0 ** -1` on floats | A `Float`, with no overflow check and no proof of the right operand |
 | `22 / 7` | `Float(22) / Float(7)` |
 | `0 < x <= 1` | A `Boolean`. The middle operand is read once |
 | `Float(count)` | The nearest `Float` to the integer |
@@ -610,17 +611,23 @@ The documentation is [numbers](../documentation/values/numbers.md#floats) and [a
 - **One type.** Both `Float` and `Float64` name it. Messages say `Float`. `Float32` keeps `E-LEVEL-1`.
 - **Literals.** A decimal with a point or exponent gives the nearest float. An integer literal adapts exactly at a written type, parameter, result, arithmetic operand or comparison operand. A literal that overflows or an inexact adaptation gets `E-NUM-8`. A float literal never adapts to an integer.
 - **Two kinds.** Mixing kinds in arithmetic or a comparison gets `E-NUM-11` with the conversion to write, like `Float(count) * ratio`.
-- **Operations.** Accept the operations above and their compound assignments. Division never throws, even at zero. Integer `/=` gets `E-TYPE-1` because the quotient is a float. Float `//`, `%%` and `**` keep `E-LEVEL-1`.
+- **Operations.** Accept the operations above and their compound assignments. Division never throws, even at zero. Integer `/=` gets `E-TYPE-1` because the quotient is a float.
 - **Comparisons.** All six follow IEEE 754. A chain is the `and` of its links. No branch, loop, `assert` or saved test learns a float bound or decides a float comparison. Comparing floats in a clause or predicate gets `E-CONTRACT-2`.
 - **Conversion.** A type of the prelude can name a conversion with one argument. Only `Float` is callable so far. It rounds an integer and leaves a float unchanged.
 - **Printing.** Both console calls and templates give the [text of the IR](intermediate-representation.md#25-values), including `0` for both zeros. A string plus a float gets `E-STR-7`.
 - **Other uses.** Ranges and `for` still take integers. A float has no range, constant member or method at this slice.
 
+**Decided by Fable on 2026-12-20, for floor division, remainder and power.**
+
+- **Two floats** (an integer literal beside a float adapts, as for `*`) give a `Float` for `//`, `%%` and `**` and for `//=`, `%%=`, `**=`, by the path of the float `+` and `*`: no overflow, no interval, no proof of the right operand. `prove_operand` is the rule of the integers, so `7.5 // 0.0` and `2.0 ** -1.0` are accepted. The one refusal that existed for these operators on floats is removed; no path is added.
+- **An integer beside a float** keeps `E-NUM-11` with the conversion to write, and `count //= 2.5` on an integer too. Two integers keep every rule of [section 5.12](#512-integer-division-remainder-and-power).
+- **The values** are those of the [IR](intermediate-representation.md#25-values): the quotient and the remainder by the rule of the integers, the power of the platform.
+
 **Decided while building it.** The alias `Float64` names the same conversion. A conversion checks its argument as an operand, so an integer it converts must fit the target's `Integer`. A literal adapts after its operands are checked, never by reading ahead: the first version checked the operand after a leading literal before the literal, and had to save and restore the facts of a chain around it.
 
 **Known limits.** Beside a float operand, an integer literal beyond the range of `Integer` on the target (2^53 on JavaScript) is refused as an integer (`E-NUM-19`, `E-NUM-7`) where the documentation lets it adapt: `ratio * 9007199254740992` is written `ratio * 9007199254740992.0`.
 
-**Still missing.** `Float32`, float floor division, remainder and power, constants like `Float.maxValue` and methods like `isNaN()` (slice 6c).
+**Still missing.** `Float32` (slice 6c2), constants like `Float.maxValue` and methods like `isNaN()` (slice 6c3).
 
 ### 5.15 Optionals
 

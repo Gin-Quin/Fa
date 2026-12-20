@@ -8,11 +8,12 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 14] = [
+pub const NAMES: [&str; 15] = [
 	"$add",
 	"$subtract",
 	"$multiply",
 	"$negate",
+	"$floorDivide",
 	"$floorRemainder",
 	"$power",
 	"$check",
@@ -85,6 +86,22 @@ pub const FAILURE_CLASS: &str = "function $Failure(value) {
 }
 ";
 
+// The floor quotient of two floats, computed from the remainder as `$floorRemainder` computes it,
+// so that the quotient times the divisor plus the remainder gives the dividend back within
+// rounding. `Math.floor(left / right)` would not: `1 / 0.1` rounds up to 10, while 0.1 goes 9
+// times into 1. The last test rounds a quotient left a hair beside its integer. The integer
+// quotient stays an inline `Math.floor(left / right) + 0`, exact for integers only.
+const FLOOR_DIVIDE: &str = "function $floorDivide(left, right) {
+	const remainder = left % right;
+	let quotient = (left - remainder) / right;
+	if (remainder !== 0 && (remainder < 0) !== (right < 0)) {
+		quotient -= 1;
+	}
+	const floor = Math.floor(quotient);
+	return quotient - floor > 0.5 ? floor + 1 : floor;
+}
+";
+
 // JavaScript gives the remainder the sign of the dividend. Adding the divisor
 // only for opposite signs keeps the sum safe. Adding zero removes negative zero.
 const FLOOR_REMAINDER: &str = "function $floorRemainder(left, right) {
@@ -138,6 +155,7 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 			"BigInt(left) * BigInt(right)",
 		),
 		Helper::Negate => ("value", "0 - value", "-BigInt(value)"),
+		Helper::FloorDivide => return FLOOR_DIVIDE.to_string(),
 		Helper::FloorRemainder => return FLOOR_REMAINDER.to_string(),
 		Helper::Power => return POWER.to_string(),
 		Helper::Quote => return QUOTE.to_string(),

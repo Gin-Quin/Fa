@@ -165,8 +165,8 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Tag | `tag(Shape.Circle, %0)`, `tag(Shape.Labelled, "north")`, `tag(Shape.Point)` | One operand for a member with data, zero otherwise | The destination alternative with this tag |
 | Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers or two floats | The kind of the operands |
 | Divide | `divide(a, b)` | Two floats | Float64 |
-| Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers, `b != 0` | Integer |
-| Power | `power(a, b)` | Two integers, `b >= 0` | Integer |
+| Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers with `b != 0`, or two floats | The kind of the operands |
+| Power | `power(a, b)` | Two integers with `b >= 0`, or two floats | The kind of the operands |
 | Negate | `negate(a)` | An integer or a float | The kind of the operand |
 | To float | `to_float(a)` | An integer | Float64 |
 | Not | `not(a)` | A Boolean | Boolean |
@@ -203,6 +203,27 @@ A value is one operation. It is the right side of a declaration or of an assignm
 The [checker](checker.md#512-integer-division-remainder-and-power) promises the right operand meets the condition in the table, with or without `or stop`. The validator rejects a constant that breaks it under `OperandTypes`. The interpreter verifies the value and reports a broken promise as an internal error (`zero divisor` or `negative exponent`, status 70).
 
 **Float arithmetic** rounds each operation separately to the nearest binary64 value, with ties to even. A multiply followed by an add has two roundings. Overflow gives an infinity. Division by zero gives a signed infinity or NaN, including `1.0 / -0.0` giving `-Infinity` and `0.0 / 0.0` giving `NaN`. No float operation takes `or stop`. For `/` on integers the lowering applies `to_float` to each operand before `divide`. The conversion rounds to nearest with ties to even and is exact throughout `Int53`.
+
+**Float floor division and remainder** follow the rule of the integers and are computed together, by this exact sequence of binary64 operations, `%` being the exact remainder of the truncated division (C's `fmod`, Rust's and JavaScript's `%`):
+
+```
+remainder = left % right
+quotient = (left - remainder) / right
+if remainder != 0 and (remainder < 0) != (right < 0):
+    remainder = remainder + right
+    quotient = quotient - 1
+else:
+    remainder = remainder + 0
+floor = floor(quotient)
+if quotient - floor > 0.5:
+    floor = floor + 1
+```
+
+`floor_divide` gives `floor` and `floor_remainder` gives `remainder`. The quotient comes from the remainder, not from `floor(left / right)`: `1.0 / 0.1` rounds up to `10.0`, while `0.1` goes 9 times into `1.0` and leaves `0.09999999999999995`. So `floor_divide(1.0, 0.1)` is `9.0`, and the quotient times the divisor plus the remainder gives the dividend back within rounding. The last two lines round a quotient that the subtraction and the division left a hair beside its integer. A zero divisor, an infinite dividend or a NaN operand gives NaN for both, by the operations themselves; `floor_divide(-1.0, Infinity)` is `-1.0` and its remainder `Infinity`. A zero remainder is the positive zero, as for integers. A zero quotient keeps the sign these operations give. The right operand has no condition, as a constant too.
+
+**Float power** is the power of ECMAScript (`Math.pow`). It differs from C's `pow` in two cases, which give NaN: a NaN exponent, even for a base of 1, and a base of 1 or -1 with an infinite exponent. An exponent of zero gives 1 for every base, NaN included.
+
+**The elementary functions are the platform's.** Power today, and later the exponential, the logarithm and trigonometry, take the function of the engine, and the rounding of an inexact result may differ between engines: JavaScript engines themselves do not agree on an inexact power, so no rule here can make two engines agree. The conformance programs use powers whose result is exact (`2.0 ** 10.0`, `0.5 ** 3.0`, `2.0 ** -1.0`, `4.0 ** 0.5`, `10.0 ** 2.0`) and the special cases. Decided by Fable on 2026-12-20.
 
 **Float comparisons** follow IEEE 754. The two zeros compare equal. With either operand NaN, only `not_equal` is true.
 
@@ -458,7 +479,7 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 1 | **Places** already cover locals, record fields and array items on both sides of an assignment. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Array methods, literal types, unions with several object alternatives. **Failure** ([done](#34-failures)): a function has an error type, `throw` fails, `do … catch` handles the failures of its first block; next come operations that throw (division, index). Labeled blocks, for `for`. Default arguments as functions the caller calls. |
+| 1 | **Places** already cover locals, record fields and array items on both sides of an assignment. `Float32`, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Array methods, literal types, unions with several object alternatives. **Failure** ([done](#34-failures)): a function has an error type, `throw` fails, `do … catch` handles the failures of its first block; next come operations that throw (division, index). Labeled blocks, for `for`. Default arguments as functions the caller calls. |
 | 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
@@ -490,7 +511,9 @@ Decided by Fable on 2026-12-20.
 
 - **One float type for now.** `Float64` has the same precision on every target.
 - **Constants compare by bits.** One NaN and two zeros make the text form round-trip exactly.
-- **Operand types select arithmetic.** Only `divide` and `to_float` need new operations. The existing arithmetic, comparison and text operations follow [the table](#25-values).
+- **Operand types select arithmetic.** Only `divide` and `to_float` need new operations. The existing arithmetic, comparison and text operations follow [the table](#25-values), `floor_divide`, `floor_remainder` and `power` included: on floats they take no `or stop` and their right operand has no condition.
+- **Float floor division follows the integers.** The quotient comes from the remainder by [one sequence of binary64 operations](#25-values) that both engines run, so they give the same bits.
+- **Power comes from the platform.** It follows ECMAScript, and the rounding of an inexact power may differ between engines, as for every elementary function.
 - **One printed form.** The console and `to_text` use the decimal that JavaScript gives.
 - **A JavaScript float is a number.** Its sign of zero survives every operation according to IEEE 754. See [JavaScript output](javascript-output.md#floats).
 - **The interpreter keeps integers exact.** A separate float value leaves the integer checks and their promises intact.

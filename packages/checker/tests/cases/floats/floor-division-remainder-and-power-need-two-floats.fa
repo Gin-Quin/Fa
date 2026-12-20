@@ -1,0 +1,8 @@
+let count = 3
+let ratio = 0.5
+let quotient = ratio // count -- error: E-NUM-11
+let remainder = count %% ratio -- error: E-NUM-11
+let power = ratio ** count -- error: E-NUM-11
+mutable total = 10
+total //= 2.5 -- error: E-NUM-11
+let single: Float32 = 1.0 -- error: E-LEVEL-1

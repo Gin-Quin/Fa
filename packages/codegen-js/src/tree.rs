@@ -143,6 +143,8 @@ pub enum Callee {
 	String,
 	IsArray,
 	Floor,
+	/// `Math.pow`, the power of two floats.
+	Power,
 }
 
 /// The helper functions written at the end of the module.
@@ -152,6 +154,7 @@ pub enum Helper {
 	Subtract,
 	Multiply,
 	Negate,
+	FloorDivide,
 	FloorRemainder,
 	Power,
 	Check,
@@ -161,7 +164,10 @@ pub enum Helper {
 
 impl Helper {
 	pub fn checks_result(self) -> bool {
-		!matches!(self, Self::FloorRemainder | Self::Power | Self::Quote)
+		!matches!(
+			self,
+			Self::FloorDivide | Self::FloorRemainder | Self::Power | Self::Quote
+		)
 	}
 }
 
@@ -434,7 +440,7 @@ impl Expression {
 	pub fn is_seen_call(&self) -> bool {
 		match self {
 			Expression::Call { callee, .. } => match callee {
-				Callee::String | Callee::IsArray | Callee::Floor => false,
+				Callee::String | Callee::IsArray | Callee::Floor | Callee::Power => false,
 				Callee::Helper { helper, .. } => helper.checks_result(),
 				_ => true,
 			},

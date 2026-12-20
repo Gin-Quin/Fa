@@ -1,0 +1,68 @@
+-- prints: 3 1.5 7.5
+-- prints: -4 0.5 -7.5
+-- prints: -4 -0.5 7.5
+-- prints: 3 -1.5 -7.5
+-- prints: 9 0.09999999999999995 1
+-- prints: 2 0.09999999999999998 0.3
+-- prints: 3.3333333333333335e+299 0 1e+300
+-- prints: -1 1 0
+-- prints: -1 -1 0
+-- prints: NaN NaN NaN
+-- prints: NaN NaN NaN
+-- prints: -1 Infinity NaN
+-- prints: -1 -Infinity NaN
+-- prints: 0 1 NaN
+-- prints: NaN NaN NaN
+-- prints: NaN NaN NaN
+-- prints: Infinity Infinity
+-- prints: Infinity Infinity
+-- prints: -Infinity Infinity
+-- prints: -0.5 Infinity
+-- prints: -0.5 Infinity
+-- prints: 3 NaN
+file "floats.fa"
+entry main
+
+function show(left: Float64, right: Float64): Void {
+	local quotient: Float64 = floor_divide(left, right)
+	local remainder: Float64 = floor_remainder(left, right)
+	local %0: Float64 = multiply(quotient, right)
+	local rebuilt: Float64 = add(%0, remainder)
+	call console.log(quotient, remainder, rebuilt)
+}
+
+function signs(left: Float64, right: Float64): Void {
+	local %0: Float64 = floor_divide(left, right)
+	local quotient: Float64 = divide(1.0, %0)
+	local %1: Float64 = floor_remainder(left, right)
+	local remainder: Float64 = divide(1.0, %1)
+	call console.log(quotient, remainder)
+}
+
+function main(): Void {
+	call show(7.5, 2.0)
+	call show(-7.5, 2.0)
+	call show(7.5, -2.0)
+	call show(-7.5, -2.0)
+	call show(1.0, 0.1)
+	call show(0.3, 0.1)
+	call show(1e300, 3.0)
+	call show(-1e-20, 1.0)
+	call show(1e-20, -1.0)
+	call show(1.0, 0.0)
+	call show(Infinity, 2.0)
+	call show(-1.0, Infinity)
+	call show(1.0, -Infinity)
+	call show(1.0, Infinity)
+	call show(NaN, 2.0)
+	call show(2.0, NaN)
+	call signs(0.0, 2.0)
+	call signs(-0.0, 2.0)
+	call signs(0.0, -2.0)
+	call signs(-6.0, 3.0)
+	call signs(6.0, -3.0)
+	local ratio: Float64 = 7.5
+	local whole: Float64 = floor_divide(ratio, 2.0)
+	local rest: Float64 = floor_remainder(ratio, 0.0)
+	call console.log(whole, rest)
+}

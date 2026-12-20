@@ -1,0 +1,14 @@
+let infinity = 1.0 / 0.0
+let nan = 0.0 / 0.0
+console.log(2.0 ** 10.0, 0.5 ** 3.0, 2.0 ** -1.0, 4.0 ** 0.5, 10.0 ** 2.0, -2.0 ** 3.0)
+-- prints: 1024 0.125 0.5 2 100 -8
+console.log(1.0 ** nan, -1.0 ** infinity, 1.0 ** -infinity, nan ** 0.0, nan ** -0.0, nan ** 1.0)
+-- prints: NaN NaN NaN 1 1 NaN
+console.log(0.0 ** -1.0, -0.0 ** -1.0, -0.0 ** -2.0, 0.0 ** 0.0, -8.0 ** (1.0 / 3.0))
+-- prints: Infinity -Infinity Infinity 1 NaN
+console.log(infinity ** -1.0, -infinity ** 3.0, 0.5 ** infinity, 2.0 ** -infinity, 16 ** 0.25)
+-- prints: 0 -Infinity 0 0 2
+mutable value = 3.0
+value **= 2
+console.log(value, value ** 0.5, 0.5 ** -2)
+-- prints: 9 3 4

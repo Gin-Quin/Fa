@@ -94,6 +94,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Integer `multiply` without check | `a * b + 0` |
 | Integer `negate` without check | `0 - a` |
 | Float `multiply`, `divide`, `negate` | `a * b`, `a / b`, `-a` |
+| Float `floor_divide`, `floor_remainder`, `power` | `$floorDivide(a, b)`, `$floorRemainder(a, b)`, `Math.pow(a, b)` |
 | `to_float` | `a` (every supported integer is already an exact number) |
 | `local color: Enum { red, green } = 1` | `const color = 1;` |
 | `is(value, Enum { red, green })` | `typeof value === "number"` |
@@ -188,6 +189,22 @@ function $quote(text) {
 **An integer is never `-0`.** An integer product, floor quotient or remainder loses its negative zero with `+ 0`. Integer negation uses `0 - a`.
 
 **A float keeps its sign of zero.** Float arithmetic and comparisons use the JavaScript operators directly. A negative operand of unary minus takes parentheses, as in `-(-0.0)`.
+
+**A float floor quotient comes from the remainder.** `$floorDivide` runs the same binary64 operations as the interpreter ([float arithmetic](intermediate-representation.md#25-values)), so both engines give the same bits. `$floorRemainder` serves both kinds as it is, since it already adds zero to a zero remainder. The integer quotient keeps its inline `Math.floor(a / b) + 0`, which is exact for integers and wrong for floats: `1.0 / 0.1` rounds up to `10`, while `0.1` goes 9 times into `1.0`.
+
+```js
+function $floorDivide(left, right) {
+	const remainder = left % right;
+	let quotient = (left - remainder) / right;
+	if (remainder !== 0 && (remainder < 0) !== (right < 0)) {
+		quotient -= 1;
+	}
+	const floor = Math.floor(quotient);
+	return quotient - floor > 0.5 ? floor + 1 : floor;
+}
+```
+
+**A float power is `Math.pow(a, b)`**, chosen over the operator `**`, which JavaScript refuses after a unary minus. Its rounding is the engine's: see [float arithmetic](intermediate-representation.md#25-values).
 
 **Strings compare like in the IR.** `<` on two JavaScript strings compares UTF-16 code units.
 
@@ -372,6 +389,8 @@ A local of the source keeps its declaration, read or not: only the temporaries o
 Decided by Fable on 2026-12-20.
 
 JavaScript numbers implement `Float64` directly. Only integer operations normalize zero. For floats, `1.0 / -0.0` must give `-Infinity`, so the console converts the value to text at the point of printing.
+
+Decided by Fable on 2026-12-20: the float floor quotient is one helper, `$floorDivide`, with the operations of the interpreter; the remainder is the existing `$floorRemainder`; the power is `Math.pow`.
 
 ### Optionals
 

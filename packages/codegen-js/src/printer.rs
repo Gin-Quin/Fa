@@ -494,6 +494,7 @@ impl<'program> Printer<'program> {
 			Callee::String => "String",
 			Callee::IsArray => "Array.isArray",
 			Callee::Floor => "Math.floor",
+			Callee::Power => "Math.pow",
 		};
 		let arguments: Vec<String> = arguments
 			.iter()

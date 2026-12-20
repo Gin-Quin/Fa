@@ -33,7 +33,9 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 5b | `Never`: as a written type, a call that never returns, a jump used as an operand (`1 + return`) | `Never` as a result type: a call of it ends its path | Landed on 2026-12-20 ([section 5.13](../checker.md#513-never)): `Never` as the result of a function, written or given by a body that is an expression, and its calls. A jump or a call used as an operand keeps `E-LEVEL-1` |
 | 6a | `Float` in the IR and the engines | `Float64`, float constants, `divide` and `to_float` | Landed on 2026-12-20 |
 | 6b | `Float` in the checker and the lowering: literals, `+ - * /`, comparisons, `Float(integer)`, printing | Nothing | Landed on 2026-12-20 ([section 5.14](../checker.md#514-floats)) |
-| 6c | `Float32`, float `//` `%%` `**`, constants and methods of floats | `Float32` and further float operations | |
+| 6c1 | Float `//` `%%` `**` and their compound assignments | Nothing new: `floor_divide`, `floor_remainder` and `power` take two floats | Done on 2026-12-20 ([float arithmetic](../intermediate-representation.md#25-values), [section 5.14](../checker.md#514-floats)): the quotient comes from the remainder in both engines, the power is the platform's |
+| 6c2 | `Float32` | `Float32` | |
+| 6c3 | Constants and methods of floats: `Float.infinity`, `Float.nan`, `Float.maxValue`, `isNaN()`, `floor()` | Further float operations | |
 | 7 | Integer `//`, `%%`, `**` with a proven divisor and exponent | Three operations with `or stop` | Landed on 2026-12-20 ([section 5.12](../checker.md#512-integer-division-remainder-and-power)) |
 | 8a | Optionals in the IR and the engines | `None`, `T?`, the constant `none`, `equal` with `none` | Landed on 2026-12-20 ([section 2.3](../intermediate-representation.md#23-types)) |
 | 8b | Optionals in the checker and the lowering, without narrowing: `T?`, `Optional<T>`, `none`, what goes where, the type of two branches, `==`, `is none`, printing | Nothing | Landed on 2026-12-20 ([section 5.15](../checker.md#515-optionals)) |
@@ -83,7 +85,7 @@ The documentation leaves these open. Each one blocks the slice named, not the on
 | --- | --- |
 | Is the loop variable of a range a ranged type or an `Integer` with a fact? [Decided](../checker.md#510-for-over-a-range) on 2026-12-20. An immutable `Integer` with bounds in the facts. | — |
 | The text of the other stops of this level. [Decided for slice 4](../checker.md#510-for-over-a-range) on 2026-12-20. An open range uses the ordinary integer overflow stop. [Decided for slice 7](../checker.md#512-integer-division-remainder-and-power) on 2026-12-20. Division, remainder and power use the same stop. | — |
-| Are the methods of built-in types (`push`, `toString()`, `isNaN()`, `wrappingAdd`) level 1, when methods are level 2? | 6c, 16, 17b, 20, 22 |
+| Are the methods of built-in types (`push`, `toString()`, `isNaN()`, `wrappingAdd`) level 1, when methods are level 2? | 6c3, 16, 17b, 20, 22 |
 | Where do `do`, `loop` as a value, `is in`, string operations, `BigInt` and `Percentage` belong? The level table does not name them. | 5, 22, 27 |
 | How does an error that leaves the program print? [Decided](../intermediate-representation.md#34-failures) on 2026-12-20. `error: ` and the text `to_text` gives the error, then the status 1. | — |
 | How do built-in errors print? [Named union members](../intermediate-representation.md#tagged-types) print their tag and data. [Enumeration members](../intermediate-representation.md#enumerations) print their names. | 16 |

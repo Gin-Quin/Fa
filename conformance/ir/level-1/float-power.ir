@@ -1,0 +1,52 @@
+-- prints: 1024
+-- prints: 0.125
+-- prints: 0.5
+-- prints: 2
+-- prints: 100
+-- prints: -8
+-- prints: NaN
+-- prints: NaN
+-- prints: NaN
+-- prints: 1
+-- prints: 1
+-- prints: Infinity
+-- prints: -Infinity
+-- prints: Infinity
+-- prints: NaN
+-- prints: 0
+-- prints: -Infinity
+-- prints: 0
+-- prints: 0
+-- prints: 0.5 0.25
+file "floats.fa"
+entry main
+
+function show(base: Float64, exponent: Float64): Void {
+	local result: Float64 = power(base, exponent)
+	call console.log(result)
+}
+
+function main(): Void {
+	call show(2.0, 10.0)
+	call show(0.5, 3.0)
+	call show(2.0, -1.0)
+	call show(4.0, 0.5)
+	call show(10.0, 2.0)
+	call show(-2.0, 3.0)
+	call show(1.0, NaN)
+	call show(-1.0, Infinity)
+	call show(1.0, -Infinity)
+	call show(NaN, 0.0)
+	call show(NaN, -0.0)
+	call show(0.0, -1.0)
+	call show(-0.0, -1.0)
+	call show(-0.0, -2.0)
+	call show(-8.0, 0.3333333333333333)
+	call show(Infinity, -1.0)
+	call show(-Infinity, 3.0)
+	call show(0.5, Infinity)
+	call show(2.0, -Infinity)
+	local half: Float64 = power(0.25, 0.5)
+	local inverse: Float64 = power(2.0, -2.0)
+	call console.log(half, inverse)
+}

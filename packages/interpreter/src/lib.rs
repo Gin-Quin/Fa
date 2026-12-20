@@ -704,6 +704,13 @@ impl<'run> Frame<'run, '_> {
 					(Subtract, Float64(left), Float64(right)) => Float64(left - right),
 					(Multiply, Float64(left), Float64(right)) => Float64(left * right),
 					(Divide, Float64(left), Float64(right)) => Float64(left / right),
+					(FloorDivide, Float64(left), Float64(right)) => {
+						Float64(float_floor_division(left, right).0)
+					}
+					(FloorRemainder, Float64(left), Float64(right)) => {
+						Float64(float_floor_division(left, right).1)
+					}
+					(Power, Float64(left), Float64(right)) => Float64(float_power(left, right)),
 					(_, Integer(left, _), Integer(right, _)) => {
 						let result = self.integer_operation(*operator, left, right, overflow)?;
 						self.integer_result(target, result, overflow)?
@@ -788,6 +795,36 @@ fn floor_divide(number: i128, divisor: i128) -> i128 {
 	} else {
 		number.div_euclid(divisor)
 	}
+}
+
+/// The floor quotient and the floor remainder of two floats, by the same binary64 operations as
+/// the JavaScript helpers `$floorDivide` and `$floorRemainder`. The quotient comes from the
+/// remainder, so that the quotient times the divisor plus the remainder gives the dividend back
+/// within rounding; it is then rounded to the integer the subtraction and division left it beside.
+fn float_floor_division(left: f64, right: f64) -> (f64, f64) {
+	let mut remainder = left % right;
+	let mut quotient = (left - remainder) / right;
+	if remainder != 0.0 && (remainder < 0.0) != (right < 0.0) {
+		remainder += right;
+		quotient -= 1.0;
+	} else {
+		// A zero remainder is the positive zero.
+		remainder += 0.0;
+	}
+	let mut floor = quotient.floor();
+	if quotient - floor > 0.5 {
+		floor += 1.0;
+	}
+	(floor, remainder)
+}
+
+/// The power of ECMAScript, which differs from C's `pow` when the exponent is NaN or when the base
+/// is ±1 and the exponent infinite: both give NaN.
+fn float_power(base: f64, exponent: f64) -> f64 {
+	if exponent.is_nan() || (base.abs() == 1.0 && exponent.is_infinite()) {
+		return f64::NAN;
+	}
+	base.powf(exponent)
 }
 
 fn boolean(value: &Datum) -> bool {

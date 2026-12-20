@@ -10,4 +10,7 @@ function main(): Void {
 	local Infinity: Float64 = divide(large, 0.0)
 	local NaN: Float64 = subtract(@Infinity, Infinity)
 	call console.log(@NaN, NaN)
+	local quotient: Float64 = floor_divide(fraction, 0.0)
+	local remainder: Float64 = floor_remainder(-7.5, fraction)
+	local inverse: Float64 = power(2.0, -1.0)
 }

@@ -261,7 +261,9 @@ impl Validator<'_, '_> {
 		let (left, right) = (left.as_ref(), right.as_ref());
 		let floats = both(left, right, &Type::Float64);
 		let (valid, output) = match operator {
-			Add | Subtract | Multiply if [left, right].contains(&Some(&Type::Float64)) => {
+			Add | Subtract | Multiply | FloorDivide | FloorRemainder | Power
+				if [left, right].contains(&Some(&Type::Float64)) =>
+			{
 				(floats, Output::Exact(Type::Float64))
 			}
 			Add | Subtract | Multiply | FloorDivide | FloorRemainder | Power => {

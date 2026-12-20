@@ -1,6 +1,3 @@
 let single: Float32 = 1.0 -- error: E-LEVEL-1
 let maximum = Float.maxValue -- error: E-LEVEL-1
 let test = 1.0.isNaN() -- error: E-LEVEL-1
-let quotient = 1.5 // 0 -- error: E-LEVEL-1
-let remainder = 1 %% 0.5 -- error: E-LEVEL-1
-let power = 2.0 ** -1.0 -- error: E-LEVEL-1

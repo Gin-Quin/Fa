@@ -394,19 +394,27 @@ impl<'program> Translator<'program> {
 		left: Expression,
 		right: Expression,
 	) -> Expression {
+		let float = target.alternatives().contains(&Type::Float64);
 		let operator = match operator {
 			BinaryOperator::Add => Operator::Add,
 			BinaryOperator::Subtract => Operator::Subtract,
 			BinaryOperator::Divide => Operator::Divide,
-			BinaryOperator::Multiply if target.alternatives().contains(&Type::Float64) => {
-				Operator::Multiply
-			}
+			BinaryOperator::Multiply if float => Operator::Multiply,
 			// Only integer products lose the sign of zero.
 			BinaryOperator::Multiply => {
 				let product = Expression::binary(Operator::Multiply, left, right);
 				return Expression::binary(Operator::Add, product, Expression::Integer(0));
 			}
+			BinaryOperator::Power if float => {
+				return Expression::Call {
+					callee: tree::Callee::Power,
+					arguments: vec![left, right],
+				};
+			}
 			BinaryOperator::Power => return helper_call(Helper::Power, vec![left, right], false),
+			BinaryOperator::FloorDivide if float => {
+				return helper_call(Helper::FloorDivide, vec![left, right], false);
+			}
 			// A nonintegral a/b is at least 1/|b| from an integer. Rounding
 			// errs by at most |a/b| / 2^53, strictly less. Add 0 to remove -0.
 			BinaryOperator::FloorDivide => {

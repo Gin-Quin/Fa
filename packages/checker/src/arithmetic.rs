@@ -12,7 +12,6 @@ use crate::codes;
 use crate::facts::{Condition, Origin, Proof, Side};
 use crate::intervals::{self, Interval, Verdict};
 use crate::scopes::{Body, OffsetRule};
-use crate::syntax::later;
 use crate::values::{Value, Wants, known};
 
 /// The range of the base type of the operands of an arithmetic expression, or `None` when they
@@ -328,8 +327,7 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			(Type::Integer(_), Type::Integer(_), Divide)
-			| (Type::Float, Type::Float, Add | Subtract | Multiply | Divide) => {
+			(Type::Integer(_), Type::Integer(_), Divide) | (Type::Float, Type::Float, _) => {
 				left = left.into_float();
 				right = right.into_float();
 				(Type::Float, Overflow::Impossible, None, None)
@@ -338,13 +336,6 @@ impl<'tree> Checker<'tree> {
 				let (destination, overflow, interval, origin) =
 					self.integer_arithmetic(body, operator, &left, &right, wants, span)?;
 				(Type::Integer(destination), overflow, Some(interval), origin)
-			}
-			(Type::Float, Type::Float, _) => {
-				self.later(
-					later("floor division, remainder or power on floats", 1),
-					span,
-				);
-				return None;
 			}
 			_ if left_type.is_number() && right_type.is_number() => {
 				self.mixed_numbers(&left, operator.symbol(), &right);

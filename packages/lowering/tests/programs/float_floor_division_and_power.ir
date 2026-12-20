@@ -1,0 +1,16 @@
+file "float_floor_division_and_power.fa"
+entry %entry
+
+function measure(ratio: Float64, step: Float64, base: Float64): Float64 {
+	local total: Float64 = floor_divide(ratio, 2.0)
+	local %0: Float64 = floor_remainder(ratio, step)
+	total = add(total, %0)
+	local %1: Float64 = power(base, 0.5)
+	total = power(total, %1)
+	return total
+}
+
+function %entry(): Void {
+	local %0: Float64 = call measure(7.5, 2.0, 4.0)
+	call console.log(%0)
+}

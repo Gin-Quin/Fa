@@ -19,7 +19,7 @@ function loadScore = (): Integer throws ApiError requires session: Session => {
 
 The compiler is being rebuilt from a clean base, one language level at a time. Each step lands with its tests before the next one starts. The [compiler architecture](design/compiler-architecture.md) describes the pipeline and where the rebuild stands.
 
-The parser, the formatter and the documentation are in place. The documentation describes the language as designed: most of it cannot run yet. The previous implementation remains in the history of this repository, up to commit `bdd0f5c22`.
+The parser, the formatter and the documentation are in place. The first language level runs: integers, booleans, strings, functions, conditions and loops, with `console.log`. Try it with `cargo run -p fa -- run hello.fa`. The documentation describes the language as designed: most of it cannot run yet. The previous implementation remains in the history of this repository, up to commit `bdd0f5c22`.
 
 ## Built for AI agents
 

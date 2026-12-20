@@ -61,7 +61,7 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 
 | Level | Content | State |
 | --- | --- | --- |
-| 0 | Integers, booleans, strings and templates, `let`, `mutable`, assignment, functions and calls, `if`, `while`, `loop`, `break`, `continue`, `return`, `console.log` | In progress |
+| 0 | Integers, booleans, strings and templates, `let`, `mutable`, assignment, functions and calls, `if`, `while`, `loop`, `break`, `continue`, `return`, `console.log` | Runs on the interpreter and on Bun |
 | 1 | Numbers with ranges and floats, objects, types, unions, enumerations, `when`, optionals, errors, arrays, tuples, `for`, tests | |
 | 2 | Generics, methods, destructuring, maps and sets, function values, modules of several files | |
 | 3 | Ownership, references, destructors, effects | |

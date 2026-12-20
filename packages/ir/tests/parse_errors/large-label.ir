@@ -1,0 +1,6 @@
+-- error: 5:9: expected an unsigned 32-bit number, found "4294967296"
+file "test.fa"
+entry main
+function main(): Void {
+	break @4294967296
+}

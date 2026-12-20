@@ -1,0 +1,5 @@
+-- error: 3:7: unknown entry "other"
+file "test.fa"
+entry other
+function main(): Void {
+}

@@ -1,0 +1,6 @@
+-- error: 5:18: expected 1 operand for negate, found 2
+file "test.fa"
+entry main
+function main(): Void {
+	local x: Int8 = negate(1, 2)
+}

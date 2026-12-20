@@ -1,0 +1,12 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+}
+
+function result(): Boolean {
+	return false
+	if true {
+		call console.log()
+	}
+}

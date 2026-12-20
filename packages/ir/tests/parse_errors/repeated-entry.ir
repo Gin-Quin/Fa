@@ -1,0 +1,6 @@
+-- error: 6:1: expected only one entry line, found another
+file "test.fa"
+entry main
+function main(): Void {
+}
+entry main

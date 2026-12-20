@@ -1,0 +1,6 @@
+-- error: 5:11: unknown escape \q
+file "test.fa"
+entry main
+function main(): Void {
+	return "é\q"
+}

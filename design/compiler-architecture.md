@@ -40,6 +40,7 @@ A stage is a function from its input to its output. It keeps no state between tw
 | `fa-interpreter` | `packages/interpreter` | Runs the IR: the reference engine, and compile-time evaluation later | Level 0 |
 | `fa-codegen-js` | `packages/codegen-js` | IR to JavaScript | Level 0 |
 | `fa-driver` | `packages/driver` | Chains the stages; runs the conformance programs | Level 0 |
+| `fa-conformance` | `packages/conformance` | Reads the expectations a test program announces | Level 0 |
 | `fa` | `packages/cli` | The `fa` command | Level 0 |
 | `website` | `packages/website` | The documentation site | Kept |
 
@@ -89,6 +90,8 @@ Run these from the repository root.
 | --- | --- |
 | Syntax or recovery | `cargo test -p fa-parser` (see the [parser guide](../packages/parser/README.md#tests)) |
 | Formatting | `cargo test -p fa-formatter --test corpus -- --nocapture` checks tree preservation, idempotence and comments on every `.fa` file of the repository. |
+| The IR, its text form or its validator | `cargo test -p fa-ir`. A valid program is a file of `packages/ir/tests/programs/`, a broken rule a file of `packages/ir/tests/invalid/<Rule>/`, a syntax error a file of `packages/ir/tests/parse_errors/`. |
+| The conformance programs or their expectations | `cargo test -p fa-conformance` checks that every program of `conformance/level-0/` parses and announces what it expects. |
 | Anything | `just test` runs every test of the workspace. |
 
 A crate adds its row here when it lands.

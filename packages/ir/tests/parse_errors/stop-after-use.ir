@@ -1,0 +1,6 @@
+-- error: 5:20: expected an operation before "or stop", found an operand
+file "test.fa"
+entry main
+function main(): Void {
+	local x: Int8 = 0 or stop "X" at 1:1
+}

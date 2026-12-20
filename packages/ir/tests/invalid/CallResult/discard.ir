@@ -1,0 +1,10 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+}
+
+function number(): Int8 {
+	call number()
+	return 1
+}

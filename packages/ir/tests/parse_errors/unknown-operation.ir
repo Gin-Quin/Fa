@@ -1,0 +1,6 @@
+-- error: 5:18: unknown operation "divide"
+file "test.fa"
+entry main
+function main(): Void {
+	local x: Int8 = divide(1, 2)
+}

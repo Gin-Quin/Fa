@@ -1,0 +1,14 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+}
+
+function number(): Int8 {
+	loop @0 {
+		if true {
+			return 0
+		}
+		break @0
+	}
+}

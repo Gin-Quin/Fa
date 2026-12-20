@@ -1,0 +1,9 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	loop @0 {
+		continue @0
+		return
+	}
+}

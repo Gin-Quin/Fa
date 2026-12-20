@@ -175,7 +175,7 @@ A `file` line applies to the functions after it. A comment starts with `--` and 
 
 The printer writes the `file` line of the first function, the `entry` line, an empty line, then the functions separated by an empty line. A function whose file differs from the file of the function before it is preceded by its `file` line.
 
-The parser accepts any spacing and any order of the lines the grammar allows. It needs one `entry` line, and a `file` line above the first function.
+The parser accepts any spacing and any order of the lines the grammar allows, with two limits: `return` takes its operand from its own line, and blocks nest at most 512 deep. It needs one `entry` line, and a `file` line above the first function.
 
 ## 3. Meaning
 

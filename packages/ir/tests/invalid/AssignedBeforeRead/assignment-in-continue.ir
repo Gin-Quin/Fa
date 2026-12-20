@@ -1,0 +1,13 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local x: Int8
+	loop @0 {
+		if true {
+			x = 1
+			continue @0
+		}
+		call console.log(x)
+	}
+}

@@ -1,0 +1,6 @@
+-- error: 5:7: unknown callee "other"
+file "test.fa"
+entry main
+function main(): Void {
+	call other()
+}

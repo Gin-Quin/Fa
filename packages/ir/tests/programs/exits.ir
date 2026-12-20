@@ -1,0 +1,28 @@
+file "exits.fa"
+entry main
+
+function choose(flag: Boolean): Int8 {
+	local x: Int8
+	if flag {
+		x = 7
+	} else {
+		loop @0 {
+			continue @0
+		}
+	}
+	return x
+}
+
+function main(): Void {
+	local x: Int8
+	loop @0 {
+		if false {
+			continue @0
+		}
+		x = call choose(true)
+		loop @1 {
+			break @0
+		}
+	}
+	call console.log(x)
+}

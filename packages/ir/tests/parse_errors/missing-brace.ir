@@ -1,0 +1,6 @@
+-- error: 5:10: expected "}" after Unicode digits, found '"'
+file "test.fa"
+entry main
+function main(): Void {
+	return "\u{abcd"
+}

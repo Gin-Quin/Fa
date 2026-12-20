@@ -1,0 +1,6 @@
+file "test.fa"
+entry main
+
+function main(): Int8 {
+	return 0
+}

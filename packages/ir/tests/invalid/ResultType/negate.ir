@@ -1,0 +1,6 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local x: Boolean = negate(3)
+}

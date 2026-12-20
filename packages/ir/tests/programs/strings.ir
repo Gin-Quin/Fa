@@ -1,0 +1,14 @@
+file "a\\b\".fa"
+entry %0
+
+function %0(): Void {
+	local text: String = "\\\"\n\r\t\0\u{1}\u{7f}\u{85} 🌱"
+	local text.1: String = to_text(text)
+	local empty: Boolean = equal(text.1, "")
+	local order: Boolean = less("𐀀", "￿")
+	order = greater_or_equal("a", "b")
+	local description: String = to_text(false)
+	call console.error(description, order, 42, true)
+	call console.log()
+	return
+}

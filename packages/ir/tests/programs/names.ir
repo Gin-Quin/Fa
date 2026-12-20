@@ -1,0 +1,23 @@
+file "names.fa"
+entry entry
+
+function call(local: String): Void {
+	local call: String = local
+	local = call
+	call = local
+	local file: String = call
+	file = call
+	local entry: String = file
+	entry = file
+	local first: Boolean = true
+	first = false
+	local second: Boolean
+	if true {
+	}
+	second = first
+	call console.log(entry, second)
+}
+
+function entry(): Void {
+	call call("hello")
+}

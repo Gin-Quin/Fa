@@ -1,0 +1,34 @@
+file "loops.fa"
+entry main
+
+function wait(ready: Boolean): String {
+	loop @1 {
+		if ready {
+			return "ready"
+		}
+	}
+}
+
+function main(): Void {
+	local result: Int8
+	loop @0 {
+		loop @1 {
+			if true {
+				result = 1
+				break @0
+			}
+			if false {
+				continue @0
+			}
+			break @1
+		}
+		if true {
+			continue @0
+		}
+		result = 2
+		break @0
+	}
+	call console.log(result)
+	loop @2 {
+	}
+}

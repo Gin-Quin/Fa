@@ -3,8 +3,14 @@
 //! `design/intermediate-representation.md` specifies it.
 
 mod program;
+mod text;
+mod validation;
+mod walk;
 
 pub use program::{
 	BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, FunctionId, Label, Local,
 	LocalId, Location, Operand, Overflow, Program, Range, Statement, Type, UnaryOperator, Value,
 };
+
+pub use text::{ParseError, parse};
+pub use validation::{Rule, ValidationError, validate};

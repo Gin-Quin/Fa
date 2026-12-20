@@ -1,0 +1,417 @@
+use std::collections::HashMap;
+
+use super::ParseError;
+use super::tokens::{Token, tokenize};
+use crate::*;
+
+const MAXIMUM_NESTING: usize = 512;
+
+type Parsed<Output> = Result<Output, ParseError>;
+
+/// Resolve names across the whole program, leaving scope and type checks to [validate].
+pub fn parse(text: &str) -> Result<Program, ParseError> {
+	let tokens = tokenize(text);
+	let mut functions = HashMap::new();
+	let mut count = 0;
+	for [keyword, name] in tokens.array_windows() {
+		if keyword.text == "function" && name.is_name() {
+			functions.entry(name.text).or_insert(FunctionId(count));
+			count = count.saturating_add(1);
+		}
+	}
+	Parser {
+		tokens: &tokens,
+		functions,
+		locals: HashMap::new(),
+		declarations: Vec::new(),
+	}
+	.program()
+}
+
+struct Parser<'text> {
+	tokens: &'text [Token<'text>],
+	functions: HashMap<&'text str, FunctionId>,
+	locals: HashMap<&'text str, LocalId>,
+	declarations: Vec<Local>,
+}
+
+impl<'text> Parser<'text> {
+	fn current(&self) -> Token<'text> {
+		// The final token marks the end of input and is never consumed.
+		self.tokens[0]
+	}
+
+	fn second(&self) -> &str {
+		self.tokens.get(1).map_or("", |token| token.text)
+	}
+
+	fn take(&mut self) -> Token<'text> {
+		let token = self.current();
+		if !token.text.is_empty() {
+			self.tokens = &self.tokens[1..];
+		}
+		token
+	}
+
+	fn consume(&mut self, text: &str) -> bool {
+		if self.current().text == text {
+			self.take();
+			true
+		} else {
+			false
+		}
+	}
+
+	fn require(&mut self, text: &str) -> Parsed<()> {
+		if self.consume(text) {
+			Ok(())
+		} else {
+			Err(self.current().expected(&format!("{text:?}")))
+		}
+	}
+
+	fn name(&mut self) -> Parsed<Token<'text>> {
+		let token = self.take();
+		if token.is_name() {
+			Ok(token)
+		} else {
+			Err(token.expected("a name"))
+		}
+	}
+
+	fn function_name(&mut self) -> Parsed<Token<'text>> {
+		let token = self.name()?;
+		if token.text.contains('.') {
+			return Err(token.expected("a function name"));
+		}
+		Ok(token)
+	}
+
+	fn program(&mut self) -> Parsed<Program> {
+		let mut functions = Vec::new();
+		let mut file = None;
+		let mut entry = None;
+		loop {
+			let keyword = self.take();
+			match keyword.text {
+				"" => break,
+				"file" => file = Some(self.take().string()?),
+				"entry" => {
+					if entry.is_some() {
+						return Err(keyword.error("expected only one entry line, found another"));
+					}
+					let name = self.function_name()?;
+					entry = Some(self.function_reference(name, "entry")?);
+				}
+				"function" => {
+					let Some(file) = &file else {
+						return Err(keyword.expected("a file line before the first function"));
+					};
+					functions.push(self.function(file)?);
+				}
+				_ => return Err(keyword.expected("file, entry or function")),
+			}
+		}
+		let entry = entry.ok_or_else(|| self.current().expected("an entry line"))?;
+		Ok(Program { functions, entry })
+	}
+
+	fn function_reference(&self, name: Token<'_>, role: &str) -> Parsed<FunctionId> {
+		self.functions
+			.get(name.text)
+			.copied()
+			.ok_or_else(|| name.error(format!("unknown {role} {:?}", name.text)))
+	}
+
+	fn function(&mut self, file: &str) -> Parsed<Function> {
+		let name = self.function_name()?.text.to_owned();
+		self.require("(")?;
+		self.collect_locals();
+		if !self.consume(")") {
+			loop {
+				self.declaration()?;
+				if !self.consume(",") {
+					break;
+				}
+			}
+			self.require(")")?;
+		}
+		let parameter_count = self.declarations.len();
+		self.require(":")?;
+		let result = self.value_type()?;
+		let body = self.block(0)?;
+		let locals = std::mem::take(&mut self.declarations);
+		Ok(Function {
+			name,
+			file: file.into(),
+			parameter_count,
+			result,
+			locals,
+			body,
+		})
+	}
+
+	// Only parameters and local declarations put a name immediately before a colon.
+	fn collect_locals(&mut self) {
+		self.locals.clear();
+		let mut count = 0;
+		for [first, second] in self.tokens.array_windows() {
+			if first.text == "function" {
+				break;
+			}
+			if first.is_name() && second.text == ":" {
+				self.locals.entry(first.text).or_insert(LocalId(count));
+				count = count.saturating_add(1);
+			}
+		}
+	}
+
+	fn declaration(&mut self) -> Parsed<LocalId> {
+		let name = self.name()?.text.to_owned();
+		self.require(":")?;
+		let value_type = self.value_type()?;
+		let local = LocalId(self.declarations.len() as u32);
+		self.declarations.push(Local { name, value_type });
+		Ok(local)
+	}
+
+	fn value_type(&mut self) -> Parsed<Type> {
+		let token = self.take();
+		match token.text {
+			"Boolean" => Ok(Type::Boolean),
+			"String" => Ok(Type::String),
+			"Void" => Ok(Type::Void),
+			"Integer" => {
+				self.require("<")?;
+				let minimum = self.integer()?;
+				self.require(",")?;
+				let maximum = self.integer()?;
+				self.require(">")?;
+				Ok(Type::Integer(Range::new(minimum, maximum)))
+			}
+			name => Range::NAMED
+				.into_iter()
+				.find(|(candidate, _)| *candidate == name)
+				.map(|(_, range)| Type::Integer(range))
+				.ok_or_else(|| token.error(format!("unknown type {name:?}"))),
+		}
+	}
+
+	fn integer(&mut self) -> Parsed<i128> {
+		let token = self.take();
+		token.text.parse().map_err(|_| {
+			token.error(format!(
+				"expected a signed 128-bit integer, found {}",
+				token.text
+			))
+		})
+	}
+
+	fn number(&mut self) -> Parsed<u32> {
+		let token = self.take();
+		token
+			.text
+			.parse()
+			.map_err(|_| token.expected("an unsigned 32-bit number"))
+	}
+
+	fn label(&mut self) -> Parsed<Label> {
+		self.require("@")?;
+		Ok(Label(self.number()?))
+	}
+
+	fn block(&mut self, depth: usize) -> Parsed<Block> {
+		let opening = self.current();
+		self.require("{")?;
+		if depth > MAXIMUM_NESTING {
+			return Err(opening.error(format!("blocks are nested deeper than {MAXIMUM_NESTING}")));
+		}
+		let mut block = Block::default();
+		while !self.consume("}") {
+			block.statements.push(self.statement(depth)?);
+		}
+		Ok(block)
+	}
+
+	fn statement(&mut self, depth: usize) -> Parsed<Statement> {
+		if self.second() == "=" {
+			return self.assignment();
+		}
+		let keyword = self.take();
+		match keyword.text {
+			"if" => {
+				let condition = self.operand()?;
+				let then_block = self.block(depth + 1)?;
+				let else_block = if self.consume("else") {
+					self.block(depth + 1)?
+				} else {
+					Block::default()
+				};
+				Ok(Statement::If {
+					condition,
+					then_block,
+					else_block,
+				})
+			}
+			"loop" => Ok(Statement::Loop {
+				label: self.label()?,
+				body: self.block(depth + 1)?,
+			}),
+			_ => self.simple_statement(keyword),
+		}
+	}
+
+	fn simple_statement(&mut self, keyword: Token<'_>) -> Parsed<Statement> {
+		match keyword.text {
+			"local" => {
+				let local = self.declaration()?;
+				let value = if self.consume("=") {
+					Some(self.value()?)
+				} else {
+					None
+				};
+				Ok(Statement::Declare { local, value })
+			}
+			"call" => Ok(Statement::Call(self.call()?)),
+			"break" => Ok(Statement::Break(self.label()?)),
+			"continue" => Ok(Statement::Continue(self.label()?)),
+			"return" if self.current().position.line != keyword.position.line => {
+				Ok(Statement::Return(None))
+			}
+			"return" => Ok(Statement::Return(Some(self.operand()?))),
+			"" => Err(keyword.expected("\"}\"")),
+			_ => Err(keyword.expected("a statement")),
+		}
+	}
+
+	fn assignment(&mut self) -> Parsed<Statement> {
+		let local = self.local()?;
+		self.take();
+		Ok(Statement::Assign {
+			local,
+			value: self.value()?,
+		})
+	}
+
+	fn local(&mut self) -> Parsed<LocalId> {
+		let token = self.name()?;
+		self.locals
+			.get(token.text)
+			.copied()
+			.ok_or_else(|| token.error(format!("unknown local {:?}", token.text)))
+	}
+
+	fn operand(&mut self) -> Parsed<Operand> {
+		let token = self.current();
+		let constant = match token.text {
+			"true" | "false" => Constant::Boolean(self.take().text == "true"),
+			text if text.starts_with('"') => Constant::String(self.take().string()?),
+			text if text.starts_with('-')
+				|| text.starts_with(|character: char| character.is_ascii_digit()) =>
+			{
+				Constant::Integer(self.integer()?)
+			}
+			_ => return Ok(Operand::Local(self.local()?)),
+		};
+		Ok(Operand::Constant(constant))
+	}
+
+	fn arguments(&mut self) -> Parsed<Vec<Operand>> {
+		self.require("(")?;
+		let mut arguments = Vec::new();
+		if !self.consume(")") {
+			loop {
+				arguments.push(self.operand()?);
+				if !self.consume(",") {
+					break;
+				}
+			}
+			self.require(")")?;
+		}
+		Ok(arguments)
+	}
+
+	fn call(&mut self) -> Parsed<Call> {
+		let name = self.take();
+		let callee = match name.text {
+			"console.log" => Callee::Builtin(Builtin::ConsoleLog),
+			"console.error" => Callee::Builtin(Builtin::ConsoleError),
+			_ => Callee::Function(self.function_reference(name, "callee")?),
+		};
+		let arguments = self.arguments()?;
+		self.reject_stop("a call")?;
+		Ok(Call { callee, arguments })
+	}
+
+	fn reject_stop(&self, found: &str) -> Parsed<()> {
+		if self.current().text == "or" && self.second() == "stop" {
+			return Err(self.current().error(format!(
+				"expected an operation before \"or stop\", found {found}"
+			)));
+		}
+		Ok(())
+	}
+
+	fn value(&mut self) -> Parsed<Value> {
+		if self.second() == "(" {
+			return self.operation();
+		}
+		if self.tokens.get(2).is_some_and(|token| token.text == "(") && self.consume("call") {
+			return Ok(Value::Call(self.call()?));
+		}
+		let operand = self.operand()?;
+		self.reject_stop("an operand")?;
+		Ok(Value::Use(operand))
+	}
+
+	fn operation(&mut self) -> Parsed<Value> {
+		let token = self.take();
+		let name = token.text;
+		if let Some(operator) = UnaryOperator::named(name) {
+			let arguments = self.arguments()?;
+			let [operand] = arguments.try_into().map_err(|arguments: Vec<_>| {
+				token.error(format!(
+					"expected 1 operand for {name}, found {}",
+					arguments.len()
+				))
+			})?;
+			Ok(Value::Unary {
+				operator,
+				operand,
+				overflow: self.overflow()?,
+			})
+		} else if let Some(operator) = BinaryOperator::named(name) {
+			let arguments = self.arguments()?;
+			let [left, right] = arguments.try_into().map_err(|arguments: Vec<_>| {
+				token.error(format!(
+					"expected 2 operands for {name}, found {}",
+					arguments.len()
+				))
+			})?;
+			Ok(Value::Binary {
+				operator,
+				left,
+				right,
+				overflow: self.overflow()?,
+			})
+		} else {
+			Err(token.error(format!("unknown operation {name:?}")))
+		}
+	}
+
+	fn overflow(&mut self) -> Parsed<Overflow> {
+		if !self.consume("or") {
+			return Ok(Overflow::Impossible);
+		}
+		self.require("stop")?;
+		let type_name = self.take().string()?;
+		self.require("at")?;
+		let line = self.number()?;
+		self.require(":")?;
+		let column = self.number()?;
+		Ok(Overflow::Stop {
+			type_name,
+			location: Location { line, column },
+		})
+	}
+}

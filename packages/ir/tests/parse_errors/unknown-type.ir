@@ -1,0 +1,6 @@
+-- error: 5:11: unknown type "Number"
+file "test.fa"
+entry main
+function main(): Void {
+	local x: Number
+}

@@ -1,0 +1,9 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	if true {
+		local x: Int8 = 0
+	}
+	x = 2
+}

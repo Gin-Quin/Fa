@@ -1,0 +1,37 @@
+use crate::{Block, Statement};
+
+pub(crate) enum Step<'program> {
+	Statement(&'program Statement),
+	Else(&'program Block),
+	End,
+}
+
+/// Keep nesting on the heap even for programs supplied directly by a lowering.
+pub(crate) fn walk(block: &Block) -> impl Iterator<Item = Step<'_>> {
+	let mut pending = Vec::new();
+	let mut statements = block.statements.iter();
+	std::iter::from_fn(move || {
+		let Some(statement) = statements.next() else {
+			let (step, remaining) = pending.pop()?;
+			statements = remaining;
+			return Some(step);
+		};
+		match statement {
+			Statement::If {
+				then_block,
+				else_block,
+				..
+			} => {
+				pending.push((Step::End, statements.clone()));
+				pending.push((Step::Else(else_block), else_block.statements.iter()));
+				statements = then_block.statements.iter();
+			}
+			Statement::Loop { body, .. } => {
+				pending.push((Step::End, statements.clone()));
+				statements = body.statements.iter();
+			}
+			_ => {}
+		}
+		Some(Step::Statement(statement))
+	})
+}

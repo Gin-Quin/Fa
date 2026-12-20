@@ -1,0 +1,11 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	loop @0 {
+		loop @1 {
+			break @1
+		}
+	}
+	call console.log()
+}

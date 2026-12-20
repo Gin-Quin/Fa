@@ -1,0 +1,6 @@
+-- error: 5:19: unknown local "missing"
+file "test.fa"
+entry main
+function main(): Void {
+	call console.log(missing, "\z")
+}

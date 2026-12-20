@@ -1,0 +1,211 @@
+use super::{Rule, Validator};
+use crate::*;
+
+impl Validator<'_, '_> {
+	pub(super) fn operand(&mut self, operand: &Operand) -> Option<Type> {
+		match operand {
+			Operand::Constant(Constant::Integer(value)) => {
+				Some(Type::Integer(Range::new(*value, *value)))
+			}
+			Operand::Constant(Constant::Boolean(_)) => Some(Type::Boolean),
+			Operand::Constant(Constant::String(_)) => Some(Type::String),
+			Operand::Local(identifier) => self.local(*identifier, true),
+		}
+	}
+
+	pub(super) fn return_value(&mut self, value: Option<&Operand>) {
+		let result = self.function.result;
+		let valid = match value {
+			None => result == Type::Void,
+			Some(operand) => {
+				let given = self.operand(operand);
+				result != Type::Void && given.is_none_or(|given| result.accepts(given))
+			}
+		};
+		if !valid {
+			self.report(
+				Rule::ReturnValue,
+				format!("return does not match result type {result}"),
+			);
+		}
+	}
+
+	pub(super) fn call(&mut self, call: &Call, as_value: bool) -> Option<Type> {
+		let result = match call.callee {
+			Callee::Builtin(_) => {
+				self.arguments(&call.arguments, None);
+				Type::Void
+			}
+			Callee::Function(identifier) => {
+				let Some(function) = self.program.functions.get(identifier.index()) else {
+					self.report(
+						Rule::KnownCallee,
+						format!("missing function {}", identifier.0),
+					);
+					self.arguments(&call.arguments, None);
+					return None;
+				};
+				let parameters = function.locals.get(..function.parameter_count);
+				self.arguments(&call.arguments, parameters);
+				function.result
+			}
+		};
+		if as_value && result == Type::Void {
+			self.report(Rule::CallResult, "a Void call has no value");
+		} else if !as_value && result != Type::Void {
+			self.report(Rule::CallResult, "a call result must be used");
+		}
+		(result != Type::Void).then_some(result)
+	}
+
+	fn arguments(&mut self, arguments: &[Operand], parameters: Option<&[Local]>) {
+		if let Some(parameters) = parameters
+			&& parameters.len() != arguments.len()
+		{
+			self.report(
+				Rule::CallArguments,
+				format!(
+					"expected {} arguments, found {}",
+					parameters.len(),
+					arguments.len()
+				),
+			);
+		}
+		for (index, argument) in arguments.iter().enumerate() {
+			if let Some(given) = self.operand(argument)
+				&& let Some(parameter) = parameters.and_then(|parameters| parameters.get(index))
+				&& !parameter.value_type.accepts(given)
+			{
+				self.report(
+					Rule::CallArguments,
+					format!(
+						"argument for {} requires {}, found {given}",
+						parameter.name, parameter.value_type
+					),
+				);
+			}
+		}
+	}
+
+	pub(super) fn value(&mut self, value: &Value, target: Option<Type>) {
+		let result = match value {
+			Value::Use(operand) => {
+				let given = self.operand(operand);
+				if given == Some(Type::Void) {
+					self.report(Rule::OperandTypes, "cannot use a Void operand");
+				}
+				given
+			}
+			Value::Call(call) => self.call(call, true),
+			Value::Unary {
+				operator,
+				operand,
+				overflow,
+			} => {
+				let result = self.unary(*operator, operand);
+				self.operation(result, overflow, target)
+			}
+			Value::Binary {
+				operator,
+				left,
+				right,
+				overflow,
+			} => {
+				let result = self.binary(*operator, left, right);
+				self.operation(result, overflow, target)
+			}
+		};
+		if let (Some(target), Some(result)) = (target, result)
+			&& !target.accepts(result)
+		{
+			self.report(
+				Rule::ResultType,
+				format!("cannot store {result} in {target}"),
+			);
+		}
+	}
+
+	fn unary(&mut self, operator: UnaryOperator, operand: &Operand) -> Output {
+		let given = self.operand(operand);
+		let (valid, output) = match operator {
+			UnaryOperator::Negate => (given.is_none_or(integer), Output::Arithmetic),
+			UnaryOperator::Not => (
+				given.is_none_or(|given| given == Type::Boolean),
+				Output::Exact(Type::Boolean),
+			),
+			UnaryOperator::ToText => (given != Some(Type::Void), Output::Exact(Type::String)),
+		};
+		if !valid {
+			self.report(
+				Rule::OperandTypes,
+				format!("invalid operand for {operator}"),
+			);
+		}
+		output
+	}
+
+	fn binary(&mut self, operator: BinaryOperator, left: &Operand, right: &Operand) -> Output {
+		use BinaryOperator::*;
+		let left = self.operand(left);
+		let right = self.operand(right);
+		let (valid, output) = match operator {
+			Add | Subtract | Multiply => (
+				left.is_none_or(integer) && right.is_none_or(integer),
+				Output::Arithmetic,
+			),
+			Concatenate => (both(left, right, Type::String), Output::Exact(Type::String)),
+			Equal | NotEqual | Less | LessOrEqual | Greater | GreaterOrEqual => {
+				let valid = left.is_none_or(integer) && right.is_none_or(integer)
+					|| both(left, right, Type::String)
+					|| matches!(operator, Equal | NotEqual) && both(left, right, Type::Boolean);
+				(valid, Output::Exact(Type::Boolean))
+			}
+		};
+		if !valid {
+			self.report(
+				Rule::OperandTypes,
+				format!("invalid operands for {operator}"),
+			);
+		}
+		output
+	}
+
+	fn operation(
+		&mut self,
+		output: Output,
+		overflow: &Overflow,
+		target: Option<Type>,
+	) -> Option<Type> {
+		if !matches!(output, Output::Arithmetic) && *overflow != Overflow::Impossible {
+			self.report(
+				Rule::OverflowOnArithmeticOnly,
+				"only arithmetic can overflow",
+			);
+		}
+		match output {
+			Output::Exact(result) => Some(result),
+			Output::Arithmetic => {
+				if !target.is_none_or(integer) {
+					self.report(
+						Rule::ResultType,
+						"arithmetic requires an integer destination",
+					);
+				}
+				None
+			}
+		}
+	}
+}
+
+enum Output {
+	Arithmetic,
+	Exact(Type),
+}
+
+fn integer(value_type: Type) -> bool {
+	matches!(value_type, Type::Integer(_))
+}
+
+fn both(left: Option<Type>, right: Option<Type>, expected: Type) -> bool {
+	left.is_none_or(|given| given == expected) && right.is_none_or(|given| given == expected)
+}

@@ -1,0 +1,8 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+}
+
+function number(): Int8 {
+}

@@ -1,0 +1,6 @@
+-- error: 5:10: expected one to six hexadecimal digits in a Unicode escape, found more than six
+file "test.fa"
+entry main
+function main(): Void {
+	return "\u{0000000}"
+}

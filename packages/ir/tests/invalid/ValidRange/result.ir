@@ -1,0 +1,10 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+}
+
+function forever(): Integer<1, -1> {
+	loop @0 {
+	}
+}

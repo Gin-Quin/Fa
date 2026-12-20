@@ -1,0 +1,6 @@
+-- error: 5:14: expected an operation before "or stop", found a call
+file "test.fa"
+entry main
+function main(): Void {
+	call main() or stop "X" at 1:1
+}

@@ -1,0 +1,9 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	call read(-1)
+}
+
+function read(number: UInt8): Void {
+}

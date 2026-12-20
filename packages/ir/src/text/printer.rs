@@ -1,0 +1,224 @@
+use std::fmt::{self, Display, Formatter, Write};
+
+use crate::walk::{Step, walk};
+use crate::*;
+
+impl Display for Type {
+	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		match self {
+			Type::Boolean => output.write_str("Boolean"),
+			Type::String => output.write_str("String"),
+			Type::Void => output.write_str("Void"),
+			Type::Integer(range) => {
+				for (name, named) in Range::NAMED {
+					if *range == named {
+						return output.write_str(name);
+					}
+				}
+				write!(output, "Integer<{}, {}>", range.minimum, range.maximum)
+			}
+		}
+	}
+}
+
+struct Quoted<'text>(&'text str);
+
+impl Display for Quoted<'_> {
+	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		output.write_char('"')?;
+		for character in self.0.chars() {
+			match character {
+				'\\' => output.write_str("\\\\")?,
+				'"' => output.write_str("\\\"")?,
+				'\n' => output.write_str("\\n")?,
+				'\r' => output.write_str("\\r")?,
+				'\t' => output.write_str("\\t")?,
+				'\0' => output.write_str("\\0")?,
+				control if control.is_control() => write!(output, "\\u{{{:x}}}", control as u32)?,
+				other => output.write_char(other)?,
+			}
+		}
+		output.write_char('"')
+	}
+}
+
+impl Display for Overflow {
+	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		if let Self::Stop {
+			type_name,
+			location,
+		} = self
+		{
+			write!(
+				output,
+				" or stop {} at {}:{}",
+				Quoted(type_name),
+				location.line,
+				location.column
+			)?;
+		}
+		Ok(())
+	}
+}
+
+impl Display for Program {
+	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		let mut file = self.functions.first().map(|function| &function.file);
+		if let Some(first) = file {
+			writeln!(output, "file {}", Quoted(first))?;
+		}
+		writeln!(output, "entry {}", self.function_name(self.entry))?;
+		for function in &self.functions {
+			writeln!(output)?;
+			if file != Some(&function.file) {
+				file = Some(&function.file);
+				writeln!(output, "file {}", Quoted(&function.file))?;
+			}
+			Printer {
+				program: self,
+				function,
+			}
+			.print(output)?;
+		}
+		Ok(())
+	}
+}
+
+impl Program {
+	fn function_name(&self, identifier: FunctionId) -> String {
+		self.functions.get(identifier.index()).map_or_else(
+			|| format!("<function {}>", identifier.0),
+			|function| function.name.clone(),
+		)
+	}
+}
+
+struct Printer<'program> {
+	program: &'program Program,
+	function: &'program Function,
+}
+
+impl Printer<'_> {
+	fn print(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		let function = self.function;
+		write!(output, "function {}(", function.name)?;
+		for (index, parameter) in function
+			.locals
+			.iter()
+			.take(function.parameter_count)
+			.enumerate()
+		{
+			if index > 0 {
+				output.write_str(", ")?;
+			}
+			write!(output, "{}: {}", parameter.name, parameter.value_type)?;
+		}
+		writeln!(output, "): {} {{", function.result)?;
+		let mut indent = String::from("\t");
+		for step in walk(&function.body) {
+			match step {
+				Step::Statement(statement) => {
+					write!(output, "{indent}")?;
+					self.statement(output, statement)?;
+					writeln!(output)?;
+					if matches!(statement, Statement::If { .. } | Statement::Loop { .. }) {
+						indent.push('\t');
+					}
+				}
+				Step::Else(block) => {
+					if !block.statements.is_empty() {
+						indent.pop();
+						writeln!(output, "{indent}}} else {{")?;
+						indent.push('\t');
+					}
+				}
+				Step::End => {
+					indent.pop();
+					writeln!(output, "{indent}}}")?;
+				}
+			}
+		}
+		writeln!(output, "}}")
+	}
+
+	fn statement(&self, output: &mut Formatter<'_>, statement: &Statement) -> fmt::Result {
+		match statement {
+			Statement::Declare { local, value } => {
+				write!(output, "local {}", self.name(*local))?;
+				if let Some(local) = self.function.locals.get(local.index()) {
+					write!(output, ": {}", local.value_type)?;
+				}
+				if let Some(value) = value {
+					write!(output, " = {}", self.value(value))?;
+				}
+				Ok(())
+			}
+			Statement::Assign { local, value } => {
+				write!(output, "{} = {}", self.name(*local), self.value(value))
+			}
+			Statement::Call(call) => output.write_str(&self.call(call)),
+			Statement::If { condition, .. } => write!(output, "if {} {{", self.operand(condition)),
+			Statement::Loop { label, .. } => write!(output, "loop @{} {{", label.0),
+			Statement::Break(label) => write!(output, "break @{}", label.0),
+			Statement::Continue(label) => write!(output, "continue @{}", label.0),
+			Statement::Return(None) => output.write_str("return"),
+			Statement::Return(Some(operand)) => write!(output, "return {}", self.operand(operand)),
+		}
+	}
+
+	fn name(&self, identifier: LocalId) -> String {
+		self.function.locals.get(identifier.index()).map_or_else(
+			|| format!("<local {}>", identifier.0),
+			|local| local.name.clone(),
+		)
+	}
+
+	fn operand(&self, operand: &Operand) -> String {
+		match operand {
+			Operand::Constant(Constant::Boolean(value)) => value.to_string(),
+			Operand::Constant(Constant::Integer(value)) => value.to_string(),
+			Operand::Constant(Constant::String(value)) => Quoted(value).to_string(),
+			Operand::Local(local) => self.name(*local),
+		}
+	}
+
+	fn call(&self, call: &Call) -> String {
+		let name = match call.callee {
+			Callee::Function(identifier) => self.program.function_name(identifier),
+			Callee::Builtin(Builtin::ConsoleLog) => "console.log".into(),
+			Callee::Builtin(Builtin::ConsoleError) => "console.error".into(),
+		};
+		let arguments: Vec<_> = call
+			.arguments
+			.iter()
+			.map(|argument| self.operand(argument))
+			.collect();
+		format!("call {name}({})", arguments.join(", "))
+	}
+
+	fn value(&self, value: &Value) -> String {
+		match value {
+			Value::Use(operand) => self.operand(operand),
+			Value::Call(call) => self.call(call),
+			Value::Unary {
+				operator,
+				operand,
+				overflow,
+			} => {
+				format!("{operator}({}){overflow}", self.operand(operand))
+			}
+			Value::Binary {
+				operator,
+				left,
+				right,
+				overflow,
+			} => {
+				format!(
+					"{operator}({}, {}){overflow}",
+					self.operand(left),
+					self.operand(right)
+				)
+			}
+		}
+	}
+}

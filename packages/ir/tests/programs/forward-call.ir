@@ -1,0 +1,11 @@
+file "example.fa"
+entry main
+
+function main(): Void {
+	local x: Int8 = 0
+	call print(x)
+}
+
+function print(number: Int8): Void {
+	call console.log(number)
+}

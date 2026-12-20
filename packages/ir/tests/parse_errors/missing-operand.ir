@@ -1,0 +1,6 @@
+-- error: 5:18: expected 2 operands for add, found 1
+file "test.fa"
+entry main
+function main(): Void {
+	local x: Int8 = add(1)
+}

@@ -1,0 +1,6 @@
+-- error: 5:10: expected a Unicode scalar value, found U+D800
+file "test.fa"
+entry main
+function main(): Void {
+	return "\u{d800}"
+}

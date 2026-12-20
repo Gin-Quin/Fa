@@ -1,0 +1,3 @@
+-- error: 2:1: expected a file line before the first function, found "function"
+function main(): Void {}
+entry main

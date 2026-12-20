@@ -1,0 +1,6 @@
+-- error: 5:9: expected a closing quote, found end of line
+file "test.fa"
+entry main
+function main(): Void {
+	return "hello
+}

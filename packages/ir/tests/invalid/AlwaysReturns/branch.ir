@@ -1,0 +1,11 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+}
+
+function number(): Int8 {
+	if true {
+		return 0
+	}
+}

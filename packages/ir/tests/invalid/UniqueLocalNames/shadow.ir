@@ -1,0 +1,10 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local x: Int8 = 0
+	if true {
+		local x: String = ""
+		call console.log(x)
+	}
+}

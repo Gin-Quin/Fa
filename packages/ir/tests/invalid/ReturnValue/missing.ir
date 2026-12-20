@@ -1,0 +1,9 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+}
+
+function number(): UInt8 {
+	return
+}

@@ -1,0 +1,10 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local x: UInt16 = 1
+	call read(x)
+}
+
+function read(number: UInt8): Void {
+}

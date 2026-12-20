@@ -1,0 +1,30 @@
+file "branches.fa"
+entry main
+
+function choose(flag: Boolean): Int53 {
+	local first: UInt8
+	if flag {
+		first = 1
+	} else {
+		first = 2
+	}
+	local second: UInt8
+	if flag {
+		return first
+	} else {
+		second = first
+	}
+	return second
+}
+
+function always(flag: Boolean): Boolean {
+	if flag {
+		return true
+	} else {
+		return false
+	}
+}
+
+function main(): Void {
+	local answer: Int53 = call choose(false)
+}

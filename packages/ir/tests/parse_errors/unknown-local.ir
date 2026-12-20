@@ -1,0 +1,6 @@
+-- error: 5:5: unknown local "total"
+file "test.fa"
+entry main
+function main(): Void {
+	if total {}
+}

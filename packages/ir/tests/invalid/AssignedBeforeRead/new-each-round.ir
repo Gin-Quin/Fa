@@ -1,0 +1,10 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	loop @0 {
+		local x: Int8
+		call console.log(x)
+		x = 1
+	}
+}

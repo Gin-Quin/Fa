@@ -41,8 +41,6 @@ pub enum Condition {
 	Not(Box<Condition>),
 	And(Box<Condition>, Box<Condition>),
 	Or(Box<Condition>, Box<Condition>),
-	/// A Boolean that says nothing: a call, a comparison of strings, a literal.
-	Unknown,
 }
 
 /// Whether a bound holds.
@@ -189,6 +187,12 @@ impl Condition {
 			right,
 			maximum,
 		})
+	}
+
+	/// A Boolean is true: it is 1. This says nothing of a value without a place, like the
+	/// result of a call, and never holds for the literal `false`.
+	pub fn holds(boolean: Side) -> Self {
+		Condition::at_most(Side::value(Interval::exact(0)), boolean, -1)
 	}
 
 	/// `left == right`: two bounds.
@@ -533,7 +537,6 @@ impl Facts {
 				when_true.join(right_true);
 				(when_true, when_false)
 			}
-			Condition::Unknown => (self.clone(), self.clone()),
 		}
 	}
 

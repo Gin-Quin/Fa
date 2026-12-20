@@ -1,0 +1,9 @@
+-- `assert false` always stops: the way through it does not count where the ways meet.
+function natural = (value: Integer): Integer<min = 0> => {
+	if value < 0 {
+		assert false -- warning: W-BOOL-1
+	}
+	value
+}
+
+console.log(natural(3))

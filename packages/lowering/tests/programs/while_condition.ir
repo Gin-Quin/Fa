@@ -7,13 +7,14 @@ function isReady(): Boolean {
 
 function %entry(): Void {
 	local done: Boolean = call isReady()
+	local again: Boolean = call isReady()
 	loop @0 {
 		loop @1 {
 			local %0: Boolean
 			if done {
 				break @0
 			} else {
-				%0 = false
+				%0 = again
 			}
 			local %1: Boolean = not(%0)
 			if %1 {

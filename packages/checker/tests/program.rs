@@ -540,3 +540,19 @@ fn an_if_value_gives_its_value_through_the_results_of_its_blocks() {
 			.is_some_and(|block| block.result.is_some())
 	);
 }
+
+#[test]
+fn a_decided_condition_with_an_effect_keeps_what_it_runs() {
+	let source = "function check = (): UInt8 => {\n\tconsole.log(7)\n\t1\n}\nassert check() >= 0\n";
+	let (text, message) = pointed_text(source);
+	assert_eq!(text, "check() >= 0");
+	assert_eq!(
+		message,
+		"This condition is always true: only its effects matter"
+	);
+	let (_, message) = pointed_text("let small: UInt8 = 1\nassert small >= 0\n");
+	assert_eq!(
+		message,
+		"This condition is always true: remove the `assert`"
+	);
+}

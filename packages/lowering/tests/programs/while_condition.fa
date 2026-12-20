@@ -1,6 +1,7 @@
 let done = isReady()
+let again = isReady()
 loop {
-	while (if done { break } else { false }) {
+	while (if done { break } else { again }) {
 		continue
 	}
 }

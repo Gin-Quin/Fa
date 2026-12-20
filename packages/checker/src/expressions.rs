@@ -60,8 +60,8 @@ pub struct Value {
 	/// The place the value was read from, if it is that place plus `offset`, computed exactly.
 	pub read: Option<Read>,
 	pub offset: i128,
-	/// For a `Boolean`, what it says when it is true.
-	pub condition: Condition,
+	/// For a comparison, `not`, `and` or `or`, what it says when it is true.
+	condition: Option<Condition>,
 	pub effects: Effects,
 }
 
@@ -76,7 +76,7 @@ impl Value {
 			interval: None,
 			read: None,
 			offset: 0,
-			condition: Condition::Unknown,
+			condition: None,
 			effects: Effects::NONE,
 		}
 	}
@@ -88,6 +88,12 @@ impl Value {
 			read: self.read,
 			offset: self.offset,
 		}
+	}
+
+	/// What a `Boolean` says when it is true: its own condition, or else that it is 1.
+	pub fn condition(&self) -> Condition {
+		let own = self.condition.clone();
+		own.unwrap_or_else(|| Condition::holds(self.side()))
 	}
 
 	/// The value of an integer that is a constant.
@@ -232,20 +238,21 @@ fn comparable(first: Type, second: Type) -> bool {
 
 /// What `left operator right` says: bounds between two integers or two Booleans, nothing for
 /// other values. `a != b` is the negation of `a == b`.
-fn comparison_condition(left: &Value, operator: ComparisonOperator, right: &Value) -> Condition {
-	let has_interval = |value: &Value| Interval::of_type(value.value_type()).is_some();
-	if !has_interval(left) || !has_interval(right) {
-		return Condition::Unknown;
-	}
+fn comparison_condition(
+	left: &Value,
+	operator: ComparisonOperator,
+	right: &Value,
+) -> Option<Condition> {
+	Interval::of_type(left.value_type()).and(Interval::of_type(right.value_type()))?;
 	let (left, right) = (left.side(), right.side());
-	match operator {
+	Some(match operator {
 		ComparisonOperator::Less => Condition::at_most(left, right, -1),
 		ComparisonOperator::LessOrEqual => Condition::at_most(left, right, 0),
 		ComparisonOperator::Greater => Condition::at_most(right, left, -1),
 		ComparisonOperator::GreaterOrEqual => Condition::at_most(right, left, 0),
 		ComparisonOperator::Equal => Condition::equal(left, right),
 		ComparisonOperator::NotEqual => Condition::Not(Box::new(Condition::equal(left, right))),
-	}
+	})
 }
 
 impl<'tree> Checker<'tree> {
@@ -461,10 +468,10 @@ impl<'tree> Checker<'tree> {
 
 	fn not(&mut self, body: &mut Body<'tree>, operand: usize, span: SourceSpan) -> Option<Value> {
 		let operand = self.boolean(body, operand)?;
-		let effects = operand.effects;
+		let condition = Condition::Not(Box::new(operand.condition()));
 		let kind = ExpressionKind::Not(Box::new(operand.expression));
-		let mut value = Value::new(kind, Type::Boolean, span).with(None, effects);
-		value.condition = Condition::Not(Box::new(operand.condition));
+		let mut value = Value::new(kind, Type::Boolean, span).with(None, operand.effects);
+		value.condition = Some(condition);
 		Some(value)
 	}
 
@@ -583,10 +590,6 @@ impl<'tree> Checker<'tree> {
 		let mut value = Value::new(ExpressionKind::Local(local), value_type, span);
 		value.interval = body.facts.interval(local);
 		value.read = body.facts.read(local);
-		if value_type == Type::Boolean {
-			let zero = Side::value(Interval::exact(0));
-			value.condition = Condition::at_most(zero, value.side(), -1);
-		}
 		Some(value)
 	}
 
@@ -695,24 +698,12 @@ impl<'tree> Checker<'tree> {
 		self.error(codes::NOT_NUMBER, message, operand.span());
 	}
 
-	/// The values of several operands of an operator.
+	/// The values of several operands of an operator, every one checked even when an earlier
+	/// one has an error.
 	pub fn operands(&mut self, body: &mut Body<'tree>, operands: &[usize]) -> Option<Vec<Value>> {
-		self.each(body, operands, |checker, body, operand| {
-			checker.operand(body, operand, Wants::Operand)
-		})
-	}
-
-	/// The values that `check` gives for several operands, every one checked even when an
-	/// earlier one has an error.
-	fn each(
-		&mut self,
-		body: &mut Body<'tree>,
-		operands: &[usize],
-		mut check: impl FnMut(&mut Self, &mut Body<'tree>, usize) -> Option<Value>,
-	) -> Option<Vec<Value>> {
 		let mut values = Some(Vec::with_capacity(operands.len()));
 		for &operand in operands {
-			match (check(self, body, operand), &mut values) {
+			match (self.operand(body, operand, Wants::Operand), &mut values) {
 				(Some(value), Some(values)) => values.push(value),
 				_ => values = None,
 			}
@@ -888,7 +879,7 @@ impl<'tree> Checker<'tree> {
 			.windows(2)
 			.zip(operators)
 			.filter_map(|(pair, &operator)| match pair {
-				[left, right] => Some(comparison_condition(left, operator, right)),
+				[left, right] => comparison_condition(left, operator, right),
 				_ => None,
 			})
 			.reduce(|left, right| Condition::And(Box::new(left), Box::new(right)));
@@ -904,7 +895,7 @@ impl<'tree> Checker<'tree> {
 			rest,
 		};
 		let mut value = Value::new(kind, Type::Boolean, span).with(None, effects);
-		value.condition = condition.unwrap_or(Condition::Unknown);
+		value.condition = condition;
 		Some(value)
 	}
 
@@ -924,8 +915,8 @@ impl<'tree> Checker<'tree> {
 				.checked_sub(2)
 				.and_then(|first| operators.get(first));
 			if let (Some(&operator), [.., Some(left), Some(right)]) = (previous, values.as_slice())
+				&& let Some(condition) = comparison_condition(left, operator, right)
 			{
-				let condition = comparison_condition(left, operator, right);
 				body.split(&condition, true, &mut leaving);
 			}
 			values.push(self.operand(body, operand, Wants::Operand));
@@ -964,11 +955,7 @@ impl<'tree> Checker<'tree> {
 				body.split(previous, goes_on_when, &mut leaving);
 			}
 			let value = self.boolean(body, operand);
-			previous = Some(
-				value
-					.as_ref()
-					.map_or(Condition::Unknown, |value| value.condition.clone()),
-			);
+			previous = value.as_ref().map(Value::condition);
 			match (value, &mut values) {
 				(Some(value), Some(values)) => values.push(value),
 				_ => values = None,
@@ -980,7 +967,7 @@ impl<'tree> Checker<'tree> {
 		Some(values.fold(first, |left, right| {
 			let span = SourceSpan::new(left.span().start, right.span().end);
 			let effects = left.effects.then(right.effects);
-			let condition = (Box::new(left.condition), Box::new(right.condition));
+			let condition = (Box::new(left.condition()), Box::new(right.condition()));
 			let (left, right) = (Box::new(left.expression), Box::new(right.expression));
 			let (kind, condition) = match operator {
 				LogicOperator::And => (
@@ -993,7 +980,7 @@ impl<'tree> Checker<'tree> {
 				),
 			};
 			let mut value = Value::new(kind, Type::Boolean, span).with(None, effects);
-			value.condition = condition;
+			value.condition = Some(condition);
 			value
 		}))
 	}
@@ -1016,7 +1003,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The condition of an `if`, a `while` or an `assert`, and the facts when it is true and
-	/// when it is false. A condition that is a literal, or that the facts decide, is a warning.
+	/// when it is false. A condition that the facts decide, a literal included, is a warning.
 	/// The code of the outcome that the facts exclude is still checked, as code that is never
 	/// reached.
 	pub fn condition(
@@ -1028,16 +1015,16 @@ impl<'tree> Checker<'tree> {
 		let Some(condition) = self.boolean(body, index) else {
 			return (None, body.facts.clone(), body.facts.clone());
 		};
-		let (when_true, when_false) = body.facts.outcomes(&condition.condition);
-		let decided = match condition.expression.kind {
-			ExpressionKind::Boolean(value) => Some(value),
+		let (when_true, when_false) = body.facts.outcomes(&condition.condition());
+		let decided = match (when_true.is_reached(), when_false.is_reached()) {
 			_ if !body.facts.is_reached() => None,
-			_ if !when_true.is_reached() => Some(false),
-			_ if !when_false.is_reached() => Some(true),
+			(false, _) => Some(false),
+			(_, false) => Some(true),
 			_ => None,
 		};
 		if let Some(value) = decided {
 			let advice = match (statement, value) {
+				_ if condition.effects.has_effect => "only its effects matter",
 				(ConditionOf::While, true) => "use `loop` to repeat forever",
 				(ConditionOf::Assert, true) => "remove the `assert`",
 				(ConditionOf::Assert, false) => "the program always stops here",

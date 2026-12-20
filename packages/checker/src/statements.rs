@@ -223,7 +223,7 @@ fn loop_statement<'tree>(
 	condition: Option<usize>,
 	loop_body: usize,
 ) -> Checked {
-	if !checker.loops.dropped.is_empty() {
+	if checker.loops.is_walking() {
 		return loop_pass(checker, body, condition, loop_body);
 	}
 	checker.loops.rehearsing = true;

@@ -134,7 +134,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `FN061` | A parameter without a type. | Documented |
 | `FN064` | A call of a value that is not a function. | New |
 | `TY007` | A type name that does not exist, or a name of the prelude of level 0 that is not a type (`console`). | Documented |
-| `W-BOOL-1` | A condition of `if`, `while` or `assert` that is a literal `true` or `false`, or that the facts decide ([section 5.2](#52-facts-in-branches)). | Documented |
+| `W-BOOL-1` | A condition of `if`, `while` or `assert` that the facts decide, a literal `true` or `false` included ([section 5.2](#52-facts-in-branches)). | Documented |
 | `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_`. A top-level value is a module value, never reported. | Documented |
 | `W-DO-1` | A value computed without effect, then dropped: an expression statement, or the end of a block whose value is dropped. | Documented |
 
@@ -202,13 +202,14 @@ The design is [section 6](#6-facts-and-contracts), sections 6.1 to 6.4 and 6.6, 
 | `if`, `else if`, `else` | Each block starts with the facts of its condition; their ends are joined. |
 | `return`, `break`, `continue`, a `loop` without `break` | The code after is never reached. |
 | `while`, `loop` | [Section 5.3](#53-facts-in-loops). |
-| A condition of `if` or `while` that the facts decide | `W-BOOL-1`, “This condition is always false: remove the test”. |
+| A condition of `if` or `while` that the facts decide, a literal included | `W-BOOL-1`, “This condition is always false: remove the test”. A condition with an effect is told “only its effects matter”: removing it would remove what it runs. |
 
 **Decided for this slice.**
 
-- **A literal `true` or `false` says nothing as a condition.** It keeps its own `W-BOOL-1`, and a condition is warned once.
+- **A literal is a condition like another.** A Boolean that is neither a comparison nor a `not`, `and` or `or` says that its value is 1: a literal has the interval of its value, so the facts decide it, and a call has no place, so it says nothing. The block of `if false`, the code after `assert false` and the code after a `while true` without `break` are never reached, and `not true` warns like `false`.
+- **A write in an operand of `and` or `or` can lose a bound.** The facts of the two outcomes are read on the facts that follow the whole chain, where the ways that skip the operand have joined: after `ready and (if other { value = 1; true } else { return })`, the body knows `value` by the join of 1 and its earlier value. No program met needs more.
 - **A Boolean declared from a condition keeps its interval only**: `let ready = x > 0` says nothing about `x` when `ready` is tested. The relation is a fact between two places, which comes with the relations.
-- **A `while` that is always true still completes**, as in [section 2.4](#24-decided-for-level-0): the facts after it are those of its start when its body reaches a `break`, and those from before the test otherwise.
+- **A `while` that is always true still completes** for the rule of dead code, as in [section 2.4](#24-decided-for-level-0): the statements after it are kept. The facts after it are those of its `break`s, and the code after it is never reached when it has none.
 - **Code that is never reached is checked like any other code.** After `if i >= 10 { return }` on an `i` known to be at least 10, the rest is never reached and still reports a value that does not fit. The warning on the condition names the cause. Taking every proof as made in such code would be the other reading; it waits for a program that needs it.
 - **The write count of a place after a join is the larger of the two.** A side read before a write on any way counts by its interval only after the join.
 
@@ -242,7 +243,7 @@ The design is the use of **learn** in [section 6.2](#62-four-operations). The do
 | --- | --- |
 | `assert condition` | A statement. Its condition is a `Boolean` (`E-BOOL-1` otherwise). It has an effect, since it can stop, and it completes. |
 | The code after it | Starts with the facts of its condition true, as after `if not condition { return }`. Inside a block, only the rest of that block. |
-| A condition that is a literal or that the facts decide | `W-BOOL-1` through the path of `if` and `while`: “This condition is always true: remove the `assert`”, or “… always false: the program always stops here”. When it is always false, the code after it is never reached ([section 6.4](#64-the-flow-in-a-body)). |
+| A condition that the facts decide, a literal included | `W-BOOL-1` through the path of `if` and `while`: “This condition is always true: remove the `assert`”, or “… always false: the program always stops here”. When it is always false, the code after it is never reached ([section 6.4](#64-the-flow-in-a-body)). |
 | `assert` used as a value | Refused like any statement used as a value: `E-LEVEL-1`, “a statement used as a value”. |
 
 **The checked program.** `Statement::Assert` holds the condition and the span of the statement, whose first character is the place of the stop. The [lowering](lowering.md#4-statements) evaluates the condition once and stops with `assertion failed` when it is false.
@@ -323,7 +324,7 @@ A question that the facts leave unknown has the answer its rule gives, and the f
 | Expression | Besides its type |
 | --- | --- |
 | An integer | Its interval, as since level 0. When its value is a place plus a constant computed exactly (`i`, `i + 1`), that place and that constant too. |
-| A Boolean | Its **condition**: a bound, `not`, `and`, `or` of conditions, or a Boolean that says nothing (a call of a function, a comparison of strings). |
+| A Boolean | Its **condition**: the bounds of a comparison, `not`, `and`, `or` of conditions, or else the bound “it is 1” on its own value, which decides a literal and says nothing of a call or of a comparison of strings. |
 
 A comparison is one or two bounds: `a == b` is `a − b <= 0 and b − a <= 0`, and `a != b` is its negation. A side that is not a place plus a constant counts by its interval.
 
@@ -341,7 +342,7 @@ The body being checked holds the facts at the point reached. Checking a statemen
 | `let`, `mutable`, an assignment | Forget the place, then learn that it equals its value. `x += 1` moves every bound of `x` by one. |
 | `if` | The condition gives two sets of facts. Each block starts with its own, and their ends are joined. |
 | `return`, `break`, `continue`, a `loop` without `break` | The code after it is not reached, so the join after an early exit keeps the other path alone. |
-| A condition with an outcome never reached | The warning `W-BOOL-1`, as for a literal condition. The block of that outcome is still checked, as code that is never reached: a condition in it warns no second time, and its end does not count where the paths join. |
+| A condition with an outcome never reached | The warning `W-BOOL-1`. The block of that outcome is still checked, as code that is never reached: a condition in it warns no second time, and its end does not count where the paths join. |
 
 ### 6.5 Loops
 

@@ -57,6 +57,13 @@ pub struct LoopPass {
 	pub rehearsing: bool,
 }
 
+impl LoopPass {
+	/// Whether an outermost loop is being walked: it has its dropped bounds from its start.
+	pub fn is_walking(&self) -> bool {
+		!self.dropped.is_empty()
+	}
+}
+
 #[derive(Clone)]
 pub struct Body<'tree> {
 	pub locals: Vec<LocalState<'tree>>,

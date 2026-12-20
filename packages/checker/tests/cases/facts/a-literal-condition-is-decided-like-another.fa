@@ -1,0 +1,21 @@
+-- The block of `if false` is never reached: its write does not count after it.
+mutable value = 5
+if false { -- warning: W-BOOL-1
+	value = 300
+}
+let small: UInt8 = value
+
+-- The same for `not`, `and` and `or` of literals.
+if not true or false { -- warning: W-BOOL-1
+	value = 300
+}
+let same: UInt8 = value
+
+-- A `while true` leaves through its `break` only.
+mutable count = 0
+while true { -- warning: W-BOOL-1
+	count = 7
+	break
+}
+let seven: Integer<min = 7, max = 7> = count
+console.log(small, same, seven)

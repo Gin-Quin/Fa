@@ -2,6 +2,7 @@ use std::str::Chars;
 
 use super::ParseError;
 use crate::Location;
+use crate::names::is_local_name;
 
 #[derive(Clone, Copy)]
 pub(super) struct Token<'text> {
@@ -28,20 +29,7 @@ impl Token<'_> {
 	}
 
 	pub fn is_name(self) -> bool {
-		const RESERVED: [&str; 10] = [
-			"if", "loop", "else", "or", "return", "break", "continue", "true", "false", "function",
-		];
-		let name = self.text;
-		if RESERVED.contains(&name) {
-			return false;
-		}
-		if let Some(generated) = name.strip_prefix('%') {
-			return identifier(generated) || digits(generated);
-		}
-		if let Some((base, suffix)) = name.split_once('.') {
-			return identifier(base) && digits(suffix);
-		}
-		identifier(name)
+		is_local_name(self.text)
 	}
 
 	pub fn string(self) -> Result<String, ParseError> {
@@ -115,17 +103,6 @@ impl Token<'_> {
 		}
 		Err(self.error("expected \"}\" after Unicode digits, found end of line"))
 	}
-}
-
-fn identifier(text: &str) -> bool {
-	text.starts_with(|character: char| character.is_ascii_alphabetic() || character == '_')
-		&& text
-			.chars()
-			.all(|character| character.is_ascii_alphanumeric() || character == '_')
-}
-
-fn digits(text: &str) -> bool {
-	!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 pub(super) fn tokenize(text: &str) -> Vec<Token<'_>> {

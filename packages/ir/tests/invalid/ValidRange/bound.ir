@@ -1,0 +1,6 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local wide: Integer<0, 9223372036854775808>
+}

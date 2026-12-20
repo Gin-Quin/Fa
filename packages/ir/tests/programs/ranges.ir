@@ -12,10 +12,10 @@ function main(): Void {
 	local opposite: Int64 = negate(signed) or stop "Int64" at 1:2
 	local unsigned: UInt16 = 65535
 	local product: UInt32 = multiply(unsigned, 2) or stop "UInt32" at 2:1
-	local large: UInt64 = 18446744073709551615
-	local extreme: Integer<-170141183460469231731687303715884105728, 170141183460469231731687303715884105727> = 170141183460469231731687303715884105727
+	local large: Int64 = 9223372036854775807
+	local extreme: Integer<-9223372036854775808, 9223372036854775806> = 9223372036854775806
 	local single: Integer<42, 42> = 42
-	extreme = -170141183460469231731687303715884105728
+	extreme = -9223372036854775808
 	local same: Boolean = equal(signed, large)
 	same = not_equal(true, false)
 	same = less_or_equal(unsigned, 0)

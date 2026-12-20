@@ -2,7 +2,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
-use fa_ir::{Callee, FunctionId, Program, Rule, Statement, parse, validate};
+use fa_ir::{
+	Block, Callee, FunctionId, Label, MAXIMUM_NESTING, Program, Rule, Statement, parse, validate,
+};
 
 fn programs(folder: &str) -> Vec<(PathBuf, String)> {
 	let mut files = Vec::new();
@@ -57,6 +59,49 @@ fn two_declarations_of_one_local() -> Program {
 	program
 }
 
+fn locals_declared_out_of_order() -> Program {
+	let mut program = parse(include_str!("programs/forward-call.ir")).unwrap();
+	let main = &mut program.functions[0];
+	main.locals.push(main.locals[0].clone());
+	main.locals[1].name = "y".into();
+	main.body.statements.insert(
+		0,
+		Statement::Declare {
+			local: fa_ir::LocalId(1),
+			value: None,
+		},
+	);
+	program
+}
+
+fn local_named_with_a_reserved_word() -> Program {
+	let mut program = parse(include_str!("programs/forward-call.ir")).unwrap();
+	program.functions[0].locals[0].name = "return".into();
+	program
+}
+
+fn function_named_with_a_dot() -> Program {
+	let mut program = parse(include_str!("programs/forward-call.ir")).unwrap();
+	program.functions[1].name = "print.1".into();
+	program
+}
+
+/// A body holding `depth` loops inside one another.
+fn nested_loops(depth: u32) -> Program {
+	let mut program = parse(include_str!("programs/forward-call.ir")).unwrap();
+	let mut body = Block::default();
+	for label in (0..depth).rev() {
+		body = Block {
+			statements: vec![Statement::Loop {
+				label: Label(label),
+				body,
+			}],
+		};
+	}
+	program.functions[1].body = body;
+	program
+}
+
 fn call_to_a_missing_function() -> Program {
 	let mut program = parse(include_str!("programs/forward-call.ir")).unwrap();
 	let Statement::Call(call) = &mut program.functions[0].body.statements[1] else {
@@ -99,12 +144,16 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		}
 	}
 	for (rule, program) in [
-		(DeclaredOnce, two_declarations_of_one_local()),
+		(DeclaredInOrder, two_declarations_of_one_local()),
+		(DeclaredInOrder, locals_declared_out_of_order()),
+		(ValidNames, local_named_with_a_reserved_word()),
+		(ValidNames, function_named_with_a_dot()),
 		(KnownCallee, call_to_a_missing_function()),
+		(BoundedNesting, nested_loops(MAXIMUM_NESTING as u32 + 1)),
 	] {
 		let reported = only_error(&program);
 		assert_eq!(reported, rule);
 		covered.insert(reported);
 	}
-	assert_eq!(covered.len(), 20);
+	assert_eq!(covered.len(), 22);
 }

@@ -36,6 +36,10 @@ impl LocalId {
 	}
 }
 
+/// The most blocks a function nests inside one another, its body not counted. The engines walk
+/// blocks recursively and rely on this bound.
+pub const MAXIMUM_NESTING: usize = 512;
+
 /// The label of a loop, unique in its function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Label(pub u32);
@@ -106,10 +110,9 @@ impl Range {
 	pub const UINT8: Range = Range::new(0, u8::MAX as i128);
 	pub const UINT16: Range = Range::new(0, u16::MAX as i128);
 	pub const UINT32: Range = Range::new(0, u32::MAX as i128);
-	pub const UINT64: Range = Range::new(0, u64::MAX as i128);
 
 	/// The ranges that have a name in the text form.
-	pub const NAMED: [(&'static str, Range); 9] = [
+	pub const NAMED: [(&'static str, Range); 8] = [
 		("Int8", Range::INT8),
 		("Int16", Range::INT16),
 		("Int32", Range::INT32),
@@ -118,7 +121,6 @@ impl Range {
 		("UInt8", Range::UINT8),
 		("UInt16", Range::UINT16),
 		("UInt32", Range::UINT32),
-		("UInt64", Range::UINT64),
 	];
 
 	pub const fn new(minimum: i128, maximum: i128) -> Range {

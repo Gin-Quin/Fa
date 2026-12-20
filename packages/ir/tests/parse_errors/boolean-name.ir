@@ -1,4 +1,4 @@
--- error: 5:8: expected a name, found "false"
+-- error: 5:8: expected a name, found the reserved word "false"
 file "test.fa"
 entry main
 function main(): Void {

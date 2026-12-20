@@ -58,7 +58,9 @@ function %entry(): Void {
 
 A program has functions and names one of them as its **entry**. The entry holds the top-level statements of the source. It takes no parameter and returns `Void`. Running a program means calling its entry.
 
-The name of a function written in the source is its identifier: letters, digits and `_`. A name made by the compiler starts with `%`, which no identifier contains. Function names are unique in a program.
+The name of a function written in the source is its identifier: ASCII letters, digits and `_`, not starting with a digit. A name made by the compiler is `%` followed by an identifier or a number, which no identifier of the source can be. Function names are unique in a program.
+
+A name is never one of the words the text form reserves: `if`, `else`, `loop`, `break`, `continue`, `return`, `function`, `or`, `true`, `false`. Fa reserves them too, so no name of the source is lost.
 
 Each function records the source **file** it comes from, for the messages of the runtime checks.
 
@@ -77,7 +79,9 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | String | `String` | A sequence of UTF-16 code units |
 | Void | `Void` | None: only the result type of a function that returns nothing |
 
-An integer type is a range. The text form names the usual ranges: `Int8`, `Int16`, `Int32`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, and `Int53` for −(2^53 − 1) to 2^53 − 1, the `Integer` of the JavaScript targets. The printer always uses the name when a range has one.
+An integer type is a range. The text form names the usual ranges: `Int8`, `Int16`, `Int32`, `Int64`, `UInt8`, `UInt16`, `UInt32`, and `Int53` for −(2^53 − 1) to 2^53 − 1, the `Integer` of the JavaScript targets. The printer always uses the name when a range has one.
+
+At level 0, every bound and every integer constant is between −2^63 and 2^63 − 1. The exact result of any operation on such values fits in 128 bits, which is how an engine computes it. The unsigned 64-bit type and the 128-bit types arrive at level 1 with a wider computation.
 
 A value of an integer type can go where a wider range is expected. The reverse needs an operation that checks it (level 1).
 
@@ -113,7 +117,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 
 | Text form | Outside the range |
 | --- | --- |
-| `add(a, b)` | Cannot happen: the lowering proved it. No check is generated. |
+| `add(a, b)` | Cannot happen: the checker proved it. No check is generated. The validator cannot verify this proof and trusts it. The interpreter verifies it at each operation, and reports an error of the compiler when the result is outside the range. |
 | `add(a, b) or stop "Integer" at 5:6` | The program [stops](#33-stops). The text is the name of the type in the source, then the line and the column of the operation. |
 
 **Strings compare by UTF-16 code unit.** `less("\u{10000}", "\u{FFFF}")` is true, because the first code unit of U+10000 is `D800`.
@@ -149,8 +153,8 @@ A call names a function of the program or a **built-in**. Built-ins are a closed
 The text form is the language of the tests, of the dumps and of the bug reports. Printing a program then parsing the text gives the same program.
 
 ```
-program    = { "file" string | "entry" name | function }
-function   = "function" name "(" [ parameter { "," parameter } ] ")" ":" type block
+program    = { "file" string | "entry" function_name | function }
+function   = "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type block
 parameter  = name ":" type
 block      = "{" { statement } "}"
 statement  = "local" name ":" type [ "=" value ]
@@ -167,15 +171,18 @@ overflow   = "or" "stop" string "at" number ":" number
 operand    = name | integer | "true" | "false" | string
 type       = "Boolean" | "String" | "Void" | "Integer" "<" integer "," integer ">" | range name
 name       = identifier [ "." number ] | "%" ( identifier | number )
+function_name = identifier | "%" ( identifier | number )
 label      = "@" number
-callee     = name | "console.log" | "console.error"
+callee     = function_name | "console.log" | "console.error"
 ```
+
+An `identifier` is ASCII letters, digits and `_`, not starting with a digit. A `number` is decimal digits, an `integer` a number with an optional `-` before it. A `string` stands on one line, with the escapes of [constants](#24-operands-and-constants).
 
 A `file` line applies to the functions after it. A comment starts with `--` and ends with the line. A statement whose second word is `=` is an assignment, so a local can be named `local`, `call`, `file` or `entry`. One statement stands on one line, indented with one tab per block. An empty block is `{` then `}` on the next line.
 
 The printer writes the `file` line of the first function, the `entry` line, an empty line, then the functions separated by an empty line. A function whose file differs from the file of the function before it is preceded by its `file` line.
 
-The parser accepts any spacing and any order of the lines the grammar allows, with two limits: `return` takes its operand from its own line, and blocks nest at most 512 deep. It needs one `entry` line, and a `file` line above the first function.
+The parser accepts any spacing and any order of the lines the grammar allows, with two limits: `return` takes its operand from its own line, and blocks nest at most 512 deep (`BoundedNesting`). The line and the column of an error count from 1, the column in characters. It needs one `entry` line, and a `file` line above the first function.
 
 ## 3. Meaning
 
@@ -210,12 +217,13 @@ The validator checks a program before any engine reads it. It reports every brok
 | `EntryExists` | names an entry that exists, takes no parameter and returns `Void`. |
 | `UniqueLocalNames` | gives a different name to each local of a function. |
 | `NoVoidLocal` | gives no local the type `Void`. |
-| `ValidRange` | gives each integer type a minimum that is not above its maximum. |
-| `DeclaredOnce` | declares each local that is not a parameter exactly once, and declares no parameter. |
+| `ValidNames` | gives each function and each local a name of the [text form](#27-text-form) that is not a reserved word. |
+| `ValidRange` | gives each integer type a minimum that is not above its maximum, and keeps every bound and every integer constant between −2^63 and 2^63 − 1. |
+| `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local only after its declaration, inside the block that declares it. |
 | `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. |
 | `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. |
-| `ResultType` | puts each value into a local whose type can hold it. A constant is in the range of its integer type. |
+| `ResultType` | puts each value into a local whose type can hold it. A constant is in the range of its integer type. The result of an arithmetic operation goes to an integer local: whether it fits is the matter of its [`or stop`](#25-values), not of this rule. |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on `add`, `subtract`, `multiply` and `negate`. |
 | `BooleanCondition` | tests a Boolean in each `if`. |
 | `KnownCallee` | calls functions that exist. |
@@ -223,6 +231,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void`. |
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
+| `BoundedNesting` | nests at most 512 blocks inside one another, the body of the function not counted. |
 | `NothingAfterExit` | writes no statement after one that never completes: a `return`, a `break`, a `continue`, a loop without `break`, an `if` whose two blocks never complete. |
 | `ReturnValue` | returns a value of the result type, and no value from a function that returns `Void`. |
 | `AlwaysReturns` | ends every path of a function that returns a value with a `return`. |
@@ -242,9 +251,11 @@ The validator checks a program before any engine reads it. It reports every brok
 
 Each parameter and each `local` statement makes one local, in the order of the text. When two locals have the same name, the name designates the first, and the validator reports `UniqueLocalNames`. Functions follow the same rule with `UniqueFunctionNames`.
 
-**Some broken rules cannot be written in the text form**: an identifier outside its table, a local declared twice or never. The validator reports an identifier of a local outside its table under `UsedInScope`, one of a function under `KnownCallee`, the entry under `EntryExists`, and a number of parameters above the number of locals under `DeclaredOnce`. The tests of these cases change a parsed program.
+**Some broken rules cannot be written in the text form**: an identifier outside its table, a local declared twice, never or out of order, a name the text form cannot write. The validator reports an identifier of a local outside its table under `UsedInScope`, one of a function under `KnownCallee`, the entry under `EntryExists`, and a number of parameters above the number of locals under `DeclaredInOrder`. The tests of these cases change a parsed program.
 
-Integer constants and bounds are `i128`, and an engine computes the exact result of an operation in 128 bits. That is always enough for operands of 64 bits. The 128-bit types of level 1 need a wider representation.
+**A valid program has one text, and one program for its text.** The order of the locals and the syntax of the names are rules of validity for this reason: printing a valid program then parsing the text always gives the same program.
+
+Integer constants and bounds are `i128`, and an engine computes the exact result of an operation in 128 bits, which is always enough for the [values of level 0](#23-types).
 
 ## 6. What the later levels add
 

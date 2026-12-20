@@ -1,0 +1,6 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	call console.log(-9223372036854775809)
+}

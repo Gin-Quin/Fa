@@ -1,4 +1,7 @@
-use fa_ir::{Callee, FunctionId, LocalId, Program, Rule, Statement, parse, validate};
+use fa_ir::{
+	Block, Callee, Constant, FunctionId, Label, LocalId, Operand, Program, Rule, Statement, Value,
+	parse, validate,
+};
 
 fn example() -> Program {
 	parse(include_str!("programs/forward-call.ir")).unwrap()
@@ -42,14 +45,14 @@ fn a_missing_local_has_no_argument_type() {
 fn unused_locals_still_need_a_declaration() {
 	let mut program = example();
 	program.functions[0].body.statements.clear();
-	check(&program, &[Rule::DeclaredOnce]);
+	check(&program, &[Rule::DeclaredInOrder]);
 }
 
 #[test]
 fn excess_parameters_do_not_require_reading_past_the_local_table() {
 	let mut program = example();
 	program.functions[1].parameter_count = usize::MAX;
-	check(&program, &[Rule::DeclaredOnce]);
+	check(&program, &[Rule::DeclaredInOrder]);
 	assert!(program.to_string().contains("print(number: Int8)"));
 }
 
@@ -186,7 +189,7 @@ fn redeclaring_a_parameter_is_an_error_but_the_parameter_keeps_its_value() {
 			value: None,
 		},
 	);
-	check(&program, &[Rule::DeclaredOnce]);
+	check(&program, &[Rule::DeclaredInOrder]);
 }
 
 #[test]
@@ -202,9 +205,155 @@ fn the_first_block_beyond_512_nested_loops_is_rejected_at_its_opening_brace() {
 
 	let program = parse(&nested_loops(512)).unwrap();
 	assert_eq!(validate(&program), Ok(()));
+	let mut deeper = program.clone();
+	let Statement::Loop { body, .. } = &mut deeper.functions[0].body.statements[0] else {
+		panic!()
+	};
+	*body = Block {
+		statements: vec![Statement::Loop {
+			label: Label(512),
+			body: std::mem::take(body),
+		}],
+	};
+	check(&deeper, &[Rule::BoundedNesting]);
 	let error = parse(&nested_loops(513)).unwrap_err();
 	assert_eq!(
 		error.to_string(),
 		"514:11: blocks are nested deeper than 512"
 	);
+}
+
+#[test]
+fn return_before_a_closing_brace_on_its_line_has_no_operand() {
+	let compact = parse(
+		r#"file "x" entry main function main(): Void { if true { return } else { return } }"#,
+	)
+	.unwrap();
+	assert_eq!(validate(&compact), Ok(()));
+	let Statement::If { then_block, .. } = &compact.functions[0].body.statements[0] else {
+		panic!()
+	};
+	assert_eq!(then_block.statements, [Statement::Return(None)]);
+	assert_eq!(parse(&compact.to_string()).unwrap(), compact);
+}
+
+fn programs() -> Vec<Program> {
+	std::fs::read_dir("tests/programs")
+		.unwrap()
+		.map(|entry| parse(&std::fs::read_to_string(entry.unwrap().path()).unwrap()).unwrap())
+		.collect()
+}
+
+fn assert_round_trip(program: &Program) {
+	assert_eq!(validate(program), Ok(()), "{program}");
+	assert_eq!(
+		parse(&program.to_string()).as_ref(),
+		Ok(program),
+		"{program}"
+	);
+}
+
+/// Changes that keep a program valid but that its text must carry: names of every kind, files,
+/// constants that need escapes or reach the bounds of level 0.
+fn mutate(program: &mut Program) {
+	let count = program.functions.len();
+	for (index, function) in program.functions.iter_mut().enumerate() {
+		if index % 2 == 1 {
+			function.file = format!("other \"file\"\n{index}.fa");
+		}
+		for (number, local) in function.locals.iter_mut().enumerate() {
+			local.name = match number % 3 {
+				0 => format!("%{number}"),
+				1 => format!("renamed.{number}"),
+				_ => format!("%local_{number}"),
+			};
+		}
+		replace_constants(&mut function.body);
+	}
+	program.functions.swap(0, count - 1);
+	let swap = |identifier: &mut FunctionId| {
+		if identifier.index() == 0 {
+			identifier.0 = count as u32 - 1;
+		} else if identifier.index() == count - 1 {
+			identifier.0 = 0;
+		}
+	};
+	swap(&mut program.entry);
+	for function in &mut program.functions {
+		each_call(&mut function.body, &mut |callee| {
+			if let Callee::Function(identifier) = callee {
+				swap(identifier)
+			}
+		});
+	}
+}
+
+fn replace_constants(block: &mut Block) {
+	for statement in &mut block.statements {
+		match statement {
+			Statement::Declare {
+				value: Some(Value::Use(Operand::Constant(constant))),
+				..
+			}
+			| Statement::Assign {
+				value: Value::Use(Operand::Constant(constant)),
+				..
+			} => {
+				if let Constant::String(text) = constant {
+					*text = format!("{text}\u{1}\t\"\\\u{7f}\0🌟");
+				}
+			}
+			Statement::Call(call) if matches!(call.callee, Callee::Builtin(_)) => {
+				call.arguments
+					.push(Operand::Constant(Constant::Integer(i64::MIN.into())));
+				call.arguments
+					.push(Operand::Constant(Constant::String("\r\n".into())));
+			}
+			Statement::If {
+				then_block,
+				else_block,
+				..
+			} => {
+				replace_constants(then_block);
+				replace_constants(else_block);
+			}
+			Statement::Loop { body, .. } => replace_constants(body),
+			_ => {}
+		}
+	}
+}
+
+fn each_call(block: &mut Block, change: &mut dyn FnMut(&mut Callee)) {
+	for statement in &mut block.statements {
+		match statement {
+			Statement::Call(call)
+			| Statement::Declare {
+				value: Some(Value::Call(call)),
+				..
+			}
+			| Statement::Assign {
+				value: Value::Call(call),
+				..
+			} => change(&mut call.callee),
+			Statement::If {
+				then_block,
+				else_block,
+				..
+			} => {
+				each_call(then_block, change);
+				each_call(else_block, change);
+			}
+			Statement::Loop { body, .. } => each_call(body, change),
+			_ => {}
+		}
+	}
+}
+
+#[test]
+fn a_valid_program_parses_back_from_its_text() {
+	for mut program in programs() {
+		assert_round_trip(&program);
+		mutate(&mut program);
+		assert_round_trip(&program);
+	}
 }

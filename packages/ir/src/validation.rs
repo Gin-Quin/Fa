@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};
 
+use crate::names::{is_function_name, is_local_name};
 use crate::walk::{Step, walk};
 use crate::*;
 
@@ -15,8 +16,9 @@ pub enum Rule {
 	EntryExists,
 	UniqueLocalNames,
 	NoVoidLocal,
+	ValidNames,
 	ValidRange,
-	DeclaredOnce,
+	DeclaredInOrder,
 	UsedInScope,
 	AssignedBeforeRead,
 	OperandTypes,
@@ -28,6 +30,7 @@ pub enum Rule {
 	CallResult,
 	UniqueLabels,
 	LabelInScope,
+	BoundedNesting,
 	NothingAfterExit,
 	ReturnValue,
 	AlwaysReturns,
@@ -64,6 +67,8 @@ pub fn validate(program: &Program) -> Result<(), Vec<ValidationError>> {
 			identifier: FunctionId(index as u32),
 			errors: &mut errors,
 			declared: HashSet::new(),
+			last_declared: None,
+			depth: 0,
 			names: HashSet::new(),
 			labels: HashSet::new(),
 			flow: Flow::default(),
@@ -72,6 +77,12 @@ pub fn validate(program: &Program) -> Result<(), Vec<ValidationError>> {
 			validator.report(
 				Rule::UniqueFunctionNames,
 				format!("duplicate function {:?}", function.name),
+			);
+		}
+		if !is_function_name(&function.name) {
+			validator.report(
+				Rule::ValidNames,
+				format!("invalid function name {:?}", function.name),
 			);
 		}
 		validator.validate();
@@ -89,6 +100,10 @@ struct Validator<'program, 'errors> {
 	identifier: FunctionId,
 	errors: &'errors mut Vec<ValidationError>,
 	declared: HashSet<LocalId>,
+	/// The local of the last `local` statement met: the next one comes after it in the table.
+	last_declared: Option<LocalId>,
+	/// The number of blocks around the current statement, the body not counted.
+	depth: usize,
 	names: HashSet<&'program str>,
 	labels: HashSet<Label>,
 	flow: Flow,
@@ -108,8 +123,11 @@ impl<'program> Validator<'program, '_> {
 		for step in walk(&self.function.body) {
 			match step {
 				Step::Statement(statement) => self.statement(statement),
-				Step::Else(_) => self.flow.other_branch(),
-				Step::End => self.flow.end(),
+				Step::Else(_) => self.flow.start_else(),
+				Step::End => {
+					self.depth -= 1;
+					self.flow.end();
+				}
 			}
 		}
 		for (index, local) in self
@@ -122,12 +140,12 @@ impl<'program> Validator<'program, '_> {
 			if !self.declared.contains(&LocalId(index as u32)) {
 				self.local_type(local);
 				self.report(
-					Rule::DeclaredOnce,
+					Rule::DeclaredInOrder,
 					format!("missing declaration of {:?}", local.name),
 				);
 			}
 		}
-		if self.function.result != Type::Void && self.flow.completes() {
+		if self.function.result != Type::Void && self.flow.is_reachable() {
 			self.report(
 				Rule::AlwaysReturns,
 				"function can end without returning a value",
@@ -146,7 +164,7 @@ impl<'program> Validator<'program, '_> {
 			);
 		}
 		if function.parameter_count > function.locals.len() {
-			self.report(Rule::DeclaredOnce, "more parameters than locals");
+			self.report(Rule::DeclaredInOrder, "more parameters than locals");
 		}
 		for index in 0..function.parameter_count.min(function.locals.len()) {
 			let parameter = LocalId(index as u32);
@@ -157,6 +175,12 @@ impl<'program> Validator<'program, '_> {
 	}
 
 	fn local_type(&mut self, local: &'program Local) {
+		if !is_local_name(&local.name) {
+			self.report(
+				Rule::ValidNames,
+				format!("invalid local name {:?}", local.name),
+			);
+		}
 		if !self.names.insert(&local.name) {
 			self.report(
 				Rule::UniqueLocalNames,
@@ -173,18 +197,25 @@ impl<'program> Validator<'program, '_> {
 	}
 
 	fn range(&mut self, value_type: Type) {
-		if let Type::Integer(range) = value_type
-			&& range.minimum > range.maximum
-		{
+		let Type::Integer(range) = value_type else {
+			return;
+		};
+		if range.minimum > range.maximum {
 			self.report(
 				Rule::ValidRange,
 				format!("minimum exceeds maximum in {value_type}"),
 			);
 		}
+		if !Range::INT64.contains(range.minimum) || !Range::INT64.contains(range.maximum) {
+			self.report(
+				Rule::ValidRange,
+				format!("{value_type} has a bound beyond 64 bits"),
+			);
+		}
 	}
 
 	fn statement(&mut self, statement: &Statement) {
-		if !self.flow.completes() {
+		if !self.flow.is_reachable() {
 			self.report(
 				Rule::NothingAfterExit,
 				"statement follows an unconditional exit",
@@ -199,7 +230,7 @@ impl<'program> Validator<'program, '_> {
 				}
 			}
 			Statement::Assign { local, value } => {
-				let target = self.local(*local, false);
+				let target = self.assigned_local(*local);
 				self.value(value, target);
 				self.flow.assign(*local);
 			}
@@ -213,7 +244,8 @@ impl<'program> Validator<'program, '_> {
 				{
 					self.report(Rule::BooleanCondition, "if requires a Boolean");
 				}
-				self.flow.branch();
+				self.nest();
+				self.flow.start_if();
 			}
 			Statement::Loop { label, .. } => {
 				if !self.labels.insert(*label) {
@@ -222,37 +254,59 @@ impl<'program> Validator<'program, '_> {
 						format!("duplicate loop label @{}", label.0),
 					);
 				}
+				self.nest();
 				self.flow.start_loop(*label);
 			}
-			Statement::Break(label) | Statement::Continue(label) => {
-				if !self
-					.flow
-					.jump(*label, matches!(statement, Statement::Break(_)))
-				{
-					self.report(
-						Rule::LabelInScope,
-						format!("no enclosing loop @{}", label.0),
-					);
-				}
+			Statement::Break(label) => {
+				let enclosed = self.flow.break_loop(*label);
+				self.label_in_scope(enclosed, *label);
+			}
+			Statement::Continue(label) => {
+				let enclosed = self.flow.continue_loop(*label);
+				self.label_in_scope(enclosed, *label);
 			}
 			Statement::Return(value) => {
 				self.return_value(value.as_ref());
-				self.flow.exit();
+				self.flow.return_from_function();
 			}
 		}
 	}
 
+	/// Enter the blocks of an `if` or a `loop`: the `else` block is at the depth of the `then` block.
+	fn nest(&mut self) {
+		self.depth += 1;
+		if self.depth == MAXIMUM_NESTING + 1 {
+			self.report(
+				Rule::BoundedNesting,
+				format!("blocks are nested deeper than {MAXIMUM_NESTING}"),
+			);
+		}
+	}
+
+	fn label_in_scope(&mut self, enclosed: bool, label: Label) {
+		if !enclosed {
+			self.report(
+				Rule::LabelInScope,
+				format!("no enclosing loop @{}", label.0),
+			);
+		}
+	}
+
 	fn declare(&mut self, identifier: LocalId) -> Option<Type> {
-		let Some(local) = self.function.locals.get(identifier.index()) else {
-			self.missing(identifier);
-			return None;
-		};
+		let local = self.local(identifier)?;
 		if self.declared.insert(identifier) {
+			if self.last_declared.is_some_and(|last| identifier < last) {
+				self.report(
+					Rule::DeclaredInOrder,
+					format!("{:?} is declared before a local it follows", local.name),
+				);
+			}
+			self.last_declared = Some(identifier);
 			self.local_type(local);
 			self.flow.declare(identifier);
 		} else {
 			self.report(
-				Rule::DeclaredOnce,
+				Rule::DeclaredInOrder,
 				format!("redeclaration of {:?}", local.name),
 			);
 			if !self.flow.in_scope(identifier) {
@@ -262,21 +316,38 @@ impl<'program> Validator<'program, '_> {
 		Some(local.value_type)
 	}
 
-	fn missing(&mut self, identifier: LocalId) {
-		self.report(Rule::UsedInScope, format!("missing local {}", identifier.0));
+	/// The local of the function, or `None` after reporting an identifier outside the table.
+	fn local(&mut self, identifier: LocalId) -> Option<&'program Local> {
+		let local = self.function.locals.get(identifier.index());
+		if local.is_none() {
+			self.report(Rule::UsedInScope, format!("missing local {}", identifier.0));
+		}
+		local
 	}
 
-	fn local(&mut self, identifier: LocalId, read: bool) -> Option<Type> {
-		let Some(local) = self.function.locals.get(identifier.index()) else {
-			self.missing(identifier);
-			return None;
-		};
-		if !self.flow.in_scope(identifier) {
+	/// Whether the local is in scope, after reporting when it is not.
+	fn in_scope(&mut self, identifier: LocalId, local: &Local) -> bool {
+		let in_scope = self.flow.in_scope(identifier);
+		if !in_scope {
 			self.report(
 				Rule::UsedInScope,
 				format!("{:?} is out of scope", local.name),
 			);
-		} else if read && !self.flow.assigned(identifier) {
+		}
+		in_scope
+	}
+
+	/// The type of the local an assignment gives a value.
+	fn assigned_local(&mut self, identifier: LocalId) -> Option<Type> {
+		let local = self.local(identifier)?;
+		self.in_scope(identifier, local);
+		Some(local.value_type)
+	}
+
+	/// The type of the local an operand reads.
+	fn read_local(&mut self, identifier: LocalId) -> Option<Type> {
+		let local = self.local(identifier)?;
+		if self.in_scope(identifier, local) && !self.flow.assigned(identifier) {
 			self.report(
 				Rule::AssignedBeforeRead,
 				format!("{:?} may be unassigned", local.name),

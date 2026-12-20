@@ -1,0 +1,15 @@
+-- exit: 70
+-- stderr: internal error: multiply without check gives 85070591730234615865843651857942052864, outside Int64 (function square of numbers.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local result: Int64 = call square(-9223372036854775808)
+	call console.log(result)
+}
+
+file "numbers.fa"
+function square(number: Int64): Int64 {
+	local product: Int64 = multiply(number, number)
+	return product
+}

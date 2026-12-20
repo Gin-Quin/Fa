@@ -5,11 +5,17 @@ impl Validator<'_, '_> {
 	pub(super) fn operand(&mut self, operand: &Operand) -> Option<Type> {
 		match operand {
 			Operand::Constant(Constant::Integer(value)) => {
+				if !Range::INT64.contains(*value) {
+					self.report(
+						Rule::ValidRange,
+						format!("integer constant {value} is beyond 64 bits"),
+					);
+				}
 				Some(Type::Integer(Range::new(*value, *value)))
 			}
 			Operand::Constant(Constant::Boolean(_)) => Some(Type::Boolean),
 			Operand::Constant(Constant::String(_)) => Some(Type::String),
-			Operand::Local(identifier) => self.local(*identifier, true),
+			Operand::Local(identifier) => self.read_local(*identifier),
 		}
 	}
 
@@ -184,6 +190,10 @@ impl Validator<'_, '_> {
 		}
 		match output {
 			Output::Exact(result) => Some(result),
+			// The exact result is only known at run time. Either `or stop` checks it against the
+			// range of the destination, or the overflow is `Impossible`: the checker proved that it
+			// fits, with facts the types of the IR do not carry. The validator trusts that proof
+			// (the interpreter verifies it), so only the kind of the destination is checked here.
 			Output::Arithmetic => {
 				if !target.is_none_or(integer) {
 					self.report(

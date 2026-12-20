@@ -1,0 +1,5 @@
+-- error: 3:10: expected a function name, found the reserved word "loop"
+file "test.fa"
+function loop(): Void {
+}
+entry loop

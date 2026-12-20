@@ -2,6 +2,7 @@
 //! must behave like it. `design/intermediate-representation.md` gives the meaning of a program.
 
 use std::cmp::Ordering;
+use std::fmt::Display;
 use std::io::Write;
 use std::panic::resume_unwind;
 use std::thread;
@@ -12,8 +13,8 @@ use fa_ir::{
 };
 
 const MAXIMUM_DEPTH: usize = 40_000;
-// x86-64 debug frames measured with objdump: 2,944 bytes per call and body, 1,120 per nested block.
-const STACK_SIZE: usize = MAXIMUM_DEPTH * 1_472 * 2;
+// x86-64 debug frames measured with objdump: 2,896 bytes per call and body, 1,120 per nested block.
+const STACK_SIZE: usize = MAXIMUM_DEPTH * 1_448 * 2;
 
 /// Runs a program that passed `fa_ir::validate`, and gives its exit status.
 pub fn run(
@@ -214,7 +215,7 @@ impl Frame<'_, '_> {
 			} => {
 				let operand = self.read(operand);
 				match operator {
-					Negate => self.arithmetic(local, integer(operand).checked_neg(), overflow)?,
+					Negate => self.arithmetic(local, operator, -integer(operand), overflow)?,
 					Not => Boolean(!boolean(operand)),
 					ToText => String(text(operand)),
 				}
@@ -229,13 +230,13 @@ impl Frame<'_, '_> {
 				let right = self.read(right);
 				match operator {
 					Add => {
-						self.arithmetic(local, integer(left).checked_add(integer(right)), overflow)?
+						self.arithmetic(local, operator, integer(left) + integer(right), overflow)?
 					}
 					Subtract => {
-						self.arithmetic(local, integer(left).checked_sub(integer(right)), overflow)?
+						self.arithmetic(local, operator, integer(left) - integer(right), overflow)?
 					}
 					Multiply => {
-						self.arithmetic(local, integer(left).checked_mul(integer(right)), overflow)?
+						self.arithmetic(local, operator, integer(left) * integer(right), overflow)?
 					}
 					Equal => Boolean(left == right),
 					NotEqual => Boolean(left != right),
@@ -252,35 +253,38 @@ impl Frame<'_, '_> {
 	fn arithmetic(
 		&mut self,
 		local: LocalId,
-		result: Option<i128>,
+		operation: impl Display,
+		result: i128,
 		overflow: &Overflow,
 	) -> Result<Constant, i32> {
 		let destination = self.function.local(local).value_type;
 		let Type::Integer(range) = destination else {
 			unreachable!()
 		};
-		if let Some(value) = result
-			&& (*overflow == Overflow::Impossible || range.contains(value))
-		{
-			return Ok(Constant::Integer(value));
+		if range.contains(result) {
+			return Ok(Constant::Integer(result));
 		}
-		let (name, location) = match overflow {
+		match overflow {
+			Overflow::Impossible => {
+				let message = format!(
+					"internal error: {operation} without check gives {result}, outside {destination} (function {} of {})\n",
+					self.function.name, self.function.file
+				);
+				self.output.write(Builtin::ConsoleError, message)?;
+				Err(70)
+			}
 			Overflow::Stop {
 				type_name,
 				location,
-			} => (
-				type_name.clone(),
-				format!(
+			} => {
+				let reason = format!("integer overflow: {result} doesn't fit in {type_name}");
+				let place = format!(
 					"{}:{}:{}",
 					self.function.file, location.line, location.column
-				),
-			),
-			// A failed i128 operation still stops, even without source metadata.
-			Overflow::Impossible => (destination.to_string(), self.function.file.clone()),
-		};
-		let value = result.map_or_else(|| "the result".into(), |number| number.to_string());
-		let reason = format!("integer overflow: {value} doesn't fit in {name}");
-		Err(self.output.stop(reason, &location))
+				);
+				Err(self.output.stop(reason, &place))
+			}
+		}
 	}
 }
 

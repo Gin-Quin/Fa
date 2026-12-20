@@ -2,9 +2,8 @@ use std::collections::HashMap;
 
 use super::ParseError;
 use super::tokens::{Token, tokenize};
+use crate::names::{is_function_name, is_reserved};
 use crate::*;
-
-const MAXIMUM_NESTING: usize = 512;
 
 type Parsed<Output> = Result<Output, ParseError>;
 
@@ -14,7 +13,7 @@ pub fn parse(text: &str) -> Result<Program, ParseError> {
 	let mut functions = HashMap::new();
 	let mut count = 0;
 	for [keyword, name] in tokens.array_windows() {
-		if keyword.text == "function" && name.is_name() {
+		if keyword.text == "function" && is_function_name(name.text) {
 			functions.entry(name.text).or_insert(FunctionId(count));
 			count = count.saturating_add(1);
 		}
@@ -75,16 +74,17 @@ impl<'text> Parser<'text> {
 		if token.is_name() {
 			Ok(token)
 		} else {
-			Err(token.expected("a name"))
+			Err(not_a_name(token, "a name"))
 		}
 	}
 
 	fn function_name(&mut self) -> Parsed<Token<'text>> {
-		let token = self.name()?;
-		if token.text.contains('.') {
-			return Err(token.expected("a function name"));
+		let token = self.take();
+		if is_function_name(token.text) {
+			Ok(token)
+		} else {
+			Err(not_a_name(token, "a function name"))
 		}
-		Ok(token)
 	}
 
 	fn program(&mut self) -> Parsed<Program> {
@@ -275,7 +275,10 @@ impl<'text> Parser<'text> {
 			"call" => Ok(Statement::Call(self.call()?)),
 			"break" => Ok(Statement::Break(self.label()?)),
 			"continue" => Ok(Statement::Continue(self.label()?)),
-			"return" if self.current().position.line != keyword.position.line => {
+			"return"
+				if self.current().position.line != keyword.position.line
+					|| self.current().text == "}" =>
+			{
 				Ok(Statement::Return(None))
 			}
 			"return" => Ok(Statement::Return(Some(self.operand()?))),
@@ -311,7 +314,10 @@ impl<'text> Parser<'text> {
 			{
 				Constant::Integer(self.integer()?)
 			}
-			_ => return Ok(Operand::Local(self.local()?)),
+			text if token.is_name() || is_reserved(text) => {
+				return Ok(Operand::Local(self.local()?));
+			}
+			_ => return Err(token.expected("an operand")),
 		};
 		Ok(Operand::Constant(constant))
 	}
@@ -413,5 +419,16 @@ impl<'text> Parser<'text> {
 			type_name,
 			location: Location { line, column },
 		})
+	}
+}
+
+fn not_a_name(token: Token<'_>, description: &str) -> ParseError {
+	if is_reserved(token.text) {
+		token.error(format!(
+			"expected {description}, found the reserved word {:?}",
+			token.text
+		))
+	} else {
+		token.expected(description)
 	}
 }

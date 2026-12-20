@@ -31,41 +31,59 @@ pub struct ExpectedDiagnostic {
 pub fn expectations(tree: &TypedSyntaxTree) -> Result<Expectations, String> {
 	let mut expectations = Expectations::default();
 	for comment in &tree.comments {
-		let text = &tree.source[comment.start..comment.end];
-		let Some((key, value)) = key_and_value(text) else {
-			continue;
-		};
 		let line = tree
 			.source_map
 			.line_col(comment.start)
 			.map_or(0, |(line, _)| line + 1);
-		match key {
-			"prints" => expectations.prints.push(value.to_string()),
-			"stderr" => expectations.stderr.push(value.to_string()),
-			"exit" => {
-				expectations.exit = value
-					.trim()
-					.parse()
-					.map_err(|_| format!("line {line}: `{value}` is not an exit status"))?;
-			}
-			"error" | "warning" => {
-				let severity = if key == "error" {
-					Severity::Error
-				} else {
-					Severity::Warning
-				};
-				for code in value.split(',') {
-					expectations.diagnostics.push(ExpectedDiagnostic {
-						line,
-						severity,
-						code: code.trim().to_string(),
-					});
-				}
-			}
-			_ => return Err(format!("line {line}: unknown expectation `{key}`")),
-		}
+		record(
+			&mut expectations,
+			&tree.source[comment.start..comment.end],
+			line,
+		)?;
 	}
 	Ok(expectations)
+}
+
+/// Reads the expectations of a text whose expectations stand alone on their line, like a
+/// program in the text form of the intermediate representation.
+pub fn expectations_of_lines(text: &str) -> Result<Expectations, String> {
+	let mut expectations = Expectations::default();
+	for (index, line) in text.lines().enumerate() {
+		record(&mut expectations, line.trim_start(), index + 1)?;
+	}
+	Ok(expectations)
+}
+
+fn record(expectations: &mut Expectations, comment: &str, line: usize) -> Result<(), String> {
+	let Some((key, value)) = key_and_value(comment) else {
+		return Ok(());
+	};
+	match key {
+		"prints" => expectations.prints.push(value.to_string()),
+		"stderr" => expectations.stderr.push(value.to_string()),
+		"exit" => {
+			expectations.exit = value
+				.trim()
+				.parse()
+				.map_err(|_| format!("line {line}: `{value}` is not an exit status"))?;
+		}
+		"error" | "warning" => {
+			let severity = if key == "error" {
+				Severity::Error
+			} else {
+				Severity::Warning
+			};
+			for code in value.split(',') {
+				expectations.diagnostics.push(ExpectedDiagnostic {
+					line,
+					severity,
+					code: code.trim().to_string(),
+				});
+			}
+		}
+		_ => return Err(format!("line {line}: unknown expectation `{key}`")),
+	}
+	Ok(())
 }
 
 /// Splits `-- key: value`. The key is one word of lowercase letters and hyphens, which tells an
@@ -172,6 +190,14 @@ mod tests {
 			read("let a = 1\n-- print: typo\n"),
 			Err("line 2: unknown expectation `print`".to_string())
 		);
+	}
+
+	#[test]
+	fn whole_line_comments_of_another_text_are_read_the_same_way() {
+		let text = "-- prints: 55\nfunction %entry(): Void {\n\t-- exit: 101\n\tlocal a: String = \"-- prints: no\"\n}\n";
+		let expectations = expectations_of_lines(text).unwrap();
+		assert_eq!(expectations.prints, ["55"]);
+		assert_eq!(expectations.exit, 101);
 	}
 
 	#[test]

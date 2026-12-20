@@ -12,47 +12,47 @@ use fa_ir::{
 	Overflow, Program, Statement, Type, UnaryOperator, Value,
 };
 
-const MAXIMUM_DEPTH: usize = 40_000;
-// x86-64 debug frames measured with objdump: 2,896 bytes per call and body, 1,120 per nested block.
-const STACK_SIZE: usize = MAXIMUM_DEPTH * 1_448 * 2;
+const MAXIMUM_DEPTH: usize = 20_000;
+// A level of depth costs at most 2,896 bytes of stack, a call with its body, as measured on x86-64
+// debug frames with objdump; twice that leaves room for other platforms and builds.
+const STACK_SIZE: usize = MAXIMUM_DEPTH * 2_896 * 2;
 
-/// Runs a program that passed `fa_ir::validate`, and gives its exit status.
+/// Runs a program that passed `fa_ir::validate`, and gives its exit status. It never flushes the
+/// writers: the caller gives writers that need no flush, or flushes them itself.
 pub fn run(
 	program: &Program,
 	standard_output: &mut (dyn Write + Send),
 	standard_error: &mut (dyn Write + Send),
 ) -> i32 {
-	let output = Output {
+	let mut output = Output {
 		standard_output,
 		standard_error,
 	};
 	let worker = thread::Builder::new().stack_size(STACK_SIZE);
 	let result = thread::scope(|scope| {
 		worker
-			.spawn_scoped(scope, move || interpret(program, output))
+			.spawn_scoped(scope, || {
+				let entry = Frame {
+					program,
+					output: &mut output,
+					function: program.function(program.entry),
+					depth: 0,
+					locals: Vec::new(),
+				};
+				entry.execute().map_or_else(|status| status, |_| 0)
+			})
 			.map(thread::ScopedJoinHandle::join)
 	});
 	match result {
 		Ok(Ok(status)) => status,
 		Ok(Err(payload)) => resume_unwind(payload),
 		Err(_) => {
-			let _ = writeln!(standard_error, "error: cannot start the interpreter thread");
+			let _ = writeln!(
+				output.standard_error,
+				"error: cannot start the interpreter thread"
+			);
 			1
 		}
-	}
-}
-
-fn interpret(program: &Program, mut output: Output) -> i32 {
-	let entry = Frame {
-		program,
-		output: &mut output,
-		function: program.function(program.entry),
-		depth: 0,
-		locals: Vec::new(),
-	};
-	match entry.execute() {
-		Ok(_) => 0,
-		Err(status) => status,
 	}
 }
 
@@ -70,12 +70,11 @@ impl Output<'_> {
 		writer.write_all(line.as_bytes()).map_err(|_| 1)
 	}
 
+	/// A stop exits with 101 even when its message cannot be written.
 	fn stop(&mut self, reason: String, location: &str) -> i32 {
 		let message = format!("stop: {reason}\n  at {location}\n");
-		match self.write(Builtin::ConsoleError, message) {
-			Ok(()) => 101,
-			Err(status) => status,
-		}
+		let _ = self.write(Builtin::ConsoleError, message);
+		101
 	}
 }
 
@@ -95,18 +94,7 @@ enum Flow {
 }
 
 impl Frame<'_, '_> {
-	fn enter(&mut self) -> Result<(), i32> {
-		if self.depth == MAXIMUM_DEPTH {
-			return Err(self
-				.output
-				.stop("call stack overflow".into(), &self.function.file));
-		}
-		self.depth += 1;
-		Ok(())
-	}
-
 	fn execute(mut self) -> Result<Option<Constant>, i32> {
-		self.enter()?;
 		self.locals.resize(self.function.locals.len(), None);
 		match self.block(&self.function.body)? {
 			Flow::Completed => Ok(None),
@@ -115,8 +103,13 @@ impl Frame<'_, '_> {
 		}
 	}
 
+	/// A block opens one level of depth, the body of a function included.
 	fn block(&mut self, block: &Block) -> Result<Flow, i32> {
-		self.enter()?;
+		if self.depth == MAXIMUM_DEPTH {
+			let file = &self.function.file;
+			return Err(self.output.stop("call stack overflow".into(), file));
+		}
+		self.depth += 1;
 		let mut flow = Flow::Completed;
 		for statement in &block.statements {
 			flow = self.statement(statement)?;
@@ -270,7 +263,7 @@ impl Frame<'_, '_> {
 					"internal error: {operation} without check gives {result}, outside {destination} (function {} of {})\n",
 					self.function.name, self.function.file
 				);
-				self.output.write(Builtin::ConsoleError, message)?;
+				let _ = self.output.write(Builtin::ConsoleError, message);
 				Err(70)
 			}
 			Overflow::Stop {

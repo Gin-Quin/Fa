@@ -1,0 +1,10 @@
+-- exit: 101
+-- stderr: stop: integer overflow: 9223372036854775808 doesn't fit in Int64
+-- stderr:   at main.fa:4:8
+file "main.fa"
+entry main
+
+function main(): Void {
+	local value: Int64 = add(9223372036854775807, 1) or stop "Int64" at 4:8
+	call console.log(value)
+}

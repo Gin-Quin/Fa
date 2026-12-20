@@ -1,0 +1,11 @@
+-- exit: 101
+-- stderr: stop: integer overflow: -18446744073709551615 doesn't fit in Int64
+-- stderr:   at main.fa:7:8
+file "main.fa"
+entry main
+
+function main(): Void {
+	local minimum: Int64 = -9223372036854775808
+	local difference: Int64 = subtract(minimum, 9223372036854775807) or stop "Int64" at 7:8
+	call console.log(difference)
+}

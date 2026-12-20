@@ -59,15 +59,36 @@ fn assert_stack_overflow(program: Program) {
 }
 
 #[test]
+fn flat_recursion_reaches_the_limit_without_exceeding_it() {
+	// The body of the entry, 19,998 bodies and the final if open exactly 20,000 blocks.
+	let mut output = Vec::new();
+	let mut errors = Vec::new();
+	let status = fa_interpreter::run(&countdown(19_998, 0), &mut output, &mut errors);
+	assert_eq!(status, 0);
+	assert_eq!(output, b"19998\n");
+	assert!(errors.is_empty());
+}
+
+#[test]
 fn flat_recursion_stops_when_the_last_block_exceeds_the_limit() {
-	// The entry and 19,999 calls occupy 40,000 levels before the final if.
+	// The body of the entry and 19,999 bodies open 20,000 blocks before the final if.
 	assert_stack_overflow(countdown(19_999, 0));
 }
 
 #[test]
 fn recursion_inside_fifty_nested_blocks_stops_at_the_same_limit() {
-	// Each round keeps 52 levels open, so the 770th round crosses the limit.
-	assert_stack_overflow(countdown(771, 50));
+	// Each round keeps 51 blocks open: the final if of the 393rd round is the 19,995th block,
+	// the body of the 394th would be the 20,045th.
+	assert_stack_overflow(countdown(394, 50));
+}
+
+#[test]
+fn recursion_inside_fifty_nested_blocks_below_the_limit_completes() {
+	let mut output = Vec::new();
+	let mut errors = Vec::new();
+	let status = fa_interpreter::run(&countdown(393, 50), &mut output, &mut errors);
+	assert_eq!(status, 0);
+	assert_eq!(output, b"393\n");
 }
 
 const OVERFLOW: &str =
@@ -108,9 +129,59 @@ fn a_failed_write_ends_execution_before_the_overflow() {
 }
 
 #[test]
-fn failing_to_write_a_stop_exits_with_status_one() {
+fn a_stop_exits_with_its_status_when_its_message_cannot_be_written() {
 	let mut output = Vec::new();
 	let status = fa_interpreter::run(&validated(OVERFLOW), &mut output, &mut BrokenWriter);
-	assert_eq!(status, 1);
+	assert_eq!(status, 101);
 	assert_eq!(output, b"before\ninside\n");
+}
+
+#[test]
+fn an_internal_error_exits_with_its_status_when_its_message_cannot_be_written() {
+	let program = validated(
+		r#"
+file "main.fa"
+entry main
+
+function main(): Void {
+	call console.log("before")
+	local result: UInt8 = subtract(0, 1)
+	call console.log("after")
+}
+"#,
+	);
+	let mut output = Vec::new();
+	let status = fa_interpreter::run(&program, &mut output, &mut BrokenWriter);
+	assert_eq!(status, 70);
+	assert_eq!(output, b"before\n");
+}
+
+#[test]
+fn console_error_writes_exact_lines_and_nothing_follows_a_stop() {
+	let program = validated(
+		r#"
+file "main.fa"
+entry main
+
+function main(): Void {
+	call console.error()
+	call console.error(1, false, "s")
+	local result: Int53 = add(9007199254740991, 1) or stop "Integer" at 4:2
+	call console.error("after")
+	call console.log("after")
+}
+"#,
+	);
+	let mut output = Vec::new();
+	let mut errors = Vec::new();
+	let status = fa_interpreter::run(&program, &mut output, &mut errors);
+	assert_eq!(status, 101);
+	assert!(output.is_empty());
+	let message = concat!(
+		"\n",
+		"1 false s\n",
+		"stop: integer overflow: 9007199254740992 doesn't fit in Integer\n",
+		"  at main.fa:4:2\n",
+	);
+	assert_eq!(String::from_utf8(errors).unwrap(), message);
 }

@@ -1,0 +1,14 @@
+-- prints: 0 4294967295
+-- exit: 101
+-- stderr: stop: integer overflow: 4294967296 doesn't fit in UInt32
+-- stderr:   at main.fa:6:3
+file "main.fa"
+entry main
+
+function main(): Void {
+	local lowest: UInt32 = subtract(1, 1) or stop "UInt32" at 2:3
+	local highest: UInt32 = add(4294967294, 1) or stop "UInt32" at 3:3
+	call console.log(lowest, highest)
+	local beyond: UInt32 = add(highest, 1) or stop "UInt32" at 6:3
+	call console.log(beyond)
+}

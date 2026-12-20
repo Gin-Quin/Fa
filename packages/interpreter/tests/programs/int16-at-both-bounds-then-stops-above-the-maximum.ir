@@ -1,0 +1,14 @@
+-- prints: -32768 32767
+-- exit: 101
+-- stderr: stop: integer overflow: 32768 doesn't fit in Int16
+-- stderr:   at main.fa:6:3
+file "main.fa"
+entry main
+
+function main(): Void {
+	local lowest: Int16 = subtract(-32767, 1) or stop "Int16" at 2:3
+	local highest: Int16 = add(32766, 1) or stop "Int16" at 3:3
+	call console.log(lowest, highest)
+	local beyond: Int16 = add(highest, 1) or stop "Int16" at 6:3
+	call console.log(beyond)
+}

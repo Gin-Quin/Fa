@@ -1,0 +1,14 @@
+-- prints: 0 65535
+-- exit: 101
+-- stderr: stop: integer overflow: -1 doesn't fit in UInt16
+-- stderr:   at main.fa:6:3
+file "main.fa"
+entry main
+
+function main(): Void {
+	local lowest: UInt16 = subtract(1, 1) or stop "UInt16" at 2:3
+	local highest: UInt16 = add(65534, 1) or stop "UInt16" at 3:3
+	call console.log(lowest, highest)
+	local beyond: UInt16 = subtract(lowest, 1) or stop "UInt16" at 6:3
+	call console.log(beyond)
+}

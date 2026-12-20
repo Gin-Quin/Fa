@@ -1,0 +1,18 @@
+-- prints: ab 1003
+-- prints: a 3
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = "a"
+	local number: Int53 = 3
+	call change(text, number)
+	call console.log(text, number)
+}
+
+function change(text: String, number: Int53): Void {
+	text = concatenate(text, "b")
+	number = add(number, 1000)
+	call console.log(text, number)
+	return
+}

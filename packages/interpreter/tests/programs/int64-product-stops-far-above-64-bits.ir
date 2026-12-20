@@ -1,0 +1,11 @@
+-- exit: 101
+-- stderr: stop: integer overflow: 85070591730234615865843651857942052864 doesn't fit in Int64
+-- stderr:   at main.fa:7:8
+file "main.fa"
+entry main
+
+function main(): Void {
+	local minimum: Int64 = -9223372036854775808
+	local square: Int64 = multiply(minimum, minimum) or stop "Int64" at 7:8
+	call console.log(square)
+}

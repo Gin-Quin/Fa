@@ -76,7 +76,7 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | --- | --- | --- |
 | Integer | `Integer<minimum, maximum>` | The integers of the range, bounds included |
 | Boolean | `Boolean` | `true`, `false` |
-| String | `String` | A sequence of UTF-16 code units |
+| String | `String` | A sequence of Unicode characters, compared by UTF-16 code unit |
 | Void | `Void` | None: only the result type of a function that returns nothing |
 
 An integer type is a range. The text form names the usual ranges: `Int8`, `Int16`, `Int32`, `Int64`, `UInt8`, `UInt16`, `UInt32`, and `Int53` for −(2^53 − 1) to 2^53 − 1, the `Integer` of the JavaScript targets. The printer always uses the name when a range has one.
@@ -95,7 +95,7 @@ An operand is a constant or a local. Reading a local copies its value. Level 3 a
 | Boolean | `true`, `false` | `Boolean` |
 | String | `"text"` | `String` |
 
-A string constant uses the escapes `\\`, `\"`, `\n`, `\r`, `\t`, `\0` and `\u{…}` with one to six hexadecimal digits. The printer writes a backslash, a double quote, a line feed, a carriage return, a tab and a null character with these escapes, and every other control character with `\u{…}`.
+A string constant uses the escapes `\\`, `\"`, `\n`, `\r`, `\t`, `\0` and `\u{…}` with one to six hexadecimal digits that name a Unicode character, never half of a surrogate pair. The printer writes a backslash, a double quote, a line feed, a carriage return, a tab and a null character with these escapes, and every other control character with `\u{…}`.
 
 ### 2.5 Values
 
@@ -117,7 +117,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 
 | Text form | Outside the range |
 | --- | --- |
-| `add(a, b)` | Cannot happen: the checker proved it. No check is generated. The validator cannot verify this proof and trusts it. The interpreter verifies it at each operation, and reports an error of the compiler when the result is outside the range. |
+| `add(a, b)` | Cannot happen: the checker proved it. No check is generated. The validator cannot verify this proof and trusts it. The interpreter verifies it at each operation: when the result is outside the range, it writes `internal error: add without check gives 128, outside Int8 (function main of main.fa)` to the standard error and exits with the status 70. No statement runs after it. |
 | `add(a, b) or stop "Integer" at 5:6` | The program [stops](#33-stops). The text is the name of the type in the source, then the line and the column of the operation. |
 
 **Strings compare by UTF-16 code unit.** `less("\u{10000}", "\u{FFFF}")` is true, because the first code unit of U+10000 is `D800`.
@@ -192,7 +192,9 @@ The statements of a block run in order. A local declared without a value has no 
 
 ### 3.2 Output
 
-`console.log` and `console.error` write UTF-8. A code unit that is half of a surrogate pair without its other half is written as U+FFFD.
+`console.log` and `console.error` write UTF-8. A string of level 0 always holds whole characters: half of a surrogate pair without its other half arrives with the first operation that can split a string, at level 1.
+
+A program that cannot write, to a closed pipe for example, ends with the status 1.
 
 ### 3.3 Stops
 
@@ -204,6 +206,12 @@ stop: integer overflow: 9007199254740992 doesn't fit in Integer
 ```
 
 The first line holds the exact mathematical result and the type name of the operation. The second holds the file of the function, then the line and the column of the operation. An engine that computes with rounded numbers computes this result again exactly to print it.
+
+The status says what the program did, whether or not the message could be written: a stop is 101 and an internal error is 70 even when the standard error is closed.
+
+**The call stack overflows** when calls nest too deep. The engine writes `stop: call stack overflow`, then `  at main.fa` with the file of the function it was entering, and exits with the status 101: a call has no line and no column in the IR. The depth an engine accepts is its own limit, not a rule of the language. The interpreter counts the open blocks, the body of a function included, so a call nested in ten blocks costs eleven levels. No conformance program comes near a limit. The JavaScript does not give this stop yet: see the task [Stop on a call stack overflow on every engine](tasks/Stop%20on%20a%20call%20stack%20overflow%20on%20every%20engine.md).
+
+**Running out of memory** is a stop in the documentation and is not one yet on any engine: the system ends the process. See the task [Stop when memory runs out on every engine](tasks/Stop%20when%20memory%20runs%20out%20on%20every%20engine.md).
 
 A program that ends normally exits with the status 0.
 

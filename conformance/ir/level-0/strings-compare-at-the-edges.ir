@@ -1,0 +1,12 @@
+-- prints: false true true false false
+file "main.fa"
+entry main
+
+function main(): Void {
+	local empty_less: Boolean = less("", "")
+	local empty_less_or_equal: Boolean = less_or_equal("", "")
+	local after_empty: Boolean = greater("a", "")
+	local private_use_before_emoji: Boolean = less("", "😀")
+	local composed_equals_decomposed: Boolean = equal("é", "é")
+	call console.log(empty_less, empty_less_or_equal, after_empty, private_use_before_emoji, composed_equals_decomposed)
+}

@@ -1,0 +1,14 @@
+-- prints: -2147483648 2147483647
+-- exit: 101
+-- stderr: stop: integer overflow: -2147483649 doesn't fit in Int32
+-- stderr:   at main.fa:6:3
+file "main.fa"
+entry main
+
+function main(): Void {
+	local lowest: Int32 = subtract(-2147483647, 1) or stop "Int32" at 2:3
+	local highest: Int32 = add(2147483646, 1) or stop "Int32" at 3:3
+	call console.log(lowest, highest)
+	local beyond: Int32 = subtract(lowest, 1) or stop "Int32" at 6:3
+	call console.log(beyond)
+}

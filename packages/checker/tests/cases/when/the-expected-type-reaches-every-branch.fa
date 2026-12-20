@@ -1,0 +1,8 @@
+function choose = (flag: Boolean): Int8 => when flag is {
+	true => 200 -- error: E-NUM-6
+	false => 0
+}
+function incomplete = (flag: Boolean) => when flag is {
+	true => {} -- error: E-IF-3
+	false => 1
+}

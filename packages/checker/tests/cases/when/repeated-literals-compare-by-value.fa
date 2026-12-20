@@ -1,0 +1,12 @@
+function number = (ratio: Float) => when ratio is {
+	0.0 | 1 => 1
+	-0.0 => 2 -- warning: W-WHEN-1
+	1.0 => 3 -- warning: W-WHEN-1
+	else => 4
+}
+function word = (text: String) => when text is {
+	"yes" | "y" => 1
+	"yes" | "ok" => 2
+	"ok" => 3 -- warning: W-WHEN-1
+	else => 4
+}

@@ -1,0 +1,23 @@
+file "when_statement.fa"
+entry %entry
+
+function show(number: Int53): Void {
+	local %0: Boolean = less(number, 0)
+	if %0 {
+		call console.log("negative")
+	} else {
+		local %1: Boolean = equal(number, 0)
+		local %2: Boolean = not(%1)
+		if %2 {
+			%1 = equal(number, 1)
+		}
+		if %1 {
+			call console.log("small")
+		} else {
+			call console.log("large")
+		}
+	}
+}
+
+function %entry(): Void {
+}

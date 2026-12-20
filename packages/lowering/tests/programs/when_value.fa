@@ -1,0 +1,7 @@
+function read = (): UInt8 => 60
+let label = when read() is {
+	0..60 => "low"
+	60..=99 => "middle"
+	100.. => "high"
+}
+console.log(label)

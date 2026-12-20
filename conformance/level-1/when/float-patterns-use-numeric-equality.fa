@@ -1,0 +1,8 @@
+function name = (number: Float) => when number is {
+	0.0 => "zero"
+	-0.5 => "half"
+	-1 => "one"
+	else => "other"
+}
+console.log(name(-0.0), name(-0.5), name(-1.0), name(0.5))
+-- prints: zero half one other

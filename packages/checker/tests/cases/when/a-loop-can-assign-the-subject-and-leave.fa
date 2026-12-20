@@ -1,0 +1,9 @@
+mutable number = 0
+loop {
+	when number is {
+		0 => { number = 1 }
+		1 => { number = 2 }
+		1 => break -- warning: W-WHEN-1
+		else => break
+	}
+}

@@ -1,0 +1,2 @@
+let text = "a"
+when text is { "a" => console.log(text) } -- error: E-WHEN-1

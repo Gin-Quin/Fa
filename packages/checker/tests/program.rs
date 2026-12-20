@@ -650,3 +650,21 @@ fn an_unhandled_arithmetic_error_points_to_the_value_to_test() {
 		"{message}"
 	);
 }
+
+#[test]
+fn an_incomplete_match_names_the_first_gap() {
+	for (branches, gap) in [
+		("..5 => 1, 6..9 => 2", "5"),
+		("..=100 => 1", "101.."),
+		("..0 => 1, 10.. => 2", "0..=9"),
+	] {
+		let expression = format!("when number is {{ {branches} }}");
+		let (text, message) =
+			pointed_text(&format!("function f = (number: Integer) => {expression}"));
+		assert_eq!(text, expression);
+		assert!(
+			message.starts_with(&format!("`{gap}` is not handled")),
+			"{message}"
+		);
+	}
+}

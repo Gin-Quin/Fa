@@ -1,0 +1,27 @@
+function small = (score: Integer) where 0 <= score < 60 => score
+function show = (score: Integer) => {
+	when score is {
+		..0 => return
+		0..60 => console.log(small(score))
+		else => {
+			let high: Integer<min = 60> = score
+			console.log(high)
+		}
+	}
+}
+function positive = (number: Integer) where number > 0 => number
+function test = (number: Integer) => when number > 0 is {
+	true => positive(number)
+	false => 0
+}
+function classify = (count: Integer) => {
+	if count < 0 { return }
+	when count is {
+		0 => console.log("zero")
+		1.. => console.log(positive(count))
+	}
+}
+function clamp = (number: Integer): Integer ensures result >= 0 => when number is {
+	..0 => 0
+	0.. => number
+}

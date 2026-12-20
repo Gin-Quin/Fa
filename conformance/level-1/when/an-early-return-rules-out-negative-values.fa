@@ -1,0 +1,9 @@
+function f = (x: Integer) => {
+	if x < 0 { return }
+	console.log(when x is {
+		0..10 => "small"
+		10.. => "big"
+	})
+}
+f(3)
+-- prints: small

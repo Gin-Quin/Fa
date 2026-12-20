@@ -1,0 +1,9 @@
+function choose = (number: Integer) => when number is {
+	"yes" => 1 -- error: E-WHEN-3
+	1.5 => 2 -- error: E-WHEN-3
+	true => 3 -- error: E-WHEN-3
+	else => 4
+}
+let text = when "yes" is { 1.. => 1, else => 2 } -- error: E-WHEN-3
+let ratio = when 1.0 is { ..2 => 1, else => 2 } -- error: E-WHEN-3
+let flag = when true is { 1 => 1, else => 2 } -- error: E-WHEN-3

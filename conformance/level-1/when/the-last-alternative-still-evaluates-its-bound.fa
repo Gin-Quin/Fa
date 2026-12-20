@@ -1,0 +1,11 @@
+function limit = (): Integer => {
+	console.log("limit")
+	5
+}
+function show = (number: Integer) => when number is {
+	..0 => "negative"
+	..limit() | 0.. => "other"
+}
+console.log(show(6))
+-- prints: limit
+-- prints: other

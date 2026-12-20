@@ -147,3 +147,16 @@ pub const DROPPED_VALUE: &str = "W-DO-1";
 pub const NEVER_RUNS: &str = "W-DO-2";
 /// `break` with a value in a `loop` used as a statement: the value is dropped.
 pub const DROPPED_BREAK_VALUE: &str = "W-LOOP-1";
+
+/// A `when` that leaves some values unhandled.
+pub const INCOMPLETE_WHEN: &str = "E-WHEN-1";
+/// A pattern that cannot match any value of the subject type.
+pub const IMPOSSIBLE_PATTERN: &str = "E-WHEN-3";
+/// A tuple used as a pattern.
+pub const TUPLE_PATTERN: &str = "E-WHEN-5";
+/// A branch after the `else` of a `when`.
+pub const MISPLACED_ELSE: &str = "E-WHEN-8";
+/// All the alternatives of a branch were handled earlier.
+pub const COVERED_BRANCH: &str = "W-WHEN-1";
+/// Earlier branches cover the whole type.
+pub const REDUNDANT_ELSE: &str = "W-WHEN-2";

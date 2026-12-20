@@ -1,0 +1,5 @@
+function hole = (number: Integer) => when number is { ..5 => 1, 6.. => 2 } -- error: E-WHEN-1
+function end = (number: Integer) => when number is { ..=100 => 1 } -- error: E-WHEN-1
+function missing = (flag: Boolean) => when flag is { true => 1 } -- error: E-WHEN-1
+let half = when 0.5 is { 0.5 => 1 } -- error: E-WHEN-1
+let empty = when 0 is {} -- error: E-WHEN-1

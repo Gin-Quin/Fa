@@ -1,0 +1,11 @@
+function limit = (): Integer => {
+	console.log("limit")
+	5
+}
+function show = (number: Integer) => when number is {
+	-1 | 0..limit() => "small"
+	else => "other"
+}
+console.log(show(-1), show(-2), show(3))
+-- prints: limit
+-- prints: small other small

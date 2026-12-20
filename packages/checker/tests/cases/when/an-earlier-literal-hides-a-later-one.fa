@@ -1,0 +1,6 @@
+let number = 3
+let result = when number is {
+	1 => 1
+	1 => 2 -- warning: W-WHEN-1
+	else => 3
+}

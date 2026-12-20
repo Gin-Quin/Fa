@@ -1,6 +1,2 @@
 let value = 3
-let name = when value is { -- error: E-LEVEL-1
-	1 => "one"
-	else => "other"
-}
 let matched = value is 3 -- error: E-LEVEL-1

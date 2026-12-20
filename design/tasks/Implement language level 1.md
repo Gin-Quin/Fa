@@ -44,7 +44,8 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 9c | Objects in the checker and the lowering, part 1: types, literals, fields, defaults, equality, printing | Nothing | |
 | 10 | Objects, part 2: spreads, `.=`, `readonly`, `?.` | Nothing | |
 | 11 | Tuples | Positional records | |
-| 12 | `when` on integers, booleans, strings, literals and optionals | Nothing: `if` chains | |
+| 12a | `when` on integers, Booleans, floats and strings, with literal patterns, ranges and alternatives | Nothing beyond `if` chains | Landed on 2026-12-20 ([section 5.17](../checker.md#517-when)) |
+| 12b | `when` on optionals and the `none` pattern | Nothing beyond `if` chains | |
 | 13 | Literal types and anonymous unions | Union values by kind | |
 | 14 | Named unions | Tagged unions | |
 | 15 | Errors, part 1: `throw`, `throws`, `try`, `catch`, `do … catch` | Failure: handler blocks, exit 1 | |

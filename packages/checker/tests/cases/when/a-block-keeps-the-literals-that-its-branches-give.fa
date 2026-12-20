@@ -1,0 +1,11 @@
+function ready = () => true
+function choose = (flag: Boolean, small: Int8) => if flag {
+	small
+} else {
+	when ready() is { true => 1, false => 2 }
+}
+function one = (flag: Boolean, small: Int8) => if flag {
+	small
+} else {
+	when flag is { false => 2 }
+}

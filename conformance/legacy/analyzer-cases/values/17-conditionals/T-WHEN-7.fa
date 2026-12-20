@@ -1,7 +1,0 @@
--- brief: → `0` (exhaustive without `else`)
-let b = false
-console.log(when b is {
-true => 1
-false => 0
-})
--- prints: 0

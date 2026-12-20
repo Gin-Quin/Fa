@@ -1,0 +1,5 @@
+function number = (): Integer ensures result == 5 => 5
+let result = when number() is { 5 => "five" }
+let answer = when "yes" is { "y" | "yes" => true, else => false }
+let half = when -0.5 is { -0.5 => 1, else => -1 }
+let side = when console.log(1) is { else => 1 } -- error: E-DECL-9

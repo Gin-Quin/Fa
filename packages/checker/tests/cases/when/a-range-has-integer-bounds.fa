@@ -1,0 +1,5 @@
+function test = (number: Integer) => when number is {
+	.."end" => 1 -- error: E-CMP-1
+	1.5.. => 2 -- error: E-NUM-11
+	else => 3
+}

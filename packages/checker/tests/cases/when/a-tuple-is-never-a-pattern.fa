@@ -1,0 +1,4 @@
+function choose = (number: Integer) => when number is {
+	(1, 2) => 1 -- error: E-WHEN-5
+	else => 2
+}

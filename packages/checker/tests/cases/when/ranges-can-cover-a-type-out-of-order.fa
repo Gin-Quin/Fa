@@ -1,0 +1,8 @@
+function classify = (number: Integer<min = 0, max = 10>) => when number is {
+	5 => 1
+	0..5 => 2
+	6..=10 => 3
+}
+function sign = (number: Integer) => when number is { ..0 => -1, 0.. => 1 }
+function everything = (number: Integer) => when number is { .. => 1 }
+let known = when 2 is { 2 => "two" }

@@ -73,8 +73,9 @@ pub fn block<'tree>(
 	index: usize,
 	wants: Wants,
 ) -> Option<BlockValue> {
-	let View::Block(statements) = syntax::view(checker.tree, index) else {
-		return None;
+	let statements = match syntax::view(checker.tree, index) {
+		View::Block(statements) => statements,
+		_ => std::slice::from_ref(&index),
 	};
 	let span = checker.span(index);
 	body.open_scope();
@@ -327,13 +328,7 @@ fn counter<'tree>(
 	let start = start?;
 	let local = match range.name {
 		Some(name) => checker.declare(body, name, LocalKind::Let, Some(integer))?,
-		None => {
-			let local = body
-				.declare("", range.span, LocalKind::Let, Some(integer))
-				.ok()?;
-			body.mark_read(local);
-			local
-		}
+		None => body.temporary(range.span, integer)?,
 	};
 	body.facts
 		.declare(local, Interval::bounds(checker.target), start.side());
@@ -573,27 +568,36 @@ fn declaration<'tree>(
 	let value_type = value
 		.as_ref()
 		.map(|value| written.flatten().unwrap_or(value.value_type()));
-	let local = checker.declare(body, name, kind, value_type);
-	let value = value?;
+	let local = checker.declare(body, name, kind, value_type)?;
+	Some(initialize(body, local, value?, written.flatten()))
+}
+
+/// Gives a declared local its first value. `written` is the type written in the source, if any.
+pub fn initialize(
+	body: &mut Body,
+	local: LocalId,
+	value: Value,
+	written: Option<Type>,
+) -> (Statement, Effects) {
 	// the interval comes from the value, with its own type, until a write replaces it; a written
 	// optional type starts with an unknown presence, as the declared value has that type
-	if let (Some(local), Some(place)) = (local, value_type)
+	if let Some(place) = body.local(local).and_then(|state| state.value_type)
 		&& let Some(range) = Interval::of_type(place)
 	{
-		let side = match written.flatten() {
+		let side = match written {
 			Some(written) if written.may_be_none() => Side::within(range),
 			_ => value.saved(&mut body.facts, place),
 		};
 		body.facts.declare(local, range, side);
 	}
 	let effects = value.effects.then(AN_EFFECT);
-	Some((
+	(
 		Statement::Declare {
-			local: local?,
+			local,
 			value: value.expression,
 		},
 		effects,
-	))
+	)
 }
 
 fn assignment<'tree>(

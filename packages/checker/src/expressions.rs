@@ -71,6 +71,12 @@ pub struct Value {
 }
 
 impl Value {
+	fn boolean(value: bool, span: SourceSpan) -> Self {
+		let interval = Interval::exact(i128::from(value));
+		Value::new(ExpressionKind::Boolean(value), Type::Boolean, span)
+			.with(Some(interval), Effects::NONE)
+	}
+
 	fn float(value: f64, span: SourceSpan) -> Self {
 		Value::new(ExpressionKind::Float(value.to_bits()), Type::Float, span)
 	}
@@ -295,6 +301,7 @@ impl Wants {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConditionOf {
 	If,
+	When,
 	While,
 	Assert,
 	Where,
@@ -327,10 +334,11 @@ fn base_range(expression: &Expression, target: Target) -> Option<Interval> {
 	}
 }
 
-/// Whether an expression is an integer literal, or an `if` whose values are: it adapts in a join.
+/// Whether every result is an integer literal and can adapt in a join.
 fn is_literal(expression: &Expression) -> bool {
 	match &expression.kind {
 		ExpressionKind::Integer(_) => true,
+		ExpressionKind::Do(block) => block.result.as_deref().is_some_and(is_literal),
 		ExpressionKind::If {
 			then_block,
 			else_block,
@@ -713,6 +721,9 @@ impl<'tree> Checker<'tree> {
 			View::Fallback(operands) => self.fallback(body, operands, span, wants),
 			View::Call { callee, arguments } => self.call(body, index, callee, arguments),
 			View::If { .. } => self.if_expression(body, index, wants),
+			View::When { subject, branches } => {
+				self.when_expression(body, subject, branches, span, wants)
+			}
 			View::Do(block) => self.do_block(body, block, span, wants),
 			View::Loop(loop_body) => {
 				statements::loop_expression(self, body, loop_body, span, wants)
@@ -737,13 +748,7 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			View::Boolean(value) => {
-				let kind = ExpressionKind::Boolean(value);
-				let interval = Interval::exact(i128::from(value));
-				return Some(
-					Value::new(kind, Type::Boolean, span).with(Some(interval), Effects::NONE),
-				);
-			}
+			View::Boolean(value) => return Some(Value::boolean(value, span)),
 			View::String(text) => {
 				return Some(Value::new(
 					ExpressionKind::String(text.to_string()),
@@ -892,7 +897,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// An integer literal beside a float is that float: `ratio * 2` multiplies by `2.0`.
-	fn adapted(&mut self, value: Value, other: Type) -> Option<Value> {
+	pub fn adapted(&mut self, value: Value, other: Type) -> Option<Value> {
 		match value.expression.kind {
 			ExpressionKind::Integer(number) if other == Type::Float => {
 				self.float_literal(number.unsigned_abs(), number < 0, value.span())
@@ -1333,7 +1338,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The chain of comparisons of checked operands.
-	fn compared(
+	pub fn compared(
 		&mut self,
 		mut values: Vec<Value>,
 		operators: &[ComparisonOperator],
@@ -1517,16 +1522,35 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		self.nested(span, operands.len() - 2, |checker| {
-			let value = checker.logic_chain(body, operator, operands);
-			value.map(|value| value.at(span))
+			checker.logic_chain(body, operator, operands, span, Self::boolean)
 		})
 	}
 
-	fn logic_chain(
+	/// Written operands or tests supplied by a pattern. A range can have
+	/// one bound or none, in which case every integer matches.
+	pub fn logic_chain<T: Copy>(
 		&mut self,
 		body: &mut Body<'tree>,
 		operator: LogicOperator,
-		operands: &[usize],
+		operands: &[T],
+		span: SourceSpan,
+		mut read: impl FnMut(&mut Self, &mut Body<'tree>, T) -> Option<Value>,
+	) -> Option<Value> {
+		match operands {
+			[] => Some(Value::boolean(operator == LogicOperator::And, span)),
+			&[only] => read(self, body, only),
+			_ => self
+				.logic_operands(body, operator, operands, read)
+				.map(|value| value.at(span)),
+		}
+	}
+
+	fn logic_operands<T: Copy>(
+		&mut self,
+		body: &mut Body<'tree>,
+		operator: LogicOperator,
+		operands: &[T],
+		mut read: impl FnMut(&mut Self, &mut Body<'tree>, T) -> Option<Value>,
 	) -> Option<Value> {
 		// `and` checks each operand with the ones before true, `or` with them false; the facts
 		// after the chain join each way out
@@ -1538,7 +1562,7 @@ impl<'tree> Checker<'tree> {
 			if let Some(previous) = &previous {
 				body.split(previous, goes_on_when, &mut leaving);
 			}
-			let value = self.boolean(body, operand);
+			let value = read(self, body, operand);
 			previous = value.as_ref().map(Value::condition);
 			match (value, &mut values) {
 				(Some(value), Some(values)) => values.push(value),
@@ -1680,12 +1704,22 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		context: ConditionOf,
 	) -> (Option<Value>, Facts, Facts) {
-		let Some(condition) = self.boolean(body, index) else {
+		let condition = self.boolean(body, index);
+		self.outcomes(body, condition, context)
+	}
+
+	pub fn outcomes(
+		&mut self,
+		body: &Body,
+		condition: Option<Value>,
+		context: ConditionOf,
+	) -> (Option<Value>, Facts, Facts) {
+		let Some(condition) = condition else {
 			return (None, body.facts.clone(), body.facts.clone());
 		};
 		let (when_true, when_false) = body.facts.outcomes(&condition.condition());
 		let decided = match (when_true.is_reached(), when_false.is_reached()) {
-			_ if !body.facts.is_reached() => None,
+			_ if context == ConditionOf::When || !body.facts.is_reached() => None,
 			(false, _) => Some(false),
 			(_, false) => Some(true),
 			_ => None,
@@ -1730,12 +1764,33 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		// like an `if`, a `do` that drops its value is a statement, whose own code warns
-		let effects = Effects::effect(block.effects.breaks, block.effects.completes);
-		let kind = ExpressionKind::Do(block.block);
-		Some(Value::new(kind, block.value_type, span).with(block.interval, effects))
+		Some(block.into_value(span))
+	}
+}
+
+impl BlockValue {
+	pub fn prepend(&mut self, statement: Statement, effects: Effects) {
+		self.block.statements.insert(0, statement);
+		self.effects = effects.then(self.effects);
 	}
 
+	pub fn into_value(self, span: SourceSpan) -> Value {
+		// like an `if`, a `do` that drops its value is a statement, whose own code warns
+		let effects = Effects::effect(self.effects.breaks, self.effects.completes);
+		let kind = ExpressionKind::Do(self.block);
+		Value::new(kind, self.value_type, span).with(self.interval, effects)
+	}
+}
+
+#[derive(Clone, Copy)]
+pub enum ChainEnd {
+	Open,
+	Else(usize),
+	/// The final test holds on every path that reaches it.
+	Exhaustive,
+}
+
+impl<'tree> Checker<'tree> {
 	/// An `if`, as a statement or as a value: `wants` says which. An `else if` chain is
 	/// checked link by link, without recursion, but each link nests one level deeper.
 	fn if_expression(
@@ -1759,60 +1814,63 @@ impl<'tree> Checker<'tree> {
 			last_else = else_body;
 		}
 		let span = self.span(index);
+		let end = last_else.map_or(ChainEnd::Open, ChainEnd::Else);
+		self.nested(span, links.len().saturating_sub(1), |checker| {
+			checker.if_chain(body, &links, end, wants, |checker, body, index| {
+				checker.condition(body, index, ConditionOf::If)
+			})
+		})
+	}
+
+	/// Each link names its expression, test and block. The test supplies the facts
+	/// of both paths, whether it is a written condition or a pattern.
+	pub fn if_chain(
+		&mut self,
+		body: &mut Body<'tree>,
+		links: &[(usize, usize, usize)],
+		end: ChainEnd,
+		wants: Wants,
+		mut test: impl FnMut(&mut Self, &mut Body<'tree>, usize) -> (Option<Value>, Facts, Facts),
+	) -> Option<Value> {
 		// an `if` is never an intermediate result: its value has a type
 		let wants = match wants {
 			Wants::Operand => Wants::Value,
 			wants => wants,
 		};
-		self.nested(span, links.len().saturating_sub(1), |checker| {
-			checker.if_chain(body, &links, last_else, wants)
-		})
-	}
-
-	/// The links of an `if` chain, each an `if`, its condition and its block, then the last
-	/// `else` block, if any.
-	fn if_chain(
-		&mut self,
-		body: &mut Body<'tree>,
-		links: &[(usize, usize, usize)],
-		last_else: Option<usize>,
-		wants: Wants,
-	) -> Option<Value> {
 		let needs_else = matches!(wants.value(), Wants::Value | Wants::Type(_));
-		let branch_wants = if last_else.is_none() && !needs_else {
+		let branch_wants = if matches!(end, ChainEnd::Open) && !needs_else {
 			Wants::Discard
 		} else {
 			wants
 		};
-		// each block starts with the facts of its condition, the ends of the blocks join
 		let mut ends = None;
 		let mut branches = Vec::with_capacity(links.len());
 		for &(_, condition, then_body) in links {
-			let (condition, when_true, when_false) =
-				self.condition(body, condition, ConditionOf::If);
+			let (condition, when_true, when_false) = test(self, body, condition);
 			body.facts = when_true;
 			let then_branch = statements::block(self, body, then_body, branch_wants);
 			gather(&mut ends, std::mem::replace(&mut body.facts, when_false));
-			branches.push((condition, then_branch));
+			branches.push(condition.zip(then_branch));
 		}
-		let else_branch =
-			last_else.map(|last_else| statements::block(self, body, last_else, branch_wants));
-		body.rejoin(ends);
-		let else_branch = match else_branch {
-			Some(else_branch) => Some(else_branch),
-			None if needs_else => {
-				let (last, _, _) = links.last()?;
-				let span = self.span(*last);
-				self.error(
-					codes::IF_WITHOUT_ELSE,
-					"An `if` used as a value needs an `else`, so that it always has a value",
-					span,
-				);
-				return None;
+		let else_branch = match end {
+			ChainEnd::Else(index) => statements::block(self, body, index, branch_wants),
+			ChainEnd::Exhaustive => {
+				body.facts.never_reached();
+				None
 			}
-			None => None,
+			ChainEnd::Open => None,
 		};
-		self.build_if(links, branches, else_branch, last_else, wants)
+		body.rejoin(ends);
+		if needs_else && matches!(end, ChainEnd::Open) {
+			let (last, _, _) = links.last()?;
+			self.error(
+				codes::IF_WITHOUT_ELSE,
+				"An `if` used as a value needs an `else`, so that it always has a value",
+				self.span(*last),
+			);
+			return None;
+		}
+		self.build_if(links, branches, else_branch, end, wants)
 	}
 
 	/// The `if` of a checked chain, built from its last link: the `if` of each link is the
@@ -1820,22 +1878,33 @@ impl<'tree> Checker<'tree> {
 	fn build_if(
 		&mut self,
 		links: &[(usize, usize, usize)],
-		branches: Vec<(Option<Value>, Option<BlockValue>)>,
-		else_branch: Option<Option<BlockValue>>,
-		last_else: Option<usize>,
+		mut branches: Vec<Option<(Value, BlockValue)>>,
+		else_branch: Option<BlockValue>,
+		end: ChainEnd,
 		wants: Wants,
 	) -> Option<Value> {
-		let mut else_branch = else_branch
-			.map(|branch| branch.ok_or(()))
-			.transpose()
-			.ok()?;
-		let mut else_body = last_else;
+		let (mut else_body, mut else_branch) = match end {
+			ChainEnd::Open => (None, None),
+			ChainEnd::Else(index) => (Some(index), Some(else_branch?)),
+			ChainEnd::Exhaustive => {
+				let (_, _, index) = *links.last()?;
+				let (test, mut branch) = branches.pop()??;
+				// A bound in an alternative can have effects even when the test always holds.
+				if test.effects.has_effect {
+					branch.prepend(Statement::Expression(test.expression), test.effects);
+				}
+				(Some(index), Some(branch))
+			}
+		};
+		if branches.is_empty() {
+			return Some(else_branch?.into_value(self.span(else_body?)));
+		}
 		let mut value: Option<Value> = None;
-		for (&(index, _, then_body), (condition, then_branch)) in links.iter().zip(branches).rev() {
+		for (&(index, _, then_body), branch) in links.iter().zip(branches).rev() {
 			if let Some(inner) = value.take() {
 				else_branch = Some(inner.into_block());
 			}
-			let (condition, then_branch) = (condition?, then_branch?);
+			let (condition, then_branch) = branch?;
 			let (value_type, interval) = match (&else_branch, else_body) {
 				(Some(else_branch), Some(else_body)) => {
 					let then_way = Way::of_branch(&then_branch, self.span(then_body));

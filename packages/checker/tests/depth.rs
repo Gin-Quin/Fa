@@ -325,3 +325,47 @@ fn nested_ranges_share_the_passes_of_the_outermost_loop() {
 	assert_accepted(&source);
 	assert_refused(&chain("for 0..2 {\n", "1 + ", MAXIMUM_DEPTH - 1, "1\n}"));
 }
+
+#[test]
+fn patterns_and_branches_count_towards_the_depth_limit() {
+	let count = MAXIMUM_DEPTH + 1;
+	assert_refused(&chain(
+		"let x = when 0 is { ",
+		"0 => 1, ",
+		count,
+		"else => 2 }",
+	));
+	assert_refused(&chain(
+		"let x = when 0 is { ",
+		"0 | ",
+		count,
+		"1 => 1, else => 2 }",
+	));
+}
+
+#[test]
+fn nested_matches_fit_the_test_thread() {
+	for (open, close) in [
+		("when flag is { true => 1, false => ", " }"),
+		("when true is { true => ", " }"),
+		("when 1 is { (", ").. => 1, else => 2 }"),
+		("when 1 is { 0..(", ") => 1, else => 2 }"),
+		("when 1 is { 0 | (", ").. => 1, else => 2 }"),
+		("when flag is { true => ", ", else => 2 }"),
+	] {
+		let mut deepest = 0;
+		for count in 1..=MAXIMUM_DEPTH {
+			let source = format!(
+				"let flag = true\nlet result = {}2{}\n",
+				open.repeat(count),
+				close.repeat(count)
+			);
+			let tree = fa_parser::parse(&source);
+			if tree.has_errors() || check(&tree, Target::JavaScript).program.is_none() {
+				break;
+			}
+			deepest = count;
+		}
+		assert!(deepest >= 30, "{open}: {deepest}");
+	}
+}

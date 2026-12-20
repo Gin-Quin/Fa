@@ -1,0 +1,17 @@
+function below = (number: Integer, limit: Integer) where number < limit => number
+function choose = (number: Integer, limit: Integer) => when number is {
+	0..limit => below(number, limit)
+	(limit + 1).. => 1
+	else => 0
+}
+function incomplete = (number: Integer) => {
+	let limit = 0
+	when number is { -- error: E-WHEN-1
+		..limit => console.log("low")
+		0.. => console.log("high")
+	}
+}
+function grouped = (number: Integer, limit: Integer) => when number is {
+	..(limit + 1) => 1
+	else => 2
+}

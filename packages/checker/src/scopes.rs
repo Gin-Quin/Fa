@@ -174,6 +174,15 @@ impl<'tree> Body<'tree> {
 		Ok(local)
 	}
 
+	/// An immutable local that no name in the source can reach.
+	pub fn temporary(&mut self, span: SourceSpan, value_type: Type) -> Option<LocalId> {
+		let local = self
+			.declare("", span, LocalKind::Let, Some(value_type))
+			.ok()?;
+		self.mark_read(local);
+		Some(local)
+	}
+
 	/// Goes on with the facts of one outcome of `condition`, and adds those of the other one to
 	/// the ways that leave a construct.
 	pub fn split(

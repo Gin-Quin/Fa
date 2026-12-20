@@ -1,0 +1,6 @@
+mutable number = 0
+while number < 2 {
+	when number is { -- error: E-WHEN-1
+		0 => { number = 1 }
+	}
+}

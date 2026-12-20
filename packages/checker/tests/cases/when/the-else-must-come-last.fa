@@ -1,0 +1,4 @@
+let result = when 3 is {
+	else => 1 -- error: E-WHEN-8
+	3 => 2
+}

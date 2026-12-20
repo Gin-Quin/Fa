@@ -1,0 +1,10 @@
+function choose = (number: Int8) => when number is {
+	300 => 1 -- error: E-WHEN-3
+	else => 2
+}
+function ranges = (number: UInt8) => when number is {
+	..0 => 1 -- error: E-WHEN-3
+	5..5 => 2 -- error: E-WHEN-3
+	255..300 => 3
+	else => 4
+}

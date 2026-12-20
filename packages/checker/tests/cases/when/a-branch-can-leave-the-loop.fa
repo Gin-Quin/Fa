@@ -1,0 +1,6 @@
+function choose = (flag: Boolean): Integer => loop {
+	when flag is {
+		true => break 1
+		false => break 2
+	}
+}

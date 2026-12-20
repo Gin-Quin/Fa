@@ -1,0 +1,6 @@
+let flag = true
+let result = when flag is {
+	true => 1
+	false => 2
+	else => 3 -- warning: W-WHEN-2
+}

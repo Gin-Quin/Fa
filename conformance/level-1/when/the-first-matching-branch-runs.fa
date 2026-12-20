@@ -1,0 +1,15 @@
+function show = (number: Integer) => {
+	mutable value = number
+	when value is {
+		-2 | -1 => { value = 10 }
+		..=0 => { value = 20 }
+		1.. => { value = 30 }
+	}
+	console.log(value)
+}
+show(-1)
+show(0)
+show(1)
+-- prints: 10
+-- prints: 20
+-- prints: 30

@@ -8,10 +8,12 @@ mod contracts;
 mod expressions;
 mod facts;
 mod functions;
+mod integer_set;
 mod intervals;
 mod scopes;
 mod statements;
 mod syntax;
+mod when;
 
 pub use check::check;
 pub use checked::{Program, Target};

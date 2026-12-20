@@ -2,7 +2,7 @@
 //! disappears here, before anything classifies the node. Every construct that level 0 does
 //! not accept is named here with its level.
 
-use fa_parser::nodes::{CompoundOperator, ContractKind, IntegerLiteral, StringPart};
+use fa_parser::nodes::{CompoundOperator, ContractKind, IntegerLiteral, StringPart, WhenBranch};
 use fa_parser::{Name, Node, SourceSpan, TypedSyntaxTree};
 
 use crate::checked::{ArithmeticOperator, ComparisonOperator};
@@ -81,6 +81,10 @@ pub enum View<'tree> {
 		then_body: usize,
 		/// A block, or an `if` for `else if`.
 		else_body: Option<usize>,
+	},
+	When {
+		subject: usize,
+		branches: &'tree [WhenBranch],
 	},
 	Block(&'tree [usize]),
 	Declaration {
@@ -247,6 +251,13 @@ pub fn view(tree: &TypedSyntaxTree, index: usize) -> View<'_> {
 			condition: *condition,
 			then_body: *then_body,
 			else_body: *else_body,
+		},
+		Node::When {
+			expression,
+			branches,
+		} => View::When {
+			subject: *expression,
+			branches,
 		},
 		Node::Block { statements } => View::Block(statements),
 		Node::Let {
@@ -594,7 +605,6 @@ fn later_construct(node: &Node) -> Later {
 		Node::Index { .. } => later("an index `[…]`", 1),
 		Node::OptionalAccess { .. } => later("`?.`", 1),
 		Node::ImplicitMember { .. } => later("an enumeration member", 1),
-		Node::When { .. } => later("`when`", 1),
 		Node::For {
 			is_compile_time: false,
 			..
@@ -654,5 +664,64 @@ fn later_construct(node: &Node) -> Later {
 			later("compile-time code (`@`)", 7)
 		}
 		_ => later("this construct", 1),
+	}
+}
+
+/// Before `=>` the parser reads parentheses as a parameter list. In a
+/// pattern a single item is grouped, and several items form a tuple.
+fn pattern_item(tree: &TypedSyntaxTree, index: usize) -> usize {
+	let index = ungrouped(tree, index);
+	if let Node::Parameters { items } = node(tree, index)
+		&& let &[item] = items.as_slice()
+	{
+		return ungrouped(tree, item);
+	}
+	index
+}
+
+pub fn alternatives(tree: &TypedSyntaxTree, index: usize) -> Vec<usize> {
+	let index = pattern_item(tree, index);
+	match node(tree, index) {
+		Node::Union { operands } => operands
+			.iter()
+			.map(|&item| pattern_item(tree, item))
+			.collect(),
+		_ => vec![index],
+	}
+}
+
+#[derive(Clone, Copy)]
+pub enum Bound {
+	Start(usize),
+	End(usize, bool),
+}
+
+pub enum Pattern {
+	Literal,
+	Range(Vec<Bound>),
+	Tuple,
+	Later(Later),
+}
+
+pub fn pattern(tree: &TypedSyntaxTree, index: usize) -> Pattern {
+	match node(tree, index) {
+		Node::Integer(_) | Node::Boolean(_) | Node::Number(_) | Node::StringLiteral(_) => {
+			Pattern::Literal
+		}
+		Node::Range {
+			start,
+			end,
+			inclusive,
+		} => {
+			let lower = start.map(Bound::Start);
+			let upper = end.map(|index| Bound::End(pattern_item(tree, index), *inclusive));
+			Pattern::Range(lower.into_iter().chain(upper).collect())
+		}
+		Node::Tuple { .. } | Node::Parameters { .. } => Pattern::Tuple,
+		Node::None => Pattern::Later(later("a `none` pattern", 1)),
+		Node::Identifier { .. } | Node::Access { .. } => {
+			Pattern::Later(later("a type or member pattern", 1))
+		}
+		_ => Pattern::Later(later("this pattern", 1)),
 	}
 }

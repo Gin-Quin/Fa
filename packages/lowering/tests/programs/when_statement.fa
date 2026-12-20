@@ -1,0 +1,7 @@
+function show = (number: Integer) => {
+	when number is {
+		..0 => console.log("negative")
+		0 | 1 => console.log("small")
+		2.. => console.log("large")
+	}
+}

@@ -1,0 +1,31 @@
+file "when_value.fa"
+entry %entry
+
+function read(): UInt8 {
+	return 60
+}
+
+function %entry(): Void {
+	local %0: UInt8 = call read()
+	local %1: Boolean = less_or_equal(0, %0)
+	if %1 {
+		%1 = less(%0, 60)
+	}
+	local label: String
+	if %1 {
+		label = "low"
+	} else {
+		local %2: Boolean = less_or_equal(60, %0)
+		if %2 {
+			%2 = less_or_equal(%0, 99)
+		}
+		local %3: String
+		if %2 {
+			%3 = "middle"
+		} else {
+			%3 = "high"
+		}
+		label = %3
+	}
+	call console.log(label)
+}

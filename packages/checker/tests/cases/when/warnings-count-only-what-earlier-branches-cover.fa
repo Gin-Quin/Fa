@@ -1,0 +1,21 @@
+function check = (number: Integer<min = 0, max = 20>) => {
+	if number > 10 { return }
+	when number is {
+		20 => console.log(20)
+		0..5 => console.log(0)
+		3..=10 => console.log(1)
+		2 | 6..9 => console.log(2) -- warning: W-WHEN-1
+		10 | 11 => console.log(3)
+		else => console.log(4)
+	}
+}
+function choose = (number: UInt8) => when number is {
+	..128 => 0
+	128.. => 1
+	else => 2 -- warning: W-WHEN-2
+}
+let first = when 1 is { 1 => 1, else => 2 }
+function exhausted = (number: Integer, limit: Integer) => when number is {
+	.. => 0
+	..limit => 1 -- warning: W-WHEN-1
+}

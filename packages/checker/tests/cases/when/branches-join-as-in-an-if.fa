@@ -1,0 +1,16 @@
+function choose = (flag: Boolean, left: Int8, right: UInt8): Integer => when flag is {
+	true => left
+	false => right
+}
+function overlap = (flag: Boolean, left: Int8, right: UInt8) => when flag is {
+	true => left -- error: E-IF-2
+	false => right
+}
+function adapt = (flag: Boolean, number: Int8) => when flag is { true => number, false => 0 }
+let small: Int8 = adapt(true, 1)
+let ratio: Float = when 3 is { 1 => 1, else => 0.5 }
+function never = (): Never => loop {}
+function nested = (flag: Boolean, number: Integer): Integer => when flag is {
+	true => when number is { -1 => never(), else => number }
+	false => return 0
+}

@@ -86,6 +86,8 @@ The checker first reads the signature of every top-level function, so that a cal
 | `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
 | `statements.rs` | Blocks, declarations, assignments, loops (a `loop` as a statement or as a value), `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked, warned about and left out. |
 | `expressions.rs` | The type, the interval, the condition and the effects of each expression, the type each arithmetic result is checked against, whether an integer fits the type expected, the facts through `and`, `or` and a chain of comparisons, `if`, as a statement or as a value, in one walk, the join of the values of several ways, `do` blocks, the read of a local narrowed by the facts, and `??`. |
+| `when.rs` | The tests that patterns supply to an `if` chain and the values they cover. |
+| `integer_set.rs` | A set of integers held as sorted, disjoint intervals. |
 | `scopes.rs` | The state of one body: locals, scopes, the facts at the point reached, the rule of its `return`, the number of loops around the code. |
 | `facts.rs` | The facts of section 6: the value that each place names, the interval of each value and the bounds stated between two values, conditions, and the operations learn, prove, write and join, the two outcomes of a condition and what a loop keeps from one rehearsal to the next. |
 | `intervals.rs` | Interval arithmetic and the overflow verdict of each operation against a range. |
@@ -148,6 +150,13 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-STR-12` | A printed expression without a value. | Documented |
 | `E-TUP-1` | `()` used as a value. | Documented |
 | `E-TYPE-1` | A value whose type is not the written one: declaration, assignment, argument, result, `return`. | Documented |
+| `E-WHEN-1` | A `when` leaves a possible value unhandled. | Documented |
+| `E-WHEN-3` | A pattern cannot match any value of the subject type. | Documented |
+| `E-WHEN-4` | A guard after a pattern. | Parser |
+| `E-WHEN-5` | A tuple pattern. | Documented |
+| `E-WHEN-6` | A binding on `else`. | Parser |
+| `E-WHEN-7` | A `when` without a subject. | Parser |
+| `E-WHEN-8` | An `else` before another branch. | Documented |
 | `EFF020` | A function with an inferred result (expression body, no written result) that calls itself, directly or through other functions, at its name. | Documented |
 | `FN011` | A function with a result type whose end, or a `return`, gives no value. | Documented |
 | `FN012` | A function of type `Never` whose end can be reached, or that holds a `return`. | Documented |
@@ -163,6 +172,8 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `W-DO-1` | A value computed without effect, then dropped: an expression statement, or the end of a block whose value is dropped. | Documented |
 | `W-DO-2` | The first statement of a block after one that never completes by its kind: it never runs. | Documented |
 | `W-LOOP-1` | `break` with a value in a `loop` used as a statement: the value is computed, then dropped. | Documented |
+| `W-WHEN-1` | Earlier branches cover every alternative of this branch. | Documented |
+| `W-WHEN-2` | Earlier branches cover the whole type before `else`. | Documented, extended to integers |
 
 "Documented" means the code of the previous implementation's registry, for a condition the documentation states. The parser reports the lexical codes (`E-LEX-*`, `E-NUM-1` to `E-NUM-5`, `E-STR-1` to `E-STR-6`, `E-DECL-8`) itself.
 
@@ -678,6 +689,52 @@ The documentation is [optionals](../documentation/values/optionals.md) ("Narrowi
 - **An `E-OPT-6` names the left side** and says that it is never `none` here, or always.
 
 **Still missing.** Facts about what an optional holds (`if maybe == 42`, then `maybe` is 42), optionals in clauses (8d), `?.`, `when`, the other patterns of `is`. A call that may replace the place ends a narrowing in the documentation; at this level an argument is a copy, so no call ends one.
+
+### 5.17 `when`
+
+The documentation is [`when`](../documentation/control-flow/conditionals.md#when), [`if` as an expression](../documentation/control-flow/conditionals.md#if-as-an-expression) and [matching a range](../documentation/values/ranges.md#matching-a-range).
+
+**Accepted.**
+
+| Construct | Rule |
+| --- | --- |
+| `when value is { … }` | A statement or a value. The subject runs once. The first matching branch runs. Its body can be a single expression or a block. |
+| `-1`, `true`, `-0.5`, `"yes"` | Equality with the subject. An integer literal beside a float adapts as in a comparison. |
+| `low..high`, `low..=high`, `low..`, `..high`, `..=high`, `..` | An integer subject and integer expressions as bounds. The lower bound is included. Only `..=` includes the upper bound. An omitted bound gives no test. |
+| `"y" \| "yes"` | Alternatives in source order. The first match skips the rest. |
+| `else` | Last. Required for a string or a float. For integers and Booleans the patterns alone can cover all possible values. |
+
+**Refused.**
+
+| Construct | Code |
+| --- | --- |
+| A missing case, even in a statement | `E-WHEN-1` names the first gap, like `5` or `101..`, or asks for `else` on a string or a float |
+| `300` on an `Int8`, a string on an integer, an empty or disjoint literal range, a range on a float | `E-WHEN-3` |
+| A noninteger bound | The diagnostic of the ordering, like `E-CMP-1` for a string or `E-NUM-11` for a float |
+| A tuple pattern, an `else` before another branch | `E-WHEN-5`, `E-WHEN-8` |
+| A guard, `else as`, a missing subject | The parser reports `E-WHEN-4`, `E-WHEN-6`, `E-WHEN-7` |
+| An optional subject, `none`, a type or member pattern, a binding with `as` | `E-LEVEL-1` |
+| A `when` in a clause or predicate | `E-CONTRACT-2` |
+
+**The checked program.** [A statement on a local](../packages/lowering/tests/programs/when_statement.ir) is an `If` chain. [A value on a call](../packages/lowering/tests/programs/when_value.ir) is a `Do` block with a declaration and the chain as its result. A branch without braces goes through the same block checker as a block of one item. Nothing changes in the lowering, the IR or the engines.
+
+**Decided by Fable on 2026-12-20.**
+
+- **A `when` is an `if` chain.** `compared` builds `subject == literal` and the comparisons of `low <= subject and subject < high`. `logic_chain` joins the bounds with `and` and the alternatives with `or`. Each takes the same path through the facts as a written test. `if_chain` takes its tests from the caller and checks the blocks, their effects and their values with the same `Wants` and `join`.
+- **The subject runs once.** A local is read under its own name, so a branch learns about that local. Any other subject initializes an unnamed immutable local before the chain.
+- **The patterns of this slice** are the four kinds of literal, ranges, alternatives and a final `else`. A binding, a type, a member and `none` wait for their slices.
+- **A pattern must be possible by type.** A literal or range outside the type is an error. Facts that exclude it at this point do not make it an error.
+- **Every value must be handled.** Literals and ranges with literal bounds count. The interval known on entry counts too. After `if count < 0 { return }`, `0` and `1..` suffice. Without a written `else`, the last branch becomes the `else`, with the facts of its test and no conditional jump.
+- **Both warnings use the whole type.** A branch that adds no values gets `W-WHEN-1`. Repeated strings and floats count by equality, so `0.0` covers `-0.0`. An `else` after the whole type is covered gets `W-WHEN-2`, including for ranged integers. The generated comparisons never warn `W-BOOL-1`.
+- **One set of integers suffices.** [`IntegerSet`](../packages/checker/src/integer_set.rs) starts with the range of the type, `0..=1` for a Boolean. Removing an interval says whether anything changed. Emptiness decides the warning on `else`. The first remaining run inside the interval known on entry gives the exhaustiveness error.
+
+**Decided while building it.**
+
+- **A chain with only its final branch** gives that block as a `Do`. A block that gives only integer literals keeps their ability to adapt in a join, including through the declaration of a subject.
+- **A computed bound can have effects.** In `..limit() | 0..` after a negative case, the last branch is certain but the call still runs. A final test with computed bounds runs as a statement in that block, preserving short circuiting and possible stops. A final test of literals alone disappears.
+- **A subject of type `Void`** gets `E-DECL-9` because there is no value to hold. A loop rehearsal checks the same patterns and coverage as the final pass.
+
+**Still missing.** `none` and optional subjects (12b), type and member patterns, bindings with `as`, and static values as patterns. A stored range and `is` with a range are separate work.
 
 ## 6. Facts and contracts
 

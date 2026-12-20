@@ -1,6 +1,7 @@
 function f = (x: Integer): String => when x is {
 	0..=10 => "small"
-	5 => "five"
+	5 => "five" -- warning: W-WHEN-1
 	else => "big"
 }
 console.log(f(3))
+-- prints: small

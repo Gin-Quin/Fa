@@ -1,0 +1,22 @@
+function testScore = (score: Integer, threshold: Integer): Boolean => {
+	console.log("checking {threshold}")
+	score >= threshold
+}
+
+function grade = (score: Integer) => {
+	if testScore(score, 90) {
+		console.log("excellent")
+	} else if testScore(score, 50) {
+		console.log("pass")
+	} else {
+		console.log("fail")
+	}
+}
+
+grade(90)
+-- prints: checking 90
+-- prints: excellent
+grade(49)
+-- prints: checking 90
+-- prints: checking 50
+-- prints: fail

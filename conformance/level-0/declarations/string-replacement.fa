@@ -1,0 +1,5 @@
+mutable name = "Ana"
+let previous = name
+name += "!"
+console.log(previous, name)
+-- prints: Ana Ana!

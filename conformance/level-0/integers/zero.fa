@@ -1,0 +1,5 @@
+function timesZero = (value: Integer): Integer => value * 0
+
+let zero = timesZero(-7)
+console.log(zero, "{zero}", zero == 0)
+-- prints: 0 0 true

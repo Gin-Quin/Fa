@@ -1,0 +1,10 @@
+function countRounds = (limit: Integer): Integer => {
+	mutable rounds = 0
+	while rounds < limit {
+		rounds += 1
+	}
+	rounds
+}
+
+console.log(countRounds(0))
+-- prints: 0

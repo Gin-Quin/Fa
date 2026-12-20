@@ -1,0 +1,10 @@
+function part = (value: Integer): Integer => {
+	console.log("part {value}")
+	value
+}
+
+console.log("begin {part(1)} ({part(2)}) {part(3)} end")
+-- prints: part 1
+-- prints: part 2
+-- prints: part 3
+-- prints: begin 1 (2) 3 end

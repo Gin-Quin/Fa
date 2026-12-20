@@ -1,0 +1,11 @@
+mutable count = 0
+while count < 4 {
+	count += 1
+	if count == 2 {
+		continue
+	}
+	console.log(count)
+}
+-- prints: 1
+-- prints: 3
+-- prints: 4

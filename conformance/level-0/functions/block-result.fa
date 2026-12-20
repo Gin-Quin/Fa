@@ -1,0 +1,7 @@
+function perimeter = (width: Integer, height: Integer): Integer => {
+	let half = width + height
+	half * 2
+}
+
+console.log(perimeter(3, 5))
+-- prints: 16

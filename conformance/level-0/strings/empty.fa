@@ -1,0 +1,5 @@
+let empty = ""
+console.log(empty)
+-- prints:
+console.log(empty + "left", "right" + empty)
+-- prints: left right

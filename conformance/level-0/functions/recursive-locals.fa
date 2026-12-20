@@ -1,0 +1,18 @@
+function visit = (depth: Integer): String => {
+	let label = "level {depth}"
+	console.log("enter", label)
+	if depth > 0 {
+		let child = visit(depth - 1)
+		console.log("leave", child)
+	}
+	label
+}
+
+let root = visit(2)
+console.log("leave", root)
+-- prints: enter level 2
+-- prints: enter level 1
+-- prints: enter level 0
+-- prints: leave level 0
+-- prints: leave level 1
+-- prints: leave level 2

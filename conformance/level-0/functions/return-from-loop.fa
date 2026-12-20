@@ -1,0 +1,13 @@
+function firstSquare = (minimum: Integer): Integer => {
+	mutable number = 1
+	loop {
+		let square = number * number
+		if square >= minimum {
+			return square
+		}
+		number += 1
+	}
+}
+
+console.log(firstSquare(10))
+-- prints: 16

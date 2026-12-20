@@ -1,0 +1,22 @@
+mutable row = 0
+while row < 2 {
+	row += 1
+	mutable column = 0
+	loop {
+		column += 1
+		if column == 2 {
+			continue
+		}
+		if column == 4 {
+			break
+		}
+		console.log(row, column)
+	}
+	console.log("end", row)
+}
+-- prints: 1 1
+-- prints: 1 3
+-- prints: end 1
+-- prints: 2 1
+-- prints: 2 3
+-- prints: end 2

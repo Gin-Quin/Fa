@@ -1,0 +1,13 @@
+function absolute = (value: Integer): Integer => {
+	if value < 0 {
+		return -value
+	}
+	console.log("already nonnegative")
+	value
+}
+
+console.log(absolute(-3))
+-- prints: 3
+console.log(absolute(5))
+-- prints: already nonnegative
+-- prints: 5

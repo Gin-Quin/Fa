@@ -1,0 +1,4 @@
+console.log("a" < "ab", "abc" < "abd", "Z" < "a")
+-- prints: true true true
+console.log("a" <= "a", "ab" > "a", "a" >= "b")
+-- prints: true true false

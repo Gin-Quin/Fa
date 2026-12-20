@@ -1,0 +1,8 @@
+function combine = (left: Integer, right: Integer) => {
+	console.log(left + right, left - right, left * right)
+}
+
+combine(-7, 3)
+-- prints: -4 -10 -21
+combine(-7, -3)
+-- prints: -10 -4 21

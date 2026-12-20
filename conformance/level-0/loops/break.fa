@@ -1,0 +1,12 @@
+mutable value = 1
+loop {
+	value *= 2
+	if value >= 8 {
+		break
+	}
+	console.log(value)
+}
+console.log("done", value)
+-- prints: 2
+-- prints: 4
+-- prints: done 8

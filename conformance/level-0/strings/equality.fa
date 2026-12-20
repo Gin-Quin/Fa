@@ -1,0 +1,4 @@
+let composed = "café"
+let decomposed = "cafe\u{301}"
+console.log(composed == "caf" + "\u{E9}", composed == decomposed, composed != decomposed)
+-- prints: true false true

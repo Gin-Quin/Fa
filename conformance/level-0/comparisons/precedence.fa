@@ -1,0 +1,4 @@
+console.log(2 + 3 < 6 == 4 * 2 >= 8)
+-- prints: true
+console.log((3 < 2) != (3 > 2))
+-- prints: true

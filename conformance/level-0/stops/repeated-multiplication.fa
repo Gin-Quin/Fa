@@ -1,4 +1,3 @@
--- A checked addition that overflows stops the program with exit code 101.
 function grow = (value: Integer): Integer => value * 1000
 mutable value = 1
 console.log("start") -- prints: start
@@ -6,3 +5,4 @@ loop {
 	value = grow(value)
 }
 -- exit: 101
+-- stderr: stop: integer overflow: 1000000000000000000 doesn't fit in Integer

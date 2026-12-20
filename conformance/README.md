@@ -9,11 +9,11 @@ Fa programs with their expected behavior. Every engine must run an admitted prog
 | `level-N/` | The programs admitted at language level N. All of them pass on every active engine. |
 | `legacy/` | The programs of the previous implementation, not sorted and not run. |
 
-The [compiler architecture](../design/compiler-architecture.md#language-levels) lists the levels. A level folder appears when its level is implemented.
+The [compiler architecture](../design/compiler-architecture.md#language-levels) lists the levels. A level folder appears when work on its level begins.
 
 ## Admitting a legacy program
 
-A program leaves `legacy/` when its level is implemented. Read it, check its expectations against the [documentation](../documentation/README.md), then move it to its level folder. A program that describes a behavior the documentation does not support is corrected or deleted, never admitted as it is.
+A program can leave `legacy/` once work on its level begins. Read it, check its expectations against the [documentation](../documentation/README.md), then move it to its level folder. A program that describes a behavior the documentation does not support is corrected or deleted, never admitted as it is.
 
 `legacy/` keeps the four original collections apart, because their expectations were written for different harnesses.
 

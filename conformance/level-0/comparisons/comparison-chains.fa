@@ -12,10 +12,3 @@ console.log(value("a", 5) < value("b", 2) < value("c", 3))
 -- prints: false
 console.log(1 <= 1 < 2 <= 2 < 3, 3 > 2 >= 2 > 1)
 -- prints: true true
-let low = 0
-let high = 10
-function inRange = (x: Integer): Boolean => low <= x < high
-console.log(inRange(0), inRange(9), inRange(10), inRange(-1))
--- prints: true true false false
-console.log("abc" < "abd", "Z" < "a", "b" >= "a")
--- prints: true true true

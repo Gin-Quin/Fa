@@ -1,0 +1,10 @@
+function compare = (left: Integer, right: Integer) => {
+	console.log(left < right, left <= right, left > right, left >= right, left == right, left != right)
+}
+
+compare(-1, 0)
+compare(0, 0)
+compare(1, 0)
+-- prints: true true false false false true
+-- prints: false true false true true false
+-- prints: false false true true false true

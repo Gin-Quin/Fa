@@ -1,0 +1,6 @@
+let high = 9_007_199_254_740_991
+let previous = high - 1
+console.log(high, previous, high - previous)
+-- prints: 9007199254740991 9007199254740990 1
+console.log(previous - high, previous + -previous)
+-- prints: -1 0

@@ -1,0 +1,12 @@
+function row = (left: Boolean, right: Boolean) => {
+	console.log(left and right, left or right, not left)
+}
+
+row(false, false)
+row(false, true)
+row(true, false)
+row(true, true)
+-- prints: false false true
+-- prints: false true true
+-- prints: false true false
+-- prints: true true false

@@ -1,0 +1,15 @@
+function more = (remaining: Integer): Boolean => {
+	console.log("test", remaining)
+	remaining > 0
+}
+
+mutable remaining = 2
+while more(remaining) {
+	console.log("body")
+	remaining -= 1
+}
+-- prints: test 2
+-- prints: body
+-- prints: test 1
+-- prints: body
+-- prints: test 0

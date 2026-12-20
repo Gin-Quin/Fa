@@ -1,4 +1,4 @@
--- `and` and `or` evaluate their right operand only when needed (T-BOOL-2).
+-- `and` and `or` evaluate their right operand only when needed.
 function t = (): Boolean => {
 	console.log("t")
 	true

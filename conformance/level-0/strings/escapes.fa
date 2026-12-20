@@ -1,0 +1,7 @@
+console.log("She said \"hello\".\\end")
+-- prints: She said "hello".\end
+console.log("one\ntwo\tthree")
+-- prints: one
+-- prints: two	three
+console.log("a\0b" == "a\x00b", "\r" == "\n")
+-- prints: true false

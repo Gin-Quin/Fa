@@ -1,0 +1,6 @@
+console.log(true or false and false, (true or false) and false)
+-- prints: true false
+console.log(not false and false, not (false and false))
+-- prints: false true
+console.log(not 2 < 3, not 4 == 5)
+-- prints: false true

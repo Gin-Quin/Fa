@@ -1,0 +1,15 @@
+function trace = (value: Integer): Integer => {
+	console.log("argument {value}")
+	value
+}
+
+function digits = (first: Integer, second: Integer): Integer => {
+	console.log("body")
+	first * 10 + second
+}
+
+console.log(digits(trace(2), trace(1)))
+-- prints: argument 2
+-- prints: argument 1
+-- prints: body
+-- prints: 21

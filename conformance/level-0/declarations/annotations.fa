@@ -1,0 +1,6 @@
+let name: String = "Ada"
+let score: Integer = 12
+mutable ready: Boolean = false
+ready = score >= 10
+console.log(name, score, ready)
+-- prints: Ada 12 true

@@ -1,4 +1,3 @@
--- The smallest program.
 console.log("Hello, World!")
 -- prints: Hello, World!
 console.log()

@@ -1,0 +1,13 @@
+function show = (inside: Boolean) => {
+	let value = "outer"
+	if inside {
+		mutable value = 2
+		value *= 3
+		console.log(value)
+	}
+	console.log(value)
+}
+
+show(true)
+-- prints: 6
+-- prints: outer

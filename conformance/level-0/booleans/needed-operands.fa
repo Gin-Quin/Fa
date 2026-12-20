@@ -1,0 +1,11 @@
+function check = (label: String, answer: Boolean): Boolean => {
+	console.log(label)
+	answer
+}
+
+let result = check("first", false) or check("second", true) and check("third", false)
+console.log(result)
+-- prints: first
+-- prints: second
+-- prints: third
+-- prints: false

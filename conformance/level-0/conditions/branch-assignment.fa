@@ -1,0 +1,10 @@
+function discount = (price: Integer, member: Boolean): Integer => {
+	mutable total = price
+	if member {
+		total -= 5
+	}
+	total
+}
+
+console.log(discount(20, true), discount(20, false))
+-- prints: 15 20

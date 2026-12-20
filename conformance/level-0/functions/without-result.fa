@@ -1,0 +1,12 @@
+function greet = (name: String) => {
+	if name == "" {
+		return
+	}
+	console.log("Hi, {name}!")
+}
+
+greet("")
+greet("Ana")
+console.log("done")
+-- prints: Hi, Ana!
+-- prints: done

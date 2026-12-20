@@ -1,0 +1,10 @@
+function visit = (value: Integer): Integer => {
+	console.log(value)
+	value
+}
+
+console.log(visit(5) > visit(3) >= visit(4) > visit(1))
+-- prints: 5
+-- prints: 3
+-- prints: 4
+-- prints: false

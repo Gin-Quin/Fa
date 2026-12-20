@@ -1,0 +1,4 @@
+function inside = (value: Integer): Boolean => 0 < value <= 10
+
+console.log(inside(0), inside(1), inside(10), inside(11))
+-- prints: false true true false

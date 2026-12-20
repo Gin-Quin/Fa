@@ -1,0 +1,10 @@
+function quadrant = (x: Integer, y: Integer): String => {
+	if x > 0 {
+		if y > 0 { "NE" } else { "SE" }
+	} else {
+		if y > 0 { "NW" } else { "SW" }
+	}
+}
+
+console.log(quadrant(1, 1), quadrant(1, -1), quadrant(-1, 1), quadrant(-1, -1))
+-- prints: NE SE NW SW

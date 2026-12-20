@@ -1,0 +1,2 @@
+let total: Integer = 9_007_199_254_740_991 + 1 -- error: E-NUM-10
+console.log(total)

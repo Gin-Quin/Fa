@@ -1,0 +1,5 @@
+-- U+10000 begins with D800, which sorts before E000.
+let pair = "\u{10000}"
+let single = "\u{E000}"
+console.log(pair < single, single < pair)
+-- prints: true false

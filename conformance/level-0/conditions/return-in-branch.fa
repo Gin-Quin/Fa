@@ -1,0 +1,7 @@
+function nextPositive = (value: Integer): Integer => {
+	let current = if value > 0 { value } else { return 1 }
+	current + 1
+}
+
+console.log(nextPositive(5), nextPositive(-5))
+-- prints: 6 1

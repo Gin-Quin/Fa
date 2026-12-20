@@ -1,0 +1,11 @@
+function endpoints = (almost: Integer) => {
+	let high = almost + 1
+	let low = -almost - 1
+	console.log(high, low)
+	console.log(-high, -low)
+}
+
+endpoints(9_007_199_254_740_990)
+-- prints: 9007199254740991 -9007199254740991
+-- prints: -9007199254740991 9007199254740991
+-- exit: 0

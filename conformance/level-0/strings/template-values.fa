@@ -1,0 +1,6 @@
+function report = (name: String, score: Integer): String => "{name}: {score}, pass = {score >= 0}"
+
+console.log(report("Ada", -2))
+-- prints: Ada: -2, pass = false
+console.log(report("Sam", 0))
+-- prints: Sam: 0, pass = true

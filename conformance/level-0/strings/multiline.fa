@@ -1,0 +1,7 @@
+let message = "First line
+  indented
+last line"
+console.log(message)
+-- prints: First line
+-- prints:   indented
+-- prints: last line

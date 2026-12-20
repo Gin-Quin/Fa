@@ -1,0 +1,3 @@
+let offset = 4
+console.log(-offset + 2, -(offset + 2), 3 - -offset)
+-- prints: -2 -6 7

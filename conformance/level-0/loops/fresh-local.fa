@@ -1,0 +1,10 @@
+mutable round = 1
+while round <= 3 {
+	mutable total = 10
+	total += round
+	console.log(total)
+	round += 1
+}
+-- prints: 11
+-- prints: 12
+-- prints: 13

@@ -17,18 +17,18 @@ A program of [level 0](compiler-architecture.md#language-levels) now goes throug
 | Crate | Lines | Tests |
 | --- | --- | --- |
 | `fa-ir` | 1,980 | Valid programs, one folder of broken programs per validity rule, syntax errors, the round trip through the text form |
-| `fa-checker` | 3,440 | 205 case files, the conformance programs, deep code, every graph of calls between three functions, 5,400 legacy files without a panic |
+| `fa-checker` | 3,440 | 206 case files, the conformance programs, deep code, every graph of calls between three functions, 5,400 legacy files without a panic |
 | `fa-lowering` | 570 | 31 programs beside their expected IR; every accepted program lowers to valid IR, the deepest code included |
 | `fa-interpreter` | 310 | The 66 shared IR programs, the integer types, the depth limit |
 | `fa-codegen-js` | 1,720 | 22 programs beside their expected JavaScript; the shared IR programs on Bun in both styles |
-| `fa-driver`, `fa` | 450 | The 67 conformance programs on both engines; each command through the built binary |
+| `fa-driver`, `fa` | 450 | The 68 conformance programs on both engines; each command through the built binary |
 
 Each crate was written around a contract fixed first: the [IR](intermediate-representation.md), the [checked program](checker.md), the [lowering](lowering.md), the [JavaScript output](javascript-output.md), the [driver](driver.md). Each one was then reviewed by a model of another family than its author's, which had to prove every finding with a program.
 
 What the reviews found, all fixed with a test:
 
 - **IR.** Integers wider than 64 bits overflowed the arithmetic of the engines; a promise of the checker (`add` without `or stop`) was never verified, and the interpreter now verifies it.
-- **Checker.** Three rounds. Recursion without a written result, prelude names taken by declarations, a `break` that is never reached, diagnostics that followed from an earlier one, and stack overflows on deep code, now refused with `E-LIMIT-1`. The second round found that the graph of calls, built from the names written, saw cycles that did not exist: a result is now inferred where a call first needs it, and the cycles are those of the calls really resolved.
+- **Checker.** Four rounds. Recursion without a written result, prelude names taken by declarations, a `break` that is never reached, diagnostics that followed from an earlier one, and stack overflows on deep code, now refused with `E-LIMIT-1`. The second round found that the graph of calls, built from the names written, saw cycles that did not exist: a result is now inferred where a call first needs it, and the cycles are those of the calls really resolved. The third found that a procedure could not call itself without a written `Void`, which the documentation never writes on a declaration: only a result inferred from an expression body must be written.
 - **Parser.** An `else if` chain of several thousand links exhausted the stack: its links are read in a loop.
 - **Lowering.** No defect: 4,000 generated programs give the same result lowered as evaluated directly from the checked program.
 - **JavaScript.** A fold that moved a call before another one, integer constants a number cannot hold, console arguments that Bun drops after the 255th, and expressions folded without a bound on their depth.
@@ -38,4 +38,4 @@ Left open as tasks: the [stop on a call stack overflow](tasks/Stop%20on%20a%20ca
 
 A generated program that doubles a string 27 times exhausted the memory of the machine through the interpreter, twice: a generated program now runs alone in a process under a memory limit, and the stop when memory runs out moves up to `P2`.
 
-The workspace passes 640 tests.
+The workspace passes 641 tests.

@@ -350,7 +350,7 @@ The design is [section 6.7](#67-contracts). The documentation is [predicates](..
 | A condition | The language of [section 5.6](#56-where) with direct calls of predicates, including in `where` and `ensures`. A construct outside it gets `E-CONTRACT-2`, a non-Boolean body `E-BOOL-1`. |
 | An offset in a predicate | The operation runs and must fit. An earlier test can prove it exact. Otherwise the operation gets `E-CONTRACT-4`. |
 | A call in code | Evaluate each argument once. Substitute its side in the condition. Both outcomes give the same facts as the condition written in place. Only the arguments can have effects. |
-| A call in a clause | Substitute the same way. An offset is exact, but the argument must still fit its parameter type. |
+| A call in a clause | Substitute the same way. An offset is exact, but the argument must still fit its parameter type: `E-NUM-14` advises to state its range in an earlier `where`. A parameter of any type is passed as it is, as in code. |
 | A cycle | Each predicate that calls itself directly or through another predicate gets `E-CONTRACT-5` at its name. |
 
 With `length: Integer<min = 0>`, the body `i >= 0 and i < length - 1` of `hasNext` proves the subtraction exact. On the true branch of `hasNext(length, i)`, the caller can add one to `i` and prove `isPosition(length, i + 1)`. Writing `i + 1 < length` in the predicate would require the addition to fit before the comparison.
@@ -434,7 +434,7 @@ A question that the facts leave unknown has the answer its rule gives, and the f
 | An integer | Its interval, as since level 0. When it is a place plus a constant computed exactly (`i`, `i + 1`), the value that the place names and the constant too. |
 | A Boolean | Its **condition**: the bounds of a comparison, `not`, `and`, `or` of conditions, or else the bound “it is 1” on its own value, which decides a literal and says nothing of a call or of a comparison of strings. |
 
-A comparison is one or two bounds: `a == b` is `a − b <= 0 and b − a <= 0`, and `a != b` is its negation. A side that is not a value plus a constant counts by its interval.
+A comparison is one or two bounds: `a == b` is `a − b <= 0 and b − a <= 0`, and `a != b` is its negation. A side that is not a value plus a constant counts by its interval. A Boolean compared with one that is a constant, `true` or `false`, is the condition of the other side or its negation: `positive(a) == false` says what `not positive(a)` says, where the two sides alone would lose the test.
 
 The facts of the two outcomes of a condition come from **one visit** of its tree. For `left and right`, the right side is read with the facts of `left` true, the outcome true is the one of the right side, and the outcome false joins the two ways to be false. `or` is the mirror, and `not` exchanges the outcomes. The same visit checks the code of the right side, so in `i < last and i + 1 < length` the left side proves the addition exact.
 

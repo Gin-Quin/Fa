@@ -35,6 +35,8 @@ struct Signature<'tree> {
 	start: Body<'tree>,
 	preconditions: Vec<Clause>,
 	guarantees: Vec<Clause>,
+	/// The range of `result` when the guarantees can name it: a call makes a value for it.
+	result_range: Option<Interval>,
 	/// The condition of a predicate, once its body has been checked.
 	condition: Option<Condition>,
 	body: usize,
@@ -182,12 +184,13 @@ impl<'tree> Checker<'tree> {
 		}
 		// The value of `result` comes right after those of the parameters (section 6.7), before
 		// the value of a test that a clause remembers.
-		let result_value = match result {
+		let result_range = match result {
 			ResultState::Known(result) if !signature.postconditions.is_empty() => {
-				Interval::of_type(result).map(|range| start.facts.new_value(range))
+				Interval::of_type(result)
 			}
 			_ => None,
 		};
+		let result_value = result_range.map(|range| start.facts.new_value(range));
 		let preconditions =
 			self.clauses(&mut start, signature.preconditions, ConditionOf::Where)?;
 		let guarantees = match signature.postconditions.first() {
@@ -209,6 +212,7 @@ impl<'tree> Checker<'tree> {
 				start,
 				preconditions,
 				guarantees,
+				result_range,
 				condition: None,
 				body: signature.body,
 			},
@@ -330,10 +334,9 @@ impl<'tree> Checker<'tree> {
 		let mut body = signature.start.clone();
 		let parameter_count = body.locals.len();
 		let is_predicate = entry.is_predicate;
-		let wants = match body.return_rule {
-			ReturnRule::Written(Type::Void) => Wants::Discard,
-			ReturnRule::Written(result) => Wants::Result(result),
-			_ if matches!(syntax::view(self.tree, body_index), View::Block(_)) => Wants::Discard,
+		let wants = match result {
+			ResultState::Known(Type::Void) => Wants::Discard,
+			ResultState::Known(result) => Wants::Result(result),
 			_ => Wants::Any,
 		};
 		let caller = self.caller.replace(function);
@@ -686,14 +689,8 @@ impl<'tree> Checker<'tree> {
 			self.report(failures, name, ConditionOf::Where, span);
 			return None;
 		}
-		let mut value = None;
-		if let ReturnRule::Written(result) = signature.start.return_rule
-			&& let Some(range) = Interval::of_type(result)
-			&& !signature.guarantees.is_empty()
-		{
-			value = Some(facts.new_value(range));
-			sides.extend(value);
-		}
+		let value = signature.result_range.map(|range| facts.new_value(range));
+		sides.extend(value);
 		for clause in &signature.guarantees {
 			*facts = clause.learned(facts, &sides);
 		}

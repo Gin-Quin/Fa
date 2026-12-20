@@ -46,6 +46,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"record-sharing-changes",
 		"record-sharing-returns",
 		"record-sharing-views",
+		"record-sharing-literals",
 		"record-equality",
 		"record-optional-equality",
 		"record-printing",

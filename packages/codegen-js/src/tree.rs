@@ -1,6 +1,6 @@
 //! The JavaScript the generator writes, as a tree: only what the output uses.
 
-use fa_ir::{Builtin, Float64, FunctionId, Label, LocalId, Place, Type};
+use fa_ir::{Builtin, Field, Float64, FunctionId, Label, LocalId, Place, Type};
 
 /// A function of the program, or the statements of the entry written at the top level.
 pub struct Function {
@@ -153,7 +153,8 @@ pub fn push_value(parts: &mut Vec<TemplatePart>, value: Expression) {
 	}
 }
 
-/// The value, copied for a receiver of the type `target` around each place it may give. The
+/// The value, copied for a receiver of the type `target` around each place it may give. An
+/// object is new, but a record that it holds may be a place: each is copied for its field. The
 /// left side of `??` keeps `none`, which tells `??` to give its right side.
 fn copied(value: Expression, target: &Type) -> Expression {
 	match value {
@@ -161,6 +162,21 @@ fn copied(value: Expression, target: &Type) -> Expression {
 			place,
 			target: target.clone(),
 		},
+		Expression::Object(values) => {
+			let Some(Type::Record(fields)) = target.present() else {
+				unreachable!("an object copied into a record")
+			};
+			let copy = |((name, value), field): ((String, Expression), &Field)| {
+				let is_record = matches!(field.value_type.present(), Some(Type::Record(_)));
+				let value = if is_record {
+					copied(value, &field.value_type)
+				} else {
+					value
+				};
+				(name, value)
+			};
+			Expression::Object(values.into_iter().zip(fields).map(copy).collect())
+		}
 		Expression::Conditional {
 			condition,
 			then_value,
@@ -213,8 +229,8 @@ impl Expression {
 
 	/// The expression that takes the place of this read of a temporary, given the value of the
 	/// temporary. A read under a `!` gives the negated value. A copy stays around every place
-	/// the value may give, and disappears around a value that is already new: an object, a call,
-	/// a copy.
+	/// the value may give, inside an object too, and disappears around a value that is already
+	/// new: a call, a copy.
 	pub fn replaced_by(&self, value: Expression) -> Expression {
 		match self {
 			Expression::Not(read) => read.replaced_by(value).negated(),

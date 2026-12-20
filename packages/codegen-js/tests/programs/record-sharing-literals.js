@@ -1,0 +1,13 @@
+const point = {x: 1, y: 2};
+const line = {start: {...point}, label: "a"};
+line.start.x = 3;
+console.log(point.x, line.start.x);
+const box = {line: {start: {...point}, label: "b"}};
+box.line.start.x = 4;
+console.log(point.x, box.line.start.x);
+const pair = [{...point}, 0];
+pair[0].x = 5;
+console.log(point.x, pair[0].x);
+const maybe = {start: {...point}, label: "c"};
+maybe.start.x = 6;
+console.log(point.x, maybe.start.x);

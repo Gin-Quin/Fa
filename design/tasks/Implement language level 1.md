@@ -27,6 +27,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 3d | `where` on the functions of a file, over integers and Booleans: learned by the body, proved at each call | Nothing: a clause is erased | |
 | 3e | `ensures`: proved at each return, learned after a call | Nothing | |
 | 3f | `predicate`: a Boolean function whose call gives its condition | Nothing: a function like another | |
+| 3g | A `let` that saves a test (`let missing = isMissing(value)`): the place keeps the condition of its value | Nothing | |
 | 4 | `for` over a range | Nothing: a `loop` | |
 | 5 | `do` blocks, `loop` as a value, `break` with a value, `Never` | Nothing, or labeled blocks | |
 | 6 | Floats: `Float`, `Float32`, `/`, their operations and printing | Float types, constants and operations | |

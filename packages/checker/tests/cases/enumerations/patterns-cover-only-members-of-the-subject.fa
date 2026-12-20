@@ -1,0 +1,16 @@
+type Color = Enum { red = 9, green = 0, blue = 200 }
+type Light = Enum { red = 9 }
+function partial = (color: Color) => when color is { Color.red | Color.green => 0 } -- error: E-WHEN-1
+function optional = (color: Color?) => when color is { Color.blue | Color.red | Color.green => 0 } -- error: E-WHEN-1
+function repeated = (color: Color) => when color is {
+	Color.red => 0
+	Color.red => 1 -- warning: W-WHEN-1
+	Color.green | Color.blue => 2
+	else => 3 -- warning: W-WHEN-2
+}
+function wrong = (color: Color) => when color is { Light.red => 1, else => 2 } -- error: E-WHEN-3
+function other = (color: Color) => color is Light.red -- error: E-CMP-7
+function raw = (color: Color) => color is 9 -- error: E-CMP-7
+let integer = 9 is Color.red -- error: E-CMP-7
+function every = (color: Color) => color is Color.green | Color.blue | Color.red -- warning: W-CMP-1
+function range = (color: Color) => color is 0..10 -- error: E-CMP-7

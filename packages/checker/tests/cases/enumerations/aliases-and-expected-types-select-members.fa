@@ -1,0 +1,20 @@
+type Paint = { color: Tint = .red }
+type Tint = Color
+type Color = Enum { red, green, blue }
+function choose = (flag: Boolean): Tint => if flag { .red } else { .green }
+function same = (color: Color?) => .red == color or color != .blue
+function fallback = (color: Tint?): Color => color ?? .green
+mutable tint: Tint = .blue
+tint = .red
+let color: Color = Tint.blue
+let pair: Tuple<Color, Tint?> = (.red, .green)
+let paint: Paint = { color = .blue }
+let defaultPaint = Paint {}
+let inferred = if same(.green) { choose(false) } else { Tint.red }
+console.log(tint, color, pair, paint, defaultPaint, inferred, fallback(none))
+function explicit = (flag: Boolean): Color => {
+	if flag { return .red }
+	return .green
+}
+let fromLoop: Color = loop { break .blue }
+function shadow = (Color: { red: Boolean }) => Color.red

@@ -1,0 +1,10 @@
+type Color = Enum { red, green }
+let missing = .red -- error: TY084
+let wrong: String = .red -- error: TY084
+let absent: Color = .blue -- error: TY084
+let unknown = Color.blue -- error: TY084
+let color = Color.green
+let field = color.red -- error: E-OBJ-5
+let test = color is .red -- error: TY084
+let label = when color is { .red => 1, else => 2 } -- error: TY084
+let nested = Color.red.green -- error: E-OBJ-5

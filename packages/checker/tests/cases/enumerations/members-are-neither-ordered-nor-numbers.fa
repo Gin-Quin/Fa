@@ -1,0 +1,6 @@
+type Color = Enum { red, green }
+let less = Color.red < Color.green -- error: TY085
+let sum = Color.red + 1 -- error: E-NUM-18
+let negative = -Color.green -- error: E-NUM-18
+let product = 2.0 * Color.red -- error: E-NUM-18
+let ratio = Float(Color.red) -- error: E-TYPE-1

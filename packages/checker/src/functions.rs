@@ -3,7 +3,7 @@
 
 use fa_parser::{Name, SourceSpan};
 
-use crate::check::{Checker, checked_body, conversion_type};
+use crate::check::{Checker, checked_body};
 use crate::checked::{Builtin, Callee, ExpressionKind, Function, FunctionId, Type};
 use crate::codes;
 use crate::contracts::Clause;
@@ -484,17 +484,11 @@ impl<'tree> Checker<'tree> {
 		arguments: &'tree [usize],
 	) -> Option<Value> {
 		let span = self.span(index);
-		if let View::Name(name) = syntax::view(self.tree, callee) {
-			let text = self.text(name);
-			if let Some(destination) = conversion_type(text) {
-				return self.conversion(body, destination, arguments, span);
-			}
-			if let Some(position) = self.declared_type(text) {
-				return match self.resolved(position, span)? {
-					Type::Object(object) => self.constructor_call(text, object, span),
-					destination => self.conversion(body, destination, arguments, span),
-				};
-			}
+		if let Some(name) = self.called_type(callee) {
+			return match self.written_type(callee, false)? {
+				Type::Object(object) => self.constructor_call(name, object, span),
+				destination => self.conversion(body, destination, arguments, span),
+			};
 		}
 		let callee = self.callee(body, callee);
 		let entry = match callee {
@@ -553,6 +547,12 @@ impl<'tree> Checker<'tree> {
 		let name = self.type_name(destination);
 		self.argument_count(&name, span, arguments, ["value"].into_iter())?;
 		let value = self.argument(body, arguments[0], Wants::Operand, None)?;
+		if let Type::Integer(integer) = destination
+			&& let Some(Type::Enumeration(id)) = self.without_none(value.value_type())
+		{
+			self.present(&value, &name)?;
+			return self.enumeration_integer(&body.facts, value, id, integer, span);
+		}
 		match (destination, value.value_type()) {
 			(Type::Float, source) if source.is_number() => Some(value.into_float().at(span)),
 			(Type::Float, _) => {

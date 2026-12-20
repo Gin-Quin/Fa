@@ -8,7 +8,9 @@ pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
 	let changes = |value: &Expression| writes(value, local);
 	match &expression.kind {
 		Integer(_) | Float(_) | Boolean(_) | String(_) | None | Local(_) => false,
-		Negate { operand, .. } | Not(operand) | ToFloat(operand) => changes(operand),
+		Negate { operand, .. } | Not(operand) | ToFloat(operand) | ToInteger(operand) => {
+			changes(operand)
+		}
 		Field { object, .. } => changes(object),
 		Object(parts) => parts.iter().any(|part| changes(part.evaluated())),
 		Arithmetic { left, right, .. }

@@ -64,6 +64,11 @@ pub struct Value {
 }
 
 impl Value {
+	pub fn integer(value: i128, value_type: Type, span: SourceSpan) -> Self {
+		Value::new(ExpressionKind::Integer(value), value_type, span)
+			.with(Some(Interval::exact(value)), Effects::NONE)
+	}
+
 	pub fn boolean(value: bool, span: SourceSpan) -> Self {
 		let interval = Interval::exact(i128::from(value));
 		Value::new(ExpressionKind::Boolean(value), Type::Boolean, span)
@@ -227,12 +232,15 @@ impl Side {
 		Condition::equal(self, Side::within(Interval::exact(position)))
 	}
 
+	pub fn may_equal(self, facts: &Facts, number: i128) -> bool {
+		self.interval.contains(Interval::exact(number))
+			&& facts.prove_condition(&self.at_position(number)) != Proof::Never
+	}
+
 	/// A remembered test can exclude a position inside the interval.
 	pub fn possible_positions(self, facts: &Facts) -> impl Iterator<Item = usize> {
 		(self.interval.minimum..=self.interval.maximum)
-			.filter(move |&position| {
-				facts.prove_condition(&self.at_position(position)) != Proof::Never
-			})
+			.filter(move |&position| self.may_equal(facts, position))
 			.map(|position| position as usize)
 	}
 }

@@ -60,6 +60,10 @@ impl Interval {
 	pub fn of_type(value_type: Type) -> Option<Self> {
 		match value_type {
 			Type::Integer(integer) => Some(Interval::of(integer)),
+			Type::Enumeration(id) => Some(Interval {
+				minimum: id.minimum.into(),
+				maximum: id.maximum.into(),
+			}),
 			Type::Union(union) => Some(Interval {
 				minimum: 0,
 				maximum: i128::from(union.length) - 1,

@@ -1,0 +1,189 @@
+//! An enumeration declaration gives its members a type of their own. Each member is an
+//! integer constant of that type, including in the facts and in a pattern.
+
+use std::collections::HashSet;
+
+use fa_parser::{Name, SourceSpan};
+
+use crate::check::Checker;
+use crate::checked::{
+	Enumeration, EnumerationId, Expression, ExpressionKind, IntegerType, Member, Type,
+};
+use crate::codes;
+use crate::facts::Facts;
+use crate::intervals::Interval;
+use crate::syntax::{self, View};
+use crate::values::{Value, Wants};
+
+impl Checker<'_> {
+	/// `Enum { … }` anywhere but in a `type` declaration: an enumeration needs a name.
+	pub fn anonymous_enumeration<T>(&mut self, span: SourceSpan) -> Option<T> {
+		self.error(
+			codes::TYPE_MISMATCH,
+			"An enumeration needs a type declaration: write `type Color = Enum { red, green }`",
+			span,
+		);
+		None
+	}
+
+	/// `type Name = Enum { … }`: a new type, whose members have distinct names and distinct
+	/// values, their positions or the integers written on every member.
+	pub fn enumeration(&mut self, name: Name, items: &[usize]) -> Option<Type> {
+		let mut members = Vec::with_capacity(items.len());
+		let mut names = HashSet::new();
+		let mut values = HashSet::new();
+		let mut pinned = None;
+		for &index in items {
+			let span = self.span(index);
+			let (member, literal) = match syntax::named_argument(self.tree, index) {
+				Some((name, Some(literal))) if !literal.is_negative => (name, Some(literal)),
+				None if let View::Name(name) = syntax::view(self.tree, index) => (name, None),
+				_ => {
+					self.error(
+						codes::INVALID_MEMBER_VALUE,
+						"Write a member name alone or give it a non-negative integer literal",
+						span,
+					);
+					return None;
+				}
+			};
+			let text = self.text(member);
+			if let Some(later) = syntax::marked_name(text) {
+				self.later(later, span);
+				return None;
+			}
+			if !names.insert(text) {
+				self.error(
+					codes::DECLARED_TWICE,
+					format!(
+						"The member `{text}` is declared twice in `{}`",
+						self.text(name)
+					),
+					span,
+				);
+				return None;
+			}
+			if pinned.is_some_and(|expected| expected != literal.is_some()) {
+				self.error(
+					codes::PARTLY_PINNED,
+					"Give every member a value or leave them all implicit",
+					span,
+				);
+				return None;
+			}
+			pinned = Some(literal.is_some());
+			let value = match literal {
+				Some(literal) => self.integer_literal(literal, span)?,
+				None => members.len() as i128,
+			};
+			if !values.insert(value) {
+				self.error(
+					codes::DUPLICATE_MEMBER_VALUE,
+					format!("Another member already has the value {value}"),
+					span,
+				);
+				return None;
+			}
+			members.push(Member {
+				name: text.to_owned(),
+				value,
+			});
+		}
+		if members.is_empty() {
+			self.error(
+				codes::TYPE_MISMATCH,
+				"An enumeration needs at least one member",
+				name.span(),
+			);
+			return None;
+		}
+		Some(self.types.add_enumeration(Enumeration {
+			name: self.text(name).to_owned(),
+			members,
+		}))
+	}
+
+	/// `.red`: the member of the enumeration expected here.
+	pub fn implicit_member(&mut self, name: Name, span: SourceSpan, wants: Wants) -> Option<Value> {
+		if let Wants::Type(Type::Enumeration(id)) = self.wanted(wants) {
+			return self.enumeration_member(id, name, span);
+		}
+		let message = format!(
+			"`.{}` needs an expected enumeration: write the type before the dot",
+			self.text(name)
+		);
+		self.error(codes::INVALID_MEMBER, message, span);
+		None
+	}
+
+	/// `Color.red`: the member as an integer constant of the type of its enumeration.
+	pub fn enumeration_member(
+		&mut self,
+		id: EnumerationId,
+		name: Name,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let enumeration = self.types.enumeration(id);
+		let text = self.text(name);
+		if let Some(member) = enumeration
+			.members
+			.iter()
+			.find(|member| member.name == text)
+		{
+			return Some(Value::integer(member.value, Type::Enumeration(id), span));
+		}
+		let names = enumeration
+			.members
+			.iter()
+			.map(|member| member.name.as_str())
+			.collect::<Vec<_>>()
+			.join(", ");
+		let message = format!(
+			"`{}` has no member `{text}`: choose one of {names}",
+			enumeration.name
+		);
+		self.error(codes::INVALID_MEMBER, message, span);
+		None
+	}
+
+	/// `Integer(status)`: the value of the member, which must fit the integer type.
+	/// A sparse enumeration can have gaps even at the ends of a narrowed interval.
+	pub fn enumeration_integer(
+		&mut self,
+		facts: &Facts,
+		value: Value,
+		id: EnumerationId,
+		integer: IntegerType,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let side = value.side();
+		let range = Interval::of(integer);
+		let mut interval = side.interval;
+		if !range.contains(interval) {
+			let enumeration = self.types.enumeration(id);
+			let possible = enumeration
+				.values()
+				.filter(|&number| side.may_equal(facts, number))
+				.map(Interval::exact);
+			interval = possible.reduce(Interval::hull).unwrap_or(range);
+			if !range.contains(interval) {
+				let message = format!(
+					"A member of `{}` may not fit in `{}`: convert to a wider type like `Integer`",
+					enumeration.name,
+					integer.name(self.target)
+				);
+				self.error(codes::CONVERSION_TOO_NARROW, message, span);
+				return None;
+			}
+		}
+		Some(Value {
+			expression: Expression {
+				kind: ExpressionKind::ToInteger(Box::new(value.expression)),
+				value_type: Type::Integer(integer),
+				span,
+			},
+			interval: Some(interval),
+			..value
+		})
+	}
+}

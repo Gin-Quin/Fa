@@ -1,0 +1,18 @@
+type Status = Enum { pending = 0, active = 1, archived = 9 }
+type Account = { status: Status = .pending }
+function show = (value: Status?) => {
+	let account = Account {}
+	let pair = (value, Status.archived)
+	console.log(value, account, pair)
+	console.error("{value} {account} {pair}")
+}
+show(.active)
+show(none)
+-- prints: active { status = pending } (active, archived)
+-- prints: none { status = pending } (none, archived)
+-- stderr: active { status = pending } (active, archived)
+-- stderr: none { status = pending } (none, archived)
+console.log(Status.archived, "{Status.active}", Integer(Status.archived))
+console.error(Status.pending)
+-- prints: archived active 9
+-- stderr: pending

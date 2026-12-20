@@ -62,6 +62,8 @@ pub enum View<'tree> {
 	None,
 	Template(&'tree [StringPart]),
 	Name(Name),
+	ImplicitMember(Name),
+	Enumeration(&'tree [usize]),
 	/// `T?`, a type.
 	Optional(usize),
 	Union(&'tree [usize]),
@@ -235,6 +237,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 	let index = ungrouped(tree, written);
 	match node(tree, index) {
 		Node::Integer(literal) => View::Integer(*literal),
+		Node::ImplicitMember { name } => View::ImplicitMember(*name),
 		Node::Number(value) => View::Float(*value),
 		Node::Boolean(value) => View::Boolean(*value),
 		Node::StringLiteral(text) => View::String(text),
@@ -308,6 +311,9 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			index: *index,
 		},
 		Node::Members { items } => View::Object(items),
+		Node::MemberIndex { target, members } if matches!(node(tree, *target), Node::Identifier { name } if tree.name(*name) == "Enum") => {
+			View::Enumeration(members)
+		}
 		Node::MemberIndex { target, members } => View::TypedObject {
 			type_name: *target,
 			members,
@@ -812,7 +818,6 @@ fn later_construct(node: &Node) -> Later {
 		Node::Percentage { .. } => later("a percentage", 1),
 		Node::List { .. } => later("an array", 1),
 		Node::TuplePattern { .. } => later("a tuple pattern", 1),
-		Node::ImplicitMember { .. } => later("an enumeration member", 1),
 		Node::For {
 			is_compile_time: false,
 			..
@@ -904,6 +909,8 @@ pub enum Bound {
 }
 
 pub enum Pattern {
+	ImplicitMember(Name),
+	Member(usize),
 	None,
 	Literal,
 	Range(Vec<Bound>),
@@ -927,6 +934,10 @@ pub fn pattern(tree: &TypedSyntaxTree, index: usize) -> Pattern {
 		}
 		Node::Tuple { .. } | Node::Parameters { .. } => Pattern::Tuple,
 		Node::None => Pattern::None,
+		Node::ImplicitMember { name } => Pattern::ImplicitMember(*name),
+		Node::Access { operands } if let &[first, _] = operands.as_slice() => {
+			Pattern::Member(first)
+		}
 		Node::Identifier { .. } | Node::Access { .. } => {
 			Pattern::Later(later("a type or member pattern", 1))
 		}

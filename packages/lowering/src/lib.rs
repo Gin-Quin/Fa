@@ -123,6 +123,17 @@ enum Destination {
 	Assign(Place),
 }
 
+impl Destination {
+	/// Even an operand needs a place when its store gives the value its type or holds it
+	/// across a branch.
+	fn stored(self) -> Self {
+		match self {
+			Self::Operand => Self::Temporary,
+			other => other,
+		}
+	}
+}
+
 impl Builder<'_> {
 	fn value_type(&self, value_type: Type) -> fa_ir::Type {
 		match value_type {
@@ -130,6 +141,18 @@ impl Builder<'_> {
 				let (minimum, maximum) = integer.range();
 				fa_ir::Type::Integer(Range::new(minimum, maximum))
 			}
+			Type::Enumeration(id) => fa_ir::Type::Enumeration(
+				self.context
+					.types
+					.enumeration(id)
+					.members
+					.iter()
+					.map(|member| fa_ir::Member {
+						name: member.name.clone(),
+						value: member.value,
+					})
+					.collect(),
+			),
 			Type::Float => fa_ir::Type::Float64,
 			Type::Boolean => fa_ir::Type::Boolean,
 			Type::String => fa_ir::Type::String,
@@ -571,6 +594,10 @@ impl Builder<'_> {
 			Float(bits) => Value::Use(Operand::Constant(Constant::Float64(fa_ir::Float64::new(
 				f64::from_bits(*bits),
 			)))),
+			ToInteger(operand) => {
+				let value = Value::Use(self.operand(operand));
+				return self.write(destination.stored(), expression.value_type, value);
+			}
 			ToFloat(operand) => unary(UnaryOperator::ToFloat, self.operand(operand)),
 			Boolean(boolean) => Value::Use(Operand::Constant(Constant::Boolean(*boolean))),
 			String(text) => string(text),
@@ -747,7 +774,11 @@ impl Builder<'_> {
 		};
 		let mut arguments = Vec::new();
 		while let Some((first, rest)) = remaining.split_first() {
-			arguments.push(self.before(first, rest));
+			let operand = self.before(first, rest);
+			arguments.push(match callee {
+				Callee::Builtin(_) => self.printed(first.value_type, operand),
+				Callee::Function(_) => operand,
+			});
 			remaining = rest;
 		}
 		Call { callee, arguments }
@@ -765,11 +796,7 @@ impl Builder<'_> {
 		invert: bool,
 		destination: Destination,
 	) -> Operand {
-		let destination = match destination {
-			Destination::Operand => Destination::Temporary,
-			other => other,
-		};
-		let result = self.expression(left, destination);
+		let result = self.expression(left, destination.stored());
 		if let Operand::Place(place) = &result {
 			let test = result.clone();
 			let condition = if invert { self.invert(test) } else { test };
@@ -857,6 +884,15 @@ impl Builder<'_> {
 		self.write(destination, Type::String, value)
 	}
 
+	/// A constant has no type in the IR. Printing a member needs its enumeration.
+	fn printed(&mut self, value_type: Type, operand: Operand) -> Operand {
+		if matches!(value_type, Type::Enumeration(_)) && matches!(operand, Operand::Constant(_)) {
+			self.write(Destination::Temporary, value_type, Value::Use(operand))
+		} else {
+			operand
+		}
+	}
+
 	fn part(&mut self, part: &TemplatePart, rest: &[TemplatePart]) -> Value {
 		let expression = match part {
 			TemplatePart::Text(text) => return string(text),
@@ -869,7 +905,10 @@ impl Builder<'_> {
 		let operand = self.before(expression, later);
 		match expression.value_type {
 			Type::String => Value::Use(operand),
-			_ => unary(UnaryOperator::ToText, operand),
+			_ => unary(
+				UnaryOperator::ToText,
+				self.printed(expression.value_type, operand),
+			),
 		}
 	}
 }

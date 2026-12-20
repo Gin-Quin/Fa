@@ -1,0 +1,5 @@
+type Color = Enum { red, green }
+predicate present = (color: Color?) => color != none
+function read = (color: Color?): Color where present(color) => color
+function number = (color: Color, count: Integer): Integer where count > 0 => Integer(color) + count
+console.log(read(.red), number(.green, 2))

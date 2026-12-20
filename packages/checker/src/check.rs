@@ -17,7 +17,7 @@ use crate::{Checked, statements};
 pub struct Checker<'tree> {
 	pub tree: &'tree TypedSyntaxTree,
 	pub target: Target,
-	/// The union and object types.
+	/// The definitions of compound and nominal types.
 	pub types: Types,
 	/// The types declared at the top level of the file.
 	pub declared_types: Vec<DeclaredType>,
@@ -74,10 +74,10 @@ fn integer_base(name: &str) -> Option<IntegerBase> {
 }
 
 /// Prelude types that can also be called as conversions.
-pub fn conversion_type(name: &str) -> Option<Type> {
+fn conversion_type(name: &str, target: Target) -> Option<Type> {
 	match name {
 		"Float" | "Float64" => Some(Type::Float),
-		_ => None,
+		_ => integer_base(name).map(|base| Type::Integer(base.whole(target))),
 	}
 }
 
@@ -290,6 +290,20 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
+	/// A call can name a prelude conversion, a ranged integer or a declared type.
+	pub fn called_type(&self, index: usize) -> Option<&'tree str> {
+		if let Some((name, _)) = syntax::generic_type(self.tree, index) {
+			let name = self.text(name);
+			return integer_base(name).map(|_| name);
+		}
+		let View::Name(name) = syntax::view(self.tree, index) else {
+			return None;
+		};
+		let name = self.text(name);
+		(conversion_type(name, self.target).is_some() || self.declared_type(name).is_some())
+			.then_some(name)
+	}
+
 	/// The type written at `index`. `Void` and `Never` are accepted only as the result of a
 	/// function: elsewhere `Never` is refused with its level.
 	pub fn written_type(&mut self, index: usize, is_result: bool) -> Option<Type> {
@@ -307,6 +321,7 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let name = match syntax::view(self.tree, index) {
+			View::Enumeration(_) => return self.anonymous_enumeration(span),
 			View::Optional(inner) => return self.written_optional(inner, span),
 			View::Union(operands) => return self.written_union(operands, span, is_result),
 			View::Object(members) => {
@@ -323,11 +338,8 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 		};
-		if let Some(value_type) = conversion_type(name) {
+		if let Some(value_type) = conversion_type(name, self.target) {
 			return Some(value_type);
-		}
-		if let Some(base) = integer_base(name) {
-			return Some(Type::Integer(base.whole(self.target)));
 		}
 		match name {
 			"Boolean" => Some(Type::Boolean),

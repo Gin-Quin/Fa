@@ -1,0 +1,12 @@
+type Repeated = Enum { red, red } -- error: E-DECL-2
+type Mixed = Enum { red = 1, blue } -- error: TY081
+type Unfinished = Enum { red, blue = 1 } -- error: TY081
+type Same = Enum { red = 1, blue = 1 } -- error: TY082
+type Negative = Enum { red = -1 } -- error: TY083
+type Computed = Enum { red = 1 + 1 } -- error: TY083
+type Fraction = Enum { red = 1.5 } -- error: TY083
+type Empty = Enum {} -- error: E-TYPE-1
+type Large = Enum { red = 9007199254740992 } -- error: E-NUM-19
+type Huge = Enum { red = 9223372036854775808 } -- error: E-NUM-7
+let unknown: Enum { red, blue } = 1 -- error: E-TYPE-1
+let anonymous = Enum { red, blue } -- error: E-TYPE-1

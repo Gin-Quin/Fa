@@ -8,6 +8,7 @@ use crate::codes;
 use crate::facts::{Condition, Side};
 use crate::intervals::Interval;
 use crate::scopes::{Body, gather};
+use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants};
 
 impl ComparisonOperator {
@@ -96,7 +97,7 @@ fn known_boolean(known: &Value, other: &Value) -> Option<Condition> {
 
 impl<'tree> Checker<'tree> {
 	/// One type must accept the other, except that integers of any ranges compare.
-	fn comparable(&mut self, first: Type, second: Type) -> bool {
+	pub fn comparable(&mut self, first: Type, second: Type) -> bool {
 		self.accepting_type(first, second).is_some()
 			|| matches!(
 				(self.without_none(first), self.without_none(second)),
@@ -180,11 +181,21 @@ impl<'tree> Checker<'tree> {
 				.iter()
 				.find(|value| !value.value_type().is_number() && value.value_type() != Type::String)
 			{
+				let (code, advice) = match unordered.value_type() {
+					Type::Enumeration(_) => (
+						codes::UNORDERED_ENUMERATION,
+						"compare the integers with `Integer(value)`",
+					),
+					_ => (
+						codes::NOT_ORDERED,
+						"only numbers and strings are compared with `<`",
+					),
+				};
 				let message = format!(
-					"{} has no order: only numbers and strings are compared with `<`",
+					"{} has no order: {advice}",
 					self.describe(unordered.value_type())
 				);
-				self.error(codes::NOT_ORDERED, message, span);
+				self.error(code, message, span);
 				return None;
 			}
 		}
@@ -246,6 +257,22 @@ impl<'tree> Checker<'tree> {
 		operands: &[usize],
 		operators: &[ComparisonOperator],
 	) -> Option<Vec<Value>> {
+		// A leading implicit member has no effects. Read its type from the other side.
+		if let &[first, second] = operands
+			&& operators[0].opposite_equality().is_some()
+		{
+			for (member, other) in [(first, second), (second, first)] {
+				if matches!(syntax::view(self.tree, member), View::ImplicitMember(_)) {
+					let value = self.operand(body, other, Wants::Operand)?;
+					let literal = self.operand(body, member, Wants::Type(value.value_type()))?;
+					return Some(if member == first {
+						vec![literal, value]
+					} else {
+						vec![value, literal]
+					});
+				}
+			}
+		}
 		let mut leaving = None;
 		let mut values: Vec<Option<Value>> = Vec::with_capacity(operands.len());
 		for (position, &operand) in operands.iter().enumerate() {

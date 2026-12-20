@@ -1,0 +1,4 @@
+type Color = Enum { red, blue }
+let exact: Color.red = Color.red -- error: E-LEVEL-1
+let text = Color.blue.toString() -- error: E-LEVEL-1
+let parsed = Color.parse("red") -- error: E-LEVEL-1

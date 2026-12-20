@@ -1,0 +1,18 @@
+type Status = Enum { archived = 70000, pending = 0, active = 200 }
+function code = (status: Status): UInt8 => {
+	let saved = status
+	if saved == .archived { return 0 }
+	UInt8(status)
+}
+function offset = (status: Status) => {
+	let number = Integer(status)
+	if status == .active {
+		let byte: UInt8 = number
+		console.log(byte)
+	}
+}
+function tested = (status: Status) => {
+	if status != .active { return }
+	let number: Integer<min = 200, max = 200> = Integer(status)
+	console.log(number)
+}

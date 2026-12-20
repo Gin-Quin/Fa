@@ -189,3 +189,16 @@ pub const MISPLACED_ELSE: &str = "E-WHEN-8";
 pub const COVERED_BRANCH: &str = "W-WHEN-1";
 /// Earlier branches cover the whole type.
 pub const REDUNDANT_ELSE: &str = "W-WHEN-2";
+
+/// Only some members have explicit values.
+pub const PARTLY_PINNED: &str = "TY081";
+/// Two members have the same value.
+pub const DUPLICATE_MEMBER_VALUE: &str = "TY082";
+/// A pinned value must be a non-negative integer literal.
+pub const INVALID_MEMBER_VALUE: &str = "TY083";
+/// A member cannot be resolved, or a pattern omits its qualifier.
+pub const INVALID_MEMBER: &str = "TY084";
+/// An enumeration has no order.
+pub const UNORDERED_ENUMERATION: &str = "TY085";
+/// A possible member does not fit the requested integer type.
+pub const CONVERSION_TOO_NARROW: &str = "E-NUM-16";

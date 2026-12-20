@@ -8,6 +8,7 @@ pub mod checked;
 mod codes;
 mod comparisons;
 mod contracts;
+mod enumerations;
 mod expressions;
 mod facts;
 mod functions;

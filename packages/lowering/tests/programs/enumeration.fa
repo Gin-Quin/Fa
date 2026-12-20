@@ -1,0 +1,7 @@
+type Color = Enum { red, green, blue }
+type Paint = { color: Color = .red }
+function pick = (color: Color): Color => if color == .green { .red } else { color }
+mutable color: Color = .red
+color = pick(.red)
+let paint: Paint = { color = .red }
+console.log(color, paint, Paint {}, Color.red, "{Color.blue}")

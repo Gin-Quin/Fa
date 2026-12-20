@@ -38,6 +38,7 @@ pub(crate) fn can_start_expression(kind: TokenKind) -> bool {
 			| TokenKind::Derived
 			| TokenKind::Namespace
 			| TokenKind::Minus
+			| TokenKind::Dot
 			| TokenKind::DoubleDot
 			| TokenKind::DoubleDotEqual
 			| TokenKind::TripleDot

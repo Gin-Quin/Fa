@@ -1,0 +1,16 @@
+type Color = Enum { red, green, blue }
+let myColor = Color.red
+let favoriteColor: Color = .red
+let label = when myColor is {
+	Color.red => "warm"
+	Color.green => "cool"
+	Color.blue => "cool"
+}
+function temperature = (color: Color) => when color is {
+	Color.red => "warm"
+	Color.green | Color.blue => "cool"
+}
+console.log(label, temperature(favoriteColor), temperature(.green), temperature(.blue))
+-- prints: warm warm cool cool
+console.log(Integer(Color.red), Integer(Color.green), Integer(Color.blue))
+-- prints: 0 1 2

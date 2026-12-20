@@ -1,0 +1,3 @@
+type Color = Enum { red, green }
+predicate warm = (color: Color) => color == Color.red -- error: E-CONTRACT-2
+function red = (color: Color) where color is Color.red => color -- error: E-CONTRACT-2

@@ -31,7 +31,7 @@ impl Target {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
 	pub target: Target,
-	/// The alternatives of unions and the fields of objects.
+	/// The definitions of compound and nominal types.
 	pub types: Types,
 	/// The functions, in the order of the source.
 	pub functions: Vec<Function>,
@@ -78,6 +78,7 @@ pub enum Type {
 	/// The type whose only value is `none`.
 	None,
 	Integer(IntegerType),
+	Enumeration(EnumerationId),
 	Float,
 	Boolean,
 	String,
@@ -123,6 +124,32 @@ pub struct UnionId {
 	has_none: bool,
 }
 
+/// The position of an enumeration, with its bounds available without the store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EnumerationId {
+	index: u32,
+	pub(crate) minimum: i64,
+	pub(crate) maximum: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Enumeration {
+	pub name: String,
+	pub members: Vec<Member>,
+}
+
+impl Enumeration {
+	pub(crate) fn values(&self) -> impl Iterator<Item = i128> {
+		self.members.iter().map(|member| member.value)
+	}
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+	pub name: String,
+	pub value: i128,
+}
+
 /// The position of an object type in [`Types`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ObjectId(u32);
@@ -157,14 +184,29 @@ impl Field {
 	}
 }
 
-/// Unions and object types, each once, including defaults and `readonly`.
+/// One entry per enumeration declaration, union or object type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Types {
+	enumerations: Vec<Enumeration>,
 	unions: Vec<Vec<Type>>,
 	objects: Vec<Vec<Field>>,
 }
 
 impl Types {
+	pub(crate) fn add_enumeration(&mut self, enumeration: Enumeration) -> Type {
+		let id = EnumerationId {
+			index: self.enumerations.len() as u32,
+			minimum: enumeration.values().min().unwrap() as i64,
+			maximum: enumeration.values().max().unwrap() as i64,
+		};
+		self.enumerations.push(enumeration);
+		Type::Enumeration(id)
+	}
+
+	pub fn enumeration(&self, id: EnumerationId) -> &Enumeration {
+		&self.enumerations[id.index as usize]
+	}
+
 	/// A field that the other object lacks. Tuples differ by length, never by name.
 	pub(crate) fn missing_field(&self, expected: ObjectId, given: ObjectId) -> Option<&str> {
 		if expected == given || self.is_tuple(expected) || self.is_tuple(given) {
@@ -434,6 +476,8 @@ pub enum ExpressionKind {
 	/// The bits of a binary64 constant, preserving the sign of zero.
 	Float(u64),
 	ToFloat(Box<Expression>),
+	/// A store of the underlying value into an integer.
+	ToInteger(Box<Expression>),
 	Boolean(bool),
 	String(String),
 	None,

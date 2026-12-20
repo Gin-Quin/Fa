@@ -1,0 +1,9 @@
+type Status = Enum { archived = 70000, pending = 0, active = 200 }
+function code = (status: Status?) => when status is {
+	none => -1
+	Status.active | Status.pending => Integer(status)
+	Status.archived => 70000
+}
+let status = Status.active
+let number = UInt8(status)
+console.log(code(status), number, Integer(Status.archived))

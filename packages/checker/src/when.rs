@@ -47,7 +47,12 @@ impl Patterns {
 			subject_type,
 			value_type,
 			none_remaining: subject_type.may_be_none(),
-			remaining: Interval::of_type(value_type).map(IntegerSet::new),
+			remaining: match value_type {
+				Type::Enumeration(id) => Some(IntegerSet::from_values(
+					checker.types.enumeration(id).values(),
+				)),
+				_ => Interval::of_type(value_type).map(IntegerSet::new),
+			},
 			strings: Vec::new(),
 			floats: Vec::new(),
 			adds_values: false,
@@ -75,15 +80,10 @@ impl Patterns {
 	}
 
 	fn literal(&mut self, value: &Value) -> Option<bool> {
-		match (self.value_type, &value.expression.kind) {
-			(Type::Integer(_), ExpressionKind::Integer(_))
-			| (Type::Boolean, ExpressionKind::Boolean(_)) => self.cover(value.interval),
-			(Type::String, ExpressionKind::String(text)) => {
-				Some(insert(&mut self.strings, text.clone()))
-			}
-			(Type::Float, ExpressionKind::Float(bits)) => {
-				Some(insert(&mut self.floats, f64::from_bits(*bits)))
-			}
+		match &value.expression.kind {
+			ExpressionKind::Integer(_) | ExpressionKind::Boolean(_) => self.cover(value.interval),
+			ExpressionKind::String(text) => Some(insert(&mut self.strings, text.clone())),
+			ExpressionKind::Float(bits) => Some(insert(&mut self.floats, f64::from_bits(*bits))),
 			_ => None,
 		}
 	}
@@ -115,7 +115,14 @@ impl Patterns {
 		};
 		let bounds = Interval::bounds(checker.target);
 		let Interval { minimum, maximum } = remaining.first_in(known)?;
-		let missing = if self.value_type == Type::Boolean {
+		let missing = if let Type::Enumeration(id) = self.value_type {
+			let enumeration = checker.types.enumeration(id);
+			let member = enumeration
+				.members
+				.iter()
+				.find(|member| member.value == minimum)?;
+			format!("{}.{}", enumeration.name, member.name)
+		} else if self.value_type == Type::Boolean {
 			(minimum != 0).to_string()
 		} else if minimum == maximum {
 			minimum.to_string()
@@ -392,7 +399,20 @@ impl<'tree> Checker<'tree> {
 				let test = self.pattern_presence(body, patterns.local, false, span)?;
 				Some((test, std::mem::take(&mut patterns.none_remaining)))
 			}
-			Pattern::Literal => {
+			Pattern::ImplicitMember(name) => {
+				let message = format!(
+					"Qualify a member pattern: write `{}.{}`",
+					self.type_name(patterns.value_type),
+					self.text(name)
+				);
+				self.error(codes::INVALID_MEMBER, message, span);
+				None
+			}
+			Pattern::Member(first) if self.type_qualifier(body, first).is_none() => {
+				self.later(later("a type or member pattern", 1), span);
+				None
+			}
+			Pattern::Literal | Pattern::Member(_) => {
 				self.value_pattern(body, patterns, vec![Test::Literal(index)], span)
 			}
 			Pattern::Range(bounds) if matches!(patterns.value_type, Type::Integer(_)) => {
@@ -469,7 +489,12 @@ impl<'tree> Checker<'tree> {
 						literal_coverage = Some(adds);
 						Some(test)
 					}
-					Test::Bound(bound) => checker.range_test(body, patterns, bound, &mut range),
+					Test::Bound(Bound::Start(index)) => {
+						checker.lower_bound(body, patterns, index, &mut range)
+					}
+					Test::Bound(Bound::End(index, inclusive)) => {
+						checker.upper_bound(body, patterns, index, inclusive, &mut range)
+					}
 				},
 			)
 		})?;
@@ -492,6 +517,9 @@ impl<'tree> Checker<'tree> {
 		let subject = self.pattern_value(body, patterns, span)?;
 		let literal = self.operand(body, index, Wants::Operand)?;
 		let literal = self.adapted(literal, patterns.value_type)?;
+		if !self.comparable(patterns.value_type, literal.value_type()) {
+			return patterns.exclude(span);
+		}
 		let Some(adds) = patterns.literal(&literal) else {
 			return patterns.exclude(span);
 		};
@@ -516,45 +544,49 @@ impl<'tree> Checker<'tree> {
 
 	/// Only literal bounds contribute to coverage. Every bound contributes
 	/// its ordinary comparison and the facts that follow from it.
-	fn range_test(
+	fn lower_bound(
 		&mut self,
 		body: &mut Body<'tree>,
 		patterns: &Patterns,
-		bound: Bound,
+		index: usize,
 		range: &mut Option<Interval>,
 	) -> Option<Value> {
-		match bound {
-			Bound::Start(index) => {
-				let span = self.span(index);
-				let lower = self.operand(body, index, Wants::Operand)?;
-				let subject = self.pattern_value(body, patterns, span)?;
-				*range = range
-					.zip(integer_literal(&lower))
-					.map(|(range, minimum)| Interval { minimum, ..range });
-				self.compared(
-					vec![lower, subject],
-					&[ComparisonOperator::LessOrEqual],
-					span,
-				)
-			}
-			Bound::End(index, inclusive) => {
-				let span = self.span(index);
-				let subject = self.pattern_value(body, patterns, span)?;
-				let upper = self.operand(body, index, Wants::Operand)?;
-				*range = range
-					.zip(integer_literal(&upper))
-					.map(|(range, end)| Interval {
-						maximum: end - i128::from(!inclusive),
-						..range
-					});
-				let operator = if inclusive {
-					ComparisonOperator::LessOrEqual
-				} else {
-					ComparisonOperator::Less
-				};
-				self.compared(vec![subject, upper], &[operator], span)
-			}
-		}
+		let span = self.span(index);
+		let lower = self.operand(body, index, Wants::Operand)?;
+		let subject = self.pattern_value(body, patterns, span)?;
+		*range = range
+			.zip(integer_literal(&lower))
+			.map(|(range, minimum)| Interval { minimum, ..range });
+		self.compared(
+			vec![lower, subject],
+			&[ComparisonOperator::LessOrEqual],
+			span,
+		)
+	}
+
+	fn upper_bound(
+		&mut self,
+		body: &mut Body<'tree>,
+		patterns: &Patterns,
+		index: usize,
+		inclusive: bool,
+		range: &mut Option<Interval>,
+	) -> Option<Value> {
+		let span = self.span(index);
+		let subject = self.pattern_value(body, patterns, span)?;
+		let upper = self.operand(body, index, Wants::Operand)?;
+		*range = range
+			.zip(integer_literal(&upper))
+			.map(|(range, end)| Interval {
+				maximum: end - i128::from(!inclusive),
+				..range
+			});
+		let operator = if inclusive {
+			ComparisonOperator::LessOrEqual
+		} else {
+			ComparisonOperator::Less
+		};
+		self.compared(vec![subject, upper], &[operator], span)
 	}
 }
 

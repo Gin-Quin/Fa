@@ -1,0 +1,21 @@
+type Color = Enum { red, green, blue }
+function paint = (color: Color?): Color => color ?? .blue
+function show = (color: Color?) => {
+	if color == .red { console.log(Integer(color)) }
+	console.log(color is Color.red | Color.green, paint(color))
+	console.log(when color is {
+		none => "empty"
+		Color.green | Color.blue => "cool"
+		Color.red => "warm"
+	})
+}
+show(.red)
+show(.blue)
+show(none)
+-- prints: 0
+-- prints: true red
+-- prints: warm
+-- prints: false blue
+-- prints: cool
+-- prints: false blue
+-- prints: empty

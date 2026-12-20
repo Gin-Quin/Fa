@@ -1,0 +1,35 @@
+file "pinned_members.fa"
+entry %entry
+
+function code(status: Enum { archived = 70000, pending = 0, active = 200 }?): Int53 {
+	local %0: Boolean = equal(status, none)
+	local %1: Int53
+	if %0 {
+		%1 = -1
+	} else {
+		local %2: Enum { archived = 70000, pending = 0, active = 200 } = status
+		local %3: Boolean = equal(%2, 200)
+		local %4: Boolean = not(%3)
+		if %4 {
+			local %5: Enum { archived = 70000, pending = 0, active = 200 } = status
+			%3 = equal(%5, 0)
+		}
+		local %6: Int53
+		if %3 {
+			local %7: Enum { archived = 70000, pending = 0, active = 200 } = status
+			%6 = %7
+		} else {
+			%6 = 70000
+		}
+		%1 = %6
+	}
+	return %1
+}
+
+function %entry(): Void {
+	local status: Enum { archived = 70000, pending = 0, active = 200 } = 200
+	local number: UInt8 = status
+	local %0: Int53 = call code(status)
+	local %1: Int53 = 70000
+	call console.log(%0, number, %1)
+}

@@ -9,6 +9,20 @@ impl IntegerSet {
 		Self(vec![range])
 	}
 
+	/// Distinct values, in any order.
+	pub fn from_values(values: impl Iterator<Item = i128>) -> Self {
+		let mut parts: Vec<_> = values.map(Interval::exact).collect();
+		parts.sort_unstable_by_key(|part| part.minimum);
+		parts.dedup_by(|next, previous| {
+			if previous.maximum.checked_add(1) != Some(next.minimum) {
+				return false;
+			}
+			previous.maximum = next.maximum;
+			true
+		});
+		Self(parts)
+	}
+
 	pub fn is_empty(&self) -> bool {
 		self.0.is_empty()
 	}
@@ -51,6 +65,14 @@ mod tests {
 
 	fn range(minimum: i128, maximum: i128) -> Interval {
 		Interval { minimum, maximum }
+	}
+
+	#[test]
+	fn consecutive_values_form_one_run() {
+		let mut numbers = IntegerSet::from_values([9, 2, 0, 1].into_iter());
+		assert_eq!(numbers.first_in(range(0, 9)), Some(range(0, 2)));
+		assert!(numbers.remove(range(0, 2)));
+		assert_eq!(numbers.first_in(range(0, 9)), Some(Interval::exact(9)));
 	}
 
 	#[test]

@@ -1,0 +1,24 @@
+file "enumeration.fa"
+entry %entry
+
+function pick(color: Enum { red, green, blue }): Enum { red, green, blue } {
+	local %0: Boolean = equal(color, 1)
+	local %1: Enum { red, green, blue }
+	if %0 {
+		%1 = 0
+	} else {
+		%1 = color
+	}
+	return %1
+}
+
+function %entry(): Void {
+	local color: Enum { red, green, blue } = 0
+	color = call pick(0)
+	local paint: { color: Enum { red, green, blue } } = record(0)
+	local %0: { color: Enum { red, green, blue } } = record(0)
+	local %1: Enum { red, green, blue } = 0
+	local %2: Enum { red, green, blue } = 2
+	local %3: String = to_text(%2)
+	call console.log(color, paint, %0, %1, %3)
+}

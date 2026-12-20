@@ -7,7 +7,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 ## 1. Principles
 
 1. **The order of the source is the order of the statements.** Operands are evaluated from left to right, each one once.
-2. **A constant and a local are used where they are.** Only the result of an operation or of a call needs a temporary. One exception keeps the order of the source: a local that a later operand of the same expression assigns is copied to a temporary when it is read.
+2. **A constant and a local are used where they are.** An operation or a call can need a temporary, as can an enumeration constant printed directly. To keep the order of the source, a local that a later operand of the same expression assigns is copied to a temporary when it is read.
 3. **The last operation writes to the value the source names.** In `let total = a + b`, the addition goes to `total`, not to a temporary copied into it.
 4. **No optimization.** `1 + 2` is an `add`. The lowering never folds, never removes and never reorders.
 
@@ -26,6 +26,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | `Integer<min = a, max = b>`, `Int8<…>`, … | `Integer<a, b>`; a bound not written is the bound of the type refined, so `Integer<min = 0>` is `Integer<0, 9007199254740991>` for JavaScript |
 | `Boolean`, `String`, no result, `Never` | `Boolean`, `String`, `Void`, `Never` |
 | `T?`, `Optional<T>`, `None` | `T?` with the IR type of `T`, read from the store of the checked program, and `None`: `Int8?`, `Int53?`, `Float64?` |
+| `type Color = Enum { red, green, blue }` | `Enum { red, green, blue }` with the names and integer values in declaration order. |
 | An object type, and a name given by `type` | The record of its fields, in their order, read from the store: `{ x: Int53, y: Int53 }`. A name is the type it names. A tuple type is an object type whose fields are named by their positions, so the same code writes the tuple of the IR: `Tuple<Integer, String>` is `(Int53, String)`. |
 
 A local enters the IR when its declaration is lowered. A declaration that the checker removed because it can never run gives none.
@@ -42,6 +43,7 @@ Each expression becomes statements, then an operand that holds its value.
 | A value | None | The local |
 | `-a` | `local %0: Int53 = negate(a)` | `%0` |
 | `a + b`, `a - b`, `a * b` | `local %0: Int53 = add(a, b)` | `%0` |
+| `Integer(color)` | `local %0: Int53 = color` | `%0` |
 | `Float(a)` on an integer | `local %0: Float64 = to_float(a)` | `%0` |
 | `a / b` on floats | `local %0: Float64 = divide(a, b)` | `%0` |
 | `a // b` | `local %0: Int53 = floor_divide(a, b)` | `%0` |
@@ -63,6 +65,8 @@ A call of a function of type `Never` is always a statement: the checked program 
 An arithmetic operation that the checker marks as possibly overflowing ends with `or stop "Name" at line:column`. The name is the type of the expression as the documentation writes it (`Integer`, `Int8`, `Integer<min = 0, max = 200>`). The place is the first character of the expression, both numbers counted from 1.
 
 The [proof of the divisor or exponent](checker.md#512-integer-division-remainder-and-power) leaves no test in the IR. The [average of two bytes](../packages/lowering/tests/programs/floor_divide.ir) and a [decimal digit](../packages/lowering/tests/programs/floor_remainder.ir) fit their destinations. The [square of a byte](../packages/lowering/tests/programs/power.ir) can overflow and carries `or stop`. The checker has already turned each compound assignment into an assignment of the same operation.
+
+**[Enumerations](checker.md#522-enumerations). Decided by Fable on 2026-12-20.** The [member](../packages/lowering/tests/programs/enumeration.ir) is an integer constant. A comparison, argument, field or return can use it directly. The console and `to_text` need the member name, so a constant printed directly first goes into a local of its enumeration type. [Conversion to an integer](../packages/lowering/tests/programs/pinned_members.ir) writes the operand to an integer place, using the destination when there is one. The checker has proved that the value fits.
 
 **[Floats](checker.md#514-floats).** A literal that adapted to a float is already a float constant. Its bits preserve `-0.0`. The [arithmetic and template](../packages/lowering/tests/programs/floats.ir) use the same operations as for integers, with `Float64` locals and no `or stop`. A [comparison chain](../packages/lowering/tests/programs/float_chain.ir) uses the same conditional blocks. The checked operands of [integer division](../packages/lowering/tests/programs/divide.ir) each carry the conversion of `Float(integer)`, so each becomes a `to_float` in source order before the `divide`. A conversion of a float to itself leaves no operation.
 

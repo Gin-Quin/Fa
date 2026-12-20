@@ -681,3 +681,38 @@ fn an_optional_string_still_needs_an_else() {
 		pointed_text(r#"function f = (text: String?) => when text is { none => 0, "yes" => 1 }"#);
 	assert_eq!(message, "A `String?` always needs an `else` branch");
 }
+
+#[test]
+fn a_member_is_an_integer_constant_of_its_declared_type() {
+	let program = program(
+		"type Color = Enum { red = 9, green = 1 }\ntype Tint = Color\nlet first = Tint.red\nlet second: Tint = .green\n",
+	);
+	let first = value_of(&program, 0);
+	let second = value_of(&program, 1);
+	let Type::Enumeration(id) = first.value_type else {
+		panic!("expected an enumeration");
+	};
+	assert_eq!(program.types.enumeration(id).name, "Color");
+	assert_eq!(second.value_type, first.value_type);
+	assert_eq!((integer(first), integer(second)), (9, 1));
+}
+
+#[test]
+fn a_missing_member_is_named_by_its_declaration() {
+	let (_, message) = pointed_text(
+		"type Color = Enum { red = 100, blue = 7 }\ntype Tint = Color\nfunction mark = (color: Tint) => when color is { Tint.red => 1 }\n",
+	);
+	assert!(
+		message.starts_with("`Color.blue` is not handled"),
+		"{message}"
+	);
+}
+
+#[test]
+fn an_unknown_member_lists_the_choices() {
+	let (_, message) = pointed_text("type Color = Enum { red, green }\nlet color: Color = .blue\n");
+	assert!(
+		message.contains("`Color`") && message.contains("red, green"),
+		"{message}"
+	);
+}

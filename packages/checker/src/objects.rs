@@ -84,8 +84,12 @@ impl<'tree> Checker<'tree> {
 			Resolution::Pending => {
 				declared.state = Resolution::Resolving;
 				let value = declared.value;
+				let name = declared.name;
 				let value_type = self.once(None, |checker| {
-					checker.nested(span, 1, |checker| checker.written_type(value, false))
+					checker.nested(span, 1, |checker| match syntax::view(checker.tree, value) {
+						View::Enumeration(members) => checker.enumeration(name, members),
+						_ => checker.written_type(value, false),
+					})
 				});
 				self.declared_types[position].state = Resolution::Done(value_type);
 				value_type
@@ -586,7 +590,19 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// `a.b.c`: each name reads a field of the object before it. Each step after the first
+	/// A local can shadow the name of a type in a qualified member.
+	pub fn type_qualifier(&self, body: &Body, index: usize) -> Option<usize> {
+		let View::Name(name) = syntax::view(self.tree, index) else {
+			return None;
+		};
+		let text = self.text(name);
+		if body.lookup(text).is_some() {
+			return None;
+		}
+		self.declared_type(text)
+	}
+
+	/// `a.b.c` starts with a value or a qualified member. Each step after the first
 	/// nests one level deeper.
 	pub fn access(
 		&mut self,
@@ -596,7 +612,16 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let (&first, names) = operands.split_first()?;
 		self.nested(span, names.len().saturating_sub(1), |checker| {
-			let value = checker.operand(body, first, Wants::Operand)?;
+			let (value, names) = if let Some((&member, rest)) = names.split_first()
+				&& let Some(position) = checker.type_qualifier(body, first)
+				&& let Type::Enumeration(id) = checker.resolved(position, span)?
+				&& let View::Name(member) = syntax::view(checker.tree, member)
+			{
+				let member_span = SourceSpan::new(span.start, member.span().end);
+				(checker.enumeration_member(id, member, member_span)?, rest)
+			} else {
+				(checker.operand(body, first, Wants::Operand)?, names)
+			};
 			names
 				.iter()
 				.try_fold(value, |value, &name| checker.step(value, Step::Field(name)))
@@ -690,20 +715,25 @@ impl<'tree> Checker<'tree> {
 	fn field(&mut self, object: Value, name: Name) -> Option<Value> {
 		self.present(&object, ".")?;
 		let span = SourceSpan::new(object.span().start, name.span().end);
-		let Type::Object(id) = object.value_type() else {
-			self.later(later("a member of a value that is not an object", 1), span);
-			return None;
-		};
 		let text = self.text(name);
-		let Some((position, _)) = Field::find(self.types.fields(id), text) else {
-			let message = format!(
-				"{} has no field `{text}`",
-				self.describe(object.value_type())
-			);
-			self.error(codes::UNKNOWN_MEMBER, message, name.span());
-			return None;
-		};
-		Some(self.field_at(object, id, position, span))
+		match object.value_type() {
+			Type::Object(id) => {
+				if let Some((position, _)) = Field::find(self.types.fields(id), text) {
+					return Some(self.field_at(object, id, position, span));
+				}
+			}
+			Type::Enumeration(_) => {}
+			_ => {
+				self.later(later("a member of a value that is not an object", 1), span);
+				return None;
+			}
+		}
+		let message = format!(
+			"{} has no field `{text}`",
+			self.describe(object.value_type())
+		);
+		self.error(codes::UNKNOWN_MEMBER, message, name.span());
+		None
 	}
 
 	/// The field at this position of an object of type `id`, or the item of a tuple, known by

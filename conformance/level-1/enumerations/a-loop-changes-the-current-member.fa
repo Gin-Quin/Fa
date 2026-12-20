@@ -1,0 +1,15 @@
+type Light = Enum { red, green, yellow }
+function next = (light: Light): Light => when light is {
+	Light.red => .green
+	Light.green => .yellow
+	Light.yellow => .red
+}
+mutable light: Light = .red
+for step in 0..4 {
+	console.log(step, light, Integer(light))
+	light = next(light)
+}
+-- prints: 0 red 0
+-- prints: 1 green 1
+-- prints: 2 yellow 2
+-- prints: 3 red 0

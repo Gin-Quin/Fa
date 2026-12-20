@@ -29,6 +29,7 @@ impl<'tree> Checker<'tree> {
 	pub fn type_name(&self, value_type: Type) -> String {
 		match value_type {
 			Type::Integer(integer) => integer.name(self.target),
+			Type::Enumeration(id) => self.types.enumeration(id).name.clone(),
 			Type::Float => "Float".to_string(),
 			Type::Boolean => "Boolean".to_string(),
 			Type::String => "String".to_string(),
@@ -343,6 +344,8 @@ impl<'tree> Checker<'tree> {
 		match syntax::view(self.tree, index) {
 			View::Template(parts) => self.template(body, parts, span),
 			View::Name(name) => self.name(body, name, span),
+			View::Enumeration(_) => self.anonymous_enumeration(span),
+			View::ImplicitMember(name) => self.implicit_member(name, span, wants),
 			View::Negate(operand) => self.negate(body, operand, span, wants),
 			View::Not(operand) => self.not(body, operand, span),
 			View::Arithmetic { operator, operands } => {
@@ -453,6 +456,11 @@ impl<'tree> Checker<'tree> {
 		if self.wanted(wants) == Wants::Type(Type::Float) {
 			return self.float_literal(literal.magnitude, literal.is_negative, span);
 		}
+		let value = self.integer_literal(literal, span)?;
+		Some(Value::integer(value, Type::Integer(self.integer()), span))
+	}
+
+	pub fn integer_literal(&mut self, literal: IntegerLiteral, span: SourceSpan) -> Option<i128> {
 		let native = Interval::bounds(Target::Native);
 		let Some(value) = literal
 			.to_i128()
@@ -475,9 +483,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		let kind = ExpressionKind::Integer(value);
-		let value_type = Type::Integer(self.integer());
-		Some(Value::new(kind, value_type, span).with(Some(Interval::exact(value)), Effects::NONE))
+		Some(value)
 	}
 
 	/// An integer literal as a float: it adapts when its significant bits fit the significand.
@@ -512,7 +518,9 @@ impl<'tree> Checker<'tree> {
 	/// An integer literal beside a float is that float: `ratio * 2` multiplies by `2.0`.
 	pub fn adapted(&mut self, value: Value, other: Type) -> Option<Value> {
 		match value.expression.kind {
-			ExpressionKind::Integer(number) if other == Type::Float => {
+			ExpressionKind::Integer(number)
+				if other == Type::Float && matches!(value.value_type(), Type::Integer(_)) =>
+			{
 				self.float_literal(number.unsigned_abs(), number < 0, value.span())
 			}
 			_ => Some(value),

@@ -1,0 +1,5 @@
+type Status = Enum { archived = 70000, pending = 0, active = 200 }
+function small = (value: Status) => UInt8(value) -- error: E-NUM-16
+let large = UInt8(Status.archived) -- error: E-NUM-16
+let narrow = Integer<max = 199>(Status.active) -- error: E-NUM-16
+function optional = (value: Status?) => Integer(value) -- error: E-OPT-1

@@ -1,0 +1,10 @@
+type Color = Enum { red, green }
+type Light = Enum { red, green }
+let wrong: Light = Color.red -- error: E-TYPE-1
+let number: Integer = Color.red -- error: E-TYPE-1
+let color: Color = 0 -- error: E-TYPE-1
+let mixed = Color.green == Light.green -- error: E-CMP-1
+let raw = Color.red == 0 -- error: E-CMP-1
+let floating = Color.green == 1.0 -- error: E-CMP-1
+function compare = (a: Color?, b: Light?) => a == b -- error: E-CMP-1
+let box: { color: Color } = { color = Light.red } -- error: E-TYPE-1

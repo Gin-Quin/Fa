@@ -81,9 +81,10 @@ The checker finds the types and functions of the file, reads the predicate signa
 | Module | Decides |
 | --- | --- |
 | `syntax.rs` | The shape of each node, after removing its groups, a chain of fields and items that a `?.` starts as one safe access, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
-| `checked.rs` | The checked program and its store of unions and objects. |
+| `checked.rs` | The checked program and its store of unions, objects and enumerations. |
 | `check.rs` | The entry point, the state shared by all bodies (functions, declared types, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers, unions, object and tuple types and declared names included), the optional of a type, and the checked program at the end. |
 | `objects.rs` | The types declared with `type` and their resolution, object types, object literals and their spreads, the fields an update assigns, the read of a field, the safe access `?.`, the call of an object type, defaults and writable paths. |
+| `enumerations.rs` | Enumeration declarations, member lookup and the range proof for an explicit integer conversion. |
 | `tuples.rs` | The written forms of tuples: the type `Tuple<…>`, the literal `(a, b)`, commas without parentheses, and the read of an item `pair[0]`. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
@@ -124,7 +125,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-CONTRACT-4` | An operation in a predicate that can overflow. | Decided |
 | `E-CONTRACT-5` | A predicate that calls itself directly or through other predicates. | Decided |
 | `E-DECL-1` | A name that nothing declares. | Documented |
-| `E-DECL-2` | A name declared twice in one scope, a parameter given twice, a top-level value named like a function, a parameter named `result` on a function with an `ensures`. | Documented |
+| `E-DECL-2` | A name declared twice in one scope, a repeated enumeration member name, a parameter given twice, a top-level value named like a function, a parameter named `result` on a function with an `ensures`. | Documented |
 | `E-DECL-3` | An assignment to a `let`, a parameter or a function, or through `?.`, which gives a value and not a place. | Documented |
 | `E-DECL-4` | An assignment to a field of a `let` or of a parameter, an update (`.=`) of one included: immutability is deep. | Documented |
 | `E-DECL-9` | A value without type (`Void`) given a name, or `Void` written as the type of a value. | Documented |
@@ -146,12 +147,13 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-NUM-10` | An operation whose result is always outside −2^63 to 2^63 − 1. | Documented |
 | `E-NUM-11` | Arithmetic or a comparison between an integer and a float after literals adapt. | Documented |
 | `E-NUM-12` | A divisor that is always zero or an exponent that is always negative. | Documented |
+| `E-NUM-16` | A possible member falls outside the requested integer type. The message proposes a wider type. | Documented |
 | `E-NUM-18` | Arithmetic on a value that is not a number, except `+` with a string. | Documented |
 | `E-NUM-19` | On JavaScript, a literal or a result always outside ±(2^53 − 1) but inside the range of its type on native code. | Documented |
 | `E-OBJ-1` | A field of an object literal that its type does not have, written or given by a spread, or a field of an update (`.=`) that its target does not have. | Documented |
 | `E-OBJ-2` | An object literal omits a required field with no default. | Documented |
 | `E-OBJ-3` | A field given twice in an object literal or an update. | Documented |
-| `E-OBJ-5` | A field that an object does not have, or a member of `console` other than `log` and `error`. | Documented |
+| `E-OBJ-5` | A missing object field, a field read on an enumeration value, or a member of `console` other than `log` and `error`. | Documented |
 | `E-OBJ-6` | An object type called like a function: `Point(3, 4)`, or a tuple type: `Pair(3, 4)`. | Documented |
 | `E-OBJ-8` | A field written before a spread that gives it again: `{ port = 2, ...defaults }`. | Documented |
 | `E-OBJ-10` | An assignment to a `readonly` field or through one, an update (`.=`) included. | Documented |
@@ -171,7 +173,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-TUP-3` | An index of a tuple that is negative or past its last item. | Documented |
 | `E-TUP-4` | `pair.0`: the parser asks for `pair[0]`. | Parser |
 | `E-TUP-5` | Values separated by commas outside parentheses: `let pair = 1, 2`. | New |
-| `E-TYPE-1` | A value whose type is not the written one: declaration, assignment, argument, result, `return`, a field given by a spread. The source of a spread or the target of an update that is not an object, a tuple included. | Documented |
+| `E-TYPE-1` | A value whose type is not the written one: declaration, assignment, argument, result, `return`, a field given by a spread. The source of a spread or the target of an update that is not an object, a tuple included. An empty or anonymous enumeration. | Documented |
 | `E-WHEN-1` | A `when` leaves a possible value unhandled. | Documented |
 | `E-WHEN-3` | A pattern of a `when` cannot match any value of the subject type. | Documented |
 | `E-WHEN-4` | A guard after a pattern. | Parser |
@@ -188,6 +190,11 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `FN061` | A parameter without a type. | Documented |
 | `FN064` | A call of a value that is not a function. | New |
 | `TY007` | A type name that does not exist, or a name of the prelude of level 0 that is not a type (`console`). | Documented |
+| `TY081` | Only some members have explicit values. | Legacy |
+| `TY082` | Two members have the same integer value. | Legacy |
+| `TY083` | A member value is negative or is not an integer literal. | Legacy |
+| `TY084` | A member has no expected enumeration, is unknown or lacks its qualifier in a pattern. | Legacy, extended |
+| `TY085` | An ordering on an enumeration. The message proposes `Integer(value)`. | Legacy |
 | `W-CMP-1` | An `is` test that the type of its subject decides as always true: `is not none` on a value that is never `none`, `is none` on a `None`, `count is not "yes"` on an integer, `flag is true \| false`. | Documented |
 | `W-BOOL-1` | A condition of `if`, `while`, `assert`, `where` or `ensures` that the facts decide, a literal `true` or `false` included ([section 5.2](#52-facts-in-branches)). | Documented |
 | `W-OBJ-1` | A declaration or a field that writes its type, then a literal that writes it again: `let origin: Point = Point { … }`. | Documented |
@@ -738,7 +745,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 | A tuple pattern, an `else` before another branch | `E-WHEN-5`, `E-WHEN-8` |
 | A guard, `else as`, a missing subject | The parser reports `E-WHEN-4`, `E-WHEN-6`, `E-WHEN-7` |
 | `none` on a subject whose type on entry excludes it, or a value pattern on `None` | `E-WHEN-3` |
-| A type or member pattern, a binding with `as` | `E-LEVEL-1` |
+| A type pattern or a member pattern outside [enumerations](#522-enumerations), a binding with `as` | `E-LEVEL-1` |
 | A `when` in a clause or predicate | `E-CONTRACT-2` |
 
 **The checked program.** [A statement on a local](../packages/lowering/tests/programs/when_statement.ir) is an `If` chain. [A value on a call](../packages/lowering/tests/programs/when_value.ir) is a `Do` block with a declaration and the chain as its result. A branch without braces goes through the same block checker as a block of one item. Nothing changes in the lowering, the IR or the engines.
@@ -759,7 +766,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 - **A value pattern tests presence first.** Until `none` is handled, `subject is not none` starts the same `and` chain as the literal comparison or range bounds. The bounds run only for a present value. Alternatives keep their `or`, so `none | 0` leaves both possibilities in the branch. Generated tests give no constant-test diagnostics.
 - **Coverage adds one value.** `none_remaining` starts true if the read on entry can be `none`. The first `none` clears it. The existing sets cover the inner type in full because the optional's interval describes presence. A `Boolean?` needs `none`, `true` and `false`, an `Integer?` can use `none`, `..0` and `0..`, and a `String?` needs `else`. A missing `none` gives “`none` is not handled” (`E-WHEN-1`). A second `none` warns `W-WHEN-1`, and an `else` after all values including `none` warns `W-WHEN-2`.
 - **[A call](../packages/lowering/tests/programs/when_optional_call.ir) or any other nonlocal subject** initializes the same unnamed local once, with its optional type. The facts narrow it like a named local.
-- **The type on entry decides which patterns are possible.** A proved present subject needs only its inner values and refuses `none` with `E-WHEN-3`. Type and member patterns and bindings with `as` still wait.
+- **The type on entry decides which patterns are possible.** A proved present subject needs only its inner values and refuses `none` with `E-WHEN-3`. Enumeration members follow in [section 5.22](#522-enumerations). Other member patterns, type patterns and bindings with `as` still wait.
 
 **Decided while building it.**
 
@@ -788,7 +795,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 | A tuple pattern | `E-WHEN-5` |
 | A subject without a value | `E-DECL-9` |
 | In a clause: a string or float literal, `none` in an alternative, a subject that is not a name, an optional subject with a value pattern | `E-CONTRACT-2` |
-| A type or member pattern, a binding with `as`, `is in` | `E-LEVEL-1` |
+| A type pattern or a member pattern outside [enumerations](#522-enumerations), a binding with `as`, `is in` | `E-LEVEL-1` |
 
 **The checked program.** Nothing new: `score is 0..60` is `0 <= score and score < 60`, and JavaScript writes `0 <= score && score < 60`. A subject that is not a local is a `Do` block that declares it and gives the test, as for `when`.
 
@@ -811,7 +818,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 - **`E-WHEN-5` says "A pattern is never a tuple"**, for both constructs.
 - **The diagnostics of a branch of `when` run after its test**, in `branch_outcomes`, off the path of the recursion through a bound such as `(when … ).. =>`: the nested `when` of the depth tests fits the 2 MB test thread again only that way. `pattern_test` leaves in `Patterns` whether the pattern added values, so that it returns a plain value.
 
-**Still missing.** Type and member patterns, bindings with `as`, and static values as patterns. A stored range is `is in`. A redundant alternative of `is` (`maybe is none | none`) is not reported: `W-WHEN-1` speaks of a branch. A subject that is not a local loses the condition of the test outside its `Do` block, so `if f() is 0..5` decided by what `f` ensures does not warn `W-BOOL-1`; facts about what an optional holds wait with section 5.16.
+**Still missing.** Type patterns, member patterns outside [enumerations](#522-enumerations), bindings with `as`, and static values as patterns. A stored range is `is in`. A redundant alternative of `is` (`maybe is none | none`) is not reported: `W-WHEN-1` speaks of a branch. A subject that is not a local loses the condition of the test outside its `Do` block, so `if f() is 0..5` decided by what `f` ensures does not warn `W-BOOL-1`; facts about what an optional holds wait with section 5.16.
 
 ### 5.18 Types and objects
 
@@ -1043,6 +1050,26 @@ The documentation is [optionals](../documentation/values/optionals.md) ("Safe ac
 - **A call through `?.`** (`user?.greet()`) is refused as a method, level 2, rather than as a call of a function value.
 
 **Still missing.** `if user?.name is not none { … }` does not narrow `user`: the facts know no fields. Methods through `?.`, `start` and `await` of an optional call, and `?.` written by the JavaScript back end as its own operator (today a conditional expression for each `?.`).
+
+### 5.22 Enumerations
+
+The documentation covers [enumerations](../documentation/types/enumerations.md), [conversion to an integer](../documentation/types/type-conversion.md#enumerations-and-fields) and [patterns](../documentation/control-flow/conditionals.md#when).
+
+**Accepted and refused. Decided by Fable on 2026-12-20.**
+
+- **A declaration creates a type.** Only a `type` declaration can define an enumeration. Each `type Color = Enum { red, green, blue }` gives `Types` a new entry with the declared name and the members in order. A second declaration with the same members gives another type. `type Tint = Color` names the first. Members have distinct names. Their values are either their positions from zero or distinct non-negative integer literals written on every member.
+- **A member has the type of its enumeration.** `Color.red` and `Tint.red` give a `Color`. A value has no such field (`color.red` gives `E-OBJ-5`). A declaration, assignment, parameter, result, field, default or tuple item that expects a `Color` or `Color?` accepts `.red`. Either side of `==` or `!=` can supply that expectation to the other.
+- **The facts see an integer.** `EnumerationId` gives `Interval::of_type` the smallest interval containing every member. A member is an `ExpressionKind::Integer` with its exact interval and the enumeration type. Parameters, copies, assignments, joins, early exits and loop rehearsals use the ordinary facts.
+- **Equality compares values of the same enumeration**, optional or present. It learns the same bounds as integer equality. An optional still tracks the position of its alternative. Arithmetic and ordering require an explicit integer conversion.
+- **A pattern always names the type.** `Color.red` in a `when` or after `is` takes the literal path, including in an alternative. The comparison must be possible by type. An integer or a member of another enumeration gives `E-WHEN-3` or the decided test of [section 5.17](#517-when). Coverage starts with the `IntegerSet` of actual member values, so gaps between pinned values need no branch. The first uncovered integer names the missing member, as in “`Color.blue` is not handled”.
+- **An integer conversion must fit.** `Integer(status)`, `UInt8(status)` and `Integer<max = 200>(status)` use the conversion call of `Float(value)`. If the interval alone is too wide, the checker asks which member values the facts still allow. For `Enum { archived = 70000, pending = 0, active = 200 }`, an early return on `archived` leaves only 0 and 200. The conversion keeps the value's origin.
+- **Printing gives the member name.** Both consoles and templates accept a member alone, optional, in an object or in a tuple. An absent value prints `none`.
+- **Ordinary type rules apply.** The same `accepts`, join, narrowing and `??` rules serve enumerations, including inside records and tuples. A different enumeration where a `Color` is expected gives `E-TYPE-1`.
+- **The [lowering](lowering.md#3-expressions)** gives the IR the member list and the integer constants. Conversion to an integer is a store.
+
+**Decided while building it.** An empty definition and an anonymous one give `E-TYPE-1`. Repeated names use `E-DECL-2`. Pinned literals obey the target's `Integer` bounds. An unknown member or a missing qualifier uses `TY084`. A local can shadow a type in an access. The parser recognizes the leading dot of an expression after `return`, `break` and `??`.
+
+**Still missing. Decided by Fable on 2026-12-20.** A member as a type, `members`, `toString()`, `parse`, unions with other kinds and `Fields` wait. A clause or predicate can test an optional enumeration against `none` and pass parameters through. A direct test of a member remains outside the condition language (`E-CONTRACT-2`).
 
 ## 6. Facts and contracts
 

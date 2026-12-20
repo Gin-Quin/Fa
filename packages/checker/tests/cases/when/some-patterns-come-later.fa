@@ -1,5 +1,4 @@
 let kind = when 3 is { Integer => 0 } -- error: E-LEVEL-1
-let member = when 3 is { Color.red => 0 } -- error: E-LEVEL-1
 let named = when 3 is { 3 as value => value } -- error: E-LEVEL-1
 function optional = (number: Integer?) => when number is { none => 0, Integer => number } -- error: E-LEVEL-1
 function clause = (flag: Boolean) where when flag is { true => true, false => false } => 1 -- error: E-CONTRACT-2

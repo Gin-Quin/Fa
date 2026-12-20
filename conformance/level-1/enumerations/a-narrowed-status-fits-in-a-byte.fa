@@ -1,0 +1,15 @@
+type Status = Enum { archived = 70000, pending = 0, active = 200 }
+type ByteCode = Integer<min = 0, max = 200>
+function code = (status: Status): Integer => {
+	if status == .active { return Integer<min = 200, max = 200>(status) }
+	if .archived == status { return Integer(status) }
+	UInt8(status)
+}
+function small = (status: Status): ByteCode => {
+	if status is Status.archived { return 0 }
+	ByteCode(status)
+}
+console.log(code(.archived), code(.pending), code(.active), small(.active))
+-- prints: 70000 0 200 200
+console.log(Integer(Status.pending) < Integer(Status.archived), Int32(Status.archived))
+-- prints: true 70000

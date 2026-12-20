@@ -1,0 +1,6 @@
+type Light = Enum { red, green }
+mutable light = Light.red
+while light == .red {
+	light = .green
+}
+if light == Light.green { console.log(light) } -- warning: W-BOOL-1

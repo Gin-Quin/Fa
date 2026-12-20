@@ -1,0 +1,11 @@
+-- A field written alone reads its name: an unknown name, a value of another type, a name that
+-- may be `none` and a field given twice keep their diagnostics.
+type Person = { name: String, age: Integer }
+let name = "Ana"
+let age = "thirty"
+let found: Integer? = 3
+let wrong = Person { name, age } -- error: E-TYPE-1
+let unknown = { name, height } -- error: E-DECL-1
+let optional = { name: String, found: Integer } { name, found } -- error: E-OPT-1
+let twice = { name, name } -- error: E-OBJ-3
+let mixed = { name = "Bo", name } -- error: E-OBJ-3

@@ -4,7 +4,7 @@ function noisy = (value: Integer): Integer => {
 	value
 }
 let pair = Pair { second = noisy(2), first = noisy(1) }
-console.log(pair.first, pair.second)
+console.log(pair)
 -- prints: 2
 -- prints: 1
--- prints: 1 2
+-- prints: { first = 1, second = 2 }

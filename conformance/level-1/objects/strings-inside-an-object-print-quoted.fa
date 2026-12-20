@@ -1,0 +1,7 @@
+let quoted = { text = "say \"hi\"", path = "a\\b", lines = "one\ntwo\tend" }
+let word = { label: String? = "none" }
+let nothing = { label: String? = none }
+console.log(quoted)
+console.log(word, nothing, word == nothing)
+-- prints: { text = "say \"hi\"", path = "a\\b", lines = "one\ntwo\tend" }
+-- prints: { label = "none" } { label = none } false

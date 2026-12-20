@@ -576,16 +576,13 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let value = self.operand(body, argument, wants)?;
-		if matches!(callee, Some(Callee::Builtin(_))) {
-			if value.value_type() == Type::Void {
-				self.error(
-					codes::PRINT_VOID,
-					"This expression gives no value: there is nothing to print",
-					value.span(),
-				);
-				return None;
-			}
-			self.printable(&value)?;
+		if matches!(callee, Some(Callee::Builtin(_))) && value.value_type() == Type::Void {
+			self.error(
+				codes::PRINT_VOID,
+				"This expression gives no value: there is nothing to print",
+				value.span(),
+			);
+			return None;
 		}
 		Some(value)
 	}

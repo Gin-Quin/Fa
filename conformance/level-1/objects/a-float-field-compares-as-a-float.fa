@@ -1,0 +1,7 @@
+let missing = { value = 0.0 / 0.0 }
+let positive = { value = 0.0 }
+let negative = { value = -0.0 }
+console.log(missing == missing, missing != missing, positive == negative)
+console.log(missing, { value = 1.5 })
+-- prints: false true true
+-- prints: { value = NaN } { value = 1.5 }

@@ -601,7 +601,8 @@ pub fn refused_in_contract<'signature>(
 }
 
 /// A member of an object literal or of an object type: `name = value`, `name: Type` or
-/// `name: Type = value`, or a refusal.
+/// `name: Type = value`, or a refusal. The shorthand `name` is `name = name`: the name is its own
+/// value.
 pub enum Member {
 	Field {
 		name: Name,
@@ -619,21 +620,30 @@ pub fn member(tree: &TypedSyntaxTree, index: usize) -> Member {
 			type_expression,
 			expression,
 		} => match node(tree, *name) {
-			Node::Identifier { name } => match marked_name(tree.name(*name)) {
-				Some(later) => Member::Later(later),
-				None => Member::Field {
-					name: *name,
-					type_expression: *type_expression,
-					value: *expression,
-				},
-			},
+			Node::Identifier { name } => field(tree, *name, *type_expression, *expression),
 			Node::Invalid => Member::Invalid,
 			_ => Member::Later(later("a computed field name", 1)),
 		},
-		Node::Identifier { .. } => Member::Later(later("a field shorthand `{ name }`", 1)),
+		Node::Identifier { name } => field(tree, *name, None, Some(index)),
 		Node::Function { .. } => Member::Later(later("a method", 2)),
 		Node::Invalid => Member::Invalid,
 		other => Member::Later(later_construct(other)),
+	}
+}
+
+fn field(
+	tree: &TypedSyntaxTree,
+	name: Name,
+	type_expression: Option<usize>,
+	value: Option<usize>,
+) -> Member {
+	match marked_name(tree.name(name)) {
+		Some(later) => Member::Later(later),
+		None => Member::Field {
+			name,
+			type_expression,
+			value,
+		},
 	}
 }
 

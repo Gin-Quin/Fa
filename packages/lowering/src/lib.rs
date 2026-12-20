@@ -631,8 +631,8 @@ impl Builder<'_> {
 	}
 
 	/// A read of a local. A narrowed read that an operation reads goes into a local of its type:
-	/// the store that the interpreter verifies. An object has no such operation: it goes where
-	/// it is expected as the place it is.
+	/// the store that the interpreter verifies. An object is only compared or printed, which
+	/// accept an optional record: it goes where it is expected as the place it is.
 	fn read(
 		&mut self,
 		local: checked::LocalId,

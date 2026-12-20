@@ -1,0 +1,5 @@
+type Point = { x: Integer, y: Integer }
+let origin: Point = { y = 0, x = 1 }
+let other = Point { x = 1, y = 2 }
+console.log(origin, other)
+-- prints: { x = 1, y = 0 } { x = 1, y = 2 }

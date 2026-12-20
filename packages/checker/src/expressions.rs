@@ -945,7 +945,6 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		self.printable(&value)?;
 		Some(value)
 	}
 
@@ -1404,13 +1403,6 @@ impl<'tree> Checker<'tree> {
 				self.error(codes::NOT_ORDERED, message, span);
 				return None;
 			}
-		}
-		if values
-			.iter()
-			.all(|value| self.is_object(value.value_type()))
-		{
-			self.later(later("comparing two objects", 1), span);
-			return None;
 		}
 		if let Some(position) = values.iter().position(|value| {
 			!self.comparable(value.value_type(), first_type) || first_type == Type::Void

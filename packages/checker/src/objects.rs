@@ -127,11 +127,6 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
-	/// Whether a value of this type is an object, or an optional object.
-	pub fn is_object(&self, value_type: Type) -> bool {
-		matches!(self.without_none(value_type), Some(Type::Object(_)))
-	}
-
 	/// `{ x: Integer, y: Integer }`: an object type is named by its fields.
 	pub fn object_name(&self, object: ObjectId) -> String {
 		let fields: Vec<String> = self
@@ -165,15 +160,6 @@ impl<'tree> Checker<'tree> {
 		);
 		self.error(codes::CONSTRUCTOR_CALL, message, span);
 		None
-	}
-
-	/// Refuses an object where a value is printed: it comes with the printing of objects.
-	pub fn printable(&mut self, value: &Value) -> Option<()> {
-		if self.is_object(value.value_type()) {
-			self.later(later("printing an object", 1), value.span());
-			return None;
-		}
-		Some(())
 	}
 
 	/// An object literal, after its written type or where an object type is expected: exactly

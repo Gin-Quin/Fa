@@ -1,17 +1,15 @@
--- What comes with later slices keeps its refusal: equality of objects, printing an object, the
--- shorthand, the spread, defaults, `readonly`, methods and private fields, a field in a clause.
+-- What comes with later slices keeps its refusal: the spread, defaults, `readonly`, methods and
+-- private fields, a field in a clause, an object where another order is expected. A field alone
+-- in a type is `x = x`, a default value.
 type Point = { x: Integer, y: Integer }
 let point = Point { x = 1, y = 2 }
-let other = point
 let x = 3
-console.log(point == other) -- error: E-LEVEL-1
-console.log(point) -- error: E-LEVEL-1
-console.log("{point}") -- error: E-LEVEL-1
-let short = { x } -- error: E-LEVEL-1
 let spread = { ...point } -- error: E-LEVEL-1
 type Defaulted = { x: Integer = 0 } -- error: E-LEVEL-1
+type Shorthand = { x } -- error: E-LEVEL-1
 type Guarded = { readonly x: Integer } -- error: E-LEVEL-1
 type Walker = { x: Integer, function walk = (self) => 1 } -- error: E-LEVEL-1
 type Secret = { #x: Integer } -- error: E-LEVEL-1
 function positive = (point: Point) where point.x > 0 => point -- error: E-CONTRACT-2
-console.log(other.x, short, spread)
+let swapped: { y: Integer, x: Integer } = point -- error: E-TYPE-1
+console.log(point.x, x, spread, swapped)

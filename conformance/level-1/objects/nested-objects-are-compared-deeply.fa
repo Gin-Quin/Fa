@@ -1,0 +1,12 @@
+type Point = { x: Integer, y: Integer }
+type Line = { start: Point, end: Point, label: String? }
+let line = Line { start = { x = 0, y = 0 }, end = { x = 1, y = 1 } }
+let same = Line { start = { x = 0, y = 0 }, end = { x = 1, y = 1 }, label = none }
+let moved = Line { start = { x = 0, y = 0 }, end = { x = 1, y = 2 } }
+let named = Line { start = { x = 0, y = 0 }, end = { x = 1, y = 1 }, label = "diagonal" }
+console.log(line == same, line == moved, line != named, line.end == same.end)
+let present: Point? = line.end
+let absent: Point? = none
+console.log(present == line.end, absent == line.end, absent == none, present != none)
+-- prints: true false true true
+-- prints: true false true true

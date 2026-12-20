@@ -1,0 +1,10 @@
+-- An object is an argument of `console.log` and `console.error` and a part of a template, nested,
+-- optional or `none`, as any value.
+type Point = { x: Integer, y: Integer }
+let point = Point { x = 1, y = 2 }
+let maybe: Point? = none
+let line = { start = point, label = "edge" }
+console.log(point, maybe, line)
+console.error(point)
+console.log("{point} to {maybe}, then {line}")
+console.log("{Point { x = 3, y = 4 }}")

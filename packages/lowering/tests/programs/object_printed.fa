@@ -1,0 +1,8 @@
+type Point = { x: Integer, y: Integer }
+mutable point = Point { x = 1, y = 2 }
+let maybe: Point? = none
+console.log(point, maybe, { label = "edge", start = point })
+console.error("at {point}, then {do {
+	point.x = 3
+	point
+}}")

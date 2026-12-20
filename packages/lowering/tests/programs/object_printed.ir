@@ -1,0 +1,17 @@
+file "object_printed.fa"
+entry %entry
+
+function %entry(): Void {
+	local point: { x: Int53, y: Int53 } = record(1, 2)
+	local maybe: { x: Int53, y: Int53 }? = none
+	local %0: { label: String, start: { x: Int53, y: Int53 } } = record("edge", point)
+	call console.log(point, maybe, %0)
+	local %1: { x: Int53, y: Int53 } = point
+	local %2: String = to_text(%1)
+	local %3: String = concatenate("at ", %2)
+	local %4: String = concatenate(%3, ", then ")
+	point.x = 3
+	local %5: String = to_text(point)
+	local %6: String = concatenate(%4, %5)
+	call console.error(%6)
+}

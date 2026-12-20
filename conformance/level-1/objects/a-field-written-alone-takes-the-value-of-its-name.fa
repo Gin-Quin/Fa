@@ -1,7 +1,7 @@
--- brief: → `{ name = "Ana", age = 31 }`
 let name = "Ana"
 let age = 30
 type Person = { name: String, age: Integer }
 let p = Person { name, age = 31 }
-console.log(p)
--- prints: { name = "Ana", age = 31 }
+let q = { age, name }
+console.log(p, q)
+-- prints: { name = "Ana", age = 31 } { age = 30, name = "Ana" }

@@ -1,0 +1,15 @@
+-- `==` and `!=` compare two objects of one type, nested or with optional fields, and an optional
+-- object with an object or with `none`, as any value that may be `none`.
+type Point = { x: Integer, y: Integer }
+type Line = { start: Point, end: Point, label: String? }
+let origin = Point { x = 0, y = 0 }
+let corner: Point = { x = 1, y = 1 }
+let line = Line { start = origin, end = corner }
+let other = Line { start = origin, end = corner, label = "diagonal" }
+let maybe: Point? = if line == other { origin } else { none }
+console.log(origin == corner, origin != corner, line == other, line.start == other.end)
+console.log(maybe == origin, origin != maybe, maybe == none, maybe != none)
+console.log({ x = 1, y = 2 } == Point { x = 1, y = 2 })
+if maybe != none {
+	console.log(maybe.x)
+}

@@ -1,0 +1,16 @@
+-- `{ name, age }` is `{ name = name, age = age }`: alone or mixed with other fields, with a type
+-- or without one, and through the narrowing of the name.
+type Person = { name: String, age: Integer }
+let name = "Ana"
+let age = 30
+let typed = Person { name, age }
+let mixed: Person = { name, age = 31 }
+let untyped = { age, name }
+let found: Integer? = 3
+mutable result = untyped
+if found is not none {
+	result = { name, age = 0 }
+	let found = Person { name, age = found }
+	console.log(found)
+}
+console.log(typed, mixed, result.age)

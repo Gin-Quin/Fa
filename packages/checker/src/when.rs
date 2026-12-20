@@ -4,15 +4,16 @@
 use fa_parser::SourceSpan;
 use fa_parser::nodes::{WhenBranch, WhenBranchPattern};
 
+use crate::branches::ChainEnd;
 use crate::check::Checker;
 use crate::checked::{ComparisonOperator, ExpressionKind, LocalId, Type};
 use crate::codes;
-use crate::expressions::{ChainEnd, ConditionOf, Value, Wants};
 use crate::integer_set::IntegerSet;
 use crate::intervals::Interval;
 use crate::scopes::Body;
 use crate::statements;
 use crate::syntax::{self, Bound, LogicOperator, Pattern, later};
+use crate::values::{ConditionOf, Value, Wants};
 
 /// Warnings see the whole type. Only exhaustiveness restricts what remains
 /// to the interval known on entry.

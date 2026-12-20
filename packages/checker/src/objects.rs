@@ -6,9 +6,9 @@ use fa_parser::{Name, SourceSpan};
 use crate::check::Checker;
 use crate::checked::{Expression, ExpressionKind, Field, LocalId, ObjectId, Type};
 use crate::codes;
-use crate::expressions::{Effects, Value, Wants};
 use crate::scopes::Body;
 use crate::syntax::{self, Member, View, later};
+use crate::values::{Effects, Value, Wants};
 
 /// A type declared at the top level of the file, resolved once, whatever the order of the
 /// declarations.

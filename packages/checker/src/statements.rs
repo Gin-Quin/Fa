@@ -10,12 +10,12 @@ use crate::checked::{
 	Statement, Type,
 };
 use crate::codes;
-use crate::expressions::{BlockValue, ConditionOf, Effects, Value, Wants, Way};
 use crate::facts::{Condition, Facts, Side};
 use crate::intervals::Interval;
 use crate::objects;
 use crate::scopes::{Body, BreakValue, Jumps, LocalKind, ReturnRule, gather};
 use crate::syntax::{self, View, later};
+use crate::values::{BlockValue, ConditionOf, Effects, Value, Wants, Way};
 
 /// A checked statement, and what running it may do.
 type Checked = Option<(Statement, Effects)>;

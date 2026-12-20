@@ -1,0 +1,324 @@
+//! What checking an expression gives: its value, with its interval, its condition and its
+//! effects, a block as a value, one way to a joined value, and what the place of an expression
+//! wants of it.
+
+use fa_parser::SourceSpan;
+
+use crate::checked::{Block, Expression, ExpressionKind, Statement, Type};
+use crate::facts::{Condition, Facts, Origin, Side};
+use crate::intervals::Interval;
+
+/// What running some code may do: have an effect, reach a `break` of the innermost loop
+/// around it, and complete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Effects {
+	pub has_effect: bool,
+	pub breaks: bool,
+	pub completes: bool,
+}
+
+impl Effects {
+	pub const NONE: Effects = Effects {
+		has_effect: false,
+		breaks: false,
+		completes: true,
+	};
+
+	/// Code that has an effect, may reach a `break`, and may complete.
+	pub const fn effect(breaks: bool, completes: bool) -> Effects {
+		Effects {
+			has_effect: true,
+			breaks,
+			completes,
+		}
+	}
+
+	/// The effects of two pieces of code run one after the other.
+	pub fn then(self, next: Effects) -> Effects {
+		Effects {
+			has_effect: self.has_effect || next.has_effect,
+			breaks: self.breaks || next.breaks,
+			completes: self.completes && next.completes,
+		}
+	}
+}
+
+/// What a call gives the facts in addition to its type.
+pub enum CallFact {
+	Result(Option<Side>),
+	Predicate(Condition),
+}
+
+/// A checked expression, with its effects and what the facts need of it.
+pub struct Value {
+	pub expression: Expression,
+	/// For an integer or a `Boolean`, the interval of its value, and for an optional, the
+	/// interval of its presence: `None` stands for the range of its type.
+	pub interval: Option<Interval>,
+	/// The immutable value and exact offset, when known.
+	pub origin: Option<Origin>,
+	/// For a predicate call, comparison, `not`, `and` or `or`, what it says when it is true.
+	pub condition: Option<Condition>,
+	pub effects: Effects,
+}
+
+impl Value {
+	pub fn boolean(value: bool, span: SourceSpan) -> Self {
+		let interval = Interval::exact(i128::from(value));
+		Value::new(ExpressionKind::Boolean(value), Type::Boolean, span)
+			.with(Some(interval), Effects::NONE)
+	}
+
+	pub fn float(value: f64, span: SourceSpan) -> Self {
+		Value::new(ExpressionKind::Float(value.to_bits()), Type::Float, span)
+	}
+
+	/// Explicit conversion, also used for both operands of integer division.
+	pub fn into_float(self) -> Self {
+		if self.value_type() == Type::Float {
+			return self;
+		}
+		let span = self.span();
+		let kind = ExpressionKind::ToFloat(Box::new(self.expression));
+		Value::new(kind, Type::Float, span).with(None, self.effects)
+	}
+
+	pub fn new(kind: ExpressionKind, value_type: Type, span: SourceSpan) -> Self {
+		Value {
+			expression: Expression {
+				kind,
+				value_type,
+				span,
+			},
+			interval: None,
+			origin: None,
+			condition: None,
+			effects: Effects::NONE,
+		}
+	}
+
+	/// The value as a side of a bound.
+	pub fn side(&self) -> Side {
+		Side {
+			interval: known(self.interval, self.value_type()),
+			origin: self.origin,
+		}
+	}
+
+	/// The value as a side that the facts keep in a place of type `place`: a local, a parameter,
+	/// a returned value. A condition is the side of its remembered test (design/checker.md,
+	/// section 5.9), and the place of an optional keeps the presence of the value.
+	pub fn saved(&self, facts: &mut Facts, place: Type) -> Side {
+		match &self.condition {
+			_ if place.may_be_none() => self.presence(),
+			Some(condition) => facts.test(condition),
+			None => self.side(),
+		}
+	}
+
+	/// The presence of the value where it goes into an optional (design/checker.md, section
+	/// 5.16): exactly 1 for a value that is never `none`, and for a value that may be, its own
+	/// side, which is its presence (exactly 0 for `None`).
+	pub fn presence(&self) -> Side {
+		if self.value_type().may_be_none() {
+			self.side()
+		} else {
+			Side::within(Interval::exact(1))
+		}
+	}
+
+	/// A predicate has only the effects of its arguments. A call of a function of type `Never`
+	/// never completes.
+	pub fn called(mut self, fact: CallFact, arguments: Effects) -> Self {
+		match fact {
+			CallFact::Predicate(condition) => {
+				self.effects = arguments;
+				self.condition = Some(condition);
+			}
+			CallFact::Result(side) => {
+				let completes = self.value_type() != Type::Never;
+				self.effects = arguments.then(Effects::effect(false, completes));
+				if let Some(side) = side {
+					self.interval = Some(side.interval);
+					self.origin = side.origin;
+				}
+			}
+		}
+		self
+	}
+
+	/// What a `Boolean` says when it is true: its own condition, or else that it is 1.
+	pub fn condition(&self) -> Condition {
+		let own = self.condition.clone();
+		own.unwrap_or_else(|| Condition::holds(self.side()))
+	}
+
+	/// The value of an integer or of a Boolean that is a constant.
+	pub fn constant(&self) -> Option<i128> {
+		self.interval
+			.filter(|interval| interval.minimum == interval.maximum)
+			.map(|interval| interval.minimum)
+	}
+
+	pub fn offset_by(&self, constant: Option<i128>) -> Option<Origin> {
+		Some(self.origin?.plus(constant?))
+	}
+
+	pub fn with(mut self, interval: Option<Interval>, effects: Effects) -> Self {
+		self.interval = interval;
+		self.effects = effects;
+		self
+	}
+
+	/// The value of a folded chain, which covers the whole chain, parentheses included.
+	pub fn at(mut self, span: SourceSpan) -> Self {
+		self.expression.span = span;
+		self
+	}
+
+	pub fn value_type(&self) -> Type {
+		self.expression.value_type
+	}
+
+	pub fn span(&self) -> SourceSpan {
+		self.expression.span
+	}
+
+	/// The block made of this expression alone.
+	pub fn into_block(self) -> BlockValue {
+		let has_value = self.effects.completes && self.value_type() != Type::Void;
+		let value_type = if has_value {
+			self.value_type()
+		} else {
+			Type::Void
+		};
+		let block = if has_value {
+			Block {
+				statements: Vec::new(),
+				result: Some(Box::new(self.expression)),
+			}
+		} else {
+			Block {
+				statements: vec![Statement::Expression(self.expression)],
+				result: None,
+			}
+		};
+		BlockValue {
+			block,
+			value_type,
+			interval: self.interval,
+			effects: self.effects,
+		}
+	}
+}
+
+/// A checked block: its value is its result, `Void` when it has none.
+pub struct BlockValue {
+	pub block: Block,
+	pub value_type: Type,
+	pub interval: Option<Interval>,
+	pub effects: Effects,
+}
+
+/// What a join reads of one way to a value: a branch of an `if`, the value of a `break`.
+#[derive(Clone, Copy)]
+pub struct Way {
+	/// `None` for a way that never completes: it adds nothing.
+	pub value_type: Option<Type>,
+	pub interval: Option<Interval>,
+	/// A literal, or an `if` whose values are: it adapts to the other ways.
+	pub is_literal: bool,
+	pub span: SourceSpan,
+}
+
+impl Way {
+	pub fn of_branch(branch: &BlockValue, span: SourceSpan) -> Way {
+		Way {
+			value_type: branch.effects.completes.then_some(branch.value_type),
+			interval: branch.interval,
+			is_literal: branch.block.result.as_deref().is_none_or(is_literal),
+			span,
+		}
+	}
+
+	pub fn of_value(value: &Value) -> Way {
+		Way {
+			value_type: Some(value.value_type()),
+			interval: value.interval,
+			is_literal: is_literal(&value.expression),
+			span: value.span(),
+		}
+	}
+
+	pub fn value_type(&self) -> Type {
+		self.value_type.unwrap_or(Type::Void)
+	}
+
+	pub fn interval(&self) -> Option<Interval> {
+		self.interval
+	}
+}
+
+/// What the place of an expression does with its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wants {
+	/// A statement: the value is dropped, to no place of its own; an `if` needs no `else`.
+	Discard,
+	/// The body of a function whose result is inferred: any value, or none.
+	Any,
+	/// A value of any type.
+	Value,
+	/// A value of any type that goes to no place of its own: an operator computes with it, or it
+	/// is printed or written in a template. Arithmetic there is an intermediate result, checked
+	/// against `Integer` only.
+	Operand,
+	/// A value of this type.
+	Type(Type),
+	/// A value of this type that the function returns: each value that an `if` does not hand
+	/// to its arms proves the guarantees of the function.
+	Result(Type),
+}
+
+impl Wants {
+	/// What the place wants of a value, besides the guarantees.
+	pub fn value(self) -> Wants {
+		match self {
+			Wants::Result(expected) => Wants::Type(expected),
+			wants => wants,
+		}
+	}
+}
+
+/// Where the condition appears, for the advice when the facts decide it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConditionOf {
+	If,
+	When,
+	While,
+	Assert,
+	Where,
+	Ensures,
+}
+
+/// The interval of an integer or a `Boolean`: the one known, or else the range of its type.
+pub fn known(interval: Option<Interval>, value_type: Type) -> Interval {
+	interval
+		.or(Interval::of_type(value_type))
+		.unwrap_or(Interval::exact(0))
+}
+
+/// Whether every result is an integer literal and can adapt in a join.
+fn is_literal(expression: &Expression) -> bool {
+	match &expression.kind {
+		ExpressionKind::Integer(_) => true,
+		ExpressionKind::Do(block) => block.result.as_deref().is_some_and(is_literal),
+		ExpressionKind::If {
+			then_block,
+			else_block,
+			..
+		} => std::iter::once(then_block)
+			.chain(else_block)
+			.all(|block| block.result.as_deref().is_none_or(is_literal)),
+		_ => false,
+	}
+}

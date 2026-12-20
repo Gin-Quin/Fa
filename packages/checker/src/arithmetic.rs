@@ -1,0 +1,408 @@
+//! Arithmetic: negation and the binary operators, the type each result is checked against,
+//! the overflow verdict, and the operands that division and power must not get.
+
+use fa_parser::SourceSpan;
+
+use crate::check::Checker;
+use crate::checked::{
+	ArithmeticOperator, Expression, ExpressionKind, IntegerBase, IntegerType, Overflow, Target,
+	Type,
+};
+use crate::codes;
+use crate::facts::{Condition, Origin, Proof, Side};
+use crate::intervals::{self, Interval, Verdict};
+use crate::scopes::{Body, OffsetRule};
+use crate::syntax::later;
+use crate::values::{Value, Wants, known};
+
+/// The range of the base type of the operands of an arithmetic expression, or `None` when they
+/// are all literals, which adapt to the other operands.
+fn base_range(expression: &Expression, target: Target) -> Option<Interval> {
+	match &expression.kind {
+		ExpressionKind::Integer(_) => None,
+		ExpressionKind::Negate { operand, .. } => base_range(operand, target),
+		ExpressionKind::Arithmetic { left, right, .. } => {
+			match (base_range(left, target), base_range(right, target)) {
+				(Some(left), Some(right)) => Some(left.hull(right)),
+				(left, right) => left.or(right),
+			}
+		}
+		_ => match expression.value_type {
+			Type::Integer(integer) => Some(Interval::of(integer.base.whole(target))),
+			_ => None,
+		},
+	}
+}
+
+impl ArithmeticOperator {
+	fn symbol(self) -> &'static str {
+		match self {
+			Self::Add => "+",
+			Self::Subtract => "-",
+			Self::Multiply => "*",
+			Self::Divide => "/",
+			Self::FloorDivide => "//",
+			Self::FloorRemainder => "%%",
+			Self::Power => "**",
+		}
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	/// `a + b + c`, folded from the left: each operator after the first nests one level deeper.
+	/// Only the last operation gives the result that `wants` checks; the others are intermediate.
+	pub fn arithmetic(
+		&mut self,
+		body: &mut Body<'tree>,
+		operator: ArithmeticOperator,
+		operands: &[usize],
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
+		self.nested(span, operands.len() - 2, |checker| {
+			// A later operand may establish facts that cannot justify an earlier operation.
+			let mut value = checker.operand(body, operands[0], Wants::Operand);
+			for (position, &operand) in operands.iter().enumerate().skip(1) {
+				let right = checker.operand(body, operand, Wants::Operand);
+				let destination = if position + 1 == operands.len() {
+					wants
+				} else {
+					Wants::Operand
+				};
+				value = value.zip(right).and_then(|(left, right)| {
+					checker.binary(body, operator, left, right, destination)
+				});
+			}
+			value.map(|value| value.at(span))
+		})
+	}
+
+	pub fn negate(
+		&mut self,
+		body: &mut Body<'tree>,
+		operand: usize,
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
+		let operand = self.operand(body, operand, Wants::Operand)?;
+		self.present(&operand, "-")?;
+		let (value_type, overflow, interval) = match operand.value_type() {
+			Type::Float => (Type::Float, Overflow::Impossible, None),
+			Type::Integer(_) => {
+				let destination = self.destination(wants, &[&operand.expression], span)?;
+				let exact = known(operand.interval, operand.value_type());
+				let verdict = intervals::negate(exact, Interval::of(destination));
+				let (overflow, interval) = self.overflow(verdict, destination, span)?;
+				(Type::Integer(destination), overflow, Some(interval))
+			}
+			_ => {
+				self.not_a_number(&operand, "-");
+				return None;
+			}
+		};
+		let effects = operand.effects;
+		let kind = ExpressionKind::Negate {
+			operand: Box::new(operand.expression),
+			overflow,
+		};
+		Some(Value::new(kind, value_type, span).with(interval, effects))
+	}
+
+	/// The type an arithmetic result is checked against: the integer type expected, `Integer`
+	/// for an intermediate result, or else the base type of its operands, the one whose range
+	/// contains the others.
+	fn destination(
+		&mut self,
+		wants: Wants,
+		operands: &[&Expression],
+		span: SourceSpan,
+	) -> Option<IntegerType> {
+		match self.wanted(wants) {
+			Wants::Type(Type::Integer(expected)) => return Some(expected),
+			Wants::Operand | Wants::Discard => return Some(self.integer()),
+			_ => {}
+		}
+		let operands = operands.iter();
+		let Some(hull) = operands
+			.filter_map(|operand| base_range(operand, self.target))
+			.reduce(Interval::hull)
+		else {
+			return Some(self.integer());
+		};
+		let base = IntegerBase::ALL
+			.into_iter()
+			.map(|base| base.whole(self.target))
+			.find(|whole| Interval::of(*whole) == hull);
+		if base.is_none() {
+			self.error(
+				codes::MIXED_INTEGER_TYPES,
+				"These integers have types of which none contains the others: write the type of the result",
+				span,
+			);
+		}
+		base
+	}
+
+	/// The verdict of an operation, or an error when it always overflows.
+	fn overflow(
+		&mut self,
+		verdict: Verdict,
+		destination: IntegerType,
+		span: SourceSpan,
+	) -> Option<(Overflow, Interval)> {
+		let interval = match verdict {
+			Verdict::Impossible(interval) => return Some((Overflow::Impossible, interval)),
+			Verdict::Possible => return Some((Overflow::Possible, Interval::of(destination))),
+			Verdict::Certain(interval) => interval,
+		};
+		// outside the JavaScript bounds alone: past a bound of `Integer`, inside the native ones
+		let (range, bounds) = (Interval::of(destination), Interval::bounds(self.target));
+		let is_javascript_only = !interval.is_disjoint(Interval::bounds(Target::Native))
+			&& ((interval.minimum > range.maximum && range.maximum == bounds.maximum)
+				|| (interval.maximum < range.minimum && range.minimum == bounds.minimum));
+		let (code, note) = if is_javascript_only {
+			(
+				codes::OUTSIDE_JAVASCRIPT_BOUNDS,
+				", which holds ±(2^53 − 1) on JavaScript",
+			)
+		} else {
+			(codes::CERTAIN_OVERFLOW, "")
+		};
+		let destination = self.describe(Type::Integer(destination));
+		let message = if interval.minimum == i128::MIN || interval.maximum == i128::MAX {
+			format!("This result is always outside {destination}{note}")
+		} else if interval.minimum == interval.maximum {
+			format!("{} doesn't fit in {destination}{note}", interval.minimum)
+		} else {
+			format!(
+				"This always overflows: its result is between {} and {}, outside {destination}{note}",
+				interval.minimum, interval.maximum
+			)
+		};
+		self.error(code, message, span);
+		None
+	}
+
+	fn not_a_number(&mut self, operand: &Value, operator: &str) {
+		let message = format!(
+			"`{operator}` works on numbers, but this is {}",
+			self.describe(operand.value_type())
+		);
+		self.error(codes::NOT_NUMBER, message, operand.span());
+	}
+
+	pub fn subject(&self, span: SourceSpan) -> String {
+		let text = self.tree.source.get(span.start..span.end);
+		let text = text.filter(|text| !text.contains('\n'));
+		text.map_or("This value".to_string(), |text| format!("`{text}`"))
+	}
+
+	/// The right operand must meet the precondition of its operation.
+	fn prove_operand(
+		&mut self,
+		body: &Body,
+		operator: ArithmeticOperator,
+		right: &Value,
+	) -> Option<()> {
+		let zero = Side::within(Interval::exact(0));
+		let (condition, role, invalid, error, test) = match operator {
+			ArithmeticOperator::FloorDivide | ArithmeticOperator::FloorRemainder => (
+				Condition::Not(Box::new(Condition::equal(right.side(), zero))),
+				"divisor",
+				"zero",
+				"DivisionByZero",
+				"!= 0",
+			),
+			ArithmeticOperator::Power => (
+				Condition::at_most(zero, right.side(), 0),
+				"exponent",
+				"negative",
+				"ArithmeticError",
+				">= 0",
+			),
+			_ => return Some(()),
+		};
+		let span = right.span();
+		match body.facts.prove_condition(&condition) {
+			Proof::Always => return Some(()),
+			Proof::Never => self.error(
+				codes::INVALID_OPERAND,
+				format!("This {role} is always {invalid}: the operation can never give a result"),
+				span,
+			),
+			Proof::Unknown => {
+				let advice = match right.expression.kind {
+					ExpressionKind::Local(local) => {
+						format!(
+							"test it first, like `if {} {test}`",
+							body.local(local)?.name
+						)
+					}
+					_ => format!(
+						"name it with `let {role} = …` and test it first, like `if {role} {test}`"
+					),
+				};
+				self.error(
+					codes::UNHANDLED_ERROR,
+					format!(
+						"{} can be {invalid}, and nothing handles the `{error}` that it would throw: {advice}",
+						self.subject(span)
+					),
+					span,
+				);
+			}
+		}
+		None
+	}
+
+	pub fn mixed_numbers(&mut self, left: &Value, symbol: &str, right: &Value) {
+		let first = self.describe(left.value_type());
+		let second = self.describe(right.value_type());
+		let action = match symbol {
+			"*" => format!("multiply {first} by {second}"),
+			"/" => format!("divide {first} by {second}"),
+			"+" => format!("add {first} and {second}"),
+			"-" => format!("subtract {second} from {first}"),
+			"//" | "%%" | "**" => format!("use `{symbol}` on {first} and {second}"),
+			_ => format!("compare {first} with {second}"),
+		};
+		let converted = |value: &Value| {
+			let span = value.span();
+			let source = self.tree.source.get(span.start..span.end).unwrap_or("…");
+			if self.without_none(value.value_type()) == Some(Type::Float) {
+				source.to_owned()
+			} else {
+				format!("Float({source})")
+			}
+		};
+		let message = format!(
+			"Cannot {action}: write `{} {symbol} {}`",
+			converted(left),
+			converted(right)
+		);
+		self.error(
+			codes::MIXED_NUMBERS,
+			message,
+			SourceSpan::new(left.span().start, right.span().end),
+		);
+	}
+
+	/// `left operator right`, on two numbers or, for `+`, on two strings.
+	pub fn binary(
+		&mut self,
+		body: &Body<'tree>,
+		operator: ArithmeticOperator,
+		left: Value,
+		right: Value,
+		wants: Wants,
+	) -> Option<Value> {
+		use ArithmeticOperator::*;
+		self.present(&left, operator.symbol())?;
+		self.present(&right, operator.symbol())?;
+		let mut left = self.adapted(left, right.value_type())?;
+		let mut right = self.adapted(right, left.value_type())?;
+		let span = SourceSpan::new(left.span().start, right.span().end);
+		let effects = left.effects.then(right.effects);
+		let (left_type, right_type) = (left.value_type(), right.value_type());
+		let (value_type, overflow, interval, origin) = match (left_type, right_type, operator) {
+			(Type::String, Type::String, Add) => {
+				let kind = ExpressionKind::Concatenate {
+					left: Box::new(left.expression),
+					right: Box::new(right.expression),
+				};
+				return Some(Value::new(kind, Type::String, span).with(None, effects));
+			}
+			(Type::String, _, Add) | (_, Type::String, Add) => {
+				let other = if left_type == Type::String {
+					&right
+				} else {
+					&left
+				};
+				self.error(
+					codes::CONCATENATE_NOT_STRING,
+					format!(
+						"`+` joins two strings, but this is {}: write it in a template, like \"text {{value}}\"",
+						self.describe(other.value_type())
+					),
+					other.span(),
+				);
+				return None;
+			}
+			(Type::Integer(_), Type::Integer(_), Divide)
+			| (Type::Float, Type::Float, Add | Subtract | Multiply | Divide) => {
+				left = left.into_float();
+				right = right.into_float();
+				(Type::Float, Overflow::Impossible, None, None)
+			}
+			(Type::Integer(_), Type::Integer(_), _) => {
+				let (destination, overflow, interval, origin) =
+					self.integer_arithmetic(body, operator, &left, &right, wants, span)?;
+				(Type::Integer(destination), overflow, Some(interval), origin)
+			}
+			(Type::Float, Type::Float, _) => {
+				self.later(
+					later("floor division, remainder or power on floats", 1),
+					span,
+				);
+				return None;
+			}
+			_ if left_type.is_number() && right_type.is_number() => {
+				self.mixed_numbers(&left, operator.symbol(), &right);
+				return None;
+			}
+			_ => {
+				let wrong = if left_type.is_number() { &right } else { &left };
+				self.not_a_number(wrong, operator.symbol());
+				return None;
+			}
+		};
+		let kind = ExpressionKind::Arithmetic {
+			operator,
+			left: Box::new(left.expression),
+			right: Box::new(right.expression),
+			overflow,
+		};
+		let mut value = Value::new(kind, value_type, span).with(interval, effects);
+		value.origin = origin;
+		Some(value)
+	}
+
+	fn integer_arithmetic(
+		&mut self,
+		body: &Body,
+		operator: ArithmeticOperator,
+		left: &Value,
+		right: &Value,
+		wants: Wants,
+		span: SourceSpan,
+	) -> Option<(IntegerType, Overflow, Interval, Option<Origin>)> {
+		self.prove_operand(body, operator, right)?;
+		let operands = [&left.expression, &right.expression];
+		let destination = self.destination(wants, &operands, span)?;
+		let exact = intervals::arithmetic(operator, left.side().interval, right.side().interval);
+		let verdict = intervals::verdict(exact, Interval::of(destination));
+		let (overflow, interval) = match body.offsets {
+			OffsetRule::Exact => (Overflow::Impossible, exact),
+			OffsetRule::MustFit if !matches!(verdict, Verdict::Impossible(_)) => {
+				self.error(
+					codes::PREDICATE_OVERFLOW,
+					"This operation can overflow, and a predicate must be exact: narrow its operands with an earlier test, like `i < length and i + 1 < length`",
+					span,
+				);
+				return None;
+			}
+			_ => self.overflow(verdict, destination, span)?,
+		};
+		// an offset is a fact only when its operation has no check (section 6.6)
+		let origin = match (overflow, operator) {
+			(Overflow::Impossible, ArithmeticOperator::Add) => left
+				.offset_by(right.constant())
+				.or_else(|| right.offset_by(left.constant())),
+			(Overflow::Impossible, ArithmeticOperator::Subtract) => {
+				left.offset_by(right.constant().map(|constant| -constant))
+			}
+			_ => None,
+		};
+		Some((destination, overflow, interval, origin))
+	}
+}

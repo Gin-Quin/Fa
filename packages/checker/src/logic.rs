@@ -1,0 +1,261 @@
+//! Booleans: `not`, `and`, `or` and `??`, which split the facts between their operands, and
+//! the condition of an `if`, a `while`, an `assert` or a clause, with the facts of its outcomes.
+
+use fa_parser::SourceSpan;
+
+use crate::check::Checker;
+use crate::checked::{ExpressionKind, Type};
+use crate::codes;
+use crate::facts::{Condition, Facts};
+use crate::scopes::Body;
+use crate::syntax::LogicOperator;
+use crate::values::{ConditionOf, Value, Wants, Way};
+
+impl<'tree> Checker<'tree> {
+	pub fn not(
+		&mut self,
+		body: &mut Body<'tree>,
+		operand: usize,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let operand = self.operand(body, operand, Wants::Value)?;
+		self.present(&operand, "not")?;
+		let operand = self.as_boolean(operand)?;
+		let condition = Condition::Not(Box::new(operand.condition()));
+		let kind = ExpressionKind::Not(Box::new(operand.expression));
+		let mut value = Value::new(kind, Type::Boolean, span).with(None, operand.effects);
+		value.condition = Some(condition);
+		Some(value)
+	}
+
+	pub fn logic(
+		&mut self,
+		body: &mut Body<'tree>,
+		operator: LogicOperator,
+		operands: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		self.nested(span, operands.len() - 2, |checker| {
+			checker.logic_chain(body, operator, operands, span, Self::boolean)
+		})
+	}
+
+	/// Written operands or tests supplied by a pattern. A range can have
+	/// one bound or none, in which case every integer matches.
+	pub fn logic_chain<T: Copy>(
+		&mut self,
+		body: &mut Body<'tree>,
+		operator: LogicOperator,
+		operands: &[T],
+		span: SourceSpan,
+		mut read: impl FnMut(&mut Self, &mut Body<'tree>, T) -> Option<Value>,
+	) -> Option<Value> {
+		match operands {
+			[] => Some(Value::boolean(operator == LogicOperator::And, span)),
+			&[only] => read(self, body, only),
+			_ => self
+				.logic_operands(body, operator, operands, read)
+				.map(|value| value.at(span)),
+		}
+	}
+
+	fn logic_operands<T: Copy>(
+		&mut self,
+		body: &mut Body<'tree>,
+		operator: LogicOperator,
+		operands: &[T],
+		mut read: impl FnMut(&mut Self, &mut Body<'tree>, T) -> Option<Value>,
+	) -> Option<Value> {
+		// `and` checks each operand with the ones before true, `or` with them false; the facts
+		// after the chain join each way out
+		let goes_on_when = operator == LogicOperator::And;
+		let mut leaving = None;
+		let mut previous: Option<Condition> = None;
+		let mut values = Some(Vec::with_capacity(operands.len()));
+		for &operand in operands {
+			if let Some(previous) = &previous {
+				body.split(previous, goes_on_when, &mut leaving);
+			}
+			let value = read(self, body, operand);
+			previous = value.as_ref().map(Value::condition);
+			match (value, &mut values) {
+				(Some(value), Some(values)) => values.push(value),
+				_ => values = None,
+			}
+		}
+		body.rejoin(leaving);
+		let mut values = values?.into_iter();
+		let first = values.next()?;
+		Some(values.fold(first, |left, right| {
+			let span = SourceSpan::new(left.span().start, right.span().end);
+			let effects = left.effects.then(right.effects);
+			let condition = (Box::new(left.condition()), Box::new(right.condition()));
+			let (left, right) = (Box::new(left.expression), Box::new(right.expression));
+			let (kind, condition) = match operator {
+				LogicOperator::And => (
+					ExpressionKind::And { left, right },
+					Condition::And(condition.0, condition.1),
+				),
+				LogicOperator::Or => (
+					ExpressionKind::Or { left, right },
+					Condition::Or(condition.0, condition.1),
+				),
+			};
+			let mut value = Value::new(kind, Type::Boolean, span).with(None, effects);
+			value.condition = Some(condition);
+			value
+		}))
+	}
+
+	/// `a ?? b ?? c`, folded from the left: each `??` after the first nests one level deeper. The
+	/// type expected goes to the right sides, and its optional to the left ones.
+	pub fn fallback(
+		&mut self,
+		body: &mut Body<'tree>,
+		operands: &[usize],
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
+		let (wants, left_wants) = match wants.value() {
+			Wants::Type(expected) => (Wants::Type(expected), Wants::Type(self.optional(expected))),
+			_ => (Wants::Value, Wants::Value),
+		};
+		self.nested(span, operands.len() - 2, |checker| {
+			let mut value = checker.operand(body, operands[0], left_wants);
+			for (position, &operand) in operands.iter().enumerate().skip(1) {
+				let right_wants = if position + 1 == operands.len() {
+					wants
+				} else {
+					left_wants
+				};
+				value = checker.fallback_step(body, value, operand, right_wants);
+			}
+			value.map(|value| value.at(span))
+		})
+	}
+
+	/// `left ?? right`: the right side runs only when the left side is `none`, so it is checked
+	/// with the left side absent, and the facts after join both ways, as for `or`. The value is
+	/// the type of two ways, the left side without `none` and the right side.
+	fn fallback_step(
+		&mut self,
+		body: &mut Body<'tree>,
+		left: Option<Value>,
+		right: usize,
+		wants: Wants,
+	) -> Option<Value> {
+		let left = left.and_then(|left| self.fallback_left(left));
+		let mut leaving = None;
+		if let Some(left) = &left {
+			body.split(&Condition::holds(left.presence()), false, &mut leaving);
+		}
+		let right = self.operand(body, right, wants);
+		body.rejoin(leaving);
+		let (left, right) = (left?, right?);
+		let inner = self.without_none(left.value_type())?;
+		let right = self.adapted(right, inner)?;
+		let left_way = Way {
+			value_type: Some(inner),
+			interval: None,
+			is_literal: false,
+			span: left.span(),
+		};
+		let joined = self.join(left_way, Way::of_value(&right), wants)?;
+		let span = SourceSpan::new(left.span().start, right.span().end);
+		let effects = left.effects.then(right.effects);
+		let kind = ExpressionKind::Fallback {
+			left: Box::new(left.expression),
+			right: Box::new(right.expression),
+		};
+		Some(Value::new(kind, joined.value_type(), span).with(joined.interval, effects))
+	}
+
+	/// The left side of `??`, which must be an optional, narrowing included.
+	fn fallback_left(&mut self, left: Value) -> Option<Value> {
+		let reason = match left.value_type() {
+			Type::Optional(_) => return Some(left),
+			Type::None => "is always `none` here: write the value after `??` alone",
+			_ => "is never `none` here, so the value after `??` is never used: remove it",
+		};
+		let message = format!("{} {reason}", self.subject(left.span()));
+		self.error(codes::FALLBACK_NOT_OPTIONAL, message, left.span());
+		None
+	}
+
+	/// An expression that must be a `Boolean`.
+	pub fn boolean(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
+		let value = self.operand(body, index, Wants::Value)?;
+		self.as_boolean(value)
+	}
+
+	fn as_boolean(&mut self, value: Value) -> Option<Value> {
+		if value.value_type() != Type::Boolean {
+			let advice = if value.value_type().may_be_none() {
+				"test it instead, like `value is not none`"
+			} else {
+				"compare it instead, like `count > 0`"
+			};
+			self.error(
+				codes::NOT_BOOLEAN,
+				format!(
+					"Expected a `Boolean`, found {}: nothing else is true or false, {advice}",
+					self.describe(value.value_type())
+				),
+				value.span(),
+			);
+			return None;
+		}
+		Some(value)
+	}
+
+	/// The condition of an `if`, `while`, `assert` or `where`, and the facts when it is true and
+	/// when it is false. A condition that the facts decide, a literal included, is a warning.
+	/// The code of the outcome that the facts exclude is still checked, as code that is never
+	/// reached.
+	pub fn condition(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		context: ConditionOf,
+	) -> (Option<Value>, Facts, Facts) {
+		let condition = self.boolean(body, index);
+		self.outcomes(body, condition, context)
+	}
+
+	pub fn outcomes(
+		&mut self,
+		body: &Body,
+		condition: Option<Value>,
+		context: ConditionOf,
+	) -> (Option<Value>, Facts, Facts) {
+		let Some(condition) = condition else {
+			return (None, body.facts.clone(), body.facts.clone());
+		};
+		let (when_true, when_false) = body.facts.outcomes(&condition.condition());
+		let decided = match (when_true.is_reached(), when_false.is_reached()) {
+			_ if context == ConditionOf::When || !body.facts.is_reached() => None,
+			(false, _) => Some(false),
+			(_, false) => Some(true),
+			_ => None,
+		};
+		if let Some(value) = decided {
+			let advice = match (context, value) {
+				_ if condition.effects.has_effect => "only its effects matter",
+				(ConditionOf::While, true) => "use `loop` to repeat forever",
+				(ConditionOf::Assert, true) => "remove the `assert`",
+				(ConditionOf::Assert, false) => "the program always stops here",
+				(ConditionOf::Where, true) => "remove this `where` clause",
+				(ConditionOf::Where, false) => "no call can satisfy this `where` clause",
+				(ConditionOf::Ensures, true) => "remove this `ensures` clause",
+				(ConditionOf::Ensures, false) => "no return can satisfy this `ensures` clause",
+				_ => "remove the test",
+			};
+			self.warning(
+				codes::CONSTANT_CONDITION,
+				format!("This condition is always {value}: {advice}"),
+				condition.span(),
+			);
+		}
+		(Some(condition), when_true, when_false)
+	}
+}

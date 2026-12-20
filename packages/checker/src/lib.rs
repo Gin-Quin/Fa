@@ -1,19 +1,24 @@
 //! The checker of Fa: it resolves the names, gives every expression its type and reports what
 //! is wrong. `design/checker.md` describes it.
 
+mod arithmetic;
+mod branches;
 mod check;
 pub mod checked;
 mod codes;
+mod comparisons;
 mod contracts;
 mod expressions;
 mod facts;
 mod functions;
 mod integer_set;
 mod intervals;
+mod logic;
 mod objects;
 mod scopes;
 mod statements;
 mod syntax;
+mod values;
 mod when;
 
 pub use check::check;

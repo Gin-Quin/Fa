@@ -86,7 +86,12 @@ The checker first finds the types that the file declares and resolves each, in t
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
 | `statements.rs` | Blocks, declarations, the type that a value gives to a name or a field, assignments of a local or of a field, loops (a `loop` as a statement or as a value), `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked, warned about and left out. |
-| `expressions.rs` | The type, the interval, the condition and the effects of each expression, the type each arithmetic result is checked against, whether an integer fits the type expected, the facts through `and`, `or` and a chain of comparisons, `if`, as a statement or as a value, in one walk, the join of the values of several ways, `do` blocks, the read of a local narrowed by the facts, and `??`. |
+| `values.rs` | What checking an expression gives: its type, its interval, its condition and its effects, a block as a value, one way to a joined value, and what the place of an expression wants of it. |
+| `expressions.rs` | The dispatch over the kinds of expression, whether a value goes where a type is expected (an integer: whether it fits), literals, templates, names, and the read of a local narrowed by the facts. |
+| `arithmetic.rs` | Negation and the arithmetic operators, the type each result is checked against, the overflow verdict, and the divisor and exponent that the facts must prove valid. |
+| `comparisons.rs` | Chains of comparisons and `is none`, with the facts through a chain and the condition each comparison gives. |
+| `logic.rs` | `not`, `and`, `or` and `??`, with the facts through each, and the condition of an `if`, a `while`, an `assert` or a clause, with its two outcomes. |
+| `branches.rs` | `do` blocks, `if`, as a statement or as a value, in one walk, and the join of the values of several ways. |
 | `when.rs` | The tests that patterns supply to an `if` chain and the values they cover. |
 | `integer_set.rs` | A set of integers held as sorted, disjoint intervals. |
 | `scopes.rs` | The state of one body: locals, scopes, the facts at the point reached, the rule of its `return`, the number of loops around the code. |

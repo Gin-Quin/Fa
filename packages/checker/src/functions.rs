@@ -7,12 +7,12 @@ use crate::check::{Checker, checked_body, conversion_type};
 use crate::checked::{Builtin, Callee, ExpressionKind, Function, FunctionId, Type};
 use crate::codes;
 use crate::contracts::Clause;
-use crate::expressions::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
 use crate::facts::{Condition, Side};
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind, LocalState, LoopPass, OffsetRule, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, Parameter, View, later};
+use crate::values::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
 
 pub struct FunctionEntry<'tree> {
 	pub name: &'tree str,

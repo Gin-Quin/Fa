@@ -9,10 +9,10 @@ use fa_parser::{SourceSpan, TypedSyntaxTree};
 use crate::check::Checker;
 use crate::checked::LocalId;
 use crate::codes;
-use crate::expressions::ConditionOf;
 use crate::facts::{Condition, Facts, Proof, Side};
 use crate::scopes::{Body, OffsetRule};
 use crate::syntax;
+use crate::values::ConditionOf;
 
 pub struct Clause {
 	condition: Condition,

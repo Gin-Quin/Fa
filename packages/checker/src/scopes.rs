@@ -6,9 +6,9 @@ use std::collections::HashMap;
 use fa_parser::SourceSpan;
 
 use crate::checked::{LocalId, Type};
-use crate::expressions::{Wants, Way};
 use crate::facts::{Condition, Facts, LoopFacts, Side};
 use crate::intervals::Interval;
+use crate::values::{Wants, Way};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalKind {

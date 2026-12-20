@@ -157,19 +157,23 @@ impl<'text> Parser<'text> {
 		self.locals.clear();
 		let start = self.tokens;
 		let mut count = 0;
+		let mut parameters = true;
+		let mut after_local = false;
 		while !matches!(self.current().text, "" | "function") {
 			let name = self.take();
-			if (name.is_name() || name.text == ")") && self.consume(":") {
+			if name.text == ")" {
+				parameters = false;
+			}
+			if (parameters || after_local) && name.is_name() && self.consume(":") {
 				let Ok(value_type) = self.value_type() else {
 					break;
 				};
-				if name.is_name() {
-					self.locals
-						.entry(name.text)
-						.or_insert((LocalId(count), value_type));
-					count += 1;
-				}
+				self.locals
+					.entry(name.text)
+					.or_insert((LocalId(count), value_type));
+				count += 1;
 			}
+			after_local = name.text == "local";
 		}
 		self.tokens = start;
 	}
@@ -383,12 +387,12 @@ impl<'text> Parser<'text> {
 				.find(['.', '['])
 				.map_or(path.len(), |index| index + 1);
 			let (written, rest) = path.split_at(length);
-			let field = match current.present() {
-				Some(Type::Record(fields)) => (0..fields.len())
+			let field = current.records().find_map(|record| {
+				let fields = record.fields;
+				(0..fields.len())
 					.find(|&index| step(fields, index) == written)
-					.map(|index| (index, &fields[index])),
-				_ => None,
-			};
+					.map(|index| (record.offset + index, &fields[index]))
+			});
 			let name = written.strip_prefix('.').unwrap_or(written);
 			token.position.column = token
 				.position
@@ -485,7 +489,15 @@ impl<'text> Parser<'text> {
 	fn operation(&mut self) -> Parsed<Value> {
 		let token = self.take();
 		let name = token.text;
-		if name == "record" {
+		if name == "is" {
+			self.require("(")?;
+			let operand = self.operand()?;
+			self.require(",")?;
+			let member = self.value_type()?;
+			self.require(")")?;
+			self.reject_stop("a kind test")?;
+			Ok(Value::Is(operand, member))
+		} else if name == "record" {
 			let fields = self.arguments()?;
 			self.reject_stop("a record")?;
 			Ok(Value::Record(fields))

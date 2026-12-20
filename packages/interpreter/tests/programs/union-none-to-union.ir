@@ -1,0 +1,9 @@
+-- exit: 70
+-- stderr: internal error: none is outside Int53 | String (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int53? = none
+	local y: Int53 | String = x
+}

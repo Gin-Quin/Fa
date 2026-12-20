@@ -1,8 +1,6 @@
 //! The JavaScript the generator writes, as a tree: only what the output uses.
 
-use std::collections::HashMap;
-
-use fa_ir::{Builtin, Field, Float64, FunctionId, Label, LocalId, Place, Type};
+use fa_ir::{Builtin, Float64, FunctionId, Label, LocalId, Place, Record, Type};
 
 /// A function of the program, or the statements of the entry written at the top level.
 pub struct Function {
@@ -46,13 +44,13 @@ pub enum Statement {
 
 pub enum Expression {
 	Place(Place),
-	/// A copy of the record at `place`, for a receiver of the type `target`: it can be `none`
-	/// only when both can.
+	/// Copy the record alternatives that can reach the receiver of type `target`.
 	Copy {
 		place: Place,
 		target: Type,
 	},
-	Object(Vec<(String, Expression)>),
+	/// Keep the layout through folding so a copy can select fields by name.
+	Object(Type, Vec<Expression>),
 	Integer(i128),
 	Float64(Float64),
 	Boolean(bool),
@@ -60,6 +58,7 @@ pub enum Expression {
 	Undefined,
 	Not(Box<Expression>),
 	Negate(Box<Expression>),
+	TypeOf(Box<Expression>),
 	Binary {
 		operator: Operator,
 		left: Box<Expression>,
@@ -108,6 +107,7 @@ pub enum Callee {
 	Stop,
 	/// The global `String`, which converts without any effect.
 	String,
+	IsArray,
 	Floor,
 }
 
@@ -155,6 +155,17 @@ pub fn push_value(parts: &mut Vec<TemplatePart>, value: Expression) {
 	}
 }
 
+/// Only compatible record alternatives can reach the receiver. A folded
+/// conditional may still contain literals from branches the checker ruled out.
+pub fn copied_records<'a>(
+	source: &'a Type,
+	target: &'a Type,
+) -> impl Iterator<Item = (Record<'a>, Record<'a>)> {
+	source
+		.shared_records(target)
+		.filter(|(given, expected)| expected.value_type.accepts(given.value_type))
+}
+
 /// The value, copied for a receiver of the type `target` around each place it may give. An
 /// object is new, but a record that it holds may be a place: each is copied for its field. The
 /// left side of `??` keeps `none`, which tells `??` to give its right side.
@@ -164,19 +175,27 @@ fn copied(value: Expression, target: &Type) -> Expression {
 			place,
 			target: target.clone(),
 		},
-		Expression::Object(values) => {
-			let fields = target.fields().expect("copy into a record");
-			let mut values: HashMap<_, _> = values.into_iter().collect();
-			let copy = |field: &Field| {
-				let (name, value) = values.remove_entry(&field.name).expect("validated field");
-				let value = if field.value_type.fields().is_some() {
-					copied(value, &field.value_type)
-				} else {
-					value
-				};
-				(name, value)
+		Expression::Object(shape, mut values) => {
+			let Some((given, expected)) = copied_records(&shape, target).next() else {
+				return Expression::Object(shape, values);
 			};
-			Expression::Object(fields.iter().map(copy).collect())
+			let fields = expected
+				.fields
+				.iter()
+				.enumerate()
+				.map(|(index, field)| {
+					let position = field
+						.position_in(given.fields, index)
+						.expect("accepted field");
+					let value = std::mem::replace(&mut values[position], Expression::Undefined);
+					if field.value_type.records().next().is_some() {
+						copied(value, &field.value_type)
+					} else {
+						value
+					}
+				})
+				.collect();
+			Expression::Object(expected.value_type.clone(), fields)
 		}
 		Expression::Conditional {
 			condition,
@@ -216,6 +235,18 @@ pub fn push_text(parts: &mut Vec<TemplatePart>, text: &str) {
 }
 
 impl Expression {
+	pub fn conditional(
+		condition: Expression,
+		then_value: Expression,
+		else_value: Expression,
+	) -> Expression {
+		Expression::Conditional {
+			condition: Box::new(condition),
+			then_value: Box::new(then_value),
+			else_value: Box::new(else_value),
+		}
+	}
+
 	pub fn binary(operator: Operator, left: Expression, right: Expression) -> Expression {
 		Expression::Binary {
 			operator,
@@ -274,14 +305,16 @@ impl Expression {
 			| Expression::Boolean(_)
 			| Expression::String(_)
 			| Expression::Undefined => Vec::new(),
-			Expression::Not(operand) | Expression::Negate(operand) => vec![operand],
+			Expression::Not(operand)
+			| Expression::Negate(operand)
+			| Expression::TypeOf(operand) => vec![operand],
 			Expression::Binary { left, right, .. } => vec![left, right],
 			Expression::Conditional {
 				condition,
 				then_value,
 				else_value,
 			} => vec![condition, then_value, else_value],
-			Expression::Object(fields) => fields.iter().map(|(_, value)| value).collect(),
+			Expression::Object(_, fields) => fields.iter().collect(),
 			Expression::Call { arguments, .. } => arguments.iter().collect(),
 			Expression::Template(parts) => parts
 				.iter()
@@ -302,14 +335,16 @@ impl Expression {
 			| Expression::Boolean(_)
 			| Expression::String(_)
 			| Expression::Undefined => Vec::new(),
-			Expression::Not(operand) | Expression::Negate(operand) => vec![operand],
+			Expression::Not(operand)
+			| Expression::Negate(operand)
+			| Expression::TypeOf(operand) => vec![operand],
 			Expression::Binary { left, right, .. } => vec![left, right],
 			Expression::Conditional {
 				condition,
 				then_value,
 				else_value,
 			} => vec![condition, then_value, else_value],
-			Expression::Object(fields) => fields.iter_mut().map(|(_, value)| value).collect(),
+			Expression::Object(_, fields) => fields.iter_mut().collect(),
 			Expression::Call { arguments, .. } => arguments.iter_mut().collect(),
 			Expression::Template(parts) => parts
 				.iter_mut()
@@ -340,7 +375,7 @@ impl Expression {
 	pub fn is_seen_call(&self) -> bool {
 		match self {
 			Expression::Call { callee, .. } => match callee {
-				Callee::String | Callee::Floor => false,
+				Callee::String | Callee::IsArray | Callee::Floor => false,
 				Callee::Helper { helper, .. } => helper.checks_result(),
 				_ => true,
 			},

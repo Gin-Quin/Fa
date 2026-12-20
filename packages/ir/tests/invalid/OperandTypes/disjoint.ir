@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int53 | String = 1
+	local y: Boolean? = true
+	local z: Boolean = equal(x, y)
+}

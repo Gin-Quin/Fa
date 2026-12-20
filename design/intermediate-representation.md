@@ -81,7 +81,7 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | None | `None` | `none` only |
 | Record | `{ x: Int53, y: Int53 }` | One value per field, in order |
 | Tuple | `(Int53, String)` | A record whose fields are named by their positions `0`, `1`, … |
-| Optional | `T?`, as in `Int53?`, `Integer<0, 9>?`, `Float64?` | The values of `T` and `none`. `T` is an integer, `Float64`, `Boolean`, `String` or a record. |
+| Union | `Int53 \| String`, `Float64 \| { x: Int53 } \| None`, `Int53?` | The values of any one alternative |
 | Void | `Void` | None: only the result type of a function that returns nothing |
 | Never | `Never` | None: only the result type of a function that never returns. A call of it ends its path, as `return` and `stop` do. |
 
@@ -99,13 +99,26 @@ An object accepts another when each expected field finds a field of the same nam
 
 The rule applies to declarations, assignments of locals and fields, operands of `record`, arguments and results. A store keeps just the destination fields in their declared order. For example, storing `{ powers: String, name: String }` in `{ name: String }` keeps only `name`. The interpreter verifies the promises of the retained fields as it selects them. A broken promise reports the offending value and the expected field type.
 
-The rule for optionals applies at the same places. A `T` and a `none` go where a `T?` is expected. A `T?` goes where a `T`, another `T?` or `None` is expected: the checker proved what it holds, the validator trusts it, and the interpreter verifies it at each store, argument and result, where it verifies a range. A `none` that enters a type without `none`, or a value that enters `None`, is an internal error: `internal error: none is outside Int53 (function main of main.fa)`, `internal error: 5 is outside None (function main of main.fa)`, status 70. The inner types follow the rule of the integers, and a constant stays strict: `none` goes only where `None` or an optional is expected, and `10` does not go to `Integer<0, 9>?`.
+A **union** has at least two alternatives, one per kind, in this order.
 
-No operation wraps a value in an optional or takes it out: an optional is the value itself or `none`, in every engine. Scalar operations other than `equal`, `not_equal`, `to_text` and the console calls refuse an optional and `None`, so the lowering copies a narrowed optional into a local of its inner type first (`local %0: Int53 = x`), which is the store that the interpreter verifies.
+1. A number, either one integer range or `Float64`
+2. `Boolean`
+3. `String`
+4. A tuple
+5. An object
+6. `None`
+
+Each alternative has values and is itself a single type. `Type::union` flattens nested unions, orders the alternatives and returns a sole alternative directly. Repeated kinds stay visible for validation. The printer writes a pair ending in `None` as `T?` and every other union with ` | ` between alternatives. For example, `String | Int53?` prints as `Int53 | String | None`.
+
+**A union value is the value of its alternative.** No operation wraps or extracts it. A store is valid when some source alternative can go to some destination alternative, counting a plain type as its own sole alternative. This applies to every store described above, including the fields of a record. A constant must fit exactly. For example, neither `none` nor `10` can enter `Integer<0, 9> | String`.
+
+When a destination is narrower, the checker proved which alternative the value holds. The validator and generated code trust that proof. The interpreter verifies the actual value at each store, argument, result and path step, alongside the range checks. A broken proof gives status 70 and a message such as `internal error: "text" is outside Int53 (function main of main.fa)`.
+
+Scalar operations other than equality, `is`, `to_text` and the console calls require plain operands. The lowering first stores a narrowed value in a plain local, as in `local %0: Int53 = x`.
 
 ### 2.4 Operands and constants
 
-An operand is a constant or a **place**. A place is a local followed by a path of zero or more fields, as in `line`, `line.start` or `line.start.x`. Each step selects a field by position in a record. The text writes its name after a dot in an object, its position between brackets in a tuple: `pair[0]`, `line.ends[1].x` (`fa_ir::step`, which JavaScript writes alike). A step also selects a field of an optional record: the checker proved the record present, the validator trusts it, and the interpreter verifies it at each step, as it verifies a store (`internal error: none is outside { x: Int53 } (function main of main.fa)`).
+An operand is a constant or a **place**. A place is a local followed by a path of zero or more fields, as in `line`, `line.start` or `line.start.x`. Each step selects a field by position in a record. The text writes its name after a dot in an object, its position between brackets in a tuple: `pair[0]`, `line.ends[1].x` (`fa_ir::step`, which JavaScript writes alike). A step through a union selects the object alternative for `.x` and the tuple alternative for `[0]`. The positions in memory count all tuple items before all object fields, so these steps remain distinct. The [union rule](#23-types) applies to both reads and assignments.
 
 Reading a place copies its value, including all nested records. After `local second: { count: Int53 } = first`, assigning `second.count` leaves `first.count` unchanged and conversely. This holds for every store, including fields, operands of `record` and returned results. A function can read a record argument without copying it because it cannot assign through the parameter. A store from the parameter still copies. Level 3 adds the other ways to use a value: moving it and borrowing it.
 
@@ -115,7 +128,7 @@ Reading a place copies its value, including all nested records. After `local sec
 | Float | `2.0`, `0.1`, `1e21`, `-0.0`, `NaN`, `Infinity`, `-Infinity` | `Float64` |
 | Boolean | `true`, `false` | `Boolean` |
 | String | `"text"` | `String` |
-| None | `none` | `None`, or any optional |
+| None | `none` | `None` or any union containing it |
 
 A float constant stores the bits of a binary64 value. The two zeros are distinct constants. Every NaN has the same representation. A finite constant uses the shortest decimal digits that read back as the same value, with a decimal point or an exponent so the parser can distinguish it from an integer. The [text a program prints](#25-values) can differ.
 
@@ -136,13 +149,18 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Negate | `negate(a)` | An integer or a float | The kind of the operand |
 | To float | `to_float(a)` | An integer | Float64 |
 | Not | `not(a)` | A Boolean | Boolean |
-| Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Two scalars of the same kind or two compatible records, either operand optional or plain. Any value also compares with `none`. | Boolean |
+| Is | `is(value, String)` | A union operand and exactly one of its alternative types | Boolean |
+| Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Comparable alternatives as described below, or either operand of type `None` | Boolean |
 | Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers, two floats or two strings | Boolean |
 | Concatenate | `concatenate(a, b)` | Two strings | String |
-| To text | `to_text(a)` | Any type with values, including records and optionals | String |
+| To text | `to_text(a)` | Any type with values, including records and unions | String |
 | Call | `call name(a, b)` | The parameters of the function | Its result, which is neither `Void` nor `Never` |
 
-**A record takes its shape from the destination**, which can also be optional. Each operand fits its field as an argument fits a parameter. A constant must fit exactly. Build a nested record in its own local first.
+**A record takes its shape from the destination**, which must contain exactly one record alternative. If both an object and a tuple are possible, construct the record in a local of its own type first. Each operand fits its field as an argument fits a parameter. A constant must fit exactly. Build a nested record in its own local first.
+
+**`is` tests only the kind.** For `x: Int8 | String`, `is(x, Int8)` tests for a number. `is(x, Int53)` is invalid because the type must match an alternative exactly. No range or field check runs.
+
+**Unions compare by their shared kinds.** At least one kind must be shared, and every shared pair must compare under its usual rule. Two integer ranges compare, but an integer and a float cannot compare even when both unions also contain `String`. Two values are equal if they hold the same kind and their contents compare equal. Thus `Int53?` and `String?` can be equal only when both hold `none`. Either operand of type `None` can always compare with the other.
 
 **Integer arithmetic is exact.** `add`, `subtract`, `multiply`, `floor_divide`, `floor_remainder`, `power` and `negate` compute the mathematical result, then compare it with the range of the place that receives it. The operation says what happens outside the range.
 
@@ -167,7 +185,7 @@ The [checker](checker.md#512-integer-division-remainder-and-power) promises the 
 
 Two records are equal when all the selected fields are equal. The empty object compares equal to every present object. A NaN in a compared field makes a record unequal even to itself. An absent optional record compares like any other `none`.
 
-**To text** gives the decimal digits of an integer with a leading `-` when it is negative, `true` or `false` for a Boolean, the string itself for a string, and `none` for `none`. An optional gives the text of its value.
+**To text** gives the decimal digits of an integer with a leading `-` when it is negative, `true` or `false` for a Boolean, the string itself for a string, and `none` for `none`. A union gives the text of the alternative held, including the quotes for a string inside a record or tuple.
 
 A record prints the fields of the operand type in their declared order as `{ x = 1, y = 2 }`, or `{}` when empty. Each field uses its own printed form, including nested records. Inside a record a string has double quotes. A backslash, double quote, line feed, carriage return, tab and null character become `\\`, `\"`, `\n`, `\r`, `\t` and `\0` respectively. Every other character stays as it is. Thus `{ name = "none", point = { x = 1 }, label = none }` distinguishes a string from an absent value. A tuple prints its items in order between parentheses, separated by `, `, each as a field prints: `(1, "one", (2, none), { x = 3 })`.
 
@@ -216,6 +234,7 @@ statement  = "local" name ":" type [ "=" value ]
            | "return" [ operand ]
            | "stop" string "at" number ":" number
 value      = operand
+           | "is" "(" operand "," type ")"
            | "record" "(" [ operand { "," operand } ] ")"
            | operation "(" operand { "," operand } ")" [ overflow ]
            | "call" callee "(" [ operand { "," operand } ] ")"
@@ -224,7 +243,8 @@ place      = name { "." identifier | "[" number "]" }
 operand    = [ "@" ] place | integer | float | "true" | "false" | "none" | string
 float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infinity" | "-Infinity"
 exponent   = "e" [ "+" | "-" ] number
-type       = ( named_type | record_type | tuple_type ) { "?" }
+type       = alternative { "|" alternative }
+alternative = ( named_type | record_type | tuple_type ) { "?" }
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
 field      = identifier ":" type
@@ -316,17 +336,17 @@ The validator checks a program before any engine reads it. It reports every brok
 | `NoVoidLocal` | gives no local the type `Void` or `Never`, so no operand has them either. |
 | `ValidNames` | gives each function and each local a name of the [text form](#27-text-form) that is not a reserved word. |
 | `ValidRange` | gives each integer type a minimum that is not above its maximum, and keeps every bound and every integer constant between −2^63 and 2^63 − 1. |
-| `ValidOptional` | gives an optional the inner type `Integer`, `Float64`, `Boolean`, `String` or a record: no `T??`, no `None?`, no `Void?`. |
+| `ValidUnion` | gives a union at least two alternatives with values, each a single kind in strictly increasing [kind order](#23-types). This rejects nested unions in memory, repeated kinds (including `T??` and `None?`), `Void` and `Never`. |
 | `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct source identifiers, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). The same rules apply inside each field type. |
-| `ValidPath` | selects an existing field of a record, or of an optional record, at each step of a place. |
+| `ValidPath` | selects a field or item of an existing record alternative at every step. |
 | `ReadOnlyParameterFields` | never assigns a field through a parameter, at any depth. |
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local or its fields only after its declaration, inside the block that declares it. |
 | `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning a field reads the local. |
-| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Records also admit `to_text`. Arithmetic and ordering refuse records. |
-| `ResultType` | gives `record` exactly one argument per field, checked as for a call. It puts each value into a place of its type, or into a place the [rule of types](#23-types) accepts: an object with every expected field by name, a tuple of the same length with compatible items, an integer into any integer type, a `T` or a `none` into a `T?`, a `T?` into a `T` or `None`. A constant is in the range of its integer type, and `none` goes only to `None` or an optional. Float arithmetic and `to_float` require a `Float64` destination. Integer arithmetic requires an integer destination. Its [`or stop`](#25-values) governs whether the result needs a range check. |
+| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Records also admit `to_text`. Arithmetic and ordering refuse records. |
+| `ResultType` | checks each store by the [rule of types](#23-types). A `record` requires one record shape and one argument per field, checked as for a call. Float arithmetic and `to_float` require a `Float64` alternative. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values). |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on the integer arithmetic operations of [section 2.5](#25-values). |
-| `BooleanCondition` | tests a Boolean in each `if`, never an optional. |
+| `BooleanCondition` | tests a Boolean in each `if`, never a union. |
 | `KnownCallee` | calls functions that exist. |
 | `CallArguments` | gives each call the number and the types of arguments its callee takes. Both console calls accept every type with values. A function argument follows the [rule of types](#23-types), including an object with more fields. A constant must be inside its range. |
 | `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void` or `Never`. |
@@ -369,7 +389,7 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 1 | **Places** already cover locals and record fields on both sides of an assignment. Later steps select an array item or the value held by a union. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Object syntax, tuples, arrays, unions with a test of the member. Optionals are the first union, built with slice 8: `T` or `T?` is the normal form of a type, and the literal types and the unions of slices 13 and 14 go inside the `T`, so that `(A | B)?` stays one optional around one union. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
+| 1 | **Places** already cover locals and record fields on both sides of an assignment. Later steps select an array item. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Arrays, literal types, unions with several object alternatives and named unions. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
 | 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
@@ -411,12 +431,7 @@ Decided by Fable on 2026-12-20.
 
 Decided by Fable on 2026-12-20.
 
-- **A type is a tree.** `Type` holds `None` and `Optional(Box<Type>)`, and stops being `Copy`. A table of types with identifiers would make a type print only with its program, compare by identifier and give the text form an order to keep. A tree prints alone and two types are equal when they are written alike.
-- **Two types, one constant.** `None` has the only value `none`, and `T?` holds the values of `T` and `none`. `T` is an integer, `Float64`, `Boolean` or `String`: the language says that `T??` is `T?`, so the lowering writes it so and the validator refuses an optional of an optional (`ValidOptional`). Objects and arrays join the list with their slices.
-- **No operation wraps or unwraps.** An optional is its value or `none` in every engine, so going in and out of one is a store. The rule of the integers, which lets a proven value go to a narrower type at a store, an argument and a result, extends to `none`: one rule, one place to verify it in the interpreter. A `wrap` or an `unwrap` would be written by the lowering from the same types the validator reads and prove nothing, as `narrow` would have.
-- **Operations keep strict operands.** Arithmetic, order, `not`, `concatenate`, `to_float` and `if` refuse an optional, so no engine asks what `add(none, 1)` is. The lowering copies a narrowed optional into a local of its inner type, which is also the store that verifies the proof.
-- **`equal` and `not_equal` take optionals.** `x is none` is `equal(x, none)`: no operation is new, and JavaScript writes it `x === undefined`.
-- **The printed form of `none` is `none`**, through `to_text` and the console alike.
+`None` has the sole value `none`. The spelling `T?` is the [union](#unions) of `T` and `None`. The lowering keeps `equal(x, none)` for a comparison with the constant.
 
 ### Records
 
@@ -426,7 +441,7 @@ Decided by Fable on 2026-12-20.
 - **One constructor.** `record` takes the fields in destination order. Each argument is an operand, so the order of evaluation remains the order of statements.
 - **One place for reads and assignments.** `Operand::Place` and `Statement::Assign` use a local and a path of field positions. An empty path selects the local itself. Only a record admits a field step, optional or not. The place supplies the destination type, including the bounds for `or stop`.
 - **Ordinary records have value semantics.** The interpreter shares storage with `Rc` and uses `Rc::make_mut` along the written path. It counts the field slots of each allocation once. JavaScript [copies at the stores](javascript-output.md#record-copies) where a change could be seen, and [shares](javascript-output.md#record-sharing) elsewhere.
-- **A path crosses an optional record.** The rule of optionals says that a `T?` goes where a `T` is expected, on the word of the checker. A field step expects a record, so it follows the same rule, and the interpreter verifies the presence there. The other choice was a copy into a local of the inner type before each field: a read would cost JavaScript a second name, and an assignment a copy in and a copy back.
+- **A path can cross a union.** A copy before each step would give a read a second name and an assignment a copy in and a copy back.
 - **Parameters borrow.** A field assignment through a parameter must wait for the parameter modes and effects of level 3. Rebinding the parameter itself changes only that local.
 
 ### Record equality and printing
@@ -435,7 +450,7 @@ Decided by Fable on 2026-12-20.
 
 - **Equality follows the fields.** The validator uses the same traversal of names and types as a store. At each field it applies the equality rule, which also lets any value compare with `none`.
 - **One printed form for `to_text` and both consoles.** Records use Fa notation. Only strings inside records take quotes and the six [escapes](#25-values). The IR text form additionally escapes other control characters.
-- **The interpreter compares values and prints with the operand type.** After [projection](#structural-records) the values hold the compared fields in the same order. The console streams the text. For `to_text` the interpreter counts the bytes before allocating, since several fields can share one large string.
+- **The interpreter compares and prints records using the retained fields.** The console streams the text. For `to_text` the interpreter counts the bytes before allocating, since several fields can share one large string.
 
 ### Tuples
 
@@ -451,5 +466,13 @@ Decided by Fable on 2026-12-20.
 
 - **An object supplies every expected field by name.** The [rule of types](#23-types) applies recursively at every store, argument and result. A tuple keeps its length and its positions. A literal still gives `record` exactly one operand per destination field.
 - **The interpreter projects and verifies in one walk.** Equal field lists already have the right positions and verified values, so the record stays shared. Otherwise the interpreter selects the retained values by name in destination order and checks their ranges and presence. A path can keep using positions. The same projection serves as a parameter view while level 1 forbids writes through parameters.
-- **Equality uses one accepting type for the whole comparison.** The interpreter gives the other operand that shape before comparing values, without checking store promises. The direction cannot change from one field to the next.
+- **Equality uses the accepting record for each shared record kind.** The interpreter reads the corresponding fields by name without projecting either operand into a store. The direction cannot change from one field to the next.
 - **Printing follows the operand type.** The same narrowed value prints the same fields in the same order in both engines, even when [JavaScript shares a wider object](javascript-output.md#structural-records).
+
+### Unions
+
+Decided by Fable on 2026-12-20.
+
+- **One type tree, one constructor.** A type is a tree, so it prints alone and two types are equal when they are written alike: a table of types with identifiers would make a type print only with its program. The [kind order](#23-types) gives each union a single printed form. Each engine reads the same alternatives, including `None`.
+- **The value identifies the alternative.** An interpreter record keeps a reference to its field layout. The field names distinguish a tuple from an object. There is no union tag. Projection selects fields by name at a store, while a path selects its record by position.
+- **Only the kind test needs a new operation.** Existing stores carry proofs. Equality compares contents and printing follows the held value. Two object alternatives, literal types and named unions remain for later slices.

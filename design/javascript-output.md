@@ -55,7 +55,7 @@ Both stops write one line to standard error and exit with status 101. The handle
 | `name` | `name` |
 | `name.1` | `name$1` |
 | `%0`, `%entry` | `$0`, `$entry` |
-| A name that JavaScript reserves or refuses as a binding in strict code (`new`, `eval`, `arguments`, …), a global the output uses (`console`, `process`, `BigInt`, `String`, `Number`, `RangeError`) or should never hide (`undefined`, `NaN`, `Infinity`), a helper, or a local that has the name of a function of the program | The name followed by `$`, as many times as it takes to be free |
+| A name that JavaScript reserves or refuses as a binding in strict code (`new`, `eval`, `arguments`, …), a global the output uses (`console`, `process`, `BigInt`, `String`, `Number`, `Array`, `RangeError`) or should never hide (`undefined`, `NaN`, `Infinity`), a helper, or a local that has the name of a function of the program | The name followed by `$`, as many times as it takes to be free |
 
 No identifier of Fa contains `$`, so these names and the helpers never meet a source name. A local that has the name of a function is renamed because JavaScript hides the function in the whole block, the initializer of the local included.
 
@@ -86,7 +86,12 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Integer `negate` without check | `0 - a` |
 | Float `multiply`, `divide`, `negate` | `a * b`, `a / b`, `-a` |
 | `to_float` | `a` (every supported integer is already an exact number) |
-| `none`, a value of `T?` | `undefined`, the value itself: nothing is boxed. Record stores follow the same rule |
+| `none`, a union value | `undefined`, the value itself |
+| `is(value, String)`, `is(value, Int53)`, `is(value, Boolean)` | `typeof value === "string"`, `typeof value === "number"`, `typeof value === "boolean"` |
+| `is(value, None)` | `value === undefined` |
+| `is` on a tuple or an object | `typeof value === "object"` when only one record kind occurs. With both, see [unions](#unions) |
+| Copy of a union with an object and a string | `typeof value === "object" ? {...value} : value` |
+| Equality of unions with an object and a string | `typeof a === "object" ? typeof b === "object" && a.x === b.x : a === b` |
 | Float constant | The IR spelling, including `-0.0`, `NaN`, `Infinity` and `-Infinity` |
 | `add`, `subtract`, `multiply`, `negate` with `or stop` | `$add(a, b, "Integer", "main.fa:5:6")`, with the bounds appended for a narrower destination, and likewise `$subtract`, `$multiply`, `$negate` |
 | `equal`, `not_equal` on scalars or against `none` | `a === b`, `a !== b`, so `equal(x, none)` is `x === undefined` |
@@ -95,7 +100,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `less`, `less_or_equal`, `greater`, `greater_or_equal` | `a < b`, `a <= b`, `a > b`, `a >= b` |
 | `not` | `!a` |
 | `concatenate` | `a + b` |
-| `to_text` on scalars | `String(a)`; `a` for a string. An optional is first written `a ?? "none"`: see below |
+| `to_text` on scalars and scalar unions | `String(a)`, or `a` for a string. A possible `none` first gives `a ?? "none"` |
 | `to_text` or a console argument on a record | `` `{ x = ${point.x}, y = ${point.y} }` `` or `"{}"`, and `` `(${pair[0]}, ${$quote(pair[1])})` `` for a tuple |
 | `console.log`, `console.error` | `console.log(a, b)`, `console.error(a, b)`, or one template: see below |
 | An integer, a Boolean, a string constant | `42`, `-7`, `true`, `"text"` with the escapes of JavaScript. A null character before a digit is `\x00`, because strict code reads `\01` as an octal escape. |
@@ -124,9 +129,9 @@ match receiver {
 
 **A copy follows the receiver's type.** With the same record fields and types in the same order, a spread copies the scalar fields. With different record types the copy lists the receiver's fields by name in its order. Each nested record follows the same rule, as in `{start: {x: line.start.x}, end: {...line.end}}`. The [sharing rule](#record-sharing) also applies across types. Paths, comparisons and printed text use only the fields of the declared type, so the extra fields of a shared value stay invisible.
 
-**A copy of an optional record keeps `none` only when its receiver can be `none` too**: `point && {...point}`. Into a type without `none` the checker proved the record present, and the copy is `{...point}`. The same holds for each nested record, field by field.
+**A union copy follows the kinds that can cross the store.** A scalar passes through. Each record takes its usual copy under a kind test. When only a record and `None` can cross, `point && {...point}` preserves absence. When only the record can cross, the copy is `{...point}`. This applies recursively.
 
-**A record comparison reads each field of the accepting type in place.** The two paths use the same name even if the positions differ. Nested fields give paths such as `a.start.x`. An empty record contributes no test, so equality of two empty records gives `true` and inequality gives `false`. An optional adds a guard before the first field read. These tests compare two optional records with one field.
+**A record comparison reads each field of the accepting type in place.** The two paths use the same name even if the positions differ. Nested fields give paths such as `a.start.x`. An empty record contributes no test, so equality of two empty records gives `true` and inequality gives `false`. A union guards field reads by kind and compares scalars with `===` or `!==`. These tests compare two optional records with one field.
 
 ```js
 const same = a === undefined ? b === undefined : b !== undefined && a.x === b.x;
@@ -154,7 +159,7 @@ function $quote(text) {
 
 **A float console argument uses `String(value)`.** This gives [the printed form of the IR](intermediate-representation.md#25-values), including `0` for `-0.0`. A joined template already makes this conversion.
 
-**An optional scalar outside a record uses `x ?? "none"`** in `to_text`, a console argument or a template, before the conversion its inner type needs. So `to_text` of an `Int53?` is `String(x ?? "none")`, a console argument of a `Float64?` is `String(x ?? "none")`, the one of a `String?` is `x ?? "none"`, and a part of a template is `${x ?? "none"}`. The constant `none` is the text `"none"` there. The rule that joins console arguments counts an optional string as a string. JavaScript refuses `??` beside `&&` or `||` without parentheses, so the printer ranks `??` below `||`: each one is in parentheses inside the other.
+**A scalar union containing `None` outside a record uses `x ?? "none"`** in `to_text`, a console argument or a template, before the conversion its inner type needs. So `to_text` of an `Int53?` is `String(x ?? "none")`, a console argument of a `Float64?` is `String(x ?? "none")`, the one of a `String?` is `x ?? "none"`, and a part of a template is `${x ?? "none"}`. The constant `none` is the text `"none"` there. The rule that joins console arguments counts an optional string as a string. JavaScript refuses `??` beside `&&` or `||` without parentheses, so the printer ranks `??` below `||`: each one is in parentheses inside the other.
 
 **The console is the console of the host.** On a terminal, Bun and Node color the numbers and the Booleans that `console.log` receives, and what `console.error` writes. This is the presentation of the host, not a part of the program: the text of a program is what a pipe receives, and the tests run without colors.
 
@@ -244,7 +249,7 @@ Each rewrite works on the JavaScript tree and keeps the order in which the calls
 **Folding a temporary** replaces its single read by its value. The last declaration before a statement folds into it under the following conditions.
 
 - Its local is a temporary, read exactly once in the function and never assigned.
-- Its type contains no `None` leaf. A temporary of type `None` can link two unrelated optional types, even inside a record. Keeping it lets the copy read the right source type.
+- Its type contains no plain `None` leaf. Keeping that temporary preserves the source type for a later copy. A folded literal keeps its layout so the same copy rule applies to it and to a place, even in a branch that cannot reach the receiver.
 - When the read copies, the initializer is a call or has no visible effects. Selecting fields from a folded literal could otherwise omit a call or change the order of checks.
 - The read runs every time the statement runs. This excludes the right side of `&&`, `||` or `??`, either branch of a conditional and the test of a loop.
 - No call or check of the statement runs before that read.
@@ -356,3 +361,11 @@ Decided by Fable on 2026-12-20.
 - **One `try` around the entry for the limits of the engine**, written only for a program that repeats. A handler on the whole process (`uncaughtException`) would act on the host of a library, and a counter in every call would cost what the output must not pay. A straight program keeps its statements at the top level. The rule is syntactic and misses a repetition written out by hand: closing that hole means a `try` in every program.
 - **The helpers are written at the end of the module**, only the ones the program uses. A shared runtime module arrives with the modules of level 2.
 - **One template for a console call that JavaScript could format.** The other way, a helper that escapes `%`, would change the text of every such call and hide the arguments.
+
+### Unions
+
+Decided by Fable on 2026-12-20.
+
+- **Use JavaScript values directly.** A number, Boolean or string uses `typeof`. The value `undefined` identifies `None`. A tuple and an object both have type `"object"`, so when both occur, `Array.isArray(value)` selects the tuple. Its negation selects the object if those are the only alternatives. With scalars too the object test is `typeof value === "object" && !Array.isArray(value)`.
+- **Guard record operations by kind.** The [sharing rule](#record-sharing) still decides when to copy. Equality reads the accepting record's fields for each shared kind. A scalar uses strict equality, preserving the rules for NaN and both zeros.
+- **Use the selected value's text.** A scalar union gives `String(value)` in `to_text` or `${value}` in a template. A possible `none` gives `value ?? "none"`. Records use their usual templates. Inside a record, a string beside a number gives `typeof item === "string" ? $quote(item) : item`. Both consoles and `to_text` use the same branches.

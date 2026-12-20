@@ -1,0 +1,44 @@
+-- prints: 42 42 42
+-- prints: true false
+-- prints: false true
+-- prints: false true
+-- prints: true false
+-- prints: true false
+-- prints: %s %s { item = "%s" }
+-- prints: 0 0 { item = 0 }
+-- prints: none none { item = none }
+file "main.fa"
+entry main
+
+function pass(value: Int53 | String): Int53 | Boolean {
+	local narrow: Int53 = value
+	return narrow
+}
+
+function compare(a: Float64 | String | None, b: Float64 | Boolean | String | None): Void {
+	local same: Boolean = equal(a, b)
+	local different: Boolean = not_equal(a, b)
+	call console.log(same, different)
+}
+
+function print(value: Float64 | String | None): Void {
+	local text: String = to_text(value)
+	local box: { item: Float64 | String | None } = record(value)
+	call console.log(value, text, box)
+}
+
+function main(): Void {
+	local original: Int53 | Boolean = 42
+	local result: Int53 | Boolean = call pass(original)
+	local integer: Int53 = result
+	local wider: Int53 | String = integer
+	call console.log(original, result, wider)
+	call compare("a", "a")
+	call compare("0", 0.0)
+	call compare(NaN, NaN)
+	call compare(-0.0, 0.0)
+	call compare(none, none)
+	call print("%s")
+	call print(-0.0)
+	call print(none)
+}

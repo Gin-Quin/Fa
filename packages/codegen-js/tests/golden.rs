@@ -66,6 +66,11 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"tuple-sharing",
 		"tuple-equality",
 		"tuple-printing",
+		"union-kinds",
+		"union-scalars",
+		"union-records",
+		"union-views",
+		"union-fold",
 	] {
 		let file = format!("{name}.ir");
 		let path = levels

@@ -1,0 +1,9 @@
+-- exit: 70
+-- stderr: internal error: (1, 2, 3) is outside Boolean | (Int53, Int53) (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local value: Boolean | (Int53, Int53, Int53) = record(1, 2, 3)
+	local pair: Boolean | (Int53, Int53) = value
+}

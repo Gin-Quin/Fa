@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use fa_ir::{
-	BinaryOperator, Block, Call, Callee, Constant, FunctionId, LocalId, Location, Operand,
+	BinaryOperator, Block, Call, Callee, Constant, FunctionId, Kind, LocalId, Location, Operand,
 	Overflow, Place, Program, Range, Statement, Type, UnaryOperator, Value,
 };
 
@@ -121,7 +121,7 @@ struct Translator<'program> {
 	concatenates: bool,
 }
 
-impl Translator<'_> {
+impl<'program> Translator<'program> {
 	fn block(&mut self, block: &Block) -> Vec<tree::Statement> {
 		block
 			.statements
@@ -188,19 +188,26 @@ impl Translator<'_> {
 
 	fn value(&mut self, receiver: Receiver, target: &Type, value: &Value) -> Expression {
 		match value {
+			Value::Is(operand, member) => {
+				let Operand::Place(place) = operand else {
+					unreachable!("union operand")
+				};
+				test_kind(
+					place,
+					self.place_type(place),
+					member.kind().expect("validated alternative"),
+				)
+			}
 			Value::Use(operand) => self.store(receiver, target, operand),
 			Value::Record(arguments) => {
-				let fields = target.fields().expect("validated record");
-				Expression::Object(
-					fields
-						.iter()
-						.zip(arguments)
-						.map(|(field, operand)| {
-							let value = self.store(receiver, &field.value_type, operand);
-							(field.name.clone(), value)
-						})
-						.collect(),
-				)
+				let record = target.record().expect("validated record");
+				let fields = record
+					.fields
+					.iter()
+					.zip(arguments)
+					.map(|(field, operand)| self.store(receiver, &field.value_type, operand))
+					.collect();
+				Expression::Object(record.value_type.clone(), fields)
 			}
 			Value::Unary {
 				operator,
@@ -226,7 +233,7 @@ impl Translator<'_> {
 	) -> Expression {
 		let value = self.operand(operand);
 		match operator {
-			UnaryOperator::Negate if target.present() == Some(&Type::Float64) => {
+			UnaryOperator::Negate if target.alternatives().contains(&Type::Float64) => {
 				Expression::Negate(Box::new(value))
 			}
 			UnaryOperator::Negate => match overflow {
@@ -244,13 +251,15 @@ impl Translator<'_> {
 			UnaryOperator::ToText => {
 				let value_type = self.value_type(operand);
 				let shown = shown(value, &value_type, false);
-				match value_type.present() {
-					Some(Type::Record(_)) => {
-						self.concatenates |= contains_string(&value_type);
-						shown
-					}
-					Some(Type::String) | None => shown,
-					_ => to_text(shown),
+				self.concatenates |= value_type
+					.records()
+					.any(|record| contains_string(record.value_type));
+				if value_type.alternatives().iter().any(|member| {
+					matches!(member, Type::Integer(_) | Type::Float64 | Type::Boolean)
+				}) {
+					to_text(shown)
+				} else {
+					shown
 				}
 			}
 		}
@@ -298,7 +307,7 @@ impl Translator<'_> {
 			BinaryOperator::Add => Operator::Add,
 			BinaryOperator::Subtract => Operator::Subtract,
 			BinaryOperator::Divide => Operator::Divide,
-			BinaryOperator::Multiply if target.present() == Some(&Type::Float64) => {
+			BinaryOperator::Multiply if target.alternatives().contains(&Type::Float64) => {
 				Operator::Multiply
 			}
 			// Only integer products lose the sign of zero.
@@ -341,45 +350,70 @@ impl Translator<'_> {
 		};
 		let left_type = self.place_type(left_place);
 		let right_type = self.place_type(right_place);
-		let (Some(fields), Some(given)) = (left_type.fields(), right_type.fields()) else {
-			return Expression::binary(operator, left, right);
-		};
+		let scalar = left_type
+			.shared(right_type)
+			.any(|(member, _)| !matches!(member, Type::Record(_)));
+		let mut result = scalar.then(|| {
+			Expression::binary(
+				operator,
+				Expression::Place(left_place.clone()),
+				Expression::Place(right_place.clone()),
+			)
+		});
+		for (first, second) in left_type.shared_records(right_type) {
+			let (left, right) = if first.value_type.accepts_for_equality(second.value_type) {
+				((left_place, first), (right_place, second))
+			} else {
+				((right_place, second), (left_place, first))
+			};
+			result = Some(self.record_equality(operator, left, right, result));
+		}
+		result.unwrap_or_else(|| Expression::binary(operator, left, right))
+	}
 
-		if !left_type.accepts_for_equality(right_type) {
-			return self.equality(operator, right, left);
-		}
+	/// Read the accepting record's fields only after both kind tests succeed.
+	fn record_equality(
+		&self,
+		operator: Operator,
+		(left, first): (&Place, fa_ir::Record),
+		(right, second): (&Place, fa_ir::Record),
+		otherwise: Option<Expression>,
+	) -> Expression {
 		let equal = operator == Operator::Equal;
-		let guard = if equal {
-			Operator::NotEqual
-		} else {
-			Operator::Equal
-		};
+		let kind = first.kind();
 		let mut tests = Vec::new();
-		if right_type.has_none() {
-			tests.push(test_none(right_place, guard));
-		} else if left_type.has_none() {
-			tests.push(test_none(left_place, guard));
+		if otherwise.is_none() {
+			tests.extend(record_guard(left, self.place_type(left), kind, equal));
 		}
-		for (index, member) in fields.iter().enumerate() {
-			let position = member.position_in(given, index).expect("validated field");
+		if left != right {
+			tests.extend(record_guard(right, self.place_type(right), kind, equal));
+		}
+		for (index, member) in first.fields.iter().enumerate() {
+			let position = member
+				.position_in(second.fields, index)
+				.expect("validated field");
 			let test = self.equality(
 				operator,
-				field(left_place, index),
-				field(right_place, position),
+				field(left, first.offset + index),
+				field(right, second.offset + position),
 			);
 			if !matches!(test, Expression::Boolean(_)) {
 				tests.push(test);
 			}
 		}
-		let result = combine(tests, equal);
-		if left_type.has_none() && right_type.has_none() {
-			Expression::Conditional {
-				condition: Box::new(test_none(left_place, Operator::Equal)),
-				then_value: Box::new(test_none(right_place, operator)),
-				else_value: Box::new(result),
-			}
+		let compared = combine(tests, equal);
+		let Some(other) = otherwise else {
+			return compared;
+		};
+		let value_type = self.place_type(left);
+		if matches!(value_type.alternatives(), [_, Type::None]) {
+			Expression::conditional(
+				test_none(left, Operator::Equal),
+				test_none(right, operator),
+				compared,
+			)
 		} else {
-			result
+			Expression::conditional(test_kind(left, value_type, kind), compared, other)
 		}
 	}
 
@@ -434,7 +468,7 @@ impl Translator<'_> {
 	fn console_argument(&self, operand: &Operand) -> Expression {
 		let value_type = self.value_type(operand);
 		let shown = shown(self.operand(operand), &value_type, false);
-		if value_type.present() == Some(&Type::Float64) {
+		if value_type.alternatives().contains(&Type::Float64) {
 			to_text(shown)
 		} else {
 			shown
@@ -466,11 +500,11 @@ impl Translator<'_> {
 		Expression::Template(parts)
 	}
 
-	fn place_type(&self, place: &Place) -> &Type {
+	fn place_type(&self, place: &Place) -> &'program Type {
 		place.value_type(self.function).expect("validated place")
 	}
 
-	fn value_type(&self, operand: &Operand) -> Cow<'_, Type> {
+	fn value_type(&self, operand: &Operand) -> Cow<'program, Type> {
 		match operand {
 			Operand::Constant(constant) => Cow::Owned(constant.value_type()),
 			Operand::Place(place) => Cow::Borrowed(self.place_type(place)),
@@ -481,8 +515,9 @@ impl Translator<'_> {
 	/// either name. A call argument is never copied: the callee cannot change it.
 	fn store(&self, receiver: Receiver, target: &Type, operand: &Operand) -> Expression {
 		if let Operand::Place(place) = operand
-			&& target.fields().is_some()
-			&& self.place_type(place).fields().is_some()
+			&& tree::copied_records(self.place_type(place), target)
+				.next()
+				.is_some()
 			&& !self.shares(receiver, place.local)
 		{
 			return Expression::Copy {
@@ -542,6 +577,47 @@ fn field(place: &Place, index: usize) -> Expression {
 	Expression::Place(field)
 }
 
+fn record_guard(place: &Place, value_type: &Type, kind: Kind, equal: bool) -> Option<Expression> {
+	let test = match value_type.alternatives() {
+		[_] => return None,
+		[_, Type::None] => test_none(place, Operator::NotEqual),
+		_ => test_kind(place, value_type, kind),
+	};
+	Some(if equal { test } else { test.negated() })
+}
+
+pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Expression {
+	let value = || Expression::Place(place.clone());
+	let has = |kind| value_type.alternative(kind).is_some();
+	let array = || Expression::Call {
+		callee: tree::Callee::IsArray,
+		arguments: vec![value()],
+	};
+	let type_of = |name: &str| {
+		Expression::binary(
+			Operator::Equal,
+			Expression::TypeOf(Box::new(value())),
+			Expression::String(name.into()),
+		)
+	};
+	match kind {
+		Kind::Number => type_of("number"),
+		Kind::String => type_of("string"),
+		Kind::Boolean => type_of("boolean"),
+		Kind::None => test_none(place, Operator::Equal),
+		Kind::Tuple if has(Kind::Object) => array(),
+		Kind::Object if has(Kind::Tuple) => {
+			let object = array().negated();
+			if value_type.alternatives().len() == 2 {
+				object
+			} else {
+				Expression::binary(Operator::And, type_of("object"), object)
+			}
+		}
+		Kind::Tuple | Kind::Object => type_of("object"),
+	}
+}
+
 fn test_none(place: &Place, operator: Operator) -> Expression {
 	Expression::binary(
 		operator,
@@ -564,17 +640,16 @@ fn combine(mut tests: Vec<Expression>, equal: bool) -> Expression {
 }
 
 fn contains_string(value_type: &Type) -> bool {
-	match value_type.present() {
-		Some(Type::String) => true,
-		Some(Type::Record(fields)) => fields
+	value_type.alternatives().iter().any(|member| match member {
+		Type::String => true,
+		Type::Record(fields) => fields
 			.iter()
 			.any(|field| contains_string(&field.value_type)),
 		_ => false,
-	}
+	})
 }
 
-/// Templates already convert numbers and Booleans. A record and a quoted string
-/// need their own conversion, only on the path where the value is present.
+/// Only strings inside records and records themselves need a branch.
 fn shown(value: Expression, value_type: &Type, inside_record: bool) -> Expression {
 	let none = || Expression::String("none".into());
 	let place = match &value {
@@ -582,26 +657,44 @@ fn shown(value: Expression, value_type: &Type, inside_record: bool) -> Expressio
 		Expression::Place(place) => place,
 		_ => return value,
 	};
-	let text = match value_type.present() {
-		Some(Type::Record(fields)) => record_text(place, fields),
-		Some(Type::String) if inside_record => {
-			helper_call(Helper::Quote, vec![Expression::Place(place.clone())], false)
+	let plain = *value_type == Type::None
+		|| value_type.alternatives().iter().any(|member| match member {
+			Type::Record(_) | Type::None => false,
+			Type::String => !inside_record,
+			_ => true,
+		});
+	let mut result = plain.then(|| {
+		if value_type.has_none() {
+			Expression::binary(Operator::Coalesce, Expression::Place(place.clone()), none())
+		} else {
+			Expression::Place(place.clone())
 		}
-		_ if value_type.has_none() => return Expression::binary(Operator::Coalesce, value, none()),
-		_ => return value,
+	});
+	let mut branch = |kind, text| {
+		result = Some(match result.take() {
+			None => text,
+			Some(other) => Expression::conditional(test_kind(place, value_type, kind), text, other),
+		});
 	};
-	if value_type.has_none() {
-		Expression::Conditional {
-			condition: Box::new(test_none(place, Operator::Equal)),
-			then_value: Box::new(none()),
-			else_value: Box::new(text),
-		}
+	if inside_record && value_type.alternatives().contains(&Type::String) {
+		branch(
+			Kind::String,
+			helper_call(Helper::Quote, vec![Expression::Place(place.clone())], false),
+		);
+	}
+	for record in value_type.records() {
+		branch(record.kind(), record_text(place, record));
+	}
+	let text = result.unwrap_or_else(|| Expression::Place(place.clone()));
+	if !plain && value_type.has_none() {
+		Expression::conditional(test_none(place, Operator::Equal), none(), text)
 	} else {
 		text
 	}
 }
 
-fn record_text(place: &Place, fields: &[fa_ir::Field]) -> Expression {
+fn record_text(place: &Place, record: fa_ir::Record) -> Expression {
+	let fields = record.fields;
 	if fields.is_empty() {
 		return Expression::String("{}".into());
 	}
@@ -617,7 +710,11 @@ fn record_text(place: &Place, fields: &[fa_ir::Field]) -> Expression {
 		}
 		tree::push_value(
 			&mut parts,
-			shown(field(place, index), &member.value_type, true),
+			shown(
+				field(place, record.offset + index),
+				&member.value_type,
+				true,
+			),
 		);
 	}
 	tree::push_text(&mut parts, if tuple { ")" } else { " }" });

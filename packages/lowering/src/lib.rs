@@ -247,13 +247,12 @@ impl Builder<'_> {
 	/// The type of a place: the type of its local, then of each field it selects.
 	fn place_type(&self, place: &Place) -> &fa_ir::Type {
 		let local = &self.locals[place.local.0 as usize].value_type;
-		place
-			.path
-			.iter()
-			.fold(local, |current, &position| match current.fields() {
-				Some(fields) => &fields[position].value_type,
+		place.path.iter().fold(local, |current, &position| {
+			match current.field_step(position) {
+				Some((record, index)) => &record.fields[index].value_type,
 				_ => current,
-			})
+			}
+		})
 	}
 
 	/// The statements of a block, then its result: written to `destination`, or returned by the

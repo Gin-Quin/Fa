@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function compare(left: { a: { x: Int53 }?, b: { x: Int53, y: Int53 }? }, right: { a: { x: Int53, y: Int53 }?, b: { x: Int53 }? }): Boolean {
+	local same: Boolean = equal(left, right)
+	return same
+}
+
+function main(): Void {
+}

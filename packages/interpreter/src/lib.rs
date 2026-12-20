@@ -10,8 +10,8 @@ use std::rc::Rc;
 use std::thread;
 
 use fa_ir::{
-	BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Label, Location, Operand,
-	Overflow, Place, Program, Statement, Type, UnaryOperator, Value,
+	BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Kind, Label, Location,
+	Operand, Overflow, Place, Program, Statement, Type, UnaryOperator, Value,
 };
 
 const MAXIMUM_DEPTH: usize = 20_000;
@@ -150,21 +150,44 @@ impl<T> Drop for Metered<'_, T> {
 	}
 }
 
-impl<T: PartialEq> PartialEq for Metered<'_, T> {
-	fn eq(&self, other: &Self) -> bool {
-		self.value == other.value
-	}
-}
-
 /// A value while the program runs. A string is shared by its holders, never copied.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 enum Datum<'run> {
 	Integer(i128),
 	Float64(f64),
 	Boolean(bool),
 	Text(Rc<Metered<'run, String>>),
-	Record(Rc<Metered<'run, Vec<Datum<'run>>>>),
+	Record(&'run Type, Rc<Metered<'run, Vec<Datum<'run>>>>),
 	None,
+}
+
+impl PartialEq for Datum<'_> {
+	fn eq(&self, other: &Self) -> bool {
+		match (self, other) {
+			(Self::Integer(left), Self::Integer(right)) => left == right,
+			(Self::Float64(left), Self::Float64(right)) => left == right,
+			(Self::Boolean(left), Self::Boolean(right)) => left == right,
+			(Self::Text(left), Self::Text(right)) => left.value == right.value,
+			(Self::None, Self::None) => true,
+			(Self::Record(left, first), Self::Record(right, second))
+				if self.kind() == other.kind() =>
+			{
+				let (left, right, first, second) = if left.accepts_for_equality(right) {
+					(left, right, first, second)
+				} else {
+					(right, left, second, first)
+				};
+				let (Type::Record(fields), Type::Record(given)) = (left, right) else {
+					unreachable!()
+				};
+				fields.iter().enumerate().all(|(index, field)| {
+					let position = field.position_in(given, index).expect("validated field");
+					first.value[index] == second.value[position]
+				})
+			}
+			_ => false,
+		}
+	}
 }
 
 impl Display for Datum<'_> {
@@ -174,7 +197,7 @@ impl Display for Datum<'_> {
 			Datum::Float64(number) => formatter.write_str(&float_text(*number)),
 			Datum::Boolean(boolean) => boolean.fmt(formatter),
 			Datum::Text(text) => formatter.write_str(&text.value),
-			Datum::Record(_) => formatter.write_str("record"),
+			Datum::Record(..) => self.show(formatter),
 			Datum::None => formatter.write_str("none"),
 		}
 	}
@@ -229,11 +252,28 @@ impl fmt::Write for TextLength {
 }
 
 impl Datum<'_> {
-	fn show(&self, output: &mut fmt::Formatter, value_type: Option<&Type>) -> fmt::Result {
-		let Self::Record(record) = self else {
-			return self.fmt(output);
+	fn kind(&self) -> Kind {
+		match self {
+			Self::Integer(_) | Self::Float64(_) => Kind::Number,
+			Self::Boolean(_) => Kind::Boolean,
+			Self::Text(_) => Kind::String,
+			Self::Record(shape, _) => shape.kind().expect("record kind"),
+			Self::None => Kind::None,
+		}
+	}
+
+	/// Strings take quotes in records and diagnostics.
+	fn quoted(&self) -> impl Display {
+		fmt::from_fn(move |output| match self {
+			Self::Text(text) => fa_ir::quoted_string(&text.value).fmt(output),
+			other => other.fmt(output),
+		})
+	}
+
+	fn show(&self, output: &mut fmt::Formatter) -> fmt::Result {
+		let Self::Record(Type::Record(fields), record) = self else {
+			unreachable!()
 		};
-		let fields = value_type.and_then(Type::fields).expect("validated record");
 		if fields.is_empty() {
 			return output.write_str("{}");
 		}
@@ -246,10 +286,7 @@ impl Datum<'_> {
 			if !tuple {
 				write!(output, "{} = ", field.name)?;
 			}
-			match value {
-				Self::Text(text) => fa_ir::quoted_string(&text.value).fmt(output)?,
-				other => other.show(output, Some(&field.value_type))?,
-			}
+			value.quoted().fmt(output)?;
 		}
 		output.write_str(if tuple { ")" } else { " }" })
 	}
@@ -275,12 +312,6 @@ struct Frame<'run, 'writer> {
 	locals: Vec<Option<Datum<'run>>>,
 }
 
-#[derive(Clone, Copy)]
-enum Projection {
-	Store,
-	Equality,
-}
-
 enum Flow<'run> {
 	Completed,
 	Break(Label),
@@ -302,63 +333,49 @@ impl<'run> Frame<'run, '_> {
 		}
 	}
 
-	/// Read the types in the caller, report a broken promise in the callee.
-	fn verify_arguments(&mut self, caller: &Self, arguments: &[Operand]) -> Result<(), i32> {
-		for (index, (operand, parameter)) in
-			arguments.iter().zip(self.function.parameters()).enumerate()
-		{
+	fn verify_arguments(&mut self) -> Result<(), i32> {
+		for (index, parameter) in self.function.parameters().iter().enumerate() {
 			let value = self.locals[index].take().expect("assigned argument");
-			self.locals[index] = Some(self.project(
-				value,
-				caller.operand_type(operand),
-				&parameter.value_type,
-				Projection::Store,
-			)?);
+			self.locals[index] = Some(self.project(value, &parameter.value_type)?);
 		}
 		Ok(())
 	}
 
-	/// Give a record the field positions of its destination. A comparison makes no
-	/// promise about the ranges or the presence of the fields it compares.
-	fn project(
-		&self,
-		value: Datum<'run>,
-		source: Option<&Type>,
-		expected: &Type,
-		purpose: Projection,
-	) -> Result<Datum<'run>, i32> {
-		if let (Datum::Record(record), Some(given), Some(fields)) =
-			(&value, source.and_then(Type::fields), expected.fields())
-			&& given != fields
-		{
-			return self.record(fields.iter().enumerate().map(|(index, field)| {
-				let position = field.position_in(given, index).expect("validated field");
-				self.project(
-					record.value[position].clone(),
-					Some(&given[position].value_type),
-					&field.value_type,
-					purpose,
-				)
-			}));
-		}
-		if matches!(purpose, Projection::Store) {
-			self.verify(&value, expected)?;
+	/// Project by name and verify the retained fields. An unchanged record
+	/// already satisfies its type, since its fields were checked on entry.
+	fn project(&self, value: Datum<'run>, expected: &'run Type) -> Result<Datum<'run>, i32> {
+		let member = expected.alternative(value.kind());
+		match (&value, member) {
+			(
+				Datum::Record(source @ Type::Record(given), record),
+				Some(shape @ Type::Record(fields)),
+			) => {
+				if fields == given {
+					return Ok(value);
+				}
+				if !shape.accepts(source) {
+					return Err(self.outside(&value, expected));
+				}
+				return self.record(
+					shape,
+					fields.iter().enumerate().map(|(index, field)| {
+						let position = field.position_in(given, index).expect("accepted field");
+						self.project(record.value[position].clone(), &field.value_type)
+					}),
+				);
+			}
+			(Datum::Integer(number), Some(Type::Integer(range))) if range.contains(*number) => (),
+			(Datum::Float64(_), Some(Type::Float64))
+			| (Datum::Boolean(_), Some(Type::Boolean))
+			| (Datum::Text(_), Some(Type::String))
+			| (Datum::None, Some(Type::None)) => (),
+			_ => return Err(self.outside(&value, expected)),
 		}
 		Ok(value)
 	}
 
-	/// An unchanged record already satisfies its type. Its fields were checked on entry.
-	fn verify(&self, value: &Datum, expected: &Type) -> Result<(), i32> {
-		let fits = match (value, expected.present()) {
-			(Datum::None, _) => expected.has_none(),
-			(Datum::Integer(number), Some(Type::Integer(range))) => range.contains(*number),
-			(_, present) => present.is_some(),
-		};
-		if fits {
-			Ok(())
-		} else {
-			Err(self.internal_error(format_args!("{value} is outside {expected}")))
-		}
+	fn outside(&self, value: &Datum, expected: &Type) -> i32 {
+		self.internal_error(format_args!("{} is outside {expected}", value.quoted()))
 	}
 
 	fn internal_error(&self, reason: impl Display) -> i32 {
@@ -439,29 +456,34 @@ impl<'run> Frame<'run, '_> {
 		// The field already holds a value: reading it verifies the records of the path.
 		self.value(place)?;
 		let mut destination = self.locals[local].as_mut().expect("verified path");
-		for &index in &place.path {
-			let Datum::Record(record) = destination else {
+		let mut value_type = &self.function.locals[local].value_type;
+		for &position in &place.path {
+			let (shape, index) = value_type.field_step(position).expect("verified path");
+			let Datum::Record(_, record) = destination else {
 				unreachable!("verified path")
 			};
 			destination = &mut self.run.make_mut(record)?[index];
+			value_type = &shape.fields[index].value_type;
 		}
 		*destination = value;
 		Ok(())
 	}
 
-	/// The value of a place. A path crosses an optional record that the checker proved present,
-	/// and the interpreter verifies it at each step.
+	/// Verify the record alternative at every step, for reads and writes alike.
 	fn value(&self, place: &Place) -> Result<&Datum<'run>, i32> {
 		let local = place.local.index();
 		let mut value = self.locals[local].as_ref().expect("assigned before read");
 		let mut value_type = &self.function.locals[local].value_type;
-		for &index in &place.path {
-			let present = value_type.present().expect("validated path");
-			let (Datum::Record(record), Type::Record(fields)) = (value, present) else {
-				return Err(self.internal_error(format_args!("{value} is outside {present}")));
+		for &position in &place.path {
+			let (shape, index) = value_type.field_step(position).expect("validated path");
+			let Datum::Record(actual, record) = value else {
+				return Err(self.outside(value, shape.value_type));
 			};
+			if actual.kind() != shape.value_type.kind() {
+				return Err(self.outside(value, shape.value_type));
+			}
 			value = &record.value[index];
-			value_type = &fields[index].value_type;
+			value_type = &shape.fields[index].value_type;
 		}
 		Ok(value)
 	}
@@ -487,6 +509,7 @@ impl<'run> Frame<'run, '_> {
 
 	fn record(
 		&self,
+		shape: &'run Type,
 		values: impl ExactSizeIterator<Item = Result<Datum<'run>, i32>>,
 	) -> Result<Datum<'run>, i32> {
 		let bytes = values.len() * size_of::<Datum>();
@@ -494,48 +517,15 @@ impl<'run> Frame<'run, '_> {
 		for value in values {
 			fields.value.push(value?);
 		}
-		Ok(Datum::Record(Rc::new(fields)))
+		Ok(Datum::Record(shape, Rc::new(fields)))
 	}
 
-	fn operand_type(&self, operand: &Operand) -> Option<&Type> {
-		match operand {
-			Operand::Place(place) => place.value_type(self.function),
-			Operand::Constant(_) => None,
-		}
+	fn read_as(&self, operand: &Operand, target: &'run Type) -> Result<Datum<'run>, i32> {
+		self.project(self.read(operand)?, target)
 	}
 
-	fn read_as(&self, operand: &Operand, target: &Type) -> Result<Datum<'run>, i32> {
-		self.project(
-			self.read(operand)?,
-			self.operand_type(operand),
-			target,
-			Projection::Store,
-		)
-	}
-
-	fn equal(&self, left: &Operand, right: &Operand) -> Result<bool, i32> {
-		let (first, second) = (self.read(left)?, self.read(right)?);
-		if let (Some(left), Some(right)) = (self.operand_type(left), self.operand_type(right))
-			&& matches!((&first, &second), (Datum::Record(_), Datum::Record(_)))
-			&& left != right
-		{
-			return if left.accepts_for_equality(right) {
-				Ok(first == self.project(second, Some(right), left, Projection::Equality)?)
-			} else {
-				Ok(self.project(first, Some(left), right, Projection::Equality)? == second)
-			};
-		}
-		Ok(first == second)
-	}
-
-	fn shown(&self, value: &Datum, operand: &Operand) -> impl Display {
-		let value_type = self.operand_type(operand);
-		fmt::from_fn(move |output| value.show(output, value_type))
-	}
-
-	fn to_text(&self, value: &Datum, operand: &Operand) -> Result<Datum<'run>, i32> {
+	fn to_text(&self, shown: &Datum) -> Result<Datum<'run>, i32> {
 		use fmt::Write;
-		let shown = self.shown(value, operand);
 		let mut length = TextLength::default();
 		write!(length, "{shown}").map_err(|_| self.run.stop("out of memory"))?;
 		self.text(length.0, || {
@@ -545,7 +535,7 @@ impl<'run> Frame<'run, '_> {
 		})
 	}
 
-	fn call(&self, call: &Call) -> Result<Option<(Datum<'run>, &'run Type)>, i32> {
+	fn call(&self, call: &Call) -> Result<Option<Datum<'run>>, i32> {
 		let arguments = (call.arguments.iter())
 			.map(|operand| self.read(operand).map(Some))
 			.collect::<Result<Vec<_>, _>>()?;
@@ -559,15 +549,14 @@ impl<'run> Frame<'run, '_> {
 					function,
 					depth: self.depth,
 				};
-				frame.verify_arguments(self, &call.arguments)?;
-				Ok(frame.execute()?.map(|value| (value, &function.result)))
+				frame.verify_arguments()?;
+				frame.execute()
 			}
 			Callee::Builtin(destination) => {
 				let line = fmt::from_fn(|formatter| {
 					for (index, argument) in arguments.iter().flatten().enumerate() {
 						let separator = if index == 0 { "" } else { " " };
-						let shown = self.shown(argument, &call.arguments[index]);
-						write!(formatter, "{separator}{shown}")?;
+						write!(formatter, "{separator}{argument}")?;
 					}
 					Ok(())
 				});
@@ -577,25 +566,29 @@ impl<'run> Frame<'run, '_> {
 		}
 	}
 
-	fn evaluate(&self, target: &Type, value: &Value) -> Result<Datum<'run>, i32> {
+	fn evaluate(&self, target: &'run Type, value: &Value) -> Result<Datum<'run>, i32> {
 		use BinaryOperator::*;
 		use Datum::*;
 		use UnaryOperator::*;
 
 		Ok(match value {
+			Value::Is(operand, member) => {
+				Boolean(Some(self.read(operand)?.kind()) == member.kind())
+			}
 			Value::Use(operand) => self.read_as(operand, target)?,
 			Value::Record(operands) => {
-				let fields = target.fields().expect("validated record");
+				let shape = target.record().expect("validated record");
 				self.record(
+					shape.value_type,
 					operands
 						.iter()
-						.zip(fields)
+						.zip(shape.fields)
 						.map(|(operand, field)| self.read_as(operand, &field.value_type)),
 				)?
 			}
 			Value::Call(call) => {
-				let (value, source) = self.call(call)?.expect("call returns a value");
-				self.project(value, Some(source), target, Projection::Store)?
+				let value = self.call(call)?.expect("call returns a value");
+				self.project(value, target)?
 			}
 			Value::Unary {
 				operator,
@@ -607,7 +600,7 @@ impl<'run> Frame<'run, '_> {
 				(Not, Boolean(value)) => Boolean(!value),
 				(ToFloat, Integer(value)) => Float64(value as f64),
 				(ToText, text @ Text(_)) => text,
-				(ToText, value) => self.to_text(&value, operand)?,
+				(ToText, value) => self.to_text(&value)?,
 				_ => unreachable!("validated unary operation"),
 			},
 			Value::Binary {
@@ -616,13 +609,10 @@ impl<'run> Frame<'run, '_> {
 				right,
 				overflow,
 			} => {
-				match operator {
-					Equal => return Ok(Boolean(self.equal(left, right)?)),
-					NotEqual => return Ok(Boolean(!self.equal(left, right)?)),
-					_ => {}
-				}
 				let (left, right) = (self.read(left)?, self.read(right)?);
 				match (operator, left, right) {
+					(Equal, left, right) => Boolean(left == right),
+					(NotEqual, left, right) => Boolean(left != right),
 					(Less, left, right) => Boolean(left.compare(&right, Ordering::is_lt)),
 					(LessOrEqual, left, right) => Boolean(left.compare(&right, Ordering::is_le)),
 					(Greater, left, right) => Boolean(left.compare(&right, Ordering::is_gt)),
@@ -675,7 +665,7 @@ impl<'run> Frame<'run, '_> {
 	/// Without `or stop`, verify the result like any other value.
 	fn integer_result(
 		&self,
-		target: &Type,
+		target: &'run Type,
 		result: i128,
 		overflow: &Overflow,
 	) -> Result<Datum<'run>, i32> {
@@ -685,9 +675,7 @@ impl<'run> Frame<'run, '_> {
 		{
 			return Err(self.overflow(result, overflow));
 		}
-		let value = Datum::Integer(result);
-		self.verify(&value, target)?;
-		Ok(value)
+		self.project(Datum::Integer(result), target)
 	}
 
 	fn overflow(&self, result: impl Display, overflow: &Overflow) -> i32 {

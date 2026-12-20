@@ -1,0 +1,9 @@
+-- exit: 70
+-- stderr: internal error: 1 is outside { x: Int53 } (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int53 | { x: Int53 } = 1
+	call console.log(x.x)
+}

@@ -1,0 +1,67 @@
+-- prints: true false { x = 1 }
+-- prints: false true (2, 3)
+-- prints: true 1
+-- prints: false text
+-- prints: 1
+-- prints: value=1
+-- prints: { item = 1 }
+-- prints: abc
+-- prints: value=abc
+-- prints: { item = "abc" }
+-- prints: true { item = { x = 1 } } { item = { x = 2 } }
+-- prints: true true
+-- prints: false true
+file "main.fa"
+entry main
+
+function shape(value: (Int53, Int53) | { x: Int53 }): Void {
+	local object: Boolean = is(value, { x: Int53 })
+	local tuple: Boolean = is(value, (Int53, Int53))
+	call console.log(object, tuple, value)
+}
+
+function view(value: String | { x: Int53 }): Void {
+	local object: Boolean = is(value, { x: Int53 })
+	if object {
+		call console.log(object, value.x)
+	} else {
+		call console.log(object, value)
+	}
+}
+
+function print(value: Int53 | String): Void {
+	local text: String = to_text(value)
+	call console.log(text)
+	local %0: String = to_text(value)
+	local %1: String = concatenate("value=", %0)
+	call console.log(%1)
+	local box: { item: Int53 | String } = record(value)
+	call console.log(box)
+}
+
+function main(): Void {
+	local wide: { extra: Boolean, x: Int53 } = record(false, 1)
+	local pair: (Int53, Int53) = record(2, 3)
+	call shape(wide)
+	call shape(pair)
+	call view(wide)
+	call view("text")
+	call print(1)
+	call print("abc")
+	local box: { item: String | { extra: Boolean, x: Int53 } } = record(wide)
+	local copy: { item: String | { x: Int53 } } = box
+	local same: Boolean = equal(box, copy)
+	copy.item.x = 2
+	local narrow: { item: String | { x: Int53 } } = box
+	call console.log(same, narrow, copy)
+	local a: (Int53, Int53) | { x: Int53 } = pair
+	local b: (Int53, Int53) | { x: Int53 } = a
+	local equalPair: Boolean = equal(a, b)
+	b[0] = 4
+	local differentPair: Boolean = not_equal(a, b)
+	call console.log(equalPair, differentPair)
+	local number: Float64 | { x: Int53 } = NaN
+	local reflexive: Boolean = equal(number, number)
+	local isNumber: Boolean = is(number, Float64)
+	call console.log(reflexive, isNumber)
+}

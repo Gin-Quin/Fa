@@ -275,6 +275,7 @@ impl Printer<'_> {
 	fn value(&self, value: &Value) -> String {
 		match value {
 			Value::Use(operand) => self.operand(operand),
+			Value::Is(operand, member) => format!("is({}, {member})", self.operand(operand)),
 			Value::Record(fields) => format!("record({})", self.arguments(fields)),
 			Value::Call(call) => self.call(call),
 			Value::Unary {

@@ -1,0 +1,7 @@
+-- error: 6:19: unknown type "|"
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: String || Boolean
+}

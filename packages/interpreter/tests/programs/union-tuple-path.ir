@@ -1,0 +1,10 @@
+-- exit: 70
+-- stderr: internal error: (1, "x") is outside { x: Int53 } (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local pair: (Int53, String) = record(1, "x")
+	local x: (Int53, String) | { x: Int53 } = pair
+	x.x = 2
+}

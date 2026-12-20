@@ -52,6 +52,22 @@ fn only_error(program: &Program) -> Rule {
 	errors[0].rule
 }
 
+#[test]
+fn invalid_unions_built_in_memory() {
+	use fa_ir::Type;
+	for members in [
+		vec![],
+		vec![Type::Boolean],
+		vec![Type::String, Type::Boolean],
+		vec![Type::Boolean, Type::union([Type::String, Type::None])],
+	] {
+		let mut program =
+			parse("file \"main.fa\" entry main function main(): Void { local x: String }").unwrap();
+		program.functions[0].locals[0].value_type = Type::Union(members);
+		assert_eq!(only_error(&program), Rule::ValidUnion);
+	}
+}
+
 fn path_through_an_integer() -> Program {
 	let mut program = parse(include_str!("programs/forward-call.ir")).unwrap();
 	let Statement::Call(call) = &mut program.functions[0].body.statements[1] else {

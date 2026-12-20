@@ -1,0 +1,20 @@
+-- prints: { item = none }
+file "main.fa"
+entry main
+
+function show(flag: Boolean): Void {
+	local %0: { x: Int53 }?
+	if flag {
+		%0 = record(1)
+	} else {
+		%0 = none
+	}
+	local %1: { item: { x: Int53 }? } = record(%0)
+	local copy: { item: { y: Int53 }? } = %1
+	call console.log(copy)
+	copy.item = none
+}
+
+function main(): Void {
+	call show(false)
+}

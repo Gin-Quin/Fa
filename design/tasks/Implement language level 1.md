@@ -50,6 +50,7 @@ The level is too big for one step. Each slice below depends only on the ones bef
 | 12b | `when` on optionals and the `none` pattern | Nothing beyond `if` chains | Landed on 2026-12-20 ([section 5.17](../checker.md#517-when)) |
 | 12c | `is` takes every pattern that `when` takes: literals, ranges, alternatives, `none` | Nothing beyond comparisons | Done on 2026-12-20 ([section 5.17](../checker.md#517-when)): one function builds the test of a pattern for a branch of `when` and for `is` |
 | 13 | Literal types and anonymous unions | Union values by kind | |
+| 13c | Unions by kind in the IR and the engines | `Type::Union` and `is`, including paths through unions | Implemented on 2026-12-20 in the [IR and interpreter](../intermediate-representation.md#unions) and [JavaScript](../javascript-output.md#unions). Checker and source lowering follow separately |
 | 14 | Named unions | Tagged unions | |
 | 15 | Errors, part 1: `throw`, `throws`, `try`, `catch`, `do … catch` | Failure: handler blocks, exit 1 | |
 | 16 | Errors, part 2: built-in errors, unproven `//` `%%` `**`, narrowing conversions | Operations that throw | |

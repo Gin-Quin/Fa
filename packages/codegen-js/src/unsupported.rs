@@ -115,7 +115,9 @@ fn collect_operands<'program>(block: &'program Block, operands: &mut Vec<&'progr
 
 fn value_operands<'program>(value: &'program Value, operands: &mut Vec<&'program Operand>) {
 	match value {
-		Value::Use(operand) | Value::Unary { operand, .. } => operands.push(operand),
+		Value::Use(operand) | Value::Is(operand, _) | Value::Unary { operand, .. } => {
+			operands.push(operand)
+		}
 		Value::Binary { left, right, .. } => operands.extend([left, right]),
 		Value::Record(fields) => operands.extend(fields),
 		Value::Call(call) => operands.extend(&call.arguments),

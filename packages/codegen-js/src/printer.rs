@@ -3,9 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use fa_ir::{
-	Builtin, FunctionId, Label, LocalId, Place, Program, Type, field_names, is_tuple, step,
-};
+use fa_ir::{Builtin, FunctionId, Label, LocalId, Place, Program, Type, field_names, is_tuple};
 
 use crate::helpers;
 use crate::names::Names;
@@ -258,30 +256,22 @@ impl Printer<'_> {
 	fn expression(&mut self, expression: &Expression, minimum: u8) -> String {
 		let (text, precedence) = match expression {
 			Expression::Place(place) => (self.place(place), PRIMARY),
-			Expression::Copy { place, target } => {
-				let source = place
-					.value_type(self.program.function(self.function))
-					.expect("validated place");
-				let text = copy_record(&self.place(place), source, target);
-				let precedence = if may_be_none(source, target) {
-					AND
-				} else {
-					PRIMARY
-				};
-				(text, precedence)
-			}
-			Expression::Object(fields) if is_tuple(fields.iter().map(|(name, _)| name)) => {
+			Expression::Copy { place, target } => self.copy(place, target),
+			Expression::Object(shape, fields) if shape.kind() == Some(fa_ir::Kind::Tuple) => {
 				let items: Vec<_> = fields
 					.iter()
-					.map(|(_, value)| self.expression(value, CONDITIONAL))
+					.map(|value| self.expression(value, CONDITIONAL))
 					.collect();
 				(format!("[{}]", items.join(", ")), PRIMARY)
 			}
-			Expression::Object(fields) => {
+			Expression::Object(shape, values) => {
+				let fields = shape.record().expect("record literal").fields;
 				// `{name}` when the value is the local of that name, which only a computed key
 				// `["__proto__"]` cannot be.
 				let fields: Vec<_> = fields
 					.iter()
+					.map(|field| &field.name)
+					.zip(values)
 					.map(|(name, value)| match value {
 						Expression::Place(place)
 							if place.path.is_empty()
@@ -305,6 +295,9 @@ impl Printer<'_> {
 			Expression::String(text) => (quoted(text), PRIMARY),
 			Expression::Undefined => ("undefined".into(), PRIMARY),
 			// A nested minus must print as -(-x), never --x.
+			Expression::TypeOf(operand) => {
+				(format!("typeof {}", self.expression(operand, UNARY)), UNARY)
+			}
 			Expression::Negate(operand) => {
 				(format!("-{}", self.expression(operand, PRIMARY)), UNARY)
 			}
@@ -372,6 +365,7 @@ impl Printer<'_> {
 				"$stop"
 			}
 			Callee::String => "String",
+			Callee::IsArray => "Array.isArray",
 			Callee::Floor => "Math.floor",
 		};
 		let arguments: Vec<String> = arguments
@@ -401,61 +395,77 @@ impl Printer<'_> {
 		text.push('`');
 		text
 	}
-}
 
-/// A spread copies scalar fields of the same record type. A different type lists the
-/// receiver's fields, as does a tuple with nested copies that a spread cannot override.
-fn copy_record(source: &str, source_type: &Type, target: &Type) -> String {
-	// A value of the type `None` is `undefined`: there is nothing to copy.
-	let Some(source_fields) = source_type.fields() else {
-		return source.to_string();
-	};
-	let fields = target.fields().expect("copy into a record");
-	let tuple = is_tuple(field_names(fields));
-	let is_record = |field: &fa_ir::Field| field.value_type.fields().is_some();
-	let spread = fields == source_fields && !(tuple && fields.iter().any(is_record));
-	let mut entries = Vec::new();
-	if spread {
-		entries.push(format!("...{source}"));
-	}
-	for (index, field) in fields.iter().enumerate() {
-		if spread && !is_record(field) {
-			continue;
+	fn copy(&mut self, place: &Place, target: &Type) -> (String, u8) {
+		let source_type = place
+			.value_type(self.program.function(self.function))
+			.expect("validated place");
+		let source = self.place(place);
+		let mut scalar = source_type
+			.shared(target)
+			.filter(|(member, _)| !matches!(member, Type::Record(_)));
+		let first = scalar.next();
+		let only_none = matches!(first, Some((Type::None, _))) && scalar.next().is_none();
+		let mut result = first.map(|_| (source.clone(), PRIMARY));
+		for (given, expected) in crate::tree::copied_records(source_type, target) {
+			let copy = self.copy_record(place, given, expected);
+			result = Some(match result {
+				None => (copy, PRIMARY),
+				Some((_, PRIMARY)) if only_none => (format!("{source} && {copy}"), AND),
+				Some((other, _)) => {
+					let test = crate::translate::test_kind(place, source_type, given.kind());
+					let condition = self.expression(&test, OR);
+					(format!("{condition} ? {copy} : {other}"), CONDITIONAL)
+				}
+			});
 		}
-		let path = format!("{source}{}", step(fields, index));
-		let value = if is_record(field) {
+		result.unwrap_or((source, PRIMARY))
+	}
+
+	/// Spread equal fields unless a tuple needs nested copies.
+	fn copy_record(
+		&mut self,
+		place: &Place,
+		given: fa_ir::Record,
+		expected: fa_ir::Record,
+	) -> String {
+		let source = self.place(place);
+		let fields = expected.fields;
+		let source_fields = given.fields;
+		let tuple = is_tuple(field_names(fields));
+		let is_record = |field: &fa_ir::Field| field.value_type.records().next().is_some();
+		let spread = fields == source_fields && !(tuple && fields.iter().any(is_record));
+		let mut entries = Vec::new();
+		if spread {
+			entries.push(format!("...{source}"));
+		}
+		for (index, field) in fields.iter().enumerate() {
+			if spread && !is_record(field) {
+				continue;
+			}
 			let position = field
 				.position_in(source_fields, index)
 				.expect("validated field");
-			copy_record(
-				&path,
-				&source_fields[position].value_type,
-				&field.value_type,
-			)
+			let mut path = place.clone();
+			path.path.push(given.offset + position);
+			let value = if is_record(field) {
+				self.copy(&path, &field.value_type).0
+			} else {
+				self.place(&path)
+			};
+			entries.push(if tuple {
+				value
+			} else {
+				property(&field.name, value)
+			});
+		}
+		let entries = entries.join(", ");
+		if tuple {
+			format!("[{entries}]")
 		} else {
-			path
-		};
-		entries.push(if tuple {
-			value
-		} else {
-			property(&field.name, value)
-		});
+			format!("{{{entries}}}")
+		}
 	}
-	let entries = entries.join(", ");
-	let copy = if tuple {
-		format!("[{entries}]")
-	} else {
-		format!("{{{entries}}}")
-	};
-	if may_be_none(source_type, target) {
-		format!("{source} && {copy}")
-	} else {
-		copy
-	}
-}
-
-fn may_be_none(source: &Type, target: &Type) -> bool {
-	source.has_none() && target.has_none()
 }
 
 fn property(name: &str, value: String) -> String {

@@ -119,11 +119,26 @@ impl Validator<'_, '_> {
 
 	pub(super) fn value(&mut self, value: &Value, target: Option<Type>) {
 		let result = match value {
+			Value::Is(operand, member) => {
+				self.written_type(member);
+				if let Some(given) = self.operand(operand)
+					&& !matches!(&given, Type::Union(types) if types.contains(member))
+				{
+					self.report(
+						Rule::OperandTypes,
+						format!("{member} is not an alternative of {given}"),
+					);
+				}
+				Some(Type::Boolean)
+			}
 			Value::Record(arguments) => {
-				if let Some(Type::Record(fields)) = target.as_ref().and_then(Type::present) {
+				if let Some(record) = target.as_ref().and_then(Type::record) {
 					self.arguments(
 						arguments,
-						fields.iter().map(|field| (&field.name, &field.value_type)),
+						record
+							.fields
+							.iter()
+							.map(|field| (&field.name, &field.value_type)),
 						Rule::ResultType,
 					);
 				} else {
@@ -282,7 +297,7 @@ enum Output {
 /// integer constant must be inside the range of the integers expected; any other value follows
 /// `Type::accepts`.
 fn fits(expected: &Type, given: &Type, operand: Option<&Operand>) -> bool {
-	match (expected.present(), operand) {
+	match (expected.alternative(Kind::Number), operand) {
 		(Some(Type::Integer(range)), Some(Operand::Constant(Constant::Integer(value)))) => {
 			range.contains(*value)
 		}

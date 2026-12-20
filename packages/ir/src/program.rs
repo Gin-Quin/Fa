@@ -149,6 +149,20 @@ pub enum Kind {
 	None,
 }
 
+/// A record alternative and the start of its fields in a path.
+#[derive(Clone, Copy)]
+pub struct Record<'a> {
+	pub value_type: &'a Type,
+	pub fields: &'a [Field],
+	pub offset: usize,
+}
+
+impl Record<'_> {
+	pub fn kind(self) -> Kind {
+		self.value_type.kind().expect("record kind")
+	}
+}
+
 impl Type {
 	pub fn kind(&self) -> Option<Kind> {
 		Some(match self {
@@ -202,59 +216,106 @@ impl Type {
 		self.alternatives().contains(&Type::None)
 	}
 
-	pub fn present(&self) -> Option<&Type> {
+	pub fn alternative(&self, kind: Kind) -> Option<&Type> {
 		self.alternatives()
 			.iter()
-			.find(|member| **member != Type::None)
+			.find(|member| member.kind() == Some(kind))
 	}
 
-	/// The fields of a record or optional record, including the items of a tuple.
-	pub fn fields(&self) -> Option<&[Field]> {
-		match self.present() {
-			Some(Type::Record(fields)) => Some(fields),
-			_ => None,
-		}
+	/// A path numbers all the fields in alternative order. When both records occur,
+	/// tuple items come first, so [0] and .x can never select the same position.
+	pub fn records(&self) -> impl Iterator<Item = Record<'_>> {
+		let mut offset = 0;
+		self.alternatives().iter().filter_map(move |member| {
+			let Type::Record(fields) = member else {
+				return None;
+			};
+			let start = offset;
+			offset += fields.len();
+			Some(Record {
+				value_type: member,
+				fields,
+				offset: start,
+			})
+		})
 	}
 
-	/// Whether a value of the type `source` goes where `self` is expected. Any two integer
-	/// types agree. Each expected field must be given by name. An optional may narrow to its
-	/// inner type or to `None`, and `none` can go wherever the type allows it.
-	///
-	/// When the expected type is narrower (a smaller range, no `none`, only `none`), the checker
-	/// proved that the value is inside it, and the interpreter verifies it. A constant is exact
-	/// and is checked against the range instead.
+	/// A record literal takes its shape from an unambiguous destination.
+	pub fn record(&self) -> Option<Record<'_>> {
+		let mut records = self.records();
+		let first = records.next()?;
+		records.next().is_none().then_some(first)
+	}
+
+	pub fn field_step(&self, position: usize) -> Option<(Record<'_>, usize)> {
+		self.records().find_map(|record| {
+			let index = position.checked_sub(record.offset)?;
+			(index < record.fields.len()).then_some((record, index))
+		})
+	}
+
+	/// Pairs of alternatives of the same kind, including different numeric types.
+	pub fn shared<'a>(&'a self, other: &'a Type) -> impl Iterator<Item = (&'a Type, &'a Type)> {
+		self.alternatives()
+			.iter()
+			.filter_map(move |member| Some((member, other.alternative(member.kind()?)?)))
+	}
+
+	pub fn shared_records<'a>(
+		&'a self,
+		other: &'a Type,
+	) -> impl Iterator<Item = (Record<'a>, Record<'a>)> {
+		self.records().filter_map(move |record| {
+			let other = other
+				.records()
+				.find(|candidate| candidate.kind() == record.kind())?;
+			Some((record, other))
+		})
+	}
+
+	/// A store can narrow to any compatible alternative on the checker's proof.
 	pub fn accepts(&self, source: &Type) -> bool {
-		self.compatible(source, Type::has_none)
+		self == source
+			|| self
+				.shared(source)
+				.any(|(expected, given)| expected.compatible(given, Type::accepts))
 	}
 
+	/// Each shared kind can choose its own accepting record.
 	pub(crate) fn comparable(&self, other: &Type) -> bool {
-		self.accepts_for_equality(other) || other.accepts_for_equality(self)
+		self.compare_alternatives(other, |left, right| {
+			left.accepts_for_equality(right) || right.accepts_for_equality(left)
+		})
 	}
 
-	/// Whether equality can use the fields of this type: what `accepts` allows, and
-	/// `none` beside any value, including inside a record.
+	/// A record comparison follows one direction through all of its fields.
 	pub fn accepts_for_equality(&self, other: &Type) -> bool {
-		self.compatible(other, |_| true)
+		self.compare_alternatives(other, |left, right| {
+			left.compatible(right, Type::accepts_for_equality)
+		})
 	}
 
-	fn compatible(&self, other: &Type, allows_none: fn(&Type) -> bool) -> bool {
-		match (self.present(), other.present()) {
-			(Some(Type::Integer(_)), Some(Type::Integer(_))) => true,
-			(Some(Type::Record(expected)), Some(Type::Record(given))) => {
-				let tuple = is_tuple(field_names(expected));
-				tuple == is_tuple(field_names(given))
-					&& (!tuple || expected.len() == given.len())
+	fn compare_alternatives(&self, other: &Type, compare: fn(&Type, &Type) -> bool) -> bool {
+		if *self == Type::None || *other == Type::None {
+			return true;
+		}
+		let mut shared = self.shared(other).peekable();
+		shared.peek().is_some() && shared.all(|(left, right)| compare(left, right))
+	}
+
+	/// Compare two alternatives of the same kind.
+	fn compatible(&self, other: &Type, accepts: fn(&Type, &Type) -> bool) -> bool {
+		match (self, other) {
+			(Type::Integer(_), Type::Integer(_)) => true,
+			(Type::Record(expected), Type::Record(given)) => {
+				(!is_tuple(field_names(expected)) || expected.len() == given.len())
 					&& expected.iter().enumerate().all(|(index, field)| {
 						field.position_in(given, index).is_some_and(|position| {
-							field
-								.value_type
-								.compatible(&given[position].value_type, allows_none)
+							accepts(&field.value_type, &given[position].value_type)
 						})
 					})
 			}
-			(Some(expected), Some(given)) => expected == given,
-			(None, _) => allows_none(other),
-			(_, None) => allows_none(self),
+			_ => self == other,
 		}
 	}
 }
@@ -303,8 +364,7 @@ impl Range {
 	}
 }
 
-/// A local followed by zero or more field positions. A step selects a field of a record, or of
-/// an optional record that the checker proved present: the interpreter verifies it there.
+/// A local followed by field positions, resolved by [Type::field_step].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
 	pub local: LocalId,
@@ -344,8 +404,9 @@ impl Place {
 	) -> Option<&'a Type> {
 		let mut current = &function.locals.get(self.local.index())?.value_type;
 		for &index in &self.path {
-			let fields = current.fields()?;
-			let field = fields.get(index)?;
+			let (record, index) = current.field_step(index)?;
+			let fields = record.fields;
+			let field = &fields[index];
 			visit(fields, index);
 			current = &field.value_type;
 		}
@@ -400,6 +461,7 @@ impl Float64 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
 	Use(Operand),
+	Is(Operand, Type),
 	Record(Vec<Operand>),
 	Unary {
 		operator: UnaryOperator,

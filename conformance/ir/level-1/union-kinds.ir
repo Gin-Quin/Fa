@@ -1,0 +1,29 @@
+-- prints: true false false false false false
+-- prints: false true false false false false
+-- prints: false false true false false false
+-- prints: false false false true false false
+-- prints: false false false false true false
+-- prints: false false false false false true
+file "main.fa"
+entry main
+
+function inspect(value: Int53 | Boolean | String | (String, Int53) | { x: Int53 } | None): Void {
+	local number: Boolean = is(value, Int53)
+	local flag: Boolean = is(value, Boolean)
+	local text: Boolean = is(value, String)
+	local pair: Boolean = is(value, (String, Int53))
+	local point: Boolean = is(value, { x: Int53 })
+	local absent: Boolean = is(value, None)
+	call console.log(number, flag, text, pair, point, absent)
+}
+
+function main(): Void {
+	local pair: (String, Int53) = record("a", 1)
+	local point: { x: Int53 } = record(1)
+	call inspect(0)
+	call inspect(false)
+	call inspect("")
+	call inspect(pair)
+	call inspect(point)
+	call inspect(none)
+}

@@ -1,0 +1,23 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int53 | String = 1
+	local y: Int53 = x
+	local z: Int53 | String | None = y
+	local maybe: Int53? = z
+	local other: Float64 | { x: Int53 } | None = none
+	local value: Int53 | Boolean | String | (String, Int53) | { x: Int53 } | None = x
+	local number: Boolean = is(value, Int53)
+	local boolean: Boolean = is(value, Boolean)
+	local text: Boolean = is(value, String)
+	local tuple: Boolean = is(value, (String, Int53))
+	local object: Boolean = is(value, { x: Int53 })
+	local absent: Boolean = is(value, None)
+	if object {
+		value.x = 2
+	}
+	if tuple {
+		call console.log(value[0])
+	}
+}

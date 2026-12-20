@@ -25,14 +25,15 @@ pub fn present(function: &fa_ir::Function, tree: Function) -> Function {
 	}
 }
 
-/// A temporary of type `None` can stand between unrelated optional types. Keep it
-/// so a later copy still sees the type that the destination accepts, even in a field.
+/// Keep a plain None leaf visible to a later copy, even inside a record.
 fn can_fold(value_type: &Type) -> bool {
-	match value_type.present() {
-		None => false,
-		Some(Type::Record(fields)) => fields.iter().all(|field| can_fold(&field.value_type)),
-		_ => true,
-	}
+	*value_type != Type::None
+		&& value_type.records().all(|record| {
+			record
+				.fields
+				.iter()
+				.all(|field| can_fold(&field.value_type))
+		})
 }
 
 /// The presentation of one function, with the reads and the assignments of each local. Every

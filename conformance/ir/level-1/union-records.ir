@@ -1,0 +1,55 @@
+-- prints: true false 1
+-- prints: { x = 1 } { x = 7 } { item = { x = 7 } }
+-- prints: false true a
+-- prints: ("a", 2) ("b", 2) { item = ("b", 2) }
+-- prints: false false
+-- prints: x x { item = "x" }
+-- prints: false false
+-- prints: none none { item = none }
+-- prints: true false
+-- prints: true false
+-- prints: false true
+-- prints: true false
+file "main.fa"
+entry main
+
+function edit(value: String | (String, Int53) | { x: Int53 } | None): Void {
+	local copy: String | (String, Int53) | { x: Int53 } | None = value
+	local point: Boolean = is(copy, { x: Int53 })
+	local pair: Boolean = is(copy, (String, Int53))
+	if point {
+		call console.log(point, pair, copy.x)
+		copy.x = 7
+	} else {
+		if pair {
+			call console.log(point, pair, copy[0])
+			copy[0] = "b"
+		} else {
+			call console.log(point, pair)
+		}
+	}
+	local text: String = to_text(copy)
+	local box: { item: String | (String, Int53) | { x: Int53 } | None } = record(copy)
+	call console.log(value, text, box)
+}
+
+function compare(a: String | (String, Int53) | { x: Int53 }, b: String | (String, Int53) | { extra: Boolean, x: Int53 }): Void {
+	local same: Boolean = equal(a, b)
+	local different: Boolean = not_equal(a, b)
+	call console.log(same, different)
+}
+
+function main(): Void {
+	local point: Boolean | { extra: Boolean, x: Int53 } = record(true, 1)
+	local pair: String | (String, Int53) = record("a", 2)
+	local other: String | (String, Int53) = record("a", 2)
+	local plain: String | { x: Int53 } = point
+	call edit(point)
+	call edit(pair)
+	call edit("x")
+	call edit(none)
+	call compare(plain, point)
+	call compare(pair, other)
+	call compare(pair, point)
+	call compare("a", "a")
+}

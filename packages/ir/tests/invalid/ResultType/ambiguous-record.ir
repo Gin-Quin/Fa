@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: (Int53, Int53) | { x: Int53, y: Int53 } = record(1, 2)
+}

@@ -138,6 +138,7 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 | Break | `break @0` | Leave the enclosing loop that has this label. |
 | Continue | `continue @0` | Start the next round of the enclosing loop that has this label. |
 | Return | `return x`, `return` | Leave the function, with its result when it has one. |
+| Stop | `stop "assertion failed" at 5:3` | [Stop](#33-stops) the program with this reason, at this line and column of the source. |
 
 A loop label is unique in its function. A `while` of the source is a loop that starts with the test and a `break`.
 
@@ -164,6 +165,7 @@ statement  = "local" name ":" type [ "=" value ]
            | "loop" label block
            | "break" label | "continue" label
            | "return" [ operand ]
+           | "stop" string "at" number ":" number
 value      = operand
            | operation "(" operand { "," operand } ")" [ overflow ]
            | "call" callee "(" [ operand { "," operand } ] ")"
@@ -206,6 +208,15 @@ stop: integer overflow: 9007199254740992 doesn't fit in Integer
 ```
 
 The first line holds the exact mathematical result and the type name of the operation. The second holds the file of the function, then the line and the column of the operation. An engine that computes with rounded numbers computes this result again exactly to print it.
+
+A `stop` statement writes its reason as it is, then its place:
+
+```
+stop: assertion failed
+  at main.fa:5:3
+```
+
+The reason is a text that the lowering chooses. An engine prints it and never reads it.
 
 The status says what the program did, whether or not the message could be written: a stop is 101 and an internal error is 70 even when the standard error is closed.
 
@@ -259,9 +270,9 @@ The validator checks a program before any engine reads it. It reports every brok
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
 | `BoundedNesting` | nests at most 512 blocks inside one another, the body of the function not counted. |
-| `NothingAfterExit` | writes no statement after one that never completes: a `return`, a `break`, a `continue`, a loop without `break`, an `if` whose two blocks never complete. |
+| `NothingAfterExit` | writes no statement after one that never completes: a `return`, a `stop`, a `break`, a `continue`, a loop without `break`, an `if` whose two blocks never complete. |
 | `ReturnValue` | returns a value of the result type, or an integer when the result is of any integer type (a constant only inside its range), and no value from a function that returns `Void`. |
-| `AlwaysReturns` | ends every path of a function that returns a value with a `return`. |
+| `AlwaysReturns` | ends every path of a function that returns a value with a `return` or a `stop`. |
 
 ## 5. The crate
 
@@ -318,3 +329,4 @@ Decided by Fable on 2026-12-20:
 - **A proven integer goes to a narrower type without an operation.** A `narrow` operation would be written by the lowering from the same types the validator reads, so it would prove nothing. The check that matters is the interpreter's, at each store, argument and result. A constant stays strict, because its value is known.
 - **A contract leaves nothing in the IR.** The `where` and `ensures` clauses of the [contracts](../documentation/functions/contracts.md) are proved by the [checker](checker.md#6-facts-and-contracts) and erased, and a `predicate` is lowered as a function like another. No instruction, no argument and no saved value exists for a clause, so no engine learns what a contract is. What a proof changes is what the IR already says: an operation without `or stop`, and later an index or a division without a check.
 - **An operation without a check is a promise, and the interpreter verifies every promise.** The checker proves, the validator and the other engines trust, and the interpreter checks each value where a promise could be broken: an integer that enters a local, a parameter or a result today, a plain index and a plain division when they arrive. A broken promise is an internal error (status 70), so a wrong proof of the checker fails the conformance programs on the reference engine before it can corrupt a native one. This is the independent check that the [contracts proposal](contracts.md#integration-and-acceptance) asks for, without a second reader of the clauses.
+- **A failed `assert` says `assertion failed` and its place, nothing more.** The place names the `assert`. The text of the condition and the values of its sides would bring source text and the printing of every type into each engine, for a message that a developer reads next to the line itself. `stop` takes a reason so that the next stops of the language need no new statement.

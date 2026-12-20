@@ -53,7 +53,7 @@ The documentation gives [five rules](../documentation/values/numbers.md#range-an
 
 An operation whose interval is inside the range of the type it is checked against (`Integer` at level 0, [section 5.1](#51-sized-and-ranged-integers) for the others) has no check. One whose interval is entirely outside is an error. Any other is checked at run time, and its result is known by its type only ([section 6.6](#66-overflow)).
 
-The intervals through a loop (rule 4) arrive with the next slice. Until then, a loop forgets every `mutable` value at its start, so the checker checks at run time some operations that rule 4 proves, and refuses some values that only it proves to fit.
+The intervals through a loop (rule 4) are those of [section 5.3](#53-facts-in-loops).
 
 ### 2.4 Decided for level 0
 
@@ -201,7 +201,7 @@ The design is [section 6](#6-facts-and-contracts), sections 6.1 to 6.4 and 6.6, 
 | `not`, `and`, `or` | The tree of their conditions. The right side of `and` is checked with the left side true, the one of `or` with it false. |
 | `if`, `else if`, `else` | Each block starts with the facts of its condition; their ends are joined. |
 | `return`, `break`, `continue`, a `loop` without `break` | The code after is never reached. |
-| `while`, `loop` | Every `mutable` value forgets its facts at the start. The body of a `while` starts with its condition true. After a loop whose body reaches a `break`, the facts of its start; after a `while` without `break`, those of its condition false. |
+| `while`, `loop` | [Section 5.3](#53-facts-in-loops). |
 | A condition of `if` or `while` that the facts decide | `W-BOOL-1`, “This condition is always false: remove the test”. |
 
 **Decided for this slice.**
@@ -212,11 +212,11 @@ The design is [section 6](#6-facts-and-contracts), sections 6.1 to 6.4 and 6.6, 
 - **Code that is never reached is checked like any other code.** After `if i >= 10 { return }` on an `i` known to be at least 10, the rest is never reached and still reports a value that does not fit. The warning on the condition names the cause. Taking every proof as made in such code would be the other reading; it waits for a program that needs it.
 - **The write count of a place after a join is the larger of the two.** A side read before a write on any way counts by its interval only after the join.
 
-**Still missing.** A loop that keeps its facts ([section 6.5](#65-loops)), a value excluded from the middle of an interval (`divisor != 0`), the relations between two places.
+**Still missing.** A value excluded from the middle of an interval (`divisor != 0`), the relations between two places.
 
 ### 5.3 Facts in loops
 
-The design is [section 6.5](#65-loops), on intervals. The documentation is [range analysis](../documentation/values/numbers.md#range-analysis) (rule 4) and [joins and loops](../documentation/functions/contracts.md#joins-and-loops). This replaces the rule of sections 2.3 and 5.2 that forgot every `mutable` value.
+The design is [section 6.5](#65-loops), on intervals. The documentation is [range analysis](../documentation/values/numbers.md#range-analysis) (rule 4) and [joins and loops](../documentation/functions/contracts.md#joins-and-loops).
 
 **Accepted.**
 

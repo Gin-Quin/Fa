@@ -39,3 +39,26 @@ Left open as tasks: the [stop on a call stack overflow](tasks/Stop%20on%20a%20ca
 A generated program that doubles a string 27 times exhausted the memory of the machine through the interpreter, twice: a generated program now runs alone in a process under a memory limit, and the stop when memory runs out moves up to `P2`.
 
 The workspace passes 641 tests.
+
+## 2026-12-20 — One system of facts, from ranges to contracts
+
+The owner's [proposal for contracts](contracts.md) and its [page of the documentation](../documentation/functions/contracts.md) ask for one flow of facts that a branch, a call and a return share. The decision is [section 6 of the checker](checker.md#6-facts-and-contracts): a fact is a bound `a − b <= k`, where each side is a place or zero, and four operations use it (learn, prove, forget, join). The range of a type, a test, a loop, an `assert`, a `where` and an `ensures` are uses of these four operations, so a contract needs no machinery of its own. A clause leaves nothing in the [IR](intermediate-representation.md): the facts only decide whether an operation has a check, and the interpreter verifies every operation that has none.
+
+| Landed | What it brings |
+| --- | --- |
+| Sized and ranged integers | `Int8` to `UInt32` and `Integer<min, max>` in the checker, the lowering and the JavaScript, each reviewed by a model of another family |
+| `stop` in the IR | One statement, `stop "reason" at line:column`, in the interpreter and in JavaScript |
+| Facts in branches | `facts.rs`: an interval per place, a condition as a tree of bounds, the two outcomes of a test from one visit, early exits |
+| Facts in loops | A loop keeps the bounds that hold on the way back; a silent rehearsal of the outermost loop finds them |
+| `assert` | The rest of the block learns its condition; a false one stops with `stop: assertion failed` |
+| Syntax of contracts | `where`, `ensures` and `predicate` in the parser and the formatter, refused by the checker until their slices |
+
+Three things came out of the work and are now rules:
+
+- **A result that can overflow is known by its type only.** The part of the range that survives a stop proves nothing in a build that wraps.
+- **Code that is never reached is checked like any other code**, and its end does not count where the paths join. A condition that the facts decide warns once, with `W-BOOL-1`.
+- **A column counts characters.** The place of a stop was counted in bytes after an accented letter.
+
+Next come the bounds between two places (`i < n`), then `where`, `ensures` and `predicate` on the functions of a file.
+
+The workspace passes 683 tests.

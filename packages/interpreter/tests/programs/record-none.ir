@@ -1,0 +1,15 @@
+-- exit: 70
+-- stderr: internal error: none is outside Int53 (function start of main.fa)
+file "main.fa"
+entry main
+
+function start(): { point: { x: Int53 } } {
+	local point: { x: Int53? } = record(none)
+	local line: { point: { x: Int53? } } = record(point)
+	return line
+}
+
+function main(): Void {
+	local line: { point: { x: Int53 } } = call start()
+	call console.log(line.point.x)
+}

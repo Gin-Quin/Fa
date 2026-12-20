@@ -21,7 +21,7 @@ fn missing_identifiers_are_printable_and_do_not_create_type_errors() {
 		panic!()
 	};
 	call.callee = Callee::Function(FunctionId(8));
-	call.arguments[0] = fa_ir::Operand::Local(LocalId(9));
+	call.arguments[0] = Operand::Place(LocalId(9).into());
 	check(
 		&program,
 		&[Rule::EntryExists, Rule::KnownCallee, Rule::UsedInScope],
@@ -37,7 +37,7 @@ fn a_missing_local_has_no_argument_type() {
 	let Statement::Call(call) = &mut program.functions[0].body.statements[1] else {
 		panic!()
 	};
-	call.arguments[0] = fa_ir::Operand::Local(LocalId(9));
+	call.arguments[0] = Operand::Place(LocalId(9).into());
 	check(&program, &[Rule::UsedInScope]);
 }
 
@@ -140,7 +140,7 @@ fn an_unknown_operand_does_not_invent_a_type() {
 	else {
 		panic!()
 	};
-	*right = fa_ir::Operand::Local(LocalId(u32::MAX));
+	*right = Operand::Place(LocalId(u32::MAX).into());
 	check(&program, &[Rule::UsedInScope]);
 }
 

@@ -54,7 +54,7 @@ enum Search<'tree> {
 /// Follows the order of JavaScript: operands from left to right, arguments before their call.
 /// The operands that run on some paths only come after those that always run.
 fn search(expression: &mut Expression, local: LocalId, offset: usize) -> Search<'_> {
-	if matches!(expression, Expression::Local(read) if *read == local) {
+	if expression.reads_local(local) {
 		return Search::Found(expression, offset);
 	}
 	let seen_call = expression.is_seen_call();

@@ -73,6 +73,13 @@ pub struct Local {
 	pub value_type: Type,
 }
 
+/// A named field, in the order of the record type.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Field {
+	pub name: String,
+	pub value_type: Type,
+}
+
 /// A type is a tree: it prints without its program, and two types are equal when they are
 /// written alike.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -81,10 +88,11 @@ pub enum Type {
 	Float64,
 	Boolean,
 	String,
+	Record(Vec<Field>),
 	/// The type whose only value is `none`.
 	None,
 	/// The values of the inner type and `none`. The inner type is an integer, `Float64`,
-	/// `Boolean` or `String`.
+	/// `Boolean`, `String` or a record.
 	Optional(Box<Type>),
 	/// Only the result of a function that returns nothing.
 	Void,
@@ -113,9 +121,9 @@ impl Type {
 		}
 	}
 
-	/// Whether a value of the type `source` goes where `self` is expected. Without `none`, the
-	/// two types are the same, or two integer types. With it, `none` goes where `none` may be,
-	/// and a value of an optional goes where its inner type or `None` is expected.
+	/// Whether a value of the type `source` goes where `self` is expected. Any two integer
+	/// types agree. Records agree field by field. An optional may narrow to its inner type
+	/// or to `None`, and `none` can go wherever the type allows it.
 	///
 	/// When the expected type is narrower (a smaller range, no `none`, only `none`), the checker
 	/// proved that the value is inside it, and the interpreter verifies it. A constant is exact
@@ -123,6 +131,12 @@ impl Type {
 	pub fn accepts(&self, source: &Type) -> bool {
 		match (self.present(), source.present()) {
 			(Some(Type::Integer(_)), Some(Type::Integer(_))) => true,
+			(Some(Type::Record(expected)), Some(Type::Record(given))) => {
+				expected.len() == given.len()
+					&& expected.iter().zip(given).all(|(field, source)| {
+						field.name == source.name && field.value_type.accepts(&source.value_type)
+					})
+			}
 			(Some(expected), Some(given)) => expected == given,
 			_ => self.has_none() && source.has_none(),
 		}
@@ -173,12 +187,64 @@ impl Range {
 	}
 }
 
-/// What an operation reads: a constant or a local.
+/// A local followed by zero or more field positions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+	pub local: LocalId,
+	pub path: Vec<usize>,
+}
+
+impl From<LocalId> for Place {
+	fn from(local: LocalId) -> Self {
+		Self {
+			local,
+			path: Vec::new(),
+		}
+	}
+}
+
+impl Place {
+	pub fn value_type<'a>(&self, function: &'a Function) -> Option<&'a Type> {
+		self.resolve(function, |_| {})
+	}
+
+	/// The path after the local name, shared by the IR and JavaScript printers.
+	pub fn suffix(&self, function: &Function) -> String {
+		let mut text = String::new();
+		let resolved = self.resolve(function, |field| {
+			text.push('.');
+			text.push_str(&field.name);
+		});
+		if resolved.is_none() && !self.path.is_empty() {
+			text.push_str(".<missing field>");
+		}
+		text
+	}
+
+	fn resolve<'a>(
+		&self,
+		function: &'a Function,
+		mut visit: impl FnMut(&Field),
+	) -> Option<&'a Type> {
+		let mut current = &function.locals.get(self.local.index())?.value_type;
+		for &index in &self.path {
+			let Type::Record(fields) = current else {
+				return None;
+			};
+			let field = fields.get(index)?;
+			visit(field);
+			current = &field.value_type;
+		}
+		Some(current)
+	}
+}
+
+/// What an operation reads: a constant or a place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operand {
 	Constant(Constant),
-	/// Reads the local, which copies its value.
-	Local(LocalId),
+	/// Reads the place, which copies its value.
+	Place(Place),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -220,6 +286,7 @@ impl Float64 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
 	Use(Operand),
+	Record(Vec<Operand>),
 	Unary {
 		operator: UnaryOperator,
 		operand: Operand,
@@ -272,7 +339,7 @@ impl BinaryOperator {
 	}
 }
 
-/// What an arithmetic operation does when its exact result is outside the range of the local
+/// What an arithmetic operation does when its exact result is outside the range of the place
 /// that receives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Overflow {
@@ -325,7 +392,7 @@ pub enum Statement {
 		value: Option<Value>,
 	},
 	Assign {
-		local: LocalId,
+		place: Place,
 		value: Value,
 	},
 	/// A call of a function that returns nothing.

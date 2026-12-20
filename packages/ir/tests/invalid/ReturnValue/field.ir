@@ -1,0 +1,9 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+}
+
+function read(point: { x: Int53 }): Boolean {
+	return point.x
+}

@@ -10,15 +10,15 @@ use std::rc::Rc;
 use std::thread;
 
 use fa_ir::{
-	BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Label, LocalId, Location,
-	Operand, Overflow, Program, Statement, Type, UnaryOperator, Value,
+	BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Label, Location, Operand,
+	Overflow, Place, Program, Statement, Type, UnaryOperator, Value,
 };
 
 const MAXIMUM_DEPTH: usize = 20_000;
 // A level of depth costs at most 4,160 bytes of stack, a call with its body, as measured on x86-64
 // debug frames with objdump; twice that leaves room for other platforms and builds.
 const STACK_SIZE: usize = MAXIMUM_DEPTH * 4_160 * 2;
-/// The bytes of live strings and locals a run may hold. With the stack above, the interpreter
+/// The bytes of live strings, records and locals a run may hold. With the stack above, the interpreter
 /// stays under 512 MB of address space.
 const MAXIMUM_MEMORY: usize = 128 << 20;
 
@@ -59,7 +59,7 @@ pub fn run(
 	}
 }
 
-/// What the frames of a run share: the writers and the meter of the strings.
+/// What the frames of a run share: the writers and the memory meter.
 struct Run<'writer> {
 	standard_output: RefCell<&'writer mut (dyn Write + Send)>,
 	standard_error: RefCell<&'writer mut (dyn Write + Send)>,
@@ -91,6 +91,17 @@ impl Run<'_> {
 		let held = self.meter.hold(bytes, make);
 		held.ok_or_else(|| self.stop("out of memory"))
 	}
+
+	/// Check the allocation before Rc::make_mut invokes the infallible Clone.
+	fn make_mut<'a, 'run, T: Clone>(
+		&self,
+		shared: &'a mut Rc<Metered<'run, T>>,
+	) -> Result<&'a mut T, i32> {
+		if Rc::strong_count(shared) > 1 && !shared.meter.can_hold(shared.bytes) {
+			return Err(self.stop("out of memory"));
+		}
+		Ok(&mut Rc::make_mut(shared).value)
+	}
 }
 
 /// Counts the bytes of the live heap values of a run.
@@ -100,12 +111,15 @@ struct Meter {
 }
 
 impl Meter {
+	fn can_hold(&self, bytes: usize) -> bool {
+		bytes <= MAXIMUM_MEMORY - self.used.get()
+	}
+
 	/// Counts the bytes of a value, then lets `make` allocate it; gives nothing when the count
 	/// would go above the limit.
 	fn hold<T>(&self, bytes: usize, make: impl FnOnce() -> T) -> Option<Metered<'_, T>> {
-		let used = self.used.get() + bytes;
-		(used <= MAXIMUM_MEMORY).then(|| {
-			self.used.set(used);
+		self.can_hold(bytes).then(|| {
+			self.used.set(self.used.get() + bytes);
 			Metered {
 				value: make(),
 				bytes,
@@ -120,6 +134,14 @@ struct Metered<'run, T> {
 	value: T,
 	bytes: usize,
 	meter: &'run Meter,
+}
+
+impl<T: Clone> Clone for Metered<'_, T> {
+	fn clone(&self) -> Self {
+		self.meter
+			.hold(self.bytes, || self.value.clone())
+			.expect("space checked before Rc::make_mut")
+	}
 }
 
 impl<T> Drop for Metered<'_, T> {
@@ -141,6 +163,7 @@ enum Datum<'run> {
 	Float64(f64),
 	Boolean(bool),
 	Text(Rc<Metered<'run, String>>),
+	Record(Rc<Metered<'run, Vec<Datum<'run>>>>),
 	None,
 }
 
@@ -151,6 +174,7 @@ impl Display for Datum<'_> {
 			Datum::Float64(number) => formatter.write_str(&float_text(*number)),
 			Datum::Boolean(boolean) => boolean.fmt(formatter),
 			Datum::Text(text) => formatter.write_str(&text.value),
+			Datum::Record(_) => formatter.write_str("record"),
 			Datum::None => formatter.write_str("none"),
 		}
 	}
@@ -229,7 +253,9 @@ impl<'run> Frame<'run, '_> {
 		match self.block(&self.function.body)? {
 			Flow::Completed => Ok(None),
 			Flow::Return(value) => {
-				self.verify(&value, &self.function.result)?;
+				if let Some(value) = &value {
+					self.verify(value, &self.function.result)?;
+				}
 				Ok(value)
 			}
 			Flow::Break(_) | Flow::Continue(_) => unreachable!(),
@@ -238,20 +264,26 @@ impl<'run> Frame<'run, '_> {
 
 	/// A function of its own, so that its iterators leave the stack before the body runs.
 	fn verify_arguments(&self) -> Result<(), i32> {
-		for (argument, parameter) in self.locals.iter().zip(&self.function.locals) {
-			self.verify(argument, &parameter.value_type)?;
+		for (argument, parameter) in self.locals.iter().zip(self.function.parameters()) {
+			self.verify(
+				argument.as_ref().expect("assigned argument"),
+				&parameter.value_type,
+			)?;
 		}
 		Ok(())
 	}
 
 	/// An integer goes where any integer type is expected, and a value of an optional where its
 	/// inner type or `None` is: the checker proved that it fits, and the interpreter verifies it.
-	fn verify(&self, value: &Option<Datum>, expected: &Type) -> Result<(), i32> {
-		let Some(value) = value else {
-			return Ok(());
-		};
+	fn verify(&self, value: &Datum, expected: &Type) -> Result<(), i32> {
 		let fits = match (value, expected.present()) {
 			(Datum::None, _) => expected.has_none(),
+			(Datum::Record(record), Some(Type::Record(fields))) => {
+				for (value, field) in record.value.iter().zip(fields) {
+					self.verify(value, &field.value_type)?;
+				}
+				true
+			}
 			(Datum::Integer(number), Some(Type::Integer(range))) => range.contains(*number),
 			(_, present) => present.is_some(),
 		};
@@ -292,12 +324,8 @@ impl<'run> Frame<'run, '_> {
 			Statement::Declare {
 				local,
 				value: Some(value),
-			}
-			| Statement::Assign { local, value } => {
-				let value = Some(self.evaluate(*local, value)?);
-				self.verify(&value, &self.function.local(*local).value_type)?;
-				self.locals[local.index()] = value;
-			}
+			} => self.store(&Place::from(*local), value)?,
+			Statement::Assign { place, value } => self.store(place, value)?,
 			Statement::Call(call) => {
 				self.call(call)?;
 			}
@@ -331,7 +359,27 @@ impl<'run> Frame<'run, '_> {
 		Ok(Flow::Completed)
 	}
 
-	/// Reading a local shares its value; reading a string constant creates a string.
+	fn store(&mut self, place: &Place, value: &Value) -> Result<(), i32> {
+		let target = place.value_type(self.function).expect("validated place");
+		let value = self.evaluate(target, value)?;
+		self.verify(&value, target)?;
+		let local = &mut self.locals[place.local.index()];
+		if place.path.is_empty() {
+			*local = Some(value);
+			return Ok(());
+		}
+		let mut destination = local.as_mut().expect("assigned before field write");
+		for &index in &place.path {
+			let Datum::Record(record) = destination else {
+				unreachable!("validated field")
+			};
+			destination = &mut self.run.make_mut(record)?[index];
+		}
+		*destination = value;
+		Ok(())
+	}
+
+	/// Reading a place shares its value; reading a string constant creates a string.
 	fn read(&self, operand: &Operand) -> Result<Datum<'run>, i32> {
 		Ok(match operand {
 			Operand::Constant(Constant::Integer(number)) => Datum::Integer(*number),
@@ -341,9 +389,18 @@ impl<'run> Frame<'run, '_> {
 			Operand::Constant(Constant::String(string)) => {
 				return self.text(string.len(), || string.clone());
 			}
-			Operand::Local(local) => self.locals[local.index()]
-				.clone()
-				.expect("assigned before read"),
+			Operand::Place(place) => {
+				let mut value = self.locals[place.local.index()]
+					.as_ref()
+					.expect("assigned before read");
+				for &index in &place.path {
+					let Datum::Record(record) = value else {
+						unreachable!("validated field")
+					};
+					value = &record.value[index];
+				}
+				value.clone()
+			}
 		})
 	}
 
@@ -379,20 +436,30 @@ impl<'run> Frame<'run, '_> {
 		}
 	}
 
-	fn evaluate(&mut self, local: LocalId, value: &Value) -> Result<Datum<'run>, i32> {
+	fn evaluate(&mut self, target: &Type, value: &Value) -> Result<Datum<'run>, i32> {
 		use BinaryOperator::*;
 		use Datum::*;
 		use UnaryOperator::*;
 
 		Ok(match value {
 			Value::Use(operand) => self.read(operand)?,
+			Value::Record(operands) => {
+				let bytes = operands.len() * size_of::<Datum>();
+				let mut fields = self
+					.run
+					.hold(bytes, || Vec::with_capacity(operands.len()))?;
+				for operand in operands {
+					fields.value.push(self.read(operand)?);
+				}
+				Record(Rc::new(fields))
+			}
 			Value::Call(call) => self.call(call)?.expect("call returns a value"),
 			Value::Unary {
 				operator,
 				operand,
 				overflow,
 			} => match (operator, self.read(operand)?) {
-				(Negate, Integer(value)) => self.integer_result(local, -value, overflow)?,
+				(Negate, Integer(value)) => self.integer_result(target, -value, overflow)?,
 				(Negate, Float64(value)) => Float64(-value),
 				(Not, Boolean(value)) => Boolean(!value),
 				(ToFloat, Integer(value)) => Float64(value as f64),
@@ -427,7 +494,7 @@ impl<'run> Frame<'run, '_> {
 					(Divide, Float64(left), Float64(right)) => Float64(left / right),
 					(_, Integer(left), Integer(right)) => {
 						let result = self.integer_operation(*operator, left, right, overflow)?;
-						self.integer_result(local, result, overflow)?
+						self.integer_result(target, result, overflow)?
 					}
 					_ => unreachable!("validated binary operation"),
 				}
@@ -465,12 +532,12 @@ impl<'run> Frame<'run, '_> {
 	/// Without `or stop`, the store verifies the result like any other value.
 	fn integer_result(
 		&self,
-		local: LocalId,
+		target: &Type,
 		result: i128,
 		overflow: &Overflow,
 	) -> Result<Datum<'run>, i32> {
 		if matches!(overflow, Overflow::Stop { .. })
-			&& let Type::Integer(range) = self.function.local(local).value_type
+			&& let Type::Integer(range) = target
 			&& !range.contains(result)
 		{
 			return Err(self.overflow(result, overflow));

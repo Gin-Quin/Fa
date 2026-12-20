@@ -1,0 +1,9 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+}
+
+function move(point: { x: Int53 }): Void {
+	point.x = 2
+}

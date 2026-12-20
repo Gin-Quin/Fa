@@ -1,0 +1,34 @@
+-- prints: 1
+-- prints: 2 3 4
+-- prints: 5 3
+file "records.fa"
+entry main
+
+function show(point: { x: Int53 }): Void {
+	call console.log(point.x)
+}
+
+function identity(point: { x: Int53 }): { x: Int53 } {
+	return point
+}
+
+function shifted(point: { x: Int53 }): { x: Int53 } {
+	local next: { x: Int53 } = point
+	next.x = add(next.x, 1)
+	return next
+}
+
+function main(): Void {
+	local source: { x: Int53 } = record(1)
+	call show(source)
+	local same: { x: Int53 } = call identity(source)
+	local next: { x: Int53 } = call shifted(source)
+	source.x = 2
+	same.x = 3
+	next.x = 4
+	call console.log(source.x, same.x, next.x)
+	local %0: { x: Int53 } = record(5)
+	local %1: { x: Int53 } = call shifted(source)
+	local pair: { left: { x: Int53 }, right: { x: Int53 } } = record(%0, %1)
+	call console.log(pair.left.x, pair.right.x)
+}

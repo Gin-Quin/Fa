@@ -2,7 +2,7 @@
 //! statement per statement of the IR.
 
 use fa_ir::{
-	BinaryOperator, Block, Builtin, Call, Callee, Constant, FunctionId, LocalId, Location, Operand,
+	BinaryOperator, Block, Builtin, Call, Callee, Constant, FunctionId, Location, Operand,
 	Overflow, Program, Range, Statement, Type, UnaryOperator, Value,
 };
 
@@ -94,11 +94,16 @@ impl Translator<'_> {
 		match statement {
 			Statement::Declare { local, value } => tree::Statement::Declare {
 				local: *local,
-				value: value.as_ref().map(|value| self.value(*local, value)),
+				value: value
+					.as_ref()
+					.map(|value| self.value(&self.function.local(*local).value_type, value)),
 			},
-			Statement::Assign { local, value } => tree::Statement::Assign {
-				local: *local,
-				value: self.value(*local, value),
+			Statement::Assign { place, value } => tree::Statement::Assign {
+				place: place.clone(),
+				value: self.value(
+					place.value_type(self.function).expect("validated place"),
+					value,
+				),
 			},
 			Statement::Call(call) => tree::Statement::Expression(self.call(call)),
 			Statement::If {
@@ -122,7 +127,7 @@ impl Translator<'_> {
 			Statement::Continue(label) => tree::Statement::Continue(*label),
 			Statement::Return(value) => {
 				self.returns = true;
-				tree::Statement::Return(value.as_ref().map(|value| self.operand(value)))
+				tree::Statement::Return(value.as_ref().map(|value| self.store(value)))
 			}
 			Statement::Stop { reason, location } => tree::Statement::Expression(Expression::Call {
 				callee: tree::Callee::Stop,
@@ -135,34 +140,46 @@ impl Translator<'_> {
 		Expression::String(format!("{}:{location}", self.function.file))
 	}
 
-	fn value(&mut self, local: LocalId, value: &Value) -> Expression {
+	fn value(&mut self, target: &Type, value: &Value) -> Expression {
 		match value {
-			Value::Use(operand) => self.operand(operand),
+			Value::Use(operand) => self.store(operand),
+			Value::Record(arguments) => {
+				let Some(Type::Record(fields)) = target.present() else {
+					unreachable!("validated record")
+				};
+				Expression::Object(
+					fields
+						.iter()
+						.zip(arguments)
+						.map(|(field, operand)| (field.name.clone(), self.store(operand)))
+						.collect(),
+				)
+			}
 			Value::Unary {
 				operator,
 				operand,
 				overflow,
-			} => self.unary(local, *operator, operand, overflow),
+			} => self.unary(target, *operator, operand, overflow),
 			Value::Binary {
 				operator,
 				left,
 				right,
 				overflow,
-			} => self.binary(local, *operator, left, right, overflow),
+			} => self.binary(target, *operator, left, right, overflow),
 			Value::Call(call) => self.call(call),
 		}
 	}
 
 	fn unary(
 		&self,
-		local: LocalId,
+		target: &Type,
 		operator: UnaryOperator,
 		operand: &Operand,
 		overflow: &Overflow,
 	) -> Expression {
 		let value = self.operand(operand);
 		match operator {
-			UnaryOperator::Negate if self.function.local(local).value_type == Type::Float64 => {
+			UnaryOperator::Negate if target.present() == Some(&Type::Float64) => {
 				Expression::Negate(Box::new(value))
 			}
 			UnaryOperator::Negate => match overflow {
@@ -173,7 +190,7 @@ impl Translator<'_> {
 				Overflow::Stop {
 					type_name,
 					location,
-				} => self.checked(local, Helper::Negate, vec![value], type_name, *location),
+				} => self.checked(target, Helper::Negate, vec![value], type_name, *location),
 			},
 			UnaryOperator::Not => Expression::Not(Box::new(value)),
 			UnaryOperator::ToFloat => value,
@@ -187,7 +204,7 @@ impl Translator<'_> {
 
 	fn binary(
 		&mut self,
-		local: LocalId,
+		target: &Type,
 		operator: BinaryOperator,
 		left: &Operand,
 		right: &Operand,
@@ -199,7 +216,7 @@ impl Translator<'_> {
 			location,
 		} = overflow
 		else {
-			return self.unchecked_binary(local, operator, left, right);
+			return self.unchecked_binary(target, operator, left, right);
 		};
 		let helper = match operator {
 			BinaryOperator::Add => Helper::Add,
@@ -208,17 +225,17 @@ impl Translator<'_> {
 			BinaryOperator::Power => Helper::CheckedPower,
 			// A quotient or remainder is exact even when it leaves the destination.
 			BinaryOperator::FloorDivide | BinaryOperator::FloorRemainder => {
-				let result = self.unchecked_binary(local, operator, left, right);
-				return self.checked(local, Helper::Check, vec![result], type_name, *location);
+				let result = self.unchecked_binary(target, operator, left, right);
+				return self.checked(target, Helper::Check, vec![result], type_name, *location);
 			}
 			_ => unreachable!("only arithmetic can overflow"),
 		};
-		self.checked(local, helper, vec![left, right], type_name, *location)
+		self.checked(target, helper, vec![left, right], type_name, *location)
 	}
 
 	fn unchecked_binary(
 		&mut self,
-		local: LocalId,
+		target: &Type,
 		operator: BinaryOperator,
 		left: Expression,
 		right: Expression,
@@ -227,7 +244,7 @@ impl Translator<'_> {
 			BinaryOperator::Add => Operator::Add,
 			BinaryOperator::Subtract => Operator::Subtract,
 			BinaryOperator::Divide => Operator::Divide,
-			BinaryOperator::Multiply if self.function.local(local).value_type == Type::Float64 => {
+			BinaryOperator::Multiply if target.present() == Some(&Type::Float64) => {
 				Operator::Multiply
 			}
 			// Only integer products lose the sign of zero.
@@ -265,7 +282,7 @@ impl Translator<'_> {
 	/// The destination gives the bounds. The source type name is only for the message.
 	fn checked(
 		&self,
-		local: LocalId,
+		target: &Type,
 		helper: Helper,
 		mut arguments: Vec<Expression>,
 		type_name: &str,
@@ -273,10 +290,10 @@ impl Translator<'_> {
 	) -> Expression {
 		arguments.push(Expression::String(type_name.to_string()));
 		arguments.push(self.place(location));
-		let Type::Integer(range) = self.function.local(local).value_type else {
+		let Type::Integer(range) = target else {
 			unreachable!("checked arithmetic requires an integer destination");
 		};
-		let explicit_bounds = range != Range::INT53;
+		let explicit_bounds = *range != Range::INT53;
 		if explicit_bounds {
 			arguments.push(Expression::Integer(range.minimum));
 			arguments.push(Expression::Integer(range.maximum));
@@ -351,8 +368,23 @@ impl Translator<'_> {
 	fn value_type(&self, operand: &Operand) -> Type {
 		match operand {
 			Operand::Constant(constant) => constant.value_type(),
-			Operand::Local(local) => self.function.local(*local).value_type.clone(),
+			Operand::Place(place) => place
+				.value_type(self.function)
+				.expect("validated place")
+				.clone(),
 		}
+	}
+
+	/// A store owns its result. A call argument only borrows it.
+	fn store(&self, operand: &Operand) -> Expression {
+		if let Operand::Place(place) = operand
+			&& matches!(
+				place.value_type(self.function).and_then(Type::present),
+				Some(Type::Record(_))
+			) {
+			return Expression::Copy(place.clone());
+		}
+		self.operand(operand)
 	}
 
 	fn operand(&self, operand: &Operand) -> Expression {
@@ -362,7 +394,7 @@ impl Translator<'_> {
 			Operand::Constant(Constant::Boolean(value)) => Expression::Boolean(*value),
 			Operand::Constant(Constant::String(text)) => Expression::String(text.clone()),
 			Operand::Constant(Constant::None) => Expression::Undefined,
-			Operand::Local(local) => Expression::Local(*local),
+			Operand::Place(place) => Expression::Place(place.clone()),
 		}
 	}
 }

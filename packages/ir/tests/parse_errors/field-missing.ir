@@ -1,0 +1,7 @@
+-- error: 6:25: unknown field "x" in { y: Int53 }
+file "main.fa"
+entry main
+function main(): Void {
+	local point: { y: Int53 } = record(1)
+	call console.log(point.x)
+}

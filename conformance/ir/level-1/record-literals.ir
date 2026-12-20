@@ -1,0 +1,24 @@
+-- prints: 1 2
+-- prints: 3 4
+-- prints: called
+file "records.fa"
+entry main
+
+function number(): Int53 {
+	call console.log("called")
+	return 42
+}
+
+function main(): Void {
+	local %0: { x: Int53 } = record(1)
+	local %1: { x: Int53 } = record(2)
+	local line: { start: { x: Int53 }, end: { x: Int53 } } = record(%0, %1)
+	call console.log(line.start.x, line.end.x)
+	local %2: { __proto__: { x: Int53 } } = record(line.start)
+	local copy: { __proto__: { x: Int53 } } = %2
+	%2.__proto__.x = 3
+	copy.__proto__.x = 4
+	call console.log(%2.__proto__.x, copy.__proto__.x)
+	local %3: Int53 = call number()
+	local %4: { value: Int53 } = record(%3)
+}

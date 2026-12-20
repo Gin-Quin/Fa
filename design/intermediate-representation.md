@@ -6,8 +6,8 @@ This page specifies the IR of [level 0](compiler-architecture.md#language-levels
 
 ## 1. Principles
 
-1. **A program is a list of functions, a function is a list of statements.** A statement does one operation. Its operands are constants and locals, never other operations. The order of the statements is the order of evaluation.
-2. **Every intermediate value has a name and a type.** The result of an operation goes to a local. No value is hidden inside an expression.
+1. **A program is a list of functions, a function is a list of statements.** A statement does one operation. Its operands are constants and places, never other operations. The order of the statements is the order of evaluation.
+2. **Every intermediate value has a name and a type.** The result of an operation goes to a local or one of its fields. No value is hidden inside an expression.
 3. **Control flow is structured.** A function body is a tree of blocks: `if`, `loop`, `break`, `continue`, `return`. The generated JavaScript keeps this shape.
 4. **A block is a scope.** A local is declared in a block and lives until that block ends. Level 3 destroys the values of a scope at each of its exits.
 5. **Nothing is implied.** A runtime check, a conversion, the target of a `break` are written. An engine never infers one from the types or from the position of a statement.
@@ -79,7 +79,8 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | Boolean | `Boolean` | `true`, `false` |
 | String | `String` | A sequence of Unicode characters, compared by UTF-16 code unit |
 | None | `None` | `none` only |
-| Optional | `T?`, as in `Int53?`, `Integer<0, 9>?`, `Float64?` | The values of `T` and `none`. `T` is an integer, `Float64`, `Boolean` or `String`. |
+| Record | `{ x: Int53, y: Int53 }` | One value per field, in order |
+| Optional | `T?`, as in `Int53?`, `Integer<0, 9>?`, `Float64?` | The values of `T` and `none`. `T` is an integer, `Float64`, `Boolean`, `String` or a record. |
 | Void | `Void` | None: only the result type of a function that returns nothing |
 | Never | `Never` | None: only the result type of a function that never returns. A call of it ends its path, as `return` and `stop` do. |
 
@@ -89,13 +90,19 @@ At level 0, every bound and every integer constant is between −2^63 and 2^63 �
 
 A value of an integer type can go where any integer type is expected: a declaration, an assignment, an argument, a `return`, the result of a call. When the range expected is not wider, the checker proved that the value is inside it, as it does for arithmetic without `or stop`. The validator cannot verify this proof and trusts it; the other engines trust it too. The interpreter verifies it each time an integer enters a local, a parameter or a result: when the value is outside the range, it writes `internal error: 11 is outside Integer<0, 10> (function main of main.fa)` to the standard error and exits with the status 70. No statement runs after it. A constant is exact, so it must be inside the range it goes to.
 
-An optional follows the same rule, at the same places. A `T` and a `none` go where a `T?` is expected. A `T?` goes where a `T`, another `T?` or `None` is expected: the checker proved what it holds, the validator trusts it, and the interpreter verifies it at each store, argument and result, where it verifies a range. A `none` that enters a type without `none`, or a value that enters `None`, is an internal error: `internal error: none is outside Int53 (function main of main.fa)`, `internal error: 5 is outside None (function main of main.fa)`, status 70. The inner types follow the rule of the integers, and a constant stays strict: `none` goes only where `None` or an optional is expected, and `10` does not go to `Integer<0, 9>?`.
+A record holds its fields in order. Each field has a unique source identifier and a type with values. A record can contain other records, as in `{ name: String, position: { x: Int53, y: Int53 } }`. It can have optional fields and can itself be optional, as in `{ name: String? }?`.
 
-No operation wraps a value in an optional or takes it out: an optional is the value itself or `none`, in every engine. The operations other than `equal`, `not_equal`, `to_text` and the console calls refuse an optional and `None`, so the lowering copies a narrowed optional into a local of its inner type first (`local %0: Int53 = x`), which is the store that the interpreter verifies.
+A record goes where another is expected when both have the same field names in the same order and each expected field accepts the given field. The interpreter verifies the promises of every field whenever a record enters a local, a field, a parameter or a result. A broken promise reports the offending value and the expected field type.
+
+The rule for optionals applies at the same places. A `T` and a `none` go where a `T?` is expected. A `T?` goes where a `T`, another `T?` or `None` is expected: the checker proved what it holds, the validator trusts it, and the interpreter verifies it at each store, argument and result, where it verifies a range. A `none` that enters a type without `none`, or a value that enters `None`, is an internal error: `internal error: none is outside Int53 (function main of main.fa)`, `internal error: 5 is outside None (function main of main.fa)`, status 70. The inner types follow the rule of the integers, and a constant stays strict: `none` goes only where `None` or an optional is expected, and `10` does not go to `Integer<0, 9>?`.
+
+No operation wraps a value in an optional or takes it out: an optional is the value itself or `none`, in every engine. Scalar operations other than `equal`, `not_equal`, `to_text` and the console calls refuse an optional and `None`, so the lowering copies a narrowed optional into a local of its inner type first (`local %0: Int53 = x`), which is the store that the interpreter verifies.
 
 ### 2.4 Operands and constants
 
-An operand is a constant or a local. Reading a local copies its value. Level 3 adds the other ways to use a value: moving it and borrowing it.
+An operand is a constant or a **place**. A place is a local followed by a path of zero or more fields, as in `line`, `line.start` or `line.start.x`. Each step selects a field by position in a record. The text writes its name. A path stops at an optional. To read a field of an optional record after proving it present, first store it in a local of its inner type.
+
+Reading a place copies its value, including all nested records. After `local second: { count: Int53 } = first`, assigning `second.count` leaves `first.count` unchanged and conversely. This holds for every store, including fields, operands of `record` and returned results. A function can read a record argument without copying it because it cannot assign through the parameter. A store from the parameter still copies. Level 3 adds the other ways to use a value: moving it and borrowing it.
 
 | Constant | Text form | Type |
 | --- | --- | --- |
@@ -116,6 +123,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Value | Text form | Operands | Result |
 | --- | --- | --- | --- |
 | Use | `x`, `42` | Any type but `Void` and `Never` | The same type |
+| Record | `record(a, b)` | One operand per field of the destination record, in order | A new record |
 | Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers or two floats | The kind of the operands |
 | Divide | `divide(a, b)` | Two floats | Float64 |
 | Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers, `b != 0` | Integer |
@@ -123,17 +131,19 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Negate | `negate(a)` | An integer or a float | The kind of the operand |
 | To float | `to_float(a)` | An integer | Float64 |
 | Not | `not(a)` | A Boolean | Boolean |
-| Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Two integers, two floats, two Booleans or two strings, each of them optional or not, or `none` on either side | Boolean |
+| Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Two scalars of the same kind, either optional or plain. A scalar, an optional record or `none` can also compare with `none`. | Boolean |
 | Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers, two floats or two strings | Boolean |
 | Concatenate | `concatenate(a, b)` | Two strings | String |
 | To text | `to_text(a)` | An integer, a float, a Boolean or a string, optional or not, or `none` | String |
 | Call | `call name(a, b)` | The parameters of the function | Its result, which is neither `Void` nor `Never` |
 
-**Integer arithmetic is exact.** `add`, `subtract`, `multiply`, `floor_divide`, `floor_remainder`, `power` and `negate` compute the mathematical result, then compare it with the range of the local that receives it. The operation says what happens outside the range.
+**A record takes its shape from the destination**, which can also be optional. Each operand fits its field as an argument fits a parameter. A constant must fit exactly. Build a nested record in its own local first. Until slice 9b, only a test against `none` can compare an optional record. Neither the console nor `to_text` accepts records.
+
+**Integer arithmetic is exact.** `add`, `subtract`, `multiply`, `floor_divide`, `floor_remainder`, `power` and `negate` compute the mathematical result, then compare it with the range of the place that receives it. The operation says what happens outside the range.
 
 | Text form | Outside the range |
 | --- | --- |
-| `add(a, b)` | Cannot happen: the checker proved it. No check is generated. The result goes to its local like any [integer value](#23-types): the interpreter verifies it there and writes, for example, `internal error: 128 is outside Int8 (function main of main.fa)`. |
+| `add(a, b)` | Cannot happen: the checker proved it. No check is generated. The result goes to its place like any [integer value](#23-types): the interpreter verifies it there and writes, for example, `internal error: 128 is outside Int8 (function main of main.fa)`. |
 | `add(a, b) or stop "Integer" at 5:6` | The program [stops](#33-stops). The text is the name of the type in the source, then the line and the column of the operation. |
 
 **Integer floor division, remainder and power.** The quotient rounds towards negative infinity. The remainder is zero or has the sign of the divisor, and the quotient times the divisor plus the remainder gives the dividend. `power(0, 0)` gives 1.
@@ -159,7 +169,7 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 | Statement | Text form | Meaning |
 | --- | --- | --- |
 | Declare | `local x: Type = value`, `local x: Type` | The local starts to exist in the current block, with a value or without one. |
-| Assign | `x = value` | The local takes a new value. |
+| Assign | `x = value`, `line.start.x = value` | Evaluate the value, then replace only the designated place. A field assignment requires a local that already holds a value. |
 | Call | `call name(a, b)` | Call a function whose result is `Void`, or `Never`: then the call never completes. |
 | If | `if c { … } else { … }` | Run one of the two blocks. `c` is a Boolean operand. An empty `else` is not written. |
 | Loop | `loop @0 { … }` | Run the block again and again. Only a `break` targeting this loop resumes execution just after it. |
@@ -187,7 +197,7 @@ function   = "function" function_name "(" [ parameter { "," parameter } ] ")" ":
 parameter  = name ":" type
 block      = "{" { statement } "}"
 statement  = "local" name ":" type [ "=" value ]
-           | name "=" value
+           | place "=" value
            | "call" callee "(" [ operand { "," operand } ] ")"
            | "if" operand block [ "else" block ]
            | "loop" label block
@@ -195,13 +205,17 @@ statement  = "local" name ":" type [ "=" value ]
            | "return" [ operand ]
            | "stop" string "at" number ":" number
 value      = operand
+           | "record" "(" [ operand { "," operand } ] ")"
            | operation "(" operand { "," operand } ")" [ overflow ]
            | "call" callee "(" [ operand { "," operand } ] ")"
 overflow   = "or" "stop" string "at" number ":" number
-operand    = [ "@" ] name | integer | float | "true" | "false" | "none" | string
+place      = name { "." identifier }
+operand    = [ "@" ] place | integer | float | "true" | "false" | "none" | string
 float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infinity" | "-Infinity"
 exponent   = "e" [ "+" | "-" ] number
-type       = named_type { "?" }
+type       = ( named_type | record_type ) { "?" }
+record_type = "{" [ field { "," field } ] "}"
+field      = identifier ":" type
 named_type = "Float64" | "Boolean" | "String" | "None" | "Void" | "Never" | "Integer" "<" integer "," integer ">" | range name
 name       = identifier [ "." number ] | "%" ( identifier | number )
 function_name = identifier | "%" ( identifier | number )
@@ -211,7 +225,7 @@ callee     = function_name | "console.log" | "console.error"
 
 An `identifier` is ASCII letters, digits and `_`, not starting with a digit. A `number` is decimal digits, an `integer` a number with an optional `-` before it. A `string` stands on one line, with the escapes of [constants](#24-operands-and-constants).
 
-In an operand, `@` explicitly marks a local read. The printer uses it only for `@NaN` and `@Infinity`, so a function may use both a named float constant and a local of the same name.
+A place is one token. In `point.1.x` the local is `point.1` and the field is `x`. In an operand, `@` explicitly marks a place read. The printer uses it only for `@NaN` and `@Infinity`, so a function may use both a named float constant and a local of the same name.
 
 A `file` line applies to the functions after it. A comment starts with `--` and ends with the line. A statement whose second word is `=` is an assignment, so a local can be named `local`, `call`, `file` or `entry`. One statement stands on one line, indented with one tab per block. An empty block is `{` then `}` on the next line.
 
@@ -271,7 +285,7 @@ A limit is the engine's own and is not a rule of the language. A conformance pro
 
 | Engine | Stack | Memory |
 | --- | --- | --- |
-| Interpreter | 20,000 open blocks, the body of a function included: a call nested in ten blocks costs eleven levels. | 128 MiB of live strings and of locals of the open calls. A string is counted when it is created and given back when its last holder drops it; the locals of a call are counted while it runs. The stop comes before the allocation. |
+| Interpreter | 20,000 open blocks, the body of a function included: a call nested in ten blocks costs eleven levels. | 128 MiB of live strings, record field slots and locals of the open calls. A string or record allocation is counted once until its last holder drops it. A write to a shared record counts each new allocation along the path. The locals of a call are counted while it runs. The stop comes before the allocation. |
 | JavaScript | The host throws a `RangeError` (`Maximum call stack size exceeded`). | The host throws a `RangeError` (`Out of memory`): Bun does it for a string longer than 2^31 − 1. |
 
 The JavaScript catches these errors around the entry of the program: see the [JavaScript output](javascript-output.md). An engine that the system ends before it can answer (the kernel kills a process that asks too much) gives no stop: the limits above are there so that it does not happen in the interpreter.
@@ -290,16 +304,19 @@ The validator checks a program before any engine reads it. It reports every brok
 | `NoVoidLocal` | gives no local the type `Void` or `Never`, so no operand has them either. |
 | `ValidNames` | gives each function and each local a name of the [text form](#27-text-form) that is not a reserved word. |
 | `ValidRange` | gives each integer type a minimum that is not above its maximum, and keeps every bound and every integer constant between −2^63 and 2^63 − 1. |
-| `ValidOptional` | gives an optional the inner type `Integer`, `Float64`, `Boolean` or `String`: no `T??`, no `None?`, no `Void?`. |
+| `ValidOptional` | gives an optional the inner type `Integer`, `Float64`, `Boolean`, `String` or a record: no `T??`, no `None?`, no `Void?`. |
+| `ValidRecord` | gives each field a distinct source identifier in its record and a type with values. The same rules apply inside each field type. |
+| `ValidPath` | selects an existing field of a record at each step of a place. A path never crosses an optional. |
+| `ReadOnlyParameterFields` | never assigns a field through a parameter, at any depth. |
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
-| `UsedInScope` | reads and assigns a local only after its declaration, inside the block that declares it. |
-| `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. |
-| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. Only `equal`, `not_equal`, `to_text` and the console calls take an optional or `None`, and `equal` and `not_equal` compare two optionals only when their inner types compare. |
-| `ResultType` | puts each value into a local of its type, or into a local the [rule of types](#23-types) accepts: an integer into any integer type, a `T` or a `none` into a `T?`, a `T?` into a `T` or `None`. A constant is in the range of its integer type, and `none` goes only to `None` or an optional. Float arithmetic and `to_float` require a `Float64` local. Integer arithmetic requires an integer local. Its [`or stop`](#25-values) governs whether the result needs a range check. |
+| `UsedInScope` | reads and assigns a local or its fields only after its declaration, inside the block that declares it. |
+| `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning a field reads the local. |
+| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. The scalar operations refuse records. An optional record can be tested against `none`. |
+| `ResultType` | gives `record` exactly one argument per field, checked as for a call. It puts each value into a place of its type, or into a place the [rule of types](#23-types) accepts: an integer into any integer type, a `T` or a `none` into a `T?`, a `T?` into a `T` or `None`. A constant is in the range of its integer type, and `none` goes only to `None` or an optional. Float arithmetic and `to_float` require a `Float64` destination. Integer arithmetic requires an integer destination. Its [`or stop`](#25-values) governs whether the result needs a range check. |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never an optional. |
 | `KnownCallee` | calls functions that exist. |
-| `CallArguments` | gives each call the number and the types of arguments its callee takes; an argument follows the [rule of types](#23-types), a constant only inside its range. |
+| `CallArguments` | gives each call the number and the types of arguments its callee takes. The console refuses records, including optional records. An argument follows the [rule of types](#23-types), a constant only inside its range. |
 | `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void` or `Never`. |
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
@@ -321,7 +338,7 @@ The validator checks a program before any engine reads it. It reports every brok
 
 **The parser resolves the names.** A use above the declaration in the text is accepted by the parser and reported by the validator (`UsedInScope`). A name that no parameter and no `local` statement of the function gives, a callee that no function of the text has and an entry that names no function are errors of the parser.
 
-Each parameter and each `local` statement makes one local, in the order of the text. When two locals have the same name, the name designates the first, and the validator reports `UniqueLocalNames`. Functions follow the same rule with `UniqueFunctionNames`.
+Each parameter and each `local` statement makes one local, in the order of the text. When two locals have the same name, the name designates the first, and the validator reports `UniqueLocalNames`. Functions follow the same rule with `UniqueFunctionNames`. A path the parser cannot resolve is a parse error. The validator checks field positions even for programs built directly in memory.
 
 **Some broken rules cannot be written in the text form**: an identifier outside its table, a local declared twice, never or out of order, a name the text form cannot write. The validator reports an identifier of a local outside its table under `UsedInScope`, one of a function under `KnownCallee`, the entry under `EntryExists`, and a number of parameters above the number of locals under `DeclaredInOrder`. The tests of these cases change a parsed program.
 
@@ -340,7 +357,7 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 1 | **Places**: a field, an item or a payload of a local, on both sides of an assignment. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Objects, tuples, arrays, unions with a test of the member. Optionals are the first union, built with slice 8: `T` or `T?` is the normal form of a type, and the literal types and the unions of slices 13 and 14 go inside the `T`, so that `(A | B)?` stays one optional around one union. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
+| 1 | **Places** already cover locals and record fields on both sides of an assignment. Later steps select an array item or the value held by an optional or another union. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Record equality and printing, object syntax, tuples, arrays, unions with a test of the member. Optionals are the first union, built with slice 8: `T` or `T?` is the normal form of a type, and the literal types and the unions of slices 13 and 14 go inside the `T`, so that `(A | B)?` stays one optional around one union. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
 | 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
@@ -388,3 +405,14 @@ Decided by Fable on 2026-12-20.
 - **Operations keep strict operands.** Arithmetic, order, `not`, `concatenate`, `to_float` and `if` refuse an optional, so no engine asks what `add(none, 1)` is. The lowering copies a narrowed optional into a local of its inner type, which is also the store that verifies the proof.
 - **`equal` and `not_equal` take optionals.** `x is none` is `equal(x, none)`: no operation is new, and JavaScript writes it `x === undefined`.
 - **The printed form of `none` is `none`**, through `to_text` and the console alike.
+
+### Records
+
+Decided by Fable on 2026-12-20.
+
+- **A record type belongs to the type tree.** `Type::Record` holds named fields in order. It needs no name or table of its own. Acceptance and the interpreter's checks descend through the fields, including ranges and optionals.
+- **One constructor.** `record` takes the fields in destination order. Each argument is an operand, so the order of evaluation remains the order of statements.
+- **One place for reads and assignments.** `Operand::Place` and `Statement::Assign` use a local and a path of field positions. An empty path selects the local itself. Only a record admits a field step. The place supplies the destination type, including the bounds for `or stop`.
+- **Ordinary records have value semantics.** The interpreter shares storage with `Rc` and uses `Rc::make_mut` along the written path. It counts the field slots of each allocation once. JavaScript [copies at stores](javascript-output.md#record-copies).
+- **Parameters borrow.** A field assignment through a parameter must wait for the parameter modes and effects of level 3. Rebinding the parameter itself changes only that local.
+- **Equality and printing follow in slice 9b.** Testing an optional record for absence needs only the existing comparison with `none`.

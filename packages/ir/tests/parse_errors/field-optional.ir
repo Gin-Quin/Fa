@@ -1,0 +1,7 @@
+-- error: 6:25: unknown field "x" in { x: Int53 }?
+file "main.fa"
+entry main
+function main(): Void {
+	local point: { x: Int53 }? = none
+	call console.log(point.x)
+}

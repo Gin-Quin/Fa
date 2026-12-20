@@ -1,6 +1,6 @@
 //! The JavaScript the generator writes, as a tree: only what the output uses.
 
-use fa_ir::{Builtin, Float64, FunctionId, Label, LocalId};
+use fa_ir::{Builtin, Float64, FunctionId, Label, LocalId, Place};
 
 /// A function of the program, or the statements of the entry written at the top level.
 pub struct Function {
@@ -23,7 +23,7 @@ pub enum Statement {
 		value: Option<Expression>,
 	},
 	Assign {
-		local: LocalId,
+		place: Place,
 		value: Expression,
 	},
 	Expression(Expression),
@@ -43,7 +43,9 @@ pub enum Statement {
 }
 
 pub enum Expression {
-	Local(LocalId),
+	Place(Place),
+	Copy(Place),
+	Object(Vec<(String, Expression)>),
 	Integer(i128),
 	Float64(Float64),
 	Boolean(bool),
@@ -162,6 +164,12 @@ impl Expression {
 		}
 	}
 
+	/// Only a whole local can disappear into a use. A copy of a single-use
+	/// temporary disappears with it, since its initializer already owns its value.
+	pub fn reads_local(&self, local: LocalId) -> bool {
+		matches!(self, Self::Place(place) | Self::Copy(place) if place.local == local && place.path.is_empty())
+	}
+
 	/// The expression that is true when `self` is false. It removes a `!` rather than adds one.
 	pub fn negated(self) -> Expression {
 		match self {
@@ -173,7 +181,8 @@ impl Expression {
 	/// The operands, in the order JavaScript evaluates them.
 	pub fn operands(&self) -> Vec<&Expression> {
 		match self {
-			Expression::Local(_)
+			Expression::Place(_)
+			| Expression::Copy(_)
 			| Expression::Integer(_)
 			| Expression::Float64(_)
 			| Expression::Boolean(_)
@@ -186,6 +195,7 @@ impl Expression {
 				then_value,
 				else_value,
 			} => vec![condition, then_value, else_value],
+			Expression::Object(fields) => fields.iter().map(|(_, value)| value).collect(),
 			Expression::Call { arguments, .. } => arguments.iter().collect(),
 			Expression::Template(parts) => parts
 				.iter()
@@ -199,7 +209,8 @@ impl Expression {
 
 	pub fn operands_mut(&mut self) -> Vec<&mut Expression> {
 		match self {
-			Expression::Local(_)
+			Expression::Place(_)
+			| Expression::Copy(_)
 			| Expression::Integer(_)
 			| Expression::Float64(_)
 			| Expression::Boolean(_)
@@ -212,6 +223,7 @@ impl Expression {
 				then_value,
 				else_value,
 			} => vec![condition, then_value, else_value],
+			Expression::Object(fields) => fields.iter_mut().map(|(_, value)| value).collect(),
 			Expression::Call { arguments, .. } => arguments.iter_mut().collect(),
 			Expression::Template(parts) => parts
 				.iter_mut()
@@ -225,8 +237,8 @@ impl Expression {
 
 	/// Every local the expression reads, each time it appears.
 	pub fn reads(&self, found: &mut Vec<LocalId>) {
-		if let Expression::Local(local) = self {
-			found.push(*local);
+		if let Expression::Place(place) | Expression::Copy(place) = self {
+			found.push(place.local);
 		}
 		for operand in self.operands() {
 			operand.reads(found);
@@ -253,7 +265,8 @@ impl Expression {
 	/// The number of nested operations. A local or literal has depth zero.
 	pub fn depth(&self) -> usize {
 		match self {
-			Self::Local(_)
+			Self::Place(_)
+			| Self::Copy(_)
 			| Self::Integer(_)
 			| Self::Float64(_)
 			| Self::Boolean(_)

@@ -81,7 +81,11 @@ fn refused(function: &Function) -> Option<Refused> {
 }
 
 fn outside_int53(value_type: &Type) -> bool {
-	matches!(value_type.present(), Some(Type::Integer(range)) if !Range::INT53.includes(*range))
+	match value_type.present() {
+		Some(Type::Integer(range)) => !Range::INT53.includes(*range),
+		Some(Type::Record(fields)) => fields.iter().any(|field| outside_int53(&field.value_type)),
+		_ => false,
+	}
 }
 
 fn collect_operands<'program>(block: &'program Block, operands: &mut Vec<&'program Operand>) {
@@ -112,6 +116,7 @@ fn value_operands<'program>(value: &'program Value, operands: &mut Vec<&'program
 	match value {
 		Value::Use(operand) | Value::Unary { operand, .. } => operands.push(operand),
 		Value::Binary { left, right, .. } => operands.extend([left, right]),
+		Value::Record(fields) => operands.extend(fields),
 		Value::Call(call) => operands.extend(&call.arguments),
 	}
 }

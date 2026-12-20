@@ -66,6 +66,10 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `local x: T = value` | `const x = value;` or `let x = value;` when the function assigns `x` again |
 | `local x: T` | `let x;` |
 | `x = value` | `x = value;` |
+| `record(1, none)` for `{ x: Int53, label: String? }` | `{x: 1, label: undefined}` |
+| `line.start.x`, `point.x = 2` | `line.start.x`, `point.x = 2;` |
+| A store of a record read from a place | `{...point}`, `{...line, start: {...line.start}}` or `point && {...point}` for an optional |
+| A record argument, a record result read from a place | `show(point);`, `return {...point};` |
 | `call f(a, b)` | `f(a, b);` |
 | `if c { … } else { … }` | `if (c) { … } else { … }` |
 | `loop @0 { … }` | `while (true) { … }` |
@@ -77,7 +81,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Integer `negate` without check | `0 - a` |
 | Float `multiply`, `divide`, `negate` | `a * b`, `a / b`, `-a` |
 | `to_float` | `a` (every supported integer is already an exact number) |
-| `none`, a value of `T?` | `undefined`, the value itself: nothing is boxed, and a store needs no code |
+| `none`, a value of `T?` | `undefined`, the value itself: nothing is boxed. Record stores still copy |
 | Float constant | The IR spelling, including `-0.0`, `NaN`, `Infinity` and `-Infinity` |
 | `add`, `subtract`, `multiply`, `negate` with `or stop` | `$add(a, b, "Integer", "main.fa:5:6")`, with the bounds appended for a narrower destination, and likewise `$subtract`, `$multiply`, `$negate` |
 | `equal`, `not_equal` | `a === b`, `a !== b`, so `equal(x, none)` is `x === undefined` |
@@ -87,6 +91,8 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `to_text` | `String(a)`; `a` for a string. An optional is first written `a ?? "none"`: see below |
 | `console.log`, `console.error` | `console.log(a, b)`, `console.error(a, b)`, or one template: see below |
 | An integer, a Boolean, a string constant | `42`, `-7`, `true`, `"text"` with the escapes of JavaScript. A null character before a digit is `\x00`, because strict code reads `\01` as an octal escape. |
+
+**A record literal lists every field in order.** An absent optional field stays in the object with the value `undefined`. A computed key `["__proto__"]` defines an ordinary field where a bare key would set the prototype. Assigning a field alone leaves the local binding `const`.
 
 **An integer is never `-0`.** An integer product, floor quotient or remainder loses its negative zero with `+ 0`. Integer negation uses `0 - a`.
 
@@ -127,7 +133,7 @@ When only arithmetic can stop the program at a source location, the printer puts
 
 An operation without `or stop` is written without a check: the proof that it fits is the checker's, and only the interpreter verifies it.
 
-An operation with `or stop` checks the inclusive range of the local receiving the result, on declaration or assignment. The type name on the operation is for the message alone. For example, an addition into `Integer<0, 200>` can say `or stop "Score"`. The call is `$add(score, step, "Score", "main.fa:5:6", 0, 200)`.
+An operation with `or stop` checks the inclusive range of the place receiving the result, on declaration or assignment. The type name on the operation is for the message alone. For example, an addition into `Integer<0, 200>` can say `or stop "Score"`. The call is `$add(score, step, "Score", "main.fa:5:6", 0, 200)`.
 
 The helper computes with numbers. Every integer in the destination range is exact, and rounding a result outside the safe integers cannot bring it back inside. On failure the helper recomputes the exact result with `BigInt` for the [two lines of the stop](intermediate-representation.md#33-stops). The program exits with status 101.
 
@@ -166,7 +172,7 @@ Decided by Fable on 2026-12-20.
 
 ### 3.5 Refused integers
 
-The generator accepts every integer type contained in `Int53`. It refuses a local, parameter or result whose range extends past either bound, and any constant outside `Int53`, wherever it occurs.
+The generator accepts every integer type contained in `Int53`. It refuses a local, parameter, field or result whose range extends past either bound, and any constant outside `Int53`, wherever it occurs.
 
 ## 4. Presentation
 
@@ -175,6 +181,7 @@ Each rewrite works on the JavaScript tree and keeps the order in which the calls
 | Rewrite | From | To | Why the order holds |
 | --- | --- | --- | --- |
 | Fold a temporary | `const $0 = f(a); const $1 = $0 + b;` | `const $1 = f(a) + b;` | See below |
+| Fold a record copy | `const $0 = {x: 1}; const line = {start: {...$0}};` | `const line = {start: {x: 1}};` | The initializer already owns its value and runs once |
 | Drop an unused temporary | `const $0 = f(a);` never read | `f(a);`, or nothing when the value holds no call and no check | The call still runs |
 | `while` | `while (true) { if (!c) break; … }` | `while (c) { … }` | The test runs at the start of each round in both forms |
 | `&&` | `let $0 = a; if ($0) { $0 = b(); }` | `a && b()` | `b()` runs only when `a` is true in both forms |
@@ -224,6 +231,16 @@ JavaScript numbers implement `Float64` directly. Only integer operations normali
 Decided by Fable on 2026-12-20.
 
 `none` is `undefined` and an optional is its value or `undefined`, as the [documentation](../documentation/values/optionals.md) says: no optional is boxed, so going in and out of one is a plain store, and `x is none` is `x === undefined`. Only the text of `none` needs code, `x ?? "none"`, which is what a JavaScript developer writes, and only where a text is made: a number or a Boolean that the console receives keeps its type.
+
+### Record copies
+
+Decided by Fable on 2026-12-20.
+
+A record becomes an object literal in field order, including `undefined` for absent optional fields. A path uses the field names directly on either side of an assignment. The same `Int53` limit applies at every depth in the record type.
+
+JavaScript objects share storage on assignment. To preserve [record value semantics](intermediate-representation.md#records), the translator makes the copy decision in `Translator::store`. A declaration, assignment to a local or field, operand of `record` or return copies a record read from a place. A spread copies the scalar fields. Each nested record gets its own spread in the same literal. An optional uses `value && {...value}` to preserve absence. A call borrows its arguments because the callee cannot write through them. Its result already belongs to the caller.
+
+The tree keeps a copy as one node until printing. Folding a whole single-use temporary replaces that node with its initializer, which already gives an independent value. A literal can thus appear inside another literal, and a call runs once even if the result has several nested records. The same rules for order and number of reads apply as for other temporaries.
 
 ### Bounds on checked operations
 

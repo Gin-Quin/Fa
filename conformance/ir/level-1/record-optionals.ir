@@ -1,0 +1,21 @@
+-- prints: true
+-- prints: 1 2 3
+file "records.fa"
+entry main
+
+function main(): Void {
+	local box: { point: { x: Int53 }? } = record(none)
+	local missing: Boolean = equal(box.point, none)
+	call console.log(missing)
+	box.point = record(1)
+	local copy: { point: { x: Int53 }? } = box
+	local %0: Boolean = not_equal(copy.point, none)
+	if %0 {
+		local point: { x: Int53 } = copy.point
+		point.x = 2
+		box.point = record(3)
+		local previous: { x: Int53 } = copy.point
+		local current: { x: Int53 } = box.point
+		call console.log(previous.x, point.x, current.x)
+	}
+}

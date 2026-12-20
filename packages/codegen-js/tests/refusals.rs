@@ -88,3 +88,10 @@ fn an_optional_of_an_integer_outside_int53_is_refused() {
 		"the local `wide` of the function `%entry` has the type Int64?: JavaScript generation requires integers within Int53"
 	);
 }
+
+#[test]
+fn an_integer_outside_int53_in_a_nested_record_is_refused() {
+	let text = r#"file "main.fa" entry main
+	function main(): Void { local wide: { inner: { count: Int64? }? } }"#;
+	assert!(matches!(refusal(text).refused, Refused::Local { .. }));
+}

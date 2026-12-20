@@ -31,7 +31,7 @@ pub(crate) fn is_function_name(text: &str) -> bool {
 	}
 }
 
-fn identifier(text: &str) -> bool {
+pub(crate) fn identifier(text: &str) -> bool {
 	text.starts_with(|character: char| character.is_ascii_alphabetic() || character == '_')
 		&& text
 			.chars()

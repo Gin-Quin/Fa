@@ -1,0 +1,15 @@
+-- prints: 9 true none
+-- exit: 101
+-- stderr: stop: integer overflow: 10 doesn't fit in Digit
+-- stderr:   at records.fa:6:2
+file "records.fa"
+entry main
+
+function main(): Void {
+	local counter: { count: Integer<0, 9>, open: Boolean, label: String? } = record(8, true, none)
+	if counter.open {
+		counter.count = add(counter.count, 1) or stop "Digit" at 3:3
+	}
+	call console.log(counter.count, counter.open, counter.label)
+	counter.count = add(counter.count, 1) or stop "Digit" at 6:2
+}

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};
 
-use crate::names::{is_function_name, is_local_name};
+use crate::names::{identifier, is_function_name, is_local_name, is_reserved};
 use crate::walk::{Step, walk};
 use crate::*;
 
@@ -19,6 +19,9 @@ pub enum Rule {
 	ValidNames,
 	ValidRange,
 	ValidOptional,
+	ValidRecord,
+	ValidPath,
+	ReadOnlyParameterFields,
 	DeclaredInOrder,
 	UsedInScope,
 	AssignedBeforeRead,
@@ -198,17 +201,34 @@ impl<'program> Validator<'program, '_> {
 		self.written_type(&local.value_type);
 	}
 
-	/// An optional holds a value type, and a range is valid.
+	/// Check every type, including those nested inside a record.
 	fn written_type(&mut self, value_type: &Type) {
 		if let Type::Optional(inner) = value_type
-			&& !matches!(
-				**inner,
-				Type::Integer(_) | Type::Float64 | Type::Boolean | Type::String
-			) {
+			&& (!inner.has_values() || inner.has_none())
+		{
 			self.report(
 				Rule::ValidOptional,
 				format!("{value_type} is an optional of {inner}"),
 			);
+		}
+		if let Some(Type::Record(fields)) = value_type.present() {
+			let mut names = HashSet::new();
+			for field in fields {
+				let name = &field.name;
+				if !identifier(name) || is_reserved(name) || !names.insert(name) {
+					self.report(
+						Rule::ValidRecord,
+						format!("invalid or duplicate field {name:?}"),
+					);
+				}
+				if !field.value_type.has_values() {
+					self.report(
+						Rule::ValidRecord,
+						format!("field {name:?} has type {}", field.value_type),
+					);
+				}
+				self.written_type(&field.value_type);
+			}
 		}
 		let Some(Type::Integer(range)) = value_type.present() else {
 			return;
@@ -242,10 +262,12 @@ impl<'program> Validator<'program, '_> {
 					self.flow.assign(*local);
 				}
 			}
-			Statement::Assign { local, value } => {
-				let target = self.assigned_local(*local);
+			Statement::Assign { place, value } => {
+				let target = self.place(place, true);
 				self.value(value, target);
-				self.flow.assign(*local);
+				if place.path.is_empty() {
+					self.flow.assign(place.local);
+				}
 			}
 			Statement::Call(call) => {
 				if self.call(call, false) == Some(Type::Never) {
@@ -353,22 +375,32 @@ impl<'program> Validator<'program, '_> {
 		in_scope
 	}
 
-	/// The type of the local an assignment gives a value.
-	fn assigned_local(&mut self, identifier: LocalId) -> Option<Type> {
-		let local = self.local(identifier)?;
-		self.in_scope(identifier, local);
-		Some(local.value_type.clone())
-	}
-
-	/// The type of the local an operand reads.
-	fn read_local(&mut self, identifier: LocalId) -> Option<Type> {
-		let local = self.local(identifier)?;
-		if self.in_scope(identifier, local) && !self.flow.assigned(identifier) {
+	/// Assigning a field reads the containing record.
+	fn place(&mut self, place: &Place, writing: bool) -> Option<Type> {
+		let local = self.local(place.local)?;
+		let field = !place.path.is_empty();
+		if self.in_scope(place.local, local)
+			&& (!writing || field)
+			&& !self.flow.assigned(place.local)
+		{
 			self.report(
 				Rule::AssignedBeforeRead,
 				format!("{:?} may be unassigned", local.name),
 			);
 		}
-		Some(local.value_type.clone())
+		if writing && field && place.local.index() < self.function.parameter_count {
+			self.report(
+				Rule::ReadOnlyParameterFields,
+				format!("cannot assign a field of parameter {:?}", local.name),
+			);
+		}
+		let value_type = place.value_type(self.function);
+		if value_type.is_none() {
+			self.report(
+				Rule::ValidPath,
+				format!("invalid field path {:?} in {:?}", place.path, local.name),
+			);
+		}
+		value_type.cloned()
 	}
 }

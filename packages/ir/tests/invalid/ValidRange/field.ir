@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local point: { x: Integer<2, 1> }?
+}

@@ -15,7 +15,7 @@ impl Validator<'_, '_> {
 				}
 				Some(constant.value_type())
 			}
-			Operand::Local(identifier) => self.read_local(*identifier),
+			Operand::Place(place) => self.place(place, false),
 		}
 	}
 
@@ -41,7 +41,14 @@ impl Validator<'_, '_> {
 	pub(super) fn call(&mut self, call: &Call, as_value: bool) -> Option<Type> {
 		let result = match call.callee {
 			Callee::Builtin(_) => {
-				self.arguments(&call.arguments, None);
+				for argument in &call.arguments {
+					if self
+						.operand(argument)
+						.is_some_and(|given| !printable(&given))
+					{
+						self.report(Rule::CallArguments, "invalid console argument");
+					}
+				}
 				Type::Void
 			}
 			Callee::Function(identifier) => {
@@ -50,11 +57,20 @@ impl Validator<'_, '_> {
 						Rule::KnownCallee,
 						format!("missing function {}", identifier.0),
 					);
-					self.arguments(&call.arguments, None);
+					self.check_operands(&call.arguments);
 					return None;
 				};
-				let parameters = function.locals.get(..function.parameter_count);
-				self.arguments(&call.arguments, parameters);
+				if let Some(parameters) = function.locals.get(..function.parameter_count) {
+					self.arguments(
+						&call.arguments,
+						parameters
+							.iter()
+							.map(|parameter| (&parameter.name, &parameter.value_type)),
+						Rule::CallArguments,
+					);
+				} else {
+					self.check_operands(&call.arguments);
+				}
 				function.result.clone()
 			}
 		};
@@ -66,30 +82,36 @@ impl Validator<'_, '_> {
 		Some(result)
 	}
 
-	fn arguments(&mut self, arguments: &[Operand], parameters: Option<&[Local]>) {
-		if let Some(parameters) = parameters
-			&& parameters.len() != arguments.len()
-		{
+	fn check_operands(&mut self, operands: &[Operand]) {
+		for operand in operands {
+			self.operand(operand);
+		}
+	}
+
+	fn arguments<'a>(
+		&mut self,
+		arguments: &[Operand],
+		mut expected: impl ExactSizeIterator<Item = (&'a String, &'a Type)>,
+		rule: Rule,
+	) {
+		if expected.len() != arguments.len() {
 			self.report(
-				Rule::CallArguments,
+				rule,
 				format!(
 					"expected {} arguments, found {}",
-					parameters.len(),
+					expected.len(),
 					arguments.len()
 				),
 			);
 		}
-		for (index, argument) in arguments.iter().enumerate() {
-			if let Some(given) = self.operand(argument)
-				&& let Some(parameter) = parameters.and_then(|parameters| parameters.get(index))
-				&& !fits(&parameter.value_type, &given, Some(argument))
+		for argument in arguments {
+			if let (Some(given), Some((name, value_type))) =
+				(self.operand(argument), expected.next())
+				&& !fits(value_type, &given, Some(argument))
 			{
 				self.report(
-					Rule::CallArguments,
-					format!(
-						"argument for {} requires {}, found {given}",
-						parameter.name, parameter.value_type
-					),
+					rule,
+					format!("argument for {name} requires {value_type}, found {given}"),
 				);
 			}
 		}
@@ -97,6 +119,21 @@ impl Validator<'_, '_> {
 
 	pub(super) fn value(&mut self, value: &Value, target: Option<Type>) {
 		let result = match value {
+			Value::Record(arguments) => {
+				if let Some(Type::Record(fields)) = target.as_ref().and_then(Type::present) {
+					self.arguments(
+						arguments,
+						fields.iter().map(|field| (&field.name, &field.value_type)),
+						Rule::ResultType,
+					);
+				} else {
+					if target.is_some() {
+						self.report(Rule::ResultType, "record requires a record destination");
+					}
+					self.check_operands(arguments);
+				}
+				return;
+			}
 			Value::Use(operand) => {
 				let given = self.operand(operand);
 				if let Some(given) = given.as_ref().filter(|given| !given.has_values()) {
@@ -150,10 +187,7 @@ impl Validator<'_, '_> {
 				Output::Exact(Type::Boolean),
 			),
 			UnaryOperator::ToFloat => (given.is_none_or(integer), Output::Exact(Type::Float64)),
-			UnaryOperator::ToText => (
-				given.is_none_or(Type::has_values),
-				Output::Exact(Type::String),
-			),
+			UnaryOperator::ToText => (given.is_none_or(printable), Output::Exact(Type::String)),
 		};
 		if !valid {
 			self.report(
@@ -190,13 +224,17 @@ impl Validator<'_, '_> {
 			Less | LessOrEqual | Greater | GreaterOrEqual => {
 				(ordered(left, right), Output::Exact(Type::Boolean))
 			}
-			// Either side may be optional or `none`: the values other than `none` compare as
-			// their types do.
+			// A test for absence also works for an optional record.
 			Equal | NotEqual => {
-				let [left, right] = [left, right].map(|given| given.map(Type::present));
-				let valid = left == Some(None) || right == Some(None) || {
-					let (left, right) = (left.flatten(), right.flatten());
-					ordered(left, right) || both(left, right, &Type::Boolean)
+				let valid = match (left, right) {
+					(Some(Type::None), other) | (other, Some(Type::None)) => {
+						!matches!(other, Some(Type::Record(_)))
+					}
+					_ => {
+						let [left, right] =
+							[left, right].map(|given| given.and_then(Type::present));
+						ordered(left, right) || both(left, right, &Type::Boolean)
+					}
 				};
 				(valid, Output::Exact(Type::Boolean))
 			}
@@ -256,6 +294,10 @@ fn fits(expected: &Type, given: &Type, operand: Option<&Operand>) -> bool {
 		}
 		_ => expected.accepts(given),
 	}
+}
+
+fn printable(value_type: &Type) -> bool {
+	value_type.has_values() && !matches!(value_type.present(), Some(Type::Record(_)))
 }
 
 fn integer(value_type: &Type) -> bool {

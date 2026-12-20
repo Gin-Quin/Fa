@@ -52,6 +52,18 @@ fn only_error(program: &Program) -> Rule {
 	errors[0].rule
 }
 
+fn path_through_an_integer() -> Program {
+	let mut program = parse(include_str!("programs/forward-call.ir")).unwrap();
+	let Statement::Call(call) = &mut program.functions[0].body.statements[1] else {
+		panic!()
+	};
+	let fa_ir::Operand::Place(place) = &mut call.arguments[0] else {
+		panic!()
+	};
+	place.path.push(0);
+	program
+}
+
 fn two_declarations_of_one_local() -> Program {
 	let mut program = parse(include_str!("programs/forward-call.ir")).unwrap();
 	let body = &mut program.functions[0].body.statements;
@@ -122,6 +134,8 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		NoVoidLocal,
 		ValidRange,
 		ValidOptional,
+		ValidRecord,
+		ReadOnlyParameterFields,
 		UsedInScope,
 		AssignedBeforeRead,
 		OperandTypes,
@@ -145,6 +159,7 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		}
 	}
 	for (rule, program) in [
+		(ValidPath, path_through_an_integer()),
 		(DeclaredInOrder, two_declarations_of_one_local()),
 		(DeclaredInOrder, locals_declared_out_of_order()),
 		(ValidNames, local_named_with_a_reserved_word()),
@@ -156,5 +171,5 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		assert_eq!(reported, rule);
 		covered.insert(reported);
 	}
-	assert_eq!(covered.len(), 23);
+	assert_eq!(covered.len(), 26);
 }

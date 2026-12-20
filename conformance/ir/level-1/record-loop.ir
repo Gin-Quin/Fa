@@ -1,0 +1,21 @@
+-- prints: 1 2
+-- prints: 2 3
+-- prints: 3 4
+file "records.fa"
+entry main
+
+function main(): Void {
+	local counter: { value: Int53 } = record(0)
+	local previous: { value: Int53 }
+	loop @0 {
+		local %0: Boolean = less(counter.value, 3)
+		local %1: Boolean = not(%0)
+		if %1 {
+			break @0
+		}
+		previous = counter
+		counter.value = add(counter.value, 1)
+		previous.value = add(previous.value, 2)
+		call console.log(counter.value, previous.value)
+	}
+}

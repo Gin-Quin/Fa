@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local point: { x: Int53 } = record(1)
+	call show(point.x)
+}
+
+function show(value: String): Void {
+}

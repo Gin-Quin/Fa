@@ -12,6 +12,16 @@ impl Display for Type {
 			Type::Void => output.write_str("Void"),
 			Type::Never => output.write_str("Never"),
 			Type::None => output.write_str("None"),
+			Type::Record(fields) => {
+				output.write_str("{")?;
+				for (index, field) in fields.iter().enumerate() {
+					if index > 0 {
+						output.write_str(",")?;
+					}
+					write!(output, " {}: {}", field.name, field.value_type)?;
+				}
+				output.write_str(" }")
+			}
 			Type::Optional(inner) => write!(output, "{inner}?"),
 			Type::Integer(range) => {
 				for (name, named) in Range::NAMED {
@@ -167,8 +177,8 @@ impl Printer<'_> {
 				}
 				Ok(())
 			}
-			Statement::Assign { local, value } => {
-				write!(output, "{} = {}", self.name(*local), self.value(value))
+			Statement::Assign { place, value } => {
+				write!(output, "{} = {}", self.place(place), self.value(value))
 			}
 			Statement::Call(call) => output.write_str(&self.call(call)),
 			Statement::If { condition, .. } => write!(output, "if {} {{", self.operand(condition)),
@@ -190,6 +200,10 @@ impl Printer<'_> {
 		)
 	}
 
+	fn place(&self, place: &Place) -> String {
+		format!("{}{}", self.name(place.local), place.suffix(self.function))
+	}
+
 	fn operand(&self, operand: &Operand) -> String {
 		match operand {
 			Operand::Constant(Constant::Boolean(value)) => value.to_string(),
@@ -197,8 +211,8 @@ impl Printer<'_> {
 			Operand::Constant(Constant::Float64(value)) => value.to_string(),
 			Operand::Constant(Constant::String(value)) => Quoted(value).to_string(),
 			Operand::Constant(Constant::None) => "none".into(),
-			Operand::Local(local) => {
-				let name = self.name(*local);
+			Operand::Place(place) => {
+				let name = self.place(place);
 				if super::is_named_float(&name) {
 					format!("@{name}")
 				} else {
@@ -214,17 +228,21 @@ impl Printer<'_> {
 			Callee::Builtin(Builtin::ConsoleLog) => "console.log".into(),
 			Callee::Builtin(Builtin::ConsoleError) => "console.error".into(),
 		};
-		let arguments: Vec<_> = call
-			.arguments
+		format!("call {name}({})", self.arguments(&call.arguments))
+	}
+
+	fn arguments(&self, arguments: &[Operand]) -> String {
+		arguments
 			.iter()
 			.map(|argument| self.operand(argument))
-			.collect();
-		format!("call {name}({})", arguments.join(", "))
+			.collect::<Vec<_>>()
+			.join(", ")
 	}
 
 	fn value(&self, value: &Value) -> String {
 		match value {
 			Value::Use(operand) => self.operand(operand),
+			Value::Record(fields) => format!("record({})", self.arguments(fields)),
 			Value::Call(call) => self.call(call),
 			Value::Unary {
 				operator,

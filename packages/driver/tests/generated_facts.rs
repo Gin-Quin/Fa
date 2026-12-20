@@ -165,7 +165,10 @@ fn trace(block: &mut Block, locals: &[Local], inside_loop: bool) {
 				local,
 				value: Some(value),
 			}
-			| Statement::Assign { local, value } => match value {
+			| Statement::Assign {
+				place: fa_ir::Place { local, .. },
+				value,
+			} => match value {
 				Value::Binary {
 					operator:
 						BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply,

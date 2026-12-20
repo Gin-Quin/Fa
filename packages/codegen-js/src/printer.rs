@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use fa_ir::{Builtin, FunctionId, Label, LocalId, Program};
+use fa_ir::{Builtin, FunctionId, Label, LocalId, Place, Program, Type};
 
 use crate::helpers;
 use crate::names::Names;
@@ -115,6 +115,14 @@ impl Printer<'_> {
 		self.names.local(self.function, local)
 	}
 
+	fn place(&self, place: &Place) -> String {
+		format!(
+			"{}{}",
+			self.local(place.local),
+			place.suffix(self.program.function(self.function))
+		)
+	}
+
 	fn line(&mut self, text: &str) {
 		for _ in 0..self.depth {
 			self.output.push('\t');
@@ -154,14 +162,19 @@ impl Printer<'_> {
 				let text = format!("{keyword} {} = {value};", self.local(*local));
 				self.line(&text);
 			}
-			Statement::Assign { local, value } => {
+			Statement::Assign { place, value } => {
 				let value = self.expression(value, CONDITIONAL);
-				let text = format!("{} = {value};", self.local(*local));
+				let text = format!("{} = {value};", self.place(place));
 				self.line(&text);
 			}
 			Statement::Expression(value) => {
-				let text = format!("{};", self.expression(value, CONDITIONAL));
-				self.line(&text);
+				let text = self.expression(value, CONDITIONAL);
+				// A leading brace would open a block.
+				if text.starts_with('{') {
+					self.line(&format!("({text});"));
+				} else {
+					self.line(&format!("{text};"));
+				}
 			}
 			Statement::If {
 				condition,
@@ -242,7 +255,21 @@ impl Printer<'_> {
 	/// The text of an expression, in parentheses when its precedence is below `minimum`.
 	fn expression(&mut self, expression: &Expression, minimum: u8) -> String {
 		let (text, precedence) = match expression {
-			Expression::Local(local) => (self.local(*local).to_string(), PRIMARY),
+			Expression::Place(place) => (self.place(place), PRIMARY),
+			Expression::Copy(place) => {
+				let value_type = place
+					.value_type(self.program.function(self.function))
+					.expect("validated place");
+				let text = copy_record(&self.place(place), value_type);
+				(text, if value_type.has_none() { AND } else { PRIMARY })
+			}
+			Expression::Object(fields) => {
+				let fields: Vec<_> = fields
+					.iter()
+					.map(|(name, value)| property(name, self.expression(value, CONDITIONAL)))
+					.collect();
+				(format!("{{{}}}", fields.join(", ")), PRIMARY)
+			}
 			Expression::Integer(value) if *value < 0 => (value.to_string(), UNARY),
 			Expression::Integer(value) => (value.to_string(), PRIMARY),
 			Expression::Float64(value) if value.value().is_sign_negative() => {
@@ -344,6 +371,36 @@ impl Printer<'_> {
 	}
 }
 
+/// A spread copies all scalar fields. Override each record with its own copy.
+fn copy_record(source: &str, value_type: &Type) -> String {
+	let Some(Type::Record(fields)) = value_type.present() else {
+		unreachable!("copy of a record")
+	};
+	let mut entries = vec![format!("...{source}")];
+	for field in fields {
+		if matches!(field.value_type.present(), Some(Type::Record(_))) {
+			let path = format!("{source}.{}", field.name);
+			entries.push(property(&field.name, copy_record(&path, &field.value_type)));
+		}
+	}
+	let object = format!("{{{}}}", entries.join(", "));
+	if value_type.has_none() {
+		format!("{source} && {object}")
+	} else {
+		object
+	}
+}
+
+fn property(name: &str, value: String) -> String {
+	// In an object literal only a computed key makes __proto__ an own property.
+	let key = if name == "__proto__" {
+		r#"["__proto__"]"#
+	} else {
+		name
+	};
+	format!("{key}: {value}")
+}
+
 fn binary_operator(operator: Operator) -> (&'static str, u8) {
 	match operator {
 		Operator::Add | Operator::Concatenate => ("+", ADDITIVE),
@@ -380,8 +437,10 @@ fn needs_label(body: &[Statement], label: Label, nested: bool) -> bool {
 
 fn mark_assigned(statements: &[Statement], assigned: &mut [bool]) {
 	for statement in statements {
-		if let Statement::Assign { local, .. } = statement {
-			assigned[local.index()] = true;
+		if let Statement::Assign { place, .. } = statement
+			&& place.path.is_empty()
+		{
+			assigned[place.local.index()] = true;
 		}
 		for block in statement.blocks() {
 			mark_assigned(block, assigned);

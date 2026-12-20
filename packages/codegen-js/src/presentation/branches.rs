@@ -77,10 +77,8 @@ pub fn merge(
 /// `&&` when the test reads the local, `||` when it reads its negation.
 fn logical_operator(condition: &Expression, local: LocalId) -> Option<Operator> {
 	match condition {
-		Expression::Local(read) if *read == local => Some(Operator::And),
-		Expression::Not(operand) if matches!(**operand, Expression::Local(read) if read == local) => {
-			Some(Operator::Or)
-		}
+		_ if condition.reads_local(local) => Some(Operator::And),
+		Expression::Not(operand) if operand.reads_local(local) => Some(Operator::Or),
 		_ => None,
 	}
 }
@@ -88,12 +86,11 @@ fn logical_operator(condition: &Expression, local: LocalId) -> Option<Operator> 
 /// The value of the only statement of the block, when it assigns `local` without reading it.
 fn sole_assignment(block: &mut [Statement], local: LocalId) -> Option<&mut Expression> {
 	match block {
-		[
-			Statement::Assign {
-				local: target,
-				value,
-			},
-		] if *target == local && !reads(value, local) => Some(value),
+		[Statement::Assign { place, value }]
+			if place.local == local && place.path.is_empty() && !reads(value, local) =>
+		{
+			Some(value)
+		}
 		_ => None,
 	}
 }

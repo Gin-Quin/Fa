@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local point: { x: Int53, y: Int53 } = record(1, 2)
+	local other: { y: Int53, x: Int53 } = point
+}

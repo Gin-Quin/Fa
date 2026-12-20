@@ -1,0 +1,10 @@
+-- exit: 70
+-- stderr: internal error: 11 is outside Integer<0, 10> (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local eleven: Int53 = 11
+	local counter: { count: Integer<0, 10> } = record(eleven)
+	call console.log(counter.count)
+}

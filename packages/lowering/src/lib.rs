@@ -197,7 +197,10 @@ impl Builder<'_> {
 		let local = match (destination, value) {
 			(Destination::Operand, Value::Use(operand)) => return operand,
 			(Destination::Assign(local), value) => {
-				self.emit(Statement::Assign { local, value });
+				self.emit(Statement::Assign {
+					place: local.into(),
+					value,
+				});
 				local
 			}
 			(destination, value) => {
@@ -209,7 +212,7 @@ impl Builder<'_> {
 				local
 			}
 		};
-		Operand::Local(local)
+		Operand::Place(local.into())
 	}
 
 	/// The statements of a block, then its result: written to `destination`, or returned by the
@@ -357,7 +360,7 @@ impl Builder<'_> {
 				} else {
 					BinaryOperator::Less
 				};
-				let test = binary(within, Operand::Local(counter.local), end.clone());
+				let test = binary(within, Operand::Place(counter.local.into()), end.clone());
 				let test = builder.write(Destination::Temporary, Type::Boolean, test);
 				builder.leave_unless(label, test);
 			}
@@ -377,7 +380,7 @@ impl Builder<'_> {
 	/// the test of the loop keeps the counter below an excluded end, and the round of an
 	/// included end leaves the loop here.
 	fn advance(&mut self, label: Label, counter: &Counter) {
-		let current = Operand::Local(counter.local);
+		let current = Operand::Place(counter.local.into());
 		let overflow = match &counter.end {
 			Some(end) => {
 				if counter.inclusive {
@@ -393,7 +396,7 @@ impl Builder<'_> {
 			},
 		};
 		self.emit(Statement::Assign {
-			local: counter.local,
+			place: counter.local.into(),
 			value: Value::Binary {
 				operator: BinaryOperator::Add,
 				left: current,
@@ -511,7 +514,7 @@ impl Builder<'_> {
 			Boolean(boolean) => Value::Use(Operand::Constant(Constant::Boolean(*boolean))),
 			String(text) => string(text),
 			None => Value::Use(Operand::Constant(Constant::None)),
-			Local(local) => Value::Use(Operand::Local(self.binding(*local))),
+			Local(local) => Value::Use(Operand::Place(self.binding(*local).into())),
 			Negate { operand, overflow } => Value::Unary {
 				operator: UnaryOperator::Negate,
 				operand: self.operand(operand),
@@ -558,7 +561,7 @@ impl Builder<'_> {
 				let condition = self.operand(condition);
 				let local = self.result(destination, expression.value_type);
 				self.conditional(condition, then_block, else_block.as_ref(), Some(local));
-				return Operand::Local(local);
+				return Operand::Place(local.into());
 			}
 			Do(block) => {
 				let result = self.statements(block, Some(destination));
@@ -567,7 +570,7 @@ impl Builder<'_> {
 			Loop { body } => {
 				let local = self.result(destination, expression.value_type);
 				self.repetition(Option::None, body, Some(local));
-				return Operand::Local(local);
+				return Operand::Place(local.into());
 			}
 		};
 		self.write(destination, expression.value_type, value)
@@ -638,11 +641,11 @@ impl Builder<'_> {
 			other => other,
 		};
 		let result = self.expression(left, destination);
-		if let Operand::Local(local) = result {
-			let test = Operand::Local(local);
+		if let Operand::Place(place) = &result {
+			let test = result.clone();
 			let condition = if invert { self.invert(test) } else { test };
 			self.when(condition, |builder| {
-				builder.expression(right, Destination::Assign(local));
+				builder.expression(right, Destination::Assign(place.local));
 			});
 		}
 		result
@@ -661,10 +664,10 @@ impl Builder<'_> {
 		let value = binary(comparison_operator(*operator), left, right.clone());
 		let result = self.write(destination, Type::Boolean, value);
 		if !remaining.is_empty()
-			&& let Operand::Local(local) = result
+			&& let Operand::Place(place) = &result
 		{
 			self.when(result.clone(), |builder| {
-				builder.comparison(right, remaining, Destination::Assign(local));
+				builder.comparison(right, remaining, Destination::Assign(place.local));
 			});
 		}
 		result

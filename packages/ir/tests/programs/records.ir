@@ -1,0 +1,20 @@
+file "records.fa"
+entry main
+
+function start(line: { start: { x: Int53, y: Int53 }, open: Boolean }): { x: Int53, y: Int53 } {
+	return line.start
+}
+
+function main(): Void {
+	local point: { x: Integer<0, 9>, y: Int53 } = record(1, 2)
+	local line: { start: { x: Int53, y: Int53 }, open: Boolean } = record(point, true)
+	local point.1: { x: Int53, y: Int53 } = call start(line)
+	local %0: { position: { x: Int53, y: Int53 }?, name: String? } = record(line.start, none)
+	if line.open {
+		point.x = add(line.start.x, 1) or stop "Digit" at 8:3
+		line.start.y = negate(point.1.y)
+		line.start = record(point.x, point.y)
+		local saved: { x: Int53, y: Int53 } = %0.position
+		call console.log(saved.x, line.start.y, %0.name)
+	}
+}

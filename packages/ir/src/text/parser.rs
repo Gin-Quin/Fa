@@ -30,7 +30,7 @@ pub fn parse(text: &str) -> Result<Program, ParseError> {
 struct Parser<'text> {
 	tokens: &'text [Token<'text>],
 	functions: HashMap<&'text str, FunctionId>,
-	locals: HashMap<&'text str, LocalId>,
+	locals: HashMap<&'text str, (LocalId, Type)>,
 	declarations: Vec<Local>,
 }
 
@@ -151,19 +151,27 @@ impl<'text> Parser<'text> {
 		})
 	}
 
-	// Only parameters and local declarations put a name immediately before a colon.
+	// Read past entire types so that a field name never declares a local. Keep the type
+	// for paths that precede their declaration (reported later by UsedInScope).
 	fn collect_locals(&mut self) {
 		self.locals.clear();
+		let start = self.tokens;
 		let mut count = 0;
-		for [first, second] in self.tokens.array_windows() {
-			if first.text == "function" {
-				break;
-			}
-			if first.is_name() && second.text == ":" {
-				self.locals.entry(first.text).or_insert(LocalId(count));
-				count = count.saturating_add(1);
+		while !matches!(self.current().text, "" | "function") {
+			let name = self.take();
+			if (name.is_name() || name.text == ")") && self.consume(":") {
+				let Ok(value_type) = self.value_type() else {
+					break;
+				};
+				if name.is_name() {
+					self.locals
+						.entry(name.text)
+						.or_insert((LocalId(count), value_type));
+					count += 1;
+				}
 			}
 		}
+		self.tokens = start;
 	}
 
 	fn declaration(&mut self) -> Parsed<LocalId> {
@@ -187,6 +195,22 @@ impl<'text> Parser<'text> {
 	fn named_type(&mut self) -> Parsed<Type> {
 		let token = self.take();
 		match token.text {
+			"{" => {
+				let mut fields = Vec::new();
+				if !self.consume("}") {
+					loop {
+						let name = self.name()?.text.to_owned();
+						self.require(":")?;
+						let value_type = self.value_type()?;
+						fields.push(Field { name, value_type });
+						if !self.consume(",") {
+							break;
+						}
+					}
+					self.require("}")?;
+				}
+				Ok(Type::Record(fields))
+			}
 			"Float64" => Ok(Type::Float64),
 			"Boolean" => Ok(Type::Boolean),
 			"String" => Ok(Type::String),
@@ -304,26 +328,56 @@ impl<'text> Parser<'text> {
 	}
 
 	fn assignment(&mut self) -> Parsed<Statement> {
-		let local = self.local()?;
-		self.take();
+		let place = self.place()?;
+		self.require("=")?;
 		Ok(Statement::Assign {
-			local,
+			place,
 			value: self.value()?,
 		})
 	}
 
-	fn local(&mut self) -> Parsed<LocalId> {
-		let token = self.name()?;
-		self.locals
-			.get(token.text)
-			.copied()
-			.ok_or_else(|| token.error(format!("unknown local {:?}", token.text)))
+	fn place(&mut self) -> Parsed<Place> {
+		let mut token = self.take();
+		// A numeric suffix belongs to the local name, as in point.1.x.
+		let end = token
+			.text
+			.match_indices('.')
+			.map(|(index, _)| index)
+			.find(|index| {
+				!token.text[index + 1..].starts_with(|first: char| first.is_ascii_digit())
+			})
+			.unwrap_or(token.text.len());
+		let (name, path) = token.text.split_at(end);
+		let (local, mut current) = self
+			.locals
+			.get(name)
+			.map(|(local, value_type)| (*local, value_type))
+			.ok_or_else(|| token.error(format!("unknown local {name:?}")))?;
+		let mut place = Place::from(local);
+		token.position.column = token.position.column.saturating_add(end as u32);
+		for name in path.split('.').skip(1) {
+			token.position.column = token.position.column.saturating_add(1);
+			let field = match current {
+				Type::Record(fields) => fields
+					.iter()
+					.enumerate()
+					.find(|(_, field)| field.name == name),
+				_ => None,
+			};
+			let Some((index, field)) = field else {
+				return Err(token.error(format!("unknown field {name:?} in {current}")));
+			};
+			place.path.push(index);
+			token.position.column = token.position.column.saturating_add(name.len() as u32);
+			current = &field.value_type;
+		}
+		Ok(place)
 	}
 
 	fn operand(&mut self) -> Parsed<Operand> {
 		let token = self.current();
 		if self.consume("@") {
-			return Ok(Operand::Local(self.local()?));
+			return Ok(Operand::Place(self.place()?));
 		}
 		let numeric = token
 			.text
@@ -341,8 +395,8 @@ impl<'text> Parser<'text> {
 				Constant::Float64(Float64::new(value))
 			}
 			_ if numeric => Constant::Integer(self.integer()?),
-			text if token.is_name() || is_reserved(text) => {
-				return Ok(Operand::Local(self.local()?));
+			text if token.is_name() || is_reserved(text) || text.contains('.') => {
+				return Ok(Operand::Place(self.place()?));
 			}
 			_ => return Err(token.expected("an operand")),
 		};
@@ -400,7 +454,11 @@ impl<'text> Parser<'text> {
 	fn operation(&mut self) -> Parsed<Value> {
 		let token = self.take();
 		let name = token.text;
-		if let Some(operator) = UnaryOperator::named(name) {
+		if name == "record" {
+			let fields = self.arguments()?;
+			self.reject_stop("a record")?;
+			Ok(Value::Record(fields))
+		} else if let Some(operator) = UnaryOperator::named(name) {
 			let arguments = self.arguments()?;
 			let [operand] = arguments.try_into().map_err(|arguments: Vec<_>| {
 				token.error(format!(

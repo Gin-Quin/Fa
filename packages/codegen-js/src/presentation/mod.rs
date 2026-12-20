@@ -61,8 +61,8 @@ impl Presenter {
 			{
 				self.depths[local.index()] = value.depth();
 			}
-			if let Statement::Assign { local, .. } = statement {
-				self.assignments[local.index()] += 1;
+			if let Statement::Assign { place, .. } = statement {
+				self.assignments[place.local.index()] += 1;
 			}
 			let mut reads = Vec::new();
 			if let Some(expression) = statement.expression() {

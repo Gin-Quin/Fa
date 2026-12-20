@@ -36,6 +36,12 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"optional-loop",
 		"optional-printing",
 		"optional-result",
+		"record-fields",
+		"record-copies",
+		"record-calls",
+		"record-loop",
+		"record-literals",
+		"record-optionals",
 	] {
 		let file = format!("{name}.ir");
 		let path = levels

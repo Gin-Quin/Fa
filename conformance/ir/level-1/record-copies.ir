@@ -1,0 +1,30 @@
+-- prints: 2 3
+-- prints: 4 5 6
+-- prints: 7 8 9
+-- prints: 10 11 12
+file "records.fa"
+entry main
+
+function main(): Void {
+	local first: { x: Int53 } = record(1)
+	local second: { x: Int53 } = first
+	first.x = 2
+	second.x = 3
+	call console.log(first.x, second.x)
+	local line: { start: { x: Int53 }, end: { x: Int53 } } = record(first, first)
+	line.start.x = 4
+	line.end.x = 5
+	first.x = 6
+	call console.log(line.start.x, line.end.x, first.x)
+	local previous: { start: { x: Int53 }, end: { x: Int53 } } = line
+	local start: { x: Int53 } = line.start
+	line.start.x = 7
+	start.x = 8
+	previous.start.x = 9
+	call console.log(line.start.x, start.x, previous.start.x)
+	line.end = first
+	line.end.x = 10
+	first.x = 11
+	previous.end.x = 12
+	call console.log(line.end.x, first.x, previous.end.x)
+}

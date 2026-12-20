@@ -128,6 +128,14 @@ pub struct Field {
 }
 
 impl Field {
+	/// The position and declaration of a field by name.
+	pub(crate) fn find<'a>(fields: &'a [Field], name: &str) -> Option<(usize, &'a Field)> {
+		fields
+			.iter()
+			.enumerate()
+			.find(|(_, field)| field.name == name)
+	}
+
 	/// A field that may change and has no default: one that a literal gives, an item of a tuple.
 	pub fn new(name: String, value_type: Type) -> Field {
 		Field {
@@ -147,25 +155,15 @@ pub struct Types {
 }
 
 impl Types {
-	/// Stores copy values. Defaults and `readonly` belong to the written type and do not
-	/// affect the values it can hold.
-	pub(crate) fn same_values(&self, first: Type, second: Type) -> bool {
-		match (first, second) {
-			_ if first == second => true,
-			(Type::Optional(first), Type::Optional(second)) => {
-				self.same_values(self.get(first), self.get(second))
-			}
-			(Type::Object(first), Type::Object(second)) => {
-				let first = self.fields(first);
-				let second = self.fields(second);
-				first.len() == second.len()
-					&& first.iter().zip(second).all(|(left, right)| {
-						left.name == right.name
-							&& self.same_values(left.value_type, right.value_type)
-					})
-			}
-			_ => false,
+	/// A field that the other object lacks. Tuples differ by length, never by name.
+	pub(crate) fn missing_field(&self, expected: ObjectId, given: ObjectId) -> Option<&str> {
+		if expected == given || self.is_tuple(expected) || self.is_tuple(given) {
+			return None;
 		}
+		self.fields(expected)
+			.iter()
+			.find(|field| Field::find(self.fields(given), &field.name).is_none())
+			.map(|field| field.name.as_str())
 	}
 
 	/// The identifier of a type, which the store holds from then on.

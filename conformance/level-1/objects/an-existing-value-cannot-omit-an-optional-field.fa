@@ -1,6 +1,4 @@
--- error: TY026
--- brief: ✗ obj-7: TY026
 type Contact = { name: String, email: String? }
 type Human = { name: String }
 let human = Human { name = "Bao" }
-let other: Contact = human
+let other: Contact = human -- error: E-TYPE-1

@@ -1,0 +1,30 @@
+file "record_branches.fa"
+entry %entry
+
+function choose(flag: Boolean): { name: String } {
+	local %0: { name: String }
+	if flag {
+		local %1: { age: Int53, name: String } = record(10, "Ana")
+		%0 = %1
+	} else {
+		%0 = record("John")
+	}
+	return %0
+}
+
+function reorder(flag: Boolean): { x: Int53, y: Int53 } {
+	local %0: { x: Int53, y: Int53 }
+	if flag {
+		%0 = record(1, 2)
+	} else {
+		local %1: { y: Int53, x: Int53 } = record(3, 4)
+		%0 = %1
+	}
+	return %0
+}
+
+function %entry(): Void {
+	local %0: { name: String } = call choose(true)
+	local %1: { x: Int53, y: Int53 } = call reorder(false)
+	call console.log(%0, %1)
+}

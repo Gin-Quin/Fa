@@ -1,0 +1,3 @@
+function choose = (flag: Boolean) => if flag { { age = 10, name = "Ana" } } else { { name = "John" } }
+function reorder = (flag: Boolean) => if flag { { x = 1, y = 2 } } else { { y = 3, x = 4 } }
+console.log(choose(true), reorder(false))

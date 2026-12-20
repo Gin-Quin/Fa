@@ -1,6 +1,3 @@
 type Contact = { name: String, email: String? }
-type Human = { name: String }
 let contact: Contact = { name = "Ana" }
 console.log(contact.email ?? "none") -- prints: none
-let human = Human { name = "Bao" }
-let other: Contact = human -- error STR003

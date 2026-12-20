@@ -120,7 +120,7 @@ impl<'tree> Checker<'tree> {
 			Member::Invalid => return None,
 		};
 		let text = self.text(name);
-		if fields.iter().any(|field| field.name == text) {
+		if Field::find(fields, text).is_some() {
 			self.error(
 				codes::DECLARED_TWICE,
 				format!("The field `{text}` is already declared: give this field another name"),
@@ -325,10 +325,8 @@ impl<'tree> Checker<'tree> {
 		literal.names.push(text);
 		// with a type, the position and the type of the field, if the type has it
 		let field = match &literal.expected {
-			Some(fields) => fields
-				.iter()
-				.position(|field| field.name == text)
-				.map(|position| Some((position, fields[position].value_type))),
+			Some(fields) => Field::find(fields, text)
+				.map(|(position, field)| Some((position, field.value_type))),
 			None => Some(None),
 		};
 		let Some(field) = field.filter(|_| !is_repeated) else {
@@ -496,8 +494,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		let text = self.text(name);
-		let fields = self.types.fields(id);
-		let Some(position) = fields.iter().position(|field| field.name == text) else {
+		let Some((position, _)) = Field::find(self.types.fields(id), text) else {
 			let message = format!(
 				"{} has no field `{text}`",
 				self.describe(object.value_type())

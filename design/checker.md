@@ -820,7 +820,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 
 ### 5.18 Types and objects
 
-The documentation is [objects](../documentation/values/objects.md) (the top, "Anonymous objects" without the spread, "Accessing object fields", "Declaring an object type", "Creating an object", "Readonly fields", "Comparing objects"), [equality](../documentation/operations/logical.md#equality), [template strings](../documentation/values/strings.md#template-strings) (how a composite value prints), [declaring types](../documentation/types/declaring-types.md) ("Declaring types", "Anonymous types", "Type aliases", "Creating values of a type") and [structural typing](../documentation/advanced/structural-typing.md) (the top, "What is compared", "Object literals have exactly the expected fields"). The IR is the one of [records](intermediate-representation.md#records).
+The documentation is [objects](../documentation/values/objects.md) (the top, "Anonymous objects" without the spread, "Accessing object fields", "Declaring an object type", "Creating an object", "Readonly fields", "Comparing objects"), [equality](../documentation/operations/logical.md#equality), [template strings](../documentation/values/strings.md#template-strings) (how a composite value prints), [declaring types](../documentation/types/declaring-types.md) ("Declaring types", "Anonymous types", "Type aliases", "Creating values of a type") and [structural typing](../documentation/advanced/structural-typing.md) ("Types are constraints", "Supersets", "What is compared", "Copying narrows, referencing does not", "Object literals have exactly the expected fields", "Mutating through a narrower type"). The IR uses [structural records](intermediate-representation.md#structural-records).
 
 **Accepted.**
 
@@ -828,7 +828,8 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 | --- | --- |
 | `type Name = T` at the top level | `Name` is `T`: `type UserId = Integer` makes one type of the two. A type is found whatever the order of the declarations, by a value, a function or another type. |
 | `{ x: Integer, y: Integer }` | An object type, written anywhere a type is written: its fields in the written order, each once (`E-DECL-2`), each with a type that has values. |
-| Two object types with the same fields in the same order | The same values, even with different defaults or `readonly` fields. A `Human` goes where an `Animal` is expected. |
+| `let human: Human = superHuman`, `logName(superHuman)` | An existing value may have more fields and give them in any order. Each field of the expected type must be present and accept the supplied field by type alone, even inside another object, an optional or a tuple. |
+| `if flag { hero } else { human }` | With no expected type, the object type that accepts the other. When both do, the first determines the field order, defaults and writability. |
 | `Point { x = 0, y = 0 }`, or `{ x = 0, y = 0 }` where a `Point` or a `Point?` is expected | A declaration with a type, an assignment, an argument, a result, a `return`, a branch, a field. Exactly the fields of the type, each once, in any order: an unknown field is `E-OBJ-1`, a field given twice `E-OBJ-3`, a missing field `E-OBJ-2` unless it has a default or accepts `none`. Each value goes into its field as an argument into its parameter: a literal adapts, a proved integer fits a range, a `T` and `none` go into a `T?`. A field may write its type too (`x: Int8 = 1`): the value goes into that type, then into the field. |
 | `{ count = 1 }` without a type | The fields in the written order, each with the type that a declaration without a type gives its value (`{ count: Integer }`), or the type it writes (`{ count: Int8 = 1 }`). `none` without a type is `E-DECL-11`, a value without type `E-DECL-9`, a field without a value `E-DECL-10`. |
 | `type Settings = { port = 80, host: String? = "localhost" }` | The default supplies the widened type of `port` and must fit the written type of `host`. An explicit `none` replaces the default. |
@@ -840,12 +841,14 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 | An object | A value: a local, a parameter, a result, the value of an `if`, a `do`, a `loop`, an optional. `mutable copy = original` then a change of `copy` leaves `original` as it was: a store of the IR copies. |
 | `Point(3, 4)` | `E-OBJ-6`, which shows the braces to write. |
 | `{ name, age = 31 }` | A field written alone is `name = name`: the value is a read of the name, narrowing included, so an unknown name is `E-DECL-1`, a value of another type `E-TYPE-1` and a name given twice `E-OBJ-3`. It mixes with the other fields, with or without a type. |
-| `line == other`, `maybe != origin`, `maybe == none` | Two objects compare when they compare as any two values: the same object type, optional or not on either side, and an optional object with `none`. Two objects of other fields or another order, and an object never `none` beside `none`, are `E-CMP-1`; `<` and the other orders are `E-CMP-2`. The comparison is deep: the IR compares the records. It gives the facts of any comparison: the presence of an optional, never the fields. |
+| `line == other`, `maybe != origin`, `maybe == none` | One type must accept the other. Equality compares the accepting type's fields deeply. It can establish the presence of an optional and gives no facts about fields. |
 | `console.log(point)`, `"{point}"` | An object is printed as any value, as the IR prints a record: `{ x = 1, y = 2 }`, fields in the order of the type, strings quoted, `none` for an absent field or object. |
 
-**Refused with `E-LEVEL-1`.** A type that holds itself, directly or through other types or names (“a recursive type”, level 3), once, where the cycle closes. A generic type and a `type` inside a block (level 2). A `readonly` modifier in a value literal, a method, a `#private` field, a spread, `.=` and `?.`. A type used as a value, a conversion to an alias of an integer type. A field in a clause is `E-CONTRACT-2`. An object where an object type with other fields, or another order, is expected is the plain `E-TYPE-1`.
+**Refused with `E-LEVEL-1`.** A type that holds itself, directly or through other types or names (“a recursive type”, level 3), once, where the cycle closes. A generic type and a `type` inside a block (level 2). A `readonly` modifier in a value literal, a method, a `#private` field, a spread, `.=` and `?.`. A type used as a value, a conversion to an alias of an integer type. A field in a clause is `E-CONTRACT-2`.
 
-**The checked program.** `Type::Object(ObjectId)` names the fields of the type, in `Types`. Each field keeps its name, type, `readonly` flag and the syntax index of any default. The checker alone uses that index. `Types::same_values` compares the names and types in order, recursively through objects and optionals, for stores, comparisons and joins. A declared name leaves no trace: it is resolved to its type. `ExpressionKind::Object` holds the values in the written order, each with the position of its field in the type, followed by defaults and implicit `none` values as ordinary expressions. `ExpressionKind::Field` reads a field of an expression by its position. `Statement::Assign` names a local and a path of positions, empty for the local itself. The [lowering](lowering.md#3-expressions) writes `record(…)` in the order of the type and reads or assigns a field as a place of its local.
+**Refused.** A missing or incompatible field in an existing value gives `E-TYPE-1`. A literal with an extra field gives `E-OBJ-1`. Two objects where neither type accepts the other give `E-CMP-1` for equality and still need a union (`E-LEVEL-1`) for an inferred join. An object that is never `none` beside `none` gives `E-CMP-1`. Ordering objects gives `E-CMP-2`.
+
+**The checked program.** `Type::Object(ObjectId)` names the fields of the type, in `Types`. Each field keeps its name, type, `readonly` flag and the syntax index of any default. The checker alone uses that index. `Checker::accepts` checks a type against another recursively. `goes_into` asks it for a value, and `accepting_type` asks it in both directions for comparisons and joins. A declared name leaves no trace: it is resolved to its type. `ExpressionKind::Object` holds the values in the written order, each with the position of its field in the type, followed by defaults and implicit `none` values as ordinary expressions. `ExpressionKind::Field` reads a field of an expression by its position. `Statement::Assign` names a local and a path of positions, empty for the local itself. The [lowering](lowering.md#3-expressions) writes `record(…)` in the order of the type and reads or assigns a field as a place of its local.
 
 **Where an object takes the path of any other value.** A literal checks each value through `Checker::operand` and `Checker::typed`, as an argument; a field written without a type goes through `Checker::named`, the rule of a declaration. A field read goes through `Checker::present`, the refusal of an operand that may be `none`, so narrowing is the one of a local read. An assignment of a field checks its target as a read, then its value as an assignment of a local of that type, and a compound assignment reads the field it computes from as any compound assignment reads its local. Joins, `none`, optionals of objects and the facts of their presence need no line of their own: `Interval::of_type` gives an object no interval. A declared name and a written type go through `Checker::written_type`. A comparison of objects goes through `Checker::compared` and its rule `comparable`, printing through the checks of any printed value, and the shorthand is a `Member::Field` whose value is its own name, checked by `given_field` as any value. None of the three has a line of its own in the checker nor in the lowering.
 
@@ -861,8 +864,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 - **A field is read with `.`**, at any depth, through an optional only once a test proves it present. A method keeps its refusal.
 - **A field is assigned on a `mutable` local**: immutability is deep (`E-DECL-4`). The assignment changes no fact.
 - **An object is a value**: the IR copies at each store.
-- **An object with other fields** comes with a later task, and a field in a clause is `E-CONTRACT-2`.
-- **`==` and `!=` compare two objects** by the rule of every other value, “the operands must have compatible types”: the same object type, optional or not on either side, and an optional object beside `none`. The comparison is deep and gives no fact. The orders keep `E-CMP-2`. Decided by Fable on 2026-12-20.
+- **A field in a clause** is `E-CONTRACT-2`.
 - **An object is printed where any value is**, by the console and in a template, with the text of the IR. Decided by Fable on 2026-12-20.
 - **The shorthand `{ name }` is `{ name = name }`**, read as any read of the name, mixed freely with the other fields, with or without a type. Decided by Fable on 2026-12-20.
 - **The lowering** writes the record, a place for a field of a local, a temporary first for any other expression, and an assignment of a place. A path crosses an optional record that the checker proved present: an object narrowed from an optional is the place it is, read, assigned, stored, passed or returned.
@@ -879,8 +881,6 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 **Decided while building it.**
 
 - **Cycles use the existing recursive type check** (`E-LEVEL-1`), including a call that needs the signature being resolved. Signatures, written object types and defaults each add a level to the depth of a check. Like a predicate condition, a default can double in size at each step. An omitted field that expands more than `MAXIMUM_DEPTH` defaults gets `E-LIMIT-1`.
-- **A join of two types holding the same values keeps the first type**, as for equal types. An annotation on the destination still determines its defaults and writability.
-
 - **An optional field without a default may be left out.** Its value is `none`.
 - **`W-OBJ-1` is a declaration or a field that writes its type, then a typed literal**: the case the documentation shows. A literal that writes its type where a parameter or a result gives it is not warned: the documentation writes `(start: Integer): Counter => Counter { … }`, since a body after `=>` that starts with `{` is a block.
 - **A name of the source is not kept for messages**: a type is named by its fields, and an alias of an integer by the integer type.
@@ -892,7 +892,19 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 - **`{ x }` in an object type is the default `x = x`**. The name on the right follows the usual scope rule for a default.
 - **An object that is never `none` beside `none` is `E-CMP-1`**, as an `Integer` beside `none` is, and not the warning of `is none`: “an object beside `none`” in the decision reads as an optional object.
 
-**Still missing.** A field of an optional field is not narrowed (`if line.start is not none { line.start.x }` is `E-OPT-1`): only a local has a place in the facts. An object where one with other fields or another order is expected (the copy that narrows), and so a comparison of two such objects, methods, private fields, spreads, `.=`, `?.`, generic types and fields in clauses.
+**Structural typing (9c3b). Decided by Fable on 2026-12-20.**
+
+- **An object supplies every expected field by name**, including optional fields and fields with defaults. The rule applies at every depth. Order, extra fields, defaults and `readonly` do not affect acceptance.
+- **A field is known by its type alone.** A score in `Integer<min = 0, max = 10>` fits `Integer` and a `T` fits `T?`. Neither works in reverse.
+- **A tuple accepts only a tuple of the same length.** Each item follows the field rule. Even an empty object refuses a tuple.
+- **Every expected type uses the rule.** This includes declarations, local and field assignments, arguments, results, literal fields and each way of an `if` or `do`. A store keeps only the destination fields in their declared order. An argument passes as it is.
+- **A literal gives exactly the expected fields** after defaults and implicit `none`. Only an existing value can supply extra fields.
+- **`==` and `!=` require one direction for the whole comparison.** Either operand's type can accept the other. The direction cannot change between fields.
+- **Two ways take the expected type when supplied.** Otherwise use the accepting object type, preferring the first in a tie. The same join serves `if`, `loop` and `??`.
+- **Name a missing field** in `E-TYPE-1`, for example “Expected a `{ name: String, age: Integer }` here, but this `{ name: String }` has no `age`”.
+- **Unions of objects, generic constraints, `use`, references and methods** remain outside this slice.
+
+**Still missing.** Only a local has a place in the facts. An optional field stays optional after a test (`if line.start is not none { line.start.x }` gives `E-OPT-1`). Private fields, spreads, `.=`, `?.`, fields in clauses and writes through a narrower parameter also wait for later slices.
 
 ### 5.19 Tuples
 
@@ -907,7 +919,7 @@ The documentation is [tuples](../documentation/values/tuples.md) (the top, "Acce
 | `pair[0]`, `line.ends[1].x` | The item, on any expression of a tuple type, at any depth and mixed with fields. The index is an integer literal from 0 to the number of items less one: any other expression is `E-TUP-2`, a negative index or one past the last item `E-TUP-3`, and both messages show the indexes to write. Through a value that may be `none`, `E-OPT-1`. An item read has the type of the item and no fact. |
 | `pair[0] = value`, `line.ends[1].x += 1` | On a `mutable` local, as a field is assigned. An item of a `let` or of a parameter is `E-DECL-4`. |
 | A tuple | A value: a local, a parameter, a result, the value of an `if`, a `do`, a `loop`, an optional. A store copies it. |
-| `pair == other`, `maybe != none` | As two objects: the same tuple type, optional or not on either side, item by item and deep. Tuples of other lengths or item types are `E-CMP-1`, `<` and the other orders `E-CMP-2`. |
+| `pair == other`, `maybe != none` | As for objects, one tuple type must accept the other, item by item and deep. Different lengths or incompatible item types give `E-CMP-1`, `<` and the other orders `E-CMP-2`. |
 | `console.log(pair)`, `"{pair}"` | As any value, with the text of the IR: `(1, "one")`. |
 
 **Refused.**

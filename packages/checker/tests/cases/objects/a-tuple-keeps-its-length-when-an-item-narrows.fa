@@ -1,0 +1,10 @@
+type Human = { name: String }
+let hero = { name = "John", powers = "flight" }
+let pair = (hero, 1)
+let plain: Tuple<Human, Integer?> = pair
+let triple = (hero, 1, true)
+let shorter: Tuple<Human, Integer> = triple -- error: E-TYPE-1
+let longer: Tuple<Human, Integer, Boolean> = pair -- error: E-TYPE-1
+let empty: {} = pair -- error: E-TYPE-1
+console.log(pair == plain)
+console.log(pair == triple) -- error: E-CMP-1

@@ -6,6 +6,5 @@ type Shorthand = { x } -- error: E-DECL-1
 type Walker = { x: Integer, function walk = (self) => 1 } -- error: E-LEVEL-1
 type Secret = { #x: Integer } -- error: E-LEVEL-1
 function positive = (point: Point) where point.x > 0 => point -- error: E-CONTRACT-2
-let swapped: { y: Integer, x: Integer } = point -- error: E-TYPE-1
-console.log(point.x, x, spread, swapped)
+console.log(point.x, x, spread)
 let marked = { readonly x = 1 } -- error: E-LEVEL-1

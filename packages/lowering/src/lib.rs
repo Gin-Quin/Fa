@@ -205,10 +205,7 @@ impl Builder<'_> {
 	}
 
 	fn write(&mut self, destination: Destination, value_type: Type, value: Value) -> Operand {
-		// integer arithmetic checks its result against an integer local, never an optional one
-		let is_arithmetic = matches!(value, Value::Binary { .. } | Value::Unary { .. })
-			&& matches!(value_type, Type::Integer(_));
-		if is_arithmetic && self.is_optional(&destination) {
+		if self.needs_temporary(&destination, value_type, &value) {
 			let result = self.write(Destination::Temporary, value_type, value);
 			return self.write(destination, value_type, Value::Use(result));
 		}
@@ -233,14 +230,27 @@ impl Builder<'_> {
 		Operand::Place(place)
 	}
 
-	/// Whether the destination is a place of an optional type.
-	fn is_optional(&self, destination: &Destination) -> bool {
-		match destination {
+	/// Integer arithmetic needs a non-optional destination for its range check. A record
+	/// constructor needs its own fields in order before a store can select them by name.
+	fn needs_temporary(&self, destination: &Destination, value_type: Type, value: &Value) -> bool {
+		let arithmetic = matches!(value, Value::Binary { .. } | Value::Unary { .. })
+			&& matches!(value_type, Type::Integer(_));
+		if !arithmetic && !matches!(value, Value::Record(_)) {
+			return false;
+		}
+		let target = match destination {
 			Destination::Declare(source, _) => {
-				self.source[source.0 as usize].value_type.may_be_none()
+				&self.value_type(self.source[source.0 as usize].value_type)
 			}
-			Destination::Assign(place) => self.place_type(place).has_none(),
-			_ => false,
+			Destination::Assign(place) => self.place_type(place),
+			_ => return false,
+		};
+		if arithmetic {
+			target.has_none()
+		} else {
+			let literal = self.value_type(value_type);
+			target.record().map(|record| record.fields)
+				!= literal.record().map(|record| record.fields)
 		}
 	}
 

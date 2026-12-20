@@ -208,9 +208,7 @@ impl<'tree> Checker<'tree> {
 	pub fn join(&mut self, first: Way, second: Way, wants: Wants) -> Option<Way> {
 		let span = SourceSpan::new(first.span.start, second.span.end);
 		let (value_type, interval) = match (first.value_type, second.value_type) {
-			(Some(first_type), Some(second_type))
-				if self.types.same_values(first_type, second_type) =>
-			{
+			(Some(first_type), Some(second_type)) if first_type == second_type => {
 				let interval = first.interval.zip(second.interval);
 				(
 					first.value_type,
@@ -251,9 +249,15 @@ impl<'tree> Checker<'tree> {
 				};
 				(Some(value_type), None)
 			}
-			_ => {
-				self.later(later("a union of two types", 1), span);
-				return None;
+			(Some(first), Some(second)) => {
+				let value_type = match self.wanted(wants) {
+					Wants::Type(expected) => expected,
+					_ => self.accepting_type(first, second).or_else(|| {
+						self.later(later("a union of two types", 1), span);
+						None
+					})?,
+				};
+				(Some(value_type), None)
 			}
 		};
 		Some(Way {

@@ -1,0 +1,6 @@
+type Human = { name: String }
+function logName = (human: Human) => console.log(human.name)
+let superHuman = { powers = "flight", name = "John" }
+let human: Human = superHuman
+logName(superHuman)
+console.log(human == superHuman)

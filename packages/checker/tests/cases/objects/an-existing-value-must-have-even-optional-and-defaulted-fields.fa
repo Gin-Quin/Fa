@@ -1,0 +1,7 @@
+let human = { name = "John" }
+let required: { name: String, age: Integer } = human -- error: E-TYPE-1
+let optional: { name: String, age: Integer? } = human -- error: E-TYPE-1
+let defaulted: { name: String, age = 10 } = human -- error: E-TYPE-1
+let filled: { name: String, age = 10 } = { name = "John" }
+let narrow: { name: String } = filled
+console.log(narrow.age) -- error: E-OBJ-5

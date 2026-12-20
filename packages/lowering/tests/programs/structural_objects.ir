@@ -1,0 +1,14 @@
+file "structural_objects.fa"
+entry %entry
+
+function logName(human: { name: String }): Void {
+	call console.log(human.name)
+}
+
+function %entry(): Void {
+	local superHuman: { powers: String, name: String } = record("flight", "John")
+	local human: { name: String } = superHuman
+	call logName(superHuman)
+	local %0: Boolean = equal(human, superHuman)
+	call console.log(%0)
+}

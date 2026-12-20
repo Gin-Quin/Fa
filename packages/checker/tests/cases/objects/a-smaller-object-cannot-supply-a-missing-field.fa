@@ -1,0 +1,14 @@
+type Human = { name: String }
+type Hero = { name: String, powers: String }
+function promoted = (human: Human): Hero => human -- error: E-TYPE-1
+function powers = (hero: Hero) => hero.powers
+let person = Human { name = "John" }
+let hero = Hero { name = "John", powers = "flight" }
+mutable leader = hero
+leader = person -- error: E-TYPE-1
+mutable team = { leader = hero }
+team.leader = person -- error: E-TYPE-1
+let other: { leader: Hero } = { leader = person } -- error: E-TYPE-1
+let chosen: Hero = if person.name == "John" { person } else { hero } -- error: E-TYPE-1
+let duplicate: Hero = do { person } -- error: E-TYPE-1
+console.log(powers(person)) -- error: E-TYPE-1

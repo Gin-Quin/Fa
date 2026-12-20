@@ -6,7 +6,7 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	ExpressionKind, IntegerBase, IntegerType, LocalId, Target, TemplatePart, Type,
+	ExpressionKind, Field, IntegerBase, IntegerType, LocalId, Target, TemplatePart, Type,
 };
 use crate::codes;
 use crate::intervals::Interval;
@@ -122,63 +122,104 @@ impl<'tree> Checker<'tree> {
 		Some(value)
 	}
 
-	/// Whether a value goes where `expected` is. A `T` goes where a `T?` is expected as it goes
-	/// where a `T` is, `none` goes where any optional is, and a `U?` where a `T?` is when every
-	/// `U` is a `T`.
+	/// Whether every value of the given type goes where the expected type is wanted.
+	/// A field has no fact beyond its type. Defaults and readonly belong to the written type.
+	fn accepts(&self, expected: Type, given: Type) -> bool {
+		match (expected, given) {
+			_ if expected == given => true,
+			(Type::Optional(inner), _) => self
+				.without_none(given)
+				.is_none_or(|value| self.accepts(self.types.get(inner), value)),
+			(Type::Integer(expected), Type::Integer(given)) => {
+				Interval::of(expected).contains(Interval::of(given))
+			}
+			(Type::Object(expected), Type::Object(given)) => {
+				let tuple = self.types.is_tuple(expected);
+				if tuple != self.types.is_tuple(given) {
+					return false;
+				}
+				let expected = self.types.fields(expected);
+				let given = self.types.fields(given);
+				(!tuple || expected.len() == given.len())
+					&& expected.iter().all(|field| {
+						Field::find(given, &field.name).is_some_and(|(_, other)| {
+							self.accepts(field.value_type, other.value_type)
+						})
+					})
+			}
+			_ => false,
+		}
+	}
+
+	/// The type that accepts the other, preferring the first when both do.
+	pub fn accepting_type(&self, first: Type, second: Type) -> Option<Type> {
+		if self.accepts(first, second) {
+			Some(first)
+		} else {
+			self.accepts(second, first).then_some(second)
+		}
+	}
+
+	/// An integer has its own interval, which even its type can fail to contain in a clause.
 	fn goes_into(&mut self, body: &Body<'tree>, value: &Value, expected: Type) -> bool {
 		let actual = value.value_type();
-		let target = if actual.may_be_none() {
-			expected
-		} else {
-			self.without_none(expected).unwrap_or(expected)
-		};
-		let message = match (target, actual) {
-			// An exact offset in a clause can exceed even its own type.
+		let target = self.without_none(expected).unwrap_or(expected);
+		let (code, message) = match (target, actual) {
 			(Type::Integer(target), Type::Integer(_)) => {
 				let is_literal = matches!(value.expression.kind, ExpressionKind::Integer(_));
 				let interval = known(value.interval, actual);
 				return self.fits(value.span(), is_literal, interval, target, body.offsets);
 			}
-			_ if self.types.same_values(actual, target) => return true,
-			(Type::Optional(_), Type::None) => return true,
-			(Type::Optional(_), Type::Optional(_)) => {
-				let inner = (self.without_none(target), self.without_none(actual));
-				if let (Some(Type::Integer(target)), Some(Type::Integer(actual))) = inner
-					&& Interval::of(target).contains(Interval::of(actual))
-				{
-					return true;
-				}
-				None
+			(Type::Object(wanted), Type::Object(given))
+				if matches!(value.expression.kind, ExpressionKind::Object(_))
+					&& let Some(name) = self.types.missing_field(given, wanted) =>
+			{
+				(
+					codes::UNKNOWN_FIELD_GIVEN,
+					format!("`{name}` is not a field of the expected type"),
+				)
 			}
-			(_, Type::None) if matches!(value.expression.kind, ExpressionKind::None) => Some((
+			_ if self.accepts(expected, actual) => return true,
+			(_, Type::None) if matches!(value.expression.kind, ExpressionKind::None) => (
 				codes::NONE_NOT_ACCEPTED,
 				format!(
 					"Expected {} here, which is never `none`: write the type `{}?` to accept it",
 					self.describe(target),
 					self.type_name(target)
 				),
-			)),
-			_ if actual.may_be_none() && !target.may_be_none() => Some((
+			),
+			_ if actual.may_be_none() && !expected.may_be_none() => (
 				codes::MAY_BE_NONE,
 				format!(
 					"{} may be `none`, but {} is expected here",
 					self.subject(value.span()),
 					self.describe(target)
 				),
-			)),
-			_ => None,
+			),
+			(Type::Object(wanted), Type::Object(given))
+				if let Some(name) = self.types.missing_field(wanted, given) =>
+			{
+				(
+					codes::TYPE_MISMATCH,
+					format!(
+						"Expected {} here, but this `{}` has no `{name}`",
+						self.describe(expected),
+						self.type_name(actual)
+					),
+				)
+			}
+			_ => {
+				let expected = self.describe(expected);
+				let actual = self.describe(actual);
+				let message = match value.expression.kind {
+					ExpressionKind::Arithmetic { .. } | ExpressionKind::Negate { .. } => {
+						format!("The result is {actual}, not {expected}")
+					}
+					_ => format!("Expected {expected} here, but this is {actual}"),
+				};
+				(codes::TYPE_MISMATCH, message)
+			}
 		};
-		let (code, message) = message.unwrap_or_else(|| {
-			let expected = self.describe(expected);
-			let actual = self.describe(actual);
-			let message = match value.expression.kind {
-				ExpressionKind::Arithmetic { .. } | ExpressionKind::Negate { .. } => {
-					format!("The result is {actual}, not {expected}")
-				}
-				_ => format!("Expected {expected} here, but this is {actual}"),
-			};
-			(codes::TYPE_MISMATCH, message)
-		});
 		self.error(code, message, value.span());
 		false
 	}

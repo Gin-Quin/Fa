@@ -1,0 +1,11 @@
+type Human = { name: String }
+type SuperHuman = { name: String, powers: String }
+function logName = (human: Human) => console.log(human.name)
+let superHuman = SuperHuman { name = "John", powers = "unlimited" }
+let human: Human = superHuman
+console.log(human) -- prints: { name = "John" }
+logName(superHuman) -- prints: John
+mutable renamed: Human = superHuman
+renamed.name = "Clark"
+console.log(renamed) -- prints: { name = "Clark" }
+console.log(superHuman) -- prints: { name = "John", powers = "unlimited" }

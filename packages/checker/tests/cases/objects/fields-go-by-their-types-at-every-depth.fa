@@ -1,0 +1,22 @@
+type Scored = { score: Integer }
+type Player = { name: String, score: Integer<min = 0, max = 10> }
+let player = Player { name = "Ana", score = 3 }
+let scored: Scored = player
+let small: { score: Integer<min = 0, max = 10> } = scored -- error: E-TYPE-1
+let maybe: Player? = player
+let view: Scored? = maybe
+let wrong: Player? = view -- error: E-TYPE-1
+let team = { best = player }
+let optional: { best: Scored? } = team
+let nested: { best: Scored? } = { best = maybe }
+let other: { best: Scored? } = { best: Player? = player }
+let required: { best: Scored } = optional -- error: E-TYPE-1
+let missing: { best: Player } = { best = scored } -- error: E-TYPE-1
+let partial = { best = scored }
+let wider: { best: Player } = partial -- error: E-TYPE-1
+let inside: { best: Player? } = team
+let outside: { best: Scored? } = inside
+let tooLarge = { score = 3, name = "Ana" }
+let precise: Player = tooLarge -- error: E-TYPE-1
+console.log(scored == player)
+console.log(player == { score = 3, active = true }) -- error: E-CMP-1

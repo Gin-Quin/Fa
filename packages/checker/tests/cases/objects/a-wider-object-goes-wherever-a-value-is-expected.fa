@@ -1,0 +1,16 @@
+type Human = { name: String }
+type Hero = { name: String, powers: String }
+function human = (hero: Hero): Human => hero
+function returned = (hero: Hero): Human => { return hero }
+function logName = (person: Human) => console.log(person.name)
+function choose = (flag: Boolean, hero: Hero, child: { age: Integer, name: String }): Human => {
+	if flag { hero } else { child }
+}
+let hero = Hero { name = "John", powers = "flight" }
+mutable person: Human = hero
+person = hero
+mutable group: { leader: Human } = { leader = hero }
+group.leader = hero
+let duplicate: Human = do { hero }
+logName(hero)
+console.log(human(hero), returned(hero), duplicate, person, group)

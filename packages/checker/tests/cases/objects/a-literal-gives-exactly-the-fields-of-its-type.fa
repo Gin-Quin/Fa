@@ -9,3 +9,5 @@ let twice = Point { x = 1, x = 2, y = 3 } -- error: E-OBJ-3
 let repeated = { a = 1, a = 2 } -- error: E-OBJ-3
 let contact: Contact = { name = "Ana" }
 console.log(reversed.x, contact.email ?? "no email")
+type Point3d = { x: Integer, y: Integer, z: Integer }
+let typed: Point = Point3d { x = 1, y = 2, z = 3 } -- error: E-OBJ-1

@@ -1,0 +1,11 @@
+type Human = { name: String }
+function same = (left: Human, right: Human) => left == right
+let human = Human { name = "Ana" }
+let hero = { powers = "flight", name = "Ana" }
+let other = { name = "Ana", powers = "speed" }
+let different = { name = "John" }
+console.log(hero == human, human == hero) -- prints: true true
+console.log(hero != different, different != hero) -- prints: true true
+console.log(hero == other, same(hero, other)) -- prints: false true
+let reordered: { name: String, powers: String } = hero
+console.log(reordered, reordered == hero) -- prints: { name = "Ana", powers = "flight" } true

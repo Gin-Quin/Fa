@@ -103,16 +103,13 @@ fn known_boolean(known: &Value, other: &Value) -> Option<Condition> {
 }
 
 impl<'tree> Checker<'tree> {
-	/// Whether two values can be compared: two integers always are, a value that may be `none`
-	/// with one of the type of its other values, and `none` with a value that may be `none`.
+	/// One type must accept the other, except that integers of any ranges compare.
 	fn comparable(&self, first: Type, second: Type) -> bool {
-		match (self.without_none(first), self.without_none(second)) {
-			(Some(first), Some(second)) => {
-				self.types.same_values(first, second)
-					|| matches!((first, second), (Type::Integer(_), Type::Integer(_)))
-			}
-			_ => first.may_be_none() && second.may_be_none(),
-		}
+		self.accepting_type(first, second).is_some()
+			|| matches!(
+				(self.without_none(first), self.without_none(second)),
+				(Some(Type::Integer(_)), Some(Type::Integer(_)))
+			)
 	}
 
 	/// A chain of comparisons; `a == b` is a chain of one.

@@ -1,13 +1,16 @@
--- Two objects compare only when one goes where the other is expected: other fields, another
--- order or an object that is never `none` beside `none` are refused. An object has no order.
 type Point = { x: Integer, y: Integer }
 let point = Point { x = 1, y = 2 }
 let named = { x = 1, y = "two" }
 let swapped = { y = 2, x = 1 }
 let maybe: Point? = none
 console.log(point == named) -- error: E-CMP-1
-console.log(point != swapped) -- error: E-CMP-1
+console.log(point != swapped)
 console.log(point == none) -- error: E-CMP-1
 console.log(point < point) -- error: E-CMP-2
 console.log(point >= maybe) -- error: E-OPT-1
 console.log(point == 1) -- error: E-CMP-1
+let wide = { z = 3, y = 2, x = 1 }
+console.log(point == wide, wide == point, point != wide, wide != point, maybe == wide)
+let other = { x = 1, z = 3 }
+console.log(point == other) -- error: E-CMP-1
+console.log({ a = point, b = wide } != { a = wide, b = point }) -- error: E-CMP-1

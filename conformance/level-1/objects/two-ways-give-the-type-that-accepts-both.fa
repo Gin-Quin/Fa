@@ -1,0 +1,17 @@
+type Human = { name: String }
+function choose = (flag: Boolean) => do {
+	let hero = { powers = "flight", name = "Ana" }
+	let human = Human { name = "John" }
+	if flag { hero } else { human }
+}
+function reversed = (flag: Boolean) => if flag { { name = "John" } } else { { name = "Ana", age = 10 } }
+function reorder = (flag: Boolean) => if flag { { x = 1, y = 2 } } else { { y = 3, x = 4 } }
+console.log(choose(true)) -- prints: { name = "Ana" }
+console.log(choose(false)) -- prints: { name = "John" }
+console.log(reversed(false)) -- prints: { name = "Ana" }
+console.log(reorder(false)) -- prints: { x = 4, y = 3 }
+function selected = (flag: Boolean) => loop {
+	if flag { break { name = "Ana", age = 10 } }
+	break { name = "John" }
+}
+console.log(selected(true)) -- prints: { name = "Ana" }

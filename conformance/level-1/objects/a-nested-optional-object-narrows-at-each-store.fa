@@ -1,0 +1,17 @@
+type Human = { name: String }
+type Hero = { powers: String, name: String }
+type Team = { leader: Human? }
+function leader = (hero: Hero?): Human? => hero
+let hero = Hero { powers = "flight", name = "Ana" }
+let first = { leader: Hero? = hero, size = 3 }
+mutable team: Team = first
+console.log(team) -- prints: { leader = { name = "Ana" } }
+team.leader = leader(none)
+console.log(team) -- prints: { leader = none }
+team.leader = hero
+console.log(team == first, leader(hero)) -- prints: true { name = "Ana" }
+let pair = (hero, 1)
+let plain: Tuple<Human, Integer> = pair
+console.log(plain) -- prints: ({ name = "Ana" }, 1)
+let fallback = first.leader ?? Human { name = "John" }
+console.log(fallback) -- prints: { name = "Ana" }

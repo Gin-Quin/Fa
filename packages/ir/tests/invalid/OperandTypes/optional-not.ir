@@ -1,0 +1,7 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local x: Boolean? = true
+	local y: Boolean = not(x)
+}

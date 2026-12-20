@@ -57,17 +57,17 @@ pub fn check(program: &Program) -> Result<(), Unsupported> {
 }
 
 fn refused(function: &Function) -> Option<Refused> {
-	if outside_int53(function.result) {
-		return Some(Refused::Result(function.result));
+	if outside_int53(&function.result) {
+		return Some(Refused::Result(function.result.clone()));
 	}
 	if let Some(local) = function
 		.locals
 		.iter()
-		.find(|local| outside_int53(local.value_type))
+		.find(|local| outside_int53(&local.value_type))
 	{
 		return Some(Refused::Local {
 			name: local.name.clone(),
-			value_type: local.value_type,
+			value_type: local.value_type.clone(),
 		});
 	}
 	let mut operands = Vec::new();
@@ -80,8 +80,8 @@ fn refused(function: &Function) -> Option<Refused> {
 	})
 }
 
-fn outside_int53(value_type: Type) -> bool {
-	matches!(value_type, Type::Integer(range) if !Range::INT53.includes(range))
+fn outside_int53(value_type: &Type) -> bool {
+	matches!(value_type.present(), Some(Type::Integer(range)) if !Range::INT53.includes(*range))
 }
 
 fn collect_operands<'program>(block: &'program Block, operands: &mut Vec<&'program Operand>) {

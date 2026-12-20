@@ -1,0 +1,29 @@
+file "optionals.fa"
+entry main
+
+function find(digit: Integer<0, 9>?, ratio: Float64?, flag: Boolean?, name: String?): Int53? {
+	local missing: Boolean = equal(digit, none)
+	if missing {
+		return none
+	}
+	local found: Integer<0, 9> = digit
+	return found
+}
+
+function nothing(): None {
+	return none
+}
+
+function main(): Void {
+	local result: Int53?
+	local unknown: Boolean = equal(none, none)
+	if unknown {
+		result = call find(7, none, true, "seven")
+	} else {
+		result = none
+	}
+	local same: Boolean = not_equal(result, 7)
+	local text: String = to_text(result)
+	local absent: None = call nothing()
+	call console.log(result, absent, none, text)
+}

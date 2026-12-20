@@ -20,12 +20,13 @@ impl Validator<'_, '_> {
 	}
 
 	pub(super) fn return_value(&mut self, value: Option<&Operand>) {
-		let result = self.function.result;
+		let function = self.function;
+		let result = &function.result;
 		let valid = match value {
-			None => result == Type::Void,
+			None => *result == Type::Void,
 			Some(operand) => {
 				let given = self.operand(operand);
-				result.has_values() && given.is_none_or(|given| fits(result, given, Some(operand)))
+				result.has_values() && given.is_none_or(|given| fits(result, &given, Some(operand)))
 			}
 		};
 		if !valid {
@@ -54,7 +55,7 @@ impl Validator<'_, '_> {
 				};
 				let parameters = function.locals.get(..function.parameter_count);
 				self.arguments(&call.arguments, parameters);
-				function.result
+				function.result.clone()
 			}
 		};
 		if as_value && !result.has_values() {
@@ -81,7 +82,7 @@ impl Validator<'_, '_> {
 		for (index, argument) in arguments.iter().enumerate() {
 			if let Some(given) = self.operand(argument)
 				&& let Some(parameter) = parameters.and_then(|parameters| parameters.get(index))
-				&& !fits(parameter.value_type, given, Some(argument))
+				&& !fits(&parameter.value_type, &given, Some(argument))
 			{
 				self.report(
 					Rule::CallArguments,
@@ -98,7 +99,7 @@ impl Validator<'_, '_> {
 		let result = match value {
 			Value::Use(operand) => {
 				let given = self.operand(operand);
-				if let Some(given) = given.filter(|given| !given.has_values()) {
+				if let Some(given) = given.as_ref().filter(|given| !given.has_values()) {
 					self.report(Rule::OperandTypes, format!("cannot use a {given} operand"));
 				}
 				given
@@ -110,7 +111,7 @@ impl Validator<'_, '_> {
 				overflow,
 			} => {
 				let result = self.unary(*operator, operand);
-				self.operation(result, overflow, target)
+				self.operation(result, overflow, target.as_ref())
 			}
 			Value::Binary {
 				operator,
@@ -119,7 +120,7 @@ impl Validator<'_, '_> {
 				overflow,
 			} => {
 				let result = self.binary(*operator, left, right);
-				self.operation(result, overflow, target)
+				self.operation(result, overflow, target.as_ref())
 			}
 		};
 		let operand = match value {
@@ -127,7 +128,7 @@ impl Validator<'_, '_> {
 			_ => None,
 		};
 		if let (Some(target), Some(result)) = (target, result)
-			&& !fits(target, result, operand)
+			&& !fits(&target, &result, operand)
 		{
 			self.report(
 				Rule::ResultType,
@@ -138,13 +139,14 @@ impl Validator<'_, '_> {
 
 	fn unary(&mut self, operator: UnaryOperator, operand: &Operand) -> Output {
 		let given = self.operand(operand);
+		let given = given.as_ref();
 		let (valid, output) = match operator {
-			UnaryOperator::Negate if given == Some(Type::Float64) => {
+			UnaryOperator::Negate if given == Some(&Type::Float64) => {
 				(true, Output::Exact(Type::Float64))
 			}
 			UnaryOperator::Negate => (given.is_none_or(integer), Output::IntegerArithmetic),
 			UnaryOperator::Not => (
-				given.is_none_or(|given| given == Type::Boolean),
+				given.is_none_or(|given| *given == Type::Boolean),
 				Output::Exact(Type::Boolean),
 			),
 			UnaryOperator::ToFloat => (given.is_none_or(integer), Output::Exact(Type::Float64)),
@@ -171,22 +173,31 @@ impl Validator<'_, '_> {
 		}
 		let left = self.operand(left);
 		let right = self.operand(right);
-		let integers = left.is_none_or(integer) && right.is_none_or(integer);
-		let floats = both(left, right, Type::Float64);
+		let (left, right) = (left.as_ref(), right.as_ref());
+		let floats = both(left, right, &Type::Float64);
 		let (valid, output) = match operator {
-			Add | Subtract | Multiply if [left, right].contains(&Some(Type::Float64)) => {
+			Add | Subtract | Multiply if [left, right].contains(&Some(&Type::Float64)) => {
 				(floats, Output::Exact(Type::Float64))
 			}
 			Add | Subtract | Multiply | FloorDivide | FloorRemainder | Power => {
-				(integers, Output::IntegerArithmetic)
+				(integers(left, right), Output::IntegerArithmetic)
 			}
 			Divide => (floats, Output::Exact(Type::Float64)),
-			Concatenate => (both(left, right, Type::String), Output::Exact(Type::String)),
-			Equal | NotEqual | Less | LessOrEqual | Greater | GreaterOrEqual => {
-				let valid = integers
-					|| floats
-					|| both(left, right, Type::String)
-					|| matches!(operator, Equal | NotEqual) && both(left, right, Type::Boolean);
+			Concatenate => (
+				both(left, right, &Type::String),
+				Output::Exact(Type::String),
+			),
+			Less | LessOrEqual | Greater | GreaterOrEqual => {
+				(ordered(left, right), Output::Exact(Type::Boolean))
+			}
+			// Either side may be optional or `none`: the values other than `none` compare as
+			// their types do.
+			Equal | NotEqual => {
+				let [left, right] = [left, right].map(|given| given.map(Type::present));
+				let valid = left == Some(None) || right == Some(None) || {
+					let (left, right) = (left.flatten(), right.flatten());
+					ordered(left, right) || both(left, right, &Type::Boolean)
+				};
 				(valid, Output::Exact(Type::Boolean))
 			}
 		};
@@ -203,7 +214,7 @@ impl Validator<'_, '_> {
 		&mut self,
 		output: Output,
 		overflow: &Overflow,
-		target: Option<Type>,
+		target: Option<&Type>,
 	) -> Option<Type> {
 		if !matches!(output, Output::IntegerArithmetic) && *overflow != Overflow::Impossible {
 			self.report(
@@ -236,20 +247,30 @@ enum Output {
 }
 
 /// Whether a value of the type `given`, read from `operand`, goes where `expected` is expected. An
-/// integer constant must be inside the range; any other value follows `Type::accepts`.
-fn fits(expected: Type, given: Type, operand: Option<&Operand>) -> bool {
-	match (expected, operand) {
-		(Type::Integer(range), Some(Operand::Constant(Constant::Integer(value)))) => {
+/// integer constant must be inside the range of the integers expected; any other value follows
+/// `Type::accepts`.
+fn fits(expected: &Type, given: &Type, operand: Option<&Operand>) -> bool {
+	match (expected.present(), operand) {
+		(Some(Type::Integer(range)), Some(Operand::Constant(Constant::Integer(value)))) => {
 			range.contains(*value)
 		}
 		_ => expected.accepts(given),
 	}
 }
 
-fn integer(value_type: Type) -> bool {
+fn integer(value_type: &Type) -> bool {
 	matches!(value_type, Type::Integer(_))
 }
 
-fn both(left: Option<Type>, right: Option<Type>, expected: Type) -> bool {
+fn integers(left: Option<&Type>, right: Option<&Type>) -> bool {
+	left.is_none_or(integer) && right.is_none_or(integer)
+}
+
+/// Whether two operands have an order: two integers, two floats or two strings.
+fn ordered(left: Option<&Type>, right: Option<&Type>) -> bool {
+	integers(left, right) || both(left, right, &Type::Float64) || both(left, right, &Type::String)
+}
+
+fn both(left: Option<&Type>, right: Option<&Type>, expected: &Type) -> bool {
 	left.is_none_or(|given| given == expected) && right.is_none_or(|given| given == expected)
 }

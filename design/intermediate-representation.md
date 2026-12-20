@@ -60,7 +60,7 @@ A program has functions and names one of them as its **entry**. The entry holds 
 
 The name of a function written in the source is its identifier: ASCII letters, digits and `_`, not starting with a digit. A name made by the compiler is `%` followed by an identifier or a number, which no identifier of the source can be. Function names are unique in a program.
 
-A name is never one of the words the text form reserves: `if`, `else`, `loop`, `break`, `continue`, `return`, `function`, `or`, `true`, `false`. Fa reserves them too, so no name of the source is lost.
+A name is never one of the words the text form reserves: `if`, `else`, `loop`, `break`, `continue`, `return`, `function`, `or`, `true`, `false`, `none`. Fa reserves them too, so no name of the source is lost.
 
 Each function records the source **file** it comes from, for the messages of the runtime checks.
 
@@ -78,6 +78,8 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | Float | `Float64` | IEEE 754 binary64 on every target |
 | Boolean | `Boolean` | `true`, `false` |
 | String | `String` | A sequence of Unicode characters, compared by UTF-16 code unit |
+| None | `None` | `none` only |
+| Optional | `T?`, as in `Int53?`, `Integer<0, 9>?`, `Float64?` | The values of `T` and `none`. `T` is an integer, `Float64`, `Boolean` or `String`. |
 | Void | `Void` | None: only the result type of a function that returns nothing |
 | Never | `Never` | None: only the result type of a function that never returns. A call of it ends its path, as `return` and `stop` do. |
 
@@ -86,6 +88,10 @@ An integer type is a range. The text form names the usual ranges: `Int8`, `Int16
 At level 0, every bound and every integer constant is between −2^63 and 2^63 − 1. The exact result of any operation on such values fits in 128 bits, which is how an engine computes it. The unsigned 64-bit type and the 128-bit types arrive at level 1 with a wider computation.
 
 A value of an integer type can go where any integer type is expected: a declaration, an assignment, an argument, a `return`, the result of a call. When the range expected is not wider, the checker proved that the value is inside it, as it does for arithmetic without `or stop`. The validator cannot verify this proof and trusts it; the other engines trust it too. The interpreter verifies it each time an integer enters a local, a parameter or a result: when the value is outside the range, it writes `internal error: 11 is outside Integer<0, 10> (function main of main.fa)` to the standard error and exits with the status 70. No statement runs after it. A constant is exact, so it must be inside the range it goes to.
+
+An optional follows the same rule, at the same places. A `T` and a `none` go where a `T?` is expected. A `T?` goes where a `T`, another `T?` or `None` is expected: the checker proved what it holds, the validator trusts it, and the interpreter verifies it at each store, argument and result, where it verifies a range. A `none` that enters a type without `none`, or a value that enters `None`, is an internal error: `internal error: none is outside Int53 (function main of main.fa)`, `internal error: 5 is outside None (function main of main.fa)`, status 70. The inner types follow the rule of the integers, and a constant stays strict: `none` goes only where `None` or an optional is expected, and `10` does not go to `Integer<0, 9>?`.
+
+No operation wraps a value in an optional or takes it out: an optional is the value itself or `none`, in every engine. The operations other than `equal`, `not_equal`, `to_text` and the console calls refuse an optional and `None`, so the lowering copies a narrowed optional into a local of its inner type first (`local %0: Int53 = x`), which is the store that the interpreter verifies.
 
 ### 2.4 Operands and constants
 
@@ -97,6 +103,7 @@ An operand is a constant or a local. Reading a local copies its value. Level 3 a
 | Float | `2.0`, `0.1`, `1e21`, `-0.0`, `NaN`, `Infinity`, `-Infinity` | `Float64` |
 | Boolean | `true`, `false` | `Boolean` |
 | String | `"text"` | `String` |
+| None | `none` | `None`, or any optional |
 
 A float constant stores the bits of a binary64 value. The two zeros are distinct constants. Every NaN has the same representation. A finite constant uses the shortest decimal digits that read back as the same value, with a decimal point or an exponent so the parser can distinguish it from an integer. The [text a program prints](#25-values) can differ.
 
@@ -116,10 +123,10 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Negate | `negate(a)` | An integer or a float | The kind of the operand |
 | To float | `to_float(a)` | An integer | Float64 |
 | Not | `not(a)` | A Boolean | Boolean |
-| Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Two integers, two floats, two Booleans or two strings | Boolean |
+| Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Two integers, two floats, two Booleans or two strings, each of them optional or not, or `none` on either side | Boolean |
 | Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers, two floats or two strings | Boolean |
 | Concatenate | `concatenate(a, b)` | Two strings | String |
-| To text | `to_text(a)` | An integer, a float, a Boolean or a string | String |
+| To text | `to_text(a)` | An integer, a float, a Boolean or a string, optional or not, or `none` | String |
 | Call | `call name(a, b)` | The parameters of the function | Its result, which is neither `Void` nor `Never` |
 
 **Integer arithmetic is exact.** `add`, `subtract`, `multiply`, `floor_divide`, `floor_remainder`, `power` and `negate` compute the mathematical result, then compare it with the range of the local that receives it. The operation says what happens outside the range.
@@ -139,7 +146,9 @@ The [checker](checker.md#512-integer-division-remainder-and-power) promises the 
 
 **Strings compare by UTF-16 code unit.** `less("\u{10000}", "\u{FFFF}")` is true, because the first code unit of U+10000 is `D800`.
 
-**To text** gives the decimal digits of an integer with a leading `-` when it is negative, `true` or `false` for a Boolean, and the string itself for a string.
+**`none` equals only `none`.** Two `none` are equal, a value and `none` are not, and two values compare as their type does. The lowering writes `x is none` as `equal(x, none)`.
+
+**To text** gives the decimal digits of an integer with a leading `-` when it is negative, `true` or `false` for a Boolean, the string itself for a string, and `none` for `none`. An optional gives the text of its value.
 
 For a float, `to_text` and both console calls give JavaScript's `String(value)`. Both zeros print as `0`. Other finite values use the shortest digits that read back as the same value, choosing the closest decimal and breaking ties toward the even last digit. A magnitude from 10⁻⁶ inclusive to 10²¹ exclusive prints in decimal without a trailing `.0` (`2`, `0.30000000000000004`). Other magnitudes use a signed exponent (`1.5e-7`, `1e+21`). The remaining values print as `NaN`, `Infinity` and `-Infinity`.
 
@@ -165,7 +174,7 @@ A call names a function of the program or a **built-in**. Built-ins are a closed
 
 | Built-in | Text form | Arguments | Effect |
 | --- | --- | --- | --- |
-| Console log | `call console.log(a, b)` | Any number of integers, floats, Booleans and strings | Writes the text of each argument, separated by one space and followed by a line feed, to the standard output |
+| Console log | `call console.log(a, b)` | Any number of integers, floats, Booleans and strings, optional or not, and `none` | Writes the text of each argument, separated by one space and followed by a line feed, to the standard output |
 | Console error | `call console.error(a, b)` | The same | The same, to the standard error |
 
 ### 2.7 Text form
@@ -189,10 +198,11 @@ value      = operand
            | operation "(" operand { "," operand } ")" [ overflow ]
            | "call" callee "(" [ operand { "," operand } ] ")"
 overflow   = "or" "stop" string "at" number ":" number
-operand    = [ "@" ] name | integer | float | "true" | "false" | string
+operand    = [ "@" ] name | integer | float | "true" | "false" | "none" | string
 float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infinity" | "-Infinity"
 exponent   = "e" [ "+" | "-" ] number
-type       = "Float64" | "Boolean" | "String" | "Void" | "Never" | "Integer" "<" integer "," integer ">" | range name
+type       = named_type { "?" }
+named_type = "Float64" | "Boolean" | "String" | "None" | "Void" | "Never" | "Integer" "<" integer "," integer ">" | range name
 name       = identifier [ "." number ] | "%" ( identifier | number )
 function_name = identifier | "%" ( identifier | number )
 label      = "@" number
@@ -280,21 +290,22 @@ The validator checks a program before any engine reads it. It reports every brok
 | `NoVoidLocal` | gives no local the type `Void` or `Never`, so no operand has them either. |
 | `ValidNames` | gives each function and each local a name of the [text form](#27-text-form) that is not a reserved word. |
 | `ValidRange` | gives each integer type a minimum that is not above its maximum, and keeps every bound and every integer constant between −2^63 and 2^63 − 1. |
+| `ValidOptional` | gives an optional the inner type `Integer`, `Float64`, `Boolean` or `String`: no `T??`, no `None?`, no `Void?`. |
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local only after its declaration, inside the block that declares it. |
 | `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. |
-| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. |
-| `ResultType` | puts each value into a local of its type, or an integer into a local of any integer type (see [types](#23-types)). A constant is in the range of its integer type. Float arithmetic and `to_float` require a `Float64` local. Integer arithmetic requires an integer local. Its [`or stop`](#25-values) governs whether the result needs a range check. |
+| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix. Only `equal`, `not_equal`, `to_text` and the console calls take an optional or `None`, and `equal` and `not_equal` compare two optionals only when their inner types compare. |
+| `ResultType` | puts each value into a local of its type, or into a local the [rule of types](#23-types) accepts: an integer into any integer type, a `T` or a `none` into a `T?`, a `T?` into a `T` or `None`. A constant is in the range of its integer type, and `none` goes only to `None` or an optional. Float arithmetic and `to_float` require a `Float64` local. Integer arithmetic requires an integer local. Its [`or stop`](#25-values) governs whether the result needs a range check. |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on the integer arithmetic operations of [section 2.5](#25-values). |
-| `BooleanCondition` | tests a Boolean in each `if`. |
+| `BooleanCondition` | tests a Boolean in each `if`, never an optional. |
 | `KnownCallee` | calls functions that exist. |
-| `CallArguments` | gives each call the number and the types of arguments its callee takes; an integer goes to a parameter of any integer type, a constant only inside its range. |
+| `CallArguments` | gives each call the number and the types of arguments its callee takes; an argument follows the [rule of types](#23-types), a constant only inside its range. |
 | `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void` or `Never`. |
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
 | `BoundedNesting` | nests at most 512 blocks inside one another, the body of the function not counted. |
 | `NothingAfterExit` | writes no statement after one that never completes: a `return`, a `stop`, a `break`, a `continue`, a call of a function that returns `Never`, a loop without `break`, an `if` whose two blocks never complete. A local that every other path assigns counts as assigned after such an `if`. |
-| `ReturnValue` | returns a value of the result type, or an integer when the result is of any integer type (a constant only inside its range), no value from a function that returns `Void`, and never returns from a function that returns `Never`. |
+| `ReturnValue` | returns a value that the [rule of types](#23-types) accepts for the result type (a constant only inside its range), no value from a function that returns `Void`, and never returns from a function that returns `Never`. |
 | `AlwaysReturns` | ends every path of a function that returns a value with a `return` or a `stop`, and never reaches the end of a function that returns `Never`. |
 
 ## 5. The crate
@@ -329,7 +340,7 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 1 | **Places**: a field, an item or a payload of a local, on both sides of an assignment. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Objects, tuples, arrays, unions with a test of the member. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
+| 1 | **Places**: a field, an item or a payload of a local, on both sides of an assignment. `Float32`, float floor division, remainder and power, wider integers, checked conversions, `or wrap` for the builds without overflow checks. Objects, tuples, arrays, unions with a test of the member. Optionals are the first union, built with slice 8: `T` or `T?` is the normal form of a type, and the literal types and the unions of slices 13 and 14 go inside the `T`, so that `(A | B)?` stays one optional around one union. **Failure**: an operation that can fail names the handler block it jumps to; a function signature lists its errors. Labeled blocks, for `for` and `catch`. Default arguments as functions the caller calls. |
 | 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
@@ -351,7 +362,7 @@ Decided by Fable on 2026-12-20:
 
 - **A proven integer goes to a narrower type without an operation.** A `narrow` operation would be written by the lowering from the same types the validator reads, so it would prove nothing. The check that matters is the interpreter's, at each store, argument and result. A constant stays strict, because its value is known.
 - **A contract leaves nothing in the IR.** The `where` and `ensures` clauses of the [contracts](../documentation/functions/contracts.md) are proved by the [checker](checker.md#6-facts-and-contracts) and erased, and a `predicate` is lowered as a function like another. No instruction, no argument and no saved value exists for a clause, so no engine learns what a contract is. What a proof changes is what the IR already says: an operation without `or stop`, a division without a check, and later an index without a check.
-- **An operation without a check is a promise, and the interpreter verifies every promise.** The checker proves, the validator and the other engines trust, and the interpreter checks each value where a promise could be broken: an integer that enters a local, a parameter or a result, a divisor or an exponent, and later a plain index. A broken promise is an internal error (status 70), so a wrong proof of the checker fails the conformance programs on the reference engine before it can corrupt a native one. This is the independent check that the [contracts proposal](contracts.md#integration-and-acceptance) asks for, without a second reader of the clauses.
+- **An operation without a check is a promise, and the interpreter verifies every promise.** The checker proves, the validator and the other engines trust, and the interpreter checks each value where a promise could be broken: an integer or an optional that enters a local, a parameter or a result, a divisor or an exponent, and later a plain index. A broken promise is an internal error (status 70), so a wrong proof of the checker fails the conformance programs on the reference engine before it can corrupt a native one. This is the independent check that the [contracts proposal](contracts.md#integration-and-acceptance) asks for, without a second reader of the clauses.
 - **`Never` is a result type, beside `Void`**: `function %fail(): Never {`. A call of such a function is a statement and ends its path, as `return` and `stop` do. The body of such a function never reaches its end and holds no `return`, and no local has the type. The validator checks it all from the shape of the body, without any proof of the checker, so the interpreter has no promise to verify. The JavaScript needs nothing new: the function is an ordinary function, and nothing follows its calls.
 - **A failed `assert` says `assertion failed` and its place, nothing more.** The place names the `assert`. The text of the condition and the values of its sides would bring source text and the printing of every type into each engine, for a message that a developer reads next to the line itself. `stop` takes a reason so that the next stops of the language need no new statement.
 
@@ -366,3 +377,14 @@ Decided by Fable on 2026-12-20.
 - **A JavaScript float is a number.** Its sign of zero survives every operation according to IEEE 754. See [JavaScript output](javascript-output.md#floats).
 - **The interpreter keeps integers exact.** A separate float value leaves the integer checks and their promises intact.
 - **Control flow stays the same.** Parameters, results, locals, branches, loops and calls carry floats by the existing rules.
+
+### Optionals
+
+Decided by Fable on 2026-12-20.
+
+- **A type is a tree.** `Type` holds `None` and `Optional(Box<Type>)`, and stops being `Copy`. A table of types with identifiers would make a type print only with its program, compare by identifier and give the text form an order to keep. A tree prints alone and two types are equal when they are written alike.
+- **Two types, one constant.** `None` has the only value `none`, and `T?` holds the values of `T` and `none`. `T` is an integer, `Float64`, `Boolean` or `String`: the language says that `T??` is `T?`, so the lowering writes it so and the validator refuses an optional of an optional (`ValidOptional`). Objects and arrays join the list with their slices.
+- **No operation wraps or unwraps.** An optional is its value or `none` in every engine, so going in and out of one is a store. The rule of the integers, which lets a proven value go to a narrower type at a store, an argument and a result, extends to `none`: one rule, one place to verify it in the interpreter. A `wrap` or an `unwrap` would be written by the lowering from the same types the validator reads and prove nothing, as `narrow` would have.
+- **Operations keep strict operands.** Arithmetic, order, `not`, `concatenate`, `to_float` and `if` refuse an optional, so no engine asks what `add(none, 1)` is. The lowering copies a narrowed optional into a local of its inner type, which is also the store that verifies the proof.
+- **`equal` and `not_equal` take optionals.** `x is none` is `equal(x, none)`: no operation is new, and JavaScript writes it `x === undefined`.
+- **The printed form of `none` is `none`**, through `to_text` and the console alike.

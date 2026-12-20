@@ -11,6 +11,8 @@ impl Display for Type {
 			Type::String => output.write_str("String"),
 			Type::Void => output.write_str("Void"),
 			Type::Never => output.write_str("Never"),
+			Type::None => output.write_str("None"),
+			Type::Optional(inner) => write!(output, "{inner}?"),
 			Type::Integer(range) => {
 				for (name, named) in Range::NAMED {
 					if *range == named {
@@ -194,6 +196,7 @@ impl Printer<'_> {
 			Operand::Constant(Constant::Integer(value)) => value.to_string(),
 			Operand::Constant(Constant::Float64(value)) => value.to_string(),
 			Operand::Constant(Constant::String(value)) => Quoted(value).to_string(),
+			Operand::Constant(Constant::None) => "none".into(),
 			Operand::Local(local) => {
 				let name = self.name(*local);
 				if super::is_named_float(&name) {

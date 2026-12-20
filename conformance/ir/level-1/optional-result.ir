@@ -1,0 +1,31 @@
+-- prints: 7
+-- prints: odd
+file "optionals.fa"
+entry main
+
+function halve(number: Int53): Int53? {
+	local remainder: Int53 = floor_remainder(number, 2)
+	local odd: Boolean = not_equal(remainder, 0)
+	if odd {
+		return none
+	}
+	local %0: Int53 = floor_divide(number, 2)
+	return %0
+}
+
+function show(number: Int53): Void {
+	local half: Int53? = call halve(number)
+	local missing: Boolean = equal(half, none)
+	if missing {
+		call console.log("odd")
+	} else {
+		local exact: Int53 = half
+		local %0: Int53 = add(exact, 1)
+		call console.log(%0)
+	}
+}
+
+function main(): Void {
+	call show(12)
+	call show(7)
+}

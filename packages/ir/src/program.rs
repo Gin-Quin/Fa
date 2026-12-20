@@ -73,12 +73,19 @@ pub struct Local {
 	pub value_type: Type,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// A type is a tree: it prints without its program, and two types are equal when they are
+/// written alike.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
 	Integer(Range),
 	Float64,
 	Boolean,
 	String,
+	/// The type whose only value is `none`.
+	None,
+	/// The values of the inner type and `none`. The inner type is an integer, `Float64`,
+	/// `Boolean` or `String`.
+	Optional(Box<Type>),
 	/// Only the result of a function that returns nothing.
 	Void,
 	/// Only the result of a function that never returns: a call of it ends its path.
@@ -87,16 +94,38 @@ pub enum Type {
 
 impl Type {
 	/// Whether a local can have this type: every type but the results `Void` and `Never`.
-	pub fn has_values(self) -> bool {
+	pub fn has_values(&self) -> bool {
 		!matches!(self, Type::Void | Type::Never)
 	}
 
-	/// Whether a value of the type `source` goes where `self` is expected: the same type, or any
-	/// integer where an integer is expected. When the range expected is not wider, the checker
+	/// Whether `none` is a value of the type.
+	pub fn has_none(&self) -> bool {
+		matches!(self, Type::None | Type::Optional(_))
+	}
+
+	/// The type of the values other than `none`: the inner type of an optional, nothing for
+	/// `None`, the type itself otherwise.
+	pub fn present(&self) -> Option<&Type> {
+		match self {
+			Type::None => None,
+			Type::Optional(inner) => Some(inner),
+			other => Some(other),
+		}
+	}
+
+	/// Whether a value of the type `source` goes where `self` is expected. Without `none`, the
+	/// two types are the same, or two integer types. With it, `none` goes where `none` may be,
+	/// and a value of an optional goes where its inner type or `None` is expected.
+	///
+	/// When the expected type is narrower (a smaller range, no `none`, only `none`), the checker
 	/// proved that the value is inside it, and the interpreter verifies it. A constant is exact
 	/// and is checked against the range instead.
-	pub fn accepts(self, source: Type) -> bool {
-		matches!((self, source), (Type::Integer(_), Type::Integer(_))) || self == source
+	pub fn accepts(&self, source: &Type) -> bool {
+		match (self.present(), source.present()) {
+			(Some(Type::Integer(_)), Some(Type::Integer(_))) => true,
+			(Some(expected), Some(given)) => expected == given,
+			_ => self.has_none() && source.has_none(),
+		}
 	}
 }
 
@@ -158,6 +187,7 @@ pub enum Constant {
 	Float64(Float64),
 	Boolean(bool),
 	String(String),
+	None,
 }
 
 impl Constant {
@@ -167,6 +197,7 @@ impl Constant {
 			Self::Float64(_) => Type::Float64,
 			Self::Boolean(_) => Type::Boolean,
 			Self::String(_) => Type::String,
+			Self::None => Type::None,
 		}
 	}
 }

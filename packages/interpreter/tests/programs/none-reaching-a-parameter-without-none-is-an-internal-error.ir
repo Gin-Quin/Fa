@@ -1,0 +1,14 @@
+-- exit: 70
+-- stderr: internal error: none is outside String (function show of show.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local maybe: String? = none
+	call show(maybe)
+}
+
+file "show.fa"
+function show(value: String): Void {
+	call console.log(value)
+}

@@ -48,6 +48,7 @@ pub enum Expression {
 	Float64(Float64),
 	Boolean(bool),
 	String(String),
+	Undefined,
 	Not(Box<Expression>),
 	Negate(Box<Expression>),
 	Binary {
@@ -83,6 +84,8 @@ pub enum Operator {
 	GreaterOrEqual,
 	And,
 	Or,
+	/// `??`, which gives its right side when its left side is `undefined`.
+	Coalesce,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -174,7 +177,8 @@ impl Expression {
 			| Expression::Integer(_)
 			| Expression::Float64(_)
 			| Expression::Boolean(_)
-			| Expression::String(_) => Vec::new(),
+			| Expression::String(_)
+			| Expression::Undefined => Vec::new(),
 			Expression::Not(operand) | Expression::Negate(operand) => vec![operand],
 			Expression::Binary { left, right, .. } => vec![left, right],
 			Expression::Conditional {
@@ -199,7 +203,8 @@ impl Expression {
 			| Expression::Integer(_)
 			| Expression::Float64(_)
 			| Expression::Boolean(_)
-			| Expression::String(_) => Vec::new(),
+			| Expression::String(_)
+			| Expression::Undefined => Vec::new(),
 			Expression::Not(operand) | Expression::Negate(operand) => vec![operand],
 			Expression::Binary { left, right, .. } => vec![left, right],
 			Expression::Conditional {
@@ -252,7 +257,8 @@ impl Expression {
 			| Self::Integer(_)
 			| Self::Float64(_)
 			| Self::Boolean(_)
-			| Self::String(_) => 0,
+			| Self::String(_)
+			| Self::Undefined => 0,
 			_ => {
 				1 + self
 					.operands()

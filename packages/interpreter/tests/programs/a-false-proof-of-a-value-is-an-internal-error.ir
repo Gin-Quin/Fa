@@ -1,0 +1,12 @@
+-- prints: before
+-- exit: 70
+-- stderr: internal error: none is outside Int53 (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local maybe: Int53? = none
+	call console.log("before")
+	local present: Int53 = maybe
+	call console.log("after")
+}

@@ -1,0 +1,6 @@
+-- error: 5:8: expected a name, found the reserved word "none"
+file "test.fa"
+entry main
+function main(): Void {
+	local none: Int53? = 1
+}

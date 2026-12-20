@@ -77,13 +77,14 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Integer `negate` without check | `0 - a` |
 | Float `multiply`, `divide`, `negate` | `a * b`, `a / b`, `-a` |
 | `to_float` | `a` (every supported integer is already an exact number) |
+| `none`, a value of `T?` | `undefined`, the value itself: nothing is boxed, and a store needs no code |
 | Float constant | The IR spelling, including `-0.0`, `NaN`, `Infinity` and `-Infinity` |
 | `add`, `subtract`, `multiply`, `negate` with `or stop` | `$add(a, b, "Integer", "main.fa:5:6")`, with the bounds appended for a narrower destination, and likewise `$subtract`, `$multiply`, `$negate` |
-| `equal`, `not_equal` | `a === b`, `a !== b` |
+| `equal`, `not_equal` | `a === b`, `a !== b`, so `equal(x, none)` is `x === undefined` |
 | `less`, `less_or_equal`, `greater`, `greater_or_equal` | `a < b`, `a <= b`, `a > b`, `a >= b` |
 | `not` | `!a` |
 | `concatenate` | `a + b` |
-| `to_text` | `String(a)`; `a` for a string |
+| `to_text` | `String(a)`; `a` for a string. An optional is first written `a ?? "none"`: see below |
 | `console.log`, `console.error` | `console.log(a, b)`, `console.error(a, b)`, or one template: see below |
 | An integer, a Boolean, a string constant | `42`, `-7`, `true`, `"text"` with the escapes of JavaScript. A null character before a digit is `\x00`, because strict code reads `\01` as an octal escape. |
 
@@ -96,6 +97,8 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 **A console call writes its texts as they are.** JavaScript reads the directives `%s`, `%d` and the others in a string argument that other arguments follow: Node in the first argument, Bun in any of them. So when a string that may hold a `%` is followed by another argument, the call takes one argument instead, a template that joins the arguments with one space: `` console.log(`${text} ${count}`) ``. A single argument is never read so, and the other calls keep their arguments. A call with more than 255 arguments takes one template too: Bun drops the arguments after the 255th without a word.
 
 **A float console argument uses `String(value)`.** This gives [the printed form of the IR](intermediate-representation.md#25-values), including `0` for `-0.0`. A joined template already makes this conversion.
+
+**An optional is written `x ?? "none"` where a text is needed**: in `to_text`, a console argument and a part of a template, before what its inner type needs there. So `to_text` of an `Int53?` is `String(x ?? "none")`, a console argument of a `Float64?` is `String(x ?? "none")`, the one of a `String?` is `x ?? "none"`, and a part of a template is `${x ?? "none"}`. The constant `none` is the text `"none"` there. The rule that joins console arguments counts an optional string as a string. JavaScript refuses `??` beside `&&` or `||` without parentheses, so the printer ranks `??` below `||`: each one is in parentheses inside the other.
 
 **The console is the console of the host.** On a terminal, Bun and Node color the numbers and the Booleans that `console.log` receives, and what `console.error` writes. This is the presentation of the host, not a part of the program: the text of a program is what a pipe receives, and the tests run without colors.
 
@@ -215,6 +218,12 @@ A local of the source keeps its declaration, read or not: only the temporaries o
 Decided by Fable on 2026-12-20.
 
 JavaScript numbers implement `Float64` directly. Only integer operations normalize zero. For floats, `1.0 / -0.0` must give `-Infinity`, so the console converts the value to text at the point of printing.
+
+### Optionals
+
+Decided by Fable on 2026-12-20.
+
+`none` is `undefined` and an optional is its value or `undefined`, as the [documentation](../documentation/values/optionals.md) says: no optional is boxed, so going in and out of one is a plain store, and `x is none` is `x === undefined`. Only the text of `none` needs code, `x ?? "none"`, which is what a JavaScript developer writes, and only where a text is made: a number or a Boolean that the console receives keeps its type.
 
 ### Bounds on checked operations
 

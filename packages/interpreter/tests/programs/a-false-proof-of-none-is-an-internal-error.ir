@@ -1,0 +1,10 @@
+-- exit: 70
+-- stderr: internal error: 5 is outside None (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local maybe: Int53? = 5
+	local absent: None = maybe
+	call console.log("after")
+}

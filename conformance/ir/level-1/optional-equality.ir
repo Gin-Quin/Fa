@@ -1,0 +1,85 @@
+-- prints: true false true false false false
+-- prints: false true true true false false
+-- prints: false true false false true false
+-- prints: true false false true false false
+-- prints: false true false true true false
+-- prints: true false false true true false
+-- prints: true false true false false false
+-- prints: false true false false false false
+-- prints: false true false true false false
+-- prints: true false false true true true
+-- prints: true false true false false true
+-- prints: false true true true false true
+-- prints: true false false true false true
+-- prints: false true false true true true
+-- prints: true false true false false false
+-- prints: false true false false true false
+-- prints: true false false true false false
+-- prints: false true false true true false
+-- prints: true false
+file "optionals.fa"
+entry main
+
+function integers(left: Int53?, right: Integer<0, 9>?, value: Int53): Void {
+	local same: Boolean = equal(left, right)
+	local different: Boolean = not_equal(left, right)
+	local left_none: Boolean = equal(left, none)
+	local right_present: Boolean = not_equal(none, right)
+	local left_value: Boolean = equal(left, value)
+	local value_none: Boolean = equal(value, none)
+	call console.log(same, different, left_none, right_present, left_value, value_none)
+}
+
+function floats(left: Float64?, right: Float64?, value: Float64): Void {
+	local same: Boolean = equal(left, right)
+	local different: Boolean = not_equal(left, right)
+	local left_none: Boolean = equal(left, none)
+	local right_present: Boolean = not_equal(none, right)
+	local left_value: Boolean = equal(value, left)
+	local value_none: Boolean = equal(none, value)
+	call console.log(same, different, left_none, right_present, left_value, value_none)
+}
+
+function booleans(left: Boolean?, right: Boolean?, value: Boolean): Void {
+	local same: Boolean = equal(left, right)
+	local different: Boolean = not_equal(left, right)
+	local left_none: Boolean = equal(left, none)
+	local right_present: Boolean = not_equal(none, right)
+	local left_value: Boolean = equal(left, value)
+	local value_none: Boolean = not_equal(value, none)
+	call console.log(same, different, left_none, right_present, left_value, value_none)
+}
+
+function strings(left: String?, right: String?, value: String): Void {
+	local same: Boolean = equal(left, right)
+	local different: Boolean = not_equal(left, right)
+	local left_none: Boolean = equal(left, none)
+	local right_present: Boolean = not_equal(none, right)
+	local left_value: Boolean = equal(left, value)
+	local value_none: Boolean = equal(value, none)
+	call console.log(same, different, left_none, right_present, left_value, value_none)
+}
+
+function main(): Void {
+	call integers(none, none, 1)
+	call integers(none, 3, 3)
+	call integers(3, none, 3)
+	call integers(3, 3, 4)
+	call integers(3, 4, 3)
+	call floats(0.0, -0.0, -0.0)
+	call floats(none, none, NaN)
+	call floats(NaN, none, NaN)
+	call floats(NaN, NaN, 1.0)
+	call booleans(true, true, true)
+	call booleans(none, none, false)
+	call booleans(none, false, true)
+	call booleans(false, false, true)
+	call booleans(false, true, false)
+	call strings(none, none, "")
+	call strings("%s", none, "%s")
+	call strings("a", "a", "b")
+	call strings("a", "b", "a")
+	local both_none: Boolean = equal(none, none)
+	local different_none: Boolean = not_equal(none, none)
+	call console.log(both_none, different_none)
+}

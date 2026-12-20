@@ -1,0 +1,78 @@
+-- prints: 42
+-- prints: integer 42 42 none
+-- prints: none
+-- prints: integer none none none
+-- prints: 0
+-- prints: float 0 0 none
+-- prints: NaN
+-- prints: float NaN NaN none
+-- prints: none
+-- prints: float none none none
+-- prints: true
+-- prints: Boolean true true none
+-- prints: none
+-- prints: Boolean none none none
+-- prints: %s
+-- prints: string %s %s none
+-- prints: %s 1
+-- prints: none
+-- prints: string none none none
+-- prints: none 1
+-- prints: none
+-- prints: nothing none none none
+-- prints: none
+-- prints: none none
+file "optionals.fa"
+entry main
+
+function integer(value: Int53?): Void {
+	call console.log(value)
+	local %0: String = to_text(value)
+	local %1: String = concatenate("integer ", %0)
+	call console.log(%1, value, none)
+}
+
+function float(value: Float64?): Void {
+	call console.log(value)
+	local %0: String = to_text(value)
+	local %1: String = concatenate("float ", %0)
+	call console.log(%1, value, none)
+}
+
+function boolean(value: Boolean?): Void {
+	call console.log(value)
+	local %0: String = to_text(value)
+	local %1: String = concatenate("Boolean ", %0)
+	call console.log(%1, value, none)
+}
+
+function string(value: String?): Void {
+	call console.log(value)
+	local %0: String = to_text(value)
+	local %1: String = concatenate("string ", %0)
+	call console.log(%1, value, none)
+	call console.log(value, 1)
+}
+
+function nothing(value: None): Void {
+	call console.log(value)
+	local %0: String = to_text(value)
+	local %1: String = concatenate("nothing ", %0)
+	call console.log(%1, value, none)
+}
+
+function main(): Void {
+	call integer(42)
+	call integer(none)
+	call float(-0.0)
+	call float(NaN)
+	call float(none)
+	call boolean(true)
+	call boolean(none)
+	call string("%s")
+	call string(none)
+	call nothing(none)
+	call console.log(none)
+	local %0: String = to_text(none)
+	call console.log(%0, none)
+}

@@ -13,14 +13,17 @@ use crate::tree::{
 
 /// The precedence levels of the operators the output uses, from the loosest.
 const CONDITIONAL: u8 = 1;
-const OR: u8 = 2;
-const AND: u8 = 3;
-const EQUALITY: u8 = 4;
-const RELATIONAL: u8 = 5;
-const ADDITIVE: u8 = 6;
-const MULTIPLICATIVE: u8 = 7;
-const UNARY: u8 = 8;
-const PRIMARY: u8 = 9;
+/// `??` is looser than `||` here, so that the two never stand side by side without parentheses,
+/// which JavaScript refuses.
+const COALESCE: u8 = 2;
+const OR: u8 = 3;
+const AND: u8 = 4;
+const EQUALITY: u8 = 5;
+const RELATIONAL: u8 = 6;
+const ADDITIVE: u8 = 7;
+const MULTIPLICATIVE: u8 = 8;
+const UNARY: u8 = 9;
+const PRIMARY: u8 = 10;
 
 pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	let mut printer = Printer {
@@ -248,6 +251,7 @@ impl Printer<'_> {
 			Expression::Float64(value) => (value.to_string(), PRIMARY),
 			Expression::Boolean(value) => (value.to_string(), PRIMARY),
 			Expression::String(text) => (quoted(text), PRIMARY),
+			Expression::Undefined => ("undefined".into(), PRIMARY),
 			// A nested minus must print as -(-x), never --x.
 			Expression::Negate(operand) => {
 				(format!("-{}", self.expression(operand, PRIMARY)), UNARY)
@@ -259,8 +263,13 @@ impl Printer<'_> {
 				right,
 			} => {
 				let (symbol, precedence) = binary_operator(*operator);
-				let left = self.expression(left, precedence);
-				let right = self.expression(right, precedence + 1);
+				let (left_minimum, right_minimum) = match operator {
+					// An operand that is `&&` or `||` stands in parentheses.
+					Operator::Coalesce => (EQUALITY, EQUALITY),
+					_ => (precedence, precedence + 1),
+				};
+				let left = self.expression(left, left_minimum);
+				let right = self.expression(right, right_minimum);
 				(format!("{left} {symbol} {right}"), precedence)
 			}
 			Expression::Conditional {
@@ -349,6 +358,7 @@ fn binary_operator(operator: Operator) -> (&'static str, u8) {
 		Operator::GreaterOrEqual => (">=", RELATIONAL),
 		Operator::And => ("&&", AND),
 		Operator::Or => ("||", OR),
+		Operator::Coalesce => ("??", COALESCE),
 	}
 }
 

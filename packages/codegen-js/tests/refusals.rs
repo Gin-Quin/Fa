@@ -79,3 +79,12 @@ function main(): Void {
 		}
 	);
 }
+
+#[test]
+fn an_optional_of_an_integer_outside_int53_is_refused() {
+	let text = "file \"main.fa\"\nentry %entry\n\nfunction %entry(): Void {\n\tlocal wide: Int64? = none\n\tcall console.log(wide)\n}\n";
+	assert_eq!(
+		refusal(text).to_string(),
+		"the local `wide` of the function `%entry` has the type Int64?: JavaScript generation requires integers within Int53"
+	);
+}

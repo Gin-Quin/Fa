@@ -1,0 +1,25 @@
+-- prints: none
+-- prints: 0
+-- prints: 1
+-- prints: last 2
+file "optionals.fa"
+entry main
+
+function main(): Void {
+	local last: Int53?
+	last = none
+	local i: Int53 = 0
+	loop @0 {
+		local %0: Boolean = less(i, 3)
+		local %1: Boolean = not(%0)
+		if %1 {
+			break @0
+		}
+		call console.log(last)
+		last = i
+		i = add(i, 1) or stop "Integer" at 5:3
+	}
+	local %2: String = to_text(last)
+	local %3: String = concatenate("last ", %2)
+	call console.log(%3)
+}

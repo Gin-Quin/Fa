@@ -175,12 +175,22 @@ impl<'text> Parser<'text> {
 		Ok(local)
 	}
 
+	/// A type, then a `?` for each optional around it: the validator refuses `T??`.
 	fn value_type(&mut self) -> Parsed<Type> {
+		let mut value_type = self.named_type()?;
+		while self.consume("?") {
+			value_type = Type::Optional(Box::new(value_type));
+		}
+		Ok(value_type)
+	}
+
+	fn named_type(&mut self) -> Parsed<Type> {
 		let token = self.take();
 		match token.text {
 			"Float64" => Ok(Type::Float64),
 			"Boolean" => Ok(Type::Boolean),
 			"String" => Ok(Type::String),
+			"None" => Ok(Type::None),
 			"Void" => Ok(Type::Void),
 			"Never" => Ok(Type::Never),
 			"Integer" => {
@@ -320,6 +330,10 @@ impl<'text> Parser<'text> {
 			.starts_with(|first: char| first == '-' || first.is_ascii_digit());
 		let constant = match token.text {
 			"true" | "false" => Constant::Boolean(self.take().text == "true"),
+			"none" => {
+				self.take();
+				Constant::None
+			}
 			text if text.starts_with('"') => Constant::String(self.take().string()?),
 			text if super::is_named_float(text) || numeric && text.contains(['.', 'e']) => {
 				self.take();

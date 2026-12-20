@@ -18,6 +18,7 @@ pub enum Rule {
 	NoVoidLocal,
 	ValidNames,
 	ValidRange,
+	ValidOptional,
 	DeclaredInOrder,
 	UsedInScope,
 	AssignedBeforeRead,
@@ -172,7 +173,7 @@ impl<'program> Validator<'program, '_> {
 			self.declare(parameter);
 			self.flow.assign(parameter);
 		}
-		self.range(function.result);
+		self.written_type(&function.result);
 	}
 
 	fn local_type(&mut self, local: &'program Local) {
@@ -194,11 +195,22 @@ impl<'program> Validator<'program, '_> {
 				format!("local {:?} has type {}", local.name, local.value_type),
 			);
 		}
-		self.range(local.value_type);
+		self.written_type(&local.value_type);
 	}
 
-	fn range(&mut self, value_type: Type) {
-		let Type::Integer(range) = value_type else {
+	/// An optional holds a value type, and a range is valid.
+	fn written_type(&mut self, value_type: &Type) {
+		if let Type::Optional(inner) = value_type
+			&& !matches!(
+				**inner,
+				Type::Integer(_) | Type::Float64 | Type::Boolean | Type::String
+			) {
+			self.report(
+				Rule::ValidOptional,
+				format!("{value_type} is an optional of {inner}"),
+			);
+		}
+		let Some(Type::Integer(range)) = value_type.present() else {
 			return;
 		};
 		if range.minimum > range.maximum {
@@ -317,7 +329,7 @@ impl<'program> Validator<'program, '_> {
 				self.flow.declare(identifier);
 			}
 		}
-		Some(local.value_type)
+		Some(local.value_type.clone())
 	}
 
 	/// The local of the function, or `None` after reporting an identifier outside the table.
@@ -345,7 +357,7 @@ impl<'program> Validator<'program, '_> {
 	fn assigned_local(&mut self, identifier: LocalId) -> Option<Type> {
 		let local = self.local(identifier)?;
 		self.in_scope(identifier, local);
-		Some(local.value_type)
+		Some(local.value_type.clone())
 	}
 
 	/// The type of the local an operand reads.
@@ -357,6 +369,6 @@ impl<'program> Validator<'program, '_> {
 				format!("{:?} may be unassigned", local.name),
 			);
 		}
-		Some(local.value_type)
+		Some(local.value_type.clone())
 	}
 }

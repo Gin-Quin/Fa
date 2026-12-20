@@ -177,8 +177,11 @@ impl Translator<'_> {
 			},
 			UnaryOperator::Not => Expression::Not(Box::new(value)),
 			UnaryOperator::ToFloat => value,
-			UnaryOperator::ToText if self.value_type(operand) == Type::String => value,
-			UnaryOperator::ToText => to_text(value),
+			// A string, or only `none`, is already a text once shown.
+			UnaryOperator::ToText => match self.value_type(operand).present() {
+				Some(Type::String) | None => self.shown(operand),
+				_ => to_text(self.shown(operand)),
+			},
 		}
 	}
 
@@ -298,13 +301,10 @@ impl Translator<'_> {
 		} else {
 			call.arguments
 				.iter()
-				.map(|argument| {
-					let value = self.operand(argument);
-					if console && self.value_type(argument) == Type::Float64 {
-						to_text(value)
-					} else {
-						value
-					}
+				.map(|argument| match self.value_type(argument).present() {
+					_ if !console => self.operand(argument),
+					Some(Type::Float64) => to_text(self.shown(argument)),
+					_ => self.shown(argument),
 				})
 				.collect()
 		};
@@ -317,7 +317,7 @@ impl Translator<'_> {
 		let mut followed = arguments.iter().rev().skip(1);
 		let may_format = |argument: &Operand| match argument {
 			Operand::Constant(Constant::String(text)) => text.contains('%'),
-			operand => self.value_type(operand) == Type::String,
+			operand => self.value_type(operand).present() == Some(&Type::String),
 		};
 		arguments.len() > 255 || followed.any(may_format)
 	}
@@ -330,15 +330,28 @@ impl Translator<'_> {
 			if index > 0 {
 				tree::push_text(&mut parts, " ");
 			}
-			tree::push_value(&mut parts, self.operand(argument));
+			tree::push_value(&mut parts, self.shown(argument));
 		}
 		Expression::Template(parts)
+	}
+
+	/// The operand where a text is expected: the constant `none` is the text `"none"`, and a
+	/// value that may be `none` is written `value ?? "none"`.
+	fn shown(&self, operand: &Operand) -> Expression {
+		let none = || Expression::String("none".into());
+		match self.operand(operand) {
+			Expression::Undefined => none(),
+			value if self.value_type(operand).has_none() => {
+				Expression::binary(Operator::Coalesce, value, none())
+			}
+			value => value,
+		}
 	}
 
 	fn value_type(&self, operand: &Operand) -> Type {
 		match operand {
 			Operand::Constant(constant) => constant.value_type(),
-			Operand::Local(local) => self.function.local(*local).value_type,
+			Operand::Local(local) => self.function.local(*local).value_type.clone(),
 		}
 	}
 
@@ -348,6 +361,7 @@ impl Translator<'_> {
 			Operand::Constant(Constant::Float64(value)) => Expression::Float64(*value),
 			Operand::Constant(Constant::Boolean(value)) => Expression::Boolean(*value),
 			Operand::Constant(Constant::String(text)) => Expression::String(text.clone()),
+			Operand::Constant(Constant::None) => Expression::Undefined,
 			Operand::Local(local) => Expression::Local(*local),
 		}
 	}

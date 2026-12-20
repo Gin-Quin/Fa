@@ -32,6 +32,10 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"float-comparisons",
 		"float-loop",
 		"float-printing",
+		"optional-equality",
+		"optional-loop",
+		"optional-printing",
+		"optional-result",
 	] {
 		let file = format!("{name}.ir");
 		let path = levels

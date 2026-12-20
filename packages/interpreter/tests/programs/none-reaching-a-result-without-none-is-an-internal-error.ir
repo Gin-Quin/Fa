@@ -1,0 +1,15 @@
+-- exit: 70
+-- stderr: internal error: none is outside Float64 (function find of find.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local result: Float64 = call find()
+	call console.log(result)
+}
+
+file "find.fa"
+function find(): Float64 {
+	local maybe: Float64? = none
+	return maybe
+}

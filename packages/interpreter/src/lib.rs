@@ -141,6 +141,7 @@ enum Datum<'run> {
 	Float64(f64),
 	Boolean(bool),
 	Text(Rc<Metered<'run, String>>),
+	None,
 }
 
 impl Display for Datum<'_> {
@@ -150,6 +151,7 @@ impl Display for Datum<'_> {
 			Datum::Float64(number) => formatter.write_str(&float_text(*number)),
 			Datum::Boolean(boolean) => boolean.fmt(formatter),
 			Datum::Text(text) => formatter.write_str(&text.value),
+			Datum::None => formatter.write_str("none"),
 		}
 	}
 }
@@ -227,7 +229,7 @@ impl<'run> Frame<'run, '_> {
 		match self.block(&self.function.body)? {
 			Flow::Completed => Ok(None),
 			Flow::Return(value) => {
-				self.verify(&value, self.function.result)?;
+				self.verify(&value, &self.function.result)?;
 				Ok(value)
 			}
 			Flow::Break(_) | Flow::Continue(_) => unreachable!(),
@@ -237,19 +239,26 @@ impl<'run> Frame<'run, '_> {
 	/// A function of its own, so that its iterators leave the stack before the body runs.
 	fn verify_arguments(&self) -> Result<(), i32> {
 		for (argument, parameter) in self.locals.iter().zip(&self.function.locals) {
-			self.verify(argument, parameter.value_type)?;
+			self.verify(argument, &parameter.value_type)?;
 		}
 		Ok(())
 	}
 
-	/// An integer goes where any integer type is expected: the checker proved that it fits, and
-	/// the interpreter verifies it.
-	fn verify(&self, value: &Option<Datum>, expected: Type) -> Result<(), i32> {
-		match (expected, value) {
-			(Type::Integer(range), Some(Datum::Integer(number))) if !range.contains(*number) => {
-				Err(self.internal_error(format_args!("{number} is outside {expected}")))
-			}
-			_ => Ok(()),
+	/// An integer goes where any integer type is expected, and a value of an optional where its
+	/// inner type or `None` is: the checker proved that it fits, and the interpreter verifies it.
+	fn verify(&self, value: &Option<Datum>, expected: &Type) -> Result<(), i32> {
+		let Some(value) = value else {
+			return Ok(());
+		};
+		let fits = match (value, expected.present()) {
+			(Datum::None, _) => expected.has_none(),
+			(Datum::Integer(number), Some(Type::Integer(range))) => range.contains(*number),
+			(_, present) => present.is_some(),
+		};
+		if fits {
+			Ok(())
+		} else {
+			Err(self.internal_error(format_args!("{value} is outside {expected}")))
 		}
 	}
 
@@ -286,7 +295,7 @@ impl<'run> Frame<'run, '_> {
 			}
 			| Statement::Assign { local, value } => {
 				let value = Some(self.evaluate(*local, value)?);
-				self.verify(&value, self.function.local(*local).value_type)?;
+				self.verify(&value, &self.function.local(*local).value_type)?;
 				self.locals[local.index()] = value;
 			}
 			Statement::Call(call) => {
@@ -328,6 +337,7 @@ impl<'run> Frame<'run, '_> {
 			Operand::Constant(Constant::Integer(number)) => Datum::Integer(*number),
 			Operand::Constant(Constant::Float64(number)) => Datum::Float64(number.value()),
 			Operand::Constant(Constant::Boolean(boolean)) => Datum::Boolean(*boolean),
+			Operand::Constant(Constant::None) => Datum::None,
 			Operand::Constant(Constant::String(string)) => {
 				return self.text(string.len(), || string.clone());
 			}

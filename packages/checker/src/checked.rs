@@ -918,6 +918,15 @@ pub enum StringRead {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StringSearch {
+	Includes,
+	StartsWith,
+	EndsWith,
+	IndexOf,
+	LastIndexOf,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlagOperator {
 	Union,
 	Difference,
@@ -1007,6 +1016,11 @@ pub enum ExpressionKind {
 		text: Box<Expression>,
 		index: Box<Expression>,
 		operation: StringRead,
+	},
+	SearchString {
+		text: Box<Expression>,
+		search: Box<Expression>,
+		operation: StringSearch,
 	},
 	/// A method of a float, which takes no argument: `ratio.round()`.
 	FloatExtremum {

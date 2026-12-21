@@ -1,0 +1,28 @@
+let text = "aé😀e\u{301}z"
+let pair = "😀"
+let high = pair[0]
+let low = pair[1]
+console.log(text.indexOf(pair), text.lastIndexOf("e"), text.indexOf("\u{301}"))
+console.log(text.includes(high), text.includes(low), text.indexOf(low + "e"))
+console.log(text.startsWith("aé" + high), text.endsWith(low + "e\u{301}z"))
+console.log(pair.startsWith(high), pair.endsWith(low), pair.startsWith(low), pair.endsWith(high))
+-- prints: 2 4 5
+-- prints: true true 3
+-- prints: true true
+-- prints: true true false false
+let twice = pair + pair
+console.log(twice.lastIndexOf(high), twice.lastIndexOf(low), twice.lastIndexOf(pair))
+console.log("aaa".indexOf("aa"), "aaa".lastIndexOf("aa"))
+-- prints: 2 3 2
+-- prints: 0 1
+function search = (value: String, key: String) => {
+	console.log(value.includes(key), value.startsWith(key), value.endsWith(key), value.indexOf(key), value.lastIndexOf(key))
+}
+search(pair, "")
+search("", "")
+search("", "x")
+search(pair, twice)
+-- prints: true true true 0 2
+-- prints: true true true 0 0
+-- prints: false false false none none
+-- prints: false false false none none

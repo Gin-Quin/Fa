@@ -830,6 +830,21 @@ impl Builder<'_> {
 				self.before(text, [index.as_ref()]),
 				self.operand(index),
 			),
+			SearchString {
+				text,
+				search,
+				operation,
+			} => binary(
+				match operation {
+					checked::StringSearch::Includes => BinaryOperator::Includes,
+					checked::StringSearch::StartsWith => BinaryOperator::StartsWith,
+					checked::StringSearch::EndsWith => BinaryOperator::EndsWith,
+					checked::StringSearch::IndexOf => BinaryOperator::IndexOf,
+					checked::StringSearch::LastIndexOf => BinaryOperator::LastIndexOf,
+				},
+				self.before(text, [search.as_ref()]),
+				self.operand(search),
+			),
 			Is { local, alternative } => {
 				let place = self.binding(*local);
 				let member = self

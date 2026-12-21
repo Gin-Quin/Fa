@@ -1,0 +1,19 @@
+mutable text = "abc"
+let before = text.indexOf(do {
+	text = "cba"
+	"c"
+})
+console.log(before, text.indexOf("c"), text.indexOf("d") ?? -1)
+-- prints: 2 0 -1
+function select = (value: String | Integer) => {
+	if value is String {
+		console.log(value.startsWith("s"), value.lastIndexOf("e"))
+	}
+}
+select("see")
+select(2)
+-- prints: true 2
+type Key = "left" | "right"
+function locate = (value: Key) => value.indexOf("t")
+console.log(locate("left"), locate("right"))
+-- prints: 3 4

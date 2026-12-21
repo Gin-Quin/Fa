@@ -1,0 +1,14 @@
+let text = "a😀b"
+let starts: Boolean = text.startsWith("a")
+let ends: Boolean = text.endsWith("b")
+let contains: Boolean = text.includes("😀")
+let first: Integer? = text.indexOf("a")
+let last: Integer? = text.lastIndexOf("a")
+let required: Integer = text.indexOf("z") -- error: E-OPT-1
+let wrong = text.includes(1) -- error: E-TYPE-1
+let missing = text.indexOf() -- error: FN024
+let at = text.indexOf("a", 0) -- error: FN025
+let extra = text.lastIndexOf("a", 0) -- error: FN025
+let startsAt = text.startsWith("a", 0) -- error: FN025
+let endsAt = text.endsWith("b", 3) -- error: FN025
+let from = text.includes("a", 0) -- error: FN025

@@ -8,7 +8,7 @@ use crate::array_methods::Change;
 use crate::check::{Checker, conversion_type};
 use crate::checked::{
 	BitOperator, ComparisonOperator, ExpressionKind, FloatFunction, Integer, IntegerBase,
-	TemplatePart, Type,
+	StringSearch, TemplatePart, Type,
 };
 use crate::codes;
 use crate::integer_methods::IntegerMethod;
@@ -228,6 +228,16 @@ impl<'tree> Checker<'tree> {
 							(method, mark),
 							name,
 							arguments,
+							span,
+						);
+					}
+					(Type::String, name) if let Some(operation) = StringSearch::named(name) => {
+						self.argument_count(name, span, arguments, ["search"].into_iter())?;
+						return self.search_string(
+							body,
+							value.as_ref().clone(),
+							arguments[0],
+							operation,
 							span,
 						);
 					}

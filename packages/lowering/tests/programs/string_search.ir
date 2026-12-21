@@ -1,0 +1,14 @@
+file "string_search.fa"
+entry %entry
+
+function %entry(): Void {
+	local text: String = "é😀"
+	local %0: String = text
+	text = ""
+	local index: Int53? = index_of(%0, "😀")
+	local %1: Boolean = includes(text, "a")
+	local %2: Boolean = starts_with(text, "b")
+	local %3: Boolean = ends_with(text, "c")
+	local %4: Int53? = last_index_of(text, "")
+	call console.log(index, %1, %2, %3, %4)
+}

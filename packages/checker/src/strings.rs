@@ -3,10 +3,23 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, StringRead, Type};
+use crate::checked::{ExpressionKind, StringRead, StringSearch, Type};
 use crate::intervals::Interval;
 use crate::scopes::Body;
 use crate::values::{Value, Wants};
+
+impl StringSearch {
+	pub fn named(name: &str) -> Option<Self> {
+		Some(match name {
+			"includes" => Self::Includes,
+			"startsWith" => Self::StartsWith,
+			"endsWith" => Self::EndsWith,
+			"indexOf" => Self::IndexOf,
+			"lastIndexOf" => Self::LastIndexOf,
+			_ => return None,
+		})
+	}
+}
 
 impl Interval {
 	pub fn units(text: &str) -> Self {
@@ -23,6 +36,32 @@ impl Interval {
 }
 
 impl<'tree> Checker<'tree> {
+	pub fn search_string(
+		&mut self,
+		body: &mut Body<'tree>,
+		text: Value,
+		argument: usize,
+		operation: StringSearch,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let search = self.value(body, argument, Wants::Type(Type::String))?;
+		if !search.effects.completes {
+			return Some(search.after(text).at(span));
+		}
+		let result = match operation {
+			StringSearch::IndexOf | StringSearch::LastIndexOf => {
+				self.optional(Type::Integer(self.integer()))
+			}
+			_ => Type::Boolean,
+		};
+		let kind = ExpressionKind::SearchString {
+			text: Box::new(text.expression),
+			search: Box::new(search.expression),
+			operation,
+		};
+		Some(Value::new(kind, result, span).with(None, text.effects.then(search.effects)))
+	}
+
 	/// The brackets and both methods use the same normalized position.
 	pub fn string_item(
 		&mut self,

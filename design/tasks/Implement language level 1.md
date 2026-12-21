@@ -27,6 +27,10 @@ depends-on:
   - "[[Check integer literal types and disjoint ranges]]"
   - "[[Check literal members and pattern bindings]]"
   - "[[Construct and search arrays and strings]]"
+  - "[[Enumerate and parse enumeration members]]"
+  - "[[Use constant integer bounds and tuple positions]]"
+  - "[[Order and sum arrays without callbacks]]"
+  - "[[Transform UTF-16 strings]]"
 ---
 
 # Implement language level 1

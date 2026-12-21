@@ -6,6 +6,19 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-21
 
+### Unions, pattern bindings and searches
+
+**Checkpoint** `c9009fb60` · Rust formatting and Clippy passed · 810 tests passed · one parser stress test ignored by default
+
+| Change | Evidence |
+| --- | --- |
+| [Literal members and bindings](tasks/Check%20literal%20members%20and%20pattern%20bindings.md) | A bound value carries the matched interval. Two members with the same literal remain distinct. |
+| [Constructors and searches](tasks/Construct%20and%20search%20arrays%20and%20strings.md) | Array membership uses item equality. String methods report positions in UTF-16 units. |
+| [Object alternatives](tasks/Distinguish%20anonymous%20object%20alternatives.md) | A tag survives a [join](../conformance/level-1/unions/joined-objects.fa) and a [comparison](../conformance/level-1/unions/comparing-records.fa) even inside an array. |
+| [Integer alternatives](tasks/Check%20integer%20literal%20types%20and%20disjoint%20ranges.md) | The same value in `Integer` and `Int64` compares equal. A type test distinguishes their storage. |
+
+After the checkpoint, `616c4cb9e` through `d72e14168` cover saved discriminants, inferred joins, mixed integer storage and partial range proofs. The checker, lowering examples and source conformance passed on the integrated tree.
+
 ### Numbers, contract proofs and evaluation order
 
 **Checkpoint** `a672e9360` · Rust formatting and Clippy passed · 807 tests passed · one parser stress test ignored by default

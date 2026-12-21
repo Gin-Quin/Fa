@@ -2,5 +2,5 @@ file "main.fa"
 entry main
 
 function main(): Void {
-	local x: Float64 | Int64
+	local x: Int64 | BigInt
 }

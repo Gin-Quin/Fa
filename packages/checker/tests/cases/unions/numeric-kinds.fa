@@ -1,0 +1,16 @@
+type Separate = BigInt | Integer
+type Wide = Float | UInt64
+type Flags = Fields { read, write }
+type Code = Enum { red, blue }
+type Specific = Code | Int64
+type Bounded = Flags | UInt128
+type Overlap = Int64 | BigInt -- error: TY040
+type AlsoOverlap = BigInt | UInt128 -- error: TY040
+type Indistinguishable = Code | Float -- error: TY040
+let both: Float | BigInt = 3 -- error: E-TYPE-1
+let invalid: Separate = 3.5 -- error: E-TYPE-1
+let big: Separate = 3n
+let exact: Wide = 3
+let value: Specific = Code.red
+let flags: Bounded = { read }
+function wrong = (count: Separate) => count + 1 -- error: E-NAR-1

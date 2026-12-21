@@ -421,6 +421,28 @@ impl Types {
 			.find(|&item| self.kind(item) == Some(kind))
 	}
 
+	/// Which numeric representation identifies this alternative at a union
+	/// boundary. An explicit wide integer keeps its representation on every target.
+	fn wide_number(&self, ty: Type) -> bool {
+		match ty {
+			Type::BigInt => true,
+			Type::Integer(integer) => integer.base.is_wide(),
+			Type::Fields(id) => self.flags(id).len() > 32,
+			_ => false,
+		}
+	}
+
+	pub fn both_numeric_kinds(&self, ty: Type) -> bool {
+		let mut numbers = self
+			.members(&ty)
+			.iter()
+			.copied()
+			.filter(|&member| self.kind(member) == Some(Kind::Number));
+		numbers.next().is_some_and(|first| {
+			numbers.any(|next| self.wide_number(first) != self.wide_number(next))
+		})
+	}
+
 	/// Equality with this alternative tests its position alone.
 	pub fn has_one_value(&self, value_type: Type) -> bool {
 		match value_type {
@@ -446,8 +468,13 @@ impl Types {
 		{
 			return self.accepts(alternative, given);
 		}
+		if let (Type::Integer(_), Type::Integer(_)) = (alternative, given) {
+			return true;
+		}
 		alternative == given
-			|| (!self.has_one_value(alternative) && self.kind(alternative) == self.kind(given))
+			|| (!self.has_one_value(alternative)
+				&& self.kind(alternative) == self.kind(given)
+				&& self.wide_number(alternative) == self.wide_number(given))
 	}
 
 	/// Whether every value of the given type goes where the expected type is wanted.
@@ -608,6 +635,17 @@ impl Types {
 		};
 		self.enumerations.push(enumeration);
 		Type::Enumeration(id)
+	}
+
+	pub(crate) fn float_type(&self, ty: Type) -> Option<Type> {
+		self.members(&ty).iter().copied().find(|ty| ty.is_float())
+	}
+
+	pub fn enumeration_id(&self, ty: Type) -> Option<EnumerationId> {
+		self.members(&ty).iter().find_map(|member| match member {
+			Type::Enumeration(id) => Some(*id),
+			_ => None,
+		})
 	}
 
 	/// The complete declaration, also the runtime representation of any subset.

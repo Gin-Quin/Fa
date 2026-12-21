@@ -721,8 +721,7 @@ impl<'tree> Checker<'tree> {
 				adds |= !item.is_empty();
 				item.remaining = Remaining::Empty;
 			} else if let Type::Enumeration(id) = actual {
-				if let Some(Type::Enumeration(wanted)) =
-					self.types.alternative(expected, Kind::Number)
+				if let Some(wanted) = self.types.enumeration_id(expected)
 					&& wanted.same_declaration(id)
 				{
 					let numbers: Vec<_> = self

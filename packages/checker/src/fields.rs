@@ -7,7 +7,7 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	ArithmeticOperator, ExpressionKind, FieldsId, FlagOperator, Integer, IntegerType, Kind, Type,
+	ArithmeticOperator, ExpressionKind, FieldsId, FlagOperator, Integer, IntegerType, Type,
 };
 use crate::codes;
 use crate::intervals::Interval;
@@ -28,10 +28,14 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn expected_flags(&self, wants: Wants) -> Option<Type> {
-		match self.wanted(wants, Kind::Number) {
-			Wants::Type(t @ Type::Fields(_)) => Some(t),
-			_ => None,
-		}
+		let Wants::Type(ty) = wants.value() else {
+			return None;
+		};
+		self.types
+			.members(&ty)
+			.iter()
+			.copied()
+			.find(|ty| matches!(ty, Type::Fields(_)))
 	}
 
 	/// Only paths qualified by a Fields type select a flag pattern. A tagged

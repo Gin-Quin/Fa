@@ -382,6 +382,12 @@ impl Type {
 			.or_else(|| self.alternative(Kind::Wide))
 	}
 
+	/// A mixed numeric union can distinguish e.g. Float64 and BigInt
+	/// without a tag. Their representations have different meanings.
+	pub fn both_numeric_kinds(&self) -> bool {
+		self.alternative(Kind::Number).is_some() && self.alternative(Kind::Wide).is_some()
+	}
+
 	pub fn both_integer_kinds(&self) -> bool {
 		matches!(self.alternative(Kind::Number), Some(Type::Integer(_)))
 			&& matches!(self.alternative(Kind::Wide), Some(Type::Integer(_)))
@@ -475,7 +481,23 @@ impl Type {
 	pub fn shared<'a>(&'a self, other: &'a Type) -> impl Iterator<Item = (&'a Type, &'a Type)> {
 		self.alternatives().iter().filter_map(move |member| {
 			let same = other.alternative(member.kind()?);
-			let target = same.or_else(|| member.numeric().and_then(|_| other.numeric()))?;
+			let target = if self.both_numeric_kinds() || other.both_numeric_kinds() {
+				// Numeric kinds can mean different things in the same union.
+				// Pair a fixed integer with the other fixed integer first.
+				if matches!(member, Type::Integer(_)) {
+					same.filter(|ty| matches!(ty, Type::Integer(_)))
+						.or_else(|| {
+							other
+								.alternatives()
+								.iter()
+								.find(|ty| matches!(ty, Type::Integer(_)))
+						})
+				} else {
+					same.filter(|ty| !matches!(ty, Type::Integer(_)))
+				}
+			} else {
+				same.or_else(|| member.numeric().and_then(|_| other.numeric()))
+			}?;
 			Some((member, target))
 		})
 	}

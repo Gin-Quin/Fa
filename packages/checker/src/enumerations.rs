@@ -7,7 +7,7 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	Enumeration, EnumerationId, Expression, ExpressionKind, IntegerType, Kind, Member, Type,
+	Enumeration, EnumerationId, Expression, ExpressionKind, IntegerType, Member, Type,
 };
 use crate::codes;
 use crate::facts::Facts;
@@ -116,7 +116,9 @@ impl<'tree> Checker<'tree> {
 
 	/// `.red`: the member of the enumeration expected here.
 	pub fn implicit_member(&mut self, name: Name, span: SourceSpan, wants: Wants) -> Option<Value> {
-		if let Wants::Type(Type::Enumeration(id)) = self.wanted(wants, Kind::Number) {
+		if let Wants::Type(ty) = wants.value()
+			&& let Some(id) = self.types.enumeration_id(ty)
+		{
 			return self.enumeration_member(self.types.whole_enumeration(id), name, span);
 		}
 		let message = format!(

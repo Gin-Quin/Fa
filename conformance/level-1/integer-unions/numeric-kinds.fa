@@ -1,0 +1,41 @@
+type Quantity = Integer | BigInt
+function describe = (value: Quantity): String => when value is {
+	Integer => "integer {value + 1}"
+	BigInt => "big {value + 1n}"
+}
+function same = (x: Quantity, y: Quantity) => x == y
+console.log(describe(3), describe(3n), describe(123456789012345678901234567890n))
+-- prints: integer 4 big 4 big 123456789012345678901234567891
+console.log(same(3, 3n), same(3, 3), same(3n, 3n))
+-- prints: false true true
+let list: Array<Quantity> = [2, 2n, -5]
+console.log(list, list.indexOf(2n), list.indexOf(2))
+-- prints: [2, 2, -5] 1 0
+for item in list { console.log(describe(item)) }
+-- prints: integer 3
+-- prints: big 3
+-- prints: integer -4
+let pair = if same(2, 2n) { 0 } else { 1n }
+console.log(describe(pair))
+-- prints: big 2
+
+type ExactOrReal = BigInt | Float
+function signal = (value: ExactOrReal): String => if value is Float { "float {value}" } else { "big {value}" }
+console.log(signal(1.5), signal(3n), signal(1.5 + 2.0))
+-- prints: float 1.5 big 3 float 3.5
+function quantity = (x: Int64 | Float) => when x is {
+	Float => "real {x}"
+	Int64 => "wide {x}"
+}
+console.log(quantity(0.125), quantity(8), quantity(Int64(12)))
+-- prints: real 0.125 wide 8 wide 12
+
+function matches = (x: Quantity, other: Int64): Boolean => x == other
+function differs = (x: Float | UInt64, other: Integer): Boolean => x != other
+console.log(matches(1, 1), matches(1n, 1), matches(1, Int64.maxValue))
+-- prints: true false false
+console.log(differs(1.0, 1), differs(1, 1), differs(UInt64.maxValue, 1))
+-- prints: true false true
+function isOne = (n: Float32 | UInt64) => "{n is 1} {n is 1.0}"
+console.log(isOne(1.0), isOne(1))
+-- prints: false true true false

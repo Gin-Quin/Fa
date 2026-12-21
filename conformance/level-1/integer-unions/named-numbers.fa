@@ -1,0 +1,38 @@
+type Code = Enum { red, green }
+type One = Fields { read, write }
+type Many = Fields { f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29, f30, f31, f32 }
+
+type Pair = Code | Int64
+function equal = (first: Pair, second: Pair) => first == second
+function name = (value: Pair): String => when value is {
+	Code => "code {value}"
+	Int64 => "number {value}"
+}
+let a: Pair = Code.green
+let b: Pair = Int64(1)
+console.log(a, b, equal(a, b), name(a), name(b), name(.red))
+-- prints: green 1 false code green number 1 code red
+let entries: Array<Pair> = [Code.green, Int64(1)]
+console.log(entries, entries.indexOf(Code.green), entries.indexOf(Int64(1)))
+-- prints: [green, 1] 0 1
+
+let flags: One | Many = Many.f0
+let masks: Array<One | Many> = [One.read, Many.f0]
+console.log(flags, masks, masks.indexOf(One.read), masks.indexOf(Many.f0))
+-- prints: { f0 } [{ read }, { f0 }] 0 1
+let mixed: Float | Many = Many.f32
+console.log(mixed, mixed is Many)
+-- prints: { f32 } true
+
+function classify = (n: Pair): String => when n is {
+	Code.red => "red"
+	Code.green => "green"
+	0 => "zero"
+	1 => "one"
+	else => "other"
+}
+console.log(classify(Code.red), classify(Code.green), classify(0), classify(Int64(1)))
+-- prints: red green zero one
+function one = (n: Pair) => "{n is Code.green} {n is 1}"
+console.log(one(Code.green), one(Int64(1)))
+-- prints: true false false true

@@ -235,8 +235,16 @@ enum Datum<'run> {
 impl PartialEq for Datum<'_> {
 	fn eq(&self, other: &Self) -> bool {
 		match (self, other) {
+			(
+				Self::Integer(_, Some(Type::Enumeration(_))),
+				Self::Integer(_, Some(Type::Integer(_))),
+			)
+			| (
+				Self::Integer(_, Some(Type::Integer(_))),
+				Self::Integer(_, Some(Type::Enumeration(_))),
+			) => false,
 			(Self::Integer(left, _), Self::Integer(right, _)) => left == right,
-			(Self::Flags(left, _), Self::Flags(right, _)) => left == right,
+			(Self::Flags(left, a), Self::Flags(right, b)) => a == b && left == right,
 			(Self::Big(left), Self::Big(right)) => left.value == right.value,
 			(Self::Rounded(left), Self::Rounded(right)) => left == right,
 			(Self::Rounded(number), Self::Integer(exact, _))

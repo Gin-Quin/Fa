@@ -760,7 +760,12 @@ fn fits(expected: &Type, given: &Type, operand: Option<&Operand>) -> bool {
 					.iter()
 					.any(|ty| matches!(ty, Type::Integer(range) if range.contains(*value)));
 			}
-			match expected.numeric() {
+			let member = if expected.both_numeric_kinds() {
+				expected.alternative(given.kind().expect("an integer constant"))
+			} else {
+				expected.numeric()
+			};
+			match member {
 				Some(Type::Integer(range)) => range.contains(*value),
 				Some(Type::Fields(paths)) => {
 					*value >= 0 && *value < (Integer::ONE << paths.len().min(128))

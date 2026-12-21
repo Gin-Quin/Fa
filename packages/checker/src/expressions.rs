@@ -223,7 +223,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		if let Wants::Type(expected) = wants.value()
-			&& self.types.both_integer_kinds(expected)
+			&& self.types.both_numeric_kinds(expected)
 		{
 			value = value.into_integer_alternative(&self.types, expected)?;
 		}
@@ -523,7 +523,10 @@ impl<'tree> Checker<'tree> {
 			View::Integer(literal) => return self.literal(literal, span, wants),
 			View::BigInteger(text) => return Value::big_literal(self.text(text), span),
 			View::Float(value) => {
-				let float = self.wanted_float(wants).unwrap_or(Type::Float);
+				let float = match wants.value() {
+					Wants::Type(ty) => self.types.float_type(ty).unwrap_or(Type::Float),
+					_ => Type::Float,
+				};
 				return self.rounded_literal(value, float, span);
 			}
 			View::Boolean(value) => return Some(Value::boolean(value, span)),
@@ -594,6 +597,15 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
+		if let Wants::Type(ty) = wants.value()
+			&& self.types.members(&ty).contains(&Type::BigInt)
+			&& self.types.float_type(ty).is_some()
+		{
+			self.error(codes::TYPE_MISMATCH,
+				"This integer literal could denote a float or a BigInt. Write a decimal point or the suffix `n`",
+				span);
+			return None;
+		}
 		if self.wanted(wants, Kind::Number) == Wants::Type(Type::BigInt) {
 			return Some(Value::big_integer(signed(literal), span));
 		}
@@ -718,7 +730,7 @@ impl<'tree> Checker<'tree> {
 	/// `single + 1.5` adds the `Float32` nearest to `1.5`. A string literal beside a type that
 	/// holds literals is a literal type, which that type may hold.
 	pub fn adapted(&mut self, mut value: Value, other: Type) -> Option<Value> {
-		let float = (self.types.alternative(other, Kind::Number)).filter(|other| other.is_float());
+		let float = self.types.float_type(other);
 		let adapted = match &value.expression.kind {
 			ExpressionKind::Integer(number)
 				if value.integer_literal
@@ -728,6 +740,7 @@ impl<'tree> Checker<'tree> {
 			}
 			ExpressionKind::Integer(number)
 				if let Some(float) = float
+					&& self.types.integer_hull(other).is_none()
 					&& matches!(value.value_type(), Type::Integer(_)) =>
 			{
 				self.float_literal(

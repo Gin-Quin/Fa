@@ -1,0 +1,40 @@
+-- prints: 3 true false true false
+-- prints: 3 false true false true
+-- prints: 1.5 true false
+-- prints: 1234567890123456789012345 false true
+-- prints: 8 true false
+-- prints: 0.125 false true
+file "main.fa"
+entry main
+
+function inspect(value: Int53 | BigInt): Void {
+	local small: Boolean = is(value, Int53)
+	local big: Boolean = is(value, BigInt)
+	local three: Int53 | BigInt = 3
+	local large: Int53 | BigInt = 3n
+	local first: Boolean = equal(value, three)
+	local second: Boolean = equal(value, large)
+	call console.log(value, small, big, first, second)
+}
+
+function show(value: Float64 | BigInt): Void {
+	local real: Boolean = is(value, Float64)
+	local big: Boolean = is(value, BigInt)
+	call console.log(value, real, big)
+}
+
+function read(value: Float64 | Int64): Void {
+	local wide: Boolean = is(value, Int64)
+	local real: Boolean = is(value, Float64)
+	call console.log(value, wide, real)
+}
+
+function main(): Void {
+	call inspect(3)
+	call inspect(3n)
+	call show(1.5)
+	call show(1234567890123456789012345n)
+	local wide: Int64 = 8
+	call read(wide)
+	call read(0.125)
+}

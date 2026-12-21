@@ -187,7 +187,9 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn numeric_operand(&self, wants: Wants) -> Wants {
-		if self.wanted(wants, Kind::Number) == Wants::Type(Type::BigInt) {
+		if self.wanted(wants, Kind::Number) == Wants::Type(Type::BigInt)
+			&& !matches!(wants.value(), Wants::Type(ty) if self.types.both_numeric_kinds(ty))
+		{
 			return Wants::Type(Type::BigInt);
 		}
 		Wants::NumericOperand(self.wide_hint(wants))

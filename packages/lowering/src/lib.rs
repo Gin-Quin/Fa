@@ -392,7 +392,10 @@ impl Builder<'_> {
 				..
 			}
 		);
-		if !conversion && !arithmetic && !byte_array && !matches!(value, Value::Record(_)) {
+		let flags = matches!(value_type, Type::Fields(_))
+			&& matches!(value, Value::Use(Operand::Constant(_)));
+		if !conversion && !arithmetic && !byte_array && !flags && !matches!(value, Value::Record(_))
+		{
 			return false;
 		}
 		let target = match destination {
@@ -402,10 +405,10 @@ impl Builder<'_> {
 			Destination::Assign(place) => self.place_type(place),
 			_ => return false,
 		};
-		if conversion {
-			// A dual integer destination preserves the incoming kind, so
+		if conversion || flags {
+			// A dual numeric destination preserves the incoming kind, so
 			// the conversion must first acquire a place of its own.
-			target.both_integer_kinds()
+			target.both_numeric_kinds()
 		} else if value_type.is_float() {
 			target.float() != Some(&self.value_type(value_type))
 		} else if matches!(
@@ -845,13 +848,25 @@ impl Builder<'_> {
 			Local(local) => return self.read(*local, expression.value_type, destination),
 			InRange { item, range } => self.in_range(item, range),
 			InArray { item, array } => {
+				let ty = item.value_type;
 				let item = self.before(item, [array.as_ref()]);
+				let item = self.numeric_comparison(
+					item,
+					ty,
+					self.context.types.array_item(array.value_type).unwrap(),
+				);
 				let receiver = self.operand(array);
 				self.in_array(array, receiver, item, expression.value_type)
 			}
 			FindInArray { array, item } => {
 				let receiver = self.before(array, [item.as_ref()]);
+				let ty = item.value_type;
 				let item = self.operand(item);
+				let item = self.numeric_comparison(
+					item,
+					ty,
+					self.context.types.array_item(array.value_type).unwrap(),
+				);
 				self.in_array(array, receiver, item, expression.value_type)
 			}
 			Slice(operands) => self.slice(operands),
@@ -1537,6 +1552,19 @@ impl Builder<'_> {
 		}));
 	}
 
+	/// In a mixed numeric union an enumeration member and a fixed integer
+	/// can have the same digits. Keep the type of the constant for equality.
+	fn numeric_comparison(&mut self, operand: Operand, ty: Type, other: Type) -> Operand {
+		if let Operand::Constant(Constant::Integer(number)) = &operand
+			&& self.context.types.enumeration_id(other).is_some()
+			&& self.context.types.both_numeric_kinds(other)
+			&& !matches!(ty, Type::Integer(n) if *number < n.minimum || *number > n.maximum)
+		{
+			return self.write(Destination::Temporary, ty, Value::Use(operand));
+		}
+		operand
+	}
+
 	fn comparison_pair(
 		&mut self,
 		mut left: Operand,
@@ -1559,7 +1587,10 @@ impl Builder<'_> {
 				Value::Use(operand.clone()),
 			);
 		}
-		(left, right)
+		(
+			self.numeric_comparison(left, left_type, expression.value_type),
+			self.numeric_comparison(right, expression.value_type, left_type),
+		)
 	}
 
 	fn comparison(

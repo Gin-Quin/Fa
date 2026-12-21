@@ -720,11 +720,7 @@ impl<'program> Translator<'program> {
 				) {
 					return self.equality(equality, left, right);
 				}
-				return self.equality(
-					equality,
-					represent(left, &types.0, true),
-					represent(right, &types.1, true),
-				);
+				return scalar_equality(equality, (left, &types.0), (right, &types.1));
 			}
 			// Wide flag sets also use JavaScript bigint. Their operations
 			// keep the declared flag paths and use the flag helpers below.
@@ -964,11 +960,10 @@ impl<'program> Translator<'program> {
 			.shared(right_type)
 			.any(|(member, _)| member.fields().is_none());
 		let direct = || {
-			let big = wide(left_type) || wide(right_type);
-			Expression::binary(
+			scalar_equality(
 				operator,
-				represent(Expression::Place(left_place.clone()), left_type, big),
-				represent(Expression::Place(right_place.clone()), right_type, big),
+				(Expression::Place(left_place.clone()), left_type),
+				(Expression::Place(right_place.clone()), right_type),
 			)
 		};
 		let mut result = scalar.then(direct);
@@ -1344,6 +1339,58 @@ fn floating_result(target: &Type) -> bool {
 	target.float().is_some() || target.alternative(Kind::Number) == Some(&Type::Percentage)
 }
 
+fn scalar_equality(
+	operator: Operator,
+	(left, left_type): (Expression, &Type),
+	(right, right_type): (Expression, &Type),
+) -> Expression {
+	let big = wide(left_type) || wide(right_type);
+	let mut guards = Vec::new();
+	let equal = operator == Operator::Equal;
+	if distinct_numeric_kinds(left_type) || distinct_numeric_kinds(right_type) {
+		let cross = left_type.shared(right_type).any(|(a, b)| {
+			matches!((a, b), (Type::Integer(_), Type::Integer(_))) && a.kind() != b.kind()
+		});
+		if !cross {
+			return Expression::binary(operator, left, right);
+		}
+		// Exclude a different numeric alternative before conversion. For
+		// instance `1n` in Integer | BigInt never equals a fixed Int64.
+		for (value, ty) in [(&left, left_type), (&right, right_type)] {
+			if distinct_numeric_kinds(ty)
+				&& let Expression::Place(place) = value
+			{
+				let other = if matches!(ty.alternative(Kind::Number), Some(Type::Integer(_))) {
+					"bigint"
+				} else {
+					"number"
+				};
+				guards.push(Expression::binary(
+					if equal {
+						Operator::NotEqual
+					} else {
+						Operator::Equal
+					},
+					Expression::TypeOf(Box::new(Expression::Place(place.clone()))),
+					Expression::String(other.into()),
+				));
+			}
+		}
+	}
+	guards.push(Expression::binary(
+		operator,
+		represent(left, left_type, big),
+		represent(right, right_type, big),
+	));
+	combine(guards, equal)
+}
+
+/// Only two fixed-width integer alternatives permit an equality across
+/// representations. Other mixed unions use their kind to distinguish values.
+fn distinct_numeric_kinds(value_type: &Type) -> bool {
+	value_type.both_numeric_kinds() && !value_type.both_integer_kinds()
+}
+
 fn wide(value_type: &Type) -> bool {
 	value_type.alternative(Kind::Wide).is_some()
 }
@@ -1388,14 +1435,14 @@ pub fn converts_fields(source: &Type, target: &Type) -> bool {
 }
 
 pub fn converts_number(source: &Type, target: &Type) -> bool {
-	!target.both_integer_kinds()
+	!target.both_numeric_kinds()
 		&& (source.both_integer_kinds() || wide(source) != wide(target))
 		&& source.numeric().is_some()
 		&& target.numeric().is_some()
 }
 
 pub fn assigned(mut value: Expression, source: &Type, target: &Type, rounds: bool) -> Expression {
-	if target.both_integer_kinds() {
+	if target.both_numeric_kinds() {
 		// A store into a union preserves an existing representation. An
 		// untyped constant can instead fit only the other alternative.
 		if let Type::Integer(source_range) = source
@@ -1423,7 +1470,7 @@ pub fn assigned(mut value: Expression, source: &Type, target: &Type, rounds: boo
 /// Convert only the integer alternative of a union. A literal always gets the
 /// right spelling directly, even when it lies outside the safe number range.
 fn represent(value: Expression, source: &Type, big: bool) -> Expression {
-	if (!source.both_integer_kinds() && wide(source) == big) || source.numeric().is_none() {
+	if (!source.both_numeric_kinds() && wide(source) == big) || source.numeric().is_none() {
 		return value;
 	}
 	if let Expression::Integer(number) = value {
@@ -1662,31 +1709,33 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 			Some(other) => Expression::conditional(test_kind(place, value_type, kind), text, other),
 		});
 	};
-	match value_type.numeric() {
-		Some(flags @ Type::Fields(paths)) => branch(
-			flags.kind().unwrap(),
-			helper_call(
-				Helper::FlagText,
-				vec![flag_names(Expression::Place(place.clone()), paths)],
-				false,
+	for number in value_type.alternatives() {
+		match number {
+			flags @ Type::Fields(paths) => branch(
+				flags.kind().unwrap(),
+				helper_call(
+					Helper::FlagText,
+					vec![flag_names(Expression::Place(place.clone()), paths)],
+					false,
+				),
 			),
-		),
-		Some(Type::Enumeration(members)) => branch(
-			Kind::Number,
-			Expression::MemberName(members.clone(), Box::new(Expression::Place(place.clone()))),
-		),
-		Some(number @ (Type::Float32 | Type::Percentage)) => {
-			let helper = if *number == Type::Percentage {
-				Helper::PercentageText
-			} else {
-				Helper::Float32Text
-			};
-			branch(
+			Type::Enumeration(members) => branch(
 				Kind::Number,
-				helper_call(helper, vec![Expression::Place(place.clone())], false),
-			);
+				Expression::MemberName(members.clone(), Box::new(Expression::Place(place.clone()))),
+			),
+			Type::Float32 | Type::Percentage => {
+				let helper = if *number == Type::Percentage {
+					Helper::PercentageText
+				} else {
+					Helper::Float32Text
+				};
+				branch(
+					Kind::Number,
+					helper_call(helper, vec![Expression::Place(place.clone())], false),
+				);
+			}
+			_ => {}
 		}
-		_ => {}
 	}
 	if inside_record && value_type.alternatives().contains(&Type::String) {
 		branch(

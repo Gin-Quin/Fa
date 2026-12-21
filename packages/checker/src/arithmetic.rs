@@ -138,8 +138,9 @@ impl<'tree> Checker<'tree> {
 				Some(operand.side().interval.negated()),
 			),
 			Type::Integer(_) => {
-				let destination = self.destination(wants, &[&operand.expression], span)?;
 				let exact = known(operand.interval, operand.value_type());
+				let destination =
+					self.result_destination(wants, &[&operand.expression], exact.negated(), span)?;
 				let verdict = intervals::negate(exact, Interval::of(destination));
 				let (overflow, interval) = self.overflow(verdict, destination, span)?;
 				(Type::Integer(destination), overflow, Some(interval))
@@ -158,8 +159,11 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn wide_hint(&self, wants: Wants) -> Option<IntegerBase> {
-		match self.wanted(wants, Kind::Number) {
-			Wants::Type(Type::Integer(expected)) if expected.base.is_wide() => Some(expected.base),
+		match wants.value() {
+			Wants::Type(expected) => self
+				.types
+				.integer_storage(expected, Some(true))
+				.map(|n| n.base),
 			Wants::NumericOperand(base) => base,
 			_ => None,
 		}
@@ -178,10 +182,10 @@ impl<'tree> Checker<'tree> {
 		values: impl IntoIterator<Item = &'value Value> + Clone,
 		wants: Wants,
 	) -> Option<()> {
-		let wide = |value: &Value| match self.types.alternative(value.value_type(), Kind::Number) {
-			Some(Type::Integer(integer)) => integer.base.is_wide(),
-			Some(Type::BigInt) => true,
-			_ => false,
+		let wide = |value: &Value| {
+			let ty = value.value_type();
+			self.types.integer_storage(ty, Some(true)).is_some()
+				|| self.types.alternative(ty, Kind::Number) == Some(Type::BigInt)
 		};
 		if self.wide_hint(wants).is_none() && !values.clone().into_iter().any(wide) {
 			for value in values {
@@ -191,6 +195,33 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		Some(())
+	}
+
+	/// A mixed destination offers two choices for the result check. Keep
+	/// the operand representation if it suffices, and use the other kind
+	/// if only that kind can hold the entire result interval.
+	fn result_destination(
+		&mut self,
+		wants: Wants,
+		operands: &[&Expression],
+		range: Interval,
+		span: SourceSpan,
+	) -> Option<IntegerType> {
+		if let Wants::Type(expected) = wants.value()
+			&& self.types.both_integer_kinds(expected)
+		{
+			let mut found = Vec::new();
+			for operand in operands {
+				bases(operand, &mut found);
+			}
+			let wide = found.into_iter().any(IntegerBase::is_wide);
+			let selected = self
+				.types
+				.integer_destination(expected, range, wide)
+				.unwrap_or(wide);
+			return self.types.integer_storage(expected, Some(selected));
+		}
+		self.destination(wants, operands, span)
 	}
 
 	pub(super) fn destination(
@@ -728,8 +759,8 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<(IntegerType, Overflow, Interval, Option<Origin>)> {
 		let operands = [&left.expression, &right.expression];
-		let destination = self.destination(wants, &operands, span)?;
 		let exact = intervals::arithmetic(operator, left.side().interval, right.side().interval);
+		let destination = self.result_destination(wants, &operands, exact, span)?;
 		let verdict = intervals::verdict(exact, Interval::of(destination));
 		let (overflow, interval) = match body.offsets {
 			OffsetRule::Exact => (Overflow::Impossible, exact),

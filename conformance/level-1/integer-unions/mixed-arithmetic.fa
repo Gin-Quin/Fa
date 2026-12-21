@@ -1,0 +1,19 @@
+type Mixed = Int32 | Int64
+function identify = (n: Mixed): String => if n is Int64 { "wide {n}" } else { "narrow {n}" }
+function increase = (n: Int64): Mixed => n + 1
+function subtract = (n: Mixed): Mixed => n - 1
+function negate = (n: Int64): Mixed => -n
+function small = (n: Int8): Mixed => n + 1
+function high = (n: Mixed): Boolean => n == 9223372036854775807
+function literal = (n: Mixed): Boolean => n is 9223372036854775807
+function large = (n: Mixed): Boolean => n >= 9007199254740992
+function fromOptional = (n: Mixed?): Mixed => n ?? 5
+let result: Mixed = Int32.maxValue + 1
+console.log(identify(increase(2147483648)), identify(negate(2147483649)), identify(result))
+-- prints: wide 2147483649 wide -2147483649 wide 2147483648
+console.log(identify(subtract(Int64.maxValue)), identify(small(2)))
+-- prints: wide 9223372036854775806 narrow 3
+console.log(high(Int64.maxValue), literal(Int64.maxValue), high(0), literal(0), large(Int64.maxValue), large(5))
+-- prints: true true false false true false
+console.log(identify(fromOptional(none)), identify(fromOptional(Int64(5))))
+-- prints: narrow 5 wide 5

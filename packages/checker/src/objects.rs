@@ -797,7 +797,7 @@ impl<'tree> Checker<'tree> {
 				let member_span = SourceSpan::new(span.start, name.span().end);
 				let value = match qualifier {
 					Type::Fields(id) => return checker.qualified_flags(id, names, span),
-					Type::Enumeration(id) => checker.enumeration_member(id, name, member_span)?,
+					Type::Enumeration(id) => checker.enumeration_property(id, name, member_span)?,
 					_ => {
 						let id = checker.union_member(qualifier, member, member_span)?;
 						checker.bare_member(id, member_span)?

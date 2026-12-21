@@ -143,7 +143,7 @@ impl<'tree> Checker<'tree> {
 					member_of(*ty, true, self.text(*name)),
 					Some(BuiltinMember::Parse)
 				) {
-				return self.parse_number(body, *ty, arguments, span);
+				return self.parse_text(body, *ty, arguments, span);
 			}
 			if let (Some(Some(Receiver::Type(ty @ Type::Integer(integer)))), View::Name(name)) =
 				(&receiver, &member)

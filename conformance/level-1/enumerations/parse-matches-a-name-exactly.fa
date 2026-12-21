@@ -1,0 +1,41 @@
+type Color = Enum { red, green, blue }
+type Status = Enum { archived = 70000, pending = 0, active = 200 }
+type Alias = Status
+function readColor = (input: String): Color throws ParseError => try Color.parse(input)
+function parseStatus = (name: "active" | "pending"): Status throws ParseError => try Alias.parse(name)
+function input = (): String => {
+	console.log("once")
+	"Red"
+}
+let good = readColor("green") catch error => Color.red
+let bad = Color.parse(input()) catch error => {
+	console.log(error.input, error.message)
+	Color.blue
+}
+console.log(good.toString(), bad.toString())
+console.log(try parseStatus("pending"), Integer(try parseStatus("active")))
+for status in Status.members {
+	let parsed = try Status.parse(status.toString())
+	assert parsed == status
+	console.log(parsed, Integer(parsed))
+}
+function fallback = (text: String): Color => Color.parse(text) catch error => Color.blue
+console.log(fallback(""), fallback(" red"), fallback("red "), fallback("0"), fallback("red"))
+function leave = (): Color => Color.parse(return Color.green)
+console.log(leave())
+-- prints: once
+-- prints: Red "Red" is not a member of Color
+-- prints: green blue
+-- prints: pending 200
+-- prints: archived 70000
+-- prints: pending 0
+-- prints: active 200
+-- prints: blue blue blue blue red
+-- prints: green
+let unpaired = "😀"[0]
+let saved = Color.parse(unpaired) catch error => {
+	assert error.input == unpaired
+	Color.green
+}
+console.log(saved)
+-- prints: green

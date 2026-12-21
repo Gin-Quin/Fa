@@ -554,9 +554,26 @@ impl<'tree> Checker<'tree> {
 		if let Some(constructor) = self.collection_constructor(body, callee) {
 			return self.construct_collection(body, constructor, arguments, span, wants);
 		}
-		if let View::Access([first, _]) = syntax::view(self.tree, callee)
-			&& self.type_qualifier(body, *first).is_some()
+		if let View::Access([first, second]) = syntax::view(self.tree, callee)
+			&& let Some(qualifier) = self.type_qualifier(body, *first)
 		{
+			if let Type::Enumeration(id) = qualifier
+				&& let View::Name(name) = syntax::view(self.tree, *second)
+			{
+				if self.text(name) == "parse" {
+					return self.parse_text(body, qualifier, arguments, span);
+				}
+				self.enumeration_property(id, name, span)?;
+				self.error(
+					codes::NOT_CALLABLE,
+					format!(
+						"`{}` is a value: write it without parentheses",
+						self.text(name)
+					),
+					span,
+				);
+				return None;
+			}
 			let member = self.constructor_type(callee)?;
 			return self.conversion(body, member, arguments, span);
 		}

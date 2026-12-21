@@ -1227,7 +1227,11 @@ The documentation covers [enumerations](../documentation/types/enumerations.md),
 
 **Decided while building it.** An empty definition and an anonymous one give `E-TYPE-1`. Repeated names use `E-DECL-2`. Pinned literals obey the target's `Integer` bounds. An unknown member or a missing qualifier uses `TY084`. A local can shadow a type in an access. The parser recognizes the leading dot of an expression after `return`, `break` and `??`.
 
-**Still missing. Decided by Fable on 2026-12-20.** A member as a type, `members`, `toString()`, and `parse` wait. A clause or predicate can test an optional enumeration against `none` and pass parameters through. A direct test of a member remains outside the condition language (`E-CONTRACT-2`).
+**[Listing and parsing members](../documentation/types/enumerations.md#iterating-and-converting).** `Color.members` gives an ordinary `Array<Color>` in declaration order. The checker knows its length, so a valid constant index needs no check. Each read gives a value with the usual array copy rules. A declared member named `members` or `parse` takes precedence in a property read. `color.toString()` uses the ordinary text conversion and gives the member name.
+
+`Color.parse(text)` holds its argument once and searches the member names by exact string equality. The declaration position returned by `indexOf` selects the corresponding item of `Color.members`. The two arrays share their order, so the index is in bounds even for sparse pinned values. A miss takes the same [typed failure path](../packages/checker/src/parsing.rs) as a number parser and throws `ParseError` with the original input. A nonreturning argument leaves before either step.
+
+**Still missing.** A member as a type waits. A clause or predicate can test an optional enumeration against `none` and pass parameters through. A direct test of a member remains outside the condition language (`E-CONTRACT-2`).
 
 ### 5.23 Named unions
 
@@ -1370,7 +1374,7 @@ The documentation is [errors](../documentation/values/errors.md) (“Declaring e
 
 **Parsing numbers.** The [fallible conversion](../documentation/types/type-conversion.md#fallible-conversions) `Integer.parse(text)` takes one string and can throw `ParseError`, including for a literal argument. The same rule applies to the signed and unsigned fixed integer types, `BigInt`, `Float`, `Float64` and `Float32`. The receiver gives the result type. A method call that can fail needs `try` or `catch` as usual.
 
-[`Checker::parse_number`](../packages/checker/src/number_parsing.rs) holds the argument once. An input that never completes leaves before the parse and its failure path. The [IR operations](intermediate-representation.md#25-values) produce optionals. On `none` the checker supplies a throw with the [original input and a message](../conformance/level-1/parsing/errors.fa). An [integer](../conformance/level-1/parsing/integers.fa) first parses exactly as a `BigInt`. A bounded result must pass the two inclusive comparisons before `to_integer`. Out-of-range text follows a second `ParseError` path. The target's `Integer` limits apply in every build mode. [Floating-point parsing](../conformance/level-1/parsing/floats.fa) produces a binary64 value and uses the ordinary float conversion for a `Float32` result.
+[`Checker::parse_text`](../packages/checker/src/parsing.rs) holds the argument once. An input that never completes leaves before the parse and its failure path. The [IR operations](intermediate-representation.md#25-values) produce optionals. On `none` the checker supplies a throw with the [original input and a message](../conformance/level-1/parsing/errors.fa). An [integer](../conformance/level-1/parsing/integers.fa) first parses exactly as a `BigInt`. A bounded result must pass the two inclusive comparisons before `to_integer`. Out-of-range text follows a second `ParseError` path. The target's `Integer` limits apply in every build mode. [Floating-point parsing](../conformance/level-1/parsing/floats.fa) produces a binary64 value and uses the ordinary float conversion for a `Float32` result.
 
 The documentation is [numbers](../documentation/values/numbers.md#constants) and [math functions](../documentation/operations/arithmetic.md#math-functions). The IR gives the [functions of one float](intermediate-representation.md#25-values).
 

@@ -1,5 +1,5 @@
-//! Text to number conversions. The engines only recognize text. The range
-//! proof, the failure paths and the error data are ordinary checked Fa.
+//! Parsing text into a number or an enumeration. Each lookup returns an
+//! optional value and shares the same checked failure path.
 
 use fa_parser::SourceSpan;
 
@@ -9,7 +9,7 @@ use crate::scopes::Body;
 use crate::values::{Effects, Value, Wants};
 
 impl<'tree> Checker<'tree> {
-	pub fn parse_number(
+	pub fn parse_text(
 		&mut self,
 		body: &mut Body<'tree>,
 		target: Type,
@@ -22,7 +22,12 @@ impl<'tree> Checker<'tree> {
 		self.held(body, input, span, |checker, body, local| {
 			let input = checker.local_value(body, local, span)?;
 			let input = checker.present(input, &operation)?;
-			let (kind, number) = if target.is_float() {
+			let (kind, result) = if let Type::Enumeration(id) = target {
+				(
+					checker.enumeration_position(id, &input, span),
+					Type::Integer(checker.integer()),
+				)
+			} else if target.is_float() {
 				(
 					ExpressionKind::ParseFloat(Box::new(input.expression.clone())),
 					Type::Float,
@@ -33,8 +38,8 @@ impl<'tree> Checker<'tree> {
 					Type::BigInt,
 				)
 			};
-			let parsed = Value::new(kind, checker.optional(number), span);
-			let message = checker.invalid_number(&input, number, span)?;
+			let parsed = Value::new(kind, checker.optional(result), span);
+			let message = checker.parse_message(&input, target, span)?;
 			let failure = checker.operation_failure(
 				body,
 				&operation,
@@ -46,8 +51,15 @@ impl<'tree> Checker<'tree> {
 				left: Box::new(parsed.expression),
 				right: Box::new(failure.expression),
 			};
-			let value = Value::new(kind, number, span).with(None, Effects::effect(false, true));
+			let value = Value::new(kind, result, span).with(None, Effects::effect(false, true));
 			match target {
+				Type::Enumeration(id) => Some(Value::array_read(
+					checker.enumeration_members(id, span),
+					None,
+					value,
+					target,
+					span,
+				)),
 				Type::Integer(bounds) => {
 					checker.parsed_integer(body, value, input, bounds, &operation, span)
 				}
@@ -105,11 +117,11 @@ impl<'tree> Checker<'tree> {
 		Some(Value::new(kind, target, span).with(None, value.effects))
 	}
 
-	fn invalid_number(&mut self, input: &Value, number: Type, span: SourceSpan) -> Option<Value> {
-		let suffix = if number == Type::BigInt {
-			"an integer"
-		} else {
-			"a number"
+	fn parse_message(&mut self, input: &Value, target: Type, span: SourceSpan) -> Option<Value> {
+		let suffix = match target {
+			Type::Enumeration(id) => format!("a member of {}", self.types.enumeration(id).name),
+			Type::Integer(_) | Type::BigInt => "an integer".to_owned(),
+			_ => "a number".to_owned(),
 		};
 		let message = Value::new(
 			ExpressionKind::Template(vec![

@@ -1,0 +1,31 @@
+type Color = Enum { red, green, blue }
+type Status = Enum { archived = 70000, pending = 0, active = 200 }
+type Alias = Status
+type Wide = Enum { first = 4294967296, last = 9007199254740991 }
+for color in Color.members {
+	console.log(color.toString(), Integer(color))
+}
+console.log(Color.members.length, Color.members[1], Color.blue.toString())
+for status in Alias.members {
+	console.log(status.toString(), Integer(status))
+}
+let values: Array<Wide> = Wide.members
+console.log(values, Integer(values[0]), Integer(values[1]))
+mutable copyOfMembers = Color.members
+copyOfMembers[0] = .blue
+console.log(copyOfMembers, Color.members)
+-- prints: red 0
+-- prints: green 1
+-- prints: blue 2
+-- prints: 3 green blue
+-- prints: archived 70000
+-- prints: pending 0
+-- prints: active 200
+-- prints: [first, last] 4294967296 9007199254740991
+-- prints: [blue, green, blue] [red, green, blue]
+type Labels = Enum { members, parse, toString }
+let label: Labels = .members
+console.log(label, Labels.members, Labels.parse, Labels.toString)
+console.log(try Labels.parse("members"))
+-- prints: members members parse toString
+-- prints: members

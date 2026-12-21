@@ -13,7 +13,7 @@ use crate::codes;
 use crate::facts::Facts;
 use crate::intervals::Interval;
 use crate::syntax::{self, View};
-use crate::values::{Value, Wants};
+use crate::values::{Effects, Value, Wants};
 
 impl<'tree> Checker<'tree> {
 	pub fn member_name(
@@ -125,6 +125,80 @@ impl<'tree> Checker<'tree> {
 		);
 		self.error(codes::INVALID_MEMBER, message, span);
 		None
+	}
+
+	/// A declared member takes precedence in a property read. Only a
+	/// qualified read can ask for the list of members.
+	pub fn enumeration_property(
+		&mut self,
+		id: EnumerationId,
+		name: Name,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let text = self.text(name);
+		if !self
+			.types
+			.enumeration(id)
+			.members
+			.iter()
+			.any(|member| member.name == text)
+		{
+			match text {
+				"members" => return Some(self.enumeration_members(id, span)),
+				"parse" => {
+					self.later(syntax::later("a method used as a value", 2), span);
+					return None;
+				}
+				_ => {}
+			}
+		}
+		self.enumeration_member(id, name, span)
+	}
+
+	pub fn enumeration_members(&mut self, id: EnumerationId, span: SourceSpan) -> Value {
+		let item = Type::Enumeration(id);
+		let members: Vec<_> = self
+			.types
+			.enumeration(id)
+			.values()
+			.map(|number| Value::integer(number, item, span).expression)
+			.collect();
+		let length = Interval::exact(members.len() as i128);
+		Value::new(ExpressionKind::Array(members), self.types.array(item), span)
+			.with(Some(length), Effects::NONE)
+	}
+
+	/// A name's declaration position indexes the corresponding member,
+	/// even when pinned values are sparse or written out of order.
+	pub fn enumeration_position(
+		&mut self,
+		id: EnumerationId,
+		input: &Value,
+		span: SourceSpan,
+	) -> ExpressionKind {
+		let names = self
+			.types
+			.enumeration(id)
+			.members
+			.iter()
+			.map(|member| {
+				Value::new(
+					ExpressionKind::String(member.name.clone()),
+					Type::String,
+					span,
+				)
+				.expression
+			})
+			.collect();
+		let array = Value::new(
+			ExpressionKind::Array(names),
+			self.types.array(Type::String),
+			span,
+		);
+		ExpressionKind::FindInArray {
+			array: Box::new(array.expression),
+			item: Box::new(input.expression.clone()),
+		}
 	}
 
 	/// `Color.red`: the member as an integer constant of the type of its enumeration.

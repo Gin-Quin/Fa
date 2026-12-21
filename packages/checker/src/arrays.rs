@@ -224,7 +224,7 @@ impl<'tree> Checker<'tree> {
 }
 
 impl Value {
-	fn array_read(
+	pub fn array_read(
 		array: Value,
 		length: Option<LocalId>,
 		index: Value,

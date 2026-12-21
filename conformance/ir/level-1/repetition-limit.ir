@@ -1,0 +1,9 @@
+-- exit: 101
+-- stderr: stop: out of memory
+file "main.fa"
+entry main
+
+function main(): Void {
+	local huge: String = repeat("AB", 9007199254740991)
+	call console.log(huge)
+}

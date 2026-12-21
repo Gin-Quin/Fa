@@ -64,7 +64,7 @@ const RESERVED: [&str; 51] = [
 
 /// The globals the output reads, `Number` and `RangeError` included because the helpers read
 /// them.
-const GLOBALS: [&str; 8] = [
+const GLOBALS: [&str; 9] = [
 	"console",
 	"process",
 	"BigInt",
@@ -73,6 +73,7 @@ const GLOBALS: [&str; 8] = [
 	"Array",
 	"Math",
 	"RangeError",
+	"Intl",
 ];
 
 fn collect_tags(value_type: &Type, tags: &mut BTreeSet<String>) {

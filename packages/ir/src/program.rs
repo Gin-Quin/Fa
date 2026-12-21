@@ -812,6 +812,8 @@ pub enum Value {
 	Array(Vec<Operand>),
 	/// Array or string, inclusive start and exclusive end. Strings count UTF-16 units.
 	Slice(Box<[Operand; 3]>),
+	/// A pure string operation. The receiver is always the first operand.
+	Transform(StringOperation, Vec<Operand>),
 	Tag(String, Option<Operand>),
 	Unary {
 		operator: UnaryOperator,
@@ -836,6 +838,38 @@ impl Value {
 			Value::Record(fields) => Some((target.record()?, fields)),
 			Value::Tag(tag, data) => Some((target.tagged(tag)?, data.as_slice())),
 			_ => None,
+		}
+	}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StringOperation {
+	UpperCase,
+	LowerCase,
+	Trim,
+	TrimStart,
+	TrimEnd,
+	Utf8Length,
+	WellFormed,
+	CodePoints,
+	Characters,
+	Split,
+	Join,
+	Replace,
+	ReplaceAll,
+	Repeat,
+	PadStart,
+	PadEnd,
+}
+
+impl StringOperation {
+	pub fn result(self) -> Type {
+		match self {
+			Self::Utf8Length => Type::Integer(Range::new(0, 3_i64 << 48)),
+			Self::WellFormed => Type::Boolean,
+			Self::Split | Self::Characters => Type::Array(Box::new(Type::String)),
+			Self::CodePoints => Type::Array(Box::new(Type::Integer(Range::UINT32))),
+			_ => Type::String,
 		}
 	}
 }

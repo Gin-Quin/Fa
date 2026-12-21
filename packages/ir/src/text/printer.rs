@@ -358,6 +358,9 @@ impl Printer<'_> {
 			Value::Is(operand, member) => format!("is({}, {member})", self.operand(operand)),
 			Value::Tag(tag, Some(data)) => format!("tag({tag}, {})", self.operand(data)),
 			Value::Tag(tag, None) => format!("tag({tag})"),
+			Value::Transform(operation, operands) => {
+				format!("{operation}({})", self.arguments(operands))
+			}
 			Value::Slice(operands) => format!("slice({})", self.arguments(operands.as_ref())),
 			Value::Array(items) => format!("array({})", self.arguments(items)),
 			Value::Record(fields) => format!("record({})", self.arguments(fields)),

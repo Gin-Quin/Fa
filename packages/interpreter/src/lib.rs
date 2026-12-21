@@ -18,6 +18,8 @@ use fa_ir::{
 use num_integer::Integer as _;
 use num_traits::ToPrimitive;
 
+mod strings;
+
 const OUTSIDE_PROOF: &str = "Integer outside the proven range";
 
 const MAXIMUM_DEPTH: usize = 20_000;
@@ -960,7 +962,9 @@ impl<'run> Frame<'run, '_> {
 
 	/// Creates a string of `length` code units.
 	fn text(&self, length: usize, make: impl FnOnce() -> Vec<u16>) -> Result<Datum<'run>, i32> {
-		Ok(Datum::Text(Rc::new(self.run.hold(length * UNIT, make)?)))
+		Ok(Datum::Text(Rc::new(
+			self.run.hold(length.saturating_mul(UNIT), make)?,
+		)))
 	}
 
 	fn record(
@@ -1114,6 +1118,9 @@ impl<'run> Frame<'run, '_> {
 			}
 			Value::Use(operand) => self.read_as(operand, target)?,
 			Value::Slice(operands) => self.slice(target, operands)?,
+			Value::Transform(operation, operands) => {
+				self.transform(target, *operation, operands)?
+			}
 			Value::Array(_) | Value::Record(_) | Value::Tag(..) => {
 				let (shape, operands) = value.constructor(target).expect("validated constructor");
 				self.record(

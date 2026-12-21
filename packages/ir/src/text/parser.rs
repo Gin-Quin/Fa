@@ -698,6 +698,10 @@ impl<'text> Parser<'text> {
 			let fields = self.arguments()?;
 			self.reject_stop("a record")?;
 			Ok(Value::Record(fields))
+		} else if let Some(operation) = StringOperation::named(name) {
+			let operands = self.arguments()?;
+			self.reject_stop("a string operation")?;
+			Ok(Value::Transform(operation, operands))
 		} else if let Some(operator) = UnaryOperator::named(name) {
 			let arguments = self.arguments()?;
 			let [operand] = arguments.try_into().map_err(|arguments: Vec<_>| {

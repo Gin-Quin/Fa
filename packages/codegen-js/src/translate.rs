@@ -22,7 +22,7 @@ pub fn module(program: &Program) -> tree::Module {
 	let mut entry_returns = false;
 	let mut loops = false;
 	let mut concatenates = false;
-	let mut grows_big_integer = false;
+	let mut may_exceed_limit = false;
 	for (index, function) in program.functions.iter().enumerate() {
 		let id = FunctionId(index as u32);
 		let mut changed = vec![false; function.locals.len()];
@@ -39,7 +39,7 @@ pub fn module(program: &Program) -> tree::Module {
 			returns: false,
 			loops: false,
 			concatenates: false,
-			grows_big_integer: false,
+			may_exceed_limit: false,
 			handler: None,
 		};
 		let body = translator.block(&function.body);
@@ -47,7 +47,7 @@ pub fn module(program: &Program) -> tree::Module {
 		entry_returns |= id == entry && translator.returns;
 		loops |= translator.loops;
 		concatenates |= translator.concatenates;
-		grows_big_integer |= translator.grows_big_integer;
+		may_exceed_limit |= translator.may_exceed_limit;
 		for &callee in &translator.calls {
 			incoming[callee] += 1;
 		}
@@ -66,7 +66,7 @@ pub fn module(program: &Program) -> tree::Module {
 		.collect();
 	tree::Module {
 		rounds_integers,
-		catch_limits: grows_big_integer || (loops && concatenates) || has_cycle(&calls, incoming),
+		catch_limits: may_exceed_limit || (loops && concatenates) || has_cycle(&calls, incoming),
 		functions,
 		top_level,
 		tests,
@@ -243,7 +243,7 @@ struct Translator<'program> {
 	returns: bool,
 	loops: bool,
 	concatenates: bool,
-	grows_big_integer: bool,
+	may_exceed_limit: bool,
 	/// The error of the innermost `do … catch` whose first block is being translated.
 	handler: Option<LocalId>,
 }
@@ -446,6 +446,27 @@ impl<'program> Translator<'program> {
 					}
 				}
 			}
+			Value::Transform(operation, operands) => {
+				use fa_ir::StringOperation::*;
+				self.may_exceed_limit |= tree::grows_string(*operation);
+				self.concatenates |= matches!(operation, UpperCase | LowerCase);
+				let arguments = operands
+					.iter()
+					.enumerate()
+					.map(|(index, operand)| {
+						if index == 1 && matches!(operation, Repeat | PadStart | PadEnd) {
+							self.index(operand)
+						} else {
+							self.operand(operand)
+						}
+					})
+					.collect();
+				let value = Expression::Call {
+					callee: tree::Callee::Transform(*operation),
+					arguments,
+				};
+				assigned(value, &operation.result(), target, self.rounds_integers)
+			}
 			Value::Slice(operands) => {
 				let [sequence, start, end] = operands.as_ref();
 				if *self.value_type(sequence) == Type::String {
@@ -625,7 +646,7 @@ impl<'program> Translator<'program> {
 		}
 		// Exponentiation and repeated squaring can hit the engine limit
 		// even without a loop in the source.
-		self.grows_big_integer |= *target == Type::BigInt
+		self.may_exceed_limit |= *target == Type::BigInt
 			&& matches!(operator, BinaryOperator::Power | BinaryOperator::Multiply);
 		let types = (self.value_type(left), self.value_type(right));
 		let (mut left, mut right) = (self.operand(left), self.operand(right));

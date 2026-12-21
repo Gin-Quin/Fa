@@ -1,6 +1,6 @@
 use std::fmt::{self, Display, Formatter};
 
-use crate::{BinaryOperator, Builtin, FloatFunction, UnaryOperator};
+use crate::{BinaryOperator, Builtin, FloatFunction, StringOperation, UnaryOperator};
 
 mod parser;
 mod printer;
@@ -51,6 +51,25 @@ OperationNames!(Builtin,
 	ArrayDelete => "array.delete",
 	ArrayTake => "array.take",
 	ArrayPop => "array.pop"
+);
+
+OperationNames!(StringOperation,
+	UpperCase => "upper_case",
+	LowerCase => "lower_case",
+	Trim => "trim",
+	TrimStart => "trim_start",
+	TrimEnd => "trim_end",
+	Utf8Length => "utf8_length",
+	WellFormed => "well_formed",
+	CodePoints => "code_points",
+	Characters => "characters",
+	Split => "split",
+	Join => "join",
+	Replace => "replace",
+	ReplaceAll => "replace_all",
+	Repeat => "repeat",
+	PadStart => "pad_start",
+	PadEnd => "pad_end"
 );
 
 OperationNames!(UnaryOperator,

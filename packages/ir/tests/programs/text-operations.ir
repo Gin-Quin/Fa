@@ -1,0 +1,15 @@
+file "text.fa"
+entry main
+
+function main(): Void {
+	local upper: String = upper_case("ß")
+	local lower: String = lower_case(upper)
+	local words: Array<String> = split(lower, "s")
+	local text: String = join(words, "#")
+	local padded: String = pad_start(text, 4, "0")
+	local copies: String = repeat(padded, 2)
+	local dots: String = replace_all(copies, "#", ".")
+	local good: Boolean = well_formed(dots)
+	local units: Int53 = utf8_length(dots)
+	call console.log(good, units)
+}

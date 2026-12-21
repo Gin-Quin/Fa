@@ -602,9 +602,58 @@ impl<'program> Printer<'program> {
 		}
 	}
 
+	fn transform(&mut self, operation: fa_ir::StringOperation, arguments: &[Expression]) -> String {
+		use fa_ir::StringOperation::*;
+		let receiver = self.expression(&arguments[0], PRIMARY);
+		let name = match operation {
+			Utf8Length => {
+				self.helpers.entry(Helper::Utf8Length).or_default();
+				return format!("$utf8Length({receiver})");
+			}
+			Characters => {
+				return format!(
+					"Array.from(new Intl.Segmenter(\"und\").segment({receiver}), part => part.segment)"
+				);
+			}
+			CodePoints => return format!("Array.from({receiver}, unit => unit.codePointAt(0))"),
+			UpperCase => "toUpperCase",
+			LowerCase => "toLowerCase",
+			Trim => "trim",
+			TrimStart => "trimStart",
+			TrimEnd => "trimEnd",
+			WellFormed => "isWellFormed",
+			Split => "split",
+			Join => "join",
+			Replace => "replace",
+			ReplaceAll => "replaceAll",
+			Repeat => "repeat",
+			PadStart => "padStart",
+			PadEnd => "padEnd",
+		};
+		let mut parameters = Vec::new();
+		for (index, argument) in arguments.iter().enumerate().skip(1) {
+			let parameter = if index == 2 && matches!(operation, Replace | ReplaceAll) {
+				// Pass a function for a dynamic replacement. Its argument is
+				// evaluated once even if the search has no matches.
+				match argument {
+					Expression::String(text) => quoted(&text.replace('$', "$$")),
+					value => {
+						self.helpers.entry(Helper::Replacement).or_default();
+						format!("$replacement({})", self.expression(value, CONDITIONAL))
+					}
+				}
+			} else {
+				self.expression(argument, CONDITIONAL)
+			};
+			parameters.push(parameter);
+		}
+		format!("{receiver}.{name}({})", parameters.join(", "))
+	}
+
 	fn call(&mut self, callee: Callee, arguments: &[Expression]) -> String {
 		let callee = match callee {
 			Callee::Function(function) => self.names.function(function),
+			Callee::Transform(operation) => return self.transform(operation, arguments),
 			Callee::Builtin(Builtin::ConsoleLog) => "console.log",
 			Callee::Builtin(Builtin::ConsoleError) => "console.error",
 			Callee::Builtin(method) => {

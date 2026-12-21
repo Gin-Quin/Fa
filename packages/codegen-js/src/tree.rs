@@ -189,6 +189,7 @@ pub enum Operator {
 pub enum Callee {
 	Function(FunctionId),
 	Builtin(Builtin),
+	Transform(fa_ir::StringOperation),
 	Helper {
 		helper: Helper,
 		explicit_bounds: bool,
@@ -213,6 +214,15 @@ pub enum Callee {
 	FromCodePoint,
 	/// `Math.fround`, the nearest binary32 value.
 	RoundToFloat32,
+}
+
+/// A single operation can exceed the JavaScript string length limit.
+pub fn grows_string(operation: fa_ir::StringOperation) -> bool {
+	use fa_ir::StringOperation::*;
+	matches!(
+		operation,
+		Repeat | PadStart | PadEnd | Replace | ReplaceAll | Join
+	)
 }
 
 /// The helper functions written at the end of the module.
@@ -252,6 +262,8 @@ pub enum Helper {
 	ParseInteger,
 	ParseFloat,
 	Position,
+	Utf8Length,
+	Replacement,
 }
 
 impl Helper {
@@ -285,6 +297,8 @@ impl Helper {
 				| Self::ParseInteger
 				| Self::ParseFloat
 				| Self::Position
+				| Self::Utf8Length
+				| Self::Replacement
 		)
 	}
 }
@@ -627,6 +641,7 @@ impl Expression {
 				| Callee::Power
 				| Callee::RoundToFloat32
 				| Callee::FromCodePoint => false,
+				Callee::Transform(operation) => grows_string(*operation),
 				Callee::Helper { helper, .. } => {
 					helper.checks_result() || matches!(helper, Helper::Integer | Helper::BigPower)
 				}

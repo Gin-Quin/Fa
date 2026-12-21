@@ -195,6 +195,39 @@ impl Validator<'_, '_> {
 		}
 	}
 
+	fn string_operation(&mut self, operation: StringOperation, operands: &[Operand]) {
+		use StringOperation::*;
+		let arity = match operation {
+			Replace | ReplaceAll | PadStart | PadEnd => 3,
+			Repeat | Split | Join => 2,
+			_ => 1,
+		};
+		if operands.len() != arity {
+			self.check_operands(operands);
+			self.report(
+				Rule::OperandTypes,
+				format!("{operation} requires {arity} operands"),
+			);
+			return;
+		}
+		for (position, operand) in operands.iter().enumerate() {
+			let Some(given) = self.operand(operand) else {
+				continue;
+			};
+			let valid = match (operation, position) {
+				(Join, 0) => matches!(&given, Type::Array(item) if **item == Type::String),
+				(Repeat | PadStart | PadEnd, 1) => integer(&given),
+				_ => given == Type::String,
+			};
+			if !valid {
+				self.report(
+					Rule::OperandTypes,
+					format!("invalid {given} operand for {operation}"),
+				);
+			}
+		}
+	}
+
 	pub(super) fn value(&mut self, value: &Value, target: Option<Type>) {
 		let result = match value {
 			Value::Is(operand, member) => {
@@ -234,6 +267,10 @@ impl Validator<'_, '_> {
 					self.report(Rule::OperandTypes, format!("cannot use a {given} operand"));
 				}
 				given
+			}
+			Value::Transform(operation, operands) => {
+				self.string_operation(*operation, operands);
+				Some(operation.result())
 			}
 			Value::Slice(operands) => {
 				let [sequence, start, end] = operands.as_ref();

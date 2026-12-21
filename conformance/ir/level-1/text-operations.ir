@@ -1,0 +1,46 @@
+-- prints: STRASSE ος Fa left right
+-- prints: 7 3 true false
+-- prints: [65, 128512, 97, 769] ["A", "😀", "á"]
+-- prints: ["", "a", "", ""] |a|| 😀 x😀😀
+-- prints: a$&b-a a$$b$$a 5 false
+-- prints: ababx xab x 0
+file "main.fa"
+entry main
+
+function main(): Void {
+	local sharp: String = upper_case("Straße")
+	local sigma: String = lower_case("ΟΣ")
+	local middle: String = trim("  Fa  ")
+	local left: String = trim_start(" left")
+	local right: String = trim_end("right ")
+	call console.log(sharp, sigma, middle, left, right)
+	local pair: String = "😀"
+	local low: String = unit_at(pair, 1)
+	local bytes: Int53 = utf8_length("aé😀")
+	local broken: Int53 = utf8_length(low)
+	local good: Boolean = well_formed(pair)
+	local bad: Boolean = well_formed(low)
+	call console.log(bytes, broken, good, bad)
+	local points: Array<UInt32> = code_points("A😀á")
+	local clusters: Array<String> = characters("A😀á")
+	call console.log(points, clusters)
+	local fields: Array<String> = split(",a,,", ",")
+	local joined: String = join(fields, "|")
+	local units: Array<String> = split(pair, "")
+	local whole: String = join(units, "")
+	local repeated: String = repeat(pair, 2)
+	local prefixed: String = concatenate("x", repeated)
+	call console.log(fields, joined, whole, prefixed)
+	local first: String = replace("a-b-a", "-", "$&")
+	local all: String = replace_all("a-b-a", "-", "$$")
+	local separated: String = replace_all(pair, "", "-")
+	local count: Int53 = length(separated)
+	local valid: Boolean = well_formed(separated)
+	call console.log(first, all, count, valid)
+	local before: String = pad_start("x", 5, "ab")
+	local after: String = pad_end("x", 3, "abc")
+	local negative: String = pad_start("x", -1, "z")
+	local nothing: String = repeat("", 9007199254740991)
+	local zero: Int53 = length(nothing)
+	call console.log(before, after, negative, zero)
+}

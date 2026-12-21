@@ -131,6 +131,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"string-lengths",
 		"string-code-units",
 		"string-search",
+		"text-operations",
 		"string-units-rejoined",
 		"string-surrogate-halves",
 		"string-slices",

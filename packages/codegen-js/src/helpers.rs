@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 39] = [
+pub const NAMES: [&str; 41] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -43,6 +43,8 @@ pub const NAMES: [&str; 39] = [
 	"$parseInteger",
 	"$parseFloat",
 	"$position",
+	"$utf8Length",
+	"$replacement",
 	"$overflow",
 	"$stop",
 	"$limit",
@@ -85,6 +87,21 @@ fn report(signature: &str, reason: &str, status: &str) -> String {
 "
 	)
 }
+
+const UTF8_LENGTH: &str = r#"function $utf8Length(text) {
+	let length = 0;
+	for (const unit of text) {
+		const point = unit.codePointAt(0);
+		length += point < 128 ? 1 : point < 2048 ? 2 : point < 65536 ? 3 : 4;
+	}
+	return length;
+}
+"#;
+
+const REPLACEMENT: &str = r#"function $replacement(value) {
+	return () => value;
+}
+"#;
 
 pub const LIMIT: &str = r#"function $limit(error) {
 	if (!(error instanceof RangeError)) {
@@ -351,6 +368,8 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::ParseInteger => return PARSE_INTEGER.to_string(),
 		Helper::ParseFloat => return PARSE_FLOAT.to_string(),
 		Helper::Position => return POSITION.to_string(),
+		Helper::Utf8Length => return UTF8_LENGTH.to_string(),
+		Helper::Replacement => return REPLACEMENT.to_string(),
 		Helper::Check => ("result", "", "result"),
 		Helper::CheckedPower => ("left, right", "$power(left, right)", "exact"),
 	};

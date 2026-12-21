@@ -3,12 +3,17 @@ status: backlog
 priority: Non classée
 milestone: alpha
 area: Compiler
+tags: [compiler, levels, level-3, ownership, references, effects]
+ids: []
 depends-on: ["[[Implement language level 2]]"]
-tags: [compiler, levels]
 ---
 
 # Implement language level 3
 
-Ownership, references, destructors and effects, as an analysis of the intermediate representation.
+Analyze ownership in the [IR](../intermediate-representation.md#6-what-the-later-levels-add). Cover copies, moves, references, destructors and effects.
 
-The level opens when every test of the previous one passes on every active engine. Admit the matching programs of `conformance/legacy/` as the [conformance guide](../../conformance/README.md#admitting-a-legacy-program) says.
+## When the level opens
+
+Use the [reference rules](../../documentation/advanced/reference-checking.md) to check which facts survive a call. Exercise destruction on return, failure and loop exits.
+
+Follow the [level rules](../compiler-architecture.md#rules-of-the-rebuild) and [review legacy cases](../../conformance/README.md#admitting-a-legacy-program) before admitting them.

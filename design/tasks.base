@@ -29,14 +29,70 @@ properties:
 views:
   - type: table
     rowHeight: medium
-    name: Table
+    name: Next
+    filters:
+      and:
+        - status == "todo"
+    order:
+      - priority
+      - file.name
+      - tags
+      - area
+      - ids
+      - milestone
+    sort:
+      - property: formula.rank
+        direction: ASC
+      - property: file.name
+        direction: ASC
+    columnSize:
+      file.name: 455
+      note.priority: 115
+      note.tags: 350
+      note.area: 115
+      note.ids: 105
+  - type: table
+    rowHeight: medium
+    name: Level 1
+    filters:
+      and:
+        - tags.contains("level-1")
+        - status != "done"
+        - status != "abandoned"
+    groupBy:
+      property: status
+      direction: ASC
+    groupOrder:
+      - todo
+      - blocked
+      - backlog
+    order:
+      - priority
+      - file.name
+      - ids
+      - depends-on
+      - area
+      - tags
+    sort:
+      - property: formula.rank
+        direction: ASC
+      - property: file.name
+        direction: ASC
+    columnSize:
+      file.name: 400
+      note.depends-on: 320
+      note.ids: 90
+  - type: table
+    rowHeight: medium
+    name: Blocked
+    filters:
+      and:
+        - status == "blocked"
     order:
       - file.name
       - priority
-      - milestone
       - depends-on
       - tags
-      - status
       - area
       - ids
     sort:
@@ -47,21 +103,15 @@ views:
     columnSize:
       file.name: 455
       note.priority: 115
-      note.status: 100
       note.tags: 350
       note.area: 115
       note.ids: 105
   - type: table
     rowHeight: medium
-    name: Next
-    filters:
-      and:
-        - formula.rank <= 5
-        - status != "done"
-        - status != "abandoned"
+    name: Table
     order:
-      - priority
       - file.name
+      - priority
       - milestone
       - depends-on
       - tags
@@ -206,27 +256,3 @@ views:
     showEmptyColumns: true
     userDefinedColumns: '["backlog","todo","blocked","done","abandoned"]'
     boardState: '[{"name":"backlog","icon":null,"isCollapsed":false},{"name":"todo","icon":null,"isCollapsed":false},{"name":"blocked","icon":null,"isCollapsed":false},{"name":"done","icon":null,"isCollapsed":false},{"name":"abandoned","icon":null,"isCollapsed":false}]'
-  - type: table
-    rowHeight: medium
-    name: Blocked
-    filters:
-      and:
-        - status == "blocked"
-    order:
-      - file.name
-      - priority
-      - depends-on
-      - tags
-      - area
-      - ids
-    sort:
-      - property: formula.rank
-        direction: ASC
-      - property: file.name
-        direction: ASC
-    columnSize:
-      file.name: 455
-      note.priority: 115
-      note.tags: 350
-      note.area: 115
-      note.ids: 105

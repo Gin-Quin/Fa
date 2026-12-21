@@ -3,12 +3,17 @@ status: backlog
 priority: Non classée
 milestone: alpha
 area: Compiler
+tags: [compiler, levels, level-5, tasks, cancellation]
+ids: []
 depends-on: ["[[Implement language level 4]]"]
-tags: [compiler, levels]
 ---
 
 # Implement language level 5
 
-Tasks and cancellation.
+Implement [tasks and cancellation](../../documentation/advanced/concurrency.md) on the active engines.
 
-The level opens when every test of the previous one passes on every active engine. Admit the matching programs of `conformance/legacy/` as the [conformance guide](../../conformance/README.md#admitting-a-legacy-program) says.
+## When the level opens
+
+Check completion, failure and cancellation of a suspended task. Confirm that each exit cleans up the resources it owns.
+
+Follow the [level rules](../compiler-architecture.md#rules-of-the-rebuild) and [review legacy cases](../../conformance/README.md#admitting-a-legacy-program) before admitting them.

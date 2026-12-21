@@ -67,4 +67,6 @@ test("rejects unknown arguments and identifies malformed notes", () => {
 		first.replace("milestone: alpha", "milestone: invalid"),
 	);
 	expect(() => tasks([], directory)).toThrow("Broken.md");
+	writeFileSync(join(directory, "Broken.md"), first.replace("ids: ['23']", 'depends-on: "[[B]]"'));
+	expect(() => tasks([], directory)).toThrow("depends-on");
 });

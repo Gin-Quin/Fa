@@ -59,17 +59,19 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 
 ## Language levels
 
-| Level | Content | State |
+| Level | Content | Progress |
 | --- | --- | --- |
-| 0 | Integers, booleans, strings and templates, `let`, `mutable`, assignment, functions and calls, `if`, `while`, `loop`, `break`, `continue`, `return`, `console.log` | Runs on the interpreter and on Bun |
-| 1 | Numbers with ranges and floats, objects, types, unions, enumerations, `when`, optionals, errors, arrays, tuples, `for`, tests | |
-| 2 | Generics, methods, destructuring, maps and sets, function values, modules of several files | |
-| 3 | Ownership, references, destructors, effects | |
-| 4 | Native engine for levels 1 to 3 | |
-| 5 | Tasks and cancellation | |
-| 6 | Reactivity and components | |
-| 7 | Pools, relations, columnars, foreign code, workers, compile-time evaluation | |
-| Then | Performance: parallel analysis, incremental analysis, optimizations | |
+| 0 | Integers, booleans, strings and templates, `let`, `mutable`, assignment, functions and calls, `if`, `while`, `loop`, `break`, `continue`, `return`, `console.log` | [Runs on both engines](tasks/Run%20the%20conformance%20programs%20of%20level%200%20on%20every%20engine.md) |
+| 1 | Numbers with ranges and floats, objects, types, unions, enumerations, `when`, optionals, errors, arrays, tuples, `for`, tests | [In progress](tasks/Implement%20language%20level%201.md) |
+| 2 | Generics, methods, destructuring, maps and sets, function values, modules of several files | [Backlog](tasks/Implement%20language%20level%202.md) |
+| 3 | Ownership, references, destructors, effects | [Backlog](tasks/Implement%20language%20level%203.md) |
+| 4 | Native engine for levels 1 to 3 | [Backlog](tasks/Implement%20language%20level%204.md) |
+| 5 | Tasks and cancellation | [Backlog](tasks/Implement%20language%20level%205.md) |
+| 6 | Reactivity and components | [Backlog](tasks/Implement%20language%20level%206.md) |
+| 7 | Pools, relations, columnars, foreign code, workers, compile-time evaluation | [Backlog](tasks/Implement%20language%20level%207.md) |
+| Then | Performance: parallel analysis, incremental analysis, optimizations | After level 7 |
+
+The [journal](journal.md) records integrated work and dated checks. The [task views](tasks.base) track individual changes and their prerequisites.
 
 The `:::implementation` notes of the documentation describe the previous implementation. Each one is revised when its level is rebuilt.
 
@@ -91,13 +93,13 @@ Run these from the repository root.
 | Syntax or recovery | `cargo test -p fa-parser` (see the [parser guide](../packages/parser/README.md#tests)) |
 | Formatting | `cargo test -p fa-formatter --test corpus -- --nocapture` checks tree preservation, idempotence and comments on every `.fa` file of the repository. |
 | The IR, its text form or its validator | `cargo test -p fa-ir`. A valid program is a file of `packages/ir/tests/programs/`, a broken rule a file of `packages/ir/tests/invalid/<Rule>/`, a syntax error a file of `packages/ir/tests/parse_errors/`. |
-| The rules of the checker | `cargo test -p fa-checker`. A rule is a case file of `packages/checker/tests/cases/<area>/`, with the diagnostics it expects in trailing comments. The conformance programs of level 0 are checked the same way. |
+| The rules of the checker | `cargo test -p fa-checker`. A rule is a case file of `packages/checker/tests/cases/<area>/`, with the diagnostics it expects in trailing comments. The conformance programs of every admitted level are checked the same way. |
 | The lowering | `cargo test -p fa-lowering`. An example is a program of `packages/lowering/tests/programs/` beside the IR text expected for it (`UPDATE_GOLDEN=1` rewrites the texts: read every change). Every program the checker accepts must also lower to valid IR. |
-| The interpreter | `cargo test -p fa-interpreter` runs every program of `conformance/ir/level-0/` and compares its output, its exit status and its standard error with what the program announces. |
-| The JavaScript generator | `cargo test -p fa-codegen-js` needs Bun. An example is an IR program of `packages/codegen-js/tests/programs/` beside the JavaScript expected for it (`UPDATE_GOLDEN=1` rewrites the files: read every change). Every program of `conformance/ir/level-0/` is also generated in both styles and run. |
-| The driver, or any stage of the chain | `cargo test -p fa-driver` needs Bun. It compiles every program of `conformance/level-0/` and runs it on the interpreter and, as JavaScript of both styles, on Bun: each run does what the program announces. |
+| The interpreter | `cargo test -p fa-interpreter` runs every program of `conformance/ir/level-*/` and compares its output, its exit status and its standard error with what the program announces. |
+| The JavaScript generator | `cargo test -p fa-codegen-js` needs Bun. An example is an IR program of `packages/codegen-js/tests/programs/` beside the JavaScript expected for it (`UPDATE_GOLDEN=1` rewrites the files: read every change). Every program of `conformance/ir/level-*/` is also generated in both styles and run. |
+| The driver, or any stage of the chain | `cargo test -p fa-driver` needs Bun. It compiles every program of `conformance/level-*/` and runs it on the interpreter and, as JavaScript of both styles, on Bun: each run does what the program announces. |
 | The command line | `cargo test -p fa` needs Bun. Each test runs the built `fa` on small files and compares its standard output, its standard error, its exit status and the files it writes. |
-| The conformance programs or their expectations | `cargo test -p fa-conformance` checks that every program of `conformance/level-0/` parses and announces what it expects. |
+| The conformance programs or their expectations | `cargo test -p fa-conformance` checks that every program of `conformance/level-*/` parses and announces what it expects. |
 | Anything | `just test` runs every test of the workspace. |
 
 A crate adds its row here when it lands.

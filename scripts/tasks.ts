@@ -16,6 +16,7 @@ type Task = {
 	area: string;
 	tags: string[];
 	ids?: string[];
+	"depends-on"?: string[];
 };
 
 function stringList(value: unknown) {
@@ -30,6 +31,9 @@ function load(directory: string, name: string) {
 		const data = Bun.YAML.parse(match[1]) as Task;
 		if (data.milestone !== undefined && !milestones.includes(data.milestone)) {
 			throw new Error(`Expected milestone to be one of ${milestones.join(", ")}`);
+		}
+		if (data["depends-on"] !== undefined && !stringList(data["depends-on"])) {
+			throw new Error("Expected depends-on to be a list of task links");
 		}
 		if (
 			![data.status, data.priority, data.area].every((v) => typeof v === "string") ||
@@ -48,7 +52,13 @@ function matches(filter: string[] | undefined, values: string[]) {
 	return !filter || filter.some((f) => values.some((v) => v.toLowerCase() === f.toLowerCase()));
 }
 
-export function tasks(args: string[], directory = join(import.meta.dir, "../design/tasks")) {
+export function loadTasks(directory = join(import.meta.dir, "../design/tasks")) {
+	return readdirSync(directory)
+		.filter((name) => name.endsWith(".md"))
+		.map((name) => load(directory, name));
+}
+
+export function tasks(args: string[], directory?: string) {
 	const filter = { type: "string", multiple: true } as const;
 	const { values, positionals } = parseArgs({
 		args,
@@ -67,9 +77,7 @@ export function tasks(args: string[], directory = join(import.meta.dir, "../desi
 	if (positionals.length > 1 || !["list", "read"].includes(command)) throw new Error(usage);
 
 	const tags = values.tag?.map((t) => t.replace(/^#/, ""));
-	const selected = readdirSync(directory)
-		.filter((name) => name.endsWith(".md"))
-		.map((name) => load(directory, name))
+	const selected = loadTasks(directory)
 		.filter(
 			(t) =>
 				matches(values.status, [t.status]) &&

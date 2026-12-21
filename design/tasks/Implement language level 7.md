@@ -3,12 +3,17 @@ status: backlog
 priority: Non classée
 milestone: alpha
 area: Compiler
+tags: [compiler, levels, level-7, collections, foreign, workers]
+ids: []
 depends-on: ["[[Implement language level 6]]"]
-tags: [compiler, levels]
 ---
 
 # Implement language level 7
 
-Pools, relations, columnars, foreign code, workers and compile-time evaluation.
+Add pools, relations, columnar collections, [foreign code](../../documentation/advanced/foreign-code.md), workers and compile-time evaluation.
 
-The level opens when every test of the previous one passes on every active engine. Admit the matching programs of `conformance/legacy/` as the [conformance guide](../../conformance/README.md#admitting-a-legacy-program) says.
+## When the level opens
+
+Separate the work by domain. Record the ownership rules for values crossing a worker or foreign boundary and the inputs available to compile-time evaluation.
+
+Follow the [level rules](../compiler-architecture.md#rules-of-the-rebuild) and [review legacy cases](../../conformance/README.md#admitting-a-legacy-program) before admitting them.

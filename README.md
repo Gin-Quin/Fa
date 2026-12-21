@@ -19,7 +19,7 @@ function loadScore = (): Integer throws ApiError requires session: Session => {
 
 The compiler is being rebuilt from a clean base, one language level at a time. Each step lands with its tests before the next one starts. The [compiler architecture](design/compiler-architecture.md) describes the pipeline and where the rebuild stands.
 
-The parser, the formatter and the documentation are in place. The first language level runs: integers, booleans, strings, functions, conditions and loops, with `console.log`. Try it with `cargo run -p fa -- run hello.fa`. The documentation describes the language as designed: most of it cannot run yet. The previous implementation remains in the history of this repository, up to commit `bdd0f5c22`.
+Level 0 runs on the interpreter and on Bun. [Level 1](design/tasks/Implement%20language%20level%201.md) is in progress. Try a standalone file with `cargo run -p fa -- run hello.fa`. The documentation covers the full language design, including features still to come. The [compiler journal](design/journal.md) records the rebuild. The previous implementation remains in the history up to `bdd0f5c22`.
 
 ## Built for AI agents
 
@@ -157,6 +157,17 @@ just test
 
 ## Browsing tasks
 
-Run `just tasks list` to see the [task notes](design/tasks/) in priority order. See [the CLI examples](AGENTS.md#task-cli) for filters and full text.
+Start with the [level 1 plan](design/tasks/Implement%20language%20level%201.md) for the order of work. Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
 
-In Obsidian, open the repository root as a vault and open [tasks.base](design/tasks.base). **Table** shows all tasks. **Next** shows open tasks ranked P1 through P5. **By tag** groups by the first tag. Filter the **Tags** column in **Table** to match any tag. **Board** uses the optional [Kanban Base](https://community.obsidian.md/plugins/kanban-base) plugin. Dragging a card between columns updates its `status`.
+| Find | Command |
+| --- | --- |
+| Ready work in priority order | `just tasks list --status todo` |
+| Integration notes with commits and review cases | `just tasks read --tag integration --status todo` |
+| Open level 1 work | `just tasks list --tag level-1 --status todo --status blocked --status backlog` |
+| Every task | `just tasks list` |
+
+In Obsidian, open the repository root as a vault and open [tasks.base](design/tasks.base). **Next** shows ready work. **Level 1** groups open tasks by status. **Blocked** shows prerequisites. **Table** includes completed work. **By tag** groups by the first tag. The optional [Kanban Base](https://community.obsidian.md/plugins/kanban-base) plugin lets you change a task’s status by dragging its card on **Board**.
+
+Use the [frontmatter and CLI conventions](AGENTS.md#task-notes) when editing notes. Reserve `todo` for ready work. Keep unscheduled work in `backlog` and use `blocked` for an identified obstacle. When a change reaches `main`, record the result and verification in the [journal](design/journal.md), mark the task `done` and review its dependents.
+
+Run `bun test ./scripts/tests` to check the CLI, note metadata and task dependencies.

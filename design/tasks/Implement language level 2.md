@@ -3,12 +3,17 @@ status: backlog
 priority: Non classée
 milestone: alpha
 area: Compiler
+tags: [compiler, levels, level-2, modules, generics, functions]
+ids: []
 depends-on: ["[[Implement language level 1]]"]
-tags: [compiler, levels]
 ---
 
 # Implement language level 2
 
-Generics, methods, destructuring, maps and sets, function values and modules of several files.
+Add [multi-file modules](../../documentation/architecture/modules.md), generics, user-defined methods, destructuring, maps, sets and function values.
 
-The level opens when every test of the previous one passes on every active engine. Admit the matching programs of `conformance/legacy/` as the [conformance guide](../../conformance/README.md#admitting-a-legacy-program) says.
+## When the level opens
+
+Move a predicate across a file boundary and check that its caller still proves the same precondition. Exercise function contracts through a stored function.
+
+Follow the [level rules](../compiler-architecture.md#rules-of-the-rebuild) and [review legacy cases](../../conformance/README.md#admitting-a-legacy-program) before admitting them.

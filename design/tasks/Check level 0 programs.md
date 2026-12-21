@@ -3,17 +3,14 @@ status: done
 priority: P1
 milestone: alpha
 area: Compiler
-tags: [compiler, checker, tests]
+tags: [compiler, level-0, checker, tests]
+ids: []
 ---
 
 # Check level 0 programs
 
-Create `fa-checker` for [level 0](../compiler-architecture.md#language-levels): names, types and diagnostics.
-
-A construct of a later level gets `E-LEVEL-1`. Each rule has an accepted program and a refused one.
-
 ## Result
 
-`fa-checker` gives the [checked program](../checker.md) of level 0 and its diagnostics. A rule is a case file of `packages/checker/tests/cases/<area>/`; the conformance programs of level 0 are checked the same way, and no program of `conformance/legacy/` makes the checker panic on either target.
+[The checker](../checker.md#2-level-0) resolves names, checks types and issues diagnostics. It refuses later constructs with `E-LEVEL-1` and excessive nesting with `E-LIMIT-1`. Result in `66757f954`, with review fixes through `9acf9bf3d`.
 
-A review by another model found defects in the first version (recursion without a written result, prelude names, dead `break`, groups, cascades of diagnostics, stack overflows on deep code). The second version fixes them with one case per defect, and code that nests deeper than `MAXIMUM_DEPTH` gets `E-LIMIT-1`.
+[Case files](../../packages/checker/tests/cases/) cover recursion, shadowed prelude names, unreachable jumps, nested expressions and cascading diagnostics. The robustness test checks both targets for panics on legacy inputs.

@@ -8,6 +8,7 @@ use crate::checked::{
 	Type, Types, UnionSource,
 };
 use crate::codes;
+use crate::constants::ConstantError;
 use crate::functions::FunctionEntry;
 use crate::intervals::Interval;
 use crate::objects::DeclaredType;
@@ -578,13 +579,17 @@ impl<'tree> Checker<'tree> {
 				}
 			};
 			let (_, expression) = argument?;
-			let Some(value) = self.constant_integer(expression, base) else {
-				self.error(
-					codes::INVALID_RANGE,
-					"An integer bound must be a constant integer",
-					self.span(expression),
-				);
-				return None;
+			let value = match self.constant_integer(expression, base) {
+				Ok(value) => value,
+				Err(ConstantError::Limit) => return None,
+				Err(ConstantError::Invalid) => {
+					self.error(
+						codes::INVALID_RANGE,
+						"An integer bound must be a constant integer",
+						self.span(expression),
+					);
+					return None;
+				}
 			};
 			*bound = (whole.minimum..=whole.maximum)
 				.contains(&value)

@@ -6,6 +6,7 @@ use fa_parser::SourceSpan;
 use crate::check::Checker;
 use crate::checked::{ExpressionKind, Field, IntegerBase, Kind, ObjectPart, Type};
 use crate::codes;
+use crate::constants::ConstantError;
 use crate::scopes::Body;
 use crate::syntax::{self, View, later};
 use crate::values::{Effects, Value, Wants};
@@ -157,7 +158,7 @@ impl<'tree> Checker<'tree> {
 		let count = self.types.fields(id).len();
 		let index_span = self.span(index);
 		let (code, problem) = match self.constant_integer(index, IntegerBase::Integer) {
-			Some(number) => match usize::try_from(number) {
+			Ok(number) => match usize::try_from(number) {
 				Ok(position) if position < count => {
 					return Some(self.field_at(value, id, position, span));
 				}
@@ -166,8 +167,9 @@ impl<'tree> Checker<'tree> {
 					format!("This tuple has {count} items"),
 				),
 			},
-			None if matches!(syntax::view(self.tree, index), View::Invalid) => return None,
-			None => (
+			Err(ConstantError::Limit) => return None,
+			Err(_) if matches!(syntax::view(self.tree, index), View::Invalid) => return None,
+			Err(ConstantError::Invalid) => (
 				codes::COMPUTED_INDEX,
 				"A tuple index must be a constant integer so the type of its item is known"
 					.to_string(),

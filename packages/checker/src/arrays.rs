@@ -5,6 +5,7 @@ use fa_parser::SourceSpan;
 use crate::check::Checker;
 use crate::checked::{ArrayId, ExpressionKind, IntegerBase, LocalId, Type};
 use crate::codes;
+use crate::constants::ConstantError;
 use crate::indices::Bounds;
 use crate::intervals::Interval;
 use crate::scopes::Body;
@@ -21,10 +22,12 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		let item = self.written_type(*item, false)?;
-		let Some(capacity) = self
-			.constant_integer(*bound, IntegerBase::Integer)
-			.and_then(|value| u32::try_from(value).ok())
-		else {
+		let capacity = match self.constant_integer(*bound, IntegerBase::Integer) {
+			Ok(value) => u32::try_from(value).ok(),
+			Err(ConstantError::Limit) => return None,
+			Err(ConstantError::Invalid) => None,
+		};
+		let Some(capacity) = capacity else {
 			self.error(
 				codes::INLINE_CAPACITY,
 				"An inline capacity must be a constant integer from 0 to 4294967295",

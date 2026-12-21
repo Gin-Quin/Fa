@@ -448,3 +448,21 @@ fn nested_handlers_fit_the_test_thread() {
 	);
 	assert_accepted(&left);
 }
+
+#[test]
+fn constant_expressions_share_the_depth_limit() {
+	for (head, tail) in [
+		("let x: Integer<max = ", "1> = 0"),
+		("let y: InlineArray<Integer, ", "1> = []"),
+		("let pair = (1, 2)\nlet z = pair[", "1]"),
+	] {
+		assert_accepted(&chain(head, "0 + ", MAXIMUM_DEPTH - 8, tail));
+		assert_refused(&chain(head, "0 + ", MAXIMUM_DEPTH, tail));
+	}
+	assert_refused(&chain(
+		"let p = (1, 2)\nconsole.log(",
+		"1 + ",
+		MAXIMUM_DEPTH - 3,
+		"p[0 + 1])",
+	));
+}

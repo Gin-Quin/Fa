@@ -31,63 +31,93 @@ impl Constant {
 	}
 }
 
+/// A malformed constant needs the diagnostic of its use. A limit error
+/// has already been reported, once for the entire file.
+pub enum ConstantError {
+	Invalid,
+	Limit,
+}
+
 impl Checker<'_> {
-	pub fn constant_integer(&mut self, index: usize, hint: IntegerBase) -> Option<Integer> {
-		Some(self.constant_expression(index, hint)?.value)
+	pub fn constant_integer(
+		&mut self,
+		index: usize,
+		hint: IntegerBase,
+	) -> Result<Integer, ConstantError> {
+		Ok(self.constant_expression(index, hint)?.value)
 	}
 
-	fn constant_expression(&mut self, index: usize, hint: IntegerBase) -> Option<Constant> {
-		self.nested(self.span(index), 1, |checker| {
-			Some(match syntax::view(checker.tree, index) {
-				View::Integer(literal) => Constant {
-					value: signed(literal),
-					base: None,
-				},
-				View::Access([receiver, field]) => {
-					let (base, value) = checker.integer_property(*receiver, *field)?;
-					Constant {
-						value,
+	fn constant_expression(
+		&mut self,
+		index: usize,
+		hint: IntegerBase,
+	) -> Result<Constant, ConstantError> {
+		let view = syntax::view(self.tree, index);
+		let levels = match &view {
+			View::Arithmetic { operands, .. } => operands.len() - 1,
+			_ => 1,
+		};
+		self.nested(self.span(index), levels, |checker| {
+			Some(checker.evaluate_integer(view, hint))
+		})
+		.ok_or(ConstantError::Limit)?
+	}
+
+	fn evaluate_integer(
+		&mut self,
+		view: View,
+		hint: IntegerBase,
+	) -> Result<Constant, ConstantError> {
+		use ConstantError::Invalid;
+		Ok(match view {
+			View::Integer(literal) => Constant {
+				value: signed(literal),
+				base: None,
+			},
+			View::Access([receiver, field]) => {
+				let (base, value) = self.integer_property(*receiver, *field).ok_or(Invalid)?;
+				Constant {
+					value,
+					base: Some(base),
+				}
+			}
+			View::Negate(inner) => {
+				let operand = self.constant_expression(inner, hint)?;
+				let base = IntegerBase::intermediate(&[operand.base()], Some(hint));
+				let value = -operand.operand(self.target, base).ok_or(Invalid)?.minimum;
+				Constant {
+					value,
+					base: Some(base),
+				}
+			}
+			View::Arithmetic { operator, operands } => {
+				use ArithmeticOperator::*;
+				let (first, rest) = operands.split_first().ok_or(Invalid)?;
+				let mut result = self.constant_expression(*first, hint)?;
+				for &operand in rest {
+					let right = self.constant_expression(operand, hint)?;
+					match operator {
+						Divide => return Err(Invalid),
+						FloorDivide | FloorRemainder if right.value == 0 => return Err(Invalid),
+						Power if right.value < 0 => return Err(Invalid),
+						_ => {}
+					}
+					let base =
+						IntegerBase::intermediate(&[result.base(), right.base()], Some(hint));
+					let left = result.operand(self.target, base).ok_or(Invalid)?;
+					let right = right.operand(self.target, base).ok_or(Invalid)?;
+					let exact = intervals::arithmetic(operator, left, right);
+					if exact.minimum != exact.maximum {
+						return Err(Invalid);
+					}
+					result = Constant {
+						value: exact.minimum,
 						base: Some(base),
-					}
+					};
 				}
-				View::Negate(inner) => {
-					let operand = checker.constant_expression(inner, hint)?;
-					let base = IntegerBase::intermediate(&[operand.base()], Some(hint));
-					let value = -operand.operand(checker.target, base)?.minimum;
-					Constant {
-						value,
-						base: Some(base),
-					}
-				}
-				View::Arithmetic { operator, operands } => {
-					use ArithmeticOperator::*;
-					let (first, rest) = operands.split_first()?;
-					let mut result = checker.constant_expression(*first, hint)?;
-					for &operand in rest {
-						let right = checker.constant_expression(operand, hint)?;
-						match operator {
-							Divide => return None,
-							FloorDivide | FloorRemainder if right.value == 0 => return None,
-							Power if right.value < 0 => return None,
-							_ => {}
-						}
-						let base =
-							IntegerBase::intermediate(&[result.base(), right.base()], Some(hint));
-						let left = result.operand(checker.target, base)?;
-						let right = right.operand(checker.target, base)?;
-						let exact = intervals::arithmetic(operator, left, right);
-						if exact.minimum != exact.maximum {
-							return None;
-						}
-						result = Constant {
-							value: exact.minimum,
-							base: Some(base),
-						};
-					}
-					result
-				}
-				_ => return None,
-			})
+				result
+			}
+			_ => return Err(Invalid),
 		})
 	}
 }

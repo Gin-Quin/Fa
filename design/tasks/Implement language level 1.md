@@ -32,7 +32,7 @@ just tasks read --tag integration --priority P1
 
 ## Integration order
 
-The order below minimizes overlapping edits. The commit references and review cases live in each task. When an older branch edits the former slice table, carry its result into the corresponding task and the journal.
+All five review branches are integrated. The links below retain the original commit references, review cases and integration results.
 
 | Slice | Review | Boundary to check |
 | --- | --- | --- |

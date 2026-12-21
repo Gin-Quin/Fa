@@ -1,5 +1,5 @@
 ---
-status: backlog
+status: done
 priority: P3
 milestone: alpha
 area: Compiler
@@ -15,3 +15,9 @@ Implement `Int64`, `UInt64`, `Int128` and `UInt128` following [JavaScript compat
 
 - Check minimum, maximum, overflow and text output for each type. Verify exact JavaScript `BigInt` output without a lossy number intermediate.
 - Settle how a wide value enters `Integer` at and above 2⁵³. Cover a literal, a runtime value and an array item.
+
+## Result
+
+`7be66033e` · `abc60773c` · `081bacf5f`
+
+Explicit wide integers use exact arithmetic and JavaScript BigInt. The [boundary program](../../conformance/level-1/integers/wide-conversions.fa) crosses 2⁵³ in both directions. Aggregate stores convert fields and items at the destination.

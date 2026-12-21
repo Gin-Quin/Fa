@@ -6,6 +6,25 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-21
 
+### Signed indices and optional reads
+
+`ee4e0f1f4` adds [checked indices](checker.md#524-arrays) to reads and assignments. A failed write of `grid[i][j]` stops before its right operand. The original signed index and the length reach the handler. A [receiver changed by the index](../conformance/level-1/arrays/receiver-before-index.fa) retains its old contents for the read. A known miss through `get` revealed a constant `none` entering the present branch of `??`. Lowering now emits the fallback directly in that case.
+
+### Integration and language features
+
+**Checkpoint** `075a3e3d4` · Rust formatting and Clippy passed · 791 tests passed · one parser stress test ignored
+
+| Commits | Integrated behavior |
+| --- | --- |
+| `9eced2176`, `fe3d40e3c`, `37142b37c` | [Array writes](checker.md#524-arrays), [handlers](checker.md#525-errors) and [numeric members](checker.md#526-built-in-members) share the checked destination. The first combined run passed 776 tests. |
+| `1c51153d2`, `11201ef34` | Array operations and UTF-16 strings share length and slice operations in the IR. The combined run passed 777 tests. |
+| `d29c3d5d5`, `b0afbed67` | `while let` binds a present value for one round. `for` binds the item of a mutable array to its place. |
+| `aaf7e18af`, `db48a43a2` | [Built-in errors](checker.md#525-errors) carry ordinary data. Unknown divisors, exponents and integer conversions can fail through `try` and `catch`. |
+| `7be66033e`, `abc60773c` | [Explicit 64-bit and 128-bit integers](tasks/Support%20exact%2064-bit%20and%20128-bit%20integers.md) stay exact in JavaScript, including through aggregate stores. |
+| `a1e7e238c` | [Standalone tests](tasks/Run%20test%20blocks%20with%20fa%20test.md) share assertion diagnostics and isolated test bodies across engines. |
+| `9146afd0b`, `78ec08451` | [Stored ranges](tasks/Support%20Range%20values.md) support iteration, membership and open endpoints. |
+| `081bacf5f`, `075a3e3d4` | Restored the proof suggested by the arithmetic diagnostic and reduced the size of compiler data structures. |
+
 ### Integration review
 
 The last commit on `main` was `a8acd0c91`. The index matched the complete integration of `9d022d915` (18b2) on that commit. It added proven array writes, negative indices and inference for empty arrays. The [contracts draft](tasks/Reconcile%20the%20contracts%20documentation%20with%20the%20checker.md) was outside the index.

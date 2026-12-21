@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P2
 milestone: alpha
 area: Compiler
@@ -16,3 +16,9 @@ Review `122482603` and `7532093e3` on `worktree-agent-a94ab7651ac14fcfe`. Check 
 - Preserve `items.length`, integer limits and the four float constants. Cover `floor`, `ceil`, `truncate`, `round`, `sqrt`, `abs`, `isNaN` and `isFinite` for both float widths.
 - Check halfway rounding, negative zero and NaN on both engines. Reconcile array inference in lowering and keep the existing checker section 5.25 for errors.
 - Run `just test` after integration, including the new source and IR cases.
+
+## Result
+
+`37142b37c`
+
+Integrated both commits with the shared [member lookup](../checker.md#526-built-in-members). Both float widths and array length pass on all active engines.

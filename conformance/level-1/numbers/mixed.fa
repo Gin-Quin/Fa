@@ -1,0 +1,21 @@
+-- Crossing the boundary between the JavaScript number and big integer representations.
+let big: Int64 = 9_000_000_000_000_000_000
+console.log(big.wrappingAdd(big), big.saturatingAdd(big), big.bitAnd(255), big.shiftRight(60))
+-- prints: -446744073709551616 9223372036854775807 0 7
+let n = 1_000_000
+console.log(n.bitXor(255), n.shiftLeft(20), n.wrappingMul(n), n.clamp(0, 10), n.toString())
+-- prints: 1000127 1048576000000 1000000000000 10 1000000
+
+function shift = (value: Int32, amount: Integer): Int32 throws ArithmeticError => try value.shiftLeft(amount)
+console.log(shift(1, 4) catch error => -1, shift(1, 40) catch error => -1)
+-- prints: 16 -1
+
+let wide: Int64 = 5
+console.log(Math.max(wide, 9), Math.min(wide, 9))
+-- prints: 9 5
+console.log(Integer.round(2.7), Integer.floor(2.7), Integer.round(-2.5), Integer.ceil(-0.5))
+-- prints: 3 2 -3 0
+console.log(Float.parse("2.5") catch error => 0.0, Float.parse("x") catch error => -1.0)
+-- prints: 2.5 -1
+console.log(12.toString() + "!", 2.5.toString(), 50%.toString())
+-- prints: 12! 2.5 50%

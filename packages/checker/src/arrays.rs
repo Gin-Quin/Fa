@@ -101,7 +101,15 @@ impl<'tree> Checker<'tree> {
 		let mut values = Vec::with_capacity(items.len());
 		let mut effects = Effects::NONE;
 		for &item in items {
-			let value = self.operand(body, item, wants)?;
+			let value = self.value(body, item, wants)?;
+			if !value.effects.completes {
+				values.push(value.expression);
+				return Some(Value::stopped_operands(
+					values,
+					effects.then(value.effects),
+					span,
+				));
+			}
 			if value.value_type() == Type::Void {
 				self.error(
 					codes::VOID_VALUE,
@@ -191,7 +199,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		self.argument_count("get", span, arguments, ["index"].into_iter())?;
-		let index = self.operand(
+		let index = self.value(
 			body,
 			arguments[0],
 			Wants::Type(Type::Integer(self.integer())),

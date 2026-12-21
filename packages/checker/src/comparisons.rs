@@ -130,7 +130,19 @@ impl<'tree> Checker<'tree> {
 		operators: &[ComparisonOperator],
 		span: SourceSpan,
 	) -> Option<Value> {
-		let values = self.compared_operands(body, operands, operators)?;
+		let mut values = self.compared_operands(body, operands, operators)?;
+		if values.last().is_some_and(|value| !value.effects.completes) {
+			let stop = values.pop()?;
+			return Some(match values.len() {
+				0 => stop.at(span),
+				1 => stop.after(values.pop()?).at(span),
+				_ => {
+					let operands_before_stop = values.len() - 1;
+					let test = self.compared(values, &operators[..operands_before_stop], span)?;
+					Self::leaving_test(test, stop, true, span)
+				}
+			});
+		}
 		self.compared(values, operators, span)
 	}
 
@@ -276,8 +288,11 @@ impl<'tree> Checker<'tree> {
 			}
 			for (member, other) in [(first, second), (second, first)] {
 				if matches!(syntax::view(self.tree, member), View::ImplicitMember(_)) {
-					let value = self.operand(body, other, Wants::Operand)?;
-					let literal = self.operand(body, member, Wants::Type(value.value_type()))?;
+					let value = self.value(body, other, Wants::Operand)?;
+					if !value.effects.completes {
+						return Some(vec![value]);
+					}
+					let literal = self.value(body, member, Wants::Type(value.value_type()))?;
 					return Some(if member == first {
 						vec![literal, value]
 					} else {
@@ -303,7 +318,12 @@ impl<'tree> Checker<'tree> {
 				.and_then(Option::as_ref)
 				.map_or(Wants::Value, |left| Wants::Type(left.value_type()));
 			let wants = self.key_set_wants(operand, other, Wants::NumericOperand(None));
-			values.push(self.operand(body, operand, wants));
+			let value = self.value(body, operand, wants);
+			let stopped = value.as_ref().is_some_and(|value| !value.effects.completes);
+			values.push(value);
+			if stopped {
+				break;
+			}
 		}
 		body.rejoin(leaving);
 		values.into_iter().collect()

@@ -1,0 +1,44 @@
+function trace = (n: Integer): Integer => {
+	console.log(n)
+	n
+}
+function sequence = (n: Integer): Array<Integer> => {
+	console.log("source")
+	[n]
+}
+function slice = (): Integer => sequence(0)[trace(0)..(return 1)]
+function unit = (): Integer => "a".codeUnitAt(return 2)
+function read = (): Integer => sequence(5).get(return 3)
+function convert = (): Integer => Integer.round(return 4)
+function method = (): Integer => (return 5).toString()
+console.log(slice(), unit(), read(), convert(), method())
+-- prints: source
+-- prints: 0
+-- prints: source
+-- prints: 1 2 3 4 5
+
+function insert = (): Integer => {
+	mutable items = [1]
+	items.insert(do {
+		console.log(0)
+		0
+	}, return 6)
+}
+function assign = (): Integer => {
+	mutable items = [1]
+	items[return 7] = trace(99)
+}
+function contains = (): Integer => trace(8) is in (return 9)
+function iterate = (): Integer => {
+	for i in trace(10)..(return 11) {
+		console.log(i)
+	}
+}
+function repeat = (): Integer => {
+	while (return 12) { console.log(99) }
+}
+console.log(insert(), assign(), contains(), iterate(), repeat())
+-- prints: 0
+-- prints: 8
+-- prints: 10
+-- prints: 6 7 9 11 12

@@ -49,7 +49,10 @@ impl<'tree> Checker<'tree> {
 		let selection = if let Some(range) = syntax::range(self.tree, index) {
 			Selection::Written(Box::new(self.range_bounds(body, &range)?), range.inclusive)
 		} else {
-			let value = self.operand(body, index, Wants::Operand)?;
+			let value = self.value(body, index, Wants::Operand)?;
+			if !value.effects.completes {
+				return Some(value.after(sequence).at(span));
+			}
 			if !self.is_range(value.value_type()) {
 				let wants = Wants::Type(Type::Integer(self.integer()));
 				let index = self.typed(body, value, wants, false)?;
@@ -70,6 +73,21 @@ impl<'tree> Checker<'tree> {
 			}
 			Selection::Stored(Box::new(value))
 		};
+		let effects = selection.effects();
+		if !effects.completes
+			&& let Selection::Written(bounds, _) = selection
+		{
+			let effects = sequence.effects.then(effects);
+			let prefix = [Some(sequence), bounds.start, bounds.end]
+				.into_iter()
+				.flatten();
+
+			return Some(Value::stopped_operands(
+				prefix.map(|v| v.expression),
+				effects,
+				span,
+			));
+		}
 		if writing {
 			self.error(
 				codes::NOT_MUTABLE,
@@ -79,7 +97,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let source = sequence.span();
-		let force = selection.effects().has_effect;
+		let force = effects.has_effect;
 		self.capture(body, sequence, span, force, |checker, body, local| {
 			let held = checker.local_value(body, local, source)?;
 			let held = checker.present(held, "[…]")?;

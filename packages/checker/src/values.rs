@@ -6,8 +6,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	Block, Expression, ExpressionKind, FloatFunction, Integer, IntegerBase, Statement, Type,
-	UnionId,
+	Block, Expression, ExpressionKind, FloatFunction, Integer, IntegerBase, ObjectPart, Statement,
+	Type, UnionId,
 };
 use crate::facts::{Condition, Facts, Origin, Proof, Side};
 use crate::intervals::Interval;
@@ -43,6 +43,14 @@ impl Effects {
 			self.breaks || other.breaks,
 			self.completes || other.completes,
 		)
+	}
+
+	/// A path that can be skipped entirely.
+	pub fn optional(self) -> Effects {
+		Effects {
+			completes: true,
+			..self
+		}
 	}
 
 	/// The effects of two pieces of code run one after the other.
@@ -263,6 +271,49 @@ impl Value {
 		self.expression.span
 	}
 
+	/// An operation cut short by an operand. Running it means evaluating the prefix,
+	/// including the operand that leaves, with no store or operation afterwards.
+	pub fn stopped(statements: Vec<Statement>, effects: Effects, span: SourceSpan) -> Self {
+		debug_assert!(!effects.completes);
+		let kind = ExpressionKind::Do(Block {
+			statements,
+			result: None,
+		});
+		Value::new(kind, Type::Never, span).with(None, effects)
+	}
+
+	pub fn after(self, first: Value) -> Self {
+		let span = SourceSpan::new(first.span().start, self.span().end);
+		Self::stopped(
+			vec![
+				Statement::Expression(first.expression),
+				Statement::Expression(self.expression),
+			],
+			first.effects.then(self.effects),
+			span,
+		)
+	}
+
+	pub fn stopped_operands(
+		expressions: impl IntoIterator<Item = Expression>,
+		effects: Effects,
+		span: SourceSpan,
+	) -> Self {
+		let prefix = expressions.into_iter().map(Statement::Expression);
+		Self::stopped(prefix.collect(), effects, span)
+	}
+
+	pub fn stopped_object(parts: Vec<ObjectPart>, effects: Effects, span: SourceSpan) -> Self {
+		let expressions = parts.into_iter().map(|part| match part {
+			ObjectPart::Value(_, value) | ObjectPart::Spread(value, _) => value,
+		});
+		Self::stopped_operands(expressions, effects, span)
+	}
+
+	pub fn into_statement(self) -> (Statement, Effects) {
+		(Statement::Expression(self.expression), self.effects)
+	}
+
 	/// The block made of this expression alone.
 	pub fn into_block(self) -> BlockValue {
 		let has_value = self.effects.completes && self.value_type() != Type::Void;
@@ -341,7 +392,7 @@ impl Way {
 
 	pub fn of_value(value: &Value) -> Way {
 		Way {
-			value_type: Some(value.value_type()),
+			value_type: value.effects.completes.then_some(value.value_type()),
 			interval: value.interval,
 			is_literal: is_literal(&value.expression),
 			span: value.span(),

@@ -24,6 +24,12 @@ pub struct Counter {
 	pub effects: Effects,
 }
 
+/// Evaluating the iterable or either endpoint can leave before the loop starts.
+pub enum Source {
+	Count(Box<Count>),
+	Leaves(Box<Value>),
+}
+
 pub struct Count {
 	pub counter: Counter,
 	pub prefix: Vec<Statement>,
@@ -41,11 +47,14 @@ pub struct Iteration {
 }
 
 impl<'tree> Checker<'tree> {
-	pub fn count(&mut self, body: &mut Body<'tree>, source: &syntax::For) -> Option<Box<Count>> {
+	pub fn count(&mut self, body: &mut Body<'tree>, source: &syntax::For) -> Option<Source> {
 		if let Some(range) = syntax::range(self.tree, source.iterable) {
 			return self.range_count(body, source, range);
 		}
-		let value = self.operand(body, source.iterable, Wants::Value)?;
+		let value = self.value(body, source.iterable, Wants::Value)?;
+		if !value.effects.completes {
+			return Some(Source::Leaves(Box::new(value)));
+		}
 		match value.value_type() {
 			other if self.is_range(other) => self.stored_count(body, source, value),
 			Type::Array(id) => self.array_count(body, source, value, id),
@@ -62,6 +71,7 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 		}
+		.map(Source::Count)
 	}
 
 	fn range_binding(
@@ -123,22 +133,29 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		source: &syntax::For,
 		range: syntax::Range,
-	) -> Option<Box<Count>> {
+	) -> Option<Source> {
 		self.range_binding(source, range.start.is_some(), range.span)?;
 		let start = range.start?;
 		let wants = Wants::Type(Type::Integer(self.integer()));
-		let start = self.operand(body, start, wants);
+		let start = self.value(body, start, wants);
+		if start.as_ref().is_some_and(|start| !start.effects.completes) {
+			return Some(Source::Leaves(Box::new(start?)));
+		}
 		let end = match range.end {
-			Some(end) => Some(self.operand(body, end, wants)?),
+			Some(end) => Some(self.value(body, end, wants)?),
 			None => None,
 		};
-		let counter = self.counter(body, source.name, start?, end, range.inclusive, range.span)?;
-		Some(Box::new(Count {
+		let start = start?;
+		if end.as_ref().is_some_and(|end| !end.effects.completes) {
+			return Some(Source::Leaves(Box::new(end?.after(start))));
+		}
+		let counter = self.counter(body, source.name, start, end, range.inclusive, range.span)?;
+		Some(Source::Count(Box::new(Count {
 			counter,
 			prefix: Vec::new(),
 			binding: None,
 			iteration: None,
-		}))
+		})))
 	}
 
 	fn counter_local(

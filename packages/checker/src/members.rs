@@ -97,6 +97,9 @@ impl<'tree> Checker<'tree> {
 			let value = self.access(body, receiver, SourceSpan::new(span.start, end))?;
 			self.arguments(body, arguments, &[], None);
 			self.argument_count("toString", span, arguments, std::iter::empty())?;
+			if !value.effects.completes {
+				return Some(value.at(span));
+			}
 			if value.value_type() == Type::Void {
 				self.error(
 					codes::INTERPOLATE_VOID,
@@ -120,16 +123,16 @@ impl<'tree> Checker<'tree> {
 				let operation = format!("{}.{}", self.type_name(*ty), self.text(*name));
 				let (values, _) = self.arguments(body, arguments, &[], None);
 				self.argument_count(&operation, span, arguments, ["value"].into_iter())?;
-				return self.rounded_integer(
-					body,
-					*integer,
-					function,
-					values?.pop()?,
-					&operation,
-					span,
-				);
+				let value = values?.pop()?;
+				if !value.effects.completes {
+					return Some(value.at(span));
+				}
+				return self.rounded_integer(body, *integer, function, value, &operation, span);
 			}
 			if let (Some(Some(Receiver::Value(value))), View::Name(name)) = (&receiver, &member) {
+				if !value.effects.completes {
+					return Some(value.as_ref().clone().at(span));
+				}
 				match (value.value_type(), self.text(*name)) {
 					(Type::BigInt, "abs") => {
 						self.argument_count("abs", span, arguments, std::iter::empty())?;

@@ -32,7 +32,7 @@ impl<'tree> Checker<'tree> {
 		operation: Option<&str>,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let index = self.operand(body, index, Wants::Type(Type::Integer(self.integer())))?;
+		let index = self.value(body, index, Wants::Type(Type::Integer(self.integer())))?;
 		let read = match operation {
 			Some("codeUnitAt") => StringRead::CodeUnit,
 			_ => StringRead::Unit,

@@ -273,20 +273,15 @@ impl<'tree> Checker<'tree> {
 		other: usize,
 		wants: Wants,
 	) -> Option<(Value, Value)> {
-		if syntax::key_set(self.tree, value) {
-			// Without a Fields context the names read locals in a shorthand object.
-			// They see the facts before any writes in the right operand.
-			let before = body.facts.clone();
-			let right = self.operand(body, other, wants)?;
-			let wants = self.key_set_wants(value, Wants::Type(right.value_type()), wants);
-			let after = std::mem::replace(&mut body.facts, before);
-			let left = self.operand(body, value, wants);
-			body.facts = after;
-			return Some((left?, right));
-		}
-		let left = self.operand(body, value, wants)?;
-		let wants = self.key_set_wants(other, Wants::Type(left.value_type()), wants);
-		Some((left, self.operand(body, other, wants)?))
+		// Without a Fields context the names read locals in a shorthand object.
+		// They see the facts before any writes in the right operand.
+		let before = body.facts.clone();
+		let right = self.value(body, other, wants)?;
+		let wants = self.key_set_wants(value, Wants::Type(right.value_type()), wants);
+		let after = std::mem::replace(&mut body.facts, before);
+		let left = self.value(body, value, wants);
+		body.facts = after;
+		Some((left?, right))
 	}
 
 	pub fn flag_membership(&mut self, item: Value, set: Value, span: SourceSpan) -> Option<Value> {

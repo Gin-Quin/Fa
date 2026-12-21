@@ -1,0 +1,32 @@
+function fail = (): Never => {
+	loop { }
+}
+function sum = (): Integer => 1 + fail()
+function show = () => {
+	console.log(fail())
+}
+function named = () => {
+	let x = fail()
+}
+function returned = (): Integer => {
+	return fail()
+}
+function leave = () => {
+	1 + return
+	console.log("after") -- warning: W-DO-2
+}
+function after = (x: Integer?): Integer => {
+	let a = x ?? return 0
+	x + a
+}
+function choose = (x: Integer?): Integer => {
+	let a = x is not none or return 0
+	if a { x } else { 0 } -- warning: W-BOOL-1
+}
+function join = (ready: Boolean) => {
+	let exact: Integer<min = 2, max = 2> = if ready { 2 } else { 5 + fail() }
+	console.log(exact)
+}
+type Known = { item: Integer = fail() }
+function readKnown = (h: Known): Integer => h.item
+function makeKnown = (): Known => Known { }

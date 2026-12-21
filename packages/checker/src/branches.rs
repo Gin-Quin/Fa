@@ -37,6 +37,15 @@ impl<'tree> Checker<'tree> {
 }
 
 impl BlockValue {
+	pub fn empty() -> Self {
+		Self {
+			block: Default::default(),
+			value_type: Type::Void,
+			interval: None,
+			effects: Effects::NONE,
+		}
+	}
+
 	pub fn prepend(&mut self, statement: Statement, effects: Effects) {
 		self.block.statements.insert(0, statement);
 		self.effects = effects.then(self.effects);
@@ -119,11 +128,25 @@ impl<'tree> Checker<'tree> {
 		};
 		let mut ends = None;
 		let mut branches = Vec::with_capacity(links.len());
-		for &(_, condition, then_body) in links {
+		for &(index, condition, then_body) in links {
 			let BranchTest {
 				outcomes: (condition, when_true, when_false),
 				binding,
 			} = *test(self, body, condition)?;
+			if condition
+				.as_ref()
+				.is_some_and(|value| !value.effects.completes)
+			{
+				body.rejoin(ends);
+				let terminal = condition?.into_block();
+				return self.build_if(
+					&links[..branches.len()],
+					branches,
+					Some(terminal),
+					ChainEnd::Else(index),
+					wants,
+				);
+			}
 			body.facts = when_true;
 			let then_branch = statements::branch(self, body, then_body, branch_wants, binding);
 			gather(&mut ends, std::mem::replace(&mut body.facts, when_false));

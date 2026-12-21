@@ -154,11 +154,21 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let span = self.span(index);
 		let value = self.nested(span, 1, |checker| checker.expression(body, index, wants))?;
-		self.typed(body, value, wants, accepts_void)
+		let value = self.typed(body, value, wants, accepts_void)?;
+		// A written branch checks its own returns. An operation that merely
+		// uses a branch or a block internally still owes a proof here.
+		if let Wants::Result(expected) = wants
+			&& value.effects.completes
+			&& value.value_type() != Type::Void
+			&& !syntax::forwards_result(self.tree, index)
+		{
+			let returned = value.saved(self, &mut body.facts, expected);
+			self.prove_guarantees(body, Some(returned), value.span());
+		}
+		Some(value)
 	}
 
-	/// The value, when it has the type expected. A value that the function returns, unless an
-	/// `if` hands it to its arms, proves the guarantees of the function.
+	/// The value, when it has the type expected.
 	pub fn typed(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -166,6 +176,11 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 		accepts_void: bool,
 	) -> Option<Value> {
+		if !value.effects.completes {
+			let mut value = value;
+			value.expression.value_type = Type::Never;
+			return Some(value);
+		}
 		let mut value = match wants.value() {
 			Wants::Type(expected)
 				if self.types.alternative(expected, Kind::Object).is_some()
@@ -180,26 +195,10 @@ impl<'tree> Checker<'tree> {
 		};
 		let is_void = value.value_type() == Type::Void;
 		if let Wants::Type(expected) = wants.value()
-			&& value.effects.completes
 			&& !(accepts_void && is_void)
 			&& !self.goes_into(body, &value, expected)
 		{
 			return None;
-		}
-		let hands_down = matches!(
-			value.expression.kind,
-			ExpressionKind::If { .. }
-				| ExpressionKind::Catch { .. }
-				| ExpressionKind::Do(_)
-				| ExpressionKind::Loop { .. }
-		);
-		if let Wants::Result(expected) = wants
-			&& value.effects.completes
-			&& !is_void
-			&& !hands_down
-		{
-			let returned = value.saved(self, &mut body.facts, expected);
-			self.prove_guarantees(body, Some(returned), value.span());
 		}
 		if let Wants::Type(expected) = wants.value()
 			&& self.types.needs_item_type(value.value_type())
@@ -348,34 +347,6 @@ impl<'tree> Checker<'tree> {
 		false
 	}
 
-	/// Checks an expression whose value is used: it must complete.
-	pub fn operand(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
-		let value = self.value(body, index, wants)?;
-		self.completing(value)
-	}
-
-	/// An operand that may give no value, which its caller reports with its own code.
-	pub fn operand_or_void(
-		&mut self,
-		body: &mut Body<'tree>,
-		index: usize,
-		wants: Wants,
-	) -> Option<Value> {
-		let value = self.tail(body, index, wants)?;
-		self.completing(value)
-	}
-
-	fn completing(&mut self, value: Value) -> Option<Value> {
-		if !value.effects.completes {
-			self.later(
-				later("a value that never exists (`Never`)", 1),
-				value.span(),
-			);
-			return None;
-		}
-		Some(value)
-	}
-
 	/// Every arm is a call: the frame of this function is on the stack once per level of
 	/// nesting, and it stays small only that way.
 	fn expression(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
@@ -445,6 +416,9 @@ impl<'tree> Checker<'tree> {
 				handler,
 			} => self.catch(body, left, name, handler, span, wants),
 			View::Throw(error) => self.throw(body, error, span),
+			View::Break(_) | View::Return(_) | View::Continue => {
+				statements::jump(self, body, index, span)
+			}
 			view => self.simple(view, span, wants),
 		}
 	}
@@ -720,6 +694,13 @@ impl<'tree> Checker<'tree> {
 				(Some(checked), Some(part)) => checked.push(part),
 				_ => checked = None,
 			}
+			if !effects.completes {
+				let expressions = checked?.into_iter().filter_map(|part| match part {
+					TemplatePart::Text(_) => None,
+					TemplatePart::Expression(value) => Some(value),
+				});
+				return Some(Value::stopped_operands(expressions, effects, span));
+			}
 		}
 		Some(
 			Value::new(ExpressionKind::Template(checked?), Type::String, span)
@@ -728,7 +709,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn interpolated(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
-		let value = self.operand(body, index, Wants::Operand)?;
+		let value = self.value(body, index, Wants::Operand)?;
 		if value.value_type() == Type::Void {
 			self.error(
 				codes::INTERPOLATE_VOID,
@@ -770,6 +751,10 @@ impl<'tree> Checker<'tree> {
 		body.mark_read(local);
 		let value_type = body.local(local)?.value_type?;
 		let mut value = Value::new(ExpressionKind::Local(local), value_type, span);
+		// A name whose initializer leaves can only be read in unreachable code.
+		if value_type == Type::Never {
+			value.effects = Effects::effect(false, false);
+		}
 		let Some(side) = body.facts.read(local) else {
 			return Some(value);
 		};

@@ -1,0 +1,25 @@
+function fail = (): Never => {
+	loop { }
+}
+function missing = (): Integer => {
+	1 + return -- error: FN011
+}
+function bad = (): Integer => {
+	1 + return false -- error: E-TYPE-1
+}
+function read = () => {
+	let n = fail()
+	console.log(n) -- warning: W-DO-2
+	console.log(unknown) -- error: E-DECL-1
+}
+function invalid = (ready: Boolean): Boolean
+	ensures result
+=> ready and return true -- error: E-CONTRACT-3
+function ok = (ready: Boolean): Boolean
+	ensures result
+=> ready or return true
+function default = (n: Integer = 0): Integer => n
+function invalidCall = (): Integer
+	ensures result > 0
+=> default() -- error: E-CONTRACT-3
+type Unknown = { item = fail() } -- error: E-DECL-11

@@ -50,7 +50,10 @@ impl<'tree> Checker<'tree> {
 		range: &syntax::Range,
 	) -> Option<RangeBounds> {
 		let mut read = |index| {
-			let value = self.operand(body, index, Wants::Operand)?;
+			let value = self.value(body, index, Wants::Operand)?;
+			if !value.effects.completes {
+				return Some(value);
+			}
 			if !matches!(value.value_type(), Type::Integer(_)) {
 				self.error(
 					codes::RANGE_BOUND,
@@ -70,6 +73,9 @@ impl<'tree> Checker<'tree> {
 			Some(index) => Some(read(index)?),
 			None => None,
 		};
+		if start.as_ref().is_some_and(|value| !value.effects.completes) {
+			return Some(RangeBounds { start, end: None });
+		}
 		let end = match range.end {
 			Some(index) => Some(read(index)?),
 			None => None,
@@ -86,6 +92,9 @@ impl<'tree> Checker<'tree> {
 				bound.unwrap_or_else(|| Value::new(ExpressionKind::None, Type::None, range.span));
 			effects = effects.then(value.effects);
 			parts.push(ObjectPart::Value(position, value.expression));
+			if !effects.completes {
+				return Some(Value::stopped_object(parts, effects, range.span));
+			}
 		}
 		parts.push(ObjectPart::Value(
 			2,

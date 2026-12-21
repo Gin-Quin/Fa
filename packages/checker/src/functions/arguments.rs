@@ -49,6 +49,11 @@ impl<'tree> Checker<'tree> {
 		}
 		self.report_unused(&body);
 		start.errors = self.types.union([start.errors, body.errors]);
+		let result = if value.effects.completes {
+			result
+		} else {
+			Type::Never
+		};
 		let side = Interval::of_type(result).map(|_| value.saved(self, &mut body.facts, result));
 		let function = FunctionId((self.functions.len() + self.defaults.len()) as u32);
 		self.defaults.push(Function {
@@ -152,11 +157,15 @@ impl<'tree> Checker<'tree> {
 		let mut valid = true;
 		for (position, index) in positions {
 			let expected = parameters[position].1;
-			let Some(value) = self.operand(body, index, Wants::Type(expected)) else {
+			let Some(value) = self.value(body, index, Wants::Type(expected)) else {
 				valid = false;
 				continue;
 			};
 			effects = effects.then(value.effects);
+			if !effects.completes {
+				statements.push(Statement::Expression(value.expression));
+				return valid.then(|| Value::stopped(statements, effects, span));
+			}
 			locals[position] = Some(self.bind_argument(body, expected, value, &mut statements)?);
 		}
 		if !valid {
@@ -177,6 +186,18 @@ impl<'tree> Checker<'tree> {
 							.map(|value| value.expression.clone())
 							.collect(),
 					};
+					let helper = &self.defaults[default.function.0 as usize - self.functions.len()];
+					if helper.result == Type::Never {
+						self.call_errors(function, span, body)?;
+						body.facts.never_reached();
+						let stop = Value::new(kind, Type::Never, span);
+						statements.push(Statement::Expression(stop.expression));
+						return Some(Value::stopped(
+							statements,
+							effects.then(Effects::effect(false, false)),
+							span,
+						));
+					}
 					let fact = CallFact::Result(default.result.map(|side| side.substitute(&sides)));
 					let value = Value::new(kind, expected, span).called(fact, Effects::NONE);
 					effects = effects.then(value.effects);

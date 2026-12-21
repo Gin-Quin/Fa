@@ -21,6 +21,6 @@ loop {
 		break count -- warning: W-LOOP-1
 	}
 }
-let never = loop { -- error: E-LEVEL-1
+let never = loop {
 	count += 1
 }

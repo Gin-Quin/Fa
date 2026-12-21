@@ -326,7 +326,7 @@ impl<'tree> Checker<'tree> {
 		subject: usize,
 		construct: &str,
 	) -> Option<Value> {
-		let subject = self.operand(body, subject, Wants::Value)?;
+		let subject = self.value(body, subject, Wants::Value)?;
 		if subject.value_type() == Type::Void {
 			let message = format!("The subject of {construct} must give a value");
 			self.error(codes::VOID_VALUE, message, subject.span());
@@ -356,6 +356,9 @@ impl<'tree> Checker<'tree> {
 		force: bool,
 		test: impl FnOnce(&mut Self, &mut Body<'tree>, LocalId) -> Option<Value>,
 	) -> Option<Value> {
+		if !subject.effects.completes {
+			return Some(subject.at(span));
+		}
 		if !force && let ExpressionKind::Local(local) = subject.expression.kind {
 			return test(self, body, local);
 		}
@@ -540,7 +543,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(Value, bool)> {
 		let span = self.span(index);
 		if let Some(fields) = self.flag_pattern(body, index, patterns.subject_type) {
-			let literal = self.operand(body, index, Wants::Type(fields))?;
+			let literal = self.value(body, index, Wants::Type(fields))?;
 			return self.match_literal(body, patterns, literal, span);
 		}
 		match syntax::pattern(self.tree, index) {
@@ -721,7 +724,7 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 	) -> Option<(Value, bool)> {
 		let span = self.span(index);
-		let literal = self.operand(body, index, Wants::NumericOperand(None))?;
+		let literal = self.value(body, index, Wants::NumericOperand(None))?;
 		let literal = self.adapted(literal, patterns.subject_type)?;
 		self.match_literal(body, patterns, literal, span)
 	}
@@ -831,7 +834,11 @@ impl<'tree> Checker<'tree> {
 		range: &mut Option<Interval>,
 	) -> Option<Value> {
 		let span = self.span(index);
-		let lower = self.operand(body, index, Wants::NumericOperand(None))?;
+		let lower = self.value(body, index, Wants::NumericOperand(None))?;
+		if !lower.effects.completes {
+			*range = None;
+			return Some(lower);
+		}
 		let subject = self.pattern_value(body, local, value_type, span)?;
 		*range = range
 			.zip(integer_literal(&lower))
@@ -854,7 +861,11 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let span = self.span(index);
 		let subject = self.pattern_value(body, local, value_type, span)?;
-		let upper = self.operand(body, index, Wants::NumericOperand(None))?;
+		let upper = self.value(body, index, Wants::NumericOperand(None))?;
+		if !upper.effects.completes {
+			*range = None;
+			return Some(upper);
+		}
 		*range = range
 			.zip(integer_literal(&upper))
 			.map(|(range, end)| Interval {

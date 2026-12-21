@@ -71,14 +71,17 @@ impl<'tree> Checker<'tree> {
 						checker.key_set_operands(body, operands[0], operands[1], intermediate)?;
 					(checker.binary(body, operator, left, right, wants), 2)
 				} else {
-					(checker.operand(body, operands[0], first), 1)
+					(checker.value(body, operands[0], first), 1)
 				};
 			for (position, &operand) in operands.iter().enumerate().skip(start) {
+				if value.as_ref().is_some_and(|value| !value.effects.completes) {
+					break;
+				}
 				let other = value
 					.as_ref()
 					.map_or(wants, |left| Wants::Type(left.value_type()));
 				let expected = checker.key_set_wants(operand, other, intermediate);
-				let right = checker.operand(body, operand, expected);
+				let right = checker.value(body, operand, expected);
 				let destination = if position + 1 == operands.len() {
 					wants
 				} else {
@@ -99,7 +102,10 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
-		let operand = self.operand(body, operand, self.numeric_operand(wants))?;
+		let operand = self.value(body, operand, self.numeric_operand(wants))?;
+		if !operand.effects.completes {
+			return Some(operand.at(span));
+		}
 		self.check_operands([&operand], wants)?;
 		let operand = self.present(operand, "-")?;
 		let (value_type, overflow, interval) = match operand.value_type() {
@@ -586,6 +592,9 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		use ArithmeticOperator::*;
+		if !right.effects.completes {
+			return Some(right.after(left));
+		}
 		let left = self.present(left, operator.symbol())?;
 		let right = self.present(right, operator.symbol())?;
 		self.check_operands([&left, &right], wants)?;

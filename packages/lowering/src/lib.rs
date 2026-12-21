@@ -1169,7 +1169,11 @@ impl Builder<'_> {
 		let absent = self.write(Destination::Temporary, Type::Boolean, absent);
 		let local = self.result(destination, value_type);
 		let then_block = self.nested(|builder| {
-			builder.expression(right, Destination::Assign(local.into()));
+			if right.value_type.has_values() {
+				builder.expression(right, Destination::Assign(local.into()));
+			} else {
+				builder.evaluate(right);
+			}
 		});
 		let else_block = self.nested(|builder| {
 			builder.write(

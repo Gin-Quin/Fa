@@ -234,6 +234,22 @@ pub enum View<'tree> {
 	Later(Later, Option<Name>),
 }
 
+/// Whether a body's last expression checks the function result at its own
+/// branches, block result, or `break` values.
+pub fn forwards_result(tree: &TypedSyntaxTree, mut index: usize) -> bool {
+	loop {
+		match view(tree, index) {
+			View::Try(covered) => index = covered,
+			View::If { .. }
+			| View::Catch { .. }
+			| View::When { .. }
+			| View::Do(_)
+			| View::Loop(_) => return true,
+			_ => return false,
+		}
+	}
+}
+
 /// Whether the node is a statement, which never gives the value of a block. An `if` chain
 /// without a last `else` is one.
 pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {

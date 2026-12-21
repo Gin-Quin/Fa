@@ -558,7 +558,7 @@ The documentation is [`do`](../documentation/control-flow/do.md), [`loop` as an 
 | `break value` | Gives the value of the innermost `loop`. Without a value in a `loop` used as a value: `E-LOOP-11`. With a value in a `for` or a `while`: `E-LOOP-7`. In a `loop` used as a statement: `W-LOOP-1`, the value is computed, then dropped. |
 | `for` or `while` used as a value | `E-LOOP-4` | A write can change the structure of the array being iterated. | Documented |
 | `E-LOOP-6`: they may run zero times. |
-| A `loop` used as a value without any `break` | It never completes, like an `if` whose two branches leave: `Checker::completing` refuses it where a value is needed, with `E-LEVEL-1` (“a value that never exists (`Never`)”), which [section 5.13](#513-never) keeps. |
+| A `loop` used as a value without any `break` | It has type `Never`. It can appear wherever a value is expected ([section 5.13](#513-never)). |
 | The first statement after one that never completes by its kind | `W-DO-2`, once per block, “This code never runs”. Nothing when the statement before it has an error, and nothing in a rehearsal. Code that only the facts never reach (after `if false`, after an `assert` that always fails) gets `W-BOOL-1` on its cause instead. |
 
 **The checked program.** `ExpressionKind::Do` holds the `Block`. `ExpressionKind::Loop` holds the body: a `loop` used as a statement is a `Statement::Expression` of type `Void`, so there is one representation of a `loop`. `Statement::Break` holds an optional value. The [lowering](lowering.md#4-statements) writes the statements of a `do` in place, then its result into its destination, and gives a loop value a local that each `break` assigns ([example](../packages/lowering/tests/programs/loop_value.ir)).
@@ -581,7 +581,7 @@ The documentation is [`do`](../documentation/control-flow/do.md), [`loop` as an 
 - **Every `break` checked counts in the type of the loop**, one that is never reached included, as every branch of an `if` does. A join that fails reports at the first `break` value of the join and keeps the type joined before.
 - **A `loop` used as a statement keeps its nesting**: it is checked as a statement, one level for its block, as before this slice. A loop value nests one level more, as any expression.
 
-**Still missing.** A jump or a call of a function of type `Never` used as an operand (`1 + return`, `let x = fail()`) keeps its `E-LEVEL-1` ([section 5.13](#513-never)). `start do`, `provide` and `throw` stay at their levels.
+**Still missing.** `start do` and `provide` stay at their respective levels.
 
 ### 5.12 Integer division, remainder and power
 
@@ -630,13 +630,14 @@ The documentation is [special types](../documentation/types/operations.md) ("`Ne
 | `(…): Never =>` | The result type of a function. Its body must never complete: an end that can be reached, or a `return`, is `FN012`. A body written as an expression may be a `loop` without `break`; a `break` there gets the diagnostics of a loop value (`E-LOOP-11`). |
 | A function without a written result | A body written as an expression has the type of that expression: `Never` when it never completes and holds no `return`, as in `() => loop { … }` and `() => fail()`. A block returns nothing, as documented: its result is `Void` even when it never completes, and its signature says `Never` for a caller to know it. |
 | A call of a function of type `Never` | It never completes, like a `loop` without `break`: the code after it is never reached, the next statement of its block warns `W-DO-2` and is left out, and the facts after it come from the other ways only. |
-| A branch, a block or a body that ends with such a call | Accepted by the rule of `Checker::completing`, which a branch that leaves already follows: the `if` has the type and the interval of its other branches. |
-| `1 + fail()`, `console.log(fail())`, `let x = fail()`, `return fail()` | Refused by `Checker::completing` with `E-LEVEL-1`, “a value that never exists (`Never`)”. |
+| A branch, a block or a body that ends with such a call | It contributes no value. An `if` gets its type and interval from the branches that complete. |
+| `1 + return`, `1 + fail()`, `console.log(fail())`, `let x = fail()`, `return fail()` | The operand leaves. The enclosing operation never runs. A `return` that runs must still give the result expected by its function. |
+| `value ?? return`, `ready or return`, `skip and continue` | The right side leaves only on the path that evaluates it. The path that skips it supplies the result and the facts after the operation. |
 | `Never` as the type of a parameter or a value | `E-LEVEL-1`, as before. |
 
 With `fail` of type `Never`, `if i < 0 { fail() }` leaves `i >= 0` to the code after it, and `let value = if ready { level } else { fail() }` is an `Int8` with the interval of `level`.
 
-**The checked program.** `Type::Never` is the result of a function that never returns and the type of a call of it. `Function::result` says it, and a call of type `Never` stands where a statement stands: as a `Statement::Expression`, or as the last statement of a block without result. Nothing follows it in its block (rule 4).
+**The checked program.** A checked expression that cannot complete has type `Never`. No local ever receives its value. A call of a function returning `Never` appears as a statement when evaluated, including in the terminating arm of a fallback ([lowering](lowering.md#3-expressions)).
 
 **Decided by Fable on 2026-12-20.**
 
@@ -644,7 +645,7 @@ With `fail` of type `Never`, `if i < 0 { fail() }` leaves `i >= 0` to the code a
 - **A function declared `Never` must never complete.** A body that can reach its end, and a `return` in it, are `FN012`: the message names what completes and says that a function of type `Never` always stops the program or loops forever.
 - **A function without a written result type is `Never` only when its body is an expression that never completes and holds no `return`.** A block without a written type is `Void` whatever it holds. The documentation asks a block to declare what it does (“A block without a return type returns nothing”), and reading `Never` from a block would check every block body when a call needs it, with a result that a cycle of calls reads too early. A function that calls itself still needs a written type.
 - **A call of a `Never` function never completes**: the code after it is never reached, and a branch that ends with it adds nothing to the value of its `if`, like a branch that ends with `return`.
-- **A value that never arrives is accepted where a block ends, and as a statement.** The call joins the rule of `Checker::completing` and has none of its own. The documentation says that `Never` fits anywhere; an operation whose operand never completes is dead code inside an expression, which no program needs yet. This is the reading decided.
+- **A value that never arrives is accepted where a block ends, and as a statement.** Slice 5b extends this rule to operands.
 - **`function server = (): Never => loop { … }` is valid**: the body of a function written as an expression may never complete when its type is `Never`.
 - **The lowering writes the call as a statement**, with nothing after it in its block ([lowering](lowering.md#3-expressions)).
 
@@ -653,7 +654,13 @@ With `fail` of type `Never`, `if i < 0 { fail() }` leaves `i >= 0` to the code a
 - **An `assert` that always fails does not make a body `Never`.** It completes by its kind ([section 5.4](#54-assert)), so `(): Never => { assert false }` is `FN012`, besides the `W-BOOL-1` on its condition. Only the statements that never complete by their kind count, as for rule 4.
 - **A `while true` completes for the rule of dead code** ([section 2.4](#24-decided-for-level-0)), so a body that ends with one is not `Never`: write `loop`.
 
-**Still missing.** A jump or a call of type `Never` used as an operand (`1 + return`, `let x = fail()`, `return fail()`), `Never` in a union or as the type of a value and an empty range as `Never`. `throw` arrives with [errors](#525-errors), by the rule of a call of type `Never`.
+**Operands (5b).** The parser already admits `return`, `break` and `continue` in expression position. [The same statement checks](../packages/checker/src/statements.rs) validate the destination and the value carried by the jump. A bare `return` fits in `1 + return` in a procedure. In a function returning an integer it needs a value, as in `1 + return 2`. A `return fail()` never performs its outer return, even in a function declared `Never`.
+
+- **Eager operands** run from left to right. When one cannot complete, [`Value::stopped`](../packages/checker/src/values.rs) retains the evaluated prefix as a block ending with that operand. For [an interrupted call](../conformance/level-1/never/operands.fa), later arguments, omitted defaults and the call itself never run. The same applies to [composite expressions](../conformance/level-1/never/inside-expressions.fa) and [collection operations](../conformance/level-1/never/collections.fa). A declaration keeps its name in scope to check later statements, and emits no store. The first subsequent statement still warns `W-DO-2`. A field declared in a record type needs a usable type even if its default never completes. Without an explicit field type this is `E-DECL-11`.
+- **Short circuits** split the facts before checking the right operand. If it leaves, the other path survives alone. An [`and` or `or`](../conformance/level-1/never/short-circuit.fa) with a terminating right operand becomes an `if` with one constant arm. A comparison chain can similarly reach a third operand only after a true first comparison. For `??`, the result comes from the present alternative. A possible `break` counts on either path.
+- **Guarantees** are proved where the source gives its result. Written branches, blocks and loop exits pass that obligation to their results. An operation implemented internally as an `if` or a `do` block still owes a proof at the operation itself ([cases](../packages/checker/tests/cases/never/jump-errors.fa)).
+
+**Still missing.** Explicit `Never` in a union or as the type of a parameter or a local, and an empty range as `Never`, remain separate type-system questions. The three operand forms of 5b are accepted at level 1.
 
 ### 5.14 Floats
 
@@ -789,7 +796,7 @@ The documentation is [optionals](../documentation/values/optionals.md), [narrowi
 | A read at a known position | At 1, a value of type `T` known by its type only. At 0, a value of type `None`. |
 | `left ?? right` | The left side when it is not `none`, else the right side, which runs only then: it is checked with the left side absent, and the facts after join the way that skips it, as for `or`. The type is the type of two ways, the inner type of the left side and the type of the right side: optional only when the right side is, a literal adapts (to a float too), and an expected type goes to the right side and its optional to the left side. A chain is read from the left. |
 | `??` on a value that is not an optional by its type, narrowing included | `E-OPT-6`: `5 ?? 0`, `none ?? 0`, a narrowed read, the second `??` of `a ?? 1 ?? 2`. |
-| `?? return` | The refusal of a jump used as an operand (`E-LEVEL-1`, [section 5.13](#513-never)). |
+| `?? return` | The absent path returns from the enclosing function. Only the present path contributes a value ([section 5.13](#513-never)). |
 
 **The checked program.** A narrowed read keeps its node, `ExpressionKind::Local`, with the narrowed type: a read whose type is not the type of its local. `ExpressionKind::Fallback` holds the two sides of one `??`; a chain nests from the left. The [lowering](lowering.md#3-expressions) copies a narrowed read into a local of its type, the store where the interpreter verifies the proof, and writes `??` as an `if` on `equal(left, none)`.
 
@@ -1309,7 +1316,7 @@ The documentation is [errors](../documentation/values/errors.md) (“Declaring e
 - The regular coverage and narrowing rules handle `is Error`, `when` and a [partial handler](../conformance/level-1/errors/built-in-partial-handler.fa). A test `is Error` that must succeed warns with `W-ERR-4`. Its impossible negation gets `E-CMP-7`. Reading data before narrowing gets `E-NAR-1`.
 - `toString()` on a value uses a template with a single expression. This preserves the tag and data of an error, including when a handler prints it before rethrowing it. The same operation works on the other printable types.
 
-**The checked program.** `Body::errors` holds the errors that leave a function or the top level, `Never` when it cannot fail. `ExpressionKind::Throw` holds the error, with the type `Never`: the checked program holds it only where a statement stands, like a call of type `Never`. `ExpressionKind::Catch` holds the two blocks and the identifier of the local that receives the error.
+**The checked program.** `Body::errors` holds the errors that leave a function or the top level, `Never` when it cannot fail. `ExpressionKind::Throw` holds the error and has type `Never`. Its path ends as for a call of type `Never`. `ExpressionKind::Catch` holds the two blocks and the identifier of the local that receives the error.
 
 **Decided while building it.**
 

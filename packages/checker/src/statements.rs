@@ -12,7 +12,7 @@ use crate::checked::{
 use crate::codes;
 use crate::facts::{Bound, Condition, Facts, Side};
 use crate::intervals::Interval;
-use crate::iteration::Counter;
+use crate::iteration::{Counter, Source};
 use crate::scopes::{Body, BreakValue, Jumps, LocalKind, Rehearsal, ReturnRule, gather};
 use crate::syntax::{self, View, later};
 use crate::values::{BlockValue, ConditionOf, Effects, Value, Wants, Way};
@@ -169,12 +169,7 @@ pub(crate) fn statements_of<'tree>(
 		_ => None,
 	};
 	let leading = tail.map_or(statements, |(leading, _)| leading);
-	let mut result = BlockValue {
-		block: Block::default(),
-		value_type: Type::Void,
-		interval: None,
-		effects: Effects::NONE,
-	};
+	let mut result = BlockValue::empty();
 	// the work of each statement is in its own function, so that this frame, on the stack once
 	// per level of nesting, stays small
 	let mut is_valid = true;
@@ -306,6 +301,17 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 	}
 }
 
+/// A jump in an expression has exactly the same destination as a standalone jump.
+pub fn jump<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	index: usize,
+	span: SourceSpan,
+) -> Option<Value> {
+	let (jump, effects) = statement(checker, body, index)?;
+	Some(Value::stopped(vec![jump], effects, span))
+}
+
 fn expression_statement<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
@@ -353,6 +359,9 @@ fn while_statement<'tree>(
 	body.close_scope();
 	let (condition, block, _) = pass?;
 	let LoopTest { value, binding } = *condition?;
+	if !value.effects.completes {
+		return Some(value.into_statement());
+	}
 	let effects = value.effects.then(AN_EFFECT);
 	let statement = Statement::While {
 		binding,
@@ -368,7 +377,11 @@ fn for_statement<'tree>(
 	source: syntax::For,
 ) -> Checked {
 	body.open_scope();
-	let result = checker.count(body, &source).and_then(|mut count| {
+	let result = checker.count(body, &source).and_then(|iterable| {
+		let mut count = match iterable {
+			Source::Leaves(value) => return Some(value.into_statement()),
+			Source::Count(count) => count,
+		};
 		let depth = body.iterations.len();
 		body.iterations.extend(count.iteration.take());
 		let pass = repeat(checker, body, &Repetition::For(&count.counter), source.body);
@@ -514,7 +527,14 @@ impl Repetition<'_> {
 				)
 			}
 			Self::While(Some(name), index) => {
-				let value = checker.operand(body, *index, Wants::Value)?;
+				let value = checker.value(body, *index, Wants::Value)?;
+				if !value.effects.completes {
+					let test = LoopTest {
+						value,
+						binding: None,
+					};
+					return Some((Some(Box::new(test)), body.facts.clone()));
+				}
 				let value = checker.optional_operand(
 					value,
 					codes::WHILE_NOT_OPTIONAL,
@@ -633,6 +653,13 @@ fn loop_pass<'tree>(
 	found.apply(&mut body.facts);
 	let start = body.facts.clone();
 	let (condition, mut exit) = repetition.test(checker, body)?;
+	if condition
+		.as_ref()
+		.is_some_and(|test| !test.value.effects.completes)
+	{
+		let empty = BlockValue::empty();
+		return Some((condition, empty, None));
+	}
 	// A jump in the condition belongs to the enclosing loop.
 	let enclosing = body.jumps.replace(Jumps::new(repetition.break_value()));
 	let block = block(checker, body, loop_body, Wants::Discard);
@@ -668,7 +695,7 @@ fn declaration<'tree>(
 	};
 	let value_index = value;
 	let value = match value {
-		Some(value) => checker.operand_or_void(body, value, wants),
+		Some(value) => checker.tail(body, value, wants),
 		None => {
 			let span = name.span();
 			checker.error(
@@ -679,6 +706,16 @@ fn declaration<'tree>(
 			None
 		}
 	};
+	if value.as_ref().is_some_and(|value| !value.effects.completes) {
+		let local = checker.declare(
+			body,
+			name,
+			kind,
+			Some(written.flatten().unwrap_or(Type::Never)),
+		)?;
+		body.mark_read(local);
+		return Some(value?.into_statement());
+	}
 	if let (Some(index), Some(value)) = (value_index, &value) {
 		checker.written_twice(written, index, value);
 	}
@@ -787,6 +824,9 @@ fn assignment<'tree>(
 			.as_ref()
 			.and_then(|place| place.read.as_ref())
 			.map_or(Effects::NONE, |read| read.effects);
+		if !effects.completes {
+			return Some(place?.read?.into_statement());
+		}
 		let span = checker.span(index);
 		let (statement, assigned) = if is_update {
 			update(checker, body, place?, value, span)?
@@ -832,7 +872,7 @@ fn assign_value<'tree>(
 		.as_ref()
 		.map_or(Wants::Value, |place| Wants::Type(place.value_type));
 	let value = match operator.map(arithmetic_operator) {
-		None => checker.operand(body, value, wants),
+		None => checker.value(body, value, wants),
 		Some(operator) => {
 			// `a += b` reads `a` before `b`.
 			let current = place.as_mut().and_then(|place| {
@@ -840,7 +880,7 @@ fn assign_value<'tree>(
 				let read = place.read.take();
 				read.or_else(|| checker.local_value(body, place.local, span))
 			});
-			let right = checker.operand(
+			let right = checker.value(
 				body,
 				value,
 				checker.key_set_wants(value, wants, checker.numeric_operand(wants)),
@@ -855,6 +895,9 @@ fn assign_value<'tree>(
 		value_type,
 		..
 	} = place?;
+	if value.as_ref().is_some_and(|value| !value.effects.completes) {
+		return Some(value?.into_statement());
+	}
 	checker.check_write(body, local, &path, checker.span(target))?;
 	// A field or item write leaves the root facts intact.
 	if path.is_empty() {
@@ -901,6 +944,16 @@ fn update<'tree>(
 	};
 	checker.nested(span, 1, |checker| {
 		let fields = checker.updated_fields(body, object, members)?;
+		if fields
+			.last()
+			.is_some_and(|(_, value)| !value.effects.completes)
+		{
+			let effects = fields
+				.iter()
+				.fold(Effects::NONE, |e, (_, v)| e.then(v.effects));
+			let prefix = fields.into_iter().map(|(_, value)| value.expression);
+			return Some(Value::stopped_operands(prefix, effects, span).into_statement());
+		}
 		let paths: Vec<_> = fields
 			.iter()
 			.map(|(position, value)| {
@@ -976,10 +1029,10 @@ fn assignment_read<'tree>(
 		index,
 	} = syntax::view(checker.tree, target)
 	else {
-		return checker.operand(body, target, Wants::Operand);
+		return checker.value(body, target, Wants::Operand);
 	};
 	checker.nested(span, 1, |checker| {
-		let value = checker.operand(body, sequence, Wants::Operand)?;
+		let value = checker.value(body, sequence, Wants::Operand)?;
 		if checker.types.accepts(Type::String, value.value_type()) {
 			checker.error(codes::NOT_MUTABLE, IMMUTABLE_TEXT, span);
 			return None;
@@ -1055,10 +1108,14 @@ fn assigned_place<'tree>(
 		}
 		(LocalKind::Mutable, true) => {
 			let mut read = assignment_read(checker, body, target)?;
-			if is_update {
-				read = checker.object_of(read, ".=")?.0;
-			}
-			let path = checker.writable_path(body, &mut read.expression, declarations)?;
+			let path = if read.effects.completes {
+				if is_update {
+					read = checker.object_of(read, ".=")?.0;
+				}
+				checker.writable_path(body, &mut read.expression, declarations)?
+			} else {
+				Vec::new()
+			};
 			return Some(AssignedPlace {
 				local,
 				path,
@@ -1120,7 +1177,10 @@ fn break_statement<'tree>(
 			return None;
 		}
 		(Some(value), BreakValue::Dropped) => {
-			let value = checker.operand(body, value, Wants::Discard)?;
+			let value = checker.value(body, value, Wants::Discard)?;
+			if !value.effects.completes {
+				return Some(value.into_statement());
+			}
 			checker.warning(
 				codes::DROPPED_BREAK_VALUE,
 				"This `loop` is a statement, so the value of its `break` is dropped: use the loop as a value, or remove the value",
@@ -1129,7 +1189,10 @@ fn break_statement<'tree>(
 			Some(value)
 		}
 		(Some(value), BreakValue::Given(wants)) => {
-			let value = checker.operand(body, value, wants)?;
+			let value = checker.value(body, value, wants)?;
+			if !value.effects.completes {
+				return Some(value.into_statement());
+			}
 			let jumps = body.jumps.as_mut()?;
 			let way = Way::of_value(&value);
 			jumps.value = Some(match jumps.value {
@@ -1211,6 +1274,9 @@ fn assertion<'tree>(
 	let (condition, when_true, _) = checker.condition(body, condition, ConditionOf::Assert);
 	body.facts = when_true;
 	let condition = condition?;
+	if !condition.effects.completes {
+		return Some(condition.into_statement());
+	}
 	let effects = condition.effects.then(AN_EFFECT);
 	let statement = Statement::Assert {
 		text,
@@ -1230,7 +1296,7 @@ fn return_statement<'tree>(
 		ReturnRule::Written(expected) if expected.has_values() => Wants::Result(expected),
 		_ => Wants::Value,
 	};
-	let checked = value.map(|value| checker.operand(body, value, wants));
+	let checked = value.map(|value| checker.value(body, value, wants));
 	// a function with a result proves its guarantees at the value returned
 	if value.is_none() && wants == Wants::Value {
 		checker.prove_guarantees(body, None, span);
@@ -1246,6 +1312,7 @@ fn return_statement<'tree>(
 			);
 			None
 		}
+		(_, Some(Some(value))) if !value.effects.completes => Some(value.into_statement()),
 		(ReturnRule::NotWritten, Some(_)) => {
 			checker.error(
 				codes::RETURN_WITHOUT_TYPE,

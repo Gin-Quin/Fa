@@ -78,7 +78,9 @@ Each expression becomes statements, then an operand that holds its value.
 | `try f(a)` | Those of `f(a)`: `try` leaves no trace | That of `f(a)` |
 | `load() catch error => 0` | `local %0: Int53` then `do { %0 = call load() } catch error: Failure.Bad { %0 = 0 }` | `%0` |
 
-A call of a function of type `Never` is always a statement: the checked program holds it only where a statement stands, and nothing after it in its block ([section 5.13](checker.md#513-never)). A branch of an `if` used as a value that ends with it assigns nothing, like a branch that returns ([example](../packages/lowering/tests/programs/never_branch.ir), and [a call as a statement](../packages/lowering/tests/programs/never_call.ir)). A `throw` is the same ([example](../packages/lowering/tests/programs/throw.ir)).
+A call of a function returning `Never` lowers to a statement with nothing following it in its block ([example](../packages/lowering/tests/programs/never_call.ir)). A branch of an `if` that ends with it assigns nothing ([example](../packages/lowering/tests/programs/never_branch.ir)). A [`throw`](../packages/lowering/tests/programs/throw.ir) ends its path the same way.
+
+For [an operand that leaves](checker.md#513-never), the checker supplies the prefix of operations that still run as a `do` block. Short circuits retain the other path. The absent arm of `value ?? return 4` evaluates its right side as a statement, and the present arm alone writes the result. See the [source](../packages/lowering/tests/programs/never_operands.fa) and [IR](../packages/lowering/tests/programs/never_operands.ir) for the order of calls, the fallback and a Boolean expression that returns early.
 
 The errors of a function, and those that leave the top level, are the error type of its IR function, `throws` and the lowering of their union; a function that cannot fail writes none. A call carries no mark: the callee says whether it can fail ([a function that propagates with `try`](../packages/lowering/tests/programs/propagate.ir), [a top level that fails](../packages/lowering/tests/programs/top_level_failure.ir)).
 

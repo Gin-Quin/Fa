@@ -122,7 +122,10 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let error = self.operand(body, index, Wants::Value)?;
+		let error = self.value(body, index, Wants::Value)?;
+		if !error.effects.completes {
+			return Some(error.at(span));
+		}
 		let errors = error.value_type();
 		if !self.types.is_error(errors) {
 			let message = format!(

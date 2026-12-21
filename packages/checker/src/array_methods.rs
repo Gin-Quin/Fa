@@ -71,6 +71,9 @@ impl Change {
 				value.expression
 			})
 			.collect();
+		if !effects.completes {
+			return Value::stopped_operands(arguments, effects, span);
+		}
 		let kind = ExpressionKind::Call {
 			callee: Callee::Builtin(self.builtin()),
 			arguments,
@@ -155,10 +158,13 @@ impl<'tree> Checker<'tree> {
 		let result = if method == Change::Reserve {
 			let mut size = self.integer();
 			size.minimum = Integer::ZERO;
-			let hint = self.operand(body, arguments[0], Wants::Type(Type::Integer(size)))?;
+			let hint = self.value(body, arguments[0], Wants::Type(Type::Integer(size)))?;
 			// The active engines ignore a storage hint but always evaluate its argument.
 			effects = effects.then(hint.effects);
 			statements.push(Statement::Expression(hint.expression));
+			if !effects.completes {
+				return Some(Value::stopped(statements, effects, span));
+			}
 			None
 		} else if method == Change::Clear {
 			let empty = Value::new(ExpressionKind::Array(Vec::new()), value_type, span);
@@ -172,7 +178,12 @@ impl<'tree> Checker<'tree> {
 			let Type::Array(id) = value_type else {
 				unreachable!("array operation")
 			};
-			Some(self.array_call(body, array, id, (method, name), arguments, span)?)
+			let call = self.array_call(body, array, id, (method, name), arguments, span)?;
+			if !call.effects.completes {
+				statements.push(Statement::Expression(call.expression));
+				return Some(Value::stopped(statements, call.effects, span));
+			}
+			Some(call)
 		};
 		if body.invalidated(mark, local, &path, true) {
 			self.error(
@@ -211,19 +222,24 @@ impl<'tree> Checker<'tree> {
 		let item = self.types.item_type(id);
 		let mut args = Vec::new();
 		if matches!(method, Change::Insert | Change::Delete | Change::Take) {
-			let index = self.operand(
+			let index = self.value(
 				body,
 				arguments[0],
 				Wants::Type(Type::Integer(self.integer())),
 			)?;
+			if !index.effects.completes {
+				return Some(index.after(array).at(span));
+			}
 			let length = self.length(array.clone(), array.span());
 			let bounds = Bounds::new(body, length.side(), index.side(), method == Change::Insert);
 			let position = self.checked_position(body, length, index, bounds, name)?;
 			args.push(position);
 		}
 		if matches!(method, Change::Push | Change::Insert) {
-			let value = self.operand(body, *arguments.last()?, Wants::Type(item))?;
-			if let Some(capacity) = id.capacity {
+			let value = self.value(body, *arguments.last()?, Wants::Type(item))?;
+			if value.effects.completes
+				&& let Some(capacity) = id.capacity
+			{
 				return self.inline_push(body, array, capacity, value, span);
 			}
 			args.push(value);

@@ -166,6 +166,14 @@ impl<'tree> Checker<'tree> {
 				});
 				self.caller = caller;
 				let (_, value_type) = checked?;
+				if value_type == Type::Never {
+					self.error(
+						codes::NO_TYPE,
+						format!("This default never produces a value from which to infer the type of `{text}`. Write the field's type explicitly"),
+						self.span(index),
+					);
+					return None;
+				}
 				self.report_unused(&body);
 				value_type
 			}
@@ -187,7 +195,7 @@ impl<'tree> Checker<'tree> {
 		written: Option<Option<Type>>,
 	) -> Option<(Value, Type)> {
 		let wants = written.flatten().map_or(Wants::Value, Wants::Type);
-		let value = self.operand_or_void(body, index, wants)?;
+		let value = self.tail(body, index, wants)?;
 		self.written_twice(written, index, &value);
 		let (subject, example) = (format!("`{name}`"), format!("{name}: Integer? = none"));
 		self.named(value, written, &subject, &example)
@@ -287,6 +295,9 @@ impl<'tree> Checker<'tree> {
 					.given_field(body, member, &mut literal)
 					.map(|(position, value)| literal.give_value(position, value)),
 			};
+			if !literal.effects.completes {
+				return Some(Value::stopped_object(literal.given?, literal.effects, span));
+			}
 			if given.is_none() {
 				literal.given = None;
 			}
@@ -295,6 +306,9 @@ impl<'tree> Checker<'tree> {
 			Some(object) => self.missing_fields(body, object, &mut literal, span)?,
 			None => self.types.add_object(literal.fields),
 		};
+		if !literal.effects.completes {
+			return Some(Value::stopped_object(literal.given?, literal.effects, span));
+		}
 		let kind = ExpressionKind::Object(literal.given?);
 		let value = Value::new(kind, Type::Object(object), span).with(None, literal.effects);
 		Some(match written {
@@ -345,7 +359,18 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		literal: &mut Literal<'tree>,
 	) -> Option<()> {
-		let source = self.operand(body, source, Wants::Value);
+		let source = self.value(body, source, Wants::Value);
+		if source
+			.as_ref()
+			.is_some_and(|value| !value.effects.completes)
+		{
+			let source = source?;
+			literal.give(
+				ObjectPart::Spread(source.expression, Vec::new()),
+				source.effects,
+			);
+			return Some(());
+		}
 		let Some((source, object)) = source.and_then(|source| self.object_of(source, "...")) else {
 			// a source with an error may give any field
 			literal.positions = (0..literal.known().len()).collect();
@@ -451,7 +476,13 @@ impl<'tree> Checker<'tree> {
 				_ => self.given_field(body, member, &mut literal),
 			};
 			match (given, &mut updated) {
-				(Some(field), Some(updated)) => updated.push(field),
+				(Some(field), Some(updated)) => {
+					let stops = !field.1.effects.completes;
+					updated.push(field);
+					if stops {
+						break;
+					}
+				}
 				_ => updated = None,
 			}
 		}
@@ -504,7 +535,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let Some(field) = field.filter(|_| !is_repeated) else {
 			// the value is still checked, for its own errors
-			let _ = self.operand(body, value, Wants::Value);
+			let _ = self.value(body, value, Wants::Value);
 			let (code, message) = match is_repeated {
 				true => (
 					codes::FIELD_GIVEN_TWICE,
@@ -523,7 +554,7 @@ impl<'tree> Checker<'tree> {
 			Some((position, field_type)) => {
 				literal.positions.push(position);
 				let wants = Wants::Type(written.flatten().unwrap_or(field_type));
-				let checked = self.operand(body, value, wants)?;
+				let checked = self.value(body, value, wants)?;
 				let checked = self.typed(body, checked, Wants::Type(field_type), false)?;
 				self.written_twice(written, value, &checked);
 				(position, checked)
@@ -562,6 +593,9 @@ impl<'tree> Checker<'tree> {
 				continue;
 			};
 			literal.give_value(position, value);
+			if !literal.effects.completes {
+				break;
+			}
 		}
 		if missing.is_empty() {
 			return Some(object);
@@ -597,7 +631,7 @@ impl<'tree> Checker<'tree> {
 		let loops = std::mem::take(&mut self.loops);
 		self.loops.rehearsing = loops.rehearsing.or(Some(Rehearsal::Default));
 		let value = self.nested(span, 1, |checker| {
-			body.expanding_default(|body| checker.operand(body, index, Wants::Type(value_type)))
+			body.expanding_default(|body| checker.value(body, index, Wants::Type(value_type)))
 		});
 		self.loops = loops;
 		value
@@ -762,7 +796,7 @@ impl<'tree> Checker<'tree> {
 					rest,
 				)
 			} else {
-				(checker.operand(body, first, Wants::Operand)?, names)
+				(checker.value(body, first, Wants::Operand)?, names)
 			};
 			names.iter().try_fold(value, |value, &name| {
 				checker.step(body, value, Step::Field(name))
@@ -778,7 +812,7 @@ impl<'tree> Checker<'tree> {
 		steps: &[(bool, Step)],
 		span: SourceSpan,
 	) -> Option<Value> {
-		let left = self.operand(body, left, Wants::Operand)?;
+		let left = self.value(body, left, Wants::Operand)?;
 		Some(self.safe_read(body, left, steps)?.at(span))
 	}
 
@@ -792,6 +826,9 @@ impl<'tree> Checker<'tree> {
 		left: Value,
 		steps: &[(bool, Step)],
 	) -> Option<Value> {
+		if !left.effects.completes {
+			return Some(left);
+		}
 		let left = self.optional_operand(
 			left,
 			codes::SAFE_ACCESS_NOT_OPTIONAL,
@@ -822,7 +859,7 @@ impl<'tree> Checker<'tree> {
 				body.rejoin(leaving);
 				let read = read?;
 				let value_type = checker.optional(read.value_type());
-				let effects = test.effects.then(read.effects);
+				let effects = test.effects.then(read.effects.optional());
 				let none = Value::new(ExpressionKind::None, Type::None, span);
 				let kind = ExpressionKind::If {
 					condition: Box::new(test.expression),
@@ -836,6 +873,9 @@ impl<'tree> Checker<'tree> {
 
 	/// One step of a path on a value: the field that a name reads, or an item.
 	fn step(&mut self, body: &mut Body<'tree>, value: Value, step: Step) -> Option<Value> {
+		if !value.effects.completes {
+			return Some(value);
+		}
 		match step {
 			Step::Field(name) => match syntax::view(self.tree, name) {
 				View::Name(name) => self.field(value, name),

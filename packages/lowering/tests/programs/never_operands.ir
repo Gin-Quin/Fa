@@ -1,0 +1,40 @@
+file "never_operands.fa"
+entry %entry
+
+function trace(n: Int53): Int53 {
+	call console.log(n)
+	return n
+}
+
+function earlier(): Int53 {
+	local %0: Int53 = call trace(1)
+	return 2
+}
+
+function otherwise(n: Int53?): Int53 {
+	local %0: Boolean = equal(n, none)
+	local %1: Int53
+	if %0 {
+		return 4
+	} else {
+		%1 = n
+	}
+	return %1
+}
+
+function decide(ready: Boolean): Boolean {
+	local %0: Boolean
+	if ready {
+		%0 = true
+	} else {
+		return false
+	}
+	return %0
+}
+
+function %entry(): Void {
+	local %0: Int53 = call earlier()
+	local %1: Int53 = call otherwise(5)
+	local %2: Boolean = call decide(false)
+	call console.log(%0, %1, %2)
+}

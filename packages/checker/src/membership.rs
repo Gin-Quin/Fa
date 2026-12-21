@@ -56,7 +56,20 @@ impl<'tree> Checker<'tree> {
 			);
 			return self.is_expression(body, value, collection, negated, span);
 		}
-		let (item, values) = self.key_set_operands(body, value, collection, Wants::Value)?;
+		let (item, values) = if syntax::key_set(self.tree, value) {
+			self.key_set_operands(body, value, collection, Wants::Value)?
+		} else {
+			let item = self.value(body, value, Wants::Value)?;
+			if !item.effects.completes {
+				return Some(item.at(span));
+			}
+			let wants =
+				self.key_set_wants(collection, Wants::Type(item.value_type()), Wants::Value);
+			(item, self.value(body, collection, wants)?)
+		};
+		if !values.effects.completes {
+			return Some(values.after(item).at(span));
+		}
 		let test = match values.value_type() {
 			Type::Array(id) => self.array_membership(body, item, values, id, span),
 			kind if self.expected_flags(Wants::Type(kind)).is_some() => {

@@ -59,14 +59,12 @@ impl<'tree> Checker<'tree> {
 			let checked = match expected {
 				Some(tuple) => {
 					let item_type = self.types.fields(tuple)[position].value_type;
-					let value = self.operand(body, item, Wants::Type(item_type));
+					let value = self.value(body, item, Wants::Type(item_type));
 					value.map(|value| (value, item_type))
 				}
-				None => self
-					.operand_or_void(body, item, Wants::Value)
-					.and_then(|value| {
-						self.named(value, None, "this item", "Tuple<Integer?, String>")
-					}),
+				None => self.tail(body, item, Wants::Value).and_then(|value| {
+					self.named(value, None, "this item", "Tuple<Integer?, String>")
+				}),
 			};
 			match (checked, &mut given) {
 				(Some((value, value_type)), Some(given)) => {
@@ -75,6 +73,9 @@ impl<'tree> Checker<'tree> {
 					fields.push(Field::new(position.to_string(), value_type));
 				}
 				_ => given = None,
+			}
+			if !effects.completes {
+				return Some(Value::stopped_object(given?, effects, span));
 			}
 		}
 		let kind = ExpressionKind::Object(given?);
@@ -120,7 +121,7 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let value = self.operand(body, target, Wants::Operand)?;
+		let value = self.value(body, target, Wants::Operand)?;
 		self.item_of(body, value, index, span, false)
 	}
 
@@ -133,6 +134,9 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		writing: bool,
 	) -> Option<Value> {
+		if !value.effects.completes {
+			return Some(value.at(span));
+		}
 		let value = self.present(value, "[…]")?;
 		let id = match value.value_type() {
 			Type::Array(_) | Type::String => {

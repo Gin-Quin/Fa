@@ -18,7 +18,10 @@ impl<'tree> Checker<'tree> {
 		operand: usize,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let operand = self.operand(body, operand, Wants::Value)?;
+		let operand = self.value(body, operand, Wants::Value)?;
+		if !operand.effects.completes {
+			return Some(operand.at(span));
+		}
 		let operand = self.present(operand, "not")?;
 		let operand = self.as_boolean(operand)?;
 		Some(Self::negation(operand).at(span))
@@ -26,6 +29,9 @@ impl<'tree> Checker<'tree> {
 
 	/// The negation of a Boolean: `not (a == b)` is `a != b`, and `not (a != b)` is `a == b`.
 	pub fn negation(operand: Value) -> Value {
+		if !operand.effects.completes {
+			return operand;
+		}
 		let condition = Condition::Not(Box::new(operand.condition()));
 		let span = operand.span();
 		let mut expression = operand.expression;
@@ -92,10 +98,14 @@ impl<'tree> Checker<'tree> {
 				body.split(previous, goes_on_when, &mut leaving);
 			}
 			let value = read(self, body, operand);
+			let stops = value.as_ref().is_some_and(|value| !value.effects.completes);
 			previous = value.as_ref().map(Value::condition);
 			match (value, &mut values) {
 				(Some(value), Some(values)) => values.push(value),
 				_ => values = None,
+			}
+			if stops {
+				break;
 			}
 		}
 		body.rejoin(leaving);
@@ -103,6 +113,9 @@ impl<'tree> Checker<'tree> {
 		let first = values.next()?;
 		Some(values.fold(first, |left, right| {
 			let span = SourceSpan::new(left.span().start, right.span().end);
+			if !right.effects.completes {
+				return Self::leaving_test(left, right, goes_on_when, span);
+			}
 			let effects = left.effects.then(right.effects);
 			let condition = (Box::new(left.condition()), Box::new(right.condition()));
 			let (left, right) = (Box::new(left.expression), Box::new(right.expression));
@@ -122,6 +135,21 @@ impl<'tree> Checker<'tree> {
 		}))
 	}
 
+	/// The test completes only by skipping its right side. Keep that fact for
+	/// the value of the test as well as for the operands that follow.
+	pub fn leaving_test(left: Value, right: Value, goes_on_when: bool, span: SourceSpan) -> Value {
+		let constant = Value::boolean(!goes_on_when, span);
+		let interval = constant.interval;
+		let (yes, no) = if goes_on_when {
+			(right, constant)
+		} else {
+			(constant, right)
+		};
+		let mut result = Value::choice(left, yes, no, Type::Boolean, span);
+		result.interval = interval;
+		result
+	}
+
 	/// `a ?? b ?? c`, folded from the left: each `??` after the first nests one level deeper. The
 	/// type expected goes to the right sides, and its optional to the left ones.
 	pub fn fallback(
@@ -136,8 +164,11 @@ impl<'tree> Checker<'tree> {
 			_ => (Wants::Value, Wants::Value),
 		};
 		self.nested(span, operands.len() - 2, |checker| {
-			let mut value = checker.operand(body, operands[0], left_wants);
+			let mut value = checker.value(body, operands[0], left_wants);
 			for (position, &operand) in operands.iter().enumerate().skip(1) {
+				if value.as_ref().is_some_and(|value| !value.effects.completes) {
+					break;
+				}
 				let right_wants = if position + 1 == operands.len() {
 					wants
 				} else {
@@ -173,7 +204,7 @@ impl<'tree> Checker<'tree> {
 		{
 			body.split(&left.holds(self, union, Type::None), true, &mut leaving);
 		}
-		let right = self.operand(body, right, wants);
+		let right = self.value(body, right, wants);
 		body.rejoin(leaving);
 		let (left, right) = (left?, right?);
 		let inner = self.without_none(left.value_type())?;
@@ -186,7 +217,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let joined = self.join(left_way, Way::of_value(&right), wants)?;
 		let span = SourceSpan::new(left.span().start, right.span().end);
-		let effects = left.effects.then(right.effects);
+		let effects = left.effects.then(right.effects.optional());
 		let kind = ExpressionKind::Fallback {
 			left: Box::new(left.expression),
 			right: Box::new(right.expression),
@@ -215,8 +246,12 @@ impl<'tree> Checker<'tree> {
 
 	/// An expression that must be a `Boolean`.
 	pub fn boolean(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
-		let value = self.operand(body, index, Wants::Value)?;
-		self.as_boolean(value)
+		let value = self.value(body, index, Wants::Value)?;
+		if value.effects.completes {
+			self.as_boolean(value)
+		} else {
+			Some(value)
+		}
 	}
 
 	fn as_boolean(&mut self, value: Value) -> Option<Value> {
@@ -262,6 +297,9 @@ impl<'tree> Checker<'tree> {
 		let Some(condition) = condition else {
 			return (None, body.facts.clone(), body.facts.clone());
 		};
+		if !condition.effects.completes {
+			return (Some(condition), body.facts.clone(), body.facts.clone());
+		}
 		let (when_true, when_false) = body.facts.outcomes(&condition.condition());
 		let decided = match (when_true.is_reached(), when_false.is_reached()) {
 			_ if context == ConditionOf::When || !body.facts.is_reached() => None,

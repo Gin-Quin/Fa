@@ -1,0 +1,64 @@
+type Failure = Errors { Bad }
+function fail = (): Never throws Failure => {
+	console.log("fail")
+	throw Failure.Bad
+}
+function trace = (n: Integer): Integer => {
+	console.log(n)
+	n
+}
+function sum = (): Integer throws Failure => {
+	return try trace(1) + fail() + trace(2)
+}
+console.log(sum() catch _error => -1)
+-- prints: 1
+-- prints: fail
+-- prints: -1
+
+function forwarded = (): Never throws Failure => {
+	return try fail()
+}
+console.log(forwarded() catch _error => 42)
+-- prints: fail
+-- prints: 42
+
+function argument = (): Integer => {
+	console.log(trace(3), return 4, trace(5))
+}
+console.log(argument())
+-- prints: 3
+-- prints: 4
+
+function named = (a: Integer, b: Integer = trace(8), c: Integer = trace(9)) => a + b + c
+function supplied = (): Integer => named(c = trace(6), a = return 7)
+console.log(supplied())
+-- prints: 6
+-- prints: 7
+
+function leave = () => {
+	trace(10) + return
+	console.log("unreachable") -- warning: W-DO-2
+}
+leave()
+-- prints: 10
+
+function store = (): Integer => {
+	let result = trace(11) + return 12
+	result -- warning: W-DO-2
+}
+console.log(store())
+-- prints: 11
+-- prints: 12
+
+function missing = (n: Integer? = try fail()): Integer throws Failure => {
+	console.log("called")
+	n ?? 0
+}
+function beforeDefault = (): Integer throws Failure => {
+	let x = try missing()
+	x -- warning: W-DO-2
+}
+console.log(beforeDefault() catch _error => -2, missing(13) catch _error => -3)
+-- prints: fail
+-- prints: called
+-- prints: -2 13

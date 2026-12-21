@@ -217,6 +217,9 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		read: impl FnOnce(&Self, Value, Value, SourceSpan) -> Value,
 	) -> Option<Value> {
+		if !index.effects.completes {
+			return Some(index.after(sequence).at(span));
+		}
 		let length = self.length(sequence.clone(), sequence.span());
 		let bounds = Bounds::new(body, length.side(), index.side(), false);
 		if operation.is_some() && !bounds.needs_length(&index) {

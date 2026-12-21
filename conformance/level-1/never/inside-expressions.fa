@@ -1,0 +1,47 @@
+function trace = (n: Integer): Integer => {
+	console.log(n)
+	n
+}
+function array = (): Integer => [trace(1), return 2, trace(99)]
+function tuple = (): Integer => (trace(3), (return 4), trace(99))
+function object = (): Integer => {
+	let x = { a = trace(5), b = return 6, c = trace(99) }
+}
+function template = (): Integer => "{trace(7)} {return 8} {trace(99)}"
+console.log(array(), tuple(), object(), template())
+-- prints: 1
+-- prints: 3
+-- prints: 5
+-- prints: 7
+-- prints: 2 4 6 8
+
+function set = (): Integer => {
+	mutable n = 0
+	n += trace(9) + return 10
+}
+function index = (): Integer => [trace(11)][return 12]
+function pair = (): Integer => trace(13) < return 14
+function chain = (x: Integer): Boolean => trace(x) < trace(16) < return true
+console.log(set(), index(), pair(), chain(15), chain(17))
+-- prints: 9
+-- prints: 11
+-- prints: 13
+-- prints: 15
+-- prints: 16
+-- prints: 17
+-- prints: 16
+-- prints: 10 12 14 true false
+
+function test = (): Integer => {
+	if (return 18) { console.log(99) }
+}
+function check = (): Integer => {
+	assert (return 19)
+}
+function convert = (): Integer => Integer(return 20)
+function noRead = (): Integer => (return 21).length
+function subject = (): Integer => (return 22) is none
+function bounds = (): Integer => trace(23)..(return 24)
+console.log(test(), check(), convert(), noRead(), subject(), bounds())
+-- prints: 23
+-- prints: 18 19 20 21 22 24

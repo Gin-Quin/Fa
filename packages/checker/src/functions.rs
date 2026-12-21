@@ -592,16 +592,23 @@ impl<'tree> Checker<'tree> {
 			});
 		}
 		let (values, effects) = self.arguments(body, arguments, &parameters, callee);
-		let called = match callee? {
+		let callee = callee?;
+		if let Callee::Function(_) = callee {
+			let names = parameters.iter().map(|&(name, _)| name);
+			self.argument_count(function_name?, span, arguments, names)?;
+		}
+		if !effects.completes {
+			let prefix = values?.into_iter().map(|value| value.expression);
+			return Some(Value::stopped_operands(prefix, effects, span));
+		}
+		let called = match callee {
 			Callee::Builtin(_) => Some((Type::Void, CallFact::Result(None))),
 			Callee::Function(function) => {
-				let names = parameters.iter().map(|&(name, _)| name);
-				self.argument_count(function_name?, span, arguments, names)?;
 				self.function_call(function, span, body, values.as_deref())
 			}
 		};
 		let kind = ExpressionKind::Call {
-			callee: callee?,
+			callee,
 			arguments: values?.into_iter().map(|value| value.expression).collect(),
 		};
 		let (value_type, result) = called?;
@@ -630,6 +637,9 @@ impl<'tree> Checker<'tree> {
 				(Some(value), Some(values)) => {
 					effects = effects.then(value.effects);
 					values.push(value);
+					if !effects.completes {
+						break;
+					}
 				}
 				_ => values = None,
 			}
@@ -655,6 +665,9 @@ impl<'tree> Checker<'tree> {
 		};
 		self.argument_count(&name, span, arguments, ["value"].into_iter())?;
 		let value = self.argument(body, arguments[0], wants, None)?;
+		if !value.effects.completes {
+			return Some(value.at(span));
+		}
 		if let Type::Tagged(id) = destination {
 			return Some(Value::tag(id, Some(value), span));
 		}
@@ -704,7 +717,7 @@ impl<'tree> Checker<'tree> {
 			self.later(later("a named argument", 2), span);
 			return None;
 		}
-		let value = self.operand(body, argument, wants)?;
+		let value = self.value(body, argument, wants)?;
 		if matches!(callee, Some(Callee::Builtin(_))) && value.value_type() == Type::Void {
 			self.error(
 				codes::PRINT_VOID,
@@ -836,14 +849,14 @@ impl<'tree> Checker<'tree> {
 		Some(())
 	}
 
-	/// Read the body if needed, then apply the signature to the arguments.
-	fn function_call(
+	/// Once defaults begin, their errors are covered by the same signature
+	/// as the body of the function.
+	fn call_errors(
 		&mut self,
 		function: FunctionId,
 		span: SourceSpan,
 		body: &mut Body<'tree>,
-		values: Option<&[Value]>,
-	) -> Option<(Type, CallFact)> {
+	) -> Option<()> {
 		let entry = self.functions.get(function.0 as usize)?;
 		let name = entry.name;
 		if (entry.is_inferred || entry.is_predicate || entry.infers_errors()) && !entry.is_checked {
@@ -865,6 +878,18 @@ impl<'tree> Checker<'tree> {
 			ResultState::Known(errors) => self.fails(body, errors, Some(name), span)?,
 			ResultState::Unread(_) | ResultState::Failed => return None,
 		}
+		Some(())
+	}
+
+	/// Read the body if needed, then apply the signature to the arguments.
+	fn function_call(
+		&mut self,
+		function: FunctionId,
+		span: SourceSpan,
+		body: &mut Body<'tree>,
+		values: Option<&[Value]>,
+	) -> Option<(Type, CallFact)> {
+		self.call_errors(function, span, body)?;
 		let fact = self.call_clauses(function, body, values?, span)?;
 		// an inferred result still pending is on a cycle of calls: its call stays silent, and
 		// the function gets `EFF020` at the end

@@ -1,0 +1,52 @@
+function read = (x: Integer?): Integer? => {
+	console.log(x)
+	x
+}
+function found = (x: Integer?): Integer => {
+	let n = read(x) ?? return 40
+	n + 1
+}
+console.log(found(none), found(1))
+-- prints: none
+-- prints: 1
+-- prints: 40 2
+
+function testAnd = (ready: Boolean): Integer => {
+	let answer = ready and return 3
+	console.log(answer)
+	4
+}
+function testOr = (ready: Boolean): Integer => {
+	let answer = ready or return 5
+	console.log(answer)
+	6
+}
+console.log(testAnd(true), testAnd(false), testOr(true), testOr(false))
+-- prints: false
+-- prints: true
+-- prints: 3 4 6 5
+
+function choose = (x: Integer?): Integer => {
+	let y = loop {
+		let n = x ?? break 7
+		break n
+	}
+	y
+}
+console.log(choose(none), choose(8))
+-- prints: 7 8
+
+function next = () => {
+	for i in 0..3 {
+		i == 1 and continue
+		console.log(i)
+	}
+}
+next()
+-- prints: 0
+-- prints: 2
+
+type Missing = Errors { NotFound }
+function required = (x: Integer?): Integer throws Missing => x ?? throw Missing.NotFound
+console.log(required(9) catch _error => -1, required(none) catch _error => -1)
+-- prints: 9 -1

@@ -1,0 +1,15 @@
+predicate isPosition = (samples: Array<Integer>, i: Integer) =>
+	i >= 0 and i < samples.length
+
+function sampleAt = (samples: Array<Integer>, i: Integer): Integer
+	where isPosition(samples, i)
+=> samples[i]
+
+function readSample = (samples: Array<Integer>, i: Integer): Integer? => {
+	if not isPosition(samples, i) {
+		return none
+	}
+	sampleAt(samples, i)
+}
+
+console.log(readSample([4, 8], 1), readSample([4], 1), readSample([], -1))

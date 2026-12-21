@@ -204,7 +204,9 @@ impl<'tree> Checker<'tree> {
 					self.bind_argument(body, expected, value, &mut statements)?
 				}
 			};
-			let value = self.local_value(body, local, span)?;
+			// Preserve the caller's spelling when a clause refers to this
+			// argument after the temporaries have been reordered.
+			let value = self.local_value(body, local, body.local(local)?.name_span)?;
 			if Interval::of_type(expected).is_some() {
 				sides.push(value.saved(self, &mut body.facts, expected));
 			}

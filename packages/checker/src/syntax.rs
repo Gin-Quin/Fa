@@ -790,6 +790,7 @@ pub fn refused_in_contract<'signature>(
 	tree: &TypedSyntaxTree,
 	body: &Body,
 	index: usize,
+	integer_constant: impl Fn(usize, &str) -> bool,
 	predicate_parameters: impl Fn(&str) -> Option<&'signature [LocalState<'signature>]>,
 ) -> Option<SourceSpan> {
 	let expression = |index| node(tree, ungrouped(tree, index));
@@ -804,8 +805,12 @@ pub fn refused_in_contract<'signature>(
 			return false;
 		};
 		match (expression(left), expression(right)) {
-			(Node::Identifier { .. } | Node::Integer(_), Node::Integer(_)) => true,
-			(Node::Integer(_), Node::Identifier { .. }) => addition,
+			// Both operands are visited below to check member access.
+			(
+				Node::Identifier { .. } | Node::Access { .. } | Node::Integer(_),
+				Node::Integer(_),
+			) => true,
+			(Node::Integer(_), Node::Identifier { .. } | Node::Access { .. }) => addition,
 			_ => false,
 		}
 	};
@@ -827,8 +832,13 @@ pub fn refused_in_contract<'signature>(
 			Node::Access { operands }
 				if let &[base, field] = operands.as_slice()
 					&& let Node::Identifier { name } = expression(base)
-					&& matches!(parameter_type(*name), Some(Type::Array(_) | Type::String))
-					&& matches!(expression(field), Node::Identifier { name } if tree.name(*name) == "length") => {}
+					&& let Node::Identifier { name: field } = expression(field)
+					&& (integer_constant(base, tree.name(*field))
+						|| (tree.name(*field) == "length"
+							&& matches!(
+								parameter_type(*name),
+								Some(Type::Array(_) | Type::String)
+							))) => {}
 			Node::Integer(_) | Node::Boolean(_) => {}
 			Node::FunctionCall {
 				function,
@@ -986,7 +996,7 @@ pub fn parameter(tree: &TypedSyntaxTree, index: usize) -> Parameter {
 	}
 }
 
-const CONTRACT_CLAUSE: &str = "a contract clause (`where`, `ensures`)";
+const CONTRACT_CLAUSE: &str = "a contract on a function value";
 
 /// The construct of a node that level 0 does not accept.
 fn later_construct(node: &Node) -> Later {
@@ -999,7 +1009,7 @@ fn later_construct(node: &Node) -> Later {
 		Node::Try { .. } => later("`try`", 1),
 		Node::Throw { .. } => later("`throw`", 1),
 		Node::Catch { .. } => later("`catch`", 1),
-		Node::ContractClause { .. } => later(CONTRACT_CLAUSE, 1),
+		Node::ContractClause { .. } => later(CONTRACT_CLAUSE, 2),
 		Node::Predicate { .. } => later("an exported predicate", 2),
 		Node::Throws { .. } => later("`throws`", 1),
 		Node::Union { .. } => later("a union", 1),
@@ -1008,7 +1018,7 @@ fn later_construct(node: &Node) -> Later {
 		Node::Assignment { .. } => later("a member declaration", 1),
 		Node::GenericApplication { .. } => later("a generic application `<…>`", 2),
 		Node::ArrowFunction { signature, .. } if !signature.clauses.is_empty() => {
-			later(CONTRACT_CLAUSE, 1)
+			later(CONTRACT_CLAUSE, 2)
 		}
 		Node::ArrowFunction { .. } => later("a lambda", 2),
 		Node::Compose { .. } => later("`then`", 2),

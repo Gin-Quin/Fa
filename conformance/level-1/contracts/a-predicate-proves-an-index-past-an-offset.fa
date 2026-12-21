@@ -1,0 +1,16 @@
+predicate hasNext = (items: Array<Integer>, i: Integer) =>
+	i >= 0 and i < items.length - 1
+
+function following = (items: Array<Integer>, i: Integer): Integer
+	where hasNext(items, i)
+=> items[i + 1]
+
+function after = (values: Array<Integer>, index: Integer): Integer? => {
+	if not hasNext(values, index) {
+		return none
+	}
+	following(values, index)
+}
+
+console.log(after([4, 8], 0), after([4], 0), after([], -1))
+-- prints: 8 none none

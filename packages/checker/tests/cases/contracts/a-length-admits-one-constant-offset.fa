@@ -1,0 +1,11 @@
+predicate hasPair = (text: String, i: Integer) =>
+	i >= 0 and i < text.length - 1
+
+predicate tooMany = (text: String, i: Integer) =>
+	i < text.length - 1 - 1 -- error: E-CONTRACT-2
+
+predicate invalid = (text: String, i: Integer) =>
+	i < text.capacity - 1 -- error: E-CONTRACT-2
+
+predicate floatBound = (i: Integer) => i < Float.maxValue -- error: E-CONTRACT-2
+predicate notConstant = (i: Integer) => i < Integer.floor -- error: E-CONTRACT-2

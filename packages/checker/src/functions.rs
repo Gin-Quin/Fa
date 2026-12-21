@@ -919,18 +919,22 @@ impl<'tree> Checker<'tree> {
 		let is_code = matches!(body.offsets, OffsetRule::Checked);
 		let facts = &mut body.facts;
 		// Only parameters with an interval receive values in the signature's facts.
-		let parameters = signature.parameters().iter();
-		let mut sides: Vec<_> = values
+		let inputs = values
 			.iter()
-			.zip(parameters)
+			.zip(signature.parameters())
 			.filter_map(|(value, parameter)| {
 				let parameter = parameter.value_type?;
 				Interval::of_type(parameter)?;
-				Some(if parameter == Type::Boolean && !is_code {
+				Some((value, parameter))
+			});
+		let mut sides: Vec<_> = inputs
+			.clone()
+			.map(|(value, parameter)| {
+				if parameter == Type::Boolean && !is_code {
 					value.side()
 				} else {
 					value.saved(self, facts, parameter)
-				})
+				}
 			})
 			.collect();
 		if entry.is_predicate {
@@ -948,7 +952,9 @@ impl<'tree> Checker<'tree> {
 		let failures: Vec<_> = signature
 			.preconditions
 			.iter()
-			.filter_map(|clause| clause.failure(self.tree, facts, &sides))
+			.filter_map(|clause| {
+				clause.failure(self.tree, facts, &sides, |i| inputs.clone().nth(i))
+			})
 			.collect();
 		if !failures.is_empty() {
 			self.report(failures, name, ConditionOf::Where, span);

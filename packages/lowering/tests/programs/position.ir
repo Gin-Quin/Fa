@@ -1,0 +1,35 @@
+file "position.fa"
+entry %entry
+
+function isPosition(samples: Array<Int53>, i: Int53): Boolean {
+	local %0: Boolean = greater_or_equal(i, 0)
+	if %0 {
+		local %1: Int53 = length(samples)
+		%0 = less(i, %1)
+	}
+	return %0
+}
+
+function sampleAt(samples: Array<Int53>, i: Int53): Int53 {
+	return samples[i]
+}
+
+function readSample(samples: Array<Int53>, i: Int53): Int53? {
+	local %0: Boolean = call isPosition(samples, i)
+	local %1: Boolean = not(%0)
+	if %1 {
+		return none
+	}
+	local %2: Int53 = call sampleAt(samples, i)
+	return %2
+}
+
+function %entry(): Void {
+	local %0: Array<Int53> = array(4, 8)
+	local %1: Int53? = call readSample(%0, 1)
+	local %2: Array<Int53> = array(4)
+	local %3: Int53? = call readSample(%2, 1)
+	local %4: Array<Int53> = array()
+	local %5: Int53? = call readSample(%4, -1)
+	call console.log(%1, %3, %5)
+}

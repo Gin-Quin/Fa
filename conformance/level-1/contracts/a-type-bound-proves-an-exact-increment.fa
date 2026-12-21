@@ -1,0 +1,9 @@
+function increment = (n: Integer<min = 0>): Integer
+	where n < Integer.maxValue
+	ensures result >= 1
+=> n + 1
+
+predicate hasPrevious = (n: Int128) => n > Int128.minValue
+
+console.log(increment(0), hasPrevious(Int128.minValue), hasPrevious(0))
+-- prints: 1 false true

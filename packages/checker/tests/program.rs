@@ -599,6 +599,42 @@ fn a_failed_precondition_quotes_the_clause_and_points_at_the_call() {
 }
 
 #[test]
+fn a_predicate_precondition_names_the_missing_bound_in_the_callers_terms() {
+	let (text, message) = pointed_text(
+		"predicate isPosition = (items: Array<Integer>, i: Integer) => i >= 0 and i < items.length
+function read = (items: Array<Integer>, i: Integer): Integer where isPosition(items, i) => items[i]
+function get = (values: Array<Integer>, index: Integer): Integer? => {
+	if index < 0 { return none }
+	read(values, index)
+}
+",
+	);
+	assert_eq!(text, "read(values, index)");
+	assert!(message.contains("where isPosition(items, i)"), "{message}");
+	assert!(message.contains("`index < values.length`"), "{message}");
+}
+
+#[test]
+fn the_missing_bound_follows_named_arguments_and_keeps_offsets() {
+	let (_, message) = pointed_text(
+		"predicate hasNext = (items: Array<Integer>, i: Integer) => i >= 0 and i < items.length - 1
+function read = (items: Array<Integer>, i: Integer): Integer where hasNext(items, i) => items[i + 1]
+function get = (values: Array<Integer>, index: Integer): Integer? => {
+	if index < 0 { return none }
+	read(i = index, items = values)
+}
+",
+	);
+	assert!(message.contains("`index < values.length - 1`"), "{message}");
+}
+
+#[test]
+fn clauses_on_function_types_wait_for_function_values() {
+	let (_, message) = pointed_text("type Positive = (n: Integer) => Integer where n > 0\n");
+	assert!(message.contains("level 2"), "{message}");
+}
+
+#[test]
 fn a_failed_guarantee_quotes_the_clause_and_points_at_the_return() {
 	let signature = "function natural = (_i: Integer): Integer ensures result >= 0 =>";
 	let (text, message) = pointed_text(&format!("{signature} _i\n"));

@@ -73,6 +73,16 @@ impl<'tree> Checker<'tree> {
 		conversion_type(text, self.target)
 	}
 
+	/// A contract can use the same integer constants as executable code.
+	pub fn integer_constant(&self, body: &Body, index: usize, name: &str) -> bool {
+		self.builtin_type(body, index).is_some_and(|receiver| {
+			matches!(
+				member_of(receiver, true, name),
+				Some(BuiltinMember::Integer(_))
+			)
+		})
+	}
+
 	/// The receiver and the name of a callee `receiver.name` other than `console.log`.
 	pub fn method(&self, callee: usize) -> Option<&'tree [usize]> {
 		let View::Access(operands) = syntax::view(self.tree, callee) else {

@@ -27,6 +27,11 @@ pub struct Origin {
 }
 
 impl Origin {
+	/// In a signature, the index among parameters with a side and its exact offset.
+	pub fn parameter(self) -> (usize, Integer) {
+		(self.value, self.offset)
+	}
+
 	pub fn plus(self, constant: impl Into<Integer>) -> Self {
 		Self {
 			offset: self.offset + constant.into(),

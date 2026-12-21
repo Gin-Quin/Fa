@@ -7,12 +7,12 @@
 use fa_parser::{SourceSpan, TypedSyntaxTree};
 
 use crate::check::Checker;
-use crate::checked::LocalId;
+use crate::checked::{ExpressionKind, Integer, LocalId, Type};
 use crate::codes;
 use crate::facts::{Condition, Facts, Proof, Side};
 use crate::scopes::{Body, OffsetRule};
 use crate::syntax;
-use crate::values::ConditionOf;
+use crate::values::{ConditionOf, Value};
 
 pub struct Clause {
 	condition: Condition,
@@ -23,20 +23,27 @@ pub struct Clause {
 pub struct Failure {
 	clause: String,
 	is_false: bool,
+	missing: Option<String>,
 }
 
 impl<'tree> Checker<'tree> {
 	/// Clauses and predicates admit the same expressions, including direct predicate calls.
 	pub fn validate_condition(&mut self, body: &Body, index: usize) -> Option<()> {
-		let refused = syntax::refused_in_contract(self.tree, body, index, |name| {
-			let function = self.function_named(name)?;
-			let entry = &self.functions[function.0 as usize];
-			(entry.is_predicate && body.lookup(name).is_none()).then(|| entry.parameters())
-		});
+		let refused = syntax::refused_in_contract(
+			self.tree,
+			body,
+			index,
+			|base, field| self.integer_constant(body, base, field),
+			|name| {
+				let function = self.function_named(name)?;
+				let entry = &self.functions[function.0 as usize];
+				(entry.is_predicate && body.lookup(name).is_none()).then(|| entry.parameters())
+			},
+		);
 		if let Some(span) = refused {
 			self.error(
 				codes::INVALID_CLAUSE,
-				"A clause or predicate accepts integers, Booleans, comparisons, predicate calls, `not`, `and`, `or` and one constant offset per term. Test an optional against `none` or pass it to an optional predicate parameter",
+				"A clause or predicate accepts integers, collection lengths, Booleans, comparisons, predicate calls, `not`, `and`, `or` and one constant offset per term. Test an optional against `none` or pass it to an optional predicate parameter",
 				span,
 			);
 			return None;
@@ -84,7 +91,7 @@ impl<'tree> Checker<'tree> {
 			.collect();
 		let failures = guarantees
 			.iter()
-			.filter_map(|clause| clause.failure(self.tree, &body.facts, &sides))
+			.filter_map(|clause| clause.failure(self.tree, &body.facts, &sides, |_| None))
 			.collect();
 		self.report(failures, name, ConditionOf::Ensures, span);
 	}
@@ -112,10 +119,19 @@ impl<'tree> Checker<'tree> {
 				"test it first, `assert` it, or declare the same `where`",
 			),
 		};
-		for Failure { clause, is_false } in failures {
+		for Failure {
+			clause,
+			is_false,
+			missing,
+		} in failures
+		{
 			let message = if is_false {
 				format!(
 					"This {place} breaks `{clause}`, which `{name}` {role}: it is always false here"
+				)
+			} else if let Some(bound) = missing {
+				format!(
+					"This call does not prove `{clause}`, which `{name}` asks for. Check `{bound}` before this call"
 				)
 			} else {
 				format!("This {place} does not prove `{clause}`, which `{name}` {role}: {advice}")
@@ -128,11 +144,12 @@ impl<'tree> Checker<'tree> {
 impl Clause {
 	/// Why the facts do not prove the clause, with `arguments` in place of the values of the
 	/// signature, or `None` when they never reach its false outcome.
-	pub fn failure(
+	pub fn failure<'a>(
 		&self,
 		tree: &TypedSyntaxTree,
 		facts: &Facts,
 		arguments: &[Side],
+		input: impl Fn(usize) -> Option<(&'a Value, Type)>,
 	) -> Option<Failure> {
 		if !facts.is_reached() {
 			return None;
@@ -148,6 +165,27 @@ impl Clause {
 		Some(Failure {
 			clause: text.lines().map(str::trim).collect::<Vec<_>>().join(" "),
 			is_false: proof == Proof::Never,
+			missing: if proof == Proof::Unknown && matches!(self.condition, Condition::And(..)) {
+				missing_bound(&self.condition, facts, arguments, &|i| {
+					let (value, parameter) = input(i)?;
+					let ExpressionKind::Local(_) = value.expression.kind else {
+						return None;
+					};
+					let span = value.span();
+					let name = tree.source.get(span.start..span.end)?;
+					// A temporary for a default can have the span of the whole call.
+					if !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+						return None;
+					}
+					match parameter {
+						Type::Array(_) | Type::String => Some(format!("{name}.length")),
+						Type::Integer(_) => Some(name.to_string()),
+						_ => None,
+					}
+				})
+			} else {
+				None
+			},
 		})
 	}
 
@@ -156,4 +194,47 @@ impl Clause {
 	pub fn learned(&self, facts: &Facts, arguments: &[Side]) -> Facts {
 		facts.outcomes(&self.condition.substitute(arguments)).0
 	}
+}
+
+/// A conjunct is necessary on its own. Never suggest one arm of a disjunction
+/// or expose the internal integer encoding of an optional or a Boolean.
+fn missing_bound(
+	condition: &Condition,
+	facts: &Facts,
+	arguments: &[Side],
+	name: &impl Fn(usize) -> Option<String>,
+) -> Option<String> {
+	let bound = match condition {
+		Condition::And(left, right) => {
+			return missing_bound(left, facts, arguments, name)
+				.or_else(|| missing_bound(right, facts, arguments, name));
+		}
+		Condition::Bound(bound) => bound,
+		_ => return None,
+	};
+	if facts.prove_condition(&condition.substitute(arguments)) != Proof::Unknown {
+		return None;
+	}
+	let term = |side: Side| {
+		let Some(origin) = side.origin else {
+			return (side.interval.minimum == side.interval.maximum)
+				.then(|| side.interval.minimum.to_string());
+		};
+		let (index, offset) = origin.parameter();
+		let mut text = name(index)?;
+		if offset > Integer::ZERO {
+			text.push_str(&format!(" + {offset}"));
+		} else if offset < Integer::ZERO {
+			text.push_str(&format!(" - {}", -offset));
+		}
+		Some(text)
+	};
+	let op = if bound.maximum == -Integer::ONE {
+		"<"
+	} else if bound.maximum == Integer::ZERO {
+		"<="
+	} else {
+		return None;
+	};
+	Some(format!("{} {op} {}", term(bound.left)?, term(bound.right)?))
 }

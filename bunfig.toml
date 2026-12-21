@@ -13,5 +13,7 @@ ignorePatterns = [
 	"*.toml",
 	"/documentation/",
 	"/packages/codebase-parser/",
+	# The JavaScript emitter compares these generated outputs byte for byte.
+	"/packages/codegen-js/tests/programs/",
 	"/packages/parser/",
 ]

@@ -147,6 +147,7 @@ fn value_operands<'program>(value: &'program Value, operands: &mut Vec<&'program
 			operands.push(operand)
 		}
 		Value::Binary { left, right, .. } => operands.extend([left, right]),
+		Value::Slice(parts) => operands.extend(parts.iter()),
 		Value::Tag(_, data) => operands.extend(data),
 		Value::Array(fields) | Value::Record(fields) => operands.extend(fields),
 		Value::Call(call) => operands.extend(&call.arguments),

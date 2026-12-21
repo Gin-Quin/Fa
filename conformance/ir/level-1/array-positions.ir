@@ -1,0 +1,35 @@
+-- prints: [1, 3, 5]
+-- prints: [1, 2, 3, 5]
+-- prints: [1, 2, 3, 5, 6]
+-- prints: [2, 3, 5, 6]
+-- prints: [2, 5, 6]
+-- prints: [2, 5]
+-- prints: 1 [2, 3, 5, 6]
+-- prints: 3 [2, 5, 6]
+-- prints: 6 [2, 5]
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(3, 5)
+	call array.insert(items, 0, 1)
+	call console.log(items)
+	call array.insert(items, 1, 2)
+	call console.log(items)
+	local end: Int53 = length(items)
+	call array.insert(items, end, 6)
+	call console.log(items)
+	local copy: Array<Int53> = items
+	call array.delete(items, 0)
+	call console.log(items)
+	call array.delete(items, 1)
+	call console.log(items)
+	call array.delete(items, 2)
+	call console.log(items)
+	local first: Int8 = call array.take(copy, 0)
+	call console.log(first, copy)
+	local middle: Int53? = call array.take(copy, 1)
+	call console.log(middle, copy)
+	local last: Int53 = call array.take(copy, 2)
+	call console.log(last, copy)
+}

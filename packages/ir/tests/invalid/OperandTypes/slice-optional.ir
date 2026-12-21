@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(1, 2)
+	local maybe: Array<Int53>? = items
+	local x: Array<Int53> = slice(maybe, 0, 1)
+}

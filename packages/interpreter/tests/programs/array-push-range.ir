@@ -1,0 +1,10 @@
+-- exit: 70
+-- stderr: internal error: 128 is outside Int8 (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int8> = array()
+	local x: Int53 = 128
+	call array.push(items, x)
+}

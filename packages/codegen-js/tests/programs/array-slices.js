@@ -1,0 +1,18 @@
+const items = [1, 2, 3, 4];
+const end = items.length;
+const all = items.slice(0, end);
+const prefix = items.slice(0, 0);
+const suffix = items.slice(end, end);
+const middle = items.slice(1, 3);
+console.log(`[${all.join(", ")}]`, `[${prefix.join(", ")}]`, `[${suffix.join(", ")}]`, `[${middle.join(", ")}]`);
+items[1] = 9;
+middle.push(5);
+console.log(`[${items.join(", ")}]`, `[${all.join(", ")}]`, `[${middle.join(", ")}]`);
+const point = {x: 1};
+const points = [{...point}];
+const selected = points.slice(0, 1).map(item => ({...item}));
+const snapshot = points.slice(0, 1).map(item => ({...item}));
+selected[0].x = 2;
+console.log(`[${points.map(item => `{ x = ${item.x} }`).join(", ")}]`, `[${selected.map(item => `{ x = ${item.x} }`).join(", ")}]`, `[${snapshot.map(item => `{ x = ${item.x} }`).join(", ")}]`);
+points[0].x = 3;
+console.log(`[${points.map(item => `{ x = ${item.x} }`).join(", ")}]`, `[${selected.map(item => `{ x = ${item.x} }`).join(", ")}]`, `[${snapshot.map(item => `{ x = ${item.x} }`).join(", ")}]`);

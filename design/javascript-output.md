@@ -71,6 +71,12 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `record(1, "one")` for the tuple `(Int53, String)` | `[1, "one"]` |
 | `array(1, 2)`, `array()` | `[1, 2]`, `[]` |
 | `length(items)`, `items[index]`, `users[0].name = "Ada"` | `items.length`, `items[index]`, `users[0].name = "Ada";` |
+| `call array.push(items, value)` | `items.push(value);` |
+| `call array.insert(items, index, value)` | `items.splice(index, 0, value);` |
+| `call array.delete(items, index)` | `items.splice(index, 1);` |
+| `call array.take(items, index)` | `items.splice(index, 1)[0]` |
+| `call array.pop(items)` | `items.pop()` |
+| `slice(items, start, end)` | `items.slice(start, end)`, followed by the item copy when needed |
 | A store of an array read from a place | `items` when shared, `[...items]` for a flat copy or `items.map(item => ({...item}))` for flat object items |
 | `tag(Shape.Circle, %0)` with object data | `{$t: 0, radius: 1.5}` for a folded literal, `{$t: 0, ...data}` for a shared object named `data` |
 | `tag(Shape.Labelled, "north")`, `tag(Shape.Point)` | `{$t: 1, value: "north"}`, `{$t: 2}` |
@@ -140,7 +146,7 @@ A tagged alternative tests its number. Optional chaining protects the read on `u
 
 **A field named as the local that fills it is written once**, by the printer in both styles: `{inner, name}` for `{inner: inner, name: name}`. JavaScript reads the shorthand `{name}` as `{name: name}`, so the rule is only a matter of text. It applies when the value is the read of a whole local whose JavaScript name is the name of the field: never a copy, a path or a constant, and never the field `__proto__`, which keeps its computed key. A local renamed with `$` never matches, since no field name holds a `$`.
 
-**A record is shared where no change can be seen.** A JavaScript object or array is shared, a record of the IR is a value, so a store of a record read from a place copies it, except where nobody can see the difference. Before it translates a function, the generator reads two properties of each local from the whole function, whatever the order of the statements: a local is **changed** when a field or array item below it is assigned somewhere, and **returned** when a `return` gives a place rooted at it. A store of a record read from a place (a declaration or an assignment of a local, a store into a field, an operand of `record`, `array` or `tag`, a `return`) then shares or copies:
+**A record is shared where no change can be seen.** A JavaScript object or array is shared, a record of the IR is a value, so a store of a record read from a place copies it, except where nobody can see the difference. Before it translates a function, the generator reads two properties of each local from the whole function, whatever the order of the statements: a local is **changed** when a field or array item below it is assigned somewhere or a call changes an array rooted at it, and **returned** when a `return` gives a place rooted at it. A store of a record read from a place (a declaration or an assignment of a local, a store into a field, an operand of `record`, `array` or `tag`, a `return`) then shares or copies:
 
 ```rust
 match receiver {
@@ -159,6 +165,8 @@ match receiver {
 **A copy follows the receiver's type.** With the same record fields and types in the same order, a spread copies the scalar fields. With different record types the copy lists the receiver's fields by name in its order. Each nested record follows the same rule, as in `{start: {x: line.start.x}, end: {...line.end}}`. The [sharing rule](#record-sharing) also applies across types. Paths, comparisons and printed text use only the fields of the declared type, so the extra fields of a shared value stay invisible.
 
 **An array follows the same sharing rule.** When copying, a spread suffices if no item needs a copy. Otherwise `map` applies the usual store to each item, including nested copies, kind tests and field selection by name. A folded literal copies its operands for their final receiver. A parameter can borrow an array. A returned parameter needs a copy.
+
+**Changing an array writes through its place.** The first argument of each [array call](intermediate-representation.md#26-statements) is the receiver. The value in `push` or `insert` is a store into that changed local, so it takes the usual item copy. An item removed by `take` or `pop` belongs to the receiver of the result. A slice already has its own outer array. When the sharing rule asks for a copy, only its items need the usual `map`, as in `points.slice(start, end).map(item => ({...item}))`.
 
 **A union copy follows the kinds that can cross the store.** A scalar passes through. Each record takes its usual copy under a kind test. When only a record and `None` can cross, `point && {...point}` preserves absence. When only the record can cross, the copy is `{...point}`. This applies recursively.
 
@@ -382,6 +390,7 @@ Each rewrite works on the JavaScript tree and keeps the order in which the calls
 - When the read copies, the initializer is a call or has no visible effects. Selecting fields from a folded literal could otherwise omit a call or change the order of checks.
 - The read runs every time the statement runs. This excludes the right side of `&&`, `||` or `??`, either branch of a conditional and the test of a loop.
 - No call or check of the statement runs before that read.
+- The initializer makes no change through a place. A removal must run before even the first plain read in the following statement.
 - The expression that results nests at most 128 deep (`MAXIMUM_EXPRESSION_DEPTH`).
 
 Declarations fold one at a time, from the last one backwards, each judged on the statement as the previous folds left it. So the calls and the checks run in the order of the IR. A local read moves only across folded temporaries, never across an assignment, and no statement of level 0 changes a local of another function.
@@ -553,3 +562,12 @@ Decided by Fable on 2026-12-20.
 - **Use a JavaScript array.** The tuple literal and kind tests already give the right representation. Length and proven indices use the corresponding JavaScript operations directly.
 - **Share by the [record rule](#record-sharing).** An item assignment marks the root as changed. A copy spreads scalar items or maps the item copy over the array.
 - **Compare and print by item type.** The [translation](#33-statements-and-values) applies field equality after a length test and field printing before joining the items. In a callback, an item and its counterpart are places, so both operations can descend through further fields and indices.
+
+### Array operations
+
+Decided by Fable on 2026-12-20.
+
+- **Use the host methods directly.** The [translation table](#33-statements-and-values) needs no bounds checks or helpers. An empty array gives `undefined` on `pop`, the representation of `none`.
+- **The [sharing rule](#record-sharing) applies to every written place.** It covers the array itself, an inserted value and the items of a slice, including when a temporary folds into a copy.
+
+An assignment in the IR evaluates its right side first. JavaScript resolves the destination first. When a removal and a nested destination share a root, a block holds the result until the removal has run. For example, `items[0].x = call array.take(items, 0)` writes to the item that just shifted into position zero.

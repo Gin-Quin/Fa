@@ -125,3 +125,16 @@ fn a_wide_integer_in_an_array_error_is_refused() {
 	function main(): Void throws Array<Int64> { }"#;
 	assert!(matches!(refusal(text).refused, Refused::Errors(_)));
 }
+
+#[test]
+fn wide_constants_in_array_operations_are_refused() {
+	for statement in [
+		"call array.delete(items, 9007199254740992)",
+		"items = slice(items, 0, 9007199254740992)",
+	] {
+		let text = format!(
+			"file \"main.fa\" entry main function main(): Void {{ local items: Array<Int53> = array() {statement} }}"
+		);
+		assert_eq!(refusal(&text).refused, Refused::Constant(9007199254740992));
+	}
+}

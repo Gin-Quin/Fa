@@ -141,14 +141,16 @@ impl Names {
 		&self.functions[function.index()]
 	}
 
-	/// An array comparison can also read a local of the enclosing function.
+	/// A generated binding must keep the surrounding locals and functions visible.
 	pub fn parameter(&self, function: FunctionId, name: &str, depth: usize) -> String {
 		let name = if depth == 0 {
 			name.into()
 		} else {
 			format!("{name}{depth}")
 		};
-		free(&name, |name| self.locals[function.index()].contains(name))
+		free(&name, |name| {
+			self.locals[function.index()].contains(name) || self.functions.contains(name)
+		})
 	}
 
 	pub fn local(&self, function: FunctionId, local: LocalId) -> &str {

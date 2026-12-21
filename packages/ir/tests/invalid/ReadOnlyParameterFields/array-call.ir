@@ -1,0 +1,9 @@
+file "main.fa"
+entry main
+
+function change(input: Array<Int53>): Void {
+	local last: Int53? = call array.pop(input)
+}
+
+function main(): Void {
+}

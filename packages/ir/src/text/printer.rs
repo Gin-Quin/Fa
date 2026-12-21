@@ -307,8 +307,7 @@ impl Printer<'_> {
 	fn call(&self, call: &Call) -> String {
 		let name = match call.callee {
 			Callee::Function(identifier) => self.program.function_name(identifier),
-			Callee::Builtin(Builtin::ConsoleLog) => "console.log".into(),
-			Callee::Builtin(Builtin::ConsoleError) => "console.error".into(),
+			Callee::Builtin(builtin) => builtin.to_string(),
 		};
 		format!("call {name}({})", self.arguments(&call.arguments))
 	}
@@ -327,6 +326,7 @@ impl Printer<'_> {
 			Value::Is(operand, member) => format!("is({}, {member})", self.operand(operand)),
 			Value::Tag(tag, Some(data)) => format!("tag({tag}, {})", self.operand(data)),
 			Value::Tag(tag, None) => format!("tag({tag})"),
+			Value::Slice(operands) => format!("slice({})", self.arguments(operands.as_ref())),
 			Value::Array(items) => format!("array({})", self.arguments(items)),
 			Value::Record(fields) => format!("record({})", self.arguments(fields)),
 			Value::Call(call) => self.call(call),

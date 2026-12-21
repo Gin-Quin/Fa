@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(1, 2)
+	local tiny: Array<Int8> = array()
+	call array.insert(tiny, 0, 128)
+}

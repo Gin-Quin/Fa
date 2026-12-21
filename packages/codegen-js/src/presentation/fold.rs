@@ -29,7 +29,11 @@ pub fn into(
 	else {
 		return false;
 	};
-	if !presenter.read_once(*local) || matches!(value, Expression::Caught) {
+	// A change must precede even the plain reads of the following statement.
+	if !presenter.read_once(*local)
+		|| matches!(value, Expression::Caught)
+		|| value.contains(|part| part.changed_argument().is_some())
+	{
 		return false;
 	}
 	let Some(expression) = statement.expression_mut() else {

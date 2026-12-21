@@ -1,0 +1,9 @@
+-- exit: 70
+-- stderr: internal error: none is outside Array<Int53> (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53>? = none
+	call array.push(items, 1)
+}

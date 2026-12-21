@@ -1,0 +1,34 @@
+-- prints: [1] 2
+-- prints: [1, 2]
+-- prints: [{ x = 7 }]
+-- prints: [{ x = 4 }] [{ x = 5 }]
+-- prints: [1, 2] [1]
+file "main.fa"
+entry main
+
+function result(): Int53 {
+	return 0
+}
+
+function main(): Void {
+	local items: Array<Int53> = array(1, 2)
+	local %0: Int53 = call array.pop(items)
+	call console.log(items, %0)
+	call array.push(items, 2)
+	local %1: Int53 = call array.pop(items)
+	call array.push(items, %1)
+	call console.log(items)
+	local point: { x: Int53 } = record(4)
+	local mixed: Array<Int53 | { x: Int53 }> = array(7, point)
+	local %2: Int53 = call result()
+	mixed[0].x = call array.take(mixed, %2)
+	call console.log(mixed)
+	local points: Array<{ x: Int53 }> = array(point)
+	local %3: Array<{ x: Int53 }> = slice(points, 0, 1)
+	local edited: Array<{ x: Int53 }> = %3
+	edited[0].x = 5
+	call console.log(points, edited)
+	local copy: Array<Int53> = items
+	local %4: Int53? = call array.pop(copy)
+	call console.log(items, copy)
+}

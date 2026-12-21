@@ -195,8 +195,13 @@ impl<'program> Printer<'program> {
 	}
 
 	/// The callback operates on an item and, for comparisons, its peer at the same index.
-	fn iterate(&mut self, place: &Place, method: &Iteration, body: &Expression) -> String {
-		let source = self.place(place);
+	fn iterate(
+		&mut self,
+		place: &Place,
+		source: String,
+		method: &Iteration,
+		body: &Expression,
+	) -> String {
 		let item = self.place_type(place).array().unwrap().1;
 		if matches!(method, Iteration::Join) && matches!(body, Expression::Place(_)) {
 			return format!(r#"{source}.join(", ")"#);
@@ -267,9 +272,24 @@ impl<'program> Printer<'program> {
 				self.line(&text);
 			}
 			Statement::Assign { place, value } => {
-				let value = self.expression(value, CONDITIONAL);
-				let text = format!("{} = {value};", self.place(place));
-				self.line(&text);
+				// JavaScript resolves a nested destination before the right side.
+				// A removal can shift the very item whose field receives the result.
+				let text = self.expression(value, CONDITIONAL);
+				let destination = self.place(place);
+				if let Some(Expression::Place(source)) = value.changed_argument()
+					&& source.local == place.local
+					&& place.path.len() > source.path.len() + 1
+				{
+					let result = self.parameter("result");
+					self.line("{");
+					self.depth += 1;
+					self.line(&format!("const {result} = {text};"));
+					self.line(&format!("{destination} = {result};"));
+					self.depth -= 1;
+					self.line("}");
+				} else {
+					self.line(&format!("{destination} = {text};"));
+				}
 			}
 			Statement::Expression(value) => {
 				let text = self.expression_outside_block(value);
@@ -379,12 +399,29 @@ impl<'program> Printer<'program> {
 				let path = self.path(place, *start);
 				(format!("{base}?.{}", path.trim_start_matches('.')), PRIMARY)
 			}
+			Expression::Slice {
+				place,
+				bounds,
+				target,
+			} => {
+				let start = self.expression(&bounds[0], CONDITIONAL);
+				let end = self.expression(&bounds[1], CONDITIONAL);
+				let source = format!("{}.slice({start}, {end})", self.place(place));
+				let text = match target.as_ref().and_then(Type::array) {
+					Some((_, item)) => self.copy_array(place, Some(source), item),
+					None => source,
+				};
+				(text, PRIMARY)
+			}
 			Expression::Length(place) => (format!("{}.length", self.place(place)), PRIMARY),
 			Expression::Iterate {
 				place,
 				method,
 				body,
-			} => (self.iterate(place, method, body), PRIMARY),
+			} => (
+				self.iterate(place, self.place(place), method, body),
+				PRIMARY,
+			),
 			Expression::Tag { place, optional } => {
 				let access = if *optional { "?.$t" } else { ".$t" };
 				(format!("{}{access}", self.place(place)), PRIMARY)
@@ -484,6 +521,20 @@ impl<'program> Printer<'program> {
 			Callee::Function(function) => self.names.function(function),
 			Callee::Builtin(Builtin::ConsoleLog) => "console.log",
 			Callee::Builtin(Builtin::ConsoleError) => "console.error",
+			Callee::Builtin(method) => {
+				let receiver = self.expression(&arguments[0], PRIMARY);
+				let mut argument = |index| self.expression(&arguments[index], CONDITIONAL);
+				return match method {
+					Builtin::ArrayPush => format!("{receiver}.push({})", argument(1)),
+					Builtin::ArrayInsert => {
+						format!("{receiver}.splice({}, 0, {})", argument(1), argument(2))
+					}
+					Builtin::ArrayDelete => format!("{receiver}.splice({}, 1)", argument(1)),
+					Builtin::ArrayTake => format!("{receiver}.splice({}, 1)[0]", argument(1)),
+					Builtin::ArrayPop => format!("{receiver}.pop()"),
+					_ => unreachable!("array method"),
+				};
+			}
 			Callee::Helper {
 				helper,
 				explicit_bounds,
@@ -604,6 +655,23 @@ impl<'program> Printer<'program> {
 		result.unwrap_or((source, PRIMARY))
 	}
 
+	fn copy_array(&mut self, place: &Place, slice: Option<String>, target: &Type) -> String {
+		let (_, item) = self.place_type(place).array().unwrap();
+		if crate::tree::copied_records(item, target).next().is_none() {
+			return slice.unwrap_or_else(|| format!("[...{}]", self.place(place)));
+		}
+		let body = Expression::Copy {
+			place: crate::tree::ITEM.into(),
+			target: target.clone(),
+		};
+		self.iterate(
+			place,
+			slice.unwrap_or_else(|| self.place(place)),
+			&Iteration::Map,
+			&body,
+		)
+	}
+
 	/// Spread equal fields unless a tuple needs nested copies.
 	fn copy_record(
 		&mut self,
@@ -611,16 +679,8 @@ impl<'program> Printer<'program> {
 		given: fa_ir::Record,
 		expected: fa_ir::Record,
 	) -> String {
-		if let (Type::Array(source), Type::Array(target)) = (given.value_type, expected.value_type)
-		{
-			if crate::tree::copied_records(source, target).next().is_none() {
-				return format!("[...{}]", self.place(place));
-			}
-			let body = Expression::Copy {
-				place: crate::tree::ITEM.into(),
-				target: target.as_ref().clone(),
-			};
-			return self.iterate(place, &Iteration::Map, &body);
+		if let Type::Array(target) = expected.value_type {
+			return self.copy_array(place, None, target);
 		}
 		let mut data;
 		let tag = given.value_type.kind();

@@ -1,0 +1,33 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(1, 2)
+	local box: { items: Array<Int53> } = record(items)
+	local grid: Array<Array<Int53>> = array(items)
+	local maybe: Array<Int53>? = items
+	local start: UInt8 = 0
+	local end: Int53 = length(items)
+	local all: Array<Int8>? = slice(items, start, end)
+	local part: Array<Int53> = slice(box.items, 1, 2)
+	call array.push(items, 4)
+	call array.insert(items, start, 3)
+	call array.delete(items, 0)
+	local taken0: Int8 = call array.take(items, 0)
+	local last0: Int8 = call array.pop(items)
+	call array.push(box.items, 4)
+	call array.insert(box.items, start, 3)
+	call array.delete(box.items, 0)
+	local taken1: Int53 | String | None = call array.take(box.items, 0)
+	local last1: Int53 | String | None = call array.pop(box.items)
+	call array.push(grid[0], 4)
+	call array.insert(grid[0], start, 3)
+	call array.delete(grid[0], 0)
+	local taken2: Int8 = call array.take(grid[0], 0)
+	local last2: Int8 = call array.pop(grid[0])
+	call array.push(maybe, 4)
+	call array.insert(maybe, start, 3)
+	call array.delete(maybe, 0)
+	local taken3: Int53 | String | None = call array.take(maybe, 0)
+	local last3: Int53 | String | None = call array.pop(maybe)
+}

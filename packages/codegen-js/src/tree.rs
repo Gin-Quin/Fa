@@ -67,6 +67,12 @@ pub enum Expression {
 	/// The payload of the failure in the current handler.
 	Caught,
 	Length(Place),
+	/// A slice owns its outer array. A later copy can still need to copy its items.
+	Slice {
+		place: Place,
+		bounds: Box<[Expression; 2]>,
+		target: Option<Type>,
+	},
 	Iterate {
 		place: Place,
 		method: Iteration,
@@ -234,6 +240,11 @@ pub fn copied(value: Expression, target: &Type) -> Expression {
 			place,
 			target: target.clone(),
 		},
+		Expression::Slice { place, bounds, .. } => Expression::Slice {
+			place,
+			bounds,
+			target: Some(target.clone()),
+		},
 		Expression::Object(shape, mut values) => {
 			let Some((given, expected)) = copied_records(&shape, target).next() else {
 				return Expression::Object(shape, values);
@@ -398,6 +409,7 @@ impl Expression {
 				else_value,
 			} => vec![condition, then_value, else_value],
 			Expression::Object(_, fields) => fields.iter().collect(),
+			Expression::Slice { bounds, .. } => bounds.iter().collect(),
 			Expression::Call { arguments, .. } => arguments.iter().collect(),
 			Expression::Template(parts) => parts
 				.iter()
@@ -435,6 +447,7 @@ impl Expression {
 				else_value,
 			} => vec![condition, then_value, else_value],
 			Expression::Object(_, fields) => fields.iter_mut().collect(),
+			Expression::Slice { bounds, .. } => bounds.iter_mut().collect(),
 			Expression::Call { arguments, .. } => arguments.iter_mut().collect(),
 			Expression::Template(parts) => parts
 				.iter_mut()
@@ -450,6 +463,7 @@ impl Expression {
 	pub fn reads(&self, found: &mut Vec<LocalId>) {
 		if let Expression::Place(place)
 		| Expression::Length(place)
+		| Expression::Slice { place, .. }
 		| Expression::Iterate { place, .. }
 		| Expression::Tag { place, .. }
 		| Expression::Copy { place, .. } = self
@@ -479,6 +493,18 @@ impl Expression {
 				.operands()
 				.into_iter()
 				.any(|operand| operand.contains(test))
+	}
+
+	pub fn changed_argument(&self) -> Option<&Expression> {
+		if let Self::Call {
+			callee: Callee::Builtin(method),
+			arguments,
+		} = self
+			&& method.changes_first_argument()
+		{
+			return arguments.first();
+		}
+		None
 	}
 
 	/// Whether the expression is itself a call whose running can be seen: a call with effects.

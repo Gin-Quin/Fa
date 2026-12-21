@@ -10,8 +10,9 @@ use std::rc::Rc;
 use std::thread;
 
 use fa_ir::{
-	BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Kind, Label, Location,
-	Member, Operand, Overflow, PathStep, Place, Program, Statement, Type, UnaryOperator, Value,
+	ArrayChange, BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Kind, Label,
+	Location, Member, Operand, Overflow, PathStep, Place, Program, Statement, Type, UnaryOperator,
+	Value,
 };
 
 const MAXIMUM_DEPTH: usize = 20_000;
@@ -79,6 +80,7 @@ impl Run<'_> {
 		let mut writer = match destination {
 			Builtin::ConsoleLog => self.standard_output.borrow_mut(),
 			Builtin::ConsoleError => self.standard_error.borrow_mut(),
+			_ => unreachable!("console destination"),
 		};
 		let mut writer = BufWriter::new(&mut **writer);
 		writeln!(writer, "{line}")
@@ -103,11 +105,11 @@ impl Run<'_> {
 	fn make_mut<'a, 'run, T: Clone>(
 		&self,
 		shared: &'a mut Rc<Metered<'run, T>>,
-	) -> Result<&'a mut T, i32> {
+	) -> Result<&'a mut Metered<'run, T>, i32> {
 		if Rc::strong_count(shared) > 1 && !shared.meter.can_hold(shared.bytes) {
 			return Err(self.stop("out of memory"));
 		}
-		Ok(&mut Rc::make_mut(shared).value)
+		Ok(Rc::make_mut(shared))
 	}
 }
 
@@ -122,16 +124,21 @@ impl Meter {
 		bytes <= MAXIMUM_MEMORY - self.used.get()
 	}
 
+	fn resize(&self, before: usize, after: usize) -> bool {
+		if !self.can_hold(after.saturating_sub(before)) {
+			return false;
+		}
+		self.used.set(self.used.get() - before + after);
+		true
+	}
+
 	/// Counts the bytes of a value, then lets `make` allocate it; gives nothing when the count
 	/// would go above the limit.
 	fn hold<T>(&self, bytes: usize, make: impl FnOnce() -> T) -> Option<Metered<'_, T>> {
-		self.can_hold(bytes).then(|| {
-			self.used.set(self.used.get() + bytes);
-			Metered {
-				value: make(),
-				bytes,
-				meter: self,
-			}
+		self.resize(0, bytes).then(|| Metered {
+			value: make(),
+			bytes,
+			meter: self,
 		})
 	}
 }
@@ -153,7 +160,7 @@ impl<T: Clone> Clone for Metered<'_, T> {
 
 impl<T> Drop for Metered<'_, T> {
 	fn drop(&mut self) {
-		self.meter.used.set(self.meter.used.get() - self.bytes);
+		self.meter.resize(self.bytes, 0);
 	}
 }
 
@@ -549,23 +556,37 @@ impl<'run> Frame<'run, '_> {
 			},
 			value => self.evaluate(target, value)?,
 		};
-		let local = place.local.index();
 		if place.path.is_empty() {
-			self.locals[local] = Some(value);
-			return Ok(Flow::Completed);
+			self.locals[place.local.index()] = Some(value);
+		} else {
+			let (_, positions) = self.positions(place)?;
+			*self.destination(place, positions)? = value;
 		}
-		// Verify the entire path before detaching shared storage.
+		Ok(Flow::Completed)
+	}
+
+	/// Verify the entire path before detaching shared storage.
+	fn positions(&self, place: &Place) -> Result<(&Datum<'run>, Vec<usize>), i32> {
 		let mut positions = Vec::with_capacity(place.path.len());
-		self.value(place, |index| positions.push(index))?;
-		let mut destination = self.locals[local].as_mut().expect("verified path");
+		let value = self.value(place, |index| positions.push(index))?;
+		Ok((value, positions))
+	}
+
+	fn destination(
+		&mut self,
+		place: &Place,
+		positions: Vec<usize>,
+	) -> Result<&mut Datum<'run>, i32> {
+		let mut destination = self.locals[place.local.index()]
+			.as_mut()
+			.expect("verified path");
 		for index in positions {
 			let Datum::Record(_, record) = destination else {
 				unreachable!("verified path")
 			};
-			destination = &mut self.run.make_mut(record)?[index];
+			destination = &mut self.run.make_mut(record)?.value[index];
 		}
-		*destination = value;
-		Ok(Flow::Completed)
+		Ok(destination)
 	}
 
 	/// Verify the alternative and bounds at every step, for reads and writes alike.
@@ -575,32 +596,39 @@ impl<'run> Frame<'run, '_> {
 		let mut value_type = &self.function.locals[local].value_type;
 		for step in &place.path {
 			let (shape, selected) = step.resolve(value_type).expect("validated path");
-			let Datum::Record(actual, record) = value else {
-				return Err(self.outside(value, shape.value_type));
-			};
-			if actual.kind() != shape.value_type.kind() {
-				return Err(self.outside(value, shape.value_type));
-			}
+			let record = self.aggregate(value, shape.value_type)?;
 			let index = match step {
 				PathStep::Position(position) => position - shape.offset,
-				PathStep::Index(operand) => {
-					let Datum::Integer(index, _) = self.read(operand)? else {
-						unreachable!("validated index")
-					};
-					let length = record.value.len();
-					if !(0..length as i128).contains(&index) {
-						return Err(self.internal_error(format_args!(
-							"index {index} is outside an array of {length} items"
-						)));
-					}
-					index as usize
-				}
+				PathStep::Index(operand) => self.index(operand, record.len(), false)?,
 			};
 			visit(index);
-			value = &record.value[index];
+			value = &record[index];
 			value_type = selected;
 		}
 		Ok(value)
+	}
+
+	fn aggregate<'a>(
+		&self,
+		value: &'a Datum<'run>,
+		expected: &Type,
+	) -> Result<&'a [Datum<'run>], i32> {
+		match value {
+			Datum::Record(actual, record) if actual.kind() == expected.kind() => Ok(&record.value),
+			_ => Err(self.outside(value, expected)),
+		}
+	}
+
+	fn index(&self, operand: &Operand, length: usize, allow_end: bool) -> Result<usize, i32> {
+		let Datum::Integer(index, _) = self.read(operand)? else {
+			unreachable!("validated index")
+		};
+		if !(0..(length + usize::from(allow_end)) as i128).contains(&index) {
+			return Err(self.internal_error(format_args!(
+				"index {index} is outside an array of {length} items"
+			)));
+		}
+		Ok(index as usize)
 	}
 
 	/// Reading a place shares its value; reading a string constant creates a string.
@@ -650,7 +678,10 @@ impl<'run> Frame<'run, '_> {
 		})
 	}
 
-	fn call(&self, call: &Call) -> Result<Flow<'run>, i32> {
+	fn call(&mut self, call: &Call) -> Result<Flow<'run>, i32> {
+		if let Some(change) = call.array_change() {
+			return self.change_array(change);
+		}
 		let arguments = (call.arguments.iter())
 			.map(|operand| self.read(operand).map(Some))
 			.collect::<Result<Vec<_>, _>>()?;
@@ -681,6 +712,59 @@ impl<'run> Frame<'run, '_> {
 		}
 	}
 
+	fn change_array(&mut self, change: ArrayChange) -> Result<Flow<'run>, i32> {
+		use Builtin::*;
+		let ArrayChange {
+			method,
+			place,
+			index,
+			value,
+		} = change;
+		let (shape, item) = place
+			.value_type(self.function)
+			.and_then(Type::array)
+			.expect("validated array");
+		let (array, positions) = self.positions(place)?;
+		let length = self.aggregate(array, shape.value_type)?.len();
+		let index = match index {
+			Some(index) => self.index(index, length, method == ArrayInsert)?,
+			None if method == ArrayPush => length,
+			None if length == 0 => return Ok(Flow::Return(Some(Datum::None))),
+			None => length - 1,
+		};
+		let value = value
+			.map(|operand| self.read_as(operand, item))
+			.transpose()?;
+		let run = self.run;
+		let Datum::Record(_, record) = self.destination(place, positions)? else {
+			unreachable!("verified array")
+		};
+		let items = run.make_mut(record)?;
+		let count = if value.is_some() {
+			length + 1
+		} else {
+			length - 1
+		};
+		let bytes = count * size_of::<Datum>();
+		if !items.meter.resize(items.bytes, bytes) {
+			return Err(run.stop("out of memory"));
+		}
+		items.bytes = bytes;
+		if let Some(value) = value {
+			items.value.insert(index, value);
+		} else {
+			let removed = items.value.remove(index);
+			// Release unused storage geometrically as the live slot count falls.
+			if items.value.capacity() > 2 * count {
+				items.value.shrink_to_fit();
+			}
+			if method != ArrayDelete {
+				return Ok(Flow::Return(Some(removed)));
+			}
+		}
+		Ok(Flow::Completed)
+	}
+
 	fn evaluate(&self, target: &'run Type, value: &Value) -> Result<Datum<'run>, i32> {
 		use BinaryOperator::*;
 		use Datum::*;
@@ -691,6 +775,25 @@ impl<'run> Frame<'run, '_> {
 				Boolean(Some(self.read(operand)?.kind()) == member.kind())
 			}
 			Value::Use(operand) => self.read_as(operand, target)?,
+			Value::Slice(operands) => {
+				let [sequence, start, end] = operands.as_ref();
+				match self.read(sequence)? {
+					Record(shape, items) => {
+						let length = items.value.len();
+						let start = self.index(start, length, true)?;
+						let end = self.index(end, length, true)?;
+						if start > end {
+							return Err(self.internal_error(format_args!(
+								"slice start {start} exceeds end {end}"
+							)));
+						}
+						let slice =
+							self.record(shape, items.value[start..end].iter().cloned().map(Ok))?;
+						self.project(slice, target)?
+					}
+					_ => unreachable!("validated slice"),
+				}
+			}
 			Value::Array(_) | Value::Record(_) | Value::Tag(..) => {
 				let (shape, operands) = value.constructor(target).expect("validated constructor");
 				self.record(

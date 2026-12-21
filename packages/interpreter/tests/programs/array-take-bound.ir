@@ -1,0 +1,9 @@
+-- exit: 70
+-- stderr: internal error: index 2 is outside an array of 2 items (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(1, 2)
+	local x: Int53 = call array.take(items, 2)
+}

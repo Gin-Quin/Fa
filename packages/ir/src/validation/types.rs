@@ -40,6 +40,9 @@ impl Validator<'_, '_> {
 	/// The result type of the callee, whatever it is.
 	pub(super) fn call(&mut self, call: &Call, as_value: bool) -> Option<Type> {
 		let result = match call.callee {
+			Callee::Builtin(method) if method.changes_first_argument() => {
+				self.array_call(method, call)?
+			}
 			Callee::Builtin(_) => {
 				for argument in &call.arguments {
 					if self
@@ -83,6 +86,49 @@ impl Validator<'_, '_> {
 			self.report(Rule::CallResult, "a call result must be used");
 		}
 		Some(result)
+	}
+
+	pub(super) fn index(&mut self, operand: &Operand, rule: Rule) {
+		if self.operand(operand).is_some_and(|given| !integer(&given)) {
+			self.report(rule, "index requires an integer");
+		}
+	}
+
+	fn array_call(&mut self, method: Builtin, call: &Call) -> Option<Type> {
+		use Builtin::*;
+		let Some(change) = call.array_change() else {
+			self.check_operands(&call.arguments);
+			self.report(
+				Rule::CallArguments,
+				format!("expected an array place and the arguments of {method}"),
+			);
+			return None;
+		};
+		self.write_through(change.place);
+		let array = self.place(change.place, false);
+		if let Some(index) = change.index {
+			self.index(index, Rule::CallArguments);
+		}
+		let Some((_, item)) = array.as_ref().and_then(Type::array) else {
+			if let Some(value) = change.value {
+				self.operand(value);
+			}
+			if array.is_some() {
+				self.report(
+					Rule::CallArguments,
+					format!("{method} requires an array place"),
+				);
+			}
+			return None;
+		};
+		if let Some(value) = change.value {
+			self.argument(value, Some(("item", item)), Rule::CallArguments);
+		}
+		Some(match method {
+			ArrayPop if !item.has_none() => Type::union([item.clone(), Type::None]),
+			ArrayTake | ArrayPop => item.clone(),
+			_ => Type::Void,
+		})
 	}
 
 	/// An error goes, as a store does, to the error of the innermost handler around the statement,
@@ -133,15 +179,18 @@ impl Validator<'_, '_> {
 			);
 		}
 		for argument in arguments {
-			if let (Some(given), Some((name, value_type))) =
-				(self.operand(argument), expected.next())
-				&& !fits(value_type, &given, Some(argument))
-			{
-				self.report(
-					rule,
-					format!("argument for {name} requires {value_type}, found {given}"),
-				);
-			}
+			self.argument(argument, expected.next(), rule);
+		}
+	}
+
+	fn argument(&mut self, argument: &Operand, expected: Option<(&str, &Type)>, rule: Rule) {
+		if let (Some(given), Some((name, value_type))) = (self.operand(argument), expected)
+			&& !fits(value_type, &given, Some(argument))
+		{
+			self.report(
+				rule,
+				format!("argument for {name} requires {value_type}, found {given}"),
+			);
 		}
 	}
 
@@ -184,6 +233,19 @@ impl Validator<'_, '_> {
 					self.report(Rule::OperandTypes, format!("cannot use a {given} operand"));
 				}
 				given
+			}
+			Value::Slice(operands) => {
+				let [sequence, start, end] = operands.as_ref();
+				let given = self.operand(sequence);
+				self.index(start, Rule::OperandTypes);
+				self.index(end, Rule::OperandTypes);
+				match given {
+					Some(Type::Array(_)) | None => given,
+					Some(_) => {
+						self.report(Rule::OperandTypes, "slice requires an array");
+						None
+					}
+				}
 			}
 			Value::Call(call) => self.call(call, true).filter(|result| result.has_values()),
 			Value::Unary {

@@ -130,10 +130,13 @@ fn has_cycle(calls: &[Vec<usize>], mut incoming: Vec<usize>) -> bool {
 	incoming.iter().any(|&count| count > 0)
 }
 
-/// Marks each local whose field the function assigns (changed), and each local at the root of a
+/// Marks each local the function writes through (changed), and each local at the root of a
 /// place that a `return` gives (returned), wherever the statement stands.
 fn mark_locals(block: &Block, changed: &mut [bool], returned: &mut [bool]) {
 	for statement in &block.statements {
+		if let Some(change) = statement.call().and_then(Call::array_change) {
+			changed[change.place.local.index()] = true;
+		}
 		match statement {
 			Statement::Assign { place, .. } if !place.path.is_empty() => {
 				changed[place.local.index()] = true;
@@ -316,6 +319,18 @@ impl<'program> Translator<'program> {
 				self.binary(target, *operator, left, right, overflow),
 			),
 			Value::Call(call) => self.call(call),
+			Value::Slice(operands) => {
+				let [sequence, start, end] = operands.as_ref();
+				let Operand::Place(place) = sequence else {
+					unreachable!("array operand")
+				};
+				let slice = Expression::Slice {
+					place: place.clone(),
+					bounds: Box::new([self.operand(start), self.operand(end)]),
+					target: None,
+				};
+				self.copy_for(receiver, target, place, slice)
+			}
 		}
 	}
 
@@ -590,6 +605,21 @@ impl<'program> Translator<'program> {
 	}
 
 	fn call(&mut self, call: &Call) -> Expression {
+		if let Some(change) = call.array_change() {
+			let place = change.place;
+			let mut arguments = vec![Expression::Place(place.clone())];
+			if let Some(index) = change.index {
+				arguments.push(self.operand(index));
+			}
+			if let Some(value) = change.value {
+				let (_, item) = self.place_type(place).array().expect("validated array");
+				arguments.push(self.store(Receiver::Local(place.local), item, value));
+			}
+			return Expression::Call {
+				callee: tree::Callee::Builtin(change.method),
+				arguments,
+			};
+		}
 		let operands = &call.arguments;
 		let (callee, arguments) = match call.callee {
 			Callee::Function(function) => {
@@ -681,13 +711,25 @@ impl<'program> Translator<'program> {
 	}
 
 	/// A store of a record read from a place copies it, unless no change can be seen through
-	/// either name. A call argument is never copied: the callee cannot change it.
+	/// either name. A function argument can borrow because the callee cannot change it.
 	fn store(&self, receiver: Receiver, target: &Type, operand: &Operand) -> Expression {
 		let value = self.argument(operand);
-		if let Operand::Place(place) = operand
-			&& tree::copied_records(self.place_type(place), target)
-				.next()
-				.is_some()
+		match operand {
+			Operand::Place(place) => self.copy_for(receiver, target, place, value),
+			Operand::Constant(_) => value,
+		}
+	}
+
+	fn copy_for(
+		&self,
+		receiver: Receiver,
+		target: &Type,
+		place: &Place,
+		value: Expression,
+	) -> Expression {
+		if tree::copied_records(self.place_type(place), target)
+			.next()
+			.is_some()
 			&& !self.shares(receiver, place.local)
 		{
 			return tree::copied(value, target);

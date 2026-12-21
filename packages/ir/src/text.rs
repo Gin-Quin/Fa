@@ -1,6 +1,6 @@
 use std::fmt::{self, Display, Formatter};
 
-use crate::{BinaryOperator, FloatFunction, UnaryOperator};
+use crate::{BinaryOperator, Builtin, FloatFunction, UnaryOperator};
 
 mod parser;
 mod printer;
@@ -42,6 +42,16 @@ macro_rules! OperationNames {
 		}
 	};
 }
+
+OperationNames!(Builtin,
+	ConsoleLog => "console.log",
+	ConsoleError => "console.error",
+	ArrayPush => "array.push",
+	ArrayInsert => "array.insert",
+	ArrayDelete => "array.delete",
+	ArrayTake => "array.take",
+	ArrayPop => "array.pop"
+);
 
 OperationNames!(UnaryOperator,
 	Length => "length",

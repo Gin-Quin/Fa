@@ -1,0 +1,43 @@
+-- prints: [1, 2, 3, 4]
+-- prints: 10
+-- prints: 4 [1, 2, 3]
+-- prints: 3 [1, 2]
+-- prints: 2 [1]
+-- prints: 1 []
+-- prints: none []
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array()
+	local index: Int53 = 1
+	loop @0 {
+		local done: Boolean = greater(index, 4)
+		if done {
+			break @0
+		}
+		call array.push(items, index)
+		index = add(index, 1)
+	}
+	call console.log(items)
+	local total: Int53 = 0
+	index = 0
+	local count: Int53 = length(items)
+	loop @1 {
+		local end: Boolean = equal(index, count)
+		if end {
+			break @1
+		}
+		total = add(total, items[index])
+		index = add(index, 1)
+	}
+	call console.log(total)
+	loop @2 {
+		local last: Int53? = call array.pop(items)
+		call console.log(last, items)
+		local empty: Boolean = equal(last, none)
+		if empty {
+			break @2
+		}
+	}
+}

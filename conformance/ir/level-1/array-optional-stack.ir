@@ -1,0 +1,15 @@
+-- prints: none [1]
+-- prints: 1 []
+-- prints: none []
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53?>? = array(1, none)
+	local last: Int53? = call array.pop(items)
+	call console.log(last, items)
+	local first: Int53 = call array.pop(items)
+	call console.log(first, items)
+	last = call array.pop(items)
+	call console.log(last, items)
+}

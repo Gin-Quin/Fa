@@ -541,10 +541,9 @@ impl<'text> Parser<'text> {
 
 	fn call(&mut self) -> Parsed<Call> {
 		let name = self.take();
-		let callee = match name.text {
-			"console.log" => Callee::Builtin(Builtin::ConsoleLog),
-			"console.error" => Callee::Builtin(Builtin::ConsoleError),
-			_ => Callee::Function(self.function_reference(name, "callee")?),
+		let callee = match Builtin::named(name.text) {
+			Some(builtin) => Callee::Builtin(builtin),
+			None => Callee::Function(self.function_reference(name, "callee")?),
 		};
 		let arguments = self.arguments()?;
 		self.reject_stop("a call")?;
@@ -593,6 +592,20 @@ impl<'text> Parser<'text> {
 			self.require(")")?;
 			self.reject_stop("a tagged value")?;
 			Ok(Value::Tag(tag.text.into(), operand))
+		} else if name == "slice" {
+			let arguments = self.arguments()?;
+			let operands =
+				arguments
+					.into_boxed_slice()
+					.try_into()
+					.map_err(|arguments: Box<[_]>| {
+						token.error(format!(
+							"expected 3 operands for {name}, found {}",
+							arguments.len()
+						))
+					})?;
+			self.reject_stop("a slice")?;
+			Ok(Value::Slice(operands))
 		} else if name == "array" {
 			let items = self.arguments()?;
 			self.reject_stop("an array")?;

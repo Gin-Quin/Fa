@@ -1,0 +1,9 @@
+-- exit: 70
+-- stderr: internal error: none is outside Int53 (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array()
+	local x: Int53 = call array.pop(items)
+}

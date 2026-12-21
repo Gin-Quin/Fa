@@ -1,0 +1,8 @@
+-- error: 7:45: expected an operation before "or stop", found a slice
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(1, 2)
+	local x: Array<Int53> = slice(items, 0, 1) or stop "x" at 1:1
+}

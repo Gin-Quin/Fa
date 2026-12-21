@@ -164,6 +164,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Record | `record(a, b)` | One operand per field of the destination record, in order | A new record |
 | Array | `array(a, b)`, `array()` | Zero or more operands, each fitting the destination array item type by the field rule | A new array |
 | Length | `length(items)` | One plain array | `Integer<0, 281474976710656>` (0 through 2⁴⁸), stored by the integer rule |
+| Slice | `slice(items, start, end)` | One plain array and two integers with `0 <= start <= end <= length` | A new array of the same type with the items from `start` up to but excluding `end` |
 | Tag | `tag(Shape.Circle, %0)`, `tag(Shape.Labelled, "north")`, `tag(Shape.Point)` | One operand for a member with data, zero otherwise | The destination alternative with this tag |
 | Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers or two floats of one type | The type of the operands for floats, the kind for integers |
 | Divide | `divide(a, b)` | Two floats of one type | Their type |
@@ -281,6 +282,13 @@ A call names a function of the program or a **built-in**. Built-ins are a closed
 | --- | --- | --- | --- |
 | Console log | `call console.log(a, b)` | Any number of operands accepted by `to_text` | Writes the text of each argument, separated by one space and followed by a line feed, to the standard output |
 | Console error | `call console.error(a, b)` | The same | The same, to the standard error |
+| Array push | `call array.push(items, value)` | An array place and an item | Appends the item and returns `Void` |
+| Array insert | `call array.insert(items, index, value)` | An array place, an integer from zero through the length and an item | Inserts the item at the index, shifting later items up, and returns `Void` |
+| Array delete | `call array.delete(items, index)` | An array place and an integer index below the length and at least zero | Removes the item, shifting later items down, and returns `Void` |
+| Array take | `call array.take(items, index)` | As for `delete` | Removes the item as `delete` does and returns it with the item type |
+| Array pop | `call array.pop(items)` | An array place | Removes and returns the last item, or gives `none` when empty. The result adds `None` to the item type unless already present. |
+
+**A built-in can change its first argument.** The five array calls write through that place as an item assignment does. The place can cross a union and promises the array alternative at the end. The other arguments are read before the change. As with an index step, the interpreter verifies each promise, including the bounds of `slice`, and reports a broken one as an internal error (status 70).
 
 ### 2.7 Text form
 
@@ -306,6 +314,7 @@ value      = operand
            | "tag" "(" tag [ "," operand ] ")"
            | "array" "(" [ operand { "," operand } ] ")"
            | "length" "(" operand ")"
+           | "slice" "(" operand "," operand "," operand ")"
            | "record" "(" [ operand { "," operand } ] ")"
            | operation "(" operand { "," operand } ")" [ overflow ]
            | "call" callee "(" [ operand { "," operand } ] ")"
@@ -329,6 +338,7 @@ name       = identifier [ "." number ] | "%" ( identifier | number )
 function_name = identifier | "%" ( identifier | number )
 label      = "@" number
 callee     = function_name | "console.log" | "console.error"
+           | "array.push" | "array.insert" | "array.delete" | "array.take" | "array.pop"
 ```
 
 An `identifier` is ASCII letters, digits and `_`, not starting with a digit. A `number` is decimal digits, an `integer` a number with an optional `-` before it. A `string` stands on one line, with the escapes of [constants](#24-operands-and-constants).
@@ -391,7 +401,7 @@ stop: out of memory
 
 when the values of the program need more memory than the engine accepts. Each one is a single line on the standard error, then the status 101. There is no place: where the limit is reached depends on the engine, not on the program, so no two engines could agree on it.
 
-A limit is the engine's own and is not a rule of the language. A conformance program reaches one without depending on its value: it recurses or grows a string without end.
+A limit is the engine's own and is not a rule of the language. A conformance program reaches one without depending on its value: it recurses or grows a string or an array without end.
 
 | Engine | Stack | Memory |
 | --- | --- | --- |
@@ -438,16 +448,16 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct source identifiers, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). The same rules apply inside each field type. |
 | `ValidArray` | gives the array a valid item type with values. |
 | `ValidPath` | selects a field, tuple item, array item or member data at every step. An array index is a local or a constant. The validator trusts the bound proof. An assignment never ends at member data. |
-| `ReadOnlyParameterFields` | never assigns a field or item through a parameter, at any depth. |
+| `ReadOnlyParameterFields` | never assigns a field or item or changes an array through a parameter, at any depth. |
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local, its fields or items only after its declaration, inside the block that declares it. The `error` of a `do … catch` is declared at the start of its handler. |
-| `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning below a local reads it. An index local is read on both sides of assignments. The first block may fail before or after any of its statements, so a handler starts from what was assigned when the `do … catch` started, and after the statement a local is assigned when both blocks assign it. |
-| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor `Float32` and `Float64`: a float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices require an integer and `length` requires a plain array. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
-| `ResultType` | checks each store by the [rule of types](#23-types). A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires an array alternative and checks each argument against its item type. A `tag` requires a destination alternative with the given tag and exactly its data operands. A float operation (arithmetic, `negate`, `to_float`, the float functions but the two tests) requires a destination whose number alternative is its float type, never a wider one, because the engines round where the destination says. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values). |
+| `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning below a local or changing an array through it reads it. An index local is read on both sides of assignments. The first block may fail before or after any of its statements, so a handler starts from what was assigned when the `do … catch` started, and after the statement a local is assigned when both blocks assign it. |
+| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor `Float32` and `Float64`: a float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices and slice bounds require integers. Both `length` and `slice` require a plain array. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
+| `ResultType` | checks each store by the [rule of types](#23-types). A `slice` stores like a use of the array. A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires an array alternative and checks each argument against its item type. A `tag` requires a destination alternative with the given tag and exactly its data operands. A float operation (arithmetic, `negate`, `to_float`, the float functions but the two tests) requires a destination whose number alternative is its float type, never a wider one, because the engines round where the destination says. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values). |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never a union. |
 | `KnownCallee` | calls functions that exist. |
-| `CallArguments` | gives each call the number and the types of arguments its callee takes. Both console calls accept every type with values. A function argument follows the [rule of types](#23-types), including an object with more fields. A constant must be inside its range or belong to its enumeration. |
+| `CallArguments` | gives each call the number and the types of arguments its callee takes. Both console calls accept every type with values. An array call requires a place with an array alternative, a plain integer for each index and an item that fits as in `array`. A function argument follows the [rule of types](#23-types), including an object with more fields. A constant must be inside its range or belong to its enumeration. |
 | `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void` or `Never`. |
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
@@ -489,7 +499,7 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 1 | **Places** already cover locals, record fields and array items on both sides of an assignment. `Float32` ([done](#float32)), wider integers, checked conversions, `or wrap` for the builds without overflow checks. Array methods, literal types, unions with several object alternatives. **Failure** ([done](#34-failures)): a function has an error type, `throw` fails, `do … catch` handles the failures of its first block; next come operations that throw (division, index). Labeled blocks, for `for`. Default arguments as functions the caller calls. |
+| 1 | **Places** already cover locals, record fields and array items on both sides of an assignment. `Float32` ([done](#float32)), wider integers, checked conversions, `or wrap` for the builds without overflow checks. Array changes and slices ([done](#array-operations)), other array methods, literal types, unions with several object alternatives. **Failure** ([done](#34-failures)): a function has an error type, `throw` fails, `do … catch` handles the failures of its first block; next come operations that throw (division, index). Labeled blocks, for `for`. Default arguments as functions the caller calls. |
 | 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
@@ -632,3 +642,13 @@ Decided by Fable on 2026-12-20.
 - **Every index is proven.** A place holds positions and indices. The interpreter verifies the selected alternative and the bounds before entering an item. The lowering will normalize negative indices and write tests for unproven indices, with a throw on failure or `none` for `get`.
 - **An array is a value.** The interpreter stores and meters item slots like record fields, shares the allocation and copies along a written path. A change of item type projects and verifies each item. Equality compares lengths and ordered contents. Both consoles and `to_text` use the same bracketed form and field quoting.
 - The checker and lowering follow in 18b. Methods, slices, iteration, references and other collections follow separately.
+
+### Array operations
+
+Decided by Fable on 2026-12-20.
+
+- **An effect is a [call](#26-statements).** `push`, `insert`, `delete`, `take` and `pop` change the first argument in place. The interpreter detaches shared storage along the written path and counts each new slot against its memory limit before insertion. Removal releases the slot.
+- **An item crosses a store in either direction.** Adding one follows the array constructor rule. A result of `take` or `pop` follows the ordinary call rule, including narrowing on proof. Popping an optional can give `none` from either an empty array or a stored `none`.
+- **A slice is a [value](#25-values).** The new array and the source can change independently. All indices and half-open bounds are proven. The lowering normalizes negative indices and ranges and writes tests and throws for unproven bounds.
+- **Three operations need no new IR.** The lowering assigns `array()` for `clear`. On the interpreter and JavaScript it reads `length` for `capacity` and evaluates only the argument of `reserve`.
+- The checker and lowering follow in 20b. Spreads, concatenation, callbacks, sorting, reversal, searches, string slices and reference invalidation remain separate work.

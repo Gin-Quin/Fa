@@ -1,0 +1,11 @@
+-- exit: 101
+-- stderr: stop: out of memory
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array()
+	loop @0 {
+		call array.push(items, 1)
+	}
+}

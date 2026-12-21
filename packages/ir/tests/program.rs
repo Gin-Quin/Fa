@@ -1,6 +1,6 @@
 use fa_ir::{
-	Block, Callee, Constant, FunctionId, Label, LocalId, Operand, Program, Rule, Statement, Value,
-	parse, validate,
+	Block, Builtin, Callee, Constant, FunctionId, Label, LocalId, Operand, Program, Rule,
+	Statement, Value, parse, validate,
 };
 
 fn example() -> Program {
@@ -338,7 +338,12 @@ fn replace_constants(block: &mut Block) {
 					*text = format!("{text}\u{1}\t\"\\\u{7f}\0🌟");
 				}
 			}
-			Statement::Call(call) if matches!(call.callee, Callee::Builtin(_)) => {
+			Statement::Call(call)
+				if matches!(
+					call.callee,
+					Callee::Builtin(Builtin::ConsoleLog | Builtin::ConsoleError)
+				) =>
+			{
 				call.arguments
 					.push(Operand::Constant(Constant::Integer(i64::MIN.into())));
 				call.arguments

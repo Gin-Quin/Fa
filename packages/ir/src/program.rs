@@ -572,7 +572,7 @@ impl Place {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operand {
 	Constant(Constant),
-	/// Reads the place, which copies its value.
+	/// Reads a copy unless the callee changes this argument in place.
 	Place(Place),
 }
 
@@ -624,6 +624,8 @@ pub enum Value {
 	Is(Operand, Type),
 	Record(Vec<Operand>),
 	Array(Vec<Operand>),
+	/// Sequence, inclusive start and exclusive end. Keep three operands off the stack.
+	Slice(Box<[Operand; 3]>),
 	Tag(String, Option<Operand>),
 	Unary {
 		operator: UnaryOperator,
@@ -751,6 +753,61 @@ pub enum Callee {
 pub enum Builtin {
 	ConsoleLog,
 	ConsoleError,
+	ArrayPush,
+	ArrayInsert,
+	ArrayDelete,
+	ArrayTake,
+	ArrayPop,
+}
+
+impl Builtin {
+	/// A write through the first argument, including when it names a whole local.
+	pub fn changes_first_argument(self) -> bool {
+		match self {
+			Self::ConsoleLog | Self::ConsoleError => false,
+			Self::ArrayPush
+			| Self::ArrayInsert
+			| Self::ArrayDelete
+			| Self::ArrayTake
+			| Self::ArrayPop => true,
+		}
+	}
+}
+
+/// The arguments of a change, in their roles after checking the arity.
+pub struct ArrayChange<'a> {
+	pub method: Builtin,
+	pub place: &'a Place,
+	pub index: Option<&'a Operand>,
+	pub value: Option<&'a Operand>,
+}
+
+impl Call {
+	pub fn array_change(&self) -> Option<ArrayChange<'_>> {
+		use Builtin::*;
+		let Callee::Builtin(method) = self.callee else {
+			return None;
+		};
+		if !method.changes_first_argument() {
+			return None;
+		}
+		let [Operand::Place(place), arguments @ ..] = self.arguments.as_slice() else {
+			return None;
+		};
+		let (index, value) = match (method, arguments) {
+			(ArrayPush, [value]) => (None, Some(value)),
+			(ArrayInsert, [index, value]) => (Some(index), Some(value)),
+			(ArrayDelete | ArrayTake, [index]) => (Some(index), None),
+			(ArrayPop, []) => (None, None),
+			_ => return None,
+		};
+		Some(ArrayChange {
+			method,
+			place,
+			index,
+			value,
+		})
+	}
 }
 
 /// A scope: the locals declared in a block live until it ends.
@@ -797,6 +854,24 @@ pub enum Statement {
 		error: LocalId,
 		handler: Block,
 	},
+}
+
+impl Statement {
+	/// A call is a statement or the whole right side of one.
+	pub fn call(&self) -> Option<&Call> {
+		match self {
+			Self::Call(call)
+			| Self::Declare {
+				value: Some(Value::Call(call)),
+				..
+			}
+			| Self::Assign {
+				value: Value::Call(call),
+				..
+			} => Some(call),
+			_ => None,
+		}
+	}
 }
 
 #[cfg(test)]

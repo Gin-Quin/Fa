@@ -1,0 +1,8 @@
+-- error: 7:26: expected 3 operands for slice, found 2
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(1, 2)
+	local x: Array<Int53> = slice(items, 1)
+}

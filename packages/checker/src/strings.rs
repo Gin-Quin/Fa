@@ -91,7 +91,7 @@ impl<'tree> Checker<'tree> {
 		if operation == Join
 			&& let Type::Array(id) = receiver.value_type()
 		{
-			let expected = self.types.array_with_capacity(Type::String, id.capacity);
+			let expected = self.types.array_with_storage(Type::String, id.storage);
 			receiver = self.typed(body, receiver, Wants::Type(expected), false)?;
 		}
 		let (values, effects) = self.arguments(body, arguments, parameters, None);

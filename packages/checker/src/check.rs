@@ -4,8 +4,8 @@
 use fa_parser::{Diagnostic, Name, Node, SourceSpan, TypedSyntaxTree};
 
 use crate::checked::{
-	Body as CheckedBody, IntegerBase, IntegerType, Kind, Local, MAXIMUM_DEPTH, Program, Target,
-	Type, Types, UnionSource,
+	ArrayStorage, Body as CheckedBody, IntegerBase, IntegerType, Kind, Local, MAXIMUM_DEPTH,
+	Program, Target, Type, Types, UnionSource,
 };
 use crate::codes;
 use crate::constants::ConstantError;
@@ -350,9 +350,9 @@ impl<'tree> Checker<'tree> {
 			if name == "InlineArray" {
 				return self.nested(span, 1, |checker| checker.inline_array(arguments, span));
 			}
-			if let ("Array", [item]) = (name, arguments) {
+			if let (Some(storage), [item]) = (ArrayStorage::named(name), arguments) {
 				let item = self.written_type(*item, false)?;
-				return Some(self.types.array(item));
+				return Some(self.types.array_with_storage(item, storage));
 			}
 			if name == "Tuple" {
 				return self.tuple_type(arguments, span);

@@ -116,7 +116,7 @@ impl<'tree> Checker<'tree> {
 		} else if self.types.accepts(item_type, element)
 			&& self.types.changes_records(element, item_type)
 		{
-			let target = self.types.array_with_capacity(item_type, id.capacity);
+			let target = self.types.array_with_storage(item_type, id.storage);
 			Some((self.record_store(body, array, target)?, item))
 		} else {
 			Some((array, item))

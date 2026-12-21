@@ -3,7 +3,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ArrayId, ExpressionKind, IntegerBase, LocalId, Type};
+use crate::checked::{ArrayId, ArrayStorage, ExpressionKind, IntegerBase, LocalId, Type};
 use crate::codes;
 use crate::constants::ConstantError;
 use crate::indices::Bounds;
@@ -35,7 +35,10 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		};
-		Some(self.types.array_with_capacity(item, Some(capacity)))
+		Some(
+			self.types
+				.array_with_storage(item, ArrayStorage::Inline(capacity)),
+		)
 	}
 
 	/// Each item goes into the expected item type. Without one the items join like branches.
@@ -50,8 +53,8 @@ impl<'tree> Checker<'tree> {
 			Wants::Type(expected) | Wants::ArraySource(expected) => self.types.array_id(expected),
 			_ => None,
 		};
-		let capacity = target.and_then(|id| id.capacity);
-		if let Some(limit) = capacity
+		let storage = target.map_or(ArrayStorage::Dynamic, |id| id.storage);
+		if let ArrayStorage::Inline(limit) = storage
 			&& items.len() > limit as usize
 		{
 			self.error(
@@ -109,7 +112,7 @@ impl<'tree> Checker<'tree> {
 		let kind = ExpressionKind::Array(values);
 		let length = Interval::exact(items.len() as i128);
 		Some(
-			Value::new(kind, self.types.array_with_capacity(item, capacity), span)
+			Value::new(kind, self.types.array_with_storage(item, storage), span)
 				.with(Some(length), effects),
 		)
 	}

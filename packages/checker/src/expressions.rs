@@ -6,8 +6,8 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	ExpressionKind, Integer, IntegerBase, IntegerType, Kind, LocalId, Target, TemplatePart, Type,
-	UnionId,
+	ArrayStorage, ExpressionKind, Integer, IntegerBase, IntegerType, Kind, LocalId, Target,
+	TemplatePart, Type, UnionId,
 };
 use crate::codes;
 use crate::intervals::Interval;
@@ -68,9 +68,10 @@ impl<'tree> Checker<'tree> {
 			Type::Object(object) => self.object_name(object),
 			Type::Array(id) => {
 				let item = self.type_name(self.types.item_type(id));
-				match id.capacity {
-					Some(limit) => format!("InlineArray<{item}, {limit}>"),
-					None => format!("Array<{item}>"),
+				match id.storage {
+					ArrayStorage::Inline(limit) => format!("InlineArray<{item}, {limit}>"),
+					ArrayStorage::Growing => format!("GrowingArray<{item}>"),
+					ArrayStorage::Dynamic => format!("Array<{item}>"),
 				}
 			}
 			Type::Void => "Void".to_string(),

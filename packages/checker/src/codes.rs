@@ -13,6 +13,8 @@ pub const NEEDLESS_FROM: &str = "WCL001";
 pub const NON_NUMERIC_SUM: &str = "CL024";
 /// Sorting without a comparator requires ordered items.
 pub const UNORDERED_ITEMS: &str = "CL025";
+/// An operation removes or reorders the items of a growing collection.
+pub const GROWING_CHANGE: &str = "CL040";
 /// An index proven outside its array.
 pub const ARRAY_INDEX_OUTSIDE: &str = "CL060";
 /// An inline array needs a constant capacity in the range of UInt32.

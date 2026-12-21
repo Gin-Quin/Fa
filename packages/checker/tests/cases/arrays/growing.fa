@@ -1,0 +1,21 @@
+mutable items: GrowingArray<Integer> = [1, 2]
+items.pop() -- error: CL040
+items.clear() -- error: CL040
+items.insert(0, 0) -- error: CL040
+items.take(0) -- error: CL040
+items.delete(0) -- error: CL040
+items.capacity = 5 -- error: E-OBJ-11
+items.push("x") -- error: E-TYPE-1
+let plain: Array<Integer> = items -- error: E-TYPE-1
+let growing: GrowingArray<Integer> = [1, 2]
+let fixed = [1, 2]
+let other: GrowingArray<Integer> = fixed -- error: E-TYPE-1
+let literal: GrowingArray<Integer> = GrowingArray.from([1]) -- warning: WCL001
+let invalid: Array<Integer> | GrowingArray<Integer> = items -- error: TY040
+growing.push(0) -- error: EFF007
+for item in items {
+	items.push(item) -- error: E-LOOP-4
+}
+items.sortInPlace() -- error: CL040
+items.reverseInPlace() -- error: CL040
+items.deleteWhere((item) => item == 1) -- error: CL040

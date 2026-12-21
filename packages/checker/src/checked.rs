@@ -256,11 +256,38 @@ impl Tagged {
 	}
 }
 
-/// An interned item type and, for an inline array, its fixed capacity.
+/// A collection's storage determines which operations may change it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ArrayStorage {
+	Dynamic,
+	Growing,
+	Inline(u32),
+}
+
+impl ArrayStorage {
+	pub fn named(name: &str) -> Option<Self> {
+		match name {
+			"Array" => Some(Self::Dynamic),
+			"GrowingArray" => Some(Self::Growing),
+			_ => None,
+		}
+	}
+}
+
+/// An interned item type and the storage chosen by the declaration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ArrayId {
 	item: u32,
-	pub capacity: Option<u32>,
+	pub storage: ArrayStorage,
+}
+
+impl ArrayId {
+	pub fn capacity(self) -> Option<u32> {
+		match self.storage {
+			ArrayStorage::Inline(limit) => Some(limit),
+			_ => None,
+		}
+	}
 }
 
 /// The position of an object type in [`Types`].
@@ -446,7 +473,12 @@ impl Types {
 			_ if expected.is_number() && given.is_number() => numbers(expected, given),
 			(Type::String, Type::Literal(_)) => true,
 			(Type::Array(expected), Type::Array(given)) => {
-				if expected.capacity != given.capacity {
+				// An untyped empty list receives its storage from the other
+				// arm of a join, just as it receives its item type.
+				if given.storage == ArrayStorage::Dynamic && self.item_type(given) == Type::Never {
+					return true;
+				}
+				if expected.storage != given.storage {
 					return false;
 				}
 				let (expected, given) = (self.item_type(expected), self.item_type(given));
@@ -619,13 +651,13 @@ impl Types {
 	}
 
 	pub fn array(&mut self, item: Type) -> Type {
-		self.array_with_capacity(item, None)
+		self.array_with_storage(item, ArrayStorage::Dynamic)
 	}
 
-	pub fn array_with_capacity(&mut self, item: Type, capacity: Option<u32>) -> Type {
+	pub fn array_with_storage(&mut self, item: Type, storage: ArrayStorage) -> Type {
 		Type::Array(ArrayId {
 			item: position_of(&mut self.arrays, item),
-			capacity,
+			storage,
 		})
 	}
 

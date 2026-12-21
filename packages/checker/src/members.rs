@@ -7,8 +7,8 @@ use fa_parser::{Name, SourceSpan};
 use crate::array_methods::Change;
 use crate::check::{Checker, conversion_type};
 use crate::checked::{
-	BitOperator, ComparisonOperator, ExpressionKind, FloatFunction, Integer, IntegerBase,
-	StringOperation, StringSearch, TemplatePart, Type,
+	ArrayStorage, BitOperator, ComparisonOperator, ExpressionKind, FloatFunction, Integer,
+	IntegerBase, StringOperation, StringSearch, TemplatePart, Type,
 };
 use crate::codes;
 use crate::integer_methods::IntegerMethod;
@@ -226,6 +226,20 @@ impl<'tree> Checker<'tree> {
 							span,
 						);
 					}
+					(
+						Type::Array(id),
+						name @ ("insert" | "pop" | "take" | "delete" | "clear" | "deleteWhere"
+						| "sortInPlace" | "reverseInPlace"),
+					) if id.storage == ArrayStorage::Growing => {
+						self.error(
+							codes::GROWING_CHANGE,
+							format!(
+								"A growing array cannot remove or move items. Use an Array to call `{name}`"
+							),
+							span,
+						);
+						return None;
+					}
 					(Type::Array(_), "sort" | "sortInPlace") if !arguments.is_empty() => {
 						self.argument_count(
 							self.text(*name),
@@ -424,7 +438,7 @@ impl<'tree> Checker<'tree> {
 			}
 			(BuiltinMember::Length, Receiver::Value(array), None) if text == "capacity" => {
 				if let Type::Array(id) = receiver_type
-					&& let Some(capacity) = id.capacity
+					&& let Some(capacity) = id.capacity()
 				{
 					let kind = ExpressionKind::Capacity(Box::new(array.expression), capacity);
 					return Some(Value::new(kind, Type::Integer(self.integer()), span).with(

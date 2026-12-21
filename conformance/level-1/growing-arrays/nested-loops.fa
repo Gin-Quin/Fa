@@ -1,0 +1,11 @@
+let source = [10, 20, 30]
+mutable destination: GrowingArray<Integer> = []
+for 0..2 {
+	for value in source { destination.push(value) }
+	console.log(destination.length)
+	destination.push(99)
+}
+console.log(destination)
+-- prints: 3
+-- prints: 7
+-- prints: [10, 20, 30, 99, 10, 20, 30, 99]

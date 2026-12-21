@@ -4,14 +4,14 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{Block, ExpressionKind, Integer, Statement, Type};
+use crate::checked::{ArrayStorage, Block, ExpressionKind, Integer, Statement, Type};
 use crate::codes;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 use crate::values::{Value, Wants};
 
 pub enum Constructor {
-	Array(Option<usize>),
+	Array(ArrayStorage, Option<usize>),
 	String,
 }
 
@@ -40,7 +40,9 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		match name {
-			"Array" => Some(Constructor::Array(written)),
+			name if let Some(storage) = ArrayStorage::named(name) => {
+				Some(Constructor::Array(storage, written))
+			}
 			"String" if written.is_none() => Some(Constructor::String),
 			_ => None,
 		}
@@ -108,19 +110,19 @@ impl<'tree> Checker<'tree> {
 				self.value(body, index, Wants::Type(Type::String))?,
 				Type::String,
 			),
-			Constructor::Array(written) => {
+			Constructor::Array(storage, written) => {
 				let literal = matches!(syntax::view(self.tree, index), View::List(_));
 				let expected = match (written, wants.value()) {
 					(Some(ty), _) => Some(self.written_type(ty, false)?),
 					(None, Wants::Type(ty))
 						if literal
 							&& let Some(id) = self.types.array_id(ty)
-							&& id.capacity.is_none() =>
+							&& id.storage == storage =>
 					{
 						if capacity.is_none() {
 							self.warning(
 								codes::NEEDLESS_FROM,
-								"The array type is already known here. Write the list literal without `Array.from`",
+								"The array type is already known here. Write the list literal directly",
 								span,
 							);
 						}
@@ -128,7 +130,7 @@ impl<'tree> Checker<'tree> {
 					}
 					_ => None,
 				};
-				self.array_source(body, index, expected)?
+				self.array_source(body, index, storage, expected)?
 			}
 		};
 		if !source.effects.completes {
@@ -160,6 +162,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		index: usize,
+		storage: ArrayStorage,
 		expected: Option<Type>,
 	) -> Option<(Value, Type)> {
 		let wants = expected.map_or(Wants::Value, Wants::ArraySource);
@@ -178,12 +181,15 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		};
-		let result = expected.unwrap_or_else(|| self.types.array(self.types.item_type(id)));
+		let result = expected.unwrap_or_else(|| {
+			self.types
+				.array_with_storage(self.types.item_type(id), storage)
+		});
 		self.inferred_type(result, source.span())?;
-		// An inline array contributes only its initialized prefix, without the limit.
+		// Check the items in the source storage. Only the copy takes the new storage.
 		let target = self
 			.types
-			.array_with_capacity(self.types.array_item(result)?, id.capacity);
+			.array_with_storage(self.types.array_item(result)?, id.storage);
 		let source = self.typed(body, source, Wants::Type(target), false)?;
 		Some((source, result))
 	}

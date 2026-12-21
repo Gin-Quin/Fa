@@ -1,0 +1,27 @@
+let names = ["Ana", "Bao"]
+mutable growing = GrowingArray.from(names)
+let snapshot = Array.from(growing)
+growing[0] = "Eve"
+growing.push("Chris")
+console.log(names, growing.join("/"), snapshot)
+console.log(growing.get(-1), "Eve" is in growing, growing.indexOf("Bao"))
+-- prints: ["Ana", "Bao"] Eve/Bao/Chris ["Ana", "Bao"]
+-- prints: Chris true 1
+let source: InlineArray<Integer, 4> = [4, 5]
+let more = GrowingArray.from(source)
+console.log(more, more.sum(), more[0..1])
+-- prints: [4, 5] 9 [4]
+
+type HintError = Errors { Failed }
+function fail = (): Integer<min = 0> throws HintError => throw HintError.Failed
+let fallback = GrowingArray<String>.from(["x".repeat(200)], capacity = fail()) catch error => []
+console.log(fallback.length)
+-- prints: 0
+console.log(more.reverse(), more.sort(), more)
+-- prints: [5, 4] [4, 5] [4, 5]
+
+function choose = (flag: Boolean) => if flag { [] } else { GrowingArray.from([1, 2]) }
+mutable selected = choose(true)
+selected.push(3)
+console.log(selected, choose(false))
+-- prints: [3] [1, 2]

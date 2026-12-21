@@ -304,7 +304,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		if matches!(method, Change::Reserve | Change::Insert)
 			&& let Type::Array(id) = array.value_type()
-			&& id.capacity.is_some()
+			&& id.capacity().is_some()
 		{
 			self.error(
 				codes::UNKNOWN_MEMBER,
@@ -415,7 +415,7 @@ impl<'tree> Checker<'tree> {
 		if matches!(method, Change::Push | Change::Insert) {
 			let value = self.value(body, *arguments.last()?, Wants::Type(item))?;
 			if value.effects.completes
-				&& let Some(capacity) = id.capacity
+				&& let Some(capacity) = id.capacity()
 			{
 				return self.inline_push(body, array, capacity, value, span);
 			}

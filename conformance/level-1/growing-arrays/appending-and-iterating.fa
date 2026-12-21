@@ -1,0 +1,23 @@
+mutable numbers = GrowingArray<Integer>.from([10, 20], capacity = 128)
+numbers.reserve(1000)
+let first = numbers[0]
+for index in 0..2000 {
+	numbers.push(index)
+}
+console.log(first, try numbers[129], numbers.length, numbers.capacity >= numbers.length)
+-- prints: 10 127 2002 true
+let saved = numbers
+numbers = []
+numbers.push(7)
+console.log(numbers, try saved[130])
+-- prints: [7] 128
+
+type Person = { name: String, age: Integer }
+mutable people: GrowingArray<Person> = [{ name = "Ana", age = 30 }]
+people.push({ name = "Bao", age = 25 })
+for person, index in people {
+	person.age += index + 1
+}
+people[-1].age += 1
+console.log(people, people.get(2))
+-- prints: [{ name = "Ana", age = 31 }, { name = "Bao", age = 28 }] none

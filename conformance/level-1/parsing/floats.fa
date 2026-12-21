@@ -1,0 +1,15 @@
+function value = (text: String): Float throws ParseError => try Float.parse(text)
+console.log(try value("2.5"), try value("-.5"), try value("2."), try value("12.5e+2"))
+-- prints: 2.5 -0.5 2 1250
+console.log(try value("+0.2E-1"), try value("006"), try Float64.parse("1.e2"))
+-- prints: 0.02 6 100
+let zero = try value("-0")
+let nan = try value("NaN")
+console.log(1.0 / zero, nan.isNaN(), try value("Infinity"), try value("-Infinity"))
+-- prints: -Infinity true Infinity -Infinity
+let single: Float32 = try Float32.parse("16777217")
+let double: Float = try Float.parse("16777217")
+console.log(single, double, try Float32.parse("1e40"), try Float.parse("-1e9999"))
+-- prints: 16777216 16777217 Infinity -Infinity
+console.log(try value("1e-9999"), try value("5e-324"), try value("+Infinity"))
+-- prints: 0 5e-324 Infinity

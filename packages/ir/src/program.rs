@@ -765,6 +765,9 @@ pub enum UnaryOperator {
 	/// Its operand is a finite whole float or a big integer in the destination range.
 	ToInteger,
 	ToText,
+	/// Strict decimal text. Malformed input produces none.
+	ParseInteger,
+	ParseFloat,
 	FlagBits,
 	FlagNames,
 	FloatFunction(FloatFunction),

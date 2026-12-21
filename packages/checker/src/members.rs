@@ -22,6 +22,7 @@ pub enum Receiver {
 /// A member that a built-in type has.
 enum BuiltinMember {
 	FlagNames,
+	Parse,
 	/// `items.length` or the storage observation `items.capacity`
 	Length,
 	/// `ratio.round()`: a method without argument.
@@ -124,6 +125,13 @@ impl<'tree> Checker<'tree> {
 		body.selecting(|body, mark| {
 			let receiver = self.receiver(body, receiver, span);
 			let member = syntax::view(self.tree, member);
+			if let (Some(Some(Receiver::Type(ty))), View::Name(name)) = (&receiver, &member)
+				&& matches!(
+					member_of(*ty, true, self.text(*name)),
+					Some(BuiltinMember::Parse)
+				) {
+				return self.parse_number(body, *ty, arguments, span);
+			}
 			if let (Some(Some(Receiver::Type(ty @ Type::Integer(integer)))), View::Name(name)) =
 				(&receiver, &member)
 				&& let Some(BuiltinMember::Rounded(function)) =
@@ -267,7 +275,10 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			(
-				BuiltinMember::Method(_) | BuiltinMember::FlagNames | BuiltinMember::Rounded(_),
+				BuiltinMember::Method(_)
+				| BuiltinMember::FlagNames
+				| BuiltinMember::Rounded(_)
+				| BuiltinMember::Parse,
 				_,
 				None,
 			) => {
@@ -350,6 +361,11 @@ fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember>
 			BuiltinMember::Later(Some(later("a method used as a value", 2)))
 		}
 		(_, false) => BuiltinMember::Later(None),
+		(Type::BigInt | Type::Integer(_) | Type::Float | Type::Float32, true)
+			if name == "parse" =>
+		{
+			BuiltinMember::Parse
+		}
 		(float, true) if float.is_float() => {
 			let &(_, double, single) = FLOAT_CONSTANTS
 				.iter()
@@ -369,9 +385,6 @@ fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember>
 			"floor" => BuiltinMember::Rounded(FloatFunction::Floor),
 			"ceil" => BuiltinMember::Rounded(FloatFunction::Ceiling),
 			"truncate" => BuiltinMember::Rounded(FloatFunction::Truncate),
-			"parse" => {
-				BuiltinMember::Later(Some(later("a conversion to an integer that can fail", 1)))
-			}
 			_ => return None,
 		},
 		_ => return None,

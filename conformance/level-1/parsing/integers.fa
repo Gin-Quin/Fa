@@ -1,0 +1,24 @@
+function read = (text: String): Integer throws ParseError => try Integer.parse(text)
+console.log(try read("+42"), try read("-17"), try read("007"), try read("-0"))
+-- prints: 42 -17 7 0
+console.log(try read("9007199254740991"), try read("-9007199254740991"))
+-- prints: 9007199254740991 -9007199254740991
+console.log(read("9007199254740992") catch _error => -1, read("-9007199254740992") catch _error => 1)
+-- prints: -1 1
+
+let signed: Int8 = try Int8.parse("-128")
+let unsigned: UInt8 = try UInt8.parse("+255")
+console.log(signed, unsigned, try UInt16.parse("65535"), try Int32.parse("-2147483648"))
+-- prints: -128 255 65535 -2147483648
+console.log(try Int64.parse("-9223372036854775808"), try UInt64.parse("18446744073709551615"))
+-- prints: -9223372036854775808 18446744073709551615
+let minimum: Int128 = try Int128.parse("-170141183460469231731687303715884105728")
+let maximum: UInt128 = try UInt128.parse("340282366920938463463374607431768211455")
+console.log(minimum == Int128.minValue, maximum == UInt128.maxValue)
+-- prints: true true
+console.log(Int8.parse("128") catch _error => 1, UInt8.parse("-1") catch _error => 2)
+-- prints: 1 2
+console.log(UInt128.parse("340282366920938463463374607431768211456") catch _error => 3)
+-- prints: 3
+console.log(try BigInt.parse("-340282366920938463463374607431768211456"))
+-- prints: -340282366920938463463374607431768211456

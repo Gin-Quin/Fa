@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local n: BigInt? = parse_integer("-42")
+	local f: Float64? = parse_float("1e-2")
+	call console.log(n, f)
+}

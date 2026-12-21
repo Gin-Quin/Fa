@@ -1,0 +1,10 @@
+Integer.parse("42") -- error: E-ERR-3
+Float.parse("1.0") -- error: E-ERR-3
+Int128.parse("") -- error: E-ERR-3
+Integer.parse() -- error: FN024
+Float.parse("1", "2") -- error: FN025
+Integer.parse(42) -- error: E-TYPE-1
+Float32.parse(false) -- error: E-TYPE-1
+function escaped = (input: String): Integer => {
+	try Integer.parse(input) -- error: E-ERR-4
+}

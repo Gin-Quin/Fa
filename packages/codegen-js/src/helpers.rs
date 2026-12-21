@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 36] = [
+pub const NAMES: [&str; 38] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -40,6 +40,8 @@ pub const NAMES: [&str; 36] = [
 	"$saturate",
 	"$boundedPower",
 	"$tryInteger",
+	"$parseInteger",
+	"$parseFloat",
 	"$overflow",
 	"$stop",
 	"$limit",
@@ -271,6 +273,18 @@ const ROUNDED_BIG_POWER: &str = "function $roundedBigPower(base, exponent) {
 }
 ";
 
+// JavaScript's Number and BigInt also accept whitespace, empty strings
+// and radix prefixes. Parse only the complete decimal grammar of the IR.
+const PARSE_INTEGER: &str = r"function $parseInteger(text) {
+	return /^[+-]?[0-9]+$/.test(text) ? BigInt(text) : undefined;
+}
+";
+
+const PARSE_FLOAT: &str = r"function $parseFloat(text) {
+	return /^(?:[+-]?(?:Infinity|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)|NaN)$/.test(text) ? Number(text) : undefined;
+}
+";
+
 // A store or comparison may have a union on either side. Preserve its other alternatives.
 const TO_NUMBER: &str = r#"function $toNumber(value) {
 	return typeof value === "bigint" ? Number(value) : value;
@@ -328,6 +342,8 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::WrapPower => return WRAP_POWER.to_string(),
 		Helper::Integer => return INTEGER.to_string(),
 		Helper::RoundedBigPower => return ROUNDED_BIG_POWER.to_string(),
+		Helper::ParseInteger => return PARSE_INTEGER.to_string(),
+		Helper::ParseFloat => return PARSE_FLOAT.to_string(),
 		Helper::Check => ("result", "", "result"),
 		Helper::CheckedPower => ("left, right", "$power(left, right)", "exact"),
 	};

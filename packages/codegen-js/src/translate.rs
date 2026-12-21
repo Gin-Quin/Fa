@@ -557,6 +557,8 @@ impl<'program> Translator<'program> {
 				callee: tree::Callee::FloatFunction(function),
 				arguments: vec![value],
 			},
+			UnaryOperator::ParseInteger => helper_call(Helper::ParseInteger, vec![value], false),
+			UnaryOperator::ParseFloat => helper_call(Helper::ParseFloat, vec![value], false),
 			UnaryOperator::ToText => {
 				let value_type = self.value_type(operand);
 				let shown = shown(value, &value_type, TextContext::Top);

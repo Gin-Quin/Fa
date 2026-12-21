@@ -365,6 +365,17 @@ impl Validator<'_, '_> {
 				Some(Type::Fields(paths)) => (true, Output::FlagBits(paths.len())),
 				_ => (given.is_none(), Output::FlagBits(0)),
 			},
+			UnaryOperator::ParseInteger | UnaryOperator::ParseFloat => {
+				let number = if operator == UnaryOperator::ParseInteger {
+					Type::BigInt
+				} else {
+					Type::Float64
+				};
+				(
+					given.is_none_or(|ty| *ty == Type::String),
+					Output::Parsed(number),
+				)
+			}
 			UnaryOperator::ToText => (
 				given.is_none_or(Type::has_values),
 				Output::Exact(Type::String),
@@ -507,6 +518,16 @@ impl Validator<'_, '_> {
 		}
 		match output {
 			Output::Exact(result) => Some(result),
+			Output::Parsed(number) => {
+				let optional = Type::union([number, Type::None]);
+				if target.is_some_and(|target| *target != optional) {
+					self.report(
+						Rule::ResultType,
+						format!("parsing requires a {optional} destination"),
+					);
+				}
+				None
+			}
 			Output::FlagBits(count) => {
 				if let Some(target) = target
 					&& !matches!(target.alternative(Kind::Number), Some(Type::Integer(range))
@@ -566,6 +587,8 @@ impl Validator<'_, '_> {
 }
 
 enum Output {
+	/// The operation itself can fail, so its destination must include none.
+	Parsed(Type),
 	IntegerArithmetic,
 	FlagBits(usize),
 	IntegerConversion,

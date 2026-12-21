@@ -752,6 +752,8 @@ impl Builder<'_> {
 				self.operand(right),
 			),
 			BigInt(number) => Value::Use(Operand::Constant(Constant::BigInt(number.clone()))),
+			ParseInteger(operand) => unary(UnaryOperator::ParseInteger, self.operand(operand)),
+			ParseFloat(operand) => unary(UnaryOperator::ParseFloat, self.operand(operand)),
 			ToBigInt(operand) => unary(UnaryOperator::ToBigInt, self.operand(operand)),
 			Float(bits) => Value::Use(Operand::Constant(Constant::Float64(fa_ir::Float64::new(
 				f64::from_bits(*bits),

@@ -1125,6 +1125,9 @@ impl<'run> Frame<'run, '_> {
 					}
 					self.project(Integer(rounded_integer(value), Option::None), target)?
 				}
+				(ParseInteger | ParseFloat, Text(text)) => {
+					self.parse_number(*operator, &text.value)?
+				}
 				(ToText, text @ Text(_)) => text,
 				(ToText, value) => self.to_text(&value)?,
 				(FloatFunction(function), Float(value, _)) => {
@@ -1212,6 +1215,39 @@ impl<'run> Frame<'run, '_> {
 					}
 				}
 			}
+		})
+	}
+
+	/// Match the complete ASCII token before delegating the conversion.
+	/// In particular the host float parser also accepts `inf` and signed NaNs.
+	fn parse_number(&self, operator: UnaryOperator, units: &[u16]) -> Result<Datum<'run>, i32> {
+		if units.iter().any(|&unit| unit > 127) {
+			return Ok(Datum::None);
+		}
+		let bytes = self.run.hold(units.len(), || {
+			units.iter().map(|&u| u as u8).collect::<Vec<_>>()
+		})?;
+		let text = std::str::from_utf8(&bytes.value).expect("ASCII");
+		if operator == UnaryOperator::ParseFloat {
+			if !matches!(text, "Infinity" | "-Infinity" | "+Infinity" | "NaN")
+				&& !text
+					.bytes()
+					.all(|b| matches!(b, b'0'..=b'9' | b'.' | b'+' | b'-' | b'e' | b'E'))
+			{
+				return Ok(Datum::None);
+			}
+			return Ok(match text.parse::<f64>() {
+				Ok(value) => Datum::Float(value, FloatFormat::Double),
+				Err(_) => Datum::None,
+			});
+		}
+		let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+		if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+			return Ok(Datum::None);
+		}
+		// Each decimal digit needs at most four bits.
+		self.big_value(4 * digits.len() as u64, || {
+			BigInt::parse_bytes(text.as_bytes(), 10).expect("validated decimal digits")
 		})
 	}
 

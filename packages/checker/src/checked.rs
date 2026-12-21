@@ -910,6 +910,8 @@ pub enum ExpressionKind {
 	Integer(Integer),
 	BigInt(num_bigint::BigInt),
 	ToBigInt(Box<Expression>),
+	ParseInteger(Box<Expression>),
+	ParseFloat(Box<Expression>),
 	/// The bits of a binary64 constant, preserving the sign of zero.
 	Float(u64),
 	ToFloat(Box<Expression>),

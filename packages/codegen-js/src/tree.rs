@@ -235,6 +235,8 @@ pub enum Helper {
 	Saturate,
 	BoundedPower,
 	TryInteger,
+	ParseInteger,
+	ParseFloat,
 }
 
 impl Helper {
@@ -265,6 +267,8 @@ impl Helper {
 				| Self::Saturate
 				| Self::BoundedPower
 				| Self::TryInteger
+				| Self::ParseInteger
+				| Self::ParseFloat
 		)
 	}
 }

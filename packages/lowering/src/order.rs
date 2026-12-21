@@ -25,6 +25,8 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		| Capacity(operand, _)
 		| FloatFunction { operand, .. }
 		| ToFloat(operand)
+		| ParseInteger(operand)
+		| ParseFloat(operand)
 		| ToBigInt(operand)
 		| ToPercentage(operand)
 		| ToInteger(operand) => changes(operand),

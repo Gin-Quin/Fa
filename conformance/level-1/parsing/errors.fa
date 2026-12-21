@@ -1,0 +1,24 @@
+function text = (): String => {
+	console.log("read")
+	"4x"
+}
+let result = Integer.parse(text()) catch error => {
+	console.log(error.input, error.message)
+	8080
+}
+-- prints: read
+-- prints: 4x "4x" is not an integer
+console.log(result)
+-- prints: 8080
+function byte = (text: String): String => "{UInt8.parse(text)}" catch error => error.message
+console.log(byte(""), byte("256"), byte("-0"))
+-- prints: the text is empty 256 doesn't fit in UInt8 0
+function number = (text: String): String => "{Float.parse(text)}" catch error => error.message
+console.log(number("3.4?"))
+-- prints: "3.4?" is not a number
+
+console.log(try Integer.parse("42") + 1)
+-- prints: 43
+let _bad = try Integer.parse("4x")
+-- exit: 1
+-- stderr: error: ParseError { input = "4x", message = "\"4x\" is not an integer" }

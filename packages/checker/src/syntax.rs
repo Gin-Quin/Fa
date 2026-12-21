@@ -90,6 +90,7 @@ pub enum View<'tree> {
 	Name(Name),
 	ImplicitMember(Name),
 	Enumeration(&'tree [usize]),
+	Fields(&'tree [usize]),
 	/// `Union { … }`, or `Errors { … }` when its members are errors.
 	NamedUnion {
 		members: &'tree [usize],
@@ -299,6 +300,23 @@ pub fn marked_name(text: &str) -> Option<Later> {
 	}
 }
 
+/// A single name or a group in a Fields declaration or a key set.
+pub fn flag(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, Option<&[usize]>)> {
+	let (index, children) = match node(tree, index) {
+		Node::MemberIndex { target, members } => (*target, Some(members.as_slice())),
+		_ => (index, None),
+	};
+	let Node::Identifier { name } = node(tree, index) else {
+		return None;
+	};
+	Some((*name, children))
+}
+
+/// The braces can denote a key set when the surrounding type calls for one.
+pub fn key_set(tree: &TypedSyntaxTree, index: usize) -> bool {
+	matches!(node(tree, ungrouped(tree, index)), Node::Members { items } if items.iter().all(|&item| flag(tree, item).is_some()))
+}
+
 pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 	let index = ungrouped(tree, written);
 	match node(tree, index) {
@@ -390,6 +408,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		},
 		Node::Members { items } => View::Object(items),
 		Node::MemberIndex { target, members } => match node(tree, *target) {
+			Node::Identifier { name } if tree.name(*name) == "Fields" => View::Fields(members),
 			Node::Identifier { name } if tree.name(*name) == "Enum" => View::Enumeration(members),
 			Node::Identifier { name } if matches!(tree.name(*name), "Union" | "Errors") => {
 				View::NamedUnion {

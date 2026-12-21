@@ -19,6 +19,7 @@ pub enum Rule {
 	ValidNames,
 	ValidRange,
 	ValidEnumeration,
+	ValidFields,
 	ValidUnion,
 	ValidTag,
 	ValidRecord,
@@ -292,6 +293,14 @@ impl<'program> Validator<'program, '_> {
 				self.written_type(&field.value_type);
 			}
 		}
+		if let Type::Fields(paths) = value_type
+			&& !valid_flags(paths)
+		{
+			self.report(
+				Rule::ValidFields,
+				format!("invalid flag paths in {value_type}"),
+			);
+		}
 		if let Type::Enumeration(members) = value_type {
 			let mut names = HashSet::new();
 			let mut values = HashSet::new();
@@ -528,4 +537,35 @@ impl<'program> Validator<'program, '_> {
 			);
 		}
 	}
+}
+
+/// Every group occupies one uninterrupted run of bits. A name cannot be both
+/// a leaf and a group, and a leaf cannot receive two bits.
+fn valid_flags(paths: &[String]) -> bool {
+	if paths.len() > 128 {
+		return false;
+	}
+	let mut leaves = HashSet::new();
+	let mut groups = HashSet::new();
+	let mut previous = "";
+	for path in paths {
+		if !path
+			.split('.')
+			.all(|part| identifier(part) && !is_reserved(part))
+			|| groups.contains(path.as_str())
+			|| !leaves.insert(path.as_str())
+		{
+			return false;
+		}
+		for (dot, _) in path.match_indices('.') {
+			let group = &path[..dot];
+			if leaves.contains(group)
+				|| (!groups.insert(group) && !previous.starts_with(&path[..=dot]))
+			{
+				return false;
+			}
+		}
+		previous = path;
+	}
+	true
 }

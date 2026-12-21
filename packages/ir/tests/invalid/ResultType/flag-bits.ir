@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Fields { a, b, c, d, e, f, g, h } = 1
+	local y: Int8 = flag_bits(x)
+}

@@ -343,6 +343,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let name = match syntax::view(self.tree, index) {
 			View::ErrorType => return self.error_type(span),
+			View::Fields(items) => return self.fields_type(items),
 			View::Enumeration(_) => return self.anonymous_enumeration(span),
 			View::NamedUnion { .. } => return self.anonymous_union(span),
 			View::Access([first, member]) => {

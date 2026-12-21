@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 23] = [
+pub const NAMES: [&str; 28] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -20,6 +20,11 @@ pub const NAMES: [&str; 23] = [
 	"$checkedPower",
 	"$quote",
 	"$float32Text",
+	"$flagUnion",
+	"$flagDifference",
+	"$flagSubset",
+	"$flagNames",
+	"$flagText",
 	"$round",
 	"$bigDivide",
 	"$bigRemainder",
@@ -232,6 +237,11 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::Power => return POWER.to_string(),
 		Helper::Quote => return QUOTE.to_string(),
 		Helper::Float32Text => return FLOAT32_TEXT.to_string(),
+		Helper::FlagUnion => return FLAG_UNION.to_string(),
+		Helper::FlagDifference => return FLAG_DIFFERENCE.to_string(),
+		Helper::FlagSubset => return FLAG_SUBSET.to_string(),
+		Helper::FlagNames => return FLAG_NAMES.to_string(),
+		Helper::FlagText => return FLAG_TEXT.to_string(),
 		Helper::Round => return ROUND.to_string(),
 		Helper::BigDivide => return BIG_DIVIDE.to_string(),
 		Helper::BigRemainder => return BIG_REMAINDER.to_string(),
@@ -276,3 +286,43 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 "
 	)
 }
+
+// JavaScript bit operations on numbers give signed 32-bit results. The top
+// bit of a 32-flag set has weight 2^31, including after a union or removal.
+const FLAG_UNION: &str = r#"function $flagUnion(left, right) {
+	const bits = left | right;
+	return typeof bits === "number" ? bits >>> 0 : bits;
+}
+"#;
+
+const FLAG_DIFFERENCE: &str = r#"function $flagDifference(left, right) {
+	const bits = left & ~right;
+	return typeof bits === "number" ? bits >>> 0 : bits;
+}
+"#;
+
+const FLAG_SUBSET: &str = r#"function $flagSubset(left, right) {
+	return !(left & ~right);
+}
+"#;
+
+const FLAG_NAMES: &str = r#"function $flagNames(bits, paths) {
+	return paths.filter((_, bit) => typeof bits === "number" ? bits & (1 << bit) : bits & (1n << BigInt(bit)));
+}
+"#;
+
+const FLAG_TEXT: &str = r#"function $flagText(names) {
+	if (names.length === 0) return "{}";
+	let text = "{ ";
+	let previous = [];
+	for (const name of names) {
+		const path = name.split(".");
+		let shared = 0;
+		while (shared < previous.length && previous[shared] === path[shared]) shared++;
+		if (previous.length) text += " }".repeat(previous.length - shared - 1) + ", ";
+		text += path.slice(shared).join(" { ");
+		previous = path;
+	}
+	return text + " }".repeat(previous.length);
+}
+"#;

@@ -14,6 +14,8 @@ impl Display for Type {
 			Type::Void => output.write_str("Void"),
 			Type::Never => output.write_str("Never"),
 			Type::None => output.write_str("None"),
+			Type::Fields(paths) if paths.is_empty() => output.write_str("Fields { }"),
+			Type::Fields(paths) => write!(output, "Fields {{ {} }}", paths.join(", ")),
 			Type::Enumeration(members) => {
 				let pinned = !values_are_positions(members);
 				output.write_str("Enum {")?;

@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Fields { a, b } = 1
+	local y: Fields { b, a } = flag_union(x, x)
+}

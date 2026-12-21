@@ -22,3 +22,13 @@ let found = when wide is {
 	else => "other"
 }
 console.log(found) -- prints: both
+
+type Toggle = Fields { enabled }
+type Action = Union { Stop, Go }
+function render = (value: Toggle | Action): String => when value is {
+	Action.Stop => "stop"
+	Action.Go => "go"
+	{} => "off"
+	Toggle.enabled => "on"
+}
+console.log(render(Action.Go), render({}), render(Toggle.enabled)) -- prints: go off on

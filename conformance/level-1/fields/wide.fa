@@ -34,3 +34,6 @@ console.log((z - Widest.last).toStringArray())
 -- prints: 170141183460469231731687303715884105729
 -- prints: { f0, last { y } }
 -- prints: ["f0"]
+console.log(UInt64(w), UInt64(x)) -- prints: 2147483649 171798691840
+console.log(Wide.f31 + Wide.f0 == w, Wide.f31 is in v) -- prints: true true
+console.log(Widest.last.y is in z, Widest.last is in z) -- prints: true false

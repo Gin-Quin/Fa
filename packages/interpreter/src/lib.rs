@@ -205,6 +205,7 @@ impl<T> Drop for Metered<'_, T> {
 enum Datum<'run> {
 	/// Projection keeps the member for display only, and clears it in an integer place.
 	Integer(Integer, Option<&'run Member>),
+	Flags(u128, &'run [String]),
 	/// A float, and whether it prints as a `Float32`: it holds the type of the last place it entered.
 	Float(f64, bool),
 	Boolean(bool),
@@ -218,6 +219,7 @@ impl PartialEq for Datum<'_> {
 	fn eq(&self, other: &Self) -> bool {
 		match (self, other) {
 			(Self::Integer(left, _), Self::Integer(right, _)) => left == right,
+			(Self::Flags(left, _), Self::Flags(right, _)) => left == right,
 			(Self::Float(left, _), Self::Float(right, _)) => left == right,
 			(Self::Boolean(left), Self::Boolean(right)) => left == right,
 			(Self::Text(left), Self::Text(right)) => left.value == right.value,
@@ -370,10 +372,51 @@ impl TextLength {
 	}
 }
 
+fn selected_flags(bits: u128, paths: &[String]) -> impl Iterator<Item = &str> {
+	paths
+		.iter()
+		.enumerate()
+		.filter_map(move |(bit, path)| (bits & (1 << bit) != 0).then_some(path.as_str()))
+}
+
+/// Consecutive paths share their open groups. Close the ones that ended
+/// before this path and write only the names that changed.
+fn print_flags(bits: u128, paths: &[String], output: &mut dyn Printer) -> fmt::Result {
+	if bits == 0 {
+		return output.write_str("{}");
+	}
+	output.write_str("{ ")?;
+	let mut previous = "";
+	for path in selected_flags(bits, paths) {
+		let common = previous
+			.split('.')
+			.zip(path.split('.'))
+			.take_while(|(a, b)| a == b)
+			.count();
+		if !previous.is_empty() {
+			for _ in previous.matches('.').skip(common) {
+				output.write_str(" }")?;
+			}
+			output.write_str(", ")?;
+		}
+		let mut parts = path.split('.');
+		let leaf = parts.next_back().expect("a flag name");
+		for group in parts.skip(common) {
+			write!(output, "{group} {{ ")?;
+		}
+		output.write_str(leaf)?;
+		previous = path;
+	}
+	for _ in previous.split('.') {
+		output.write_str(" }")?;
+	}
+	Ok(())
+}
+
 impl Datum<'_> {
 	fn kind(&self) -> Kind<'_> {
 		match self {
-			Self::Integer(..) | Self::Float(..) => Kind::Number,
+			Self::Integer(..) | Self::Flags(..) | Self::Float(..) => Kind::Number,
 			Self::Boolean(_) => Kind::Boolean,
 			Self::Text(_) => Kind::String,
 			Self::Record(shape, _) => shape.kind().expect("record kind"),
@@ -383,6 +426,7 @@ impl Datum<'_> {
 
 	fn print(&self, output: &mut dyn Printer) -> fmt::Result {
 		match self {
+			Self::Flags(bits, paths) => print_flags(*bits, paths, output),
 			Self::Integer(_, Some(member)) => output.write_str(&member.name),
 			Self::Integer(number, None) => write!(output, "{number}"),
 			Self::Float(number, false) => output.write_str(&float_text(*number)),
@@ -555,6 +599,12 @@ impl<'run> Frame<'run, '_> {
 					}),
 				);
 			}
+			(Datum::Integer(number, _), Some(Type::Fields(paths)))
+				if *number >= 0 && *number < (Integer::ONE << paths.len()) =>
+			{
+				return Ok(Datum::Flags(number.as_u128(), paths));
+			}
+			(Datum::Flags(_, paths), Some(Type::Fields(expected))) if *paths == expected => (),
 			(Datum::Integer(number, _), Some(Type::Integer(range))) if range.contains(*number) => {
 				return Ok(Datum::Integer(*number, None));
 			}
@@ -957,6 +1007,17 @@ impl<'run> Frame<'run, '_> {
 				(Not, Boolean(value)) => Boolean(!value),
 				(ToFloat, Integer(value, _)) => self.float_result(target, value.as_f64())?,
 				(ToFloat, Float(value, _)) => self.float_result(target, value)?,
+				(FlagBits, Flags(bits, _)) => self.integer_result(target, bits.into(), overflow)?,
+				(FlagNames, Flags(bits, paths)) => {
+					let names = selected_flags(bits, paths).collect::<Vec<_>>();
+					let (array, _) = target.array().expect("validated array result");
+					self.record(
+						array.value_type,
+						names
+							.into_iter()
+							.map(|name| self.text(name.len(), || name.encode_utf16().collect())),
+					)?
+				}
 				(ToText, text @ Text(_)) => text,
 				(ToText, value) => self.to_text(&value)?,
 				(FloatFunction(function), Float(value, _)) => {
@@ -975,6 +1036,11 @@ impl<'run> Frame<'run, '_> {
 			} => {
 				let (left, right) = (self.read(left)?, self.read(right)?);
 				match (operator, left, right) {
+					(FlagUnion, Flags(left, paths), Flags(right, _)) => Flags(left | right, paths),
+					(FlagDifference, Flags(left, paths), Flags(right, _)) => {
+						Flags(left & !right, paths)
+					}
+					(FlagSubset, Flags(left, _), Flags(right, _)) => Boolean(left & right == left),
 					(Equal, left, right) => Boolean(left == right),
 					(NotEqual, left, right) => Boolean(left != right),
 					(Less, left, right) => Boolean(left.compare(&right, Ordering::is_lt)),

@@ -20,6 +20,7 @@ pub enum Receiver {
 
 /// A member that a built-in type has.
 enum BuiltinMember {
+	FlagNames,
 	/// `items.length` or the storage observation `items.capacity`
 	Length,
 	/// `ratio.round()`: a method without argument.
@@ -216,7 +217,7 @@ impl<'tree> Checker<'tree> {
 				self.later(later("a method", 2), span);
 				return None;
 			}
-			(BuiltinMember::Method(_), _, None) => {
+			(BuiltinMember::Method(_) | BuiltinMember::FlagNames, _, None) => {
 				let message = format!(
 					"`{text}` is a method: call it, like `{text}()` (a method used as a value comes at language level 2)"
 				);
@@ -231,6 +232,11 @@ impl<'tree> Checker<'tree> {
 				let message = format!("`{text}` is not a method: write it without parentheses");
 				self.error(codes::NOT_CALLABLE, message, span);
 				return None;
+			}
+			(BuiltinMember::FlagNames, Receiver::Value(operand), Some(arguments)) => {
+				self.argument_count(text, span, arguments, std::iter::empty())?;
+				let kind = ExpressionKind::FlagNames(Box::new(operand.expression));
+				Value::new(kind, self.types.array(Type::String), span).with(None, operand.effects)
 			}
 			(BuiltinMember::Method(function), Receiver::Value(operand), Some(arguments)) => {
 				self.argument_count(text, span, arguments, std::iter::empty())?;
@@ -271,6 +277,10 @@ fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember>
 		(Type::Array(_) | Type::String, false) if matches!(name, "length" | "capacity") => {
 			BuiltinMember::Length
 		}
+		(Type::Fields(_), false) => match name {
+			"toStringArray" => BuiltinMember::FlagNames,
+			_ => return None,
+		},
 		(float, false) if float.is_float() => match name {
 			"clamp" => BuiltinMember::Later(Some(later("`clamp()` on a float", 1))),
 			_ => {

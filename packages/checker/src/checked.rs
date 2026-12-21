@@ -106,6 +106,7 @@ pub enum Type {
 	None,
 	Integer(IntegerType),
 	Enumeration(EnumerationId),
+	Fields(FieldsId),
 	/// `Float` and `Float64`: the binary64 values.
 	Float,
 	/// The binary32 values, which a `Float` holds exactly.
@@ -173,6 +174,10 @@ pub struct UnionId {
 /// The position of the string of a literal type in [`Types`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LiteralId(u32);
+
+/// The position of an ordered list of flag paths in [`Types`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FieldsId(u32);
 
 /// The position of an enumeration, with its bounds available without the store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -270,6 +275,7 @@ impl Field {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Types {
 	enumerations: Vec<Enumeration>,
+	flags: Vec<Vec<String>>,
 	tagged: Vec<Tagged>,
 	pub(crate) all_errors: Option<Type>,
 	literals: Vec<String>,
@@ -300,7 +306,11 @@ pub(crate) enum Kind {
 impl Types {
 	pub(crate) fn kind(&self, value_type: Type) -> Option<Kind> {
 		Some(match value_type {
-			Type::Integer(_) | Type::Float | Type::Float32 | Type::Enumeration(_) => Kind::Number,
+			Type::Integer(_)
+			| Type::Float
+			| Type::Float32
+			| Type::Enumeration(_)
+			| Type::Fields(_) => Kind::Number,
 			Type::Boolean => Kind::Boolean,
 			Type::String | Type::Literal(_) => Kind::String,
 			Type::Array(_) => Kind::Tuple,
@@ -464,6 +474,14 @@ impl Types {
 		let member = self.tagged(first);
 		(!member.union_name.is_empty() && self.members(&member.union) == members)
 			.then_some(&member.union_name)
+	}
+
+	pub(crate) fn add_flags(&mut self, paths: Vec<String>) -> Type {
+		Type::Fields(FieldsId(position_of(&mut self.flags, paths)))
+	}
+
+	pub fn flags(&self, id: FieldsId) -> &[String] {
+		&self.flags[id.0 as usize]
 	}
 
 	pub(crate) fn add_enumeration(&mut self, enumeration: Enumeration) -> Type {
@@ -850,9 +868,23 @@ pub enum StringRead {
 	CodePoint,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlagOperator {
+	Union,
+	Difference,
+	Subset,
+}
+
 /// The operands of every kind are evaluated in the order of their fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExpressionKind {
+	Flags(u128),
+	FlagNames(Box<Expression>),
+	FlagsOperation {
+		operator: FlagOperator,
+		left: Box<Expression>,
+		right: Box<Expression>,
+	},
 	Integer(Integer),
 	/// The bits of a binary64 constant, preserving the sign of zero.
 	Float(u64),

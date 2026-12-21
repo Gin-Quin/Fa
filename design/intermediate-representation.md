@@ -79,6 +79,7 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | Type | Text form | Values |
 | --- | --- | --- |
 | Integer | `Integer<minimum, maximum>` | The integers of the range, bounds included |
+| Fields | `Fields { read, nested.write, nested.execute }` | One unsigned bit per leaf in the given order |
 | Enumeration | `Enum { red, green, blue }`, `Enum { pending = 0, active = 1, archived = 9 }` | The integers named by its members |
 | Float | `Float64`, `Float32` | IEEE 754 binary64, binary32, on every target |
 | Boolean | `Boolean` | `true`, `false` |
@@ -118,7 +119,7 @@ A **tagged type** has a fully qualified member name and optionally one data type
 
 A **union** has at least two alternatives, one per kind in the following order. Each distinct tag counts separately.
 
-1. A number (one integer range, one enumeration, `Float32` or `Float64`)
+1. A number (one integer range, one enumeration, one Fields type, `Float32` or `Float64`)
 2. `Boolean`
 3. `String`
 4. An array or a tuple
@@ -146,7 +147,7 @@ Reading a place copies its value, including all nested records and arrays. After
 
 | Constant | Text form | Type |
 | --- | --- | --- |
-| Integer | `42`, `-7` | Any integer range or enumeration that contains it |
+| Integer | `42`, `-7` | Any integer range, enumeration or Fields mask that contains it |
 | Float | `2.0`, `0.1`, `1e21`, `-0.0`, `NaN`, `Infinity`, `-Infinity` | `Float64`, and `Float32` when it is a binary32 value |
 | Boolean | `true`, `false` | `Boolean` |
 | String | `"text"` | `String` |
@@ -173,6 +174,10 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers with `b != 0`, or two floats of one type | As for `add` |
 | Power | `power(a, b)` | Two integers with `b >= 0`, or two floats of one type | As for `add` |
 | Negate | `negate(a)` | An integer or a float | The type of a float, the kind of an integer |
+| Flag union and difference | `flag_union(a, b)`, `flag_difference(a, b)` | Two sets of the same Fields type | The same type, with the bits of `b` set or cleared in `a` |
+| Flag membership | `flag_subset(a, b)` | Two sets of the same Fields type | Boolean, true when every bit in `a` is set in `b` |
+| Flag bits | `flag_bits(a)` | A Fields value | An integer with room for every mask of that type |
+| Flag names | `flag_names(a)` | A Fields value | `Array<String>` of selected dotted paths in bit order |
 | To float | `to_float(a)` | An integer or a float | The float type of the destination, rounded to nearest |
 | Float function | `floor(a)`, `ceiling(a)`, `truncate(a)`, `round(a)`, `square_root(a)`, `absolute(a)` | A float | Its type |
 | Float test | `is_nan(a)`, `is_finite(a)` | A float | Boolean |
@@ -198,6 +203,8 @@ A value is one operation. It is the right side of a declaration or of an assignm
 **Two arrays compare equal** when they have the same length and their items compare equal in order. Item types follow the record field comparison rule at every depth, including for `not_equal`.
 
 **Two tagged values compare equal** when they hold the same tag and their data compares equal. The shared-kind rule above applies to both equality operators. For example, two values of `Shape.Circle({ radius: Float64 }) | Shape.Point` holding different members compare unequal.
+
+**A Fields value** enters a typed place as a nonnegative integer constant smaller than 2ⁿ for n paths. Two sets of the same type compare by mask. A printed set groups the selected paths by their common prefixes, so `5` in `Fields { read, nested.write, nested.execute }` gives `{ read, nested { execute } }`. Zero gives `{}`. The interpreter keeps a `u128` and a reference to the ordered paths. See the [shared program](../conformance/ir/level-1/flags.ir).
 
 **An enumeration compares for equality** with the same enumeration or with an integer, including a constant. Both `equal` and `not_equal` compare the underlying numbers. Arithmetic, `to_float` and ordering require a prior store into an integer place. For example, `local number: Int53 = color` implements `Integer(color)`.
 
@@ -338,11 +345,13 @@ operand    = [ "@" ] place | integer | float | "true" | "false" | "none" | strin
 float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infinity" | "-Infinity"
 exponent   = "e" [ "+" | "-" ] number
 type       = alternative { "|" alternative }
-alternative = ( named_type | enumeration | array_type | record_type | tuple_type | tagged ) { "?" }
+alternative = ( named_type | enumeration | flags | array_type | record_type | tuple_type | tagged ) { "?" }
 tagged     = tag [ "(" type ")" ]
 tag        = "." identifier | identifier "." identifier { "." identifier }
 enumeration = "Enum" "{" [ identifier { "," identifier } | pinned { "," pinned } ] "}"
 pinned     = identifier "=" integer
+flags      = "Fields" "{" [ flag_path { "," flag_path } ] "}"
+flag_path  = identifier { "." identifier }
 array_type = "Array" "<" type ">"
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
@@ -465,6 +474,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `NoVoidLocal` | gives no local the type `Void` or `Never`, so no operand has them either. |
 | `ValidNames` | gives each function and each local a name of the [text form](#27-text-form) that is not a reserved word. |
 | `ValidRange` | gives each integer type a minimum that is not above its maximum, and keeps every bound and every integer constant between −2^63 and 2^63 − 1. |
+| `ValidFields` | gives a Fields type up to 128 distinct paths of source identifiers. Every group occupies one consecutive run of bits and no leaf is a group. |
 | `ValidEnumeration` | gives an enumeration at least one member, distinct source identifiers and distinct integer values from 0 through 2^63 − 1. |
 | `ValidUnion` | gives a union at least two alternatives with values, each a single kind in strictly increasing [kind order](#23-types). This rejects nested unions in memory, repeated tags even with different data, repeated kinds (including `T??` and `None?`), `Void` and `Never`. |
 | `ValidTag` | gives a tag at least two nonreserved identifiers joined by dots and gives its data, if present, a valid type with values. |

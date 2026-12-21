@@ -336,6 +336,14 @@ impl Validator<'_, '_> {
 						.clone(),
 				),
 			),
+			UnaryOperator::FlagNames => (
+				given.is_none_or(|t| matches!(t, Type::Fields(_))),
+				Output::Exact(Type::Array(Box::new(Type::String))),
+			),
+			UnaryOperator::FlagBits => match given {
+				Some(Type::Fields(paths)) => (true, Output::FlagBits(paths.len())),
+				_ => (given.is_none(), Output::FlagBits(0)),
+			},
 			UnaryOperator::ToText => (
 				given.is_none_or(Type::has_values),
 				Output::Exact(Type::String),
@@ -396,6 +404,16 @@ impl Validator<'_, '_> {
 				floats,
 				Output::Float(float.unwrap_or(&Type::Float64).clone()),
 			),
+			FlagUnion | FlagDifference | FlagSubset => {
+				let set = left.or(right).cloned().unwrap_or(Type::None);
+				let valid = matches!(set, Type::Fields(_)) && both(left, right, &set);
+				let result = if operator == FlagSubset {
+					Type::Boolean
+				} else {
+					set
+				};
+				(valid, Output::Exact(result))
+			}
 			Concatenate => (
 				both(left, right, &Type::String),
 				Output::Exact(Type::String),
@@ -440,6 +458,18 @@ impl Validator<'_, '_> {
 		}
 		match output {
 			Output::Exact(result) => Some(result),
+			Output::FlagBits(count) => {
+				if let Some(target) = target
+					&& !matches!(target.alternative(Kind::Number), Some(Type::Integer(range))
+                        if range.minimum <= 0 && range.maximum >= (Integer::ONE << count.min(128)) - 1)
+				{
+					self.report(
+						Rule::ResultType,
+						format!("flag_bits requires an integer that can hold {count} flags"),
+					);
+				}
+				None
+			}
 			// The engines round where the destination asks it, so the operation stores into its
 			// own float type, never into a wider one.
 			Output::Float(float) => {
@@ -470,6 +500,7 @@ impl Validator<'_, '_> {
 
 enum Output {
 	IntegerArithmetic,
+	FlagBits(usize),
 	/// A float operation, which computes in this type.
 	Float(Type),
 	Exact(Type),
@@ -483,6 +514,9 @@ fn fits(expected: &Type, given: &Type, operand: Option<&Operand>) -> bool {
 		Some(Operand::Constant(Constant::Integer(value))) => {
 			match expected.alternative(Kind::Number) {
 				Some(Type::Integer(range)) => range.contains(*value),
+				Some(Type::Fields(paths)) => {
+					*value >= 0 && *value < (Integer::ONE << paths.len().min(128))
+				}
 				Some(number) => number.member(*value).is_some(),
 				None => false,
 			}

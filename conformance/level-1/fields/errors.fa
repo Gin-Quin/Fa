@@ -1,0 +1,27 @@
+type Duplicated = Fields { read, write, read } -- error: TY090
+type EmptyGroup = Fields { read, nested {} } -- error: TY090
+type Permissions = Fields { read, write, nested { a, b } }
+type Swapped = Fields { write, read, nested { a, b } }
+type Reordered = Fields { read, write, nested { b, a } }
+type Flat = Fields { read, write, a, b }
+let bad: Swapped = Permissions.read -- error: E-TYPE-1
+let order: Reordered = Permissions.read -- error: E-TYPE-1
+let depth: Flat = Permissions.read -- error: E-TYPE-1
+let mixed = Permissions.read + Swapped.read -- error: E-TYPE-1
+let product = Permissions.read * Permissions.write -- error: E-TYPE-1
+let member = Permissions.read is in Flat.read -- error: E-TYPE-1
+let unknown = Permissions.delete -- error: TY092
+let missing = Permissions.nested.c -- error: TY092
+let keySet: Permissions = { read, nested { missing } } -- error: TY092
+let badGroup: Permissions = { read {} } -- error: TY092
+type More = Fields { a, b, c, d, e, f, g, h }
+let tooSmall = Int8(More.a) -- error: E-NUM-16
+let partial = when Permissions.write is { -- error: E-WHEN-1
+	Permissions.read => 1
+	Permissions.write => 2
+}
+let numbers: Permissions = 1 + 2 -- error: E-TYPE-1
+let noOrder = Permissions.read < Permissions.write -- error: E-CMP-2
+let givenTwice = Permissions { read, read } -- error: TY090
+let wrongShape = Permissions { nested { a }, read { nested } } -- error: TY092
+function guarded = (set: Permissions?) => Permissions.read is in set -- error: E-OPT-1

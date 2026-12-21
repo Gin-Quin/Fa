@@ -1,0 +1,5 @@
+type Permissions = Fields { read, nested { write, execute } }
+mutable current: Permissions = { read }
+current += Permissions.nested
+let left = current - { nested { execute } }
+console.log(left, left.toStringArray(), Integer(left), Permissions.read is not in left)

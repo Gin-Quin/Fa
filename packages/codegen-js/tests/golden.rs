@@ -98,6 +98,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"union-fold",
 		"enumeration-values",
 		"enumeration-printing",
+		"flags",
 		"enumeration-union",
 		"tagged-shapes",
 		"tagged-data",

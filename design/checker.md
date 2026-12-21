@@ -84,6 +84,7 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `checked.rs` | The checked program and its store of literals, unions, objects, arrays, enumerations and named union members. |
 | `check.rs` | The entry point, the state shared by all bodies (functions, declared types, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers, unions, object, tuple and array types and declared names included), the optional of a type, and the checked program at the end. |
 | `objects.rs` | The types declared with `type` and their resolution, object types, object literals and their spreads, the fields an update assigns, the read of a field (a member of another type goes to `members.rs`), the safe access `?.`, the call of an object type, defaults and writable paths. |
+| `fields.rs` | Structural flag types, key sets, union, difference, membership and the range proof for conversion. |
 | `enumerations.rs` | Enumeration declarations, member lookup and the range proof for an explicit integer conversion. |
 | `named_unions.rs` | Named union declarations, member lookup, construction forms, the value a pattern binds and selection of object data. |
 | `strings.rs` | UTF-16 lengths of literals and templates, code point and code unit reads. |
@@ -168,7 +169,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-NUM-10` | An operation whose result is always outside −2^63 to 2^63 − 1. | Documented |
 | `E-NUM-11` | Arithmetic or a comparison between an integer and a float after literals adapt. | Documented |
 | `E-NUM-12` | A divisor that is always zero or an exponent that is always negative. | Documented |
-| `E-NUM-16` | A possible member falls outside the requested integer type. The message proposes a wider type. | Documented |
+| `E-NUM-16` | A possible enumeration member or flag set falls outside the requested integer type. The message proposes a wider type. | Documented |
 | `E-NUM-18` | Arithmetic on a value that is not a number, except `+` with a string. | Documented |
 | `E-NUM-19` | On JavaScript, a literal or a result always outside ±(2^53 − 1) but inside the range of its type on native code. | Documented |
 | `E-OBJ-1` | A field of an object literal that its type does not have, written or given by a spread, or a field of an update (`.=`) that its target does not have. | Documented |
@@ -221,6 +222,9 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `TY083` | A member value is negative or is not an integer literal. | Legacy |
 | `TY084` | A member has no expected enumeration, is unknown or lacks its qualifier in a pattern. | Legacy, extended |
 | `TY085` | An ordering on an enumeration. The message proposes `Integer(value)`. | Legacy |
+| `TY090` | A repeated or malformed flag, or an empty group in a declaration. | Legacy |
+| `TY091` | A Fields declaration with more than 128 leaves. | Legacy |
+| `TY092` | A flag or group absent from the Fields type. | Legacy |
 | `W-CMP-1` | An `is` test that the type of its subject decides as always true: `is not none` on a value that is never `none`, `is none` on a `None`, `count is not "yes"` on an integer, `flag is true \| false`. | Documented |
 | `W-BOOL-1` | A condition of `if`, `while`, `assert`, `where` or `ensures` that the facts decide, a literal `true` or `false` included ([section 5.2](#52-facts-in-branches)). | Documented |
 | `W-OBJ-1` | A declaration or a field that writes its type, then a literal that writes it again: `let origin: Point = Point { … }`. | Documented |
@@ -1069,7 +1073,7 @@ The documentation is [anonymous unions](../documentation/types/unions.md#anonymo
 
 **Unions by kind (13d). Decided by Fable on 2026-12-20.**
 
-1. **Written alternatives.** The kinds are number (one integer type, `Float` or an enumeration), Boolean, string, tuple or array (one kind), object, `None` and a distinct kind for each [named union member](#523-named-unions). After flattening, an integer type absorbs any range it contains, so `Int8 | Integer` gives `Integer`. Repeated types count once, including `Point | Point` and `{ x: Integer } | { x: Integer }`. A written union never absorbs a distinct object or tuple. Two distinct objects or two distinct tuples give `TY040` and a proposal to use a named union, even if one accepts the other. This includes `{ name: String } | { name: String, age: Integer }`. Distinguishing objects by fields waits for a later slice. Overlapping integer ranges that both remain give `TY040`. Disjoint ranges give `E-LEVEL-1`.
+1. **Written alternatives.** The kinds are number (one integer type, `Float`, an enumeration or a Fields type), Boolean, string, tuple or array (one kind), object, `None` and a distinct kind for each [named union member](#523-named-unions). After flattening, an integer type absorbs any range it contains, so `Int8 | Integer` gives `Integer`. Repeated types count once, including `Point | Point` and `{ x: Integer } | { x: Integer }`. A written union never absorbs a distinct object or tuple. Two distinct objects or two distinct tuples give `TY040` and a proposal to use a named union, even if one accepts the other. This includes `{ name: String } | { name: String, age: Integer }`. Distinguishing objects by fields waits for a later slice. Overlapping integer ranges that both remain give `TY040`. Disjoint ranges give `E-LEVEL-1`.
 2. **Names.** Diagnostics put `None` last, as in `Integer | String | None`, and write a pair with `None` as `T?`.
 3. **Positions.** A write, a test and a read follow the rules above for any number of alternatives. A literal or arithmetic operation gets the expected alternative of its kind. This also supplies the fields of an object literal and the item types of a tuple.
 4. **Type patterns.** `value is T` matches the alternatives that `T` accepts. The two outcomes narrow the local, including through `is not`, saved tests, early exits and loops. A test decided by the type gives `W-CMP-1` or `E-CMP-7`, including on a plain value. A type that would test part of a union alternative, such as `Int8` on `Integer | String`, gets `E-LEVEL-1`. An integer range remains a value pattern.
@@ -1170,7 +1174,7 @@ The documentation covers [enumerations](../documentation/types/enumerations.md),
 
 **Decided while building it.** An empty definition and an anonymous one give `E-TYPE-1`. Repeated names use `E-DECL-2`. Pinned literals obey the target's `Integer` bounds. An unknown member or a missing qualifier uses `TY084`. A local can shadow a type in an access. The parser recognizes the leading dot of an expression after `return`, `break` and `??`.
 
-**Still missing. Decided by Fable on 2026-12-20.** A member as a type, `members`, `toString()`, `parse` and `Fields` wait. A clause or predicate can test an optional enumeration against `none` and pass parameters through. A direct test of a member remains outside the condition language (`E-CONTRACT-2`).
+**Still missing. Decided by Fable on 2026-12-20.** A member as a type, `members`, `toString()`, and `parse` wait. A clause or predicate can test an optional enumeration against `none` and pass parameters through. A direct test of a member remains outside the condition language (`E-CONTRACT-2`).
 
 ### 5.23 Named unions
 
@@ -1312,6 +1316,17 @@ The documentation is [numbers](../documentation/values/numbers.md#constants) and
 6. **Refusals.** A name that the type does not have is `E-OBJ-5`, which names the type and the member: “a `Float` has no member `size`”, “`Int8` has no member `nan`”. Parentheses on a property or a constant are `FN064`: “`length` is not a method: write it without parentheses”. A method read without parentheses is `E-LEVEL-1`: “`round` is a method: call it, like `round()` (a method used as a value comes at language level 2)”. An argument given to a method is `FN025`. `clamp()` on a float, `abs()` and `clamp()` on an integer, and `Integer.round`, `Integer.floor`, `Integer.ceil`, `Integer.truncate`, `Integer.parse` (a conversion that can fail, row 16 of the level) keep `E-LEVEL-1` with their own message. The arguments of a refused method are still checked.
 
 **Decided while building it.** The receiver of a method is checked before its arguments, and an object, an enumeration or a tagged receiver is refused after it is checked. A `Float32` constant printed by the console or a template goes into a local of its type in the [lowering](lowering.md#3-expressions), since its type chooses its printed form. A constant in the bound of a written type (`Integer<min = -Integer.jsMaxSafeInteger>`) stays refused with the generic types.
+
+### 5.27 Fields
+
+The [Fields rules](../documentation/types/fields.md) give each leaf one bit, starting at zero. The checker interns the ordered list of dotted leaf paths. Every declared group has a leaf, so this list identifies the groups as well as their order. A second declaration with the same list has the same type.
+
+- A qualified path, a typed literal and a key set in a Fields context give the same checked constant, a mask of up to 128 bits. Naming a group includes all its leaves. Explicit braces select just the listed children, including none for an empty group in a value.
+- A key set can read its type from the other operand of an operation. The checked operands stay in written order. `+`, `-` and their compound assignments combine or remove flags of the same type. The right operand of `is in` selects the membership rule. For a Fields type every bit on the left must also be on the right.
+- `is` and `when` compare masks for equality. A successful literal match proves an optional set present. A failed match can leave another set. Coverage counts distinct masks against the number of possible sets without enumerating them.
+- Integer conversion requires room for every mask of the declared width. `toStringArray()` returns the selected paths in declaration order.
+
+See the [source programs](../conformance/level-1/fields) and their [lowering](lowering.md#3-expressions).
 
 ## 6. Facts and contracts
 

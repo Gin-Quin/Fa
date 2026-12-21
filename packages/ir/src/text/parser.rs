@@ -239,6 +239,24 @@ impl<'text> Parser<'text> {
 				})?;
 				Ok(Type::Record(fields))
 			}
+			"Fields" => {
+				self.require("{")?;
+				let mut paths = Vec::new();
+				if !self.consume("}") {
+					loop {
+						let path = self.take();
+						if !path.text.split('.').all(crate::names::identifier) {
+							return Err(path.expected("a flag path"));
+						}
+						paths.push(path.text.to_owned());
+						if !self.consume(",") {
+							break;
+						}
+					}
+					self.require("}")?;
+				}
+				Ok(Type::Fields(paths))
+			}
 			"Enum" => {
 				self.require("{")?;
 				let pinned = self.second() == "=";

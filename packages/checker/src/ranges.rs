@@ -113,8 +113,13 @@ impl<'tree> Checker<'tree> {
 			);
 			return self.is_expression(body, value, collection, negated, span);
 		}
-		let item = self.operand(body, value, Wants::Value)?;
-		let range = self.operand(body, collection, Wants::Value)?;
+		let (item, range) = self.key_set_operands(body, value, collection, Wants::Value)?;
+		if self
+			.expected_flags(Wants::Type(range.value_type()))
+			.is_some()
+		{
+			return self.flag_membership(item, range, negated, span);
+		}
 		if !self.is_range(range.value_type()) {
 			if matches!(range.value_type(), Type::Array(_)) {
 				self.later(later("membership in a collection", 2), span);

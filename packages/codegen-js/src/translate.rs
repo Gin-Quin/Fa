@@ -449,6 +449,13 @@ impl<'program> Translator<'program> {
 				&Type::Integer(Range::INT53),
 				wide(target),
 			),
+			UnaryOperator::FlagBits => assigned(value, &self.value_type(operand), target),
+			UnaryOperator::FlagNames => {
+				let Type::Fields(paths) = &*self.value_type(operand) else {
+					unreachable!("validated set")
+				};
+				flag_names(value, paths)
+			}
 			UnaryOperator::Not => value.negated(),
 			UnaryOperator::ToFloat => represent(value, &self.value_type(operand), false),
 			UnaryOperator::FloatFunction(function) => Expression::Call {
@@ -642,6 +649,15 @@ impl<'program> Translator<'program> {
 			BinaryOperator::LessOrEqual => Operator::LessOrEqual,
 			BinaryOperator::Greater => Operator::Greater,
 			BinaryOperator::GreaterOrEqual => Operator::GreaterOrEqual,
+			BinaryOperator::FlagUnion => {
+				return helper_call(Helper::FlagUnion, vec![left, right], false);
+			}
+			BinaryOperator::FlagDifference => {
+				return helper_call(Helper::FlagDifference, vec![left, right], false);
+			}
+			BinaryOperator::FlagSubset => {
+				return helper_call(Helper::FlagSubset, vec![left, right], false);
+			}
 			BinaryOperator::Concatenate => {
 				self.concatenates = true;
 				Operator::Concatenate
@@ -972,7 +988,11 @@ impl<'program> Translator<'program> {
 }
 
 fn wide(value_type: &Type) -> bool {
-	matches!(value_type.alternative(Kind::Number), Some(Type::Integer(range)) if range.wide)
+	match value_type.alternative(Kind::Number) {
+		Some(Type::Integer(range)) => range.wide,
+		Some(Type::Fields(paths)) => paths.len() > 32,
+		_ => false,
+	}
 }
 
 fn integer(value: fa_ir::Integer, big: bool) -> Expression {
@@ -1075,6 +1095,14 @@ fn to_text(value: Expression) -> Expression {
 		callee: tree::Callee::String,
 		arguments: vec![value],
 	}
+}
+
+fn flag_names(value: Expression, paths: &[String]) -> Expression {
+	let names = Expression::Object(
+		Type::Array(Box::new(Type::String)),
+		paths.iter().cloned().map(Expression::String).collect(),
+	);
+	helper_call(Helper::FlagNames, vec![value, names], false)
 }
 
 fn helper_call(helper: Helper, arguments: Vec<Expression>, explicit_bounds: bool) -> Expression {
@@ -1232,7 +1260,7 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 	};
 	let plain = *value_type == Type::None
 		|| value_type.alternatives().iter().any(|member| match member {
-			Type::Enumeration(_) | Type::Float32 | Type::None => false,
+			Type::Fields(_) | Type::Enumeration(_) | Type::Float32 | Type::None => false,
 			_ if member.fields().is_some() => false,
 			Type::String => !inside_record,
 			_ => true,
@@ -1251,6 +1279,14 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 		});
 	};
 	match value_type.alternative(Kind::Number) {
+		Some(Type::Fields(paths)) => branch(
+			Kind::Number,
+			helper_call(
+				Helper::FlagText,
+				vec![flag_names(Expression::Place(place.clone()), paths)],
+				false,
+			),
+		),
 		Some(Type::Enumeration(members)) => branch(
 			Kind::Number,
 			Expression::MemberName(members.clone(), Box::new(Expression::Place(place.clone()))),

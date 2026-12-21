@@ -256,6 +256,18 @@ impl<'tree> Checker<'tree> {
 			Some(index) => Some(self.constructor_type(index)?),
 			None => None,
 		};
+		if let Some(Type::Fields(id)) = written.or_else(|| self.expected_flags(wants))
+			&& (written.is_some()
+				|| !matches!(
+					self.wanted(wants, Kind::Object),
+					Wants::Type(Type::Object(_))
+				)
+				|| members
+					.iter()
+					.all(|&item| syntax::flag(self.tree, item).is_some()))
+		{
+			return self.key_set(id, members, span);
+		}
 		let expected = match written {
 			Some(Type::Tagged(id)) => Some(self.member_object(id, span)?),
 			Some(value_type) => Some(self.literal_type(value_type, span)?),
@@ -723,6 +735,7 @@ impl<'tree> Checker<'tree> {
 			{
 				let member_span = SourceSpan::new(span.start, name.span().end);
 				let value = match qualifier {
+					Type::Fields(id) => return checker.qualified_flags(id, names, span),
 					Type::Enumeration(id) => checker.enumeration_member(id, name, member_span)?,
 					_ => {
 						let id = checker.union_member(qualifier, member, member_span)?;

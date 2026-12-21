@@ -185,6 +185,8 @@ impl Tagged {
 pub enum Type {
 	Integer(Range),
 	Enumeration(Vec<Member>),
+	/// Dotted leaf paths in bit order, bit zero first.
+	Fields(Vec<String>),
 	/// The binary32 values, each held by engines as the binary64 value it is.
 	Float32,
 	Float64,
@@ -276,7 +278,11 @@ impl<'a> Record<'a> {
 impl Type {
 	pub fn kind(&self) -> Option<Kind<'_>> {
 		Some(match self {
-			Type::Integer(_) | Type::Enumeration(_) | Type::Float32 | Type::Float64 => Kind::Number,
+			Type::Integer(_)
+			| Type::Enumeration(_)
+			| Type::Fields(_)
+			| Type::Float32
+			| Type::Float64 => Kind::Number,
 			Type::Boolean => Kind::Boolean,
 			Type::String => Kind::String,
 			Type::Array(_) => Kind::Tuple,
@@ -738,6 +744,8 @@ pub enum UnaryOperator {
 	Not,
 	ToFloat,
 	ToText,
+	FlagBits,
+	FlagNames,
 	FloatFunction(FloatFunction),
 }
 
@@ -780,6 +788,9 @@ pub enum BinaryOperator {
 	Greater,
 	GreaterOrEqual,
 	Concatenate,
+	FlagUnion,
+	FlagDifference,
+	FlagSubset,
 	/// The code unit of a string at a proven index, as a string of one unit.
 	UnitAt,
 	/// The code unit of a string at a proven index, as a number.

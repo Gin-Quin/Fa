@@ -1,0 +1,45 @@
+type Permissions = Fields { read, write, group { a, more { x, y }, b } }
+type Rights = Fields { read, write, group { a, more { x, y }, b } }
+let all: Rights = Permissions { group, read }
+let noneGranted: Permissions = { group {} }
+console.log(noneGranted, Integer(noneGranted)) -- prints: {} 0
+console.log(noneGranted is in all, Permissions.group is in all) -- prints: true true
+console.log(Integer(all), all == Rights.read + Rights.group) -- prints: 61 true
+console.log(all) -- prints: { read, group { a, more { x, y }, b } }
+mutable current = all
+current -= { group { more } }
+current += Rights.group.more.y
+console.log(current.toStringArray()) -- prints: ["read", "group.a", "group.more.y", "group.b"]
+console.log(current is not in all, all is not in current) -- prints: false true
+console.log(current == { read, group { a, more { y }, b } }) -- prints: true
+
+function trace = (label: String, value: Rights): Rights => {
+	console.log(label)
+	value
+}
+console.log(trace("value", current) is in trace("set", all))
+-- prints: value
+-- prints: set
+-- prints: true
+console.log({ read } == Permissions.read, { read } + Permissions.write) -- prints: true { read, write }
+console.log(Permissions.write is in { read, write }) -- prints: true
+console.log(Permissions.read is in {}, {} is in Permissions.read) -- prints: false true
+let either: Rights | { a: Integer } = { a = 1 }
+console.log(either) -- prints: { a = 1 }
+mutable saved = Permissions.read
+let result = saved is in do {
+	saved = Permissions.write
+	saved
+}
+console.log(result, saved) -- prints: false { write }
+
+-- Braces without a Fields context remain shorthand objects. The left one
+-- reads the original optional, before the right side makes it present.
+function same = (prior: Integer?): Boolean => {
+	mutable item = prior
+	{ item } == do {
+		item = 3
+		{ item }
+	}
+}
+console.log(same(none), same(3)) -- prints: false true

@@ -1,0 +1,16 @@
+file "flags.fa"
+entry %entry
+
+function %entry(): Void {
+	local current: Fields { read, nested.write, nested.execute } = 1
+	local %0: Fields { read, nested.write, nested.execute } = 6
+	current = flag_union(current, %0)
+	local %1: Fields { read, nested.write, nested.execute } = 4
+	local left: Fields { read, nested.write, nested.execute } = flag_difference(current, %1)
+	local %2: Array<String> = flag_names(left)
+	local %3: Int53 = flag_bits(left)
+	local %4: Fields { read, nested.write, nested.execute } = 1
+	local %5: Boolean = flag_subset(%4, left)
+	local %6: Boolean = not(%5)
+	call console.log(left, %2, %3, %6)
+}

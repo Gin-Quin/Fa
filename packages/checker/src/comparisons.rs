@@ -267,6 +267,11 @@ impl<'tree> Checker<'tree> {
 		if let &[first, second] = operands
 			&& operators[0].opposite_equality().is_some()
 		{
+			if syntax::key_set(self.tree, first) {
+				let (literal, value) =
+					self.key_set_operands(body, first, second, Wants::Operand)?;
+				return Some(vec![literal, value]);
+			}
 			for (member, other) in [(first, second), (second, first)] {
 				if matches!(syntax::view(self.tree, member), View::ImplicitMember(_)) {
 					let value = self.operand(body, other, Wants::Operand)?;
@@ -291,7 +296,12 @@ impl<'tree> Checker<'tree> {
 					gather(&mut leaving, body.facts.clone());
 				}
 			}
-			values.push(self.operand(body, operand, Wants::NumericOperand(None)));
+			let other = values
+				.last()
+				.and_then(Option::as_ref)
+				.map_or(Wants::Value, |left| Wants::Type(left.value_type()));
+			let wants = self.key_set_wants(operand, other, Wants::NumericOperand(None));
+			values.push(self.operand(body, operand, wants));
 		}
 		body.rejoin(leaving);
 		values.into_iter().collect()

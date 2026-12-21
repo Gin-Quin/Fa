@@ -834,7 +834,11 @@ fn assign_value<'tree>(
 				let read = place.read.take();
 				read.or_else(|| checker.local_value(body, place.local, span))
 			});
-			let right = checker.operand(body, value, checker.numeric_operand(wants))?;
+			let right = checker.operand(
+				body,
+				value,
+				checker.key_set_wants(value, wants, checker.numeric_operand(wants)),
+			)?;
 			let result = checker.binary(body, operator, current?, right, wants)?;
 			checker.typed(body, result, wants, false)
 		}

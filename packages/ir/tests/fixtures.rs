@@ -150,6 +150,7 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		NoVoidLocal,
 		ValidRange,
 		ValidEnumeration,
+		ValidFields,
 		ValidUnion,
 		ValidTag,
 		ValidPath,
@@ -192,5 +193,5 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		assert_eq!(reported, rule);
 		covered.insert(reported);
 	}
-	assert_eq!(covered.len(), 30);
+	assert_eq!(covered.len(), 31);
 }

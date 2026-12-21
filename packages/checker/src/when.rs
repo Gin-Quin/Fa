@@ -39,6 +39,7 @@ enum Remaining {
 	All,
 	Integers(IntegerSet),
 	Strings(Vec<String>),
+	Flags { values: Vec<u128>, width: u32 },
 	Floats(Vec<f64>),
 	Empty,
 }
@@ -52,6 +53,10 @@ impl Alternative {
 			Type::Enumeration(id) => Remaining::Integers(IntegerSet::from_values(
 				checker.types.enumeration(id).values(),
 			)),
+			Type::Fields(id) => Remaining::Flags {
+				values: Vec::new(),
+				width: checker.types.flags(id).len() as u32,
+			},
 			Type::String => Remaining::Strings(Vec::new()),
 			float if float.is_float() => Remaining::Floats(Vec::new()),
 			_ => Remaining::All,
@@ -66,6 +71,7 @@ impl Alternative {
 		match &self.remaining {
 			Remaining::Empty => true,
 			Remaining::Integers(values) => values.is_empty(),
+			Remaining::Flags { values, width } => 1usize.checked_shl(*width) == Some(values.len()),
 			_ => false,
 		}
 	}
@@ -90,6 +96,9 @@ impl Alternative {
 		match (&mut self.remaining, &value.expression.kind) {
 			(_, ExpressionKind::Integer(_) | ExpressionKind::Boolean(_)) => {
 				self.cover(value.interval)
+			}
+			(Remaining::Flags { values: sets, .. }, ExpressionKind::Flags(bits)) => {
+				Some(insert(sets, *bits))
 			}
 			(Remaining::Strings(strings), ExpressionKind::String(text)) => {
 				Some(insert(strings, text.clone()))
@@ -525,6 +534,10 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 	) -> Option<(Value, bool)> {
 		let span = self.span(index);
+		if let Some(fields) = self.flag_pattern(body, index, patterns.subject_type) {
+			let literal = self.operand(body, index, Wants::Type(fields))?;
+			return self.match_literal(body, patterns, literal, span);
+		}
 		match syntax::pattern(self.tree, index) {
 			Pattern::Type
 				if let syntax::View::Name(name) = syntax::view(self.tree, index)
@@ -705,6 +718,16 @@ impl<'tree> Checker<'tree> {
 		let span = self.span(index);
 		let literal = self.operand(body, index, Wants::NumericOperand(None))?;
 		let literal = self.adapted(literal, patterns.subject_type)?;
+		self.match_literal(body, patterns, literal, span)
+	}
+
+	fn match_literal(
+		&mut self,
+		body: &mut Body<'tree>,
+		patterns: &mut Patterns,
+		literal: Value,
+		span: SourceSpan,
+	) -> Option<(Value, bool)> {
 		let Some(item) = patterns
 			.alternatives
 			.iter_mut()

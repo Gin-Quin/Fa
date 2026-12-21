@@ -616,6 +616,12 @@ impl<'tree> Checker<'tree> {
 			return Some(Value::tag(id, Some(value), span));
 		}
 		if let Type::Integer(integer) = destination
+			&& let Some(Type::Fields(id)) = self.without_none(value.value_type())
+		{
+			let value = self.present(value, &name)?;
+			return self.flags_integer(value, id, integer, span);
+		}
+		if let Type::Integer(integer) = destination
 			&& let Some(Type::Enumeration(id)) = self.without_none(value.value_type())
 		{
 			let value = self.present(value, &name)?;

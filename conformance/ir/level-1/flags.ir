@@ -1,0 +1,23 @@
+-- prints: { a, nested { x, y } } true false
+-- prints: ["a", "nested.y"] 5
+-- prints: 2147483648 4294967296
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Fields { a, nested.x, nested.y } = 2
+	local other: Fields { a, nested.x, nested.y } = 5
+	local all: Fields { a, nested.x, nested.y } = flag_union(x, other)
+	local found: Boolean = flag_subset(x, all)
+	local absent: Boolean = flag_subset(x, other)
+	call console.log(all, found, absent)
+	local some: Fields { a, nested.x, nested.y } = flag_difference(all, x)
+	local names: Array<String> = flag_names(some)
+	local bits: Int53 = flag_bits(some)
+	call console.log(names, bits)
+	local small: Fields { f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29, f30, f31 } = 2147483648
+	local wide: Fields { f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23, f24, f25, f26, f27, f28, f29, f30, f31, f32 } = 4294967296
+	local first: UInt64 = flag_bits(small)
+	local second: Int53 = flag_bits(wide)
+	call console.log(first, second)
+}

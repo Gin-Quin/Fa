@@ -210,6 +210,11 @@ pub enum Helper {
 	CheckedPower,
 	Quote,
 	Float32Text,
+	FlagUnion,
+	FlagDifference,
+	FlagSubset,
+	FlagNames,
+	FlagText,
 	Round,
 	BigDivide,
 	BigRemainder,
@@ -228,6 +233,11 @@ impl Helper {
 				| Self::Power
 				| Self::Quote
 				| Self::Float32Text
+				| Self::FlagUnion
+				| Self::FlagDifference
+				| Self::FlagSubset
+				| Self::FlagNames
+				| Self::FlagText
 				| Self::Round
 				| Self::BigDivide
 				| Self::BigRemainder

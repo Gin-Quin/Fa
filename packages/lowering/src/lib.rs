@@ -181,6 +181,7 @@ impl Builder<'_> {
 					wide: integer.base.is_wide(),
 				})
 			}
+			Type::Fields(id) => fa_ir::Type::Fields(self.context.types.flags(id).to_vec()),
 			Type::Enumeration(id) => fa_ir::Type::Enumeration(
 				self.context
 					.types
@@ -711,6 +712,25 @@ impl Builder<'_> {
 		use ExpressionKind::*;
 		let value = match &expression.kind {
 			Integer(number) => Value::Use(Operand::Constant(Constant::Integer(*number))),
+			Flags(bits) => {
+				// A flag literal is an integer constant. Its destination gives it the
+				// flag paths and the representation, even when used as an operand.
+				let value = Value::Use(Operand::Constant(Constant::Integer((*bits).into())));
+				return self.write(destination.stored(), expression.value_type, value);
+			}
+			FlagsOperation {
+				operator,
+				left,
+				right,
+			} => binary(
+				match operator {
+					checked::FlagOperator::Union => BinaryOperator::FlagUnion,
+					checked::FlagOperator::Difference => BinaryOperator::FlagDifference,
+					checked::FlagOperator::Subset => BinaryOperator::FlagSubset,
+				},
+				self.before(left, [right.as_ref()]),
+				self.operand(right),
+			),
 			Float(bits) => Value::Use(Operand::Constant(Constant::Float64(fa_ir::Float64::new(
 				f64::from_bits(*bits),
 			)))),
@@ -765,7 +785,11 @@ impl Builder<'_> {
 				false,
 				self.context.types.array_item(expression.value_type),
 			)),
-			ToFloat(operand) | Not(operand) | Length(operand) | FloatFunction { operand, .. } => {
+			FlagNames(operand)
+			| ToFloat(operand)
+			| Not(operand)
+			| Length(operand)
+			| FloatFunction { operand, .. } => {
 				unary(unary_operator(&expression.kind), self.operand(operand))
 			}
 			Field { .. } | Index { .. } => Value::Use(Operand::Place(self.place(expression))),
@@ -831,7 +855,10 @@ impl Builder<'_> {
 		destination: Destination,
 		value_type: Type,
 	) -> Operand {
-		let value = Value::Use(self.operand(operand));
+		let value = match operand.value_type {
+			Type::Fields(_) => unary(UnaryOperator::FlagBits, self.operand(operand)),
+			_ => Value::Use(self.operand(operand)),
+		};
 		self.write(destination.stored(), value_type, value)
 	}
 
@@ -1330,6 +1357,7 @@ fn multiple_writes(kind: &ExpressionKind) -> bool {
 /// all, which keeps its frame small on the recursive path.
 fn unary_operator(kind: &ExpressionKind) -> UnaryOperator {
 	let function = match kind {
+		ExpressionKind::FlagNames(_) => return UnaryOperator::FlagNames,
 		ExpressionKind::ToFloat(_) => return UnaryOperator::ToFloat,
 		ExpressionKind::Not(_) => return UnaryOperator::Not,
 		ExpressionKind::Length(_) => return UnaryOperator::Length,

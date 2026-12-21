@@ -539,6 +539,12 @@ Decided by Fable on 2026-12-20.
 - **Guard record operations by kind.** The [sharing rule](#record-sharing) still decides when to copy. Equality reads the accepting record's fields for each shared kind. A scalar uses strict equality, preserving the rules for NaN and both zeros.
 - **Use the selected value's text.** A scalar union without an enumeration gives `String(value)` in `to_text` or `${value}` in a template. A possible `none` gives `value ?? "none"`. Records use their usual templates. Inside a record, a string beside a number gives `typeof item === "string" ? $quote(item) : item`. Both consoles and `to_text` use the same branches.
 
+### Fields
+
+The [flag operations](../packages/codegen-js/tests/programs/flags.js) use a JavaScript number for up to 32 paths and a BigInt for 33 through 128 paths, including when the high bits are clear. A numeric union or difference uses `>>> 0` to restore unsigned bit 31. `!(left & ~right)` tests subset for both representations. Integer conversion uses the same representation change as a store between integer widths.
+
+`$flagNames` selects the paths in declaration order. `$flagText` closes and opens groups at the first differing path segment, including when the set occurs inside a record.
+
 ### Enumerations
 
 Decided by Fable on 2026-12-20.

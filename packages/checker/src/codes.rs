@@ -261,3 +261,10 @@ pub const INVALID_TEST_NAME: &str = "TEST001";
 pub const DUPLICATE_TEST: &str = "TEST002";
 /// A test file can only declare helpers and tests.
 pub const TEST_FILE_STATEMENT: &str = "E-TEST-1";
+
+/// Malformed flag declaration or key set.
+pub const INVALID_FLAG: &str = "TY090";
+/// A set has at most 128 flags, counting the leaves of each group.
+pub const TOO_MANY_FLAGS: &str = "TY091";
+/// Unknown flag or group in a field set.
+pub const UNKNOWN_FLAG: &str = "TY092";

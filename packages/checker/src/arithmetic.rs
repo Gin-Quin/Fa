@@ -12,6 +12,7 @@ use crate::codes;
 use crate::facts::{Condition, Origin, Proof, Side};
 use crate::intervals::{self, Interval, Verdict};
 use crate::scopes::{Body, OffsetRule};
+use crate::syntax;
 use crate::values::{Value, Wants, known};
 
 /// Keep the bases that actually occur. A literal contributes its exact value
@@ -63,9 +64,21 @@ impl<'tree> Checker<'tree> {
 		self.nested(span, operands.len() - 2, |checker| {
 			// A later operand may establish facts that cannot justify an earlier operation.
 			let intermediate = checker.numeric_operand(wants);
-			let mut value = checker.operand(body, operands[0], intermediate);
-			for (position, &operand) in operands.iter().enumerate().skip(1) {
-				let right = checker.operand(body, operand, intermediate);
+			let first = checker.key_set_wants(operands[0], wants, intermediate);
+			let (mut value, start) =
+				if !matches!(first, Wants::Type(_)) && syntax::key_set(checker.tree, operands[0]) {
+					let (left, right) =
+						checker.key_set_operands(body, operands[0], operands[1], intermediate)?;
+					(checker.binary(body, operator, left, right, wants), 2)
+				} else {
+					(checker.operand(body, operands[0], first), 1)
+				};
+			for (position, &operand) in operands.iter().enumerate().skip(start) {
+				let other = value
+					.as_ref()
+					.map_or(wants, |left| Wants::Type(left.value_type()));
+				let expected = checker.key_set_wants(operand, other, intermediate);
+				let right = checker.operand(body, operand, expected);
 				let destination = if position + 1 == operands.len() {
 					wants
 				} else {
@@ -464,6 +477,9 @@ impl<'tree> Checker<'tree> {
 		let mut effects = left.effects.then(right.effects);
 		let (left_type, right_type) = (left.value_type(), right.value_type());
 		let (value_type, overflow, interval, origin) = match (left_type, right_type, operator) {
+			(Type::Fields(_), _, _) | (_, Type::Fields(_), _) => {
+				return self.flag_arithmetic(left, right, operator, span);
+			}
 			(Type::String, Type::String, Add) => {
 				let length = left.side().interval.concatenated(right.side().interval);
 				let kind = ExpressionKind::Concatenate {

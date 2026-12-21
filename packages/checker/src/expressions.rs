@@ -37,6 +37,7 @@ impl<'tree> Checker<'tree> {
 		}
 		match value_type {
 			Type::Integer(integer) => integer.name(self.target),
+			Type::Fields(id) => format!("Fields {{ {} }}", self.types.flags(id).join(", ")),
 			Type::Enumeration(id) => self.types.enumeration(id).name.clone(),
 			Type::Float => "Float".to_string(),
 			Type::Float32 => "Float32".to_string(),
@@ -375,6 +376,14 @@ impl<'tree> Checker<'tree> {
 		match syntax::view(self.tree, index) {
 			View::Template(parts) => self.template(body, parts, span),
 			View::Name(name) => self.name(body, name, span),
+			View::Fields(_) => {
+				self.error(
+					codes::TYPE_MISMATCH,
+					"A Fields declaration gives a type, not a value",
+					span,
+				);
+				None
+			}
 			View::Enumeration(_) => self.anonymous_enumeration(span),
 			View::NamedUnion { .. } => self.anonymous_union(span),
 			View::ImplicitMember(name) => self.implicit_member(name, span, wants),

@@ -6,6 +6,21 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-21
 
+### Numbers, contract proofs and evaluation order
+
+**Checkpoint** `a672e9360` · Rust formatting and Clippy passed · 807 tests passed · one parser stress test ignored by default
+
+| Commits | Integrated behavior |
+| --- | --- |
+| `fbf03531e` | [Inline arrays](tasks/Implement%20inline%20arrays.md) keep a fixed capacity and expose only initialized items. |
+| `d81e1d6c1`, `30d0d6730`, `7a9879824`, `0a3dcaa72` | `BigInt` stays exact beyond 128 bits. Percentages retain their type. Wide flags keep their own operations. |
+| `bca4617a7` | [An operand that leaves](../conformance/level-1/never/operands.fa) keeps the prefix of the expression and skips the rest. |
+| `c53f92e0a`, `1c39eb07c`, `3a517466f` | Extrema preserve signed zero and NaN. Explicit integer policies apply in every build. |
+| `69b23d348`, `da355da89`, `16f6e269f`, `a672e9360` | [Decimal parsing](../conformance/level-1/parsing/) reports typed errors. The receiver determines the width of each shift. |
+| `40dea1f9f` | Source formatting leaves generated JavaScript under the golden tests' control. |
+
+After this checkpoint, `3bd8acbf0` and `379ae2644` connected the [contracts page](../documentation/functions/contracts.md) to [a checked example](../packages/lowering/tests/programs/position.ir) and its missing-bound diagnostic. The site checks and build passed. The mixed numeric program in `ab7a6dc32` passed conformance. The separate parser stress test passed with the revised documentation.
+
 ### Collections, direct calls and overflow policies
 
 **Checkpoint** `ccb66e231` · Rust formatting and Clippy passed · 802 tests passed · one parser stress test ignored

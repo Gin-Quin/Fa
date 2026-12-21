@@ -23,6 +23,10 @@ depends-on:
   - "[[Implement percentages]]"
   - "[[Complete built-in numeric operations]]"
   - "[[Resolve jumps and Never calls in operands]]"
+  - "[[Distinguish anonymous object alternatives]]"
+  - "[[Check integer literal types and disjoint ranges]]"
+  - "[[Check literal members and pattern bindings]]"
+  - "[[Construct and search arrays and strings]]"
 ---
 
 # Implement language level 1

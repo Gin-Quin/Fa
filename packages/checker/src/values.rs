@@ -169,6 +169,12 @@ impl Value {
 			.as_deref()
 			.copied()
 			.unwrap_or((union, self.side()));
+		if let ExpressionKind::SharedField { field, .. } = &self.expression.kind
+			&& self.narrowed_from.is_some()
+			&& let Some(condition) = field.discriminant(checker, source, side, item)
+		{
+			return condition;
+		}
 		side.at_position(checker.position(source, item))
 	}
 

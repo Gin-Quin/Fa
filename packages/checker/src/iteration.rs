@@ -307,6 +307,10 @@ impl<'tree> Checker<'tree> {
 			.is_some_and(|local| local.kind == LocalKind::Mutable)
 			&& !iteration.path.iter().any(|step| match step {
 				PathStep::Field(Type::Object(id), field) => self.types.fields(*id)[*field].readonly,
+				PathStep::Shared(field) => field
+					.choices
+					.iter()
+					.any(|choice| self.types.fields(choice.object)[choice.field].readonly),
 				_ => false,
 			})
 	}
@@ -414,7 +418,9 @@ pub fn place_root(value: &Expression) -> Option<LocalId> {
 	match &value.kind {
 		ExpressionKind::Local(local) => Some(*local),
 		ExpressionKind::Index { array, .. } => place_root(array),
-		ExpressionKind::Field { object, .. } => place_root(object),
+		ExpressionKind::Field { object, .. } | ExpressionKind::SharedField { object, .. } => {
+			place_root(object)
+		}
 		_ => None,
 	}
 }
@@ -425,6 +431,10 @@ fn same_place(value: &Expression, root: LocalId, path: &[PathStep]) -> bool {
 		(ExpressionKind::Field { object, field }, Some((PathStep::Field(_, expected), prefix))) => {
 			field == expected && same_place(object, root, prefix)
 		}
+		(
+			ExpressionKind::SharedField { object, field },
+			Some((PathStep::Shared(expected), prefix)),
+		) => field == expected && same_place(object, root, prefix),
 		(ExpressionKind::Index { array, index, .. }, Some((PathStep::Index(expected), prefix))) => {
 			index.kind == expected.kind && same_place(array, root, prefix)
 		}
@@ -436,6 +446,8 @@ fn same_place(value: &Expression, root: LocalId, path: &[PathStep]) -> bool {
 fn overlaps(left: &[PathStep], right: &[PathStep]) -> bool {
 	left.iter().zip(right).all(|(left, right)| match (left, right) {
 		(PathStep::Field(_, a), PathStep::Field(_, b)) => a == b,
+		(PathStep::Shared(a), PathStep::Shared(b)) => a.name == b.name,
+		(PathStep::Field(_, index), PathStep::Shared(field)) | (PathStep::Shared(field), PathStep::Field(_, index)) => field.choices.iter().any(|choice| choice.field == *index),
 		(PathStep::Index(a), PathStep::Index(b)) => !matches!((&a.kind, &b.kind), (ExpressionKind::Integer(a), ExpressionKind::Integer(b)) if a != b),
 		_ => false,
 	})

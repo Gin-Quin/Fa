@@ -804,9 +804,24 @@ pub struct Block {
 /// An assignment or spread selects fields, member data and proven items in order.
 pub type FieldPath = Vec<PathStep>;
 
+/// A field available on every remaining alternative of an object union.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharedField {
+	pub name: String,
+	pub choices: Vec<FieldChoice>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldChoice {
+	pub member: Type,
+	pub object: ObjectId,
+	pub field: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PathStep {
 	Field(Type, usize),
+	Shared(SharedField),
 	Index(Box<Expression>),
 }
 
@@ -1008,6 +1023,10 @@ pub enum ExpressionKind {
 	Field {
 		object: Box<Expression>,
 		field: usize,
+	},
+	SharedField {
+		object: Box<Expression>,
+		field: SharedField,
 	},
 	Negate {
 		operand: Box<Expression>,

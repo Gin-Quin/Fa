@@ -1,0 +1,13 @@
+type Circle = { kind: "circle", radius: Float }
+type Square = { kind: "square", side: Float }
+type Shape = Circle | Square
+
+function area = (shape: Shape): Float => {
+	if shape.kind == "circle" {
+		return 3.14 * shape.radius * shape.radius
+	}
+	shape.side * shape.side
+}
+
+console.log(area({ kind = "square", side = 2.0 }), area({ kind = "circle", radius = 1.0 }))
+-- prints: 4 3.14

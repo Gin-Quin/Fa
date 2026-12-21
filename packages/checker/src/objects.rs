@@ -706,6 +706,28 @@ impl<'tree> Checker<'tree> {
 				path.push(PathStep::Index(index.clone()));
 				Some(path)
 			}
+			ExpressionKind::SharedField { object, field } => {
+				let mut path = self.place_path(body, object, declarations, writing)?;
+				if writing {
+					if !field.has_one_type(&self.types) {
+						self.narrow_before_write(expression.span);
+						return None;
+					}
+					for choice in &field.choices {
+						self.writable_field(
+							Type::Object(choice.object),
+							choice.field,
+							expression.span,
+						)?;
+					}
+				}
+				path.push(PathStep::Shared(field.clone()));
+				Some(path)
+			}
+			ExpressionKind::If { .. } if writing => {
+				self.narrow_before_write(expression.span);
+				None
+			}
 			ExpressionKind::Field { object, field } => {
 				let mut path = self.place_path(body, object, declarations, writing)?;
 				path.push(if writing {
@@ -875,7 +897,7 @@ impl<'tree> Checker<'tree> {
 		}
 		match step {
 			Step::Field(name) => match syntax::view(self.tree, name) {
-				View::Name(name) => self.field(value, name),
+				View::Name(name) => self.field(body, value, name),
 				View::Later(construct, _) => {
 					let span = self.span(name);
 					self.later(construct, span);
@@ -891,7 +913,11 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The field `name` of an object, known by its type only.
-	fn field(&mut self, object: Value, name: Name) -> Option<Value> {
+	fn field(&mut self, body: &mut Body<'tree>, object: Value, name: Name) -> Option<Value> {
+		if let Some(field) = self.shared_field(object.value_type(), self.text(name)) {
+			let span = SourceSpan::new(object.span().start, name.span().end);
+			return self.read_shared_field(body, object, field, span);
+		}
 		let object = self.present(object, ".")?;
 		let object = self.object_data(object);
 		let span = SourceSpan::new(object.span().start, name.span().end);

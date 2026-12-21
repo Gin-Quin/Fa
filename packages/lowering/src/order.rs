@@ -36,7 +36,7 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		} => changes(receiver) || argument.as_deref().is_some_and(changes),
 		Tag(_, data) => data.as_deref().is_some_and(changes),
 		Throw(error) => changes(error),
-		Field { object, .. } => changes(object),
+		Field { object, .. } | SharedField { object, .. } => changes(object),
 		Index { array, index, .. } => changes(array) || changes(index),
 		ReadString { text, index, .. } => changes(text) || changes(index),
 		Slice(operands) => operands.iter().any(changes),
@@ -83,7 +83,9 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 pub(super) fn depends_on(expression: &Expression, written: &impl Fn(LocalId) -> bool) -> bool {
 	match &expression.kind {
 		ExpressionKind::Local(local) => written(*local),
-		ExpressionKind::Field { object, .. } => depends_on(object, written),
+		ExpressionKind::Field { object, .. } | ExpressionKind::SharedField { object, .. } => {
+			depends_on(object, written)
+		}
 		ExpressionKind::Index { array, index, .. } => {
 			depends_on(array, written) || depends_on(index, written)
 		}

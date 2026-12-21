@@ -114,7 +114,7 @@ impl Checker<'_> {
 		Some(value_type)
 	}
 
-	fn object_payload(&self, id: TaggedId) -> Option<ObjectId> {
+	pub fn object_payload(&self, id: TaggedId) -> Option<ObjectId> {
 		match self.types.tagged(id).data {
 			Some(Type::Object(object)) if !self.types.is_tuple(object) => Some(object),
 			_ => None,

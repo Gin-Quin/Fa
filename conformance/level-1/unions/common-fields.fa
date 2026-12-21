@@ -1,0 +1,40 @@
+type A = { kind: "a", count: Integer, nested: { value: Integer } }
+type B = { pad: Integer, kind: "b", count: Integer, nested: { value: Integer } }
+type Row = A | B
+mutable a: Row = { kind = "a", count = 1, nested = { value = 3 } }
+mutable b: Row = { pad = 100, kind = "b", count = 2, nested = { value = 4 } }
+let copyOfB = b
+a.count += 1
+b.count += 1
+a.nested.value += 2
+b.nested.value += 2
+console.log(a.count, a.nested.value, b.count, b.nested.value)
+console.log(copyOfB.count, copyOfB.nested.value)
+-- prints: 2 5 3 6
+-- prints: 2 4
+
+function size = (row: Row): Integer => {
+	if row.kind == "a" {
+		return row.count
+	}
+	row.pad + row.count
+}
+
+function lookup = (row: Row): Integer => {
+	let second = "b" == row.kind
+	if second {
+		return row.pad
+	}
+	0
+}
+console.log(size(a), size(b), lookup(a), lookup(b))
+-- prints: 2 103 0 100
+
+function read = (row: Row): Row => {
+	console.log("read")
+	row
+}
+console.log(read(b).kind, read(a).count)
+-- prints: read
+-- prints: read
+-- prints: b 2

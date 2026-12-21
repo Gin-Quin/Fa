@@ -882,7 +882,9 @@ impl Builder<'_> {
 			| FloatFunction { operand, .. } => {
 				unary(unary_operator(&expression.kind), self.operand(operand))
 			}
-			Field { .. } | Index { .. } => Value::Use(Operand::Place(self.place(expression))),
+			Field { .. } | SharedField { .. } | Index { .. } => {
+				Value::Use(Operand::Place(self.place(expression)))
+			}
 			Call { callee, arguments } => Value::Call(self.call(*callee, arguments)),
 			Template(parts) => return self.template(parts, destination),
 			Comparison { first, rest } => {
@@ -1087,9 +1089,26 @@ impl Builder<'_> {
 			match step {
 				checked::PathStep::Field(object, field) => self.select(&mut place, *object, *field),
 				checked::PathStep::Index(index) => self.index(&mut place, index),
+				checked::PathStep::Shared(field) => place.path.push(self.shared_field(field)),
 			}
 		}
 		place
+	}
+
+	fn shared_field(&self, field: &checked::SharedField) -> PathStep {
+		let tags = field
+			.choices
+			.iter()
+			.map(|choice| match choice.member {
+				Type::Object(id) => id.ir_tag(),
+				Type::Tagged(id) => self.context.types.tagged(id).ir_tag(),
+				_ => unreachable!("a shared field belongs to an object"),
+			})
+			.collect();
+		PathStep::Shared {
+			tags,
+			name: field.name.clone(),
+		}
 	}
 
 	/// The transparent tag exists only while several objects share a union.
@@ -1138,6 +1157,11 @@ impl Builder<'_> {
 	fn place(&mut self, expression: &Expression) -> Place {
 		match &expression.kind {
 			ExpressionKind::Local(local) => self.binding(*local),
+			ExpressionKind::SharedField { object, field } => {
+				let mut place = self.place(object);
+				place.path.push(self.shared_field(field));
+				place
+			}
 			ExpressionKind::Field { object, field } => {
 				let mut place = self.place(object);
 				self.select(&mut place, object.value_type, *field);

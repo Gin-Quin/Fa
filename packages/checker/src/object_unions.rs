@@ -4,9 +4,14 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Field, Kind, ObjectId, Type, Types};
+use crate::checked::{
+	ExpressionKind, Field, FieldChoice, Kind, ObjectId, SharedField, Type, Types, UnionId,
+	UnionSource,
+};
 use crate::codes;
+use crate::facts::{Condition, Side};
 use crate::intervals::Interval;
+use crate::scopes::Body;
 use crate::syntax::{self, Member, View};
 use crate::values::{Value, Wants};
 
@@ -50,7 +55,7 @@ impl Types {
 	}
 }
 
-impl Checker<'_> {
+impl<'tree> Checker<'tree> {
 	/// Choose the context for an unqualified literal before checking its fields.
 	/// Looking only at names and literal text keeps evaluation in source order.
 	pub fn expected_object(&self, wants: Wants, members: &[usize]) -> Option<ObjectId> {
@@ -135,5 +140,151 @@ impl Checker<'_> {
 		let span = value.span();
 		let kind = ExpressionKind::ObjectAlternative(id, Box::new(value.expression));
 		Value::new(kind, expected, span).with(Some(Interval::exact(position)), value.effects)
+	}
+}
+
+impl FieldChoice {
+	fn value_type(self, types: &Types) -> Type {
+		types.fields(self.object)[self.field].value_type
+	}
+}
+
+impl SharedField {
+	pub(crate) fn has_one_type(&self, types: &Types) -> bool {
+		let first = self.choices[0].value_type(types);
+		self.choices
+			.iter()
+			.all(|choice| choice.value_type(types) == first)
+	}
+
+	/// A literal discriminant describes its owner's position. If the
+	/// alternative accepts several literals, the test can still fail there.
+	pub(crate) fn discriminant(
+		&self,
+		checker: &Checker,
+		union: UnionId,
+		side: Side,
+		literal: Type,
+	) -> Option<Condition> {
+		self.choices
+			.iter()
+			.filter_map(|choice| {
+				let field = choice.value_type(&checker.types);
+				if !checker.types.accepts(field, literal) {
+					return None;
+				}
+				let member = side.at_position(checker.position(union, choice.member));
+				if literal == field {
+					Some(member)
+				} else {
+					let test = Condition::holds(Side::within(Interval::of_type(Type::Boolean)?));
+					Some(Condition::And(Box::new(member), Box::new(test)))
+				}
+			})
+			.reduce(|left, right| Condition::Or(Box::new(left), Box::new(right)))
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	pub fn shared_field(&self, value_type: Type, name: &str) -> Option<SharedField> {
+		let Type::Union(union) = value_type else {
+			return None;
+		};
+		let choices = self
+			.types
+			.alternatives(union)
+			.iter()
+			.map(|&member| {
+				let object = match member {
+					Type::Object(id) if !self.types.is_tuple(id) => id,
+					Type::Tagged(id) => self.object_payload(id)?,
+					_ => return None,
+				};
+				let (field, _) = Field::find(self.types.fields(object), name)?;
+				Some(FieldChoice {
+					member,
+					object,
+					field,
+				})
+			})
+			.collect::<Option<_>>()?;
+		Some(SharedField {
+			name: name.to_owned(),
+			choices,
+		})
+	}
+
+	pub fn narrow_before_write(&mut self, span: SourceSpan) {
+		self.error(
+			codes::NEEDS_NARROWING,
+			"This field has different types across the alternatives. Narrow the object before writing it",
+			span,
+		);
+	}
+
+	pub fn read_shared_field(
+		&mut self,
+		body: &mut Body<'tree>,
+		object: Value,
+		field: SharedField,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let Type::Union(union) = object.value_type() else {
+			return None;
+		};
+		let field_types: Vec<_> = field
+			.choices
+			.iter()
+			.map(|choice| choice.value_type(&self.types))
+			.collect();
+		let literals = field_types.iter().all(|value_type| {
+			self.types
+				.members(value_type)
+				.iter()
+				.all(|item| matches!(item, Type::Literal(_)))
+		});
+		let result = self.union(field_types, UnionSource::Join, span)?;
+		let untagged = field
+			.choices
+			.iter()
+			.filter(|choice| matches!(choice.member, Type::Object(_)))
+			.count();
+		if untagged != 1 && (field.has_one_type(&self.types) || literals) {
+			let source = object
+				.narrowed_from
+				.as_deref()
+				.copied()
+				.unwrap_or((union, object.side()));
+			let kind = ExpressionKind::SharedField {
+				object: Box::new(object.expression),
+				field,
+			};
+			let mut value = Value::new(kind, result, span).with(None, object.effects);
+			if literals && matches!(result, Type::Union(_)) {
+				value.narrowed_from = Some(Box::new(source));
+			}
+			return Some(value);
+		}
+
+		// Different field types require a store into the join on each path.
+		// Evaluate the receiver once, even when it came from a call.
+		self.nested(span, field.choices.len(), |checker| {
+			checker.held(body, object, span, |checker, body, local| {
+				let mut result_value = None;
+				for choice in field.choices.iter().rev() {
+					let subject = Value::new(ExpressionKind::Local(local), choice.member, span);
+					let data = checker.object_data(subject);
+					let value = checker.field_at(data, choice.object, choice.field, span);
+					let value = checker.object_alternative(value, result);
+					result_value = Some(if let Some(other) = result_value {
+						let test = checker.alternative_test(body, local, choice.member, span)?;
+						Value::choice(test, value, other, result, span)
+					} else {
+						value
+					});
+				}
+				result_value
+			})
+		})
 	}
 }

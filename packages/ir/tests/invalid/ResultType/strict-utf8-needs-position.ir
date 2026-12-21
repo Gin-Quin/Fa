@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local data: Bytes = filled_bytes(0, 0)
+	local text: String = decode_utf8(data)
+}

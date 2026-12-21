@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local data: Bytes = encode_utf8(42)
+}

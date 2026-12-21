@@ -540,6 +540,11 @@ impl<'program> Translator<'program> {
 					location,
 				} => self.checked(target, Helper::Negate, vec![value], type_name, *location),
 			},
+			UnaryOperator::EncodeUtf8 => helper_call(Helper::EncodeUtf8, vec![value], false),
+			UnaryOperator::DecodeUtf8 => helper_call(Helper::DecodeUtf8, vec![value], false),
+			UnaryOperator::DecodeUtf8Lossy => {
+				helper_call(Helper::DecodeUtf8Lossy, vec![value], false)
+			}
 			UnaryOperator::ToBytes | UnaryOperator::BytesToArray => Expression::Call {
 				callee: if operator == UnaryOperator::ToBytes {
 					tree::Callee::ToBytes

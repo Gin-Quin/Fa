@@ -889,6 +889,10 @@ impl StringOperation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnaryOperator {
+	EncodeUtf8,
+	/// Strict decoding returns either text or the byte offset of the first invalid subpart.
+	DecodeUtf8,
+	DecodeUtf8Lossy,
 	ToBytes,
 	BytesToArray,
 	Length,

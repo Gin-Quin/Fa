@@ -270,6 +270,9 @@ pub enum Helper {
 	FilledBytes,
 	EqualBytes,
 	BytesText,
+	EncodeUtf8,
+	DecodeUtf8,
+	DecodeUtf8Lossy,
 }
 
 impl Helper {
@@ -308,6 +311,9 @@ impl Helper {
 				| Self::FilledBytes
 				| Self::EqualBytes
 				| Self::BytesText
+				| Self::EncodeUtf8
+				| Self::DecodeUtf8
+				| Self::DecodeUtf8Lossy
 		)
 	}
 }

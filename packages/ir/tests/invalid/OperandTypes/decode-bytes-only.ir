@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<UInt8> = array()
+	local text: Int53 | String = decode_utf8(items)
+}

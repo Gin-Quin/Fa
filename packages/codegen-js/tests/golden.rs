@@ -91,6 +91,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"tuple-equality",
 		"tuple-printing",
 		"bytes",
+		"utf8",
 		"array-copies",
 		"array-equality",
 		"array-loop",

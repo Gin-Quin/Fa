@@ -380,6 +380,18 @@ impl Validator<'_, '_> {
 			}
 			UnaryOperator::Negate => (given.is_none_or(integer), Output::IntegerArithmetic),
 			UnaryOperator::BitNot => (given.is_none_or(integer), Output::Bits),
+			UnaryOperator::EncodeUtf8 => (
+				given.is_none_or(|ty| *ty == Type::String),
+				Output::Exact(Type::Bytes),
+			),
+			UnaryOperator::DecodeUtf8 | UnaryOperator::DecodeUtf8Lossy => (
+				given.is_none_or(|ty| *ty == Type::Bytes),
+				if operator == UnaryOperator::DecodeUtf8 {
+					Output::Decoded
+				} else {
+					Output::Exact(Type::String)
+				},
+			),
 			UnaryOperator::ToBytes => (
 				given.is_none_or(
 					|given| matches!(given, Type::Array(item) if **item == Type::Integer(Range::UINT8)),
@@ -615,6 +627,13 @@ impl Validator<'_, '_> {
 		}
 		match output {
 			Output::Exact(result) => Some(result),
+			Output::Decoded => {
+				if target.is_some_and(|ty| !matches!(ty.alternatives(),
+                    [Type::Integer(range),Type::String] if !range.wide && range.minimum<=0 && range.maximum >= (Integer::ONE << 48))) {
+                    self.report(Rule::ResultType, "decode_utf8 requires a string or byte position destination");
+                }
+				None
+			}
 			Output::ByteArray => {
 				if target
 					.is_some_and(|ty| !matches!(ty.array(), Some((_, Type::Integer(Range::UINT8)))))
@@ -715,6 +734,7 @@ impl Validator<'_, '_> {
 }
 
 enum Output {
+	Decoded,
 	ByteArray,
 	/// The operation itself can fail, so its destination must include none.
 	Parsed(Type),

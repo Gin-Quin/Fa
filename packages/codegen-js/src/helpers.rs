@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 44] = [
+pub const NAMES: [&str; 47] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -48,6 +48,9 @@ pub const NAMES: [&str; 44] = [
 	"$filledBytes",
 	"$equalBytes",
 	"$bytesText",
+	"$encodeUtf8",
+	"$decodeUtf8",
+	"$decodeUtf8Lossy",
 	"$overflow",
 	"$stop",
 	"$limit",
@@ -104,6 +107,47 @@ const EQUAL_BYTES: &str = r#"function $equalBytes(left, right) {
 const BYTES_TEXT: &str = r#"function $bytesText(bytes) {
 	return "[" + bytes.join(", ") + "]";
 }"#;
+
+const ENCODE_UTF8: &str = r#"function $encodeUtf8(text) {
+	$encodeUtf8.codec ??= new TextEncoder();
+	return $encodeUtf8.codec.encode(text);
+}
+"#;
+
+const DECODE_UTF8_LOSSY: &str = r#"function $decodeUtf8Lossy(bytes) {
+	$decodeUtf8Lossy.codec ??= new TextDecoder("utf-8", {ignoreBOM: true});
+	return $decodeUtf8Lossy.codec.decode(bytes);
+}
+"#;
+
+// TextDecoder does not give a byte offset. Scan only on failure, returning
+// the leading byte of the first malformed or truncated sequence.
+const DECODE_UTF8: &str = r#"function $decodeUtf8(bytes) {
+	$decodeUtf8.codec ??= new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
+	try {
+		return $decodeUtf8.codec.decode(bytes);
+	} catch (error) {
+		if (!(error instanceof TypeError)) throw error;
+		for (let index = 0; index < bytes.length;) {
+			const start = index;
+			const first = bytes[index++];
+			if (first < 0x80) continue;
+			if (first < 0xc2 || first > 0xf4) return start;
+			const count = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+			if (index + count > bytes.length) return start;
+			let min = first === 0xe0 ? 0xa0 : first === 0xf0 ? 0x90 : 0x80;
+			let max = first === 0xed ? 0x9f : first === 0xf4 ? 0x8f : 0xbf;
+			for (let n = 0; n < count; n++) {
+				const next = bytes[index++];
+				if (next < min || next > max) return start;
+				min = 0x80;
+				max = 0xbf;
+			}
+		}
+		throw error;
+	}
+}
+"#;
 
 const UTF8_LENGTH: &str = r#"function $utf8Length(text) {
 	let length = 0;
@@ -390,6 +434,9 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::FilledBytes => return FILLED_BYTES.to_string(),
 		Helper::EqualBytes => return EQUAL_BYTES.to_string(),
 		Helper::BytesText => return BYTES_TEXT.to_string(),
+		Helper::EncodeUtf8 => return ENCODE_UTF8.to_string(),
+		Helper::DecodeUtf8 => return DECODE_UTF8.to_string(),
+		Helper::DecodeUtf8Lossy => return DECODE_UTF8_LOSSY.to_string(),
 		Helper::Check => ("result", "", "result"),
 		Helper::CheckedPower => ("left, right", "$power(left, right)", "exact"),
 	};

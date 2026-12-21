@@ -42,6 +42,54 @@ fn matches<'a>(text: &'a [u16], search: &'a [u16]) -> impl Iterator<Item = usize
 }
 
 impl<'run> Frame<'run, '_> {
+	pub(super) fn encode_utf8(&self, units: &[u16]) -> Result<Datum<'run>, i32> {
+		let text = self
+			.run
+			.hold(utf8_length(units), || String::from_utf16_lossy(units))?;
+		let (_, byte) = Type::Bytes.bytes().unwrap();
+		self.record(
+			&Type::Bytes,
+			text.value
+				.bytes()
+				.map(|b| Ok(Datum::Integer(b.into(), Some(byte)))),
+		)
+	}
+
+	pub(super) fn decode_utf8(
+		&self,
+		target: &'run Type,
+		items: &[Datum],
+		lossy: bool,
+	) -> Result<Datum<'run>, i32> {
+		let bytes = self.run.hold(items.len(), || {
+			items
+				.iter()
+				.map(|byte| byte.integer().as_u8())
+				.collect::<Vec<_>>()
+		})?;
+		if !lossy {
+			return match std::str::from_utf8(&bytes.value) {
+				Ok(text) => self.text(text.encode_utf16().count(), || {
+					text.encode_utf16().collect()
+				}),
+				Err(error) => self.project(
+					Datum::Integer((error.valid_up_to() as i128).into(), None),
+					target,
+				),
+			};
+		}
+		// Each UTF-8 chunk ends with at most one maximal invalid subpart.
+		let units = || {
+			bytes.value.utf8_chunks().flat_map(|chunk| {
+				chunk
+					.valid()
+					.encode_utf16()
+					.chain((!chunk.invalid().is_empty()).then_some(0xfffd))
+			})
+		};
+		self.text(units().count(), || units().collect())
+	}
+
 	pub(super) fn transform(
 		&self,
 		target: &'run Type,

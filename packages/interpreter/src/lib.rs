@@ -1179,6 +1179,10 @@ impl<'run> Frame<'run, '_> {
 				}
 				(Negate, Float(value, _)) => self.float_result(target, -value)?,
 				(Negate, Big(value)) => self.big_value(value.value.bits(), || -&value.value)?,
+				(EncodeUtf8, Text(text)) => self.encode_utf8(&text.value)?,
+				(DecodeUtf8 | DecodeUtf8Lossy, Record(_, items)) => {
+					self.decode_utf8(target, &items.value, *operator == DecodeUtf8Lossy)?
+				}
 				(ToBytes, Record(_, items)) => Record(&Type::Bytes, items),
 				(BytesToArray, Record(_, items)) => {
 					let (array, _) = target.array().expect("validated byte array");

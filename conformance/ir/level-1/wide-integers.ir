@@ -1,0 +1,31 @@
+-- prints: 9007199254740993 9223372036854775807 18446744073709551615
+-- prints: -170141183460469231731687303715884105728 340282366920938463463374607431768211455
+-- prints: -3074457345618258603 1 -1 true true 1
+-- prints: [1, 9007199254740993] 1
+file "main.fa"
+entry main
+
+function widen(x: Int64): Int128 {
+	return x
+}
+
+function main(): Void {
+	local x: Int64 = 9007199254740993
+	local last: Int64 = 9223372036854775807
+	local unsigned: UInt64 = 18446744073709551615
+	call console.log(x, last, unsigned)
+	local low: Int128 = -170141183460469231731687303715884105728
+	local high: UInt128 = 340282366920938463463374607431768211455
+	call console.log(low, high)
+	local q: Int64 = floor_divide(-9223372036854775808, 3)
+	local r: Int53 = floor_remainder(-9223372036854775808, 3)
+	local s: Int64 = floor_remainder(last, -2)
+	local one: Int128 = call widen(r)
+	local same: Boolean = equal(one, r)
+	local larger: Boolean = greater(high, low)
+	local power: Int128 = power(one, high) or stop "Int128" at 1:1
+	call console.log(q, r, s, same, larger, power)
+	local list: Array<Int64> = array(r, x)
+	local small: Int53 = list[0]
+	call console.log(list, small)
+}

@@ -184,7 +184,9 @@ fn trace(block: &mut Block, locals: &[Local], inside_loop: bool) {
 			let counted = inside_loop && !locals[local.index()].name.starts_with("fuel");
 			block.statements.push(Statement::Call(Call {
 				callee: Callee::Builtin(Builtin::ConsoleLog),
-				arguments: vec![Operand::Constant(Constant::Integer(i128::from(counted)))],
+				arguments: vec![Operand::Constant(Constant::Integer(
+					i128::from(counted).into(),
+				))],
 			}));
 		}
 	}

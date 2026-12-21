@@ -14,22 +14,24 @@ use crate::intervals::{self, Interval, Verdict};
 use crate::scopes::{Body, OffsetRule};
 use crate::values::{Value, Wants, known};
 
-/// The range of the base type of the operands of an arithmetic expression, or `None` when they
-/// are all literals, which adapt to the other operands.
-fn base_range(expression: &Expression, target: Target) -> Option<Interval> {
+/// Keep the bases that actually occur. A literal contributes its exact value
+/// but no base, whereas a constant such as `UInt64.maxValue` carries a base.
+fn bases(expression: &Expression, found: &mut Vec<IntegerBase>) {
 	match &expression.kind {
-		ExpressionKind::Integer(_) => None,
-		ExpressionKind::Negate { operand, .. } => base_range(operand, target),
+		ExpressionKind::Negate { operand, .. } => bases(operand, found),
 		ExpressionKind::Arithmetic { left, right, .. } => {
-			match (base_range(left, target), base_range(right, target)) {
-				(Some(left), Some(right)) => Some(left.hull(right)),
-				(left, right) => left.or(right),
+			bases(left, found);
+			bases(right, found);
+		}
+		_ => {
+			if let Type::Integer(integer) = expression.value_type
+				&& (!matches!(expression.kind, ExpressionKind::Integer(_))
+					|| integer.base.is_wide())
+				&& !found.contains(&integer.base)
+			{
+				found.push(integer.base);
 			}
 		}
-		_ => match expression.value_type {
-			Type::Integer(integer) => Some(Interval::of(integer.base.whole(target))),
-			_ => None,
-		},
 	}
 }
 
@@ -60,13 +62,14 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		self.nested(span, operands.len() - 2, |checker| {
 			// A later operand may establish facts that cannot justify an earlier operation.
-			let mut value = checker.operand(body, operands[0], Wants::Operand);
+			let intermediate = checker.numeric_operand(wants);
+			let mut value = checker.operand(body, operands[0], intermediate);
 			for (position, &operand) in operands.iter().enumerate().skip(1) {
-				let right = checker.operand(body, operand, Wants::Operand);
+				let right = checker.operand(body, operand, intermediate);
 				let destination = if position + 1 == operands.len() {
 					wants
 				} else {
-					Wants::Operand
+					intermediate
 				};
 				value = value.zip(right).and_then(|(left, right)| {
 					checker.binary(body, operator, left, right, destination)
@@ -83,7 +86,8 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
-		let operand = self.operand(body, operand, Wants::Operand)?;
+		let operand = self.operand(body, operand, self.numeric_operand(wants))?;
+		self.check_operands([&operand], wants)?;
 		let operand = self.present(operand, "-")?;
 		let (value_type, overflow, interval) = match operand.value_type() {
 			float if float.is_float() => (float, Overflow::Impossible, None),
@@ -107,30 +111,75 @@ impl<'tree> Checker<'tree> {
 		Some(Value::new(kind, value_type, span).with(interval, effects))
 	}
 
-	/// The type an arithmetic result is checked against: the integer type expected, `Integer`
-	/// for an intermediate result, or else the base type of its operands, the one whose range
-	/// contains the others.
+	fn wide_hint(&self, wants: Wants) -> Option<IntegerBase> {
+		match self.wanted(wants, Kind::Number) {
+			Wants::Type(Type::Integer(expected)) if expected.base.is_wide() => Some(expected.base),
+			Wants::NumericOperand(base) => base,
+			_ => None,
+		}
+	}
+
+	pub fn numeric_operand(&self, wants: Wants) -> Wants {
+		Wants::NumericOperand(self.wide_hint(wants))
+	}
+
+	/// A literal without a wide neighbour or destination must fit `Integer`.
+	pub fn check_operands<'value>(
+		&mut self,
+		values: impl IntoIterator<Item = &'value Value> + Clone,
+		wants: Wants,
+	) -> Option<()> {
+		let wide = |value: &Value| matches!(self.types.alternative(value.value_type(), Kind::Number), Some(Type::Integer(integer)) if integer.base.is_wide());
+		if self.wide_hint(wants).is_none() && !values.clone().into_iter().any(wide) {
+			for value in values {
+				if let ExpressionKind::Integer(number) = value.expression.kind {
+					self.default_integer(number, value.span())?;
+				}
+			}
+		}
+		Some(())
+	}
+
 	fn destination(
 		&mut self,
 		wants: Wants,
 		operands: &[&Expression],
 		span: SourceSpan,
 	) -> Option<IntegerType> {
-		match self.wanted(wants, Kind::Number) {
-			Wants::Type(Type::Integer(expected)) => return Some(expected),
-			Wants::Operand | Wants::Discard => return Some(self.integer()),
-			_ => {}
+		if let Wants::Type(Type::Integer(expected)) = self.wanted(wants, Kind::Number) {
+			return Some(expected);
 		}
-		let operands = operands.iter();
-		let Some(hull) = operands
-			.filter_map(|operand| base_range(operand, self.target))
-			.reduce(Interval::hull)
-		else {
+		let mut found = Vec::new();
+		for operand in operands {
+			bases(operand, &mut found);
+		}
+		if matches!(
+			wants,
+			Wants::Operand | Wants::NumericOperand(_) | Wants::Discard
+		) {
+			let has = |base| found.contains(&base) || self.wide_hint(wants) == Some(base);
+			let base = if has(IntegerBase::UInt128) {
+				IntegerBase::UInt128
+			} else if has(IntegerBase::Int128) || has(IntegerBase::UInt64) {
+				IntegerBase::Int128
+			} else if has(IntegerBase::Int64) {
+				IntegerBase::Int64
+			} else {
+				IntegerBase::Integer
+			};
+			return Some(base.whole(self.target));
+		}
+		// On native targets `Int64` and `Integer` have equal ranges. An explicit
+		// Int64 wins so inference is the same on both targets.
+		if found.contains(&IntegerBase::Int64) {
+			found.retain(|&base| base != IntegerBase::Integer);
+		}
+		let ranges = found.into_iter().map(|base| base.whole(self.target));
+		let Some(hull) = ranges.clone().map(Interval::of).reduce(Interval::hull) else {
 			return Some(self.integer());
 		};
-		let base = IntegerBase::ALL
+		let base = ranges
 			.into_iter()
-			.map(|base| base.whole(self.target))
 			.find(|whole| Interval::of(*whole) == hull);
 		if base.is_none() {
 			self.error(
@@ -156,7 +205,9 @@ impl<'tree> Checker<'tree> {
 		};
 		// outside the JavaScript bounds alone: past a bound of `Integer`, inside the native ones
 		let (range, bounds) = (Interval::of(destination), Interval::bounds(self.target));
-		let is_javascript_only = !interval.is_disjoint(Interval::bounds(Target::Native))
+		let is_javascript_only = destination.base == IntegerBase::Integer
+			&& self.target == Target::JavaScript
+			&& !interval.is_disjoint(Interval::bounds(Target::Native))
 			&& ((interval.minimum > range.maximum && range.maximum == bounds.maximum)
 				|| (interval.maximum < range.minimum && range.minimum == bounds.minimum));
 		let (code, note) = if is_javascript_only {
@@ -168,7 +219,9 @@ impl<'tree> Checker<'tree> {
 			(codes::CERTAIN_OVERFLOW, "")
 		};
 		let destination = self.describe(Type::Integer(destination));
-		let message = if interval.minimum == i128::MIN || interval.maximum == i128::MAX {
+		let message = if interval.minimum == crate::checked::Integer::MIN
+			|| interval.maximum == crate::checked::Integer::MAX
+		{
 			format!("This result is always outside {destination}{note}")
 		} else if interval.minimum == interval.maximum {
 			format!("{} doesn't fit in {destination}{note}", interval.minimum)
@@ -240,7 +293,7 @@ impl<'tree> Checker<'tree> {
 		let power = operator == ArithmeticOperator::Power;
 		let mut interval = right.side().interval;
 		let fields = if power {
-			interval.minimum = 0;
+			interval.minimum = 0.into();
 			vec![Value::new(
 				ExpressionKind::String("negative exponent".to_owned()),
 				Type::String,
@@ -253,7 +306,7 @@ impl<'tree> Checker<'tree> {
 		let mut guarded = self.held(body, right, span, |checker, body, local| {
 			let value = checker.local_value(body, local, span)?;
 			let value_type = value.value_type();
-			let zero = Value::integer(0, Type::Integer(checker.integer()), span);
+			let zero = Value::integer(0.into(), Type::Integer(checker.integer()), span);
 			let valid = checker.compared(vec![value.clone(), zero], &[comparison], span)?;
 			Some(Value::choice(valid, value, failure, value_type, span))
 		})?;
@@ -394,6 +447,7 @@ impl<'tree> Checker<'tree> {
 		use ArithmeticOperator::*;
 		let left = self.present(left, operator.symbol())?;
 		let right = self.present(right, operator.symbol())?;
+		self.check_operands([&left, &right], wants)?;
 		let mut left = self.adapted(left, right.value_type())?;
 		let mut right = self.adapted(right, left.value_type())?;
 		let span = SourceSpan::new(left.span().start, right.span().end);

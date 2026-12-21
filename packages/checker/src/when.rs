@@ -676,7 +676,7 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 	) -> Option<(Value, bool)> {
 		let span = self.span(index);
-		let literal = self.operand(body, index, Wants::Operand)?;
+		let literal = self.operand(body, index, Wants::NumericOperand(None))?;
 		let literal = self.adapted(literal, patterns.subject_type)?;
 		let Some(item) = patterns
 			.alternatives
@@ -776,7 +776,7 @@ impl<'tree> Checker<'tree> {
 		range: &mut Option<Interval>,
 	) -> Option<Value> {
 		let span = self.span(index);
-		let lower = self.operand(body, index, Wants::Operand)?;
+		let lower = self.operand(body, index, Wants::NumericOperand(None))?;
 		let subject = self.pattern_value(body, local, value_type, span)?;
 		*range = range
 			.zip(integer_literal(&lower))
@@ -799,7 +799,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let span = self.span(index);
 		let subject = self.pattern_value(body, local, value_type, span)?;
-		let upper = self.operand(body, index, Wants::Operand)?;
+		let upper = self.operand(body, index, Wants::NumericOperand(None))?;
 		*range = range
 			.zip(integer_literal(&upper))
 			.map(|(range, end)| Interval {
@@ -815,7 +815,7 @@ impl<'tree> Checker<'tree> {
 	}
 }
 
-fn integer_literal(value: &Value) -> Option<i128> {
+fn integer_literal(value: &Value) -> Option<crate::checked::Integer> {
 	match value.expression.kind {
 		ExpressionKind::Integer(number) => Some(number),
 		_ => None,

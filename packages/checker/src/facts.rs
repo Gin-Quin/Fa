@@ -8,14 +8,14 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
 
-use crate::checked::{LocalId, MAXIMUM_DEPTH};
+use crate::checked::{Integer, LocalId, MAXIMUM_DEPTH};
 use crate::intervals::Interval;
 
 type ValueId = usize;
 
 const BOOLEAN: Interval = Interval {
-	minimum: 0,
-	maximum: 1,
+	minimum: Integer::ZERO,
+	maximum: Integer::ONE,
 };
 
 /// A value plus a constant: what a place names, and what an expression computed exactly is.
@@ -23,13 +23,13 @@ const BOOLEAN: Interval = Interval {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Origin {
 	value: ValueId,
-	offset: i128,
+	offset: Integer,
 }
 
 impl Origin {
-	pub fn plus(self, constant: i128) -> Self {
+	pub fn plus(self, constant: impl Into<Integer>) -> Self {
 		Self {
-			offset: self.offset + constant,
+			offset: self.offset + constant.into(),
 			..self
 		}
 	}
@@ -72,7 +72,7 @@ impl Side {
 pub struct Bound {
 	pub left: Side,
 	pub right: Side,
-	pub maximum: i128,
+	pub maximum: Integer,
 }
 
 /// What a Boolean expression says when it is true. Box the bound too so a condition
@@ -134,7 +134,8 @@ impl Condition {
 	}
 
 	/// `left − right <= maximum`.
-	pub fn at_most(left: Side, right: Side, maximum: i128) -> Self {
+	pub fn at_most(left: Side, right: Side, maximum: impl Into<Integer>) -> Self {
+		let maximum = maximum.into();
 		Condition::Bound(Box::new(Bound {
 			left,
 			right,
@@ -170,11 +171,11 @@ struct Place {
 /// tightest `k` stated for `a − b <= k`, or for `b − a <= k` in the index that reads backward.
 #[derive(Clone, Default)]
 struct Edges {
-	weights: BTreeMap<(ValueId, ValueId), i128>,
+	weights: BTreeMap<(ValueId, ValueId), Integer>,
 }
 
 impl Edges {
-	fn from(&self, source: ValueId) -> impl Iterator<Item = (ValueId, i128)> {
+	fn from(&self, source: ValueId) -> impl Iterator<Item = (ValueId, Integer)> {
 		self.weights
 			.range((source, 0)..=(source, ValueId::MAX))
 			.map(|(&(_, target), &weight)| (target, weight))
@@ -185,8 +186,8 @@ impl Edges {
 	/// This ends because no chain of stated bounds comes back to its start below zero: `learn`
 	/// refuses the bound that would close one, and a join or the start of a loop states only
 	/// bounds that hold on a path.
-	fn chains(&self, source: ValueId) -> HashMap<ValueId, i128> {
-		let mut shortest = HashMap::from([(source, 0)]);
+	fn chains(&self, source: ValueId) -> HashMap<ValueId, Integer> {
+		let mut shortest = HashMap::from([(source, Integer::ZERO)]);
 		let mut pending = VecDeque::from([source]);
 		while let Some(value) = pending.pop_front() {
 			let distance = shortest[&value];
@@ -264,7 +265,10 @@ impl Facts {
 		let value = self.next.get();
 		self.next.set(value + 1);
 		self.intervals.insert(value, interval);
-		Origin { value, offset: 0 }
+		Origin {
+			value,
+			offset: Integer::ZERO,
+		}
 	}
 
 	/// A new value known by its interval: the value of a call that guarantees something of it.
@@ -282,7 +286,10 @@ impl Facts {
 		match self.remember(condition) {
 			Some(value) => Side {
 				interval: self.intervals[&value],
-				origin: Some(Origin { value, offset: 0 }),
+				origin: Some(Origin {
+					value,
+					offset: Integer::ZERO,
+				}),
 			},
 			None => Side::within(BOOLEAN),
 		}
@@ -410,20 +417,20 @@ impl Facts {
 	}
 
 	/// Chains through zero are already accounted for by the intervals.
-	fn difference(&self, left: ValueId, right: ValueId, chain: Option<&i128>) -> i128 {
+	fn difference(&self, left: ValueId, right: ValueId, chain: Option<&Integer>) -> Integer {
 		let through_zero = self.intervals[&left].maximum - self.intervals[&right].minimum;
 		chain.map_or(through_zero, |&weight| weight.min(through_zero))
 	}
 
-	fn between_values(&self, left: ValueId, right: ValueId) -> i128 {
+	fn between_values(&self, left: ValueId, right: ValueId) -> Integer {
 		self.difference(left, right, self.forward.chains(left).get(&right))
 	}
 
-	fn between(&self, left: Origin, right: Origin) -> i128 {
+	fn between(&self, left: Origin, right: Origin) -> Integer {
 		self.between_values(left.value, right.value) + left.offset - right.offset
 	}
 
-	fn tightest(&self, left: Side, right: Side) -> i128 {
+	fn tightest(&self, left: Side, right: Side) -> Integer {
 		match (left.origin, right.origin) {
 			(Some(a), Some(b)) => self.between(a, b),
 			_ => left.interval.maximum - right.interval.minimum,
@@ -443,7 +450,7 @@ impl Facts {
 	}
 
 	/// Store only information not already given by the intervals.
-	fn store(&mut self, left: ValueId, right: ValueId, maximum: i128) {
+	fn store(&mut self, left: ValueId, right: ValueId, maximum: Integer) {
 		if left != right
 			&& maximum < self.intervals[&left].maximum - self.intervals[&right].minimum
 			&& self
@@ -458,7 +465,7 @@ impl Facts {
 	}
 
 	/// States `left − right <= maximum` between two values plus their constants.
-	fn state(&mut self, left: Origin, right: Origin, maximum: i128) {
+	fn state(&mut self, left: Origin, right: Origin, maximum: Integer) {
 		self.store(
 			left.value,
 			right.value,
@@ -560,7 +567,7 @@ impl Facts {
 		let origin = self.place(place).unwrap().origin;
 		let forward = self.forward.chains(origin.value);
 		let backward = self.backward.chains(origin.value);
-		let bound = |left: Origin, right: Origin, chain: Option<&i128>| Difference {
+		let bound = |left: Origin, right: Origin, chain: Option<&Integer>| Difference {
 			maximum: self.difference(left.value, right.value, chain) + left.offset - right.offset,
 			linked: chain.is_some(),
 		};
@@ -633,7 +640,8 @@ impl Facts {
 				let side = joined.read(place).unwrap();
 				// The hull can include a position neither way allows, for example
 				// the middle of three alternatives after testing the two ends.
-				for position in side.interval.minimum + 1..side.interval.maximum {
+				for position in side.interval.minimum.as_i128() + 1..side.interval.maximum.as_i128()
+				{
 					if self.excludes(place, position) && other.excludes(place, position) {
 						joined.keep(&side.at_position(position), 0);
 					}
@@ -674,8 +682,8 @@ impl Facts {
 			let second = other.place(place).unwrap().origin;
 			for (old, path, named) in [(first, &other, second), (second, &*self, first)] {
 				if joined.intervals.contains_key(&old.value) {
-					joined.state(new, old, path.between(named, old).max(0));
-					joined.state(old, new, path.between(old, named).max(0));
+					joined.state(new, old, path.between(named, old).max(Integer::ZERO));
+					joined.state(old, new, path.between(old, named).max(Integer::ZERO));
 				}
 			}
 			// Then each other place that a chain links on one path at least, for what the
@@ -821,7 +829,7 @@ impl Facts {
 type Pair = (LocalId, LocalId);
 
 struct Difference {
-	maximum: i128,
+	maximum: Integer,
 	linked: bool,
 }
 
@@ -944,7 +952,10 @@ mod tests {
 	const Y: LocalId = LocalId(1);
 
 	fn between(minimum: i128, maximum: i128) -> Interval {
-		Interval { minimum, maximum }
+		Interval {
+			minimum: minimum.into(),
+			maximum: maximum.into(),
+		}
 	}
 
 	/// `x` in 0..10 and `y` in −5..5.
@@ -959,7 +970,7 @@ mod tests {
 	fn plus(facts: &Facts, place: LocalId, offset: i128) -> Side {
 		let interval = facts.interval(place).unwrap();
 		Side {
-			interval: between(interval.minimum + offset, interval.maximum + offset),
+			interval: interval.plus(offset),
 			origin: Some(facts.place(place).unwrap().origin.plus(offset)),
 		}
 	}
@@ -976,7 +987,7 @@ mod tests {
 		Bound {
 			left,
 			right,
-			maximum,
+			maximum: maximum.into(),
 		}
 	}
 
@@ -1173,10 +1184,19 @@ mod tests {
 		learn_less(&mut facts, i, n);
 		learn_less(&mut facts, n, m);
 		facts.learn(at_most(place(&facts, m), exact(10), 0));
-		assert_eq!(facts.interval(n).map(|interval| interval.maximum), Some(9));
-		assert_eq!(facts.interval(i).map(|interval| interval.maximum), Some(8));
+		assert_eq!(
+			facts.interval(n).map(|interval| interval.maximum),
+			Some(9.into())
+		);
+		assert_eq!(
+			facts.interval(i).map(|interval| interval.maximum),
+			Some(8.into())
+		);
 		facts.learn(at_most(exact(0), place(&facts, i), 0));
-		assert_eq!(facts.interval(m).map(|interval| interval.minimum), Some(2));
+		assert_eq!(
+			facts.interval(m).map(|interval| interval.minimum),
+			Some(2.into())
+		);
 	}
 
 	#[test]
@@ -1229,10 +1249,7 @@ mod tests {
 		facts.assign(i, plus(&facts, i, 1));
 		assert_eq!(prove_at_most(&facts, i, n, 0), Proof::Always);
 		assert_eq!(prove_at_most(&facts, i, n, -1), Proof::Unknown);
-		assert_eq!(
-			facts.interval(i),
-			Some(between(before.minimum + 1, before.maximum + 1))
-		);
+		assert_eq!(facts.interval(i), Some(before.plus(1)));
 	}
 
 	#[test]
@@ -1481,12 +1498,12 @@ mod tests {
 
 		fn forget(&mut self, place: usize) {
 			let range = self.ranges[place - 1];
-			self.bounds[place][0] = range.maximum;
-			self.bounds[0][place] = -range.minimum;
+			self.bounds[place][0] = range.maximum.as_i128();
+			self.bounds[0][place] = -range.minimum.as_i128();
 			for other in 1..self.bounds.len() {
 				if other != place {
-					self.bounds[place][other] = range.maximum + self.bounds[0][other];
-					self.bounds[other][place] = self.bounds[other][0] - range.minimum;
+					self.bounds[place][other] = range.maximum.as_i128() + self.bounds[0][other];
+					self.bounds[other][place] = self.bounds[other][0] - range.minimum.as_i128();
 				}
 			}
 			self.close();
@@ -1631,7 +1648,7 @@ mod tests {
 									log.join("\n")
 								);
 							}
-							*bound = actual;
+							*bound = i128::try_from(actual).unwrap();
 						}
 					}
 				}

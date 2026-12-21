@@ -73,7 +73,8 @@ impl Display for Type {
 						return output.write_str(name);
 					}
 				}
-				write!(output, "Integer<{}, {}>", range.minimum, range.maximum)
+				let name = if range.wide { "WideInteger" } else { "Integer" };
+				write!(output, "{name}<{}, {}>", range.minimum, range.maximum)
 			}
 		}
 	}

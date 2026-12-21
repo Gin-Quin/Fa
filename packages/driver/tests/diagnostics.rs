@@ -106,6 +106,6 @@ fn the_javascript_of_a_program_compiled_for_native_code_is_an_internal_error() {
 	let error = javascript(compilation.program.as_ref().unwrap()).unwrap_err();
 	assert_eq!(
 		error.to_string(),
-		"internal compiler error: the JavaScript generator refused the program: the local `x` of the function `%entry` has the type Int64: JavaScript generation requires integers within Int53"
+		"internal compiler error: the JavaScript generator refused the program: the local `x` of the function `%entry` has the type NativeInteger: JavaScript generation requires integers within Int53"
 	);
 }

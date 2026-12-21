@@ -10,9 +10,9 @@ use std::rc::Rc;
 use std::thread;
 
 use fa_ir::{
-	ArrayChange, BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Kind, Label,
-	Location, Member, Operand, Overflow, PathStep, Place, Program, Statement, Type, UnaryOperator,
-	Value,
+	ArrayChange, BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Integer, Kind,
+	Label, Location, Member, Operand, Overflow, PathStep, Place, Program, Range, Statement, Type,
+	UnaryOperator, Value,
 };
 
 const MAXIMUM_DEPTH: usize = 20_000;
@@ -170,7 +170,7 @@ impl<T> Drop for Metered<'_, T> {
 #[derive(Clone)]
 enum Datum<'run> {
 	/// Projection keeps the member for display only, and clears it in an integer place.
-	Integer(i128, Option<&'run Member>),
+	Integer(Integer, Option<&'run Member>),
 	/// A float, and whether it prints as a `Float32`: it holds the type of the last place it entered.
 	Float(f64, bool),
 	Boolean(bool),
@@ -706,12 +706,12 @@ impl<'run> Frame<'run, '_> {
 		let Datum::Integer(index, _) = index else {
 			unreachable!("validated index")
 		};
-		if !(0..(length + usize::from(allow_end)) as i128).contains(&index) {
+		if index < 0 || index >= (length + usize::from(allow_end)) as i128 {
 			return Err(self.internal_error(format_args!(
 				"index {index} is outside {container} of {length} {items}"
 			)));
 		}
-		Ok(index as usize)
+		Ok(index.as_usize())
 	}
 
 	/// Reading a place shares its value; reading a string constant creates a string.
@@ -899,13 +899,13 @@ impl<'run> Frame<'run, '_> {
 				(Negate, Integer(value, _)) => self.integer_result(target, -value, overflow)?,
 				(Negate, Float(value, _)) => self.float_result(target, -value)?,
 				(Length, Record(_, items)) => {
-					self.integer_result(target, items.value.len() as i128, overflow)?
+					self.integer_result(target, (items.value.len() as i128).into(), overflow)?
 				}
 				(Length, Text(text)) => {
-					self.integer_result(target, text.value.len() as i128, overflow)?
+					self.integer_result(target, (text.value.len() as i128).into(), overflow)?
 				}
 				(Not, Boolean(value)) => Boolean(!value),
-				(ToFloat, Integer(value, _)) => self.float_result(target, value as f64)?,
+				(ToFloat, Integer(value, _)) => self.float_result(target, value.as_f64())?,
 				(ToFloat, Float(value, _)) => self.float_result(target, value)?,
 				(ToText, text @ Text(_)) => text,
 				(ToText, value) => self.to_text(&value)?,
@@ -938,7 +938,11 @@ impl<'run> Frame<'run, '_> {
 					(CodeUnitAt, Text(text), index) => {
 						let index =
 							self.index(index, text.value.len(), false, "a string", "code units")?;
-						self.integer_result(target, i128::from(text.value[index]), overflow)?
+						self.integer_result(
+							target,
+							fa_ir::Integer::from(text.value[index]),
+							overflow,
+						)?
 					}
 					(UnitAt | CodePointAt, Text(text), index) => {
 						let units = text.value.as_slice();
@@ -968,10 +972,10 @@ impl<'run> Frame<'run, '_> {
 	fn integer_operation(
 		&self,
 		operator: BinaryOperator,
-		left: i128,
-		right: i128,
+		left: Integer,
+		right: Integer,
 		overflow: &Overflow,
-	) -> Result<i128, i32> {
+	) -> Result<Integer, i32> {
 		use BinaryOperator::*;
 		if let Some(reason) = operator.invalid_right_operand(right) {
 			return Err(self.internal_error(reason));
@@ -979,13 +983,19 @@ impl<'run> Frame<'run, '_> {
 		Ok(match operator {
 			Add => left + right,
 			Subtract => left - right,
-			Multiply => left * right,
+			// The product of two UInt128s can use all 256 unsigned bits.
+			Multiply => left.checked_mul(right).ok_or_else(|| {
+				self.overflow(left.unsigned_abs() * right.unsigned_abs(), overflow)
+			})?,
 			FloorDivide => floor_divide(left, right),
 			FloorRemainder => left - floor_divide(left, right) * right,
 			Power => {
 				// From 128 on only 0 and ±1 can fit, and only parity matters.
-				let bounded = right.min(128 + right % 2) as u32;
+				let bounded = right.min(128 + right % 2).as_u32();
 				left.checked_pow(bounded)
+					.filter(|power| {
+						Range::INT128.contains(*power) || Range::UINT128.contains(*power)
+					})
 					.ok_or_else(|| self.overflow(format_args!("{left} ** {right}"), overflow))?
 			}
 			_ => unreachable!("validated integer arithmetic"),
@@ -1006,7 +1016,7 @@ impl<'run> Frame<'run, '_> {
 	fn integer_result(
 		&self,
 		target: &'run Type,
-		result: i128,
+		result: Integer,
 		overflow: &Overflow,
 	) -> Result<Datum<'run>, i32> {
 		if matches!(overflow, Overflow::Stop { .. })
@@ -1043,7 +1053,7 @@ impl<'run> Frame<'run, '_> {
 
 // Euclidean division rounds down for a positive divisor. Negating
 // both operands keeps the quotient.
-fn floor_divide(number: i128, divisor: i128) -> i128 {
+fn floor_divide(number: Integer, divisor: Integer) -> Integer {
 	if divisor < 0 {
 		(-number).div_euclid(-divisor)
 	} else {

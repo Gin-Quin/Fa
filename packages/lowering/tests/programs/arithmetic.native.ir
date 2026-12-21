@@ -1,15 +1,15 @@
 file "arithmetic.fa"
 entry %entry
 
-function scale(number: Int64): Int64 {
-	local factor: Int64 = add(1, 2)
-	local %0: Int64 = negate(number) or stop "Integer" at 3:9
-	local %1: Int64 = multiply(%0, factor) or stop "Integer" at 3:9
-	local %2: Int64 = subtract(%1, 1) or stop "Integer" at 3:9
+function scale(number: NativeInteger): NativeInteger {
+	local factor: NativeInteger = add(1, 2)
+	local %0: NativeInteger = negate(number) or stop "Integer" at 3:9
+	local %1: NativeInteger = multiply(%0, factor) or stop "Integer" at 3:9
+	local %2: NativeInteger = subtract(%1, 1) or stop "Integer" at 3:9
 	return %2
 }
 
 function %entry(): Void {
-	local %0: Int64 = call scale(4)
+	local %0: NativeInteger = call scale(4)
 	call console.log(%0)
 }

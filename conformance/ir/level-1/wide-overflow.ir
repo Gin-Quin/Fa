@@ -1,0 +1,11 @@
+-- exit: 101
+-- stderr: stop: integer overflow: 115792089237316195423570985008687907852589419931798687112530834793049593217025 doesn't fit in UInt128
+-- stderr:   at main.fa:2:9
+file "main.fa"
+entry main
+
+function main(): Void {
+	local high: UInt128 = 340282366920938463463374607431768211455
+	local product: UInt128 = multiply(high, high) or stop "UInt128" at 2:9
+	call console.log(product)
+}

@@ -116,6 +116,7 @@ pub enum Expression {
 	/// Keep the layout through folding so a copy can select fields by name.
 	Object(Type, Vec<Expression>),
 	Integer(i128),
+	BigInt(fa_ir::Integer),
 	Float64(Float64),
 	Boolean(bool),
 	String(String),
@@ -174,6 +175,8 @@ pub enum Callee {
 	Exit,
 	/// The global `String`, which converts without any effect.
 	String,
+	Number,
+	BigInt,
 	IsArray,
 	/// `Math.floor`, `Number.isNaN`, … or the helper `$round`.
 	FloatFunction(FloatFunction),
@@ -200,6 +203,12 @@ pub enum Helper {
 	Quote,
 	Float32Text,
 	Round,
+	BigDivide,
+	BigRemainder,
+	BigPower,
+	CheckedBigPower,
+	ToNumber,
+	ToBigInt,
 }
 
 impl Helper {
@@ -212,6 +221,11 @@ impl Helper {
 				| Self::Quote
 				| Self::Float32Text
 				| Self::Round
+				| Self::BigDivide
+				| Self::BigRemainder
+				| Self::BigPower
+				| Self::ToNumber
+				| Self::ToBigInt
 		)
 	}
 }
@@ -226,6 +240,7 @@ pub enum TemplatePart {
 pub fn push_value(parts: &mut Vec<TemplatePart>, value: Expression) {
 	match value {
 		Expression::String(text) => push_text(parts, &text),
+		Expression::BigInt(integer) => push_text(parts, &integer.to_string()),
 		Expression::Integer(integer) => push_text(parts, &integer.to_string()),
 		Expression::Boolean(boolean) => push_text(parts, &boolean.to_string()),
 		Expression::Template(nested) => {
@@ -355,6 +370,7 @@ impl Expression {
 		matches!(
 			self,
 			Self::Integer(_)
+				| Self::BigInt(_)
 				| Self::Float64(_)
 				| Self::Boolean(_)
 				| Self::String(_)
@@ -412,6 +428,7 @@ impl Expression {
 			| Expression::TagIdentifier(_)
 			| Expression::Copy { .. }
 			| Expression::Integer(_)
+			| Expression::BigInt(_)
 			| Expression::Float64(_)
 			| Expression::Boolean(_)
 			| Expression::String(_)
@@ -451,6 +468,7 @@ impl Expression {
 			| Expression::TagIdentifier(_)
 			| Expression::Copy { .. }
 			| Expression::Integer(_)
+			| Expression::BigInt(_)
 			| Expression::Float64(_)
 			| Expression::Boolean(_)
 			| Expression::String(_)
@@ -533,6 +551,8 @@ impl Expression {
 		match self {
 			Expression::Call { callee, .. } => match callee {
 				Callee::String
+				| Callee::Number
+				| Callee::BigInt
 				| Callee::IsArray
 				| Callee::FloatFunction(_)
 				| Callee::Power
@@ -553,6 +573,7 @@ impl Expression {
 			| Self::Copy { .. }
 			| Self::TagIdentifier(_)
 			| Self::Integer(_)
+			| Self::BigInt(_)
 			| Self::Float64(_)
 			| Self::Boolean(_)
 			| Self::String(_)

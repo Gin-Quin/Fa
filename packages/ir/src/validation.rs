@@ -303,10 +303,15 @@ impl<'program> Validator<'program, '_> {
 				format!("minimum exceeds maximum in {value_type}"),
 			);
 		}
-		if !Range::INT64.contains(range.minimum) || !Range::INT64.contains(range.maximum) {
+		let valid = if range.wide {
+			Range::INT128.includes(*range) || Range::UINT128.includes(*range)
+		} else {
+			Range::INT64.includes(*range)
+		};
+		if !valid {
 			self.report(
 				Rule::ValidRange,
-				format!("{value_type} has a bound beyond 64 bits"),
+				format!("{value_type} exceeds the range of its storage"),
 			);
 		}
 	}

@@ -1,0 +1,16 @@
+let under: Int64 = -9223372036854775809 -- error: E-NUM-6
+let over: Int64 = 9223372036854775808 -- error: E-NUM-6
+let past: UInt64 = 18446744073709551616 -- error: E-NUM-6
+let negative: UInt64 = -1 -- error: E-NUM-6
+let tooBig: Int128 = 170141183460469231731687303715884105728 -- error: E-NUM-6
+let tooSmall: Int128 = -170141183460469231731687303715884105729 -- error: E-NUM-6
+let unsigned: UInt128 = -1 -- error: E-NUM-6
+let twice: Int128 = Int128.maxValue + 1 -- error: E-NUM-10
+let product: UInt128 = UInt128.maxValue * UInt128.maxValue -- error: E-NUM-10
+let result: Int128 = Int128.minValue // -1 -- error: E-NUM-10
+let power: UInt128 = 2 ** 128 -- error: E-NUM-10
+let wide: Int64 = 9007199254740992
+let defaulted: Integer = wide -- error: E-NUM-14
+function narrow = (x: Int64): Integer => x -- error: E-NUM-14
+let items: Array<Int64> = [1]
+let other: Array<Integer> = items -- error: E-TYPE-1

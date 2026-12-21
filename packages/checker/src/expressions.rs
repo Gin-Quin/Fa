@@ -6,7 +6,8 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	ExpressionKind, IntegerBase, IntegerType, Kind, LocalId, Target, TemplatePart, Type, UnionId,
+	ExpressionKind, Integer, IntegerBase, IntegerType, Kind, LocalId, Target, TemplatePart, Type,
+	UnionId,
 };
 use crate::codes;
 use crate::intervals::Interval;
@@ -503,19 +504,35 @@ impl<'tree> Checker<'tree> {
 		if let Some(float) = self.wanted_float(wants) {
 			return self.float_literal(literal.magnitude, literal.is_negative, float, span);
 		}
-		let value = self.integer_literal(literal, span)?;
+		if let Wants::Type(Type::Integer(expected)) = self.wanted(wants, Kind::Number)
+			&& expected.base.is_wide()
+		{
+			return Some(Value::integer(
+				signed(literal),
+				Type::Integer(expected),
+				span,
+			));
+		}
+		let value = match wants {
+			Wants::NumericOperand(_) if signed(literal) >= i128::MIN => signed(literal),
+			_ => self.integer_literal(literal, span)?,
+		};
 		Some(Value::integer(value, Type::Integer(self.integer()), span))
 	}
 
-	pub fn integer_literal(&mut self, literal: IntegerLiteral, span: SourceSpan) -> Option<i128> {
-		let native = Interval::bounds(Target::Native);
-		let Some(value) = literal
-			.to_i128()
-			.filter(|value| native.contains(Interval::exact(*value)))
-		else {
+	pub fn integer_literal(
+		&mut self,
+		literal: IntegerLiteral,
+		span: SourceSpan,
+	) -> Option<Integer> {
+		self.default_integer(signed(literal), span)
+	}
+
+	pub fn default_integer(&mut self, value: Integer, span: SourceSpan) -> Option<Integer> {
+		if !Interval::bounds(Target::Native).contains(Interval::exact(value)) {
 			self.error(
 				codes::LITERAL_TOO_LARGE,
-				format!("{literal} doesn't fit in an `Integer`, which holds −2^63 to 2^63 − 1"),
+				format!("{value} doesn't fit in an `Integer`, which holds −2^63 to 2^63 − 1"),
 				span,
 			);
 			return None;
@@ -524,7 +541,7 @@ impl<'tree> Checker<'tree> {
 			self.error(
 				codes::OUTSIDE_JAVASCRIPT_BOUNDS,
 				format!(
-					"{literal} doesn't fit in an `Integer` on JavaScript, which holds ±(2^53 − 1)"
+					"{value} doesn't fit in an `Integer` on JavaScript, which holds ±(2^53 − 1)"
 				),
 				span,
 			);
@@ -598,7 +615,12 @@ impl<'tree> Checker<'tree> {
 				if let Some(float) = float
 					&& matches!(value.value_type(), Type::Integer(_)) =>
 			{
-				self.float_literal(number.unsigned_abs(), *number < 0, float, value.span())
+				self.float_literal(
+					number.unsigned_abs().as_u128(),
+					*number < 0,
+					float,
+					value.span(),
+				)
 			}
 			// An infinity or NaN is a constant (`Float.nan`), not a literal: it keeps its type.
 			ExpressionKind::Float(bits)
@@ -710,5 +732,14 @@ impl<'tree> Checker<'tree> {
 		value.interval = Some(side.interval);
 		value.origin = side.origin;
 		Some(value)
+	}
+}
+
+pub fn signed(literal: IntegerLiteral) -> Integer {
+	let magnitude = Integer::from(literal.magnitude);
+	if literal.is_negative {
+		-magnitude
+	} else {
+		magnitude
 	}
 }

@@ -225,7 +225,7 @@ impl<'text> Parser<'text> {
 						parser.require("=")?;
 						parser.integer()?
 					} else {
-						position as i128
+						Integer::new(position as i128)
 					};
 					Ok(Member { name, value })
 				})?;
@@ -261,13 +261,17 @@ impl<'text> Parser<'text> {
 			"None" => Ok(Type::None),
 			"Void" => Ok(Type::Void),
 			"Never" => Ok(Type::Never),
-			"Integer" => {
+			"Integer" | "WideInteger" => {
 				self.require("<")?;
 				let minimum = self.integer()?;
 				self.require(",")?;
 				let maximum = self.integer()?;
 				self.require(">")?;
-				Ok(Type::Integer(Range::new(minimum, maximum)))
+				Ok(Type::Integer(Range {
+					minimum,
+					maximum,
+					wide: token.text == "WideInteger",
+				}))
 			}
 			tag if is_tag(tag) => {
 				let data = if self.consume("(") {
@@ -306,11 +310,11 @@ impl<'text> Parser<'text> {
 		Ok(items)
 	}
 
-	fn integer(&mut self) -> Parsed<i128> {
+	fn integer(&mut self) -> Parsed<Integer> {
 		let token = self.take();
 		token.text.parse().map_err(|_| {
 			token.error(format!(
-				"expected a signed 128-bit integer, found {}",
+				"expected a signed 256-bit integer, found {}",
 				token.text
 			))
 		})

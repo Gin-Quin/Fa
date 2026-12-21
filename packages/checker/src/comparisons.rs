@@ -94,7 +94,7 @@ fn known_boolean(known: &Value, other: &Value) -> Option<Condition> {
 		return None;
 	}
 	Some(match known.constant()? {
-		0 => Condition::Not(Box::new(other.condition())),
+		value if value == 0 => Condition::Not(Box::new(other.condition())),
 		_ => other.condition(),
 	})
 }
@@ -142,6 +142,7 @@ impl<'tree> Checker<'tree> {
 		// a literal adapts to the other operands: an integer literal in a chain of floats,
 		// optional or not, is a float, and a string literal beside literal types is one
 		let types: Vec<Type> = values.iter().map(Value::value_type).collect();
+		self.check_operands(values.iter(), Wants::Operand)?;
 		values = values
 			.into_iter()
 			.map(|value| {
@@ -290,7 +291,7 @@ impl<'tree> Checker<'tree> {
 					gather(&mut leaving, body.facts.clone());
 				}
 			}
-			values.push(self.operand(body, operand, Wants::Operand));
+			values.push(self.operand(body, operand, Wants::NumericOperand(None)));
 		}
 		body.rejoin(leaving);
 		values.into_iter().collect()

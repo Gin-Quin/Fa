@@ -5,7 +5,9 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{Block, Expression, ExpressionKind, Statement, Type, UnionId};
+use crate::checked::{
+	Block, Expression, ExpressionKind, Integer, IntegerBase, Statement, Type, UnionId,
+};
 use crate::facts::{Condition, Facts, Origin, Proof, Side};
 use crate::intervals::Interval;
 
@@ -74,7 +76,7 @@ pub struct Value {
 }
 
 impl Value {
-	pub fn integer(value: i128, value_type: Type, span: SourceSpan) -> Self {
+	pub fn integer(value: Integer, value_type: Type, span: SourceSpan) -> Self {
 		Value::new(ExpressionKind::Integer(value), value_type, span)
 			.with(Some(Interval::exact(value)), Effects::NONE)
 	}
@@ -190,13 +192,13 @@ impl Value {
 	}
 
 	/// The exact value of this side, when known.
-	pub fn constant(&self) -> Option<i128> {
+	pub fn constant(&self) -> Option<Integer> {
 		self.interval
 			.filter(|interval| interval.minimum == interval.maximum)
 			.map(|interval| interval.minimum)
 	}
 
-	pub fn offset_by(&self, constant: Option<i128>) -> Option<Origin> {
+	pub fn offset_by(&self, constant: Option<Integer>) -> Option<Origin> {
 		Some(self.origin?.plus(constant?))
 	}
 
@@ -250,19 +252,19 @@ impl Value {
 
 impl Side {
 	/// The same test for a comparison, a fallback and a narrowed read.
-	pub fn at_position(self, position: i128) -> Condition {
+	pub fn at_position(self, position: impl Into<Integer>) -> Condition {
 		Condition::equal(self, Side::within(Interval::exact(position)))
 	}
 
-	pub fn may_equal(self, facts: &Facts, number: i128) -> bool {
+	pub fn may_equal(self, facts: &Facts, number: Integer) -> bool {
 		self.interval.contains(Interval::exact(number))
 			&& facts.prove_condition(&self.at_position(number)) != Proof::Never
 	}
 
 	/// A remembered test can exclude a position inside the interval.
 	pub fn possible_positions(self, facts: &Facts) -> impl Iterator<Item = usize> {
-		(self.interval.minimum..=self.interval.maximum)
-			.filter(move |&position| self.may_equal(facts, position))
+		(self.interval.minimum.as_i128()..=self.interval.maximum.as_i128())
+			.filter(move |&position| self.may_equal(facts, position.into()))
 			.map(|position| position as usize)
 	}
 }
@@ -327,6 +329,8 @@ pub enum Wants {
 	/// is printed or written in a template. Arithmetic there is an intermediate result, checked
 	/// against `Integer` only.
 	Operand,
+	/// A numeric operand can adapt to a wide destination or its other operand.
+	NumericOperand(Option<IntegerBase>),
 	/// A value of this type.
 	Type(Type),
 	/// A value of this type that the function returns: each value that an `if` does not hand
@@ -338,7 +342,7 @@ impl Wants {
 	/// The value of a branch has a type even when used as an intermediate result.
 	pub fn branch(self) -> Wants {
 		match self {
-			Wants::Operand => Wants::Value,
+			Wants::Operand | Wants::NumericOperand(_) => Wants::Value,
 			wants => wants,
 		}
 	}
@@ -397,8 +401,8 @@ mod tests {
 	fn a_remembered_test_can_exclude_a_middle_position() {
 		let mut facts = Facts::new();
 		let side = facts.new_value(Interval {
-			minimum: 0,
-			maximum: 2,
+			minimum: 0.into(),
+			maximum: 2.into(),
 		});
 		let (_, remaining) = facts.outcomes(&side.at_position(1));
 		assert_eq!(remaining.resolve(side).interval, side.interval);

@@ -168,7 +168,10 @@ impl<'program> Printer<'program> {
 						match index {
 							fa_ir::Operand::Place(index) => text.push_str(self.local(index.local)),
 							fa_ir::Operand::Constant(fa_ir::Constant::Integer(number)) => {
-								text.push_str(&number.to_string())
+								text.push_str(&number.to_string());
+								if !fa_ir::Range::INT53.contains(*number) {
+									text.push('n');
+								}
 							}
 							_ => unreachable!("validated index"),
 						}
@@ -467,6 +470,10 @@ impl<'program> Printer<'program> {
 				};
 				(format!("{names}[{index}]"), PRIMARY)
 			}
+			Expression::BigInt(value) => (
+				format!("{value}n"),
+				if *value < 0 { UNARY } else { PRIMARY },
+			),
 			Expression::Integer(value) if *value < 0 => (value.to_string(), UNARY),
 			Expression::Integer(value) => (value.to_string(), PRIMARY),
 			Expression::Float64(value) if value.value().is_sign_negative() => {
@@ -562,6 +569,8 @@ impl<'program> Printer<'program> {
 			}
 			Callee::Exit => "process.exit",
 			Callee::String => "String",
+			Callee::Number => "Number",
+			Callee::BigInt => "BigInt",
 			Callee::IsArray => "Array.isArray",
 			Callee::FloatFunction(function) => match function {
 				FloatFunction::Floor => "Math.floor",

@@ -1,0 +1,14 @@
+-- prints: [4, 6] [4, 5] B 66
+file "main.fa"
+entry main
+
+function main(): Void {
+	local index: Int64 = 1
+	local items: Array<Int53> = array(4, 5, 6)
+	local end: UInt128 = 2
+	local prefix: Array<Int53> = slice(items, 0, end)
+	call array.delete(items, index)
+	local letter: String = unit_at("ABC", index)
+	local code: UInt16 = code_unit_at("ABC", index)
+	call console.log(items, prefix, letter, code)
+}

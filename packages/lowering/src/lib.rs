@@ -146,7 +146,11 @@ impl Builder<'_> {
 		match value_type {
 			Type::Integer(integer) => {
 				let (minimum, maximum) = integer.range();
-				fa_ir::Type::Integer(Range::new(minimum, maximum))
+				fa_ir::Type::Integer(Range {
+					minimum,
+					maximum,
+					wide: integer.base.is_wide(),
+				})
 			}
 			Type::Enumeration(id) => fa_ir::Type::Enumeration(
 				self.context
@@ -563,7 +567,7 @@ impl Builder<'_> {
 			value: Value::Binary {
 				operator: BinaryOperator::Add,
 				left: current,
-				right: Operand::Constant(Constant::Integer(1)),
+				right: Operand::Constant(Constant::Integer(1.into())),
 				overflow,
 			},
 		});

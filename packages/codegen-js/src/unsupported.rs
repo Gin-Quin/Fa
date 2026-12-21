@@ -1,9 +1,9 @@
-//! JavaScript numbers represent every integer in `Int53` exactly. Refuse any type whose
-//! range extends outside it and any constant outside it, even in an unused function.
+//! A native `Integer` range or enumeration may exceed Int53. Explicit wide
+//! integers and large constants use BigInt and do not have this restriction.
 
 use std::fmt::{self, Display, Formatter};
 
-use fa_ir::{Block, Constant, Function, Operand, Program, Range, Statement, Type, Value};
+use fa_ir::{Function, Program, Range, Type};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unsupported {
@@ -14,14 +14,9 @@ pub struct Unsupported {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
-	Local {
-		name: String,
-		value_type: Type,
-	},
+	Local { name: String, value_type: Box<Type> },
 	Result(Type),
 	Errors(Type),
-	/// An integer constant, outside the safe integers.
-	Constant(i128),
 }
 
 impl Display for Unsupported {
@@ -39,10 +34,6 @@ impl Display for Unsupported {
 			Refused::Errors(value_type) => {
 				write!(output, "the function `{function}` throws {value_type}")?
 			}
-			Refused::Constant(value) => write!(
-				output,
-				"the constant {value} in the function `{function}` is outside Int53"
-			)?,
 		}
 		output.write_str(": JavaScript generation requires integers within Int53")
 	}
@@ -76,29 +67,17 @@ fn refused(function: &Function) -> Option<Refused> {
 	{
 		return Some(Refused::Local {
 			name: local.name.clone(),
-			value_type: local.value_type.clone(),
+			value_type: Box::new(local.value_type.clone()),
 		});
 	}
-	let mut operands = Vec::new();
-	collect_operands(&function.body, &mut operands);
-	operands.into_iter().find_map(refused_operand)
-}
-
-fn refused_operand(operand: &Operand) -> Option<Refused> {
-	match operand {
-		Operand::Place(place) => place.indices().find_map(refused_operand),
-		Operand::Constant(Constant::Integer(value)) if !Range::INT53.contains(*value) => {
-			Some(Refused::Constant(*value))
-		}
-		_ => None,
-	}
+	None
 }
 
 fn outside_int53(value_type: &Type) -> bool {
 	match value_type {
 		Type::Array(item) => outside_int53(item),
 		Type::Union(types) => types.iter().any(outside_int53),
-		Type::Integer(range) => !Range::INT53.includes(*range),
+		Type::Integer(range) => !range.wide && !Range::INT53.includes(*range),
 		Type::Enumeration(members) => members
 			.iter()
 			.any(|member| !Range::INT53.contains(member.value)),
@@ -106,50 +85,5 @@ fn outside_int53(value_type: &Type) -> bool {
 			fields.iter().any(|field| outside_int53(&field.value_type))
 		}
 		_ => false,
-	}
-}
-
-fn collect_operands<'program>(block: &'program Block, operands: &mut Vec<&'program Operand>) {
-	for statement in &block.statements {
-		match statement {
-			Statement::Declare { value, .. } => value
-				.iter()
-				.for_each(|value| value_operands(value, operands)),
-			Statement::Assign { place, value } => {
-				operands.extend(place.indices());
-				value_operands(value, operands);
-			}
-			Statement::Call(call) => operands.extend(&call.arguments),
-			Statement::If {
-				condition,
-				then_block,
-				else_block,
-			} => {
-				operands.push(condition);
-				collect_operands(then_block, operands);
-				collect_operands(else_block, operands);
-			}
-			Statement::Loop { body, .. } => collect_operands(body, operands),
-			Statement::Catch { body, handler, .. } => {
-				collect_operands(body, operands);
-				collect_operands(handler, operands);
-			}
-			Statement::Return(value) => operands.extend(value),
-			Statement::Throw(operand) => operands.push(operand),
-			Statement::Break(_) | Statement::Continue(_) | Statement::Stop { .. } => {}
-		}
-	}
-}
-
-fn value_operands<'program>(value: &'program Value, operands: &mut Vec<&'program Operand>) {
-	match value {
-		Value::Use(operand) | Value::Is(operand, _) | Value::Unary { operand, .. } => {
-			operands.push(operand)
-		}
-		Value::Binary { left, right, .. } => operands.extend([left, right]),
-		Value::Slice(parts) => operands.extend(parts.iter()),
-		Value::Tag(_, data) => operands.extend(data),
-		Value::Array(fields) | Value::Record(fields) => operands.extend(fields),
-		Value::Call(call) => operands.extend(&call.arguments),
 	}
 }

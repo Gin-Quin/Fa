@@ -151,12 +151,12 @@ impl<'tree> Checker<'tree> {
 		let lower = body.facts.prove(Bound {
 			left: Side::within(Interval::exact(0)),
 			right: index.side(),
-			maximum: 0,
+			maximum: 0.into(),
 		});
 		let upper = body.facts.prove(Bound {
 			left: index.side(),
 			right: array.side(),
-			maximum: -1,
+			maximum: (-1).into(),
 		});
 		match (lower, upper) {
 			(Proof::Always, Proof::Always) => return Some(()),

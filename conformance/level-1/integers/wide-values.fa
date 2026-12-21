@@ -1,0 +1,19 @@
+let signed: Int64 = -9223372036854775808
+let unsigned: UInt64 = 18446744073709551615
+let low: Int128 = -170141183460469231731687303715884105728
+let high: UInt128 = 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF
+console.log(signed, Int64.maxValue, UInt64.minValue, unsigned)
+-- prints: -9223372036854775808 9223372036854775807 0 18446744073709551615
+console.log(low, Int128.maxValue, UInt128.minValue, high)
+-- prints: -170141183460469231731687303715884105728 170141183460469231731687303715884105727 0 340282366920938463463374607431768211455
+
+function mix = (x: UInt64, y: Integer): Int128 => x + y
+let next = mix(unsigned, 1)
+let squared: UInt128 = unsigned * unsigned
+console.log("{next} {squared}", next == 18446744073709551616)
+-- prints: 18446744073709551616 340282366920938463426481119284349108225 true
+console.log(signed // 3, signed %% 3, unsigned %% -2, low %% -1)
+-- prints: -3074457345618258603 1 -1 0
+let large: UInt128 = 2 ** 127
+console.log(large > unsigned, large == high // 2 + 1, high / high)
+-- prints: true true 1

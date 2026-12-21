@@ -25,6 +25,8 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"call-before-short-circuit",
 		"call-before-loop",
 		"narrow-branches",
+		"wide-integers",
+		"wide-overflow",
 		"narrow-result",
 		"narrow-product",
 		"narrow-unchecked",

@@ -1,0 +1,3 @@
+[env]
+# Match the 8 MiB host stack for deep checker and lowering walks in debug tests.
+RUST_MIN_STACK = "8388608"

@@ -153,7 +153,7 @@ impl<'tree> Checker<'tree> {
 			array.origin = body.facts.new_value(array.side().interval).origin;
 		}
 		let length = array.side();
-		let start = Value::integer(0, Type::Integer(self.integer()), span);
+		let start = Value::integer(0.into(), Type::Integer(self.integer()), span);
 		let end = self.length(array.clone(), span);
 		let mut counter = self.counter(body, source.index, start, Some(end), false, span)?;
 		counter.effects = effects;

@@ -605,6 +605,9 @@ impl<'tree> Checker<'tree> {
 		let name = self.type_name(destination);
 		let wants = match destination {
 			Type::Tagged(id) => Wants::Type(self.member_argument(id, span)?),
+			Type::Integer(target) if target.base.is_wide() => {
+				self.numeric_operand(Wants::Type(destination))
+			}
 			_ => Wants::Operand,
 		};
 		self.argument_count(&name, span, arguments, ["value"].into_iter())?;

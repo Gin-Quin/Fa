@@ -1,7 +1,3 @@
-let wide: Int64 = 1 -- error: E-LEVEL-1
-let unsignedWide: UInt64 = 1 -- error: E-LEVEL-1
-let huge: Int128 = 1 -- error: E-LEVEL-1
-let hugeUnsigned: UInt128 = 1 -- error: E-LEVEL-1
 let computed: Integer<min = -Integer.jsMaxSafeInteger> = 1 -- error: E-LEVEL-1
 let converted = Int8(300) -- error: E-NUM-10
 let small: Int8 = 5

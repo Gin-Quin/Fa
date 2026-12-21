@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+ethnum = "1.5.3"
 fa-parser = { path = "../parser" }
 
 [dev-dependencies]

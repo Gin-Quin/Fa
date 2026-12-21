@@ -6,11 +6,12 @@ impl Validator<'_, '_> {
 		match operand {
 			Operand::Constant(constant) => {
 				if let Constant::Integer(value) = constant
-					&& !Range::INT64.contains(*value)
+					&& !Range::INT128.contains(*value)
+					&& !Range::UINT128.contains(*value)
 				{
 					self.report(
 						Rule::ValidRange,
-						format!("integer constant {value} is beyond 64 bits"),
+						format!("integer constant {value} is beyond 128 bits"),
 					);
 				}
 				Some(constant.value_type())
@@ -320,7 +321,7 @@ impl Validator<'_, '_> {
 			UnaryOperator::Negate => (given.is_none_or(integer), Output::IntegerArithmetic),
 			UnaryOperator::Length => (
 				given.is_none_or(|given| matches!(given, Type::Array(_) | Type::String)),
-				Output::Exact(Type::Integer(Range::new(0, 1 << 48))),
+				Output::Exact(Type::Integer(Range::new(0, 1_i64 << 48))),
 			),
 			UnaryOperator::Not => (
 				given.is_none_or(|given| *given == Type::Boolean),

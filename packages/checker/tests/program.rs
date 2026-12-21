@@ -37,7 +37,7 @@ fn value_of(program: &Program, position: usize) -> &Expression {
 
 fn integer(expression: &Expression) -> i128 {
 	match expression.kind {
-		ExpressionKind::Integer(value) => value,
+		ExpressionKind::Integer(value) => value.try_into().unwrap(),
 		ref other => panic!("not an integer: {other:?}"),
 	}
 }
@@ -750,4 +750,57 @@ fn an_unproven_index_suggests_the_missing_guard() {
 		pointed_text("function at = (items: Array<Integer>, index: UInt8) => items[index]");
 	assert_eq!(text, "index");
 	assert!(message.contains("if index < items.length"), "{message}");
+}
+
+#[test]
+fn explicit_int64_wins_over_integer_on_both_targets() {
+	let source = "let ordinary = 1
+let wide: Int64 = 9007199254740993
+let sum = ordinary + wide
+console.log(sum)";
+	for target in [Target::JavaScript, Target::Native] {
+		let checked = program_for(source, target);
+		assert_eq!(
+			value_of(&checked, 2).value_type,
+			Type::Integer(IntegerBase::Int64.whole(target))
+		);
+	}
+}
+
+#[test]
+fn an_int64_must_be_proven_safe_before_becoming_a_javascript_integer() {
+	for source in [
+		"let a: Integer = 9007199254740992",
+		"let x: Int64 = 9007199254740992
+let a: Integer = x",
+		"function value = (x: Int64): Integer => x",
+		"function value = (a: Array<Int64>): Integer where a.length > 0 => a[0]",
+	] {
+		let tree = fa_parser::parse(source);
+		assert!(!tree.has_errors(), "{source}");
+		let javascript = check(&tree, Target::JavaScript);
+		assert!(javascript.program.is_none(), "{source}");
+		let native = check(&tree, Target::Native);
+		assert!(
+			native.program.is_some(),
+			"{source}: {:?}",
+			native.diagnostics
+		);
+	}
+}
+
+#[test]
+fn integer_and_int64_arrays_are_distinct_even_with_coincident_ranges() {
+	for source in [
+		"let a: Array<Int64> = [1]
+let b: Array<Integer> = a",
+		"let a: Array<Integer> = [1]
+let b: Array<Int64> = a",
+	] {
+		let tree = fa_parser::parse(source);
+		for target in [Target::JavaScript, Target::Native] {
+			let checked = check(&tree, target);
+			assert_eq!(checked.diagnostics[0].code, Some("E-TYPE-1"), "{source}");
+		}
+	}
 }

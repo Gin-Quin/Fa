@@ -4,6 +4,7 @@
 //! the same thing has one shape. The lowering reads this tree and never the syntax tree, so the
 //! meaning of the syntax is decided in this crate and nowhere else.
 
+pub use ethnum::I256 as Integer;
 use fa_parser::SourceSpan;
 
 use crate::intervals::Interval;
@@ -170,7 +171,7 @@ pub struct Enumeration {
 }
 
 impl Enumeration {
-	pub(crate) fn values(&self) -> impl Iterator<Item = i128> {
+	pub(crate) fn values(&self) -> impl Iterator<Item = Integer> {
 		self.members.iter().map(|member| member.value)
 	}
 }
@@ -178,7 +179,7 @@ impl Enumeration {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
 	pub name: String,
-	pub value: i128,
+	pub value: Integer,
 }
 
 /// One nominal alternative of a named union.
@@ -364,7 +365,13 @@ impl Types {
 			_ if expected.is_number() && given.is_number() => numbers(expected, given),
 			(Type::String, Type::Literal(_)) => true,
 			(Type::Array(expected), Type::Array(given)) => {
-				self.accepts(self.item_type(expected), self.item_type(given))
+				let (expected, given) = (self.item_type(expected), self.item_type(given));
+				if let (Type::Integer(left), Type::Integer(right)) = (expected, given)
+					&& left.base.is_wide() != right.base.is_wide()
+				{
+					return false;
+				}
+				self.accepts(expected, given)
 			}
 			(Type::Object(expected), Type::Object(given)) => {
 				let tuple = self.is_tuple(expected);
@@ -444,8 +451,8 @@ impl Types {
 	pub(crate) fn add_enumeration(&mut self, enumeration: Enumeration) -> Type {
 		let id = EnumerationId {
 			index: self.enumerations.len() as u32,
-			minimum: enumeration.values().min().unwrap() as i64,
-			maximum: enumeration.values().max().unwrap() as i64,
+			minimum: enumeration.values().min().unwrap().as_i64(),
+			maximum: enumeration.values().max().unwrap().as_i64(),
 		};
 		self.enumerations.push(enumeration);
 		Type::Enumeration(id)
@@ -607,8 +614,8 @@ fn position_of<Item: PartialEq>(items: &mut Vec<Item>, item: Item) -> u32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct IntegerType {
 	pub base: IntegerBase,
-	pub minimum: i64,
-	pub maximum: i64,
+	pub minimum: Integer,
+	pub maximum: Integer,
 }
 
 /// The integer types that a range refines.
@@ -618,20 +625,28 @@ pub enum IntegerBase {
 	Int8,
 	Int16,
 	Int32,
+	Int64,
+	Int128,
 	UInt8,
 	UInt16,
 	UInt32,
+	UInt64,
+	UInt128,
 }
 
 impl IntegerBase {
-	pub const ALL: [IntegerBase; 7] = [
+	pub const ALL: [IntegerBase; 11] = [
 		IntegerBase::Integer,
 		IntegerBase::Int8,
 		IntegerBase::Int16,
 		IntegerBase::Int32,
+		IntegerBase::Int64,
+		IntegerBase::Int128,
 		IntegerBase::UInt8,
 		IntegerBase::UInt16,
 		IntegerBase::UInt32,
+		IntegerBase::UInt64,
+		IntegerBase::UInt128,
 	];
 
 	pub fn name(self) -> &'static str {
@@ -640,10 +655,21 @@ impl IntegerBase {
 			IntegerBase::Int8 => "Int8",
 			IntegerBase::Int16 => "Int16",
 			IntegerBase::Int32 => "Int32",
+			IntegerBase::Int64 => "Int64",
+			IntegerBase::Int128 => "Int128",
 			IntegerBase::UInt8 => "UInt8",
 			IntegerBase::UInt16 => "UInt16",
 			IntegerBase::UInt32 => "UInt32",
+			IntegerBase::UInt64 => "UInt64",
+			IntegerBase::UInt128 => "UInt128",
 		}
+	}
+
+	pub fn is_wide(self) -> bool {
+		matches!(
+			self,
+			Self::Int64 | Self::UInt64 | Self::Int128 | Self::UInt128
+		)
 	}
 
 	/// The whole type, without refinement. Only the range of `Integer` depends on the target.
@@ -651,14 +677,18 @@ impl IntegerBase {
 		let (minimum, maximum) = match self {
 			IntegerBase::Integer => {
 				let (minimum, maximum) = target.integer_bounds();
-				(minimum as i64, maximum as i64)
+				(minimum.into(), maximum.into())
 			}
 			IntegerBase::Int8 => (i8::MIN.into(), i8::MAX.into()),
 			IntegerBase::Int16 => (i16::MIN.into(), i16::MAX.into()),
 			IntegerBase::Int32 => (i32::MIN.into(), i32::MAX.into()),
-			IntegerBase::UInt8 => (0, u8::MAX.into()),
-			IntegerBase::UInt16 => (0, u16::MAX.into()),
-			IntegerBase::UInt32 => (0, u32::MAX.into()),
+			IntegerBase::Int64 => (i64::MIN.into(), i64::MAX.into()),
+			IntegerBase::Int128 => (i128::MIN.into(), i128::MAX.into()),
+			IntegerBase::UInt64 => (Integer::ZERO, u64::MAX.into()),
+			IntegerBase::UInt128 => (Integer::ZERO, u128::MAX.into()),
+			IntegerBase::UInt8 => (Integer::ZERO, u8::MAX.into()),
+			IntegerBase::UInt16 => (Integer::ZERO, u16::MAX.into()),
+			IntegerBase::UInt32 => (Integer::ZERO, u32::MAX.into()),
 		};
 		IntegerType {
 			base: self,
@@ -670,8 +700,8 @@ impl IntegerBase {
 
 impl IntegerType {
 	/// Every integer of the type, bounds included.
-	pub fn range(self) -> (i128, i128) {
-		(self.minimum.into(), self.maximum.into())
+	pub fn range(self) -> (Integer, Integer) {
+		(self.minimum, self.maximum)
 	}
 
 	/// The name a stop prints, as the documentation writes the type: `Int8`,
@@ -772,7 +802,7 @@ pub struct Expression {
 /// The operands of every kind are evaluated in the order of their fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExpressionKind {
-	Integer(i128),
+	Integer(Integer),
 	/// The bits of a binary64 constant, preserving the sign of zero.
 	Float(u64),
 	ToFloat(Box<Expression>),

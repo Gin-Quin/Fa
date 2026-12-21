@@ -1,0 +1,6 @@
+file "wide.fa"
+entry main
+
+function main(): Void {
+	local value: WideInteger<0, 340282366920938463463374607431768211456>
+}

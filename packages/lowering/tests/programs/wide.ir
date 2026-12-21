@@ -1,0 +1,14 @@
+file "wide.fa"
+entry %entry
+
+function next(n: Int64, extra: Int53): Int64 {
+	local %0: Int64 = add(n, extra) or stop "Int64" at 1:54
+	return %0
+}
+
+function %entry(): Void {
+	local large: Int64 = 9007199254740993
+	local values: Array<UInt128> = array(340282366920938463463374607431768211455)
+	local %0: Int64 = call next(large, 2)
+	call console.log(%0, values)
+}

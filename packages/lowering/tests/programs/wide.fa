@@ -1,0 +1,4 @@
+function next = (n: Int64, extra: Integer): Int64 => n + extra
+let large: Int64 = 9007199254740993
+let values: Array<UInt128> = [340282366920938463463374607431768211455]
+console.log(next(large, 2), values)

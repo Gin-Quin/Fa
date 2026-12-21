@@ -1,13 +1,13 @@
 //! Range analysis (`design/checker.md` section 2.3): an interval per integer expression, and
 //! the verdict on each arithmetic operation against the type its result goes to.
 
-use crate::checked::{ArithmeticOperator, IntegerType, Target, Type};
+use crate::checked::{ArithmeticOperator, Integer, IntegerType, Target, Type};
 
 /// Every integer the expression can give, bounds included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Interval {
-	pub minimum: i128,
-	pub maximum: i128,
+	pub minimum: Integer,
+	pub maximum: Integer,
 }
 
 /// What the checker knows about the result of an operation.
@@ -23,14 +23,16 @@ pub enum Verdict {
 }
 
 impl Interval {
-	pub fn exact(value: i128) -> Self {
+	pub fn exact(value: impl Into<Integer>) -> Self {
+		let value = value.into();
 		Interval {
 			minimum: value,
 			maximum: value,
 		}
 	}
 
-	pub fn plus(self, constant: i128) -> Self {
+	pub fn plus(self, constant: impl Into<Integer>) -> Self {
+		let constant = constant.into();
 		Interval {
 			minimum: self.minimum + constant,
 			maximum: self.maximum + constant,
@@ -47,7 +49,10 @@ impl Interval {
 	/// Every `Integer` of the target.
 	pub fn bounds(target: Target) -> Self {
 		let (minimum, maximum) = target.integer_bounds();
-		Interval { minimum, maximum }
+		Interval {
+			minimum: minimum.into(),
+			maximum: maximum.into(),
+		}
 	}
 
 	/// Every integer of the type.
@@ -65,16 +70,16 @@ impl Interval {
 				maximum: id.maximum.into(),
 			}),
 			Type::Array(_) => Some(Interval {
-				minimum: 0,
-				maximum: 1 << 48,
+				minimum: Integer::ZERO,
+				maximum: Integer::ONE << 48,
 			}),
 			Type::Union(union) => Some(Interval {
-				minimum: 0,
-				maximum: i128::from(union.length) - 1,
+				minimum: Integer::ZERO,
+				maximum: Integer::from(union.length) - 1,
 			}),
 			Type::Boolean => Some(Interval {
-				minimum: 0,
-				maximum: 1,
+				minimum: Integer::ZERO,
+				maximum: Integer::ONE,
 			}),
 			Type::None => Some(Interval::exact(0)),
 			_ => None,
@@ -98,15 +103,15 @@ impl Interval {
 	}
 }
 
-// The operands are always inside the bounds of a target, at most 2^63 in magnitude, so every
-// exact result except a power fits in an `i128`.
+// Every value has magnitude below 2^128. Clamp powers and products only
+// beyond all destinations, preserving their overflow verdict.
 
 /// The interval of `-operand`, checked against `range`.
 pub fn negate(operand: Interval, range: Interval) -> Verdict {
 	verdict(operand.negated(), range)
 }
 
-/// The exact interval of `left operator right`.
+/// The interval of `left operator right`.
 pub fn arithmetic(operator: ArithmeticOperator, left: Interval, right: Interval) -> Interval {
 	match operator {
 		ArithmeticOperator::Add => Interval {
@@ -117,7 +122,7 @@ pub fn arithmetic(operator: ArithmeticOperator, left: Interval, right: Interval)
 			minimum: left.minimum - right.maximum,
 			maximum: left.maximum - right.minimum,
 		},
-		ArithmeticOperator::Multiply => corners(left, right, |a, b| a * b),
+		ArithmeticOperator::Multiply => corners(left, right, |a, b| a.saturating_mul(b)),
 		ArithmeticOperator::Divide => unreachable!("true division always gives a float"),
 		ArithmeticOperator::FloorDivide | ArithmeticOperator::FloorRemainder => {
 			divide(operator, left, right)
@@ -127,7 +132,11 @@ pub fn arithmetic(operator: ArithmeticOperator, left: Interval, right: Interval)
 }
 
 /// An operation monotone in each operand separately takes its extremes at the corners.
-fn corners(left: Interval, right: Interval, operation: fn(i128, i128) -> i128) -> Interval {
+fn corners(
+	left: Interval,
+	right: Interval,
+	operation: fn(Integer, Integer) -> Integer,
+) -> Interval {
 	let row = |number| {
 		Interval::exact(operation(number, right.minimum))
 			.hull(Interval::exact(operation(number, right.maximum)))
@@ -140,11 +149,11 @@ fn corners(left: Interval, right: Interval, operation: fn(i128, i128) -> i128) -
 fn divide(operator: ArithmeticOperator, numbers: Interval, divisors: Interval) -> Interval {
 	let part = |numbers, divisors: Interval, reflected: bool| {
 		let divisors = Interval {
-			minimum: divisors.minimum.max(1),
+			minimum: divisors.minimum.max(Integer::ONE),
 			..divisors
 		};
 		if operator == ArithmeticOperator::FloorDivide {
-			return corners(numbers, divisors, i128::div_euclid);
+			return corners(numbers, divisors, Integer::div_euclid);
 		}
 		let result = remainder(numbers, divisors);
 		if reflected { result.negated() } else { result }
@@ -176,7 +185,7 @@ fn remainder(numbers: Interval, divisors: Interval) -> Interval {
 		quotients += 1;
 		if quotient != numbers.maximum.div_euclid(divisor) || quotients > EXACT_QUOTIENTS {
 			return result.hull(Interval {
-				minimum: 0,
+				minimum: Integer::ZERO,
 				maximum: divisor - 1,
 			});
 		}
@@ -199,12 +208,12 @@ fn remainder(numbers: Interval, divisors: Interval) -> Interval {
 /// nearest zero for even powers. Beyond 127 only the sign and parity can matter:
 /// a magnitude above one already gives a result outside every target type.
 fn power(bases: Interval, exponents: Interval) -> Interval {
-	let at = |exponent: i128| {
-		let exponent = exponent.min(128 + exponent % 2) as u32;
-		let raise = |base: i128| Interval::exact(base.saturating_pow(exponent));
+	let at = |exponent: Integer| {
+		let exponent = exponent.min(128 + exponent % 2).as_u32();
+		let raise = |base: Integer| Interval::exact(base.saturating_pow(exponent));
 		raise(bases.minimum)
 			.hull(raise(bases.maximum))
-			.hull(raise(0.clamp(bases.minimum, bases.maximum)))
+			.hull(raise(Integer::ZERO.clamp(bases.minimum, bases.maximum)))
 	};
 	let mut result = at(exponents.minimum);
 	if exponents.minimum < exponents.maximum {
@@ -243,7 +252,10 @@ mod tests {
 	}
 
 	fn between(minimum: i128, maximum: i128) -> Interval {
-		Interval { minimum, maximum }
+		Interval {
+			minimum: minimum.into(),
+			maximum: maximum.into(),
+		}
 	}
 
 	#[test]
@@ -349,8 +361,8 @@ mod tests {
 		right: Interval,
 	) -> Option<Interval> {
 		let mut results = Vec::new();
-		for number in left.minimum..=left.maximum {
-			for operand in right.minimum..=right.maximum {
+		for number in left.minimum.as_i128()..=left.maximum.as_i128() {
+			for operand in right.minimum.as_i128()..=right.maximum.as_i128() {
 				if operator == ArithmeticOperator::Power {
 					results.push(number.pow(operand as u32));
 				} else if operand != 0 {

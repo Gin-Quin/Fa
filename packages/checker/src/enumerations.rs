@@ -85,7 +85,7 @@ impl<'tree> Checker<'tree> {
 			pinned = Some(literal.is_some());
 			let value = match literal {
 				Some(literal) => self.integer_literal(literal, span)?,
-				None => members.len() as i128,
+				None => (members.len() as i128).into(),
 			};
 			if !values.insert(value) {
 				self.error(

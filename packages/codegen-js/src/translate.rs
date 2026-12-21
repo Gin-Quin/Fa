@@ -24,6 +24,7 @@ pub fn module(program: &Program) -> tree::Module {
 		let mut returned = vec![false; function.locals.len()];
 		mark_locals(&function.body, &mut changed, &mut returned);
 		let mut translator = Translator {
+			program,
 			function,
 			changed,
 			returned,
@@ -171,6 +172,7 @@ enum Receiver {
 /// Record, in the same walk, what decides the shape of the entry (calls, `return`) and whether it
 /// needs the `try` (calls, loops, string growth).
 struct Translator<'program> {
+	program: &'program Program,
 	function: &'program fa_ir::Function,
 	/// Indexed by local: see [`mark_locals`].
 	changed: Vec<bool>,
@@ -318,7 +320,28 @@ impl<'program> Translator<'program> {
 				target,
 				self.binary(target, *operator, left, right, overflow),
 			),
-			Value::Call(call) => self.call(call),
+			Value::Call(call) => {
+				let value = self.call(call);
+				match call.callee {
+					Callee::Function(id) => {
+						assigned(value, &self.program.function(id).result, target)
+					}
+					Callee::Builtin(_) => {
+						let change = call.array_change().expect("value-producing builtin");
+						let (_, item) = self
+							.place_type(change.place)
+							.array()
+							.expect("validated array");
+						if change.method == fa_ir::Builtin::ArrayPop
+							&& !matches!(item, Type::Union(_))
+						{
+							assigned(value, &Type::Union(vec![Type::None, item.clone()]), target)
+						} else {
+							assigned(value, item, target)
+						}
+					}
+				}
+			}
 			Value::Slice(operands) => {
 				let [sequence, start, end] = operands.as_ref();
 				let Operand::Place(place) = sequence else {
@@ -326,7 +349,7 @@ impl<'program> Translator<'program> {
 				};
 				let slice = Expression::Slice {
 					place: place.clone(),
-					bounds: Box::new([self.operand(start), self.operand(end)]),
+					bounds: Box::new([self.index(start), self.index(end)]),
 					target: None,
 				};
 				self.copy_for(receiver, target, place, slice)
@@ -346,6 +369,11 @@ impl<'program> Translator<'program> {
 			UnaryOperator::Negate if target.float().is_some() => {
 				Expression::Negate(Box::new(value))
 			}
+			UnaryOperator::Negate if wide(target) || wide(&self.value_type(operand)) => {
+				let value = represent(value, &self.value_type(operand), true);
+				let result = Expression::Negate(Box::new(value));
+				self.wide_result(target, result, overflow)
+			}
 			UnaryOperator::Negate => match overflow {
 				// `0 - a` and not `-a`, which makes `-0` from `0`.
 				Overflow::Impossible => {
@@ -356,9 +384,13 @@ impl<'program> Translator<'program> {
 					location,
 				} => self.checked(target, Helper::Negate, vec![value], type_name, *location),
 			},
-			UnaryOperator::Length => Expression::Length(Box::new(value)),
+			UnaryOperator::Length => represent(
+				Expression::Length(Box::new(value)),
+				&Type::Integer(Range::INT53),
+				wide(target),
+			),
 			UnaryOperator::Not => value.negated(),
-			UnaryOperator::ToFloat => value,
+			UnaryOperator::ToFloat => represent(value, &self.value_type(operand), false),
 			UnaryOperator::FloatFunction(function) => Expression::Call {
 				callee: tree::Callee::FloatFunction(function),
 				arguments: vec![value],
@@ -388,7 +420,43 @@ impl<'program> Translator<'program> {
 		right: &Operand,
 		overflow: &Overflow,
 	) -> Expression {
+		if matches!(
+			operator,
+			BinaryOperator::UnitAt | BinaryOperator::CodeUnitAt | BinaryOperator::CodePointAt
+		) {
+			let result =
+				self.unchecked_binary(target, operator, self.operand(left), self.index(right));
+			return if wide(target) {
+				represent(result, &Type::Integer(Range::UINT16), true)
+			} else {
+				result
+			};
+		}
+		let types = (self.value_type(left), self.value_type(right));
 		let (left, right) = (self.operand(left), self.operand(right));
+		if wide(target) || wide(&types.0) || wide(&types.1) {
+			if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
+				let equality = if operator == BinaryOperator::Equal {
+					Operator::Equal
+				} else {
+					Operator::NotEqual
+				};
+				return self.equality(
+					equality,
+					represent(left, &types.0, true),
+					represent(right, &types.1, true),
+				);
+			}
+			if matches!(target, Type::Integer(_)) {
+				return self.wide_binary(
+					target,
+					operator,
+					represent(left, &types.0, true),
+					represent(right, &types.1, true),
+					overflow,
+				);
+			}
+		}
 		let Overflow::Stop {
 			type_name,
 			location,
@@ -409,6 +477,57 @@ impl<'program> Translator<'program> {
 			_ => unreachable!("only arithmetic can overflow"),
 		};
 		self.checked(target, helper, vec![left, right], type_name, *location)
+	}
+
+	/// BigInt operations stay exact up to the destination check, including a store
+	/// back into a number. For powers even the computation of an overflow is bounded.
+	fn wide_binary(
+		&self,
+		target: &Type,
+		operator: BinaryOperator,
+		left: Expression,
+		right: Expression,
+		overflow: &Overflow,
+	) -> Expression {
+		let result = match operator {
+			BinaryOperator::Add => Expression::binary(Operator::Add, left, right),
+			BinaryOperator::Subtract => Expression::binary(Operator::Subtract, left, right),
+			BinaryOperator::Multiply => Expression::binary(Operator::Multiply, left, right),
+			BinaryOperator::FloorDivide => helper_call(Helper::BigDivide, vec![left, right], false),
+			BinaryOperator::FloorRemainder => {
+				helper_call(Helper::BigRemainder, vec![left, right], false)
+			}
+			BinaryOperator::Power => {
+				if let Overflow::Stop {
+					type_name,
+					location,
+				} = overflow
+				{
+					let checked = self.checked(
+						target,
+						Helper::CheckedBigPower,
+						vec![left, right],
+						type_name,
+						*location,
+					);
+					return from_big(checked, target);
+				}
+				helper_call(Helper::BigPower, vec![left, right], false)
+			}
+			_ => unreachable!("integer arithmetic"),
+		};
+		self.wide_result(target, result, overflow)
+	}
+
+	fn wide_result(&self, target: &Type, result: Expression, overflow: &Overflow) -> Expression {
+		let result = match overflow {
+			Overflow::Impossible => result,
+			Overflow::Stop {
+				type_name,
+				location,
+			} => self.checked(target, Helper::Check, vec![result], type_name, *location),
+		};
+		from_big(result, target)
 	}
 
 	fn unchecked_binary(
@@ -495,10 +614,11 @@ impl<'program> Translator<'program> {
 			.shared(right_type)
 			.any(|(member, _)| member.fields().is_none());
 		let direct = || {
+			let big = wide(left_type) || wide(right_type);
 			Expression::binary(
 				operator,
-				Expression::Place(left_place.clone()),
-				Expression::Place(right_place.clone()),
+				represent(Expression::Place(left_place.clone()), left_type, big),
+				represent(Expression::Place(right_place.clone()), right_type, big),
 			)
 		};
 		let mut result = scalar.then(direct);
@@ -599,10 +719,11 @@ impl<'program> Translator<'program> {
 		let Type::Integer(range) = target else {
 			unreachable!("checked arithmetic requires an integer destination");
 		};
-		let explicit_bounds = *range != Range::INT53;
+		let explicit_bounds =
+			*range != Range::INT53 || matches!(helper, Helper::Check | Helper::CheckedBigPower);
 		if explicit_bounds {
-			arguments.push(Expression::Integer(range.minimum));
-			arguments.push(Expression::Integer(range.maximum));
+			arguments.push(integer(range.minimum, range.wide));
+			arguments.push(integer(range.maximum, range.wide));
 		}
 		helper_call(helper, arguments, explicit_bounds)
 	}
@@ -612,7 +733,7 @@ impl<'program> Translator<'program> {
 			let place = change.place;
 			let mut arguments = vec![Expression::Place(place.clone())];
 			if let Some(index) = change.index {
-				arguments.push(self.operand(index));
+				arguments.push(self.index(index));
 			}
 			if let Some(value) = change.value {
 				let (_, item) = self.place_type(place).array().expect("validated array");
@@ -629,7 +750,8 @@ impl<'program> Translator<'program> {
 				self.calls.push(function.index());
 				let arguments = operands
 					.iter()
-					.map(|operand| self.argument(operand))
+					.zip(&self.program.function(function).locals)
+					.map(|(operand, parameter)| self.argument(operand, &parameter.value_type))
 					.collect();
 				(tree::Callee::Function(function), arguments)
 			}
@@ -651,7 +773,7 @@ impl<'program> Translator<'program> {
 	fn console_argument(&self, operand: &Operand) -> Expression {
 		let value_type = self.value_type(operand);
 		let shown = shown(self.operand(operand), &value_type, TextContext::Top);
-		if value_type.alternatives().contains(&Type::Float64) {
+		if value_type.alternatives().contains(&Type::Float64) || wide(&value_type) {
 			to_text(shown)
 		} else {
 			shown
@@ -699,7 +821,7 @@ impl<'program> Translator<'program> {
 	}
 
 	/// Reading the object itself drops the enclosing tag, even for a borrowed argument.
-	fn argument(&self, operand: &Operand) -> Expression {
+	fn argument(&self, operand: &Operand, target: &Type) -> Expression {
 		if let Operand::Place(place) = operand
 			&& let Some(data) = place.data_type(self.function)
 			&& data.kind() == Some(Kind::Object)
@@ -710,13 +832,13 @@ impl<'program> Translator<'program> {
 				(0..fields.len()).map(|index| field(place, index)).collect(),
 			);
 		}
-		self.operand(operand)
+		assigned(self.operand(operand), &self.value_type(operand), target)
 	}
 
 	/// A store of a record read from a place copies it, unless no change can be seen through
 	/// either name. A function argument can borrow because the callee cannot change it.
 	fn store(&self, receiver: Receiver, target: &Type, operand: &Operand) -> Expression {
-		let value = self.argument(operand);
+		let value = self.argument(operand, target);
 		match operand {
 			Operand::Place(place) => self.copy_for(receiver, target, place, value),
 			Operand::Constant(_) => value,
@@ -754,15 +876,84 @@ impl<'program> Translator<'program> {
 		}
 	}
 
+	/// String methods and array mutators require Number indices. An in-bounds
+	/// index fits exactly even when the source has an explicit wide type.
+	fn index(&self, operand: &Operand) -> Expression {
+		represent(self.operand(operand), &self.value_type(operand), false)
+	}
+
 	fn operand(&self, operand: &Operand) -> Expression {
 		match operand {
-			Operand::Constant(Constant::Integer(value)) => Expression::Integer(*value),
+			Operand::Constant(Constant::Integer(value)) => {
+				integer(*value, !Range::INT53.contains(*value))
+			}
 			Operand::Constant(Constant::Float64(value)) => Expression::Float64(*value),
 			Operand::Constant(Constant::Boolean(value)) => Expression::Boolean(*value),
 			Operand::Constant(Constant::String(text)) => Expression::String(text.clone()),
 			Operand::Constant(Constant::None) => Expression::Undefined,
 			Operand::Place(place) => Expression::Place(place.clone()),
 		}
+	}
+}
+
+fn wide(value_type: &Type) -> bool {
+	matches!(value_type.alternative(Kind::Number), Some(Type::Integer(range)) if range.wide)
+}
+
+fn integer(value: fa_ir::Integer, big: bool) -> Expression {
+	if big {
+		Expression::BigInt(value)
+	} else {
+		Expression::Integer(value.as_i128())
+	}
+}
+
+fn from_big(value: Expression, target: &Type) -> Expression {
+	if wide(target) {
+		value
+	} else {
+		Expression::Call {
+			callee: tree::Callee::Number,
+			arguments: vec![value],
+		}
+	}
+}
+
+fn assigned(value: Expression, source: &Type, target: &Type) -> Expression {
+	if target.alternative(Kind::Number).is_some() {
+		represent(value, source, wide(target))
+	} else {
+		value
+	}
+}
+
+/// Convert only the integer alternative of a union. A literal always gets the
+/// right spelling directly, even when it lies outside the safe number range.
+fn represent(value: Expression, source: &Type, big: bool) -> Expression {
+	if wide(source) == big || source.alternative(Kind::Number).is_none() {
+		return value;
+	}
+	if let Expression::Integer(number) = value {
+		return Expression::BigInt(number.into());
+	}
+	if matches!(source, Type::Union(_)) {
+		return helper_call(
+			if big {
+				Helper::ToBigInt
+			} else {
+				Helper::ToNumber
+			},
+			vec![value],
+			false,
+		);
+	}
+	Expression::Call {
+		callee: if big {
+			tree::Callee::BigInt
+		} else {
+			tree::Callee::Number
+		},
+		arguments: vec![value],
 	}
 }
 
@@ -850,7 +1041,7 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 			},
 			Expression::TagIdentifier(tag.into()),
 		),
-		Kind::Number => type_of("number"),
+		Kind::Number => type_of(if wide(value_type) { "bigint" } else { "number" }),
 		Kind::String => type_of("string"),
 		Kind::Boolean => type_of("boolean"),
 		Kind::None => test_none(place, Operator::Equal),

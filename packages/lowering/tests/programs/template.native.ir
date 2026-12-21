@@ -1,27 +1,27 @@
 file "template.fa"
 entry %entry
 
-function fib(n: Int64): Int64 {
+function fib(n: NativeInteger): NativeInteger {
 	local %0: Boolean = less(n, 2)
-	local %1: Int64
+	local %1: NativeInteger
 	if %0 {
 		%1 = n
 	} else {
-		local %2: Int64 = subtract(n, 1)
-		local %3: Int64 = call fib(%2)
-		local %4: Int64 = subtract(n, 2)
-		local %5: Int64 = call fib(%4)
+		local %2: NativeInteger = subtract(n, 1)
+		local %3: NativeInteger = call fib(%2)
+		local %4: NativeInteger = subtract(n, 2)
+		local %5: NativeInteger = call fib(%4)
 		%1 = add(%3, %5) or stop "Integer" at 1:63
 	}
 	return %1
 }
 
 function %entry(): Void {
-	local i: Int64 = 4
+	local i: NativeInteger = 4
 	local %0: String = to_text(i)
 	local %1: String = concatenate("fib(", %0)
 	local %2: String = concatenate(%1, ") = ")
-	local %3: Int64 = call fib(i)
+	local %3: NativeInteger = call fib(i)
 	local %4: String = to_text(%3)
 	local %5: String = concatenate(%2, %4)
 	call console.log(%5)

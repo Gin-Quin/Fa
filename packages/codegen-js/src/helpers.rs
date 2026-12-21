@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 17] = [
+pub const NAMES: [&str; 23] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -21,6 +21,12 @@ pub const NAMES: [&str; 17] = [
 	"$quote",
 	"$float32Text",
 	"$round",
+	"$bigDivide",
+	"$bigRemainder",
+	"$bigPower",
+	"$checkedBigPower",
+	"$toNumber",
+	"$toBigInt",
 	"$overflow",
 	"$stop",
 	"$limit",
@@ -155,6 +161,47 @@ const ROUND: &str = "function $round(value) {
 }
 ";
 
+// BigInt division truncates toward zero. Adjust both operations when a
+// nonzero remainder would have the wrong sign.
+const BIG_DIVIDE: &str = "function $bigDivide(left, right) {
+	const quotient = left / right;
+	return left % right !== 0n && (left < 0n) !== (right < 0n) ? quotient - 1n : quotient;
+}
+";
+
+const BIG_REMAINDER: &str = "function $bigRemainder(left, right) {
+	const remainder = left % right;
+	return remainder !== 0n && (left < 0n) !== (right < 0n) ? remainder + right : remainder;
+}
+";
+
+const BIG_POWER: &str = "function $bigPower(left, right) {
+	return left ** right;
+}
+";
+
+const CHECKED_BIG_POWER: &str =
+	"function $checkedBigPower(left, right, type, place, minimum, maximum) {
+	const result = left ** (right < 128n ? right : 128n + right % 2n);
+	if (result < minimum || result > maximum) {
+		const exact = BigInt.asIntN(128, result) === result || BigInt.asUintN(128, result) === result;
+		$overflow(exact ? result : `${left} ** ${right}`, type, place);
+	}
+	return result;
+}
+";
+
+// A store or comparison may have a union on either side. Preserve its other alternatives.
+const TO_NUMBER: &str = r#"function $toNumber(value) {
+	return typeof value === "bigint" ? Number(value) : value;
+}
+"#;
+
+const TO_BIG_INT: &str = r#"function $toBigInt(value) {
+	return typeof value === "number" ? BigInt(value) : value;
+}
+"#;
+
 /// Rounding cannot bring an unsafe result back inside any supported range.
 /// Only a stop needs the exact computation with `BigInt`.
 pub fn text(helper: Helper, bounded: bool) -> String {
@@ -182,6 +229,12 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::Quote => return QUOTE.to_string(),
 		Helper::Float32Text => return FLOAT32_TEXT.to_string(),
 		Helper::Round => return ROUND.to_string(),
+		Helper::BigDivide => return BIG_DIVIDE.to_string(),
+		Helper::BigRemainder => return BIG_REMAINDER.to_string(),
+		Helper::BigPower => return BIG_POWER.to_string(),
+		Helper::CheckedBigPower => return CHECKED_BIG_POWER.to_string(),
+		Helper::ToNumber => return TO_NUMBER.to_string(),
+		Helper::ToBigInt => return TO_BIG_INT.to_string(),
 		Helper::Check => ("result", "", "result"),
 		Helper::CheckedPower => ("left, right", "$power(left, right)", "exact"),
 	};

@@ -539,11 +539,11 @@ impl<'tree> Checker<'tree> {
 				self.later(later("a bound that is not a literal", 2), argument_span);
 				return None;
 			};
-			let value = literal.to_i64();
+			let value = Some(crate::expressions::signed(literal));
 			*bound = value.filter(|value| (whole.minimum..=whole.maximum).contains(value));
 			if bound.is_none() {
 				// only `Integer` has other bounds on JavaScript
-				let (code, host) = match (base, value) {
+				let (code, host) = match (base, literal.to_i64()) {
 					(IntegerBase::Integer, Some(_)) => {
 						(codes::OUTSIDE_JAVASCRIPT_BOUNDS, " on JavaScript")
 					}

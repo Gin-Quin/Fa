@@ -1,0 +1,10 @@
+function convert = (value: Int64): Integer throws ArithmeticError => try Integer(value)
+function output = (value: Int64): String => "{convert(value)}" catch error => error.message
+let items: Array<Int64> = [9007199254740991, 9007199254740992, -9007199254740992]
+console.log(output(items[0]), output(items[1]), output(items[2]))
+-- prints: 9007199254740991 9007199254740992 doesn't fit in Integer -9007199254740992 doesn't fit in Integer
+function narrow = (value: UInt128): UInt64 throws ArithmeticError => try UInt64(value)
+console.log(try narrow(UInt64.maxValue), narrow(UInt128.maxValue) catch error => 0)
+-- prints: 18446744073709551615 0
+console.log(UInt128(340282366920938463463374607431768211455), Int64(-9223372036854775808))
+-- prints: 340282366920938463463374607431768211455 -9223372036854775808

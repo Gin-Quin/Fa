@@ -8,6 +8,9 @@ mod text;
 mod validation;
 mod walk;
 
+/// Signed workspace for every Fa integer, including the full unsigned 128-bit range.
+pub use ethnum::I256 as Integer;
+
 pub use program::{
 	ArrayChange, BinaryOperator, Block, Builtin, Call, Callee, Constant, Field, Float64,
 	FloatFunction, Function, FunctionId, Kind, Label, Local, LocalId, Location, MAXIMUM_NESTING,

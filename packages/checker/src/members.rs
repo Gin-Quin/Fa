@@ -5,7 +5,7 @@
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::{Checker, conversion_type};
-use crate::checked::{ExpressionKind, FloatFunction, IntegerBase, TemplatePart, Type};
+use crate::checked::{ExpressionKind, FloatFunction, Integer, IntegerBase, TemplatePart, Type};
 use crate::codes;
 use crate::scopes::Body;
 use crate::syntax::{self, Later, View, later};
@@ -24,7 +24,7 @@ enum BuiltinMember {
 	/// `ratio.round()`: a method without argument.
 	Method(FloatFunction),
 	/// `Int8.maxValue`, `Float.nan`: a constant of the receiver's type.
-	Integer(i128),
+	Integer(Integer),
 	Float(f64),
 	/// A member that a later task brings, or `None` for the members of a type that all come
 	/// later, which keep the refusal of their form.
@@ -241,10 +241,10 @@ fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember>
 			})
 		}
 		(Type::Integer(integer), true) => match name {
-			"minValue" => BuiltinMember::Integer(integer.minimum.into()),
-			"maxValue" => BuiltinMember::Integer(integer.maximum.into()),
+			"minValue" => BuiltinMember::Integer(integer.minimum),
+			"maxValue" => BuiltinMember::Integer(integer.maximum),
 			"jsMaxSafeInteger" if integer.base == IntegerBase::Integer => {
-				BuiltinMember::Integer((1 << 53) - 1)
+				BuiltinMember::Integer(((1_i64 << 53) - 1).into())
 			}
 			"round" | "floor" | "ceil" | "truncate" | "parse" => {
 				BuiltinMember::Later(Some(later("a conversion to an integer that can fail", 1)))

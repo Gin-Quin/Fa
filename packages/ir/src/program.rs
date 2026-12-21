@@ -1,6 +1,8 @@
 //! The data of a program. `design/intermediate-representation.md` specifies every type of this
 //! file, section by section.
 
+use crate::Integer;
+
 /// A program: its functions, and the one that runs first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
@@ -124,7 +126,7 @@ pub fn step(fields: &[Field], index: usize) -> String {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Member {
 	pub name: String,
-	pub value: i128,
+	pub value: Integer,
 }
 
 /// The IR text and JavaScript lookup both omit the values when they are the positions.
@@ -250,7 +252,7 @@ impl Type {
 	}
 
 	/// The member named by an integer, if it belongs to this enumeration.
-	pub fn member(&self, value: i128) -> Option<&Member> {
+	pub fn member(&self, value: Integer) -> Option<&Member> {
 		let Type::Enumeration(members) = self else {
 			return None;
 		};
@@ -443,38 +445,72 @@ impl Type {
 /// The integers from `minimum` to `maximum`, bounds included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Range {
-	pub minimum: i128,
-	pub maximum: i128,
+	pub minimum: Integer,
+	pub maximum: Integer,
+	/// An explicit 64- or 128-bit type keeps its representation through refinement.
+	pub wide: bool,
 }
 
 impl Range {
-	pub const INT8: Range = Range::new(i8::MIN as i128, i8::MAX as i128);
-	pub const INT16: Range = Range::new(i16::MIN as i128, i16::MAX as i128);
-	pub const INT32: Range = Range::new(i32::MIN as i128, i32::MAX as i128);
+	pub const INT8: Range = Range::signed(i8::MIN as i128, i8::MAX as i128, false);
+	pub const INT16: Range = Range::signed(i16::MIN as i128, i16::MAX as i128, false);
+	pub const INT32: Range = Range::signed(i32::MIN as i128, i32::MAX as i128, false);
 	/// The integers a JavaScript number holds exactly: the `Integer` of the JavaScript targets.
-	pub const INT53: Range = Range::new(-((1 << 53) - 1), (1 << 53) - 1);
-	pub const INT64: Range = Range::new(i64::MIN as i128, i64::MAX as i128);
-	pub const UINT8: Range = Range::new(0, u8::MAX as i128);
-	pub const UINT16: Range = Range::new(0, u16::MAX as i128);
-	pub const UINT32: Range = Range::new(0, u32::MAX as i128);
+	pub const INT53: Range = Range::signed(-((1 << 53) - 1), (1 << 53) - 1, false);
+	pub const NATIVE_INTEGER: Range = Range::signed(i64::MIN as i128, i64::MAX as i128, false);
+	pub const INT64: Range = Range::signed(i64::MIN as i128, i64::MAX as i128, true);
+	pub const INT128: Range = Range::signed(i128::MIN, i128::MAX, true);
+	pub const UINT8: Range = Range::signed(0, u8::MAX as i128, false);
+	pub const UINT16: Range = Range::signed(0, u16::MAX as i128, false);
+	pub const UINT32: Range = Range::signed(0, u32::MAX as i128, false);
+	pub const UINT64: Range = Range::signed(0, u64::MAX as i128, true);
+	pub const UINT128: Range = Range {
+		minimum: Integer::ZERO,
+		maximum: Integer::from_words(0, -1),
+		wide: true,
+	};
 
 	/// The ranges that have a name in the text form.
-	pub const NAMED: [(&'static str, Range); 8] = [
+	pub const NAMED: [(&'static str, Range); 12] = [
 		("Int8", Range::INT8),
 		("Int16", Range::INT16),
 		("Int32", Range::INT32),
 		("Int53", Range::INT53),
+		("NativeInteger", Range::NATIVE_INTEGER),
 		("Int64", Range::INT64),
+		("Int128", Range::INT128),
 		("UInt8", Range::UINT8),
 		("UInt16", Range::UINT16),
 		("UInt32", Range::UINT32),
+		("UInt64", Range::UINT64),
+		("UInt128", Range::UINT128),
 	];
 
-	pub const fn new(minimum: i128, maximum: i128) -> Range {
-		Range { minimum, maximum }
+	const fn signed(minimum: i128, maximum: i128, wide: bool) -> Range {
+		Range {
+			minimum: Integer::new(minimum),
+			maximum: Integer::new(maximum),
+			wide,
+		}
 	}
 
-	pub fn contains(self, value: i128) -> bool {
+	pub fn new(minimum: impl Into<Integer>, maximum: impl Into<Integer>) -> Range {
+		Range {
+			minimum: minimum.into(),
+			maximum: maximum.into(),
+			wide: false,
+		}
+	}
+
+	pub fn wide(minimum: Integer, maximum: Integer) -> Range {
+		Range {
+			minimum,
+			maximum,
+			wide: true,
+		}
+	}
+
+	pub fn contains(self, value: Integer) -> bool {
 		self.minimum <= value && value <= self.maximum
 	}
 
@@ -578,7 +614,7 @@ pub enum Operand {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Constant {
-	Integer(i128),
+	Integer(Integer),
 	Float64(Float64),
 	Boolean(bool),
 	String(String),
@@ -588,7 +624,11 @@ pub enum Constant {
 impl Constant {
 	pub fn value_type(&self) -> Type {
 		match self {
-			Self::Integer(value) => Type::Integer(Range::new(*value, *value)),
+			Self::Integer(value) => Type::Integer(Range {
+				minimum: *value,
+				maximum: *value,
+				wide: !Range::INT53.contains(*value),
+			}),
 			Self::Float64(_) => Type::Float64,
 			Self::Boolean(_) => Type::Boolean,
 			Self::String(_) => Type::String,
@@ -714,7 +754,7 @@ pub enum BinaryOperator {
 
 impl BinaryOperator {
 	/// The validator checks a constant and the interpreter checks the value read.
-	pub fn invalid_right_operand(self, value: i128) -> Option<&'static str> {
+	pub fn invalid_right_operand(self, value: Integer) -> Option<&'static str> {
 		match self {
 			Self::FloorDivide | Self::FloorRemainder if value == 0 => Some("zero divisor"),
 			Self::Power if value < 0 => Some("negative exponent"),

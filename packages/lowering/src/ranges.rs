@@ -54,17 +54,29 @@ impl Builder<'_> {
 
 	/// Evaluate the full array before the first comparison. The ordinary
 	/// equality operation handles records, nested arrays and NaN.
-	pub(super) fn in_array(&mut self, item: &Expression, array: &Expression) -> Value {
-		let item = self.before(item, [array]);
-		let empty = self.context.types.array_item(array.value_type) == Some(Type::Never);
+	pub(super) fn in_array(
+		&mut self,
+		array: &Expression,
+		receiver: Operand,
+		item: Operand,
+		result_type: Type,
+	) -> Value {
 		let span = array.span;
-		let Operand::Place(mut element) = self.operand(array) else {
+		let Operand::Place(mut element) = receiver else {
 			unreachable!("an array has a place")
 		};
-		if empty {
-			return Value::Use(Operand::Constant(Constant::Boolean(false)));
+		let boolean = result_type == Type::Boolean;
+		let miss = Value::Use(Operand::Constant(if boolean {
+			Constant::Boolean(false)
+		} else {
+			Constant::None
+		}));
+		if self.context.types.array_item(array.value_type) == Some(Type::Never) {
+			return miss;
 		}
-		let result = self.initial_result(false);
+		let Operand::Place(result) = self.write(Destination::Temporary, result_type, miss) else {
+			unreachable!("a temporary is a place")
+		};
 		let zero = Value::Use(Operand::Constant(Constant::Integer(0.into())));
 		let Operand::Place(index) = self.write(Destination::Temporary, self.integer(), zero) else {
 			unreachable!("a temporary is a place")
@@ -80,14 +92,22 @@ impl Builder<'_> {
 				inclusive: false,
 			},
 		};
-		element.path.push(PathStep::Index(Operand::Place(index)));
+		element
+			.path
+			.push(PathStep::Index(Operand::Place(index.clone())));
 		self.labeled_loop(|builder, label| {
 			builder.loop_test(label, &counter);
-			builder.emit(Statement::Assign {
-				place: result.clone(),
-				value: binary(BinaryOperator::Equal, item, Operand::Place(element)),
-			});
-			builder.when(Operand::Place(result.clone()), |builder| {
+			let found = builder.compare(BinaryOperator::Equal, item, Operand::Place(element));
+			builder.when(found, |builder| {
+				let hit = if boolean {
+					Operand::Constant(Constant::Boolean(true))
+				} else {
+					Operand::Place(index)
+				};
+				builder.emit(Statement::Assign {
+					place: result.clone(),
+					value: Value::Use(hit),
+				});
 				builder.emit(Statement::Break(label))
 			});
 			builder.advance(label, &counter);

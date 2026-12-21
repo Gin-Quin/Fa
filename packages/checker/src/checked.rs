@@ -979,6 +979,12 @@ pub enum ExpressionKind {
 		item: Box<Expression>,
 		array: Box<Expression>,
 	},
+	/// Array methods evaluate the receiver first. The result is a Boolean
+	/// for includes, or an optional integer for indexOf.
+	FindInArray {
+		array: Box<Expression>,
+		item: Box<Expression>,
+	},
 	/// An integer tested against the bounds of a stored range.
 	InRange {
 		item: Box<Expression>,

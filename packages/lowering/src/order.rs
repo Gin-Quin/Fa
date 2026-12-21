@@ -41,7 +41,7 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		ReadString { text, index, .. } => changes(text) || changes(index),
 		Slice(operands) => operands.iter().any(changes),
 		InRange { item, range } => changes(item) || changes(range),
-		InArray { item, array } => changes(item) || changes(array),
+		InArray { item, array } | FindInArray { array, item } => changes(item) || changes(array),
 		Object(parts) => parts.iter().any(|part| changes(part.evaluated())),
 		Arithmetic { left, right, .. }
 		| FlagsOperation { left, right, .. }

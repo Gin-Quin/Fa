@@ -1,0 +1,6 @@
+mutable numbers = [1, 2]
+let index = numbers.indexOf(do {
+	numbers.clear()
+	2
+})
+console.log(index, numbers.isEmpty())

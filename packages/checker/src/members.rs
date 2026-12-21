@@ -7,7 +7,8 @@ use fa_parser::{Name, SourceSpan};
 use crate::array_methods::Change;
 use crate::check::{Checker, conversion_type};
 use crate::checked::{
-	BitOperator, ExpressionKind, FloatFunction, Integer, IntegerBase, TemplatePart, Type,
+	BitOperator, ComparisonOperator, ExpressionKind, FloatFunction, Integer, IntegerBase,
+	TemplatePart, Type,
 };
 use crate::codes;
 use crate::integer_methods::IntegerMethod;
@@ -190,6 +191,28 @@ impl<'tree> Checker<'tree> {
 					(Type::BigInt | Type::Integer(_), "abs") => {
 						self.argument_count("abs", span, arguments, std::iter::empty())?;
 						return self.integer_absolute(body, value.as_ref().clone(), span);
+					}
+					(Type::Array(_) | Type::String, "isEmpty") => {
+						self.argument_count("isEmpty", span, arguments, std::iter::empty())?;
+						let length = self.length(value.as_ref().clone(), span);
+						let zero =
+							Value::integer(Integer::ZERO, Type::Integer(self.integer()), span);
+						return self.compared(
+							vec![length, zero],
+							&[ComparisonOperator::Equal],
+							span,
+						);
+					}
+					(Type::Array(id), name @ ("includes" | "indexOf")) => {
+						self.argument_count(name, span, arguments, ["item"].into_iter())?;
+						return self.search_array(
+							body,
+							value.as_ref().clone(),
+							id,
+							arguments[0],
+							name,
+							span,
+						);
 					}
 					(Type::Array(id), "get") => {
 						return self.array_get(body, value.as_ref().clone(), id, arguments, span);

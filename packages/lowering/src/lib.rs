@@ -806,7 +806,16 @@ impl Builder<'_> {
 			None => Value::Use(Operand::Constant(Constant::None)),
 			Local(local) => return self.read(*local, expression.value_type, destination),
 			InRange { item, range } => self.in_range(item, range),
-			InArray { item, array } => self.in_array(item, array),
+			InArray { item, array } => {
+				let item = self.before(item, [array.as_ref()]);
+				let receiver = self.operand(array);
+				self.in_array(array, receiver, item, expression.value_type)
+			}
+			FindInArray { array, item } => {
+				let receiver = self.before(array, [item.as_ref()]);
+				let item = self.operand(item);
+				self.in_array(array, receiver, item, expression.value_type)
+			}
 			Slice(operands) => self.slice(operands),
 			ReadString {
 				text,

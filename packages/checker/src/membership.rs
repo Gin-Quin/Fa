@@ -88,14 +88,7 @@ impl<'tree> Checker<'tree> {
 		Some(if negated { Self::negation(test) } else { test })
 	}
 
-	fn array_membership(
-		&mut self,
-		body: &mut Body,
-		item: Value,
-		array: Value,
-		id: ArrayId,
-		span: SourceSpan,
-	) -> Option<Value> {
+	fn comparable_item(&mut self, item: Value, id: ArrayId, span: SourceSpan) -> Option<Value> {
 		let element = self.types.item_type(id);
 		let item = self.adapted(item, element)?;
 		if !self.comparable(item.value_type(), element) {
@@ -110,6 +103,45 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
+		Some(item)
+	}
+
+	pub fn search_array(
+		&mut self,
+		body: &mut Body<'tree>,
+		array: Value,
+		id: ArrayId,
+		argument: usize,
+		name: &str,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let item = self.value(body, argument, Wants::Value)?;
+		if !item.effects.completes {
+			return Some(item.after(array).at(span));
+		}
+		let item = self.comparable_item(item, id, span)?;
+		let effects = array.effects.then(item.effects);
+		let result = if name == "includes" {
+			Type::Boolean
+		} else {
+			self.optional(Type::Integer(self.integer()))
+		};
+		let kind = ExpressionKind::FindInArray {
+			array: Box::new(array.expression),
+			item: Box::new(item.expression),
+		};
+		Some(Value::new(kind, result, span).with(None, effects))
+	}
+
+	fn array_membership(
+		&mut self,
+		body: &mut Body,
+		item: Value,
+		array: Value,
+		id: ArrayId,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let item = self.comparable_item(item, id, span)?;
 		let condition = match &array.expression.kind {
 			ExpressionKind::Array(items) => self.literal_membership(body, &item, items),
 			_ => None,

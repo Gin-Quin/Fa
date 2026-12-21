@@ -1,0 +1,17 @@
+let values = [1, 2, 1]
+console.log(values.isEmpty(), values.includes(2), values.includes(0), values.indexOf(1), values.indexOf(0))
+console.log([].isEmpty(), [].includes(0), [].indexOf(0), "".isEmpty(), " ".isEmpty())
+-- prints: false true false 0 none
+-- prints: true false none true false
+let numbers = [Float.nan, -0.0]
+console.log(numbers.includes(Float.nan), numbers.indexOf(Float.nan), numbers.indexOf(0))
+let states: Array<Integer?> = [none, 3]
+console.log(states.includes(3), states.indexOf(none), states.indexOf(4) ?? -1)
+-- prints: false none 1
+-- prints: true 0 -1
+let nested = [[3], [4], []]
+console.log(nested.includes([4]), nested.indexOf([]), [{ x = 1 }].indexOf({ x = 1 }))
+let fixed: InlineArray<Integer, 4> = [2, 8]
+console.log(fixed.isEmpty(), fixed.includes(0), fixed.indexOf(8))
+-- prints: true 2 0
+-- prints: false false 1

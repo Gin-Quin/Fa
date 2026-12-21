@@ -1,0 +1,28 @@
+file "search.fa"
+entry %entry
+
+function %entry(): Void {
+	local numbers: Array<Int53> = array(1, 2)
+	local %0: Array<Int53> = numbers
+	numbers = array()
+	local %1: Int53? = none
+	local %2: Int53 = 0
+	local %3: Int53 = length(%0)
+	loop @0 {
+		local %4: Boolean = less(%2, %3)
+		local %5: Boolean = not(%4)
+		if %5 {
+			break @0
+		}
+		local %6: Boolean = equal(2, %0[%2])
+		if %6 {
+			%1 = %2
+			break @0
+		}
+		%2 = add(%2, 1)
+	}
+	local index: Int53? = %1
+	local %7: Int53 = length(numbers)
+	local %8: Boolean = equal(%7, 0)
+	call console.log(index, %8)
+}

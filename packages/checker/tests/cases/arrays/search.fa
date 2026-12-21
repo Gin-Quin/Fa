@@ -1,0 +1,17 @@
+function first = (values: Array<Integer>): Integer? => {
+	if values.isEmpty() { return none }
+	values[0]
+}
+function head = (text: String): String? => {
+	if not text.isEmpty() { return text[0] }
+	none
+}
+let values = [1, 2]
+let found: Boolean = values.includes(1)
+let position: Integer? = values.indexOf(2)
+let bad: Integer = values.indexOf(3) -- error: E-OPT-1
+let wrong = values.includes("1") -- error: E-CMP-1
+let missing = values.indexOf() -- error: FN024
+let extra = values.includes(1, 2) -- error: FN025
+let extraEmpty = values.isEmpty(false) -- error: FN025
+let extraString = "".isEmpty(true) -- error: FN025

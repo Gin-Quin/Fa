@@ -1,0 +1,27 @@
+type Greeting = Union {
+	Hello = "hello"
+	World = "world"
+	Other = String
+	Quiet
+}
+function welcome = (word: Greeting): String => when word is {
+	Greeting.Hello as text => text + "!"
+	"world" => "planet"
+	Greeting.Other as text => text
+	Greeting.Quiet => "..."
+}
+function word = (formal: Boolean): Greeting => if formal { "hello" } else { Greeting.World }
+let greeting: Greeting = "hello"
+let exact: Greeting.World = "world"
+console.log(welcome(greeting), welcome(exact), welcome(Greeting.Other("hello")), welcome(Greeting.Quiet))
+console.log(word(true) == "hello", "world" == word(false), word(true) is Greeting.Hello)
+console.log(word(false) is "hello", word(true) is not "world")
+console.log(greeting, "{exact}", [Greeting.Hello, Greeting.World])
+mutable answer = Greeting.Hello
+answer = "world"
+console.log(welcome(answer))
+-- prints: hello! planet hello ...
+-- prints: true true true
+-- prints: false true
+-- prints: hello world ["hello", "world"]
+-- prints: planet

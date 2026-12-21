@@ -1,0 +1,40 @@
+type Local = Union { Ready = "ready", Count = 2, Full = 100%, Large = 100000000000000000000n }
+type Remote = Union { Ready = "ready" }
+function sourceOf = (item: Local.Ready | Remote.Ready): String => when item is {
+	Local.Ready => "local"
+	Remote.Ready => "remote"
+}
+function select = (item: Local.Ready | "ready"): String => when item is {
+	"ready" => "raw"
+	Local.Ready => "tagged"
+}
+function read = (item: Local | { code: Integer }): String => when item is {
+	"ready" => "ready"
+	2 => "two"
+	100.0% => "full"
+	100000000000000000000n => "large"
+	else => "code {item.code}"
+}
+function project = (item: Local): String => {
+	if item == "ready" {
+		let exact: Local.Ready = item
+		return "{exact}"
+	}
+	if item is 2 {
+		let exact: Local.Count = item
+		return "{exact}"
+	}
+	"{item}"
+}
+let spelling: "ready" = "ready"
+let statuses: Array<Local> = [spelling, 2, 100%, 100000000000000000000n]
+console.log(sourceOf(Local.Ready), sourceOf(Remote.Ready))
+console.log(select("ready"), select(Local.Ready))
+console.log(read("ready"), read(2), read(100%), read(100000000000000000000n), read({ code = 404 }))
+console.log(statuses)
+console.log(project(Local.Ready), project(2))
+-- prints: local remote
+-- prints: raw tagged
+-- prints: ready two full large code 404
+-- prints: ["ready", 2, 100%, 100000000000000000000]
+-- prints: ready 2

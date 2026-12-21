@@ -254,6 +254,8 @@ pub const NEEDS_NARROWING: &str = "E-NAR-1";
 /// Two alternatives cannot be distinguished at run time.
 pub const INDISTINGUISHABLE: &str = "TY040";
 pub const AMBIGUOUS_OBJECT: &str = "TY041";
+/// Two members of a named union accept the same literal.
+pub const DUPLICATE_LITERAL: &str = "TY051";
 /// A named union member constructed in the wrong form.
 pub const NEEDS_BRACES: &str = "TY052";
 pub const NEEDS_ARGUMENT: &str = "TY053";

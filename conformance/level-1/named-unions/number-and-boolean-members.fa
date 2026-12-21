@@ -1,0 +1,12 @@
+type Token = Union { One = 1, Other = -2, Half = 0.5, Yes = true, No = false, Empty = none }
+function name = (token: Token): String => when token is {
+	1 | Token.Other => "integer"
+	Token.Half as half => "{half * 2.0}"
+	true => "yes"
+	false => "no"
+	none => "empty"
+}
+console.log(name(1), name(-2), name(0.5), name(true), name(false), name(none))
+console.log(Token.One, Token.Other, Token.Half, Token.Yes, Token.No, Token.Empty)
+-- prints: integer integer 1 yes no empty
+-- prints: 1 -2 0.5 true false none

@@ -182,18 +182,18 @@ impl<'tree> Checker<'tree> {
 			value.expression.value_type = Type::Never;
 			return Some(value);
 		}
-		let mut value = match wants.value() {
-			Wants::Type(expected)
-				if self.types.alternative(expected, Kind::Object).is_some()
-					&& self
-						.types
-						.alternative_for(expected, value.value_type())
-						.is_none() =>
+		let mut value = value;
+		if let Wants::Type(expected) = wants.value() {
+			value = self.tagged_literal(value, expected);
+			if self.types.alternative(expected, Kind::Object).is_some()
+				&& self
+					.types
+					.alternative_for(expected, value.value_type())
+					.is_none()
 			{
-				self.object_data(value)
+				value = self.object_data(value);
 			}
-			_ => value,
-		};
+		}
 		let is_void = value.value_type() == Type::Void;
 		if let Wants::Type(expected) = wants.value()
 			&& !(accepts_void && is_void)
@@ -652,7 +652,7 @@ impl<'tree> Checker<'tree> {
 	/// holds literals is a literal type, which that type may hold.
 	pub fn adapted(&mut self, mut value: Value, other: Type) -> Option<Value> {
 		let float = (self.types.alternative(other, Kind::Number)).filter(|other| other.is_float());
-		match &value.expression.kind {
+		let adapted = match &value.expression.kind {
 			ExpressionKind::Integer(number)
 				if value.integer_literal
 					&& self.types.alternative(other, Kind::Number) == Some(Type::BigInt) =>
@@ -691,7 +691,8 @@ impl<'tree> Checker<'tree> {
 				Some(value)
 			}
 			_ => Some(value),
-		}
+		}?;
+		Some(self.tagged_literal(adapted, other))
 	}
 
 	fn template(

@@ -5,10 +5,13 @@ use std::collections::HashSet;
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, LocalId, ObjectId, TaggedId, Type};
+use crate::checked::{
+	Expression, ExpressionKind, IntegerType, LocalId, ObjectId, Payload, TaggedId, Type,
+};
 use crate::codes;
+use crate::scopes::{Body, ReturnRule};
 use crate::syntax::{self, View, later};
-use crate::values::{Effects, Value};
+use crate::values::{Effects, Value, Wants};
 
 impl Checker<'_> {
 	pub fn anonymous_union<T>(&mut self, span: SourceSpan) -> Option<T> {
@@ -46,25 +49,72 @@ impl Checker<'_> {
 				}
 			};
 			let text = self.member_name(name, member, span, &mut names)?;
-			let data = match definition {
+			let payload = match definition {
 				Some(index)
 					if matches!(
-						syntax::pattern(self.tree, index),
+						syntax::pattern(self.tree, syntax::ungrouped(self.tree, index)),
 						syntax::Pattern::Literal | syntax::Pattern::None
 					) =>
 				{
-					self.later(later("a literal union member", 1), self.span(index));
-					return None;
+					let literal = self.member_literal(index)?;
+					if let Some((other, _)) = members.iter().find(
+						|(_, data)| matches!(data, Some(Payload::Literal(value)) if same_literal(value, &literal)),
+					) {
+						self.error(
+							codes::DUPLICATE_LITERAL,
+							format!(
+								"Members `{other}` and `{text}` accept the same literal: choose a different value"
+							),
+							member.span(),
+						);
+						return None;
+					}
+					Some(Payload::Literal(Box::new(literal)))
 				}
-				Some(index) => Some(self.written_type(index, false)?),
+				Some(index) => Some(Payload::Typed(self.written_type(index, false)?)),
 				None => None,
 			};
-			members.push((text.to_owned(), data));
+			members.push((text.to_owned(), payload));
 		}
 		Some(
 			self.types
 				.add_named_union(self.text(name), members, are_errors),
 		)
+	}
+
+	/// Check a literal with the ordinary rules for this target. Its data keeps
+	/// the exact string or integer for a branch that binds it.
+	fn member_literal(&mut self, index: usize) -> Option<Expression> {
+		let mut body = Body::new(ReturnRule::FieldDefault);
+		let mut literal = self.value(&mut body, index, Wants::Value)?.expression;
+		literal.value_type = match &literal.kind {
+			ExpressionKind::String(text) => self.types.add_literal(text),
+			ExpressionKind::Integer(number) => Type::Integer(IntegerType {
+				minimum: *number,
+				maximum: *number,
+				..self.integer()
+			}),
+			_ => literal.value_type,
+		};
+		Some(literal)
+	}
+
+	/// Keep an ordinary alternative when it accepts the literal. Otherwise
+	/// only a unique matching member can supply a tag.
+	pub fn tagged_literal(&self, value: Value, expected: Type) -> Value {
+		let mut matching = self.types.members(&expected).iter().filter_map(|&item| {
+			let Type::Tagged(id) = item else { return None };
+			let literal = self.types.tagged(id).literal()?;
+			same_literal(literal, &value.expression).then_some(id)
+		});
+		if let Some(id) = matching.next()
+			&& matching.next().is_none()
+			&& !self.types.accepts(expected, value.value_type())
+		{
+			let span = value.span();
+			return Value::tag(id, Some(value), span);
+		}
+		value
 	}
 
 	pub fn union_member(
@@ -115,7 +165,7 @@ impl Checker<'_> {
 	}
 
 	pub fn object_payload(&self, id: TaggedId) -> Option<ObjectId> {
-		match self.types.tagged(id).data {
+		match self.types.tagged(id).data() {
 			Some(Type::Object(object)) if !self.types.is_tuple(object) => Some(object),
 			_ => None,
 		}
@@ -127,8 +177,8 @@ impl Checker<'_> {
 	}
 
 	pub fn member_argument(&mut self, id: TaggedId, span: SourceSpan) -> Option<Type> {
-		match self.types.tagged(id).data {
-			Some(data) if self.object_payload(id).is_none() => Some(data),
+		match self.types.tagged(id).payload {
+			Some(Payload::Typed(data)) if self.object_payload(id).is_none() => Some(data),
 			_ => self.wrong_form(id, span),
 		}
 	}
@@ -140,7 +190,7 @@ impl Checker<'_> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let member = self.types.tagged(id);
-		let Some(data) = member.data else {
+		let Some(data) = member.data() else {
 			self.error(
 				codes::TYPE_MISMATCH,
 				format!(
@@ -160,25 +210,29 @@ impl Checker<'_> {
 	}
 
 	pub fn bare_member(&mut self, id: TaggedId, span: SourceSpan) -> Option<Value> {
-		if self.types.tagged(id).data.is_some() {
-			return self.wrong_form(id, span);
-		}
-		Some(Value::tag(id, None, span))
+		let data = match &self.types.tagged(id).payload {
+			None => None,
+			Some(Payload::Literal(literal)) => {
+				Some(Value::new(literal.kind.clone(), literal.value_type, span))
+			}
+			Some(Payload::Typed(_)) => return self.wrong_form(id, span),
+		};
+		Some(Value::tag(id, data, span))
 	}
 
 	fn wrong_form<T>(&mut self, id: TaggedId, span: SourceSpan) -> Option<T> {
 		let member = self.types.tagged(id);
 		let tag = member.tag();
-		let (code, message) = match member.data {
-			None => (
+		let (code, message) = match member.payload {
+			None | Some(Payload::Literal(_)) => (
 				codes::TAKES_NO_DATA,
 				format!("This member takes no data: write `{tag}`"),
 			),
-			Some(_) if self.object_payload(id).is_some() => (
+			Some(Payload::Typed(_)) if self.object_payload(id).is_some() => (
 				codes::NEEDS_BRACES,
 				format!("Give the fields in braces: write `{tag} {{ … }}`"),
 			),
-			Some(data) => (
+			Some(Payload::Typed(data)) => (
 				codes::NEEDS_ARGUMENT,
 				format!(
 					"Give {} in parentheses: write `{tag}(…)`",
@@ -198,6 +252,29 @@ impl Checker<'_> {
 			return value.field(0, Type::Object(object));
 		}
 		value
+	}
+}
+
+/// Literal identity ignores spelling, source positions and the sign of a floating zero.
+fn same_literal(literal: &Expression, other: &Expression) -> bool {
+	use ExpressionKind::*;
+	match (&literal.kind, &other.kind) {
+		(String(a), String(b)) => a == b,
+		(String(_), _) => literal.value_type == other.value_type,
+		(Integer(a), Integer(b)) if matches!(other.value_type, Type::Integer(_)) => a == b,
+		(BigInt(a), BigInt(b)) => a == b,
+		(Float(a), Float(b)) => f64::from_bits(*a) == f64::from_bits(*b),
+		(Boolean(a), Boolean(b)) => a == b,
+		(ToPercentage(a), ToPercentage(b)) => {
+			let percentage = |value: &Expression| match value.kind {
+				Integer(number) => Some(number.as_f64() / 100.0),
+				Float(bits) => Some(f64::from_bits(bits) / 100.0),
+				_ => Option::None,
+			};
+			percentage(a) == percentage(b)
+		}
+		(None, None) => true,
+		_ => false,
 	}
 }
 

@@ -213,16 +213,36 @@ pub struct Member {
 pub struct TaggedId(u32);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Payload {
+	Typed(Type),
+	Literal(Box<Expression>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tagged {
 	pub union: Type,
 	pub union_name: String,
 	pub name: String,
-	pub data: Option<Type>,
+	pub(crate) payload: Option<Payload>,
 	/// Whether the member is an error: its union is declared with `Errors`.
 	pub is_error: bool,
 }
 
 impl Tagged {
+	pub fn data(&self) -> Option<Type> {
+		match self.payload.as_ref()? {
+			Payload::Typed(data) => Some(*data),
+			Payload::Literal(literal) => Some(literal.value_type),
+		}
+	}
+
+	pub fn literal(&self) -> Option<&Expression> {
+		match &self.payload {
+			Some(Payload::Literal(value)) => Some(value),
+			_ => None,
+		}
+	}
+
 	pub fn tag(&self) -> String {
 		if self.union_name.is_empty() {
 			return self.name.clone();
@@ -355,7 +375,7 @@ impl Types {
 	pub fn has_one_value(&self, value_type: Type) -> bool {
 		match value_type {
 			Type::None | Type::Literal(_) => true,
-			Type::Tagged(id) => self.tagged(id).data.is_none(),
+			Type::Tagged(id) => !matches!(self.tagged(id).payload, Some(Payload::Typed(_))),
 			_ => false,
 		}
 	}
@@ -445,7 +465,7 @@ impl Types {
 	pub(crate) fn add_named_union(
 		&mut self,
 		name: &str,
-		members: Vec<(String, Option<Type>)>,
+		members: Vec<(String, Option<Payload>)>,
 		is_error: bool,
 	) -> Type {
 		let first = self.tagged.len();
@@ -453,11 +473,11 @@ impl Types {
 			(first..first + members.len()).map(|index| Type::Tagged(TaggedId(index as u32))),
 		);
 		self.tagged
-			.extend(members.into_iter().map(|(member, data)| Tagged {
+			.extend(members.into_iter().map(|(member, payload)| Tagged {
 				union,
 				union_name: name.to_owned(),
 				name: member,
-				data,
+				payload,
 				is_error,
 			}));
 		union

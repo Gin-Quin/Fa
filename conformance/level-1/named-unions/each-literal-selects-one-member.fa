@@ -1,0 +1,25 @@
+type Same = Union { One = "yes", Another = "yes" } -- error: TY051
+type Twice = Union { Off = false, No = false } -- error: TY051
+type Count = Union { One = 1, AlsoOne = 0x1 } -- error: TY051
+type Sign = Union { Positive = 0.0, Negative = -0.0 } -- error: TY051
+type Greeting = Union { Hello = "hello", World = "world" }
+let bad: Greeting = "other" -- error: E-TYPE-1
+let wrong: Greeting.World = "hello" -- error: E-TYPE-1
+let text: String = "hello"
+let computed: Greeting = text -- error: E-TYPE-1
+function reject = (word: Greeting) => when word is {
+	"goodbye" => 1 -- error: E-WHEN-3
+	else => 0
+}
+function repeated = (word: Greeting) => when word is {
+	"hello" => 1
+	Greeting.Hello => 2 -- warning: W-WHEN-1
+	"world" => 3
+}
+type Large = Union { Small = 16n, Big = 0x10n } -- error: TY051
+type Fraction = Union { Half = 50%, AlsoHalf = 50.0% } -- error: TY051
+type Second = Union { Hello = "hello" }
+let ambiguous: Greeting | Second = "hello" -- error: E-TYPE-1
+let extra = Greeting.Hello("hello") -- error: TY054
+let foreign: Greeting = Second.Hello -- error: E-TYPE-1
+function incomplete = (word: Greeting) => when word is { "hello" => 1 } -- error: E-WHEN-1

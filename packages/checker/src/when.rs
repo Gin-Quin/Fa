@@ -617,8 +617,7 @@ impl<'tree> Checker<'tree> {
 				}
 				self.type_pattern(body, patterns, expected, span)
 			}
-			Pattern::None => self.type_pattern(body, patterns, Type::None, span),
-			Pattern::Literal => self.literal_pattern(body, patterns, index),
+			Pattern::None | Pattern::Literal => self.literal_pattern(body, patterns, index),
 			Pattern::Range(bounds) => self.range_pattern(body, patterns, bounds, span),
 			Pattern::Tuple => {
 				self.error(
@@ -736,6 +735,10 @@ impl<'tree> Checker<'tree> {
 		let span = self.span(index);
 		let literal = self.value(body, index, Wants::NumericOperand(None))?;
 		let literal = self.adapted(literal, patterns.subject_type)?;
+		if let Type::Tagged(id) = literal.value_type() {
+			patterns.member = Some(id);
+			return self.type_pattern(body, patterns, Type::Tagged(id), span);
+		}
 		self.match_literal(body, patterns, literal, span)
 	}
 

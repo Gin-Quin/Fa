@@ -4,7 +4,7 @@
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Field, LocalId, ObjectPart, TaggedId, Type};
+use crate::checked::{ExpressionKind, Field, LocalId, ObjectPart, Payload, TaggedId, Type};
 use crate::codes;
 use crate::facts::Facts;
 use crate::scopes::{Body, Cover, LocalKind, gather};
@@ -50,10 +50,11 @@ impl<'tree> Checker<'tree> {
 		} else {
 			("", name)
 		};
-		let Type::Tagged(id) =
-			self.types
-				.add_named_union(qualifier, vec![(member.to_owned(), data)], true)
-		else {
+		let Type::Tagged(id) = self.types.add_named_union(
+			qualifier,
+			vec![(member.to_owned(), data.map(Payload::Typed))],
+			true,
+		) else {
 			unreachable!("one error member")
 		};
 		Some(id)
@@ -90,7 +91,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let id = self.builtin_error(error)?;
 		self.fails(body, Type::Tagged(id), Some(operation), span)?;
-		let data = self.types.tagged(id).data.map(|value_type| {
+		let data = self.types.tagged(id).data().map(|value_type| {
 			let parts = fields
 				.into_iter()
 				.enumerate()

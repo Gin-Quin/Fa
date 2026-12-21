@@ -33,6 +33,7 @@ depends-on:
   - "[[Transform UTF-16 strings]]"
   - "[[Implement growing arrays]]"
   - "[[Implement Bytes and UTF-8 conversion]]"
+  - "[[Narrow local field paths]]"
   - "[[Review the level 1 implementation notes]]"
 ---
 

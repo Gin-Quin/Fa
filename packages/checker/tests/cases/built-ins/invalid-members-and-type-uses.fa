@@ -10,3 +10,6 @@ let view: Array = items -- error: TY007
 let missingItem: Optional = 1 -- error: TY007
 type Hero = { name: String }
 type Invalid = Hero.name -- error: TY084
+let encoding = message.toUtf8 -- error: E-LEVEL-1
+let num = 1.5
+let conversion = num.toString -- error: E-LEVEL-1

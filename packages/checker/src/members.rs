@@ -478,13 +478,16 @@ impl<'tree> Checker<'tree> {
 /// Direct calls take the specialised paths above. Without parentheses, recognise
 /// a method before diagnosing an unknown field.
 fn method_name(receiver: Type, name: &str) -> bool {
-	if name == "toString" || StringOperation::named(receiver, name).is_some() {
+	if StringOperation::named(receiver, name).is_some() {
 		return true;
 	}
 	match receiver {
 		Type::String => {
 			StringSearch::named(name).is_some()
-				|| matches!(name, "get" | "isEmpty" | "reserve" | "codeUnitAt")
+				|| matches!(
+					name,
+					"get" | "isEmpty" | "reserve" | "codeUnitAt" | "toUtf8"
+				)
 		}
 		Type::Array(_) => {
 			Change::named(name).is_some()
@@ -505,9 +508,12 @@ fn method_name(receiver: Type, name: &str) -> bool {
 /// that type itself when `of_type`; `None` when the type does not have it.
 fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember> {
 	Some(match (receiver, of_type) {
+		(_, false) if name == "toString" => {
+			BuiltinMember::Later(Some(later("a method used as a value", 2)))
+		}
 		(Type::Array(id), false) if id.is_bytes() => match name {
 			"length" => BuiltinMember::Length,
-			"get" | "isEmpty" | "toArray" | "toString" => {
+			"get" | "isEmpty" | "toArray" => {
 				BuiltinMember::Later(Some(later("a method used as a value", 2)))
 			}
 			_ => return None,

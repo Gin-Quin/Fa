@@ -1,10 +1,36 @@
 # Compiler journal
 
-[Level 1 plan](tasks/Implement%20language%20level%201.md) · [Task views](tasks.base) · [Architecture](compiler-architecture.md) · [Language decisions](decisions.md)
+[Level 2 plan](tasks/Implement%20language%20level%202.md) · [Level 1 results](tasks/Implement%20language%20level%201.md) · [Task views](tasks.base) · [Architecture](compiler-architecture.md) · [Language decisions](decisions.md)
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
 
 ## 2026-12-21
+
+### Level 1 complete
+
+**Checkpoint** `c6ef092b6` · Rust formatting and Clippy passed · 814 tests passed · the parser stress test passed separately
+
+The [level 1 record](tasks/Implement%20language%20level%201.md) groups the completed work by feature. The [report example](../conformance/level-1/field-facts/report.fa) produces the same output through `fa compiler interpret`, `fa run` and the file emitted by `fa build` on Bun. Three standalone tests also produced the same results by file, by discovery and through the interpreter.
+
+| Suite | Verified at this checkpoint |
+| --- | --- |
+| [Fa conformance](../conformance/README.md) | 71 level 0 and 591 level 1 programs. The checker verifies expected diagnostics. Executable programs run on the interpreter and in both JavaScript styles on Bun. |
+| [IR conformance](../conformance/ir/) | 66 level 0 and 143 level 1 programs exercise the engines without the checker or lowering. |
+| [Documentation](tasks/Review%20the%20level%201%20implementation%20notes.md) | The website passes type checks, snippets, article checks and the production build. |
+| [Legacy review](../conformance/README.md#admitting-a-legacy-program) | `fa check` completed on all 5,037 remaining files without a crash or timeout. No diagnostic identified a level 1 construct as future work. These files retain their original harnesses and remain outside the conformance counts. |
+
+A separate [release arithmetic](driver.md#arithmetic-overflow) check compared both JavaScript outputs with the interpreter. All three agreed. Five loops whose only exit was overflow used bounded variants for that comparison. The normal conformance suite ran the original programs. Rechecking with native integer bounds changed some expected diagnostics, as in [wide conversions](../conformance/level-1/integers/wide-conversions.fa). Native execution belongs to [level 4](tasks/Implement%20language%20level%204.md).
+
+The last changes closed the following gaps.
+
+| Area | Evidence |
+| --- | --- |
+| [Bytes and UTF-8](tasks/Implement%20Bytes%20and%20UTF-8%20conversion.md) | Strict decoding identifies the first invalid byte. The lossy path preserves the rest of the text. |
+| [Numeric alternatives](tasks/Check%20integer%20literal%20types%20and%20disjoint%20ranges.md) and [literal tests](tasks/Check%20literal%20members%20and%20pattern%20bindings.md) | A test distinguishes representations in a mixed union. A short-circuit condition keeps the proof about the payload on the branch that tested it. |
+| [Errors](tasks/Define%20Error%20and%20the%20built-in%20error%20types.md) | A result cannot include a direct error alternative. The position of `try` depends on which part of the assignment can fail. |
+| [Fields and tuple positions](tasks/Narrow%20local%20field%20paths.md) | A write discards proofs about the replaced place. Changing the length of an array inside an optional preserves its presence. |
+
+[Level 2](tasks/Implement%20language%20level%202.md) is ready. The first proposed check moves a predicate across a file boundary and proves its precondition at the call site.
 
 ### Enumeration subsets, collections and string operations
 
@@ -92,7 +118,7 @@ The last commit on `main` was `a8acd0c91`. The index matched the complete integr
 | Website with the contracts draft | Type checks, snippets, articles and static build passed. The repository formatter flagged [58 JavaScript fixtures](tasks/Keep%20JavaScript%20output%20fixtures%20out%20of%20source%20formatting.md). |
 | Four other branches in isolation | Checker cases and driver conformance passed for 15b2 and 6c3. IR, interpreter and JavaScript tests passed for 20a and 22a. The combined tree had yet to be tested. |
 
-**Integration risks.** A trial merge of `catch` with 18b2 conflicted in `packages/lowering/src/lib.rs`. Both change how expressions write to a destination. The numeric member work also touched this path. Array operations and UTF-16 strings overlapped in the IR design, interpreter and JavaScript output. The [integration notes](tasks/Implement%20language%20level%201.md#integration-order) identify the commits and the cases to check.
+**Integration risks.** A trial merge of `catch` with 18b2 conflicted in `packages/lowering/src/lib.rs`. Both change how expressions write to a destination. The numeric member work also touched this path. Array operations and UTF-16 strings overlapped in the IR design, interpreter and JavaScript output. The [integration notes](tasks/Implement%20language%20level%201.md#implementation-by-feature) identify the commits and the cases to check.
 
 **Contract example.** The single-file `isPosition` example from the draft compiled to one predicate call and a plain indexed read. Both engines returned `23` at index 0 and `none` at index 1 for `[23]`. Removing the upper bound produced `E-CONTRACT-1` at the call. This establishes the single-file case only.
 

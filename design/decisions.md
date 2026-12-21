@@ -192,6 +192,12 @@ Lead, 2026-11-17 and 2026-11-25.
 
 [Sets](../documentation/collections/sets.md) use the complete item as key. Use a map for a separate key. Apply SameValueZero recursively to key comparisons, including through union payloads, and keep hashing consistent. Thus a NaN key can be found again. Ordinary equality and literal or static patterns retain IEEE behavior, so NaN never matches such a pattern.
 
+### Put NaNs last when sorting an array
+
+Level 1 implementation, 2026-12-21.
+
+Floating-point comparisons leave NaN unordered. To give [a stable sort](../conformance/level-1/array-methods/order.fa) the same result on both engines, order every number before every NaN. All NaNs tie. Positive and negative zero also tie, so their input order is preserved. Ordinary comparisons keep their IEEE behavior.
+
 ### Reservation is a storage hint
 
 Owner, 2026-11-03. Fable and lead, 2026-11-15.

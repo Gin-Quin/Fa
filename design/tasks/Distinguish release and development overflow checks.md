@@ -9,7 +9,7 @@ ids: []
 
 # Distinguish release and development overflow checks
 
-Reconcile [the driver](../driver.md#3-not-yet) and [the overflow rules](../../documentation/values/numbers.md#overflow). The current build command keeps development checks. Define how the driver selects the arithmetic policy and how the IR expresses it.
+Apply [the overflow rules](../../documentation/values/numbers.md#overflow) in [the driver](../driver.md#arithmetic-overflow). Define how the driver selects the arithmetic policy and how the IR expresses it.
 
 ## Acceptance
 

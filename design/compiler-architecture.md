@@ -36,14 +36,14 @@ The [contracts design](contracts.md) traces a single proof through the checker a
 | `fa-formatter` | `packages/formatter` | `fa format` | Kept |
 | `fa-codebase-parser` | `packages/codebase-parser` | The files and folders of a package or a workspace | Kept |
 | `fa-native-api` | `packages/native-api` | Targets and options shared with the native helper | Kept |
-| `fa-ir` | `packages/ir` | The IR: its types, its text form, its validator | Level 0 |
-| `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 0 |
-| `fa-lowering` | `packages/lowering` | Checked program to IR | Level 0 |
-| `fa-interpreter` | `packages/interpreter` | Runs the IR: the reference engine, and compile-time evaluation later | Level 0 |
-| `fa-codegen-js` | `packages/codegen-js` | IR to JavaScript | Level 0 |
-| `fa-driver` | `packages/driver` | Chains the stages; runs the conformance programs | Level 0 |
-| `fa-conformance` | `packages/conformance` | Reads the expectations a test program announces and compares a run with them | Level 0 |
-| `fa` | `packages/cli` | The `fa` command | Level 0 |
+| `fa-ir` | `packages/ir` | IR types, text format and validation | Level 1 |
+| `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 1 |
+| `fa-lowering` | `packages/lowering` | Checked program to IR | Level 1 |
+| `fa-interpreter` | `packages/interpreter` | Reference execution of the IR and, later, compile-time evaluation | Level 1 |
+| `fa-codegen-js` | `packages/codegen-js` | IR to JavaScript | Level 1 |
+| `fa-driver` | `packages/driver` | Chains the stages and runs the conformance programs | Level 1 |
+| `fa-conformance` | `packages/conformance` | Reads the expectations a test program announces and compares a run with them | Level 1 |
+| `fa` | `packages/cli` | The `fa` command and the standalone test runner | Level 1 |
 | `website` | `packages/website` | The documentation site | Kept |
 
 An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read the syntax tree, so it cannot decide the meaning of a program again. The dependencies between crates enforce it.
@@ -64,8 +64,8 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 | Level | Content | Progress |
 | --- | --- | --- |
 | 0 | Integers, booleans, strings and templates, `let`, `mutable`, assignment, functions and calls, `if`, `while`, `loop`, `break`, `continue`, `return`, `console.log` | [Runs on both engines](tasks/Run%20the%20conformance%20programs%20of%20level%200%20on%20every%20engine.md) |
-| 1 | Numbers with ranges and floats, objects, types, unions, enumerations, `when`, optionals, errors, arrays, tuples, `for`, tests | [In progress](tasks/Implement%20language%20level%201.md) |
-| 2 | Generics, methods, destructuring, maps and sets, function values, modules of several files | [Backlog](tasks/Implement%20language%20level%202.md) |
+| 1 | Numbers, ranges, objects, tuples, unions, enumerations, `Fields`, `when`, optionals, errors, contracts, arrays, strings, bytes, `for`, tests | [Runs on both engines](tasks/Implement%20language%20level%201.md) |
+| 2 | Generics, methods, destructuring, maps and sets, function values, modules of several files | [Ready](tasks/Implement%20language%20level%202.md) |
 | 3 | Ownership, references, destructors, effects | [Backlog](tasks/Implement%20language%20level%203.md) |
 | 4 | Native engine for levels 1 to 3 | [Backlog](tasks/Implement%20language%20level%204.md) |
 | 5 | Tasks and cancellation | [Backlog](tasks/Implement%20language%20level%205.md) |
@@ -75,7 +75,7 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 
 The [journal](journal.md) records integrated work and dated checks. The [task views](tasks.base) track individual changes and their prerequisites.
 
-The `:::implementation` notes of the documentation describe the previous implementation. Each one is revised when its level is rebuilt.
+The [level 1 review](tasks/Review%20the%20level%201%20implementation%20notes.md) aligns the `:::implementation` notes for single-file programs with the active engines. [Later notes](tasks/Revise%20the%20implementation%20notes%20of%20the%20documentation.md) are reviewed as each level opens.
 
 ## Requirements kept for later
 

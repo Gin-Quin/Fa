@@ -19,6 +19,12 @@ Expose [array updates](../../documentation/collections/arrays.md#adding-and-remo
 
 ## Result
 
-`4897af287`
+`4897af287` · `bcba59a0a`
 
 The [checked operations](../checker.md#524-arrays) keep length facts on success and preserve the receiver on a failed index. Tests cover a write to an ancestor and a separate write to a sibling.
+
+A change to the length of an array inside a union preserves the [selected alternative](../../conformance/level-1/arrays/optional-changes.fa).
+
+`692c8a33d` · `e94862053`
+
+A direct argument inside the receiver of a structural change gets `EF030`. [A copy or a disjoint field](../../conformance/level-1/arrays/copies-and-disjoint-arguments.fa) remains usable. [Optional receivers](../../conformance/level-1/field-facts/narrowed-receivers.fa) retain their presence after a change to the contents.

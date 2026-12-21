@@ -293,7 +293,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 
 ### Scope of level 1
 
-The [level plan](tasks/Implement%20language%20level%201.md) groups the tests by feature. Three boundaries follow from the receiver or the kind of call.
+Three decisions define which calls, membership tests and numbers belong to level 1.
 
 - **Direct calls** include named arguments and defaults. Evaluate written arguments once in source order, then missing defaults in parameter order, then the preconditions. A default can use earlier parameters. A supplied argument skips its default. Calls through function values and user methods come with level 2.
 - **Membership** uses the right operand. Ranges, `Fields` and arrays belong to level 1. `score is in passing` reads a range. `score is 0..60` matches a pattern. [Writing `in` before a literal range](../packages/checker/tests/cases/ranges/membership.fa) gives `W-RNG-1`. Sets and map keys follow their collections at level 2. Pools and columnars follow at level 7. A string search uses `includes`.

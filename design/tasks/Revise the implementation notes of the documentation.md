@@ -9,7 +9,11 @@ ids: []
 
 # Revise the implementation notes of the documentation
 
-Many `:::implementation` sections describe the compiler before the rebuild. Review each page as its [language level](../compiler-architecture.md#language-levels) reaches the active engines.
+Review each `:::implementation` section as its [language level](../compiler-architecture.md#language-levels) reaches the active engines.
+
+## Progress
+
+The [level 1 review](Review%20the%20level%201%20implementation%20notes.md) covers single-file programs and the two active engines. Continue with module boundaries, name lookup and function values when [level 2](Implement%20language%20level%202.md) adds them.
 
 ## Acceptance
 

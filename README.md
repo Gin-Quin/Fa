@@ -19,7 +19,9 @@ function loadScore = (): Integer throws ApiError requires session: Session => {
 
 The compiler is being rebuilt from a clean base, one language level at a time. Each step lands with its tests before the next one starts. The [compiler architecture](design/compiler-architecture.md) describes the pipeline and where the rebuild stands.
 
-Level 0 runs on the interpreter and on Bun. [Level 1](design/tasks/Implement%20language%20level%201.md) is in progress. Try a standalone file with `cargo run -p fa -- run hello.fa`. The documentation covers the full language design, including features still to come. The [compiler journal](design/journal.md) records the rebuild. The previous implementation remains in the history up to `bdd0f5c22`.
+[Level 0](design/tasks/Run%20the%20conformance%20programs%20of%20level%200%20on%20every%20engine.md) and [level 1](design/tasks/Implement%20language%20level%201.md) run on the reference interpreter and on Bun. [Level 2](design/tasks/Implement%20language%20level%202.md) starts with modules spanning several files. The documentation covers the full language design, including features still to come.
+
+Try a [single-file program](conformance/level-1/field-facts/report.fa) with `cargo run -p fa -- run conformance/level-1/field-facts/report.fa`. The [compiler journal](design/journal.md) records the rebuild. The previous implementation remains in the history up to `bdd0f5c22`.
 
 ## Built for AI agents
 
@@ -157,16 +159,16 @@ just test
 
 ## Browsing tasks
 
-Start with the [level 1 plan](design/tasks/Implement%20language%20level%201.md) for the order of work. Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
+Start with the [level 2 plan](design/tasks/Implement%20language%20level%202.md). Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
 
 | Find | Command |
 | --- | --- |
 | Ready work in priority order | `just tasks list --status todo` |
-| Integration notes with commits and review cases | `just tasks read --tag integration --status todo` |
-| Open level 1 work | `just tasks list --tag level-1 --status todo --status blocked --status backlog` |
+| Completed integrations and review cases | `just tasks read --tag integration --status done` |
+| Open level 2 work | `just tasks list --tag level-2 --status todo --status blocked --status backlog` |
 | Every task | `just tasks list` |
 
-In Obsidian, open the repository root as a vault and open [tasks.base](design/tasks.base). **Next** shows ready work. **Level 1** groups open tasks by status. **Blocked** shows prerequisites. **Table** includes completed work. **By tag** groups by the first tag. The optional [Kanban Base](https://community.obsidian.md/plugins/kanban-base) plugin lets you change a task’s status by dragging its card on **Board**.
+In Obsidian, open the repository root as a vault and open [tasks.base](design/tasks.base). **Next** shows ready work. **Level 2** groups open tasks by status. **Blocked** shows prerequisites. **Table** includes completed work. **By tag** groups by the first tag. The optional [Kanban Base](https://community.obsidian.md/plugins/kanban-base) plugin lets you change a task’s status by dragging its card on **Board**.
 
 Use the [frontmatter and CLI conventions](AGENTS.md#task-notes) when editing notes. Reserve `todo` for ready work. Keep unscheduled work in `backlog` and use `blocked` for an identified obstacle. When a change reaches `main`, record the result and verification in the [journal](design/journal.md), mark the task `done` and review its dependents.
 

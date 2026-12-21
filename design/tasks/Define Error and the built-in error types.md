@@ -22,3 +22,7 @@ Implement [the `Error` type](../../documentation/values/errors.md#the-error-type
 `aaf7e18af`
 
 [Root tags and payloads](../../conformance/level-1/errors/built-in-errors-have-data-and-distinct-tags.fa) share the ordinary error path. Narrowing, partial handling, a propagated message on stderr and exit status 1 agree on both engines.
+
+`dae078c8c` · `ff96cc8e6`
+
+An [error alternative](../../conformance/level-1/errors/errors-belong-in-throws.fa) belongs in `throws` for both written and inferred results. When only the right operand can fail, the checker points to `x = try f()`. A [fallible assignment](../../conformance/level-1/errors/try-on-an-assignment.fa) can place `try` before the whole statement.

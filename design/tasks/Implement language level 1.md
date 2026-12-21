@@ -1,5 +1,5 @@
 ---
-status: blocked
+status: done
 priority: P2
 milestone: alpha
 area: Compiler
@@ -39,75 +39,35 @@ depends-on:
 
 # Implement language level 1
 
-Level 1 is in progress. This note tracks the **close of the level**. Each linked task owns its status, direct prerequisites and acceptance criteria. The [journal](../journal.md) records what reached `main`.
+**Completed on 21 December 2026** · [Verification at `c6ef092b6`](../journal.md#level-1-complete) · [Scope](../checker.md#scope-of-level-1)
+
+Single-file programs run on the reference interpreter and on Bun with both JavaScript outputs. The [report example](../../conformance/level-1/field-facts/report.fa) combines a contract, a default argument, optional fields, array updates, UTF-8, large integers and a percentage.
 
 ```sh
-just tasks list --tag level-1 --status todo
-just tasks list --tag level-1 --status blocked
-just tasks read --tag integration --priority P1
+cargo run -p fa -- compiler interpret conformance/level-1/field-facts/report.fa
+cargo run -p fa -- run conformance/level-1/field-facts/report.fa
 ```
 
-## Integration order
+## Implementation by feature
 
-All five review branches are integrated. The links below retain the original commit references, review cases and integration results.
+The [checker design](../checker.md#5-level-1) covers the original work, including assertions, optionals, tuples and exhaustive matches. The notes below record individual integrations, their commits and the cases that exercise them.
 
-| Slice | Review | Boundary to check |
-| --- | --- | --- |
-| 18b2 | [Integrate array writes](Integrate%20array%20writes.md) | The 21 December index already contained the patch |
-| 15b2 | [Integrate catch handlers](Integrate%20catch%20handlers.md) | A handler and an array literal can share a destination |
-| 6c3 | [Integrate numeric constants and float methods](Integrate%20numeric%20constants%20and%20float%20methods.md) | Member lookup also handles array length |
-| 20a | [Integrate array operations in the IR and engines](Integrate%20array%20operations%20in%20the%20IR%20and%20engines.md) | Copies, memory accounting and shared IR operations |
-| 22a | [Integrate UTF-16 strings in the IR and engines](Integrate%20UTF-16%20strings%20in%20the%20IR%20and%20engines.md) | String and array lengths share an operation |
-
-The [contracts draft](Reconcile%20the%20contracts%20documentation%20with%20the%20checker.md) can be reviewed independently of the compiler integrations.
-
-## Slices
-
-| Slice | Work | First example or question |
-| --- | --- | --- |
-| 15b3 | [Define Error and the built-in error types](Define%20Error%20and%20the%20built-in%20error%20types.md) | Narrow an error and print its payload |
-| 16 | [Handle failing integer operations and conversions](Handle%20failing%20integer%20operations%20and%20conversions.md) | Catch division by an unknown divisor |
-| 18b3 | [Handle unproven array indices and get](Handle%20unproven%20array%20indices%20and%20get.md) | An uncertain read can throw or return an optional |
-| 19 | [Iterate over arrays with for](Iterate%20over%20arrays%20with%20for.md) | Write through a mutable loop variable |
-| 20b | [Check and lower array methods](Check%20and%20lower%20array%20methods.md) | Track the length after insertion and removal |
-| 20b | [Loop over optional values with while let](Loop%20over%20optional%20values%20with%20while%20let.md) | Stop at the first `none` |
-| 21 | [Support Range values](Support%20Range%20values.md) | Pass an open interval to a function |
-| 20b | [Check and lower array slices](Check%20and%20lower%20array%20slices.md) | Mutate a slice independently of its source |
-| 22b | [Check string indexing and iteration](Check%20string%20indexing%20and%20iteration.md) | Visit a surrogate pair in one iteration |
-| 22c | [Support string slices](Support%20string%20slices.md) | Cut and rejoin a surrogate pair |
-| 23 | [Implement Fields and flag membership](Implement%20Fields%20and%20flag%20membership.md) | Test one flag in a set |
-| 24 | [Implement inline arrays](Implement%20inline%20arrays.md) | A failed push preserves every item |
-| 25 | [Support exact 64-bit and 128-bit integers](Support%20exact%2064-bit%20and%20128-bit%20integers.md) | Convert an explicit `Int64` to `Integer` on JavaScript |
-| 26 | [Run test blocks with fa test](Run%20test%20blocks%20with%20fa%20test.md) | Run a failing assertion in a test file |
-| 5b | [Resolve jumps and Never calls in operands](Resolve%20jumps%20and%20Never%20calls%20in%20operands.md) | What happens after `value ?? return`? |
-| Driver | [Distinguish release and development overflow checks](Distinguish%20release%20and%20development%20overflow%20checks.md) | Compare a possible overflow under both policies |
-
-## Scope decisions
-
-The [checker design](../checker.md#scope-of-level-1) records the level and the first example for each family.
-
-| Implementation | Decision |
+| Area | Task records |
 | --- | --- |
-| [Array membership](Check%20membership%20in%20arrays.md) | [Scope of `is in`](Decide%20the%20scope%20of%20is%20in.md) |
-| [Named arguments and defaults](Check%20named%20arguments%20and%20defaults%20on%20direct%20calls.md) | [Direct calls](Decide%20the%20level%20for%20default%20arguments.md) |
-| [BigInt](Implement%20arbitrary%20precision%20integers.md) and [Percentage](Implement%20percentages.md) | [Number types](Decide%20when%20to%20support%20BigInt%20and%20Percentage.md) |
-| [Numeric members](Complete%20built-in%20numeric%20operations.md) | [Built-in members](../checker.md#526-built-in-members) |
+| Integers | [Types and bounds](Check%20and%20lower%20sized%20and%20ranged%20integers.md) · [JavaScript widths](Write%20integers%20narrower%20than%20Int53%20in%20JavaScript.md) · [64 and 128 bits](Support%20exact%2064-bit%20and%20128-bit%20integers.md) · [constant expressions](Use%20constant%20integer%20bounds%20and%20tuple%20positions.md) · [literal and disjoint ranges](Check%20integer%20literal%20types%20and%20disjoint%20ranges.md) |
+| Arithmetic | [Constants and floats](Integrate%20numeric%20constants%20and%20float%20methods.md) · [conversions and failures](Handle%20failing%20integer%20operations%20and%20conversions.md) · [numeric operations](Complete%20built-in%20numeric%20operations.md) · [overflow policy](Distinguish%20release%20and%20development%20overflow%20checks.md) |
+| Other numbers | [Scope](Decide%20when%20to%20support%20BigInt%20and%20Percentage.md) · [BigInt](Implement%20arbitrary%20precision%20integers.md) · [Percentage](Implement%20percentages.md) |
+| Objects and matches | [Object alternatives](Distinguish%20anonymous%20object%20alternatives.md) · [literal members and bindings](Check%20literal%20members%20and%20pattern%20bindings.md) · [field proofs](Narrow%20local%20field%20paths.md) · [enumerations](Enumerate%20and%20parse%20enumeration%20members.md) · [flag sets](Implement%20Fields%20and%20flag%20membership.md) |
+| Calls and control flow | [Argument rules](Decide%20the%20level%20for%20default%20arguments.md) · [named arguments and defaults](Check%20named%20arguments%20and%20defaults%20on%20direct%20calls.md) · [contracts](Reconcile%20the%20contracts%20documentation%20with%20the%20checker.md) · [jumps and Never](Resolve%20jumps%20and%20Never%20calls%20in%20operands.md) · [while let](Loop%20over%20optional%20values%20with%20while%20let.md) |
+| Errors | [Handlers](Integrate%20catch%20handlers.md) · [Error and its payloads](Define%20Error%20and%20the%20built-in%20error%20types.md) |
+| Iteration and membership | [Ranges](Support%20Range%20values.md) · [array loops](Iterate%20over%20arrays%20with%20for.md) · [membership rules](Decide%20the%20scope%20of%20is%20in.md) · [array membership](Check%20membership%20in%20arrays.md) |
+| Array access | [Writes](Integrate%20array%20writes.md) · [bounds and get](Handle%20unproven%20array%20indices%20and%20get.md) · [slices](Check%20and%20lower%20array%20slices.md) · [inline storage](Implement%20inline%20arrays.md) · [growing arrays](Implement%20growing%20arrays.md) |
+| Collection operations | [IR and engines](Integrate%20array%20operations%20in%20the%20IR%20and%20engines.md) · [methods](Check%20and%20lower%20array%20methods.md) · [construction and search](Construct%20and%20search%20arrays%20and%20strings.md) · [ordering and sums](Order%20and%20sum%20arrays%20without%20callbacks.md) |
+| Text and bytes | [UTF-16](Integrate%20UTF-16%20strings%20in%20the%20IR%20and%20engines.md) · [indexing and iteration](Check%20string%20indexing%20and%20iteration.md) · [slices](Support%20string%20slices.md) · [transformations](Transform%20UTF-16%20strings.md) · [Bytes and UTF-8](Implement%20Bytes%20and%20UTF-8%20conversion.md) |
+| Tools and records | [Standalone tests](Run%20test%20blocks%20with%20fa%20test.md) · [implementation notes](Review%20the%20level%201%20implementation%20notes.md) |
 
-## Integrated through a8acd0c91
+## Verification
 
-| Slices | What runs on both engines | Design |
-| --- | --- | --- |
-| 1, 2, 3, 3b–3g | Sized integers, bounds, flow facts, assertions, contracts and saved tests | [Facts and contracts](../checker.md#6-facts-and-contracts) |
-| 4, 5, 5b | Range loops, `do`, loop results and functions returning `Never` | [Loops](../checker.md#510-for-over-a-range) and [Never](../checker.md#513-never) |
-| 6a, 6b, 6c1, 6c2, 7 | Float arithmetic, `Float32`, proven integer division, remainder and power | [Numbers](../checker.md#512-integer-division-remainder-and-power) |
-| 8a–8d, 10c | Optionals, narrowing, contracts, `??` and `?.` | [Optionals](../checker.md#515-optionals) |
-| 9a–9c, 10a–10b, 11a–11b | Structural objects, defaults, readonly fields, spreads, updates and tuples | [Objects](../checker.md#518-types-and-objects) and [tuples](../checker.md#519-tuples) |
-| 12a–12c, 13a–13d, 14a–14b, 17a–17b | Patterns, exhaustive matches, literal types, unions, tagged alternatives and enumerations | [Patterns](../checker.md#517-when) and [unions](../checker.md#520-unions) |
-| 15a, 15b1 | Failure handling in the IR, declared errors, `throw` and `try` in Fa | [Errors](../checker.md#525-errors) |
-| 18a, 18b1 | Array literals, length, proven reads, equality and printing | [Arrays](../checker.md#524-arrays) |
-
-## Closing the level
-
-1. For each slice, start with a failing case and [review relevant legacy programs](../../conformance/README.md#admitting-a-legacy-program). Record decisions in the component design and keep later constructs behind `E-LEVEL-1`.
-2. Run the [component checks](../compiler-architecture.md#tests-by-component) and `just test` on the integrated tree. Compare the interpreter with both JavaScript styles on Bun. Review any changes to expected output.
-3. Link deferred scope to its destination, update [implementation notes](Revise%20the%20implementation%20notes%20of%20the%20documentation.md) and record the integrated result in the [journal](../journal.md). Open [level 2](Implement%20language%20level%202.md) once every level 1 test passes on every active engine.
+- [Fa programs](../../conformance/level-1/) cover diagnostic locations, standard output, standard error and exit status. [IR programs](../../conformance/ir/level-1/) exercise the engines independently.
+- Run the [component checks](../compiler-architecture.md#tests-by-component) and `just test` from the root. Use `just tasks list --tag level-1 --status done` for the complete task history.
+- [Level 2](Implement%20language%20level%202.md) adds multi-file programs and function values. [Level 3](Implement%20language%20level%203.md) adds references and effects. [Level 4](Implement%20language%20level%204.md) adds native execution.

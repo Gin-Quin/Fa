@@ -53,10 +53,10 @@ views:
       note.ids: 105
   - type: table
     rowHeight: medium
-    name: Level 1
+    name: Level 2
     filters:
       and:
-        - tags.contains("level-1")
+        - tags.contains("level-2")
         - status != "done"
         - status != "abandoned"
     groupBy:

@@ -619,6 +619,7 @@ impl<'tree> Checker<'tree> {
 			return self.enumeration_integer(&body.facts, value, id, integer, span);
 		}
 		match (destination, value.value_type()) {
+			(Type::Integer(integer), _) => self.integer_conversion(body, integer, value, span),
 			(float, source) if float.is_float() && source.is_number() => {
 				Some(value.into_float(float).at(span))
 			}

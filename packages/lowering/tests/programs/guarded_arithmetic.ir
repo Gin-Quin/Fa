@@ -1,0 +1,47 @@
+file "guarded_arithmetic.fa"
+entry %entry
+
+function divide(value: Int53, by: Int53): Int53 throws .DivisionByZero {
+	local %0: Boolean = not_equal(by, 0)
+	local %1: Int53
+	if %0 {
+		%1 = by
+	} else {
+		local %2: .DivisionByZero = tag(.DivisionByZero)
+		throw %2
+	}
+	local %3: Int53 = floor_divide(value, %1)
+	return %3
+}
+
+function narrow(value: Int53): Int8 throws .ArithmeticError({ message: String }) {
+	local %0: Boolean = less_or_equal(-128, value)
+	if %0 {
+		%0 = less_or_equal(value, 127)
+	}
+	local %1: Int53
+	if %0 {
+		%1 = value
+	} else {
+		local %2: String = to_text(value)
+		local %3: String = concatenate(%2, " doesn't fit in Int8")
+		local %4: { message: String } = record(%3)
+		local %5: .ArithmeticError({ message: String }) = tag(.ArithmeticError, %4)
+		throw %5
+	}
+	local %6: Int8 = %1
+	return %6
+}
+
+function proven(value: Integer<1, 127>): Int8 {
+	local %0: Int53 = floor_divide(32, value)
+	local %1: Int8 = %0
+	return %1
+}
+
+function %entry(): Void throws .ArithmeticError({ message: String }) | .DivisionByZero {
+	local %0: Int53 = call divide(10, 3)
+	local %1: Int8 = call narrow(1)
+	local %2: Int8 = call proven(4)
+	call console.log(%0, %1, %2)
+}

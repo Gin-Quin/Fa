@@ -1,0 +1,4 @@
+function divide = (value: Integer, by: Integer): Integer throws DivisionByZero => try value // by
+function narrow = (value: Integer): Int8 throws ArithmeticError => try Int8(value)
+function proven = (value: Integer<min = 1, max = 127>): Int8 => Int8(32 // value)
+console.log(try divide(10, 3), try narrow(1), proven(4))

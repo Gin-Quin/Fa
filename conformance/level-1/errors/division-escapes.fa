@@ -1,0 +1,4 @@
+function reciprocal = (value: Integer): Integer throws DivisionByZero => try 1 // value
+console.log(try reciprocal(0))
+-- exit: 1
+-- stderr: error: DivisionByZero

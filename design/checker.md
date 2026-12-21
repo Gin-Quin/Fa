@@ -562,14 +562,18 @@ The documentation is [arithmetic](../documentation/operations/arithmetic.md#divi
 - **Operators.** Accept the three rows and `//=`, `%%=`, `**=` on the integers of [section 5.1](#51-sized-and-ranged-integers). Keep the grouping of the parser, including right association for powers.
 - **Proof.** Use the condition of a `where` with the right operand as its argument. No new fact is needed.
 - **Impossible.** If the true outcome is never reached, give `E-NUM-12` for both a zero divisor and a negative exponent.
-- **Unproved.** Give one `E-ERR-3` at the operand, naming `DivisionByZero` or `ArithmeticError` and showing a test that would prove the fact.
+- **Unproved.** An unhandled failure gives `E-ERR-3` at the operand. The [ordinary error rules](#525-errors) apply to `try` and `catch`.
 - **Overflow.** A bound beyond `i128` lies outside every type. A result always outside gets `E-NUM-10` or, for the JavaScript bound alone, `E-NUM-19`. Only a possible overflow needs `or stop`. It uses the ordinary integer overflow stop.
 - **IR.** [`floor_divide`, `floor_remainder` and `power`](intermediate-representation.md#25-values) promise a valid right operand. The validator checks constants and the interpreter verifies the promise at run time, with status 70 on failure.
 - **Engines.** Both compute exactly within the target bounds. On JavaScript use `Math.floor` on the quotient, adjust a nonzero remainder of the wrong sign by adding the divisor once, and compute powers by multiplication. Turn both forms of zero into `0`.
 
 **Known limits.** `if d < 0 or d > 0` does not prove `d != 0`: a remembered condition is matched as written ([section 5.9](#59-a-test-that-the-facts-remember)), and this `or` is not written as the negation of an equality. Each side alone proves it through the interval. In code that is never reached the proof is still asked, as for a value that does not fit ([section 5.2](#52-facts-in-branches)): only a `where` is taken as proved there.
 
-**Still missing.** Handling or propagating errors (slices 15 and 16), the methods of integers, `BigInt` and percentages. For floats and `/`, see [section 5.14](#514-floats).
+**Runtime checks (16, 2026-12-21).** The checker holds an uncertain right operand once. A successful comparison returns it for the operation. The other branch throws `DivisionByZero` for `//` and `%%` or `ArithmeticError` for a negative exponent. Interval analysis excludes zero divisors and considers only nonnegative exponents. An overflow in the successful operation can still stop the program.
+
+**Integer conversions.** A conversion to a range that contains the input uses a store. Disjoint ranges give `E-NUM-10`. For an overlap, only the uncertain lower and upper bounds are tested, and the conversion keeps their intersection. The failure constructs the message with the original input. The [lowered example](../packages/lowering/tests/programs/guarded_arithmetic.ir) contains all three operations, including the direct store after a proof.
+
+For floats and `/`, see [section 5.14](#514-floats).
 
 ### 5.13 `Never`
 

@@ -1,0 +1,10 @@
+function missing = (value: Integer): Int8 => Int8(value) -- error: E-ERR-3
+function wrong = (value: Integer): Int8 => {
+	return try Int8(value) -- error: E-ERR-4
+}
+function impossible = (value: Integer<min = 128>): Int8 => Int8(value) -- error: E-NUM-10
+function alsoImpossible = (value: Integer<max = -1>): UInt8 => UInt8(value) -- error: E-NUM-10
+function fits = (value: Integer<min = 0, max = 127>): Int8 => try Int8(value) -- warning: W-ERR-1
+let bad = Int8(true) -- error: E-NUM-16
+let chooseRounding = Integer(1.0) -- error: E-NUM-16
+function neverZero = (value: Integer<min = 1>): Integer => try 1 // value -- warning: W-ERR-1

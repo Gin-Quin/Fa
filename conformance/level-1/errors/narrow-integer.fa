@@ -1,0 +1,20 @@
+function input = (value: Integer): Integer => {
+	console.log(value)
+	value
+}
+function narrow = (value: Integer): Int8 throws ArithmeticError => try Int8(input(value))
+function show = (value: Integer): String => "{narrow(value)}" catch error => error.message
+console.log(show(127), show(128), show(-128), show(-129))
+-- prints: 127
+-- prints: 128
+-- prints: -128
+-- prints: -129
+-- prints: 127 128 doesn't fit in Int8 -128 -129 doesn't fit in Int8
+function positive = (value: Integer): UInt8 => {
+	if 0 <= value <= 255 {
+		return UInt8(value)
+	}
+	0
+}
+console.log(positive(-1), positive(15), Int8(-2), UInt16(65535))
+-- prints: 0 15 -2 65535

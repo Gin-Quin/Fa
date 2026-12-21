@@ -5,8 +5,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	ArithmeticOperator, Expression, ExpressionKind, IntegerBase, IntegerType, Kind, Overflow,
-	Target, Type,
+	ArithmeticOperator, ComparisonOperator, Expression, ExpressionKind, IntegerBase, IntegerType,
+	Kind, Overflow, Target, TemplatePart, Type,
 };
 use crate::codes;
 use crate::facts::{Condition, Origin, Proof, Side};
@@ -196,62 +196,150 @@ impl<'tree> Checker<'tree> {
 		text.map_or("This value".to_string(), |text| format!("`{text}`"))
 	}
 
-	/// The right operand must meet the precondition of its operation.
-	fn prove_operand(
+	/// A possible failure guards the right operand. The ordinary lowering of a
+	/// binary operation still evaluates the left first, even if the guard throws.
+	fn checked_operand(
 		&mut self,
-		body: &Body,
+		body: &mut Body<'tree>,
 		operator: ArithmeticOperator,
-		right: &Value,
-	) -> Option<()> {
+		right: Value,
+	) -> Option<Value> {
 		let zero = Side::within(Interval::exact(0));
-		let (condition, role, invalid, error, test) = match operator {
+		let (condition, role, invalid, error, comparison) = match operator {
 			ArithmeticOperator::FloorDivide | ArithmeticOperator::FloorRemainder => (
 				Condition::Not(Box::new(Condition::equal(right.side(), zero))),
 				"divisor",
 				"zero",
 				"DivisionByZero",
-				"!= 0",
+				ComparisonOperator::NotEqual,
 			),
 			ArithmeticOperator::Power => (
 				Condition::at_most(zero, right.side(), 0),
 				"exponent",
 				"negative",
 				"ArithmeticError",
-				">= 0",
+				ComparisonOperator::GreaterOrEqual,
 			),
-			_ => return Some(()),
+			_ => return Some(right),
 		};
 		let span = right.span();
 		match body.facts.prove_condition(&condition) {
-			Proof::Always => return Some(()),
-			Proof::Never => self.error(
-				codes::INVALID_OPERAND,
-				format!("This {role} is always {invalid}: the operation can never give a result"),
-				span,
-			),
-			Proof::Unknown => {
-				let advice = match right.expression.kind {
-					ExpressionKind::Local(local) => {
-						format!(
-							"test it first, like `if {} {test}`",
-							body.local(local)?.name
-						)
-					}
-					_ => format!(
-						"name it with `let {role} = …` and test it first, like `if {role} {test}`"
-					),
-				};
+			Proof::Always => return Some(right),
+			Proof::Never => {
 				self.error(
-					codes::UNHANDLED_ERROR,
+					codes::INVALID_OPERAND,
 					format!(
-						"{} can be {invalid}, and nothing handles the `{error}` that it would throw: {advice}",
-						self.subject(span)
+						"This {role} is always {invalid}: the operation can never give a result"
 					),
 					span,
 				);
+				return None;
 			}
+			Proof::Unknown => {}
 		}
-		None
+		let power = operator == ArithmeticOperator::Power;
+		let mut interval = right.side().interval;
+		let fields = if power {
+			interval.minimum = 0;
+			vec![Value::new(
+				ExpressionKind::String("negative exponent".to_owned()),
+				Type::String,
+				span,
+			)]
+		} else {
+			Vec::new()
+		};
+		let failure = self.operation_failure(body, operator.symbol(), error, fields, span)?;
+		let mut guarded = self.held(body, right, span, |checker, body, local| {
+			let value = checker.local_value(body, local, span)?;
+			let value_type = value.value_type();
+			let zero = Value::integer(0, Type::Integer(checker.integer()), span);
+			let valid = checker.compared(vec![value.clone(), zero], &[comparison], span)?;
+			Some(Value::choice(valid, value, failure, value_type, span))
+		})?;
+		guarded.interval = Some(interval);
+		Some(guarded)
+	}
+
+	/// An explicit integer conversion has a checked path when only some inputs fit.
+	pub fn integer_conversion(
+		&mut self,
+		body: &mut Body<'tree>,
+		destination: IntegerType,
+		value: Value,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let value_type = Type::Integer(destination);
+		let name = self.type_name(value_type);
+		let value = self.present(value, &name)?;
+		if !matches!(value.value_type(), Type::Integer(_)) {
+			let advice = if value.value_type().is_float() {
+				"choose how to round it with `round`, `floor`, `ceil` or `truncate`"
+			} else {
+				"expected an integer"
+			};
+			self.error(
+				codes::CONVERSION_TOO_NARROW,
+				format!(
+					"Cannot convert {} to `{name}`: {advice}",
+					self.describe(value.value_type())
+				),
+				value.span(),
+			);
+			return None;
+		}
+		let source = value.side().interval;
+		let range = Interval::of(destination);
+		let origin = value.origin;
+		let checked = match intervals::verdict(source, range) {
+			Verdict::Impossible(_) => value,
+			Verdict::Certain(_) => {
+				self.error(
+					codes::CERTAIN_OVERFLOW,
+					format!("This value never fits in `{name}`"),
+					span,
+				);
+				return None;
+			}
+			Verdict::Possible => self.held(body, value, span, |checker, body, local| {
+				let value = checker.local_value(body, local, span)?;
+				let source_type = value.value_type();
+				let mut values = Vec::new();
+				if source.minimum < range.minimum {
+					values.push(Value::integer(range.minimum, value_type, span));
+				}
+				values.push(value.clone());
+				if source.maximum > range.maximum {
+					values.push(Value::integer(range.maximum, value_type, span));
+				}
+				let operators = vec![ComparisonOperator::LessOrEqual; values.len() - 1];
+				let fits = checker.compared(values, &operators, span)?;
+				let message = Value::new(
+					ExpressionKind::Template(vec![
+						TemplatePart::Expression(value.expression.clone()),
+						TemplatePart::Text(format!(" doesn't fit in {name}")),
+					]),
+					Type::String,
+					span,
+				);
+				let failure = checker.operation_failure(
+					body,
+					&name,
+					"ArithmeticError",
+					vec![message],
+					span,
+				)?;
+				Some(Value::choice(fits, value, failure, source_type, span))
+			})?,
+		};
+		let interval = Interval {
+			minimum: source.minimum.max(range.minimum),
+			maximum: source.maximum.min(range.maximum),
+		};
+		let kind = ExpressionKind::ToInteger(Box::new(checked.expression));
+		let mut result = Value::new(kind, value_type, span).with(Some(interval), checked.effects);
+		result.origin = origin;
+		Some(result)
 	}
 
 	pub fn mixed_numbers(&mut self, left: &Value, symbol: &str, right: &Value) {
@@ -297,7 +385,7 @@ impl<'tree> Checker<'tree> {
 	/// `left operator right`, on two numbers or, for `+`, on two strings.
 	pub fn binary(
 		&mut self,
-		body: &Body<'tree>,
+		body: &mut Body<'tree>,
 		operator: ArithmeticOperator,
 		left: Value,
 		right: Value,
@@ -309,7 +397,7 @@ impl<'tree> Checker<'tree> {
 		let mut left = self.adapted(left, right.value_type())?;
 		let mut right = self.adapted(right, left.value_type())?;
 		let span = SourceSpan::new(left.span().start, right.span().end);
-		let effects = left.effects.then(right.effects);
+		let mut effects = left.effects.then(right.effects);
 		let (left_type, right_type) = (left.value_type(), right.value_type());
 		let (value_type, overflow, interval, origin) = match (left_type, right_type, operator) {
 			(Type::String, Type::String, Add) => {
@@ -344,6 +432,8 @@ impl<'tree> Checker<'tree> {
 				(float, Overflow::Impossible, None, None)
 			}
 			(Type::Integer(_), Type::Integer(_), _) => {
+				right = self.checked_operand(body, operator, right)?;
+				effects = left.effects.then(right.effects);
 				let (destination, overflow, interval, origin) =
 					self.integer_arithmetic(body, operator, &left, &right, wants, span)?;
 				(Type::Integer(destination), overflow, Some(interval), origin)
@@ -378,7 +468,6 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 		span: SourceSpan,
 	) -> Option<(IntegerType, Overflow, Interval, Option<Origin>)> {
-		self.prove_operand(body, operator, right)?;
 		let operands = [&left.expression, &right.expression];
 		let destination = self.destination(wants, &operands, span)?;
 		let exact = intervals::arithmetic(operator, left.side().interval, right.side().interval);

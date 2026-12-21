@@ -4,7 +4,7 @@
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Field, LocalId, TaggedId, Type};
+use crate::checked::{ExpressionKind, Field, LocalId, ObjectPart, TaggedId, Type};
 use crate::codes;
 use crate::facts::Facts;
 use crate::scopes::{Body, Cover, LocalKind, gather};
@@ -78,6 +78,29 @@ impl<'tree> Checker<'tree> {
 		Some(errors)
 	}
 
+	/// A failing path of a built-in operation. The operation has already evaluated
+	/// its inputs. Only the failure path constructs the error and its data.
+	pub fn operation_failure(
+		&mut self,
+		body: &mut Body<'tree>,
+		operation: &str,
+		error: &str,
+		fields: Vec<Value>,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let id = self.builtin_error(error)?;
+		self.fails(body, Type::Tagged(id), Some(operation), span)?;
+		let data = self.types.tagged(id).data.map(|value_type| {
+			let parts = fields
+				.into_iter()
+				.enumerate()
+				.map(|(position, field)| ObjectPart::Value(position, field.expression))
+				.collect();
+			Value::new(ExpressionKind::Object(parts), value_type, span)
+		});
+		Some(Value::tag(id, data, span).thrown(span))
+	}
+
 	/// The type written after `throws`: errors only.
 	pub fn declared_errors(&mut self, index: usize) -> Option<Type> {
 		let errors = self.written_type(index, false)?;
@@ -111,9 +134,7 @@ impl<'tree> Checker<'tree> {
 		}
 		self.fails(body, errors, None, span)?;
 		body.facts.never_reached();
-		let effects = error.effects.then(Effects::effect(false, false));
-		let kind = ExpressionKind::Throw(Box::new(error.expression));
-		Some(Value::new(kind, Type::Never, span).with(None, effects))
+		Some(error.thrown(span))
 	}
 
 	/// Collect failures only while checking the operand, even when checking fails.
@@ -316,5 +337,30 @@ impl<'tree> Checker<'tree> {
 		};
 		self.error(codes::ERROR_NEVER_LEAVES, message, self.span(written));
 		None
+	}
+}
+
+impl Value {
+	fn thrown(self, span: SourceSpan) -> Self {
+		let effects = self.effects.then(Effects::effect(false, false));
+		let kind = ExpressionKind::Throw(Box::new(self.expression));
+		Value::new(kind, Type::Never, span).with(None, effects)
+	}
+
+	/// The two paths of an operation. Their type is determined by the operation.
+	pub fn choice(
+		condition: Self,
+		yes: Self,
+		no: Self,
+		value_type: Type,
+		span: SourceSpan,
+	) -> Self {
+		let effects = condition.effects.then(yes.effects.either(no.effects));
+		let kind = ExpressionKind::If {
+			condition: Box::new(condition.expression),
+			then_block: yes.into_block().block,
+			else_block: Some(no.into_block().block),
+		};
+		Value::new(kind, value_type, span).with(None, effects)
 	}
 }

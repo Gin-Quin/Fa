@@ -1,0 +1,24 @@
+function operand = (label: String, value: Integer): Integer => {
+	console.log(label)
+	value
+}
+function divide = (left: Integer, right: Integer): Integer throws DivisionByZero =>
+	try operand("left", left) // operand("right", right)
+function remainder = (left: Integer, right: Integer): Integer throws DivisionByZero =>
+	try left %% right
+function power = (value: Integer, exponent: Integer): Integer throws ArithmeticError =>
+	try value ** exponent
+console.log(divide(10, 0) catch error => { console.log(error)
+	-1 })
+-- prints: left
+-- prints: right
+-- prints: DivisionByZero
+-- prints: -1
+console.log(try divide(7, -3), try remainder(7, -3), remainder(7, 0) catch error => 99)
+-- prints: left
+-- prints: right
+-- prints: -3 -2 99
+console.log(try power(2, 4), power(2, -1) catch error => { console.log(error.message)
+	0 })
+-- prints: negative exponent
+-- prints: 16 0

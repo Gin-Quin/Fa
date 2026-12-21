@@ -75,6 +75,8 @@ pub struct Local {
 	pub name: String,
 	/// A pattern binds a place for the duration of its branch.
 	pub is_binding: bool,
+	/// An array loop binding names a place in this root for the whole round.
+	pub item_of: Option<LocalId>,
 	pub value_type: Type,
 }
 

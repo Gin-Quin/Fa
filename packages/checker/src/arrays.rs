@@ -80,11 +80,12 @@ impl<'tree> Checker<'tree> {
 	pub fn array_item(
 		&mut self,
 		body: &mut Body<'tree>,
-		array: Value,
+		mut array: Value,
 		id: ArrayId,
 		index: usize,
 		span: SourceSpan,
 	) -> Option<Value> {
+		body.iterated_length(&mut array);
 		let wants = Wants::Type(Type::Integer(self.integer()));
 		let index = self.operand(body, index, wants)?;
 		if index.side().interval.maximum >= 0 {

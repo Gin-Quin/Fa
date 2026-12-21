@@ -333,13 +333,9 @@ impl Builder<'_> {
 		destination: Option<Destination>,
 	) -> Option<Operand> {
 		for statement in &block.statements {
-			// A branch binding reads the matched place directly unless the branch
-			// can change it. Then the ordinary declaration saves its initial value.
 			if let checked::Statement::Declare { local, value } = statement
-				&& self.source[local.0 as usize].is_binding
-				&& !order::depends_on(value, &|subject| order::block_writes(block, subject))
+				&& let Some(place) = self.bound_place(block, *local, value)
 			{
-				let place = self.place(value);
 				self.bindings.insert(*local, place);
 			} else {
 				self.statement(statement);
@@ -353,6 +349,32 @@ impl Builder<'_> {
 				None
 			}
 		}
+	}
+
+	/// A loop binding always names the indexed place, including through a
+	/// narrowed array. A branch binding instead saves a copy before a write.
+	fn bound_place(
+		&mut self,
+		block: &checked::Block,
+		local: checked::LocalId,
+		value: &Expression,
+	) -> Option<Place> {
+		let binding = &self.source[local.0 as usize];
+		if binding.item_of.is_some() {
+			let ExpressionKind::Index { array, index } = &value.kind else {
+				unreachable!("an array loop binding names an item")
+			};
+			let mut place = self.place(array);
+			self.index(&mut place, index);
+			return Some(place);
+		}
+		if binding.is_binding
+			&& !order::depends_on(value, &|subject| {
+				order::block_writes(block, &self.same_root(subject))
+			}) {
+			return Some(self.place(value));
+		}
+		None
 	}
 
 	fn statement(&mut self, statement: &checked::Statement) {
@@ -656,12 +678,18 @@ impl Builder<'_> {
 		})
 	}
 
+	/// A write through an item can change a read of its array and vice versa.
+	fn same_root(&self, local: checked::LocalId) -> impl Fn(checked::LocalId) -> bool + '_ {
+		let root = |id: checked::LocalId| self.source[id.0 as usize].item_of.unwrap_or(id);
+		move |other| root(local) == root(other)
+	}
+
 	fn preserve(
 		&mut self,
 		expression: &Expression,
-		written: impl Fn(checked::LocalId) -> bool,
+		written: impl Fn(&dyn Fn(checked::LocalId) -> bool) -> bool,
 	) -> Operand {
-		if order::depends_on(expression, &written) {
+		if order::depends_on(expression, &|local| written(&self.same_root(local))) {
 			return self.expression(expression, Destination::Temporary);
 		}
 		self.operand(expression)

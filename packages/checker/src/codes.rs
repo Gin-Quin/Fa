@@ -78,8 +78,12 @@ pub const IF_WITHOUT_ELSE: &str = "E-IF-1";
 /// A branch without a value where the `if` gives one.
 pub const BRANCH_WITHOUT_VALUE: &str = "E-IF-3";
 
+/// A `for` source without elements.
+pub const NOT_ITERABLE: &str = "E-LOOP-1";
 /// A second binding on a range.
 pub const RANGE_INDEX: &str = "E-LOOP-3";
+/// A write that can invalidate iteration.
+pub const ITERATION_WRITE: &str = "E-LOOP-4";
 /// A range without a starting value in a `for`.
 pub const MISSING_START: &str = "E-RNG-3";
 /// A `for` or a `while` used as a value.

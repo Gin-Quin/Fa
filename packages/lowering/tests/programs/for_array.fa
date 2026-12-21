@@ -1,0 +1,5 @@
+mutable scores = [1, 2]
+for score, index in scores {
+	score += 1
+	console.log(scores[index])
+}

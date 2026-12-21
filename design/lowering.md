@@ -221,6 +221,8 @@ A function that returns nothing and the entry end without `return`.
 
 A `break` or a `continue` in the condition of a `while` or the bounds of a `for` belongs to the surrounding loop.
 
+**[A `for` over an array](../packages/lowering/tests/programs/for_array.ir).** The checker supplies the counter and a binding to the indexed place. This binding always follows the item. The operand order check compares root locals, so a later write through the item preserves an earlier read of the array and vice versa.
+
 **A `for` over a range.** Lower the start into the counter, a temporary when the name is omitted. Read the end once, [saving a local](../packages/lowering/tests/programs/for_exclusive.ir) if the body can assign it. The loop is the one of a `while`: it tests `i < end`, or `i <= end` for `..=`, before each round.
 
 The counter advances at the end of the body, when the body completes ([section 5.10](checker.md#510-for-over-a-range)), and before each [`continue`](../packages/lowering/tests/programs/for_jumps.ir). The same statements are written at each of these places, so that the IR needs no jump forward and a `for` costs what the `while` written by hand costs. Decided by Fable on 2026-12-20: a second loop that runs the body once, which a `continue` leaves to reach one increment, wraps every body and shows in the JavaScript as `while (true) { …; break }`.

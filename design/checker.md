@@ -149,7 +149,9 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `EF020` | A type after `throws` that is not errors only. | Documented |
 | `E-IF-1` | An `if` used as a value without `else`. | Documented |
 | `E-IF-3` | A branch without a value where the other one has one. | Documented |
+| `E-LOOP-1` | `for` over a value that cannot be iterated. | Documented |
 | `E-LOOP-3` | A second name in a `for` over a range. A range has no index. | Decided |
+| `E-LOOP-4` | A write can change the structure of the array being iterated. | Documented |
 | `E-LOOP-6` | A `for` or a `while` used as a value. | Documented |
 | `E-LOOP-7` | `break` with a value in a `for` or a `while`. | Documented |
 | `E-LOOP-10` | `while let` on a source whose type excludes either a present value or `none`. | Documented |
@@ -492,11 +494,11 @@ The design is [section 6.5](#65-loops). The documentation is [`for`](../document
 - **The passes.** The variable is the counter. Join the end of the body and every `continue` before advancing it. The usual loop facts keep `low <= i` and the test gives `i < high`, enough to prove a callee's `where`. A write to `high` leaves the counter below the value read on entry. The new value needs its own proof.
 - **The statement.** Keep the `for` intact until lowering. It gives no value. A range without an end completes only through a `break`, as for `loop`.
 - **The increment.** Lower to one loop, the one of a `while` on the counter. The counter advances at the end of the body and before each `continue`. A bounded increment needs no check. Leave after the last included value, even at the maximum. An open range uses the ordinary integer overflow stop at the range.
-- **Refusals.** A missing start gets `E-RNG-3`, a second name `E-LOOP-3`. Other iterables, destructuring, parallel and compile-time loops and ranges as values get `E-LEVEL-1`.
+- **Refusals.** A missing start gets `E-RNG-3`, a second name `E-LOOP-3`. Iterables other than ranges and arrays, destructuring, parallel and compile-time loops and ranges as values get `E-LEVEL-1`.
 - **An empty range.** Check the body as code never reached. There is no written condition to warn about.
 - **Rehearsals.** Walk the same code as on the last pass, silently.
 
-**Still missing.** Iteration over collections, strings and iterators, patterns, range values, slicing and `is in`.
+**Still missing.** Iteration over collections other than [arrays](#524-arrays), strings and iterators, patterns, range values, slicing and `is in`.
 
 ### 5.11 `do` blocks and `loop` as a value
 
@@ -510,7 +512,8 @@ The documentation is [`do`](../documentation/control-flow/do.md), [`loop` as an 
 | `let x = do { let a = 1 }`, `let y = do { }` | `E-DO-1`: a value is wanted where the block gives none. |
 | `loop { … }` used as a value | Its type joins the values of its `break`s as an `if` joins its branches. Each value is checked against the expected type when there is one. Otherwise a literal adapts to the others and the union must be valid ([section 5.20](#520-unions)). Its interval is the join of their intervals. |
 | `break value` | Gives the value of the innermost `loop`. Without a value in a `loop` used as a value: `E-LOOP-11`. With a value in a `for` or a `while`: `E-LOOP-7`. In a `loop` used as a statement: `W-LOOP-1`, the value is computed, then dropped. |
-| `for` or `while` used as a value | `E-LOOP-6`: they may run zero times. |
+| `for` or `while` used as a value | `E-LOOP-4` | A write can change the structure of the array being iterated. | Documented |
+| `E-LOOP-6`: they may run zero times. |
 | A `loop` used as a value without any `break` | It never completes, like an `if` whose two branches leave: `Checker::completing` refuses it where a value is needed, with `E-LEVEL-1` (“a value that never exists (`Never`)”), which [section 5.13](#513-never) keeps. |
 | The first statement after one that never completes by its kind | `W-DO-2`, once per block, “This code never runs”. Nothing when the statement before it has an error, and nothing in a rehearsal. Code that only the facts never reach (after `if false`, after an `assert` that always fails) gets `W-BOOL-1` on its cause instead. |
 
@@ -1186,13 +1189,17 @@ The language specifies [arrays](../documentation/collections/arrays.md) and [ran
 
 **Item assignment. Decided by Fable on 2026-12-20.** An item is a place. `scores[1] = 95`, `scores[index] += 1`, `points[index].x = 4`, `pairs[index][0] = 1` and `points[index] .= { … }` use the same path as a field assignment. A path can mix field positions and indices at any depth. The target is checked as a read, including both bounds at each index. A `let` or parameter gives `E-DECL-4` and a readonly field on the path gives `E-OBJ-10`. Evaluate the array and each index once, in order, before the value. A computed or mutable index is held in an unnamed local for the read and every write. Assigning an item writes no length fact.
 
+**[Array iteration](../documentation/control-flow/loops.md#loop-variables-are-references).** A `for` reads its array once and uses the counter of [section 5.10](#510-for-over-a-range) from zero to the length, exclusive. An optional second name binds the immutable counter. The body can index the source with that name even when its length is unknown. A call or literal goes into an unnamed local. A place keeps its root, fields and indices, with computed and mutable indices saved before the loop.
+
+The first name binds the indexed place. Writes require a mutable source with no readonly field along the path. Writing an item through its index invalidates any facts about a binding that may name that item. Each loop protects the collection and its ancestors against replacement, including through an outer loop binding. Distinct fields and distinct constant indices are disjoint. Potentially equal indices overlap. Effects through other reference aliases and functions follow at level 3.
+
 **Counting from the end. Decided by Fable on 2026-12-20.** When the interval is below zero, the checked index is `items.length + index`. A nonlocal array is held once as for `when`. The usual addition keeps an exact offset. For a varying negative offset, its maximum bounds the difference between the sum and the length. The same two bounds apply to the sum, for reads and assignments alike. Thus `items[-1]` needs at least one item, gives `CL060` on an empty array and stays unproven for an unknown length. An unknown sign stays unproven.
 
 **Empty arrays. Decided by Fable on 2026-12-20.** Without context, `[]` has type `Array<Never>`. Every item type accepts `Never`, so the usual join gives `[[1, 2], []]` the type `Array<Array<Integer>>` and `if flag { [1] } else { [] }` the type `Array<Integer>`. Equality works in either order. An argument, a written result and a typed field default supply their expected type as before.
 
 **Decided while building it.** Like `none`, an array whose item type remains unknown cannot give a type to a name, an inferred field or a tuple item. This gives `CL001` even inside another array. An inferred function result also needs a concrete item type, although a function can infer `None`. Until reference checking, replacing an array during evaluation of an item assignment so that its length has another identity gives `E-LEVEL-1`. The proof at the target no longer covers the store.
 
-**Limits. Decided by Fable on 2026-12-20.** A field or item read has only its type's range. An optional or union local names its alternative position, even when narrowed. Each length read there starts afresh. Neither a nested literal nor a guard on `box.items.length` proves `box.items[0] = 2`, `pair[0][index] = 1` or `grid[row][column] = value`. These writes and the same reads keep `E-LEVEL-1` until operations can throw (row 16, then 18b3), when `try box.items[0] = 2` can handle the missing proof. For a read, bind the array once with `let items = box.items` or `let row = grid[0]`, then test its length before indexing. `get`, slices, methods, direct iteration, destructuring, `from` and other collections keep their later-level refusals.
+**Limits. Decided by Fable on 2026-12-20.** A field or item read has only its type's range. An optional or union local names its alternative position, even when narrowed. Each length read there starts afresh. Neither a nested literal nor a guard on `box.items.length` proves `box.items[0] = 2`, `pair[0][index] = 1` or `grid[row][column] = value`. These writes and the same reads keep `E-LEVEL-1` until operations can throw (row 16, then 18b3), when `try box.items[0] = 2` can handle the missing proof. For a read, bind the array once with `let items = box.items` or `let row = grid[0]`, then test its length before indexing. `get`, slices, methods, destructuring, `from` and other collections keep their later-level refusals.
 
 `length` is a [built-in member](#526-built-in-members) of an array, found in the same table as the methods of a float.
 

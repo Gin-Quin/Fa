@@ -1,4 +1,3 @@
-for item in [1, 2] { } -- error: E-LEVEL-1
 for (a, b) in 0..3 { } -- error: E-LEVEL-1
 for parallel i in 0..3 { } -- error: E-LEVEL-1
 @for i in 0..3 { } -- error: E-LEVEL-1

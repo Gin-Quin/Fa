@@ -1,0 +1,18 @@
+mutable numbers = [5, -1, 200, 7]
+for number, index in numbers {
+	if number < 0 { continue }
+	if number > 100 { break }
+	number += index + 10
+	console.log(number, numbers[index])
+	numbers[index] += 1
+	console.log(number)
+}
+console.log(numbers)
+
+let empty: Array<Integer> = []
+for empty {
+	console.log("empty")
+}
+-- prints: 15 15
+-- prints: 16
+-- prints: [16, -1, 200, 7]

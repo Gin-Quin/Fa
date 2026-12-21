@@ -6,12 +6,13 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	ArithmeticOperator, Block, Body as CheckedBody, Expression, ExpressionKind, FieldPath,
-	IntegerBase, LocalId, Range, Statement, TaggedId, Type,
+	ArithmeticOperator, Block, Body as CheckedBody, Expression, ExpressionKind, FieldPath, LocalId,
+	Statement, TaggedId, Type,
 };
 use crate::codes;
 use crate::facts::{Condition, Facts, Origin, Side};
 use crate::intervals::Interval;
+use crate::iteration::Counter;
 use crate::scopes::{Body, BreakValue, Jumps, LocalKind, Rehearsal, ReturnRule, gather};
 use crate::syntax::{self, View, later};
 use crate::values::{BlockValue, ConditionOf, Effects, Value, Wants, Way};
@@ -327,16 +328,8 @@ enum Repetition<'counter> {
 	For(&'counter Counter),
 }
 
-/// The counter of a `for` and its range, read before the loop.
-struct Counter {
-	local: LocalId,
-	range: Box<Range>,
-	end: Option<Side>,
-	effects: Effects,
-}
-
 /// The condition of a loop, if any, its body, and the join of the values of its `break`s.
-type Pass = (Option<LoopTest>, BlockValue, Option<Way>);
+type Pass = (Option<Box<LoopTest>>, BlockValue, Option<Way>);
 
 struct LoopTest {
 	value: Value,
@@ -359,7 +352,7 @@ fn while_statement<'tree>(
 	);
 	body.close_scope();
 	let (condition, block, _) = pass?;
-	let LoopTest { value, binding } = condition?;
+	let LoopTest { value, binding } = *condition?;
 	let effects = value.effects.then(AN_EFFECT);
 	let statement = Statement::While {
 		binding,
@@ -372,76 +365,45 @@ fn while_statement<'tree>(
 fn for_statement<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
-	range: syntax::ForRange,
+	source: syntax::For,
 ) -> Checked {
 	body.open_scope();
-	let result = counter(checker, body, &range).and_then(|counter| {
-		let (_, block, _) = repeat(checker, body, &Repetition::For(&counter), range.body)?;
-		// like a `loop`, a range without an end completes only through a `break`
-		let completes = counter.range.end.is_some() || block.effects.breaks;
-		let statement = Statement::For {
-			local: counter.local,
-			range: counter.range,
-			body_completes: block.effects.completes,
-			body: block.block,
-		};
-		Some((
-			statement,
-			counter.effects.then(Effects::effect(false, completes)),
-		))
+	let result = checker.count(body, &source).and_then(|mut count| {
+		let depth = body.iterations.len();
+		body.iterations.extend(count.iteration.take());
+		let pass = repeat(checker, body, &Repetition::For(&count.counter), source.body);
+		body.iterations.truncate(depth);
+		let (_, block, _) = pass?;
+		Some(finish_count(count, block))
 	});
 	body.close_scope();
 	result
 }
 
-/// Both bounds are read before the counter is declared, outside the loop's passes.
-fn counter<'tree>(
-	checker: &mut Checker<'tree>,
-	body: &mut Body<'tree>,
-	range: &syntax::ForRange,
-) -> Option<Counter> {
-	let Some(start) = range.start else {
-		checker.error(
-			codes::MISSING_START,
-			"This range has no start: a `for` counts up from its start",
-			range.span,
-		);
-		return None;
-	};
-	if let Some(index) = range.index {
-		checker.error(
-			codes::RANGE_INDEX,
-			"A range has no index: remove the second name",
-			index.span(),
-		);
-		return None;
+fn finish_count(
+	count: Box<crate::iteration::Count>,
+	mut block: BlockValue,
+) -> (Statement, Effects) {
+	let counter = count.counter;
+	let mut prefix = count.prefix;
+	if let Some(binding) = count.binding {
+		block.block.statements.insert(0, binding);
 	}
-	let integer = Type::Integer(IntegerBase::Integer.whole(checker.target));
-	let start = checker.operand(body, start, Wants::Type(integer));
-	let end = match range.end {
-		Some(end) => Some(checker.operand(body, end, Wants::Type(integer))?),
-		None => None,
+	// Like a `loop`, a range without an end completes only through a `break`.
+	let completes = counter.range.end.is_some() || block.effects.breaks;
+	let span = counter.range.span;
+	let statement = Statement::For {
+		local: counter.local,
+		range: counter.range,
+		body_completes: block.effects.completes,
+		body: block.block,
 	};
-	let start = start?;
-	let local = match range.name {
-		Some(name) => checker.declare(body, name, LocalKind::Let, Some(integer))?,
-		None => body.temporary(range.span, integer)?,
-	};
-	body.facts
-		.declare(local, Interval::bounds(checker.target), start.side(), false);
-	Some(Counter {
-		local,
-		effects: start
-			.effects
-			.then(end.as_ref().map_or(Effects::NONE, |end| end.effects)),
-		end: end.as_ref().map(Value::side),
-		range: Box::new(Range {
-			start: start.expression,
-			end: end.map(|end| end.expression),
-			inclusive: range.inclusive,
-			span: range.span,
-		}),
-	})
+	let effects = counter.effects.then(Effects::effect(false, completes));
+	if prefix.is_empty() {
+		return (statement, effects);
+	}
+	prefix.push(statement);
+	(statement_block(prefix, span), effects)
 }
 
 /// A `loop` used as a statement, which drops its value. It nests like a `while`, one level for
@@ -532,14 +494,16 @@ impl Repetition<'_> {
 		&self,
 		checker: &mut Checker<'tree>,
 		body: &mut Body<'tree>,
-	) -> Option<(Option<LoopTest>, Facts)> {
+	) -> Option<(Option<Box<LoopTest>>, Facts)> {
 		let (condition, enter, exit) = match self {
 			Self::While(None, index) => {
 				let (condition, enter, exit) = checker.condition(body, *index, ConditionOf::While);
 				(
-					condition.map(|value| LoopTest {
-						value,
-						binding: None,
+					condition.map(|value| {
+						Box::new(LoopTest {
+							value,
+							binding: None,
+						})
 					}),
 					enter,
 					exit,
@@ -570,10 +534,10 @@ impl Repetition<'_> {
 					);
 				}
 				(
-					Some(LoopTest {
+					Some(Box::new(LoopTest {
 						value,
 						binding: Some(local),
-					}),
+					})),
 					enter,
 					exit,
 				)
@@ -848,6 +812,7 @@ fn assign_value<'tree>(
 		value_type,
 		..
 	} = place?;
+	checker.check_write(body, local, &path, checker.span(target))?;
 	// A field or item write leaves the root facts intact.
 	if path.is_empty() {
 		// A union position determines which patterns are possible. A failed store
@@ -898,6 +863,7 @@ fn update<'tree>(
 				let step = checker.writable_field(Type::Object(object), *position, value.span())?;
 				let mut path = place.path.clone();
 				path.push(step);
+				checker.check_write(body, place.local, &path, value.span())?;
 				Some(path)
 			})
 			.collect();

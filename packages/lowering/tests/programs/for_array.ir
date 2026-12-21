@@ -1,0 +1,18 @@
+file "for_array.fa"
+entry %entry
+
+function %entry(): Void {
+	local scores: Array<Int53> = array(1, 2)
+	local index: Int53 = 0
+	local %0: Int53 = length(scores)
+	loop @0 {
+		local %1: Boolean = less(index, %0)
+		local %2: Boolean = not(%1)
+		if %2 {
+			break @0
+		}
+		scores[index] = add(scores[index], 1) or stop "Integer" at 3:2
+		call console.log(scores[index])
+		index = add(index, 1)
+	}
+}

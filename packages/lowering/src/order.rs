@@ -3,7 +3,7 @@
 
 use fa_checker::checked::{Block, Expression, ExpressionKind, LocalId, Statement, TemplatePart};
 
-pub(super) fn writes(expression: &Expression, local: LocalId) -> bool {
+pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -> bool {
 	use ExpressionKind::*;
 	let changes = |value: &Expression| writes(value, local);
 	match &expression.kind {
@@ -63,14 +63,14 @@ pub(super) fn depends_on(expression: &Expression, written: &impl Fn(LocalId) -> 
 	}
 }
 
-pub(super) fn block_writes(block: &Block, local: LocalId) -> bool {
+pub(super) fn block_writes(block: &Block, local: &dyn Fn(LocalId) -> bool) -> bool {
 	use Statement::*;
 	block.statements.iter().any(|statement| match statement {
 		Assign {
 			local: target,
 			value,
 			..
-		} => *target == local || writes(value, local),
+		} => local(*target) || writes(value, local),
 		Declare { value, .. }
 		| Expression(value)
 		| Return(Some(value))

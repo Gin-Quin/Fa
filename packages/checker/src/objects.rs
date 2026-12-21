@@ -598,6 +598,17 @@ impl<'tree> Checker<'tree> {
 		expression: &mut Expression,
 		declarations: &mut Vec<Statement>,
 	) -> Option<FieldPath> {
+		self.place_path(body, expression, declarations, true)
+	}
+
+	/// Read and write paths must both keep each index fixed for the duration of a use.
+	pub fn place_path(
+		&mut self,
+		body: &mut Body<'tree>,
+		expression: &mut Expression,
+		declarations: &mut Vec<Statement>,
+		writing: bool,
+	) -> Option<FieldPath> {
 		match &mut expression.kind {
 			ExpressionKind::Local(_) => Some(Vec::new()),
 			ExpressionKind::Length(_) => {
@@ -605,7 +616,7 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 			ExpressionKind::Index { array, index } => {
-				let mut path = self.writable_path(body, array, declarations)?;
+				let mut path = self.place_path(body, array, declarations, writing)?;
 				// The read of a compound assignment and every write of an update share this index.
 				let stable = match index.kind {
 					ExpressionKind::Integer(_) => true,
@@ -625,8 +636,12 @@ impl<'tree> Checker<'tree> {
 				Some(path)
 			}
 			ExpressionKind::Field { object, field } => {
-				let mut path = self.writable_path(body, object, declarations)?;
-				path.push(self.writable_field(object.value_type, *field, expression.span)?);
+				let mut path = self.place_path(body, object, declarations, writing)?;
+				path.push(if writing {
+					self.writable_field(object.value_type, *field, expression.span)?
+				} else {
+					PathStep::Field(object.value_type, *field)
+				});
 				Some(path)
 			}
 			_ => None,

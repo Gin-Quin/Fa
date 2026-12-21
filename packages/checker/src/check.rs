@@ -624,11 +624,13 @@ pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<Chec
 			     name,
 			     value_type,
 			     kind,
+			     item_of,
 			     ..
 			 }| {
 				Some(Local {
 					name: name.to_string(),
 					is_binding: kind == LocalKind::Binding,
+					item_of,
 					value_type: value_type?,
 				})
 			},

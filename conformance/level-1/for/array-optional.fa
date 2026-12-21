@@ -1,0 +1,22 @@
+mutable numbers: Array<Integer?> = [none, 3, 5]
+for item, index in numbers {
+	if item is none { continue }
+	console.log(item + 1)
+	numbers[index] = none
+	console.log(item ?? 0)
+}
+console.log(numbers)
+-- prints: 4
+-- prints: 0
+-- prints: 6
+-- prints: 0
+-- prints: [none, none, none]
+
+mutable optional: Array<Integer>? = [2, 4]
+if optional is not none {
+	for value in optional {
+		value *= 2
+	}
+}
+console.log(optional)
+-- prints: [4, 8]

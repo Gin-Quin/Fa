@@ -1,0 +1,19 @@
+mutable board = { rows = [[1, 2], [3, 4]], name = "board" }
+for row, index in board.rows {
+	for cell, column in row {
+		cell += 1
+		console.log(index, column, cell)
+	}
+	board.name = "updated"
+}
+console.log(board.rows, board.name)
+
+mutable players = [{ name = "John", score = 10 }, { name = "Jane", score = 12 }]
+for player in players { player.score += 1 }
+console.log(players[0].score, players[1].score)
+-- prints: 0 0 2
+-- prints: 0 1 3
+-- prints: 1 0 4
+-- prints: 1 1 5
+-- prints: [[2, 3], [4, 5]] updated
+-- prints: 11 13

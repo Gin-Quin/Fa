@@ -1,0 +1,26 @@
+mutable rows = [[1, 2], [3, 4]]
+mutable index = 0
+for item in rows[do {
+	console.log("select")
+	index
+}] {
+	index = 1
+	item += 10
+}
+console.log(rows)
+
+mutable values = [1]
+for item in values {
+	console.log(item, do {
+		values[0] = 7
+		item
+	})
+	console.log(values, do {
+		item = 8
+		values
+	})
+}
+-- prints: select
+-- prints: [[11, 12], [3, 4]]
+-- prints: 1 7
+-- prints: [7] [8]

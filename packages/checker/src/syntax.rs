@@ -43,14 +43,37 @@ impl Step {
 	}
 }
 
-pub struct ForRange {
+pub struct For {
 	pub name: Option<Name>,
 	pub index: Option<Name>,
+	pub iterable: usize,
+	pub body: usize,
+}
+
+pub struct Range {
 	pub start: Option<usize>,
 	pub end: Option<usize>,
 	pub inclusive: bool,
 	pub span: SourceSpan,
-	pub body: usize,
+}
+
+/// The syntax shared by a literal range loop, a slice and a range value.
+pub fn range(tree: &TypedSyntaxTree, index: usize) -> Option<Range> {
+	let index = ungrouped(tree, index);
+	let Node::Range {
+		start,
+		end,
+		inclusive,
+	} = node(tree, index)
+	else {
+		return None;
+	};
+	Some(Range {
+		start: *start,
+		end: *end,
+		inclusive: *inclusive,
+		span: span(tree, index),
+	})
 }
 
 pub enum View<'tree> {
@@ -152,7 +175,7 @@ pub enum View<'tree> {
 		operator: Option<CompoundOperator>,
 		value: usize,
 	},
-	For(ForRange),
+	For(For),
 	While {
 		binding: Option<Name>,
 		condition: usize,
@@ -408,27 +431,15 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			iterable,
 			body,
 		} => {
-			let iterable = ungrouped(tree, *iterable);
-			let Node::Range {
-				start,
-				end,
-				inclusive,
-			} = node(tree, iterable)
-			else {
-				return View::Later(later("a `for` over something other than a range", 1), None);
-			};
 			let name = match pattern.map(|pattern| node(tree, pattern)) {
 				None => None,
 				Some(Node::Identifier { name }) => Some(*name),
 				_ => return View::Later(later("a destructuring `for`", 2), None),
 			};
-			View::For(ForRange {
+			View::For(For {
 				name,
 				index: *index,
-				start: *start,
-				end: *end,
-				inclusive: *inclusive,
-				span: span(tree, iterable),
+				iterable: *iterable,
 				body: *body,
 			})
 		}

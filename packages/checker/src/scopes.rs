@@ -8,6 +8,7 @@ use fa_parser::SourceSpan;
 use crate::checked::{LocalId, Type};
 use crate::facts::{Condition, Facts, LoopFacts, Side};
 use crate::intervals::Interval;
+use crate::iteration::Iteration;
 use crate::values::{Wants, Way};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +27,7 @@ pub struct LocalState<'tree> {
 	/// `None` when the value has an error: its uses then report nothing more.
 	pub value_type: Option<Type>,
 	pub is_read: bool,
+	pub item_of: Option<LocalId>,
 	/// A value of the outermost scope of the top level is a module value, which is never
 	/// reported as unused.
 	pub is_module_value: bool,
@@ -126,6 +128,8 @@ pub struct Body<'tree> {
 	pub return_rule: ReturnRule,
 	/// The jumps of the innermost loop body.
 	pub jumps: Option<Jumps>,
+	/// Array places whose structure must stay fixed until their loops end.
+	pub iterations: Vec<Iteration>,
 	/// The first `return` without a value, for a function whose result is inferred.
 	pub bare_return: Option<SourceSpan>,
 	/// The errors that may leave the body: those written after `throws`, `Never` for a block
@@ -159,6 +163,7 @@ impl<'tree> Body<'tree> {
 			offsets: OffsetRule::Checked,
 			return_rule,
 			jumps: None,
+			iterations: Vec::new(),
 			bare_return: None,
 			declared_errors: None,
 			errors: Type::Never,
@@ -218,6 +223,7 @@ impl<'tree> Body<'tree> {
 			kind,
 			value_type,
 			is_read: false,
+			item_of: None,
 			is_module_value: self.return_rule == ReturnRule::TopLevel && self.is_outermost_scope(),
 		});
 		if let Some(scope) = self.scopes.last_mut() {

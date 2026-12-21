@@ -1,0 +1,22 @@
+let scores = [1, 2]
+for score in scores {
+	score += 1 -- error: E-DECL-3
+}
+
+mutable points = [{ x = 1 }]
+for point, index in points {
+	index = 2 -- error: E-DECL-3
+	points = [] -- error: E-LOOP-4
+	point.x += 1
+}
+
+for number in [1, 2] {
+	number = 3 -- error: E-DECL-3
+}
+for value in 3 { } -- error: E-LOOP-1
+
+type Group = { readonly members: Array<Integer> }
+mutable group = Group { members = [1] }
+for member in group.members {
+	member += 1 -- error: E-DECL-3
+}

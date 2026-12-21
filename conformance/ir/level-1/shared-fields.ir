@@ -1,0 +1,19 @@
+-- prints: 2 3
+-- prints: 6 9
+-- prints: 4 2
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: { count: Int53, name: String } = record(2, "X")
+	local y: { name: String, count: Int53 } = record("Y", 3)
+	local a: A.Left(= { count: Int53, name: String }) | B.Right(= { name: String, count: Int53 }) = tag(A.Left, x)
+	local b: A.Left(= { count: Int53, name: String }) | B.Right(= { name: String, count: Int53 }) = tag(B.Right, y)
+	call console.log(a[A.Left|B.Right].count, b[A.Left|B.Right].count)
+	a[A.Left|B.Right].count = multiply(a[A.Left|B.Right].count, 3)
+	b[A.Left|B.Right].count = multiply(b[A.Left|B.Right].count, 3)
+	call console.log(a[A.Left|B.Right].count, b[A.Left|B.Right].count)
+	local saved: A.Left(= { count: Int53, name: String }) | B.Right(= { name: String, count: Int53 }) = a
+	saved[A.Left|B.Right].count = 4
+	call console.log(saved[A.Left|B.Right].count, x.count)
+}

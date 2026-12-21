@@ -844,10 +844,30 @@ impl<'run> Frame<'run, '_> {
 		let mut value_type = &self.function.locals[local].value_type;
 		for step in &place.path {
 			let (shape, selected) = step.resolve(value_type).expect("validated path");
-			let record = self.aggregate(value, shape.value_type)?;
-			let index = match step {
-				PathStep::Position(position) => position - shape.offset,
-				PathStep::Index(operand) => self.array_index(operand, record.len(), false)?,
+			let (record, index) = match step {
+				PathStep::Shared { tags, name } => {
+					let Kind::Tagged(tag) = value.kind() else {
+						return Err(self.outside(value, value_type));
+					};
+					if !tags.iter().any(|allowed| allowed == tag) {
+						return Err(self.outside(value, value_type));
+					}
+					let carrier = value_type.tagged(tag).expect("validated tag");
+					let data = &self.aggregate(value, carrier.value_type)?[0];
+					visit(0);
+					let (object, index) = value_type
+						.tagged_field(tag, name)
+						.expect("validated shared field");
+					(self.aggregate(data, object.value_type)?, index)
+				}
+				PathStep::Position(position) => (
+					self.aggregate(value, shape.value_type)?,
+					position - shape.offset,
+				),
+				PathStep::Index(operand) => {
+					let record = self.aggregate(value, shape.value_type)?;
+					(record, self.array_index(operand, record.len(), false)?)
+				}
 			};
 			visit(index);
 			value = &record[index];

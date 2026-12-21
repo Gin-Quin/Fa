@@ -306,6 +306,9 @@ impl Printer<'_> {
 		let mut text = self.name(place.local);
 		let selected = place.resolve(self.function, |record, step| match step {
 			PathStep::Position(position) => text.push_str(&record.step(position - record.offset)),
+			PathStep::Shared { tags, name } => {
+				text.push_str(&format!("[{}].{name}", tags.join("|")))
+			}
 			PathStep::Index(index) => text.push_str(&format!("[{}]", self.operand(index))),
 		});
 		if selected.is_none() && !place.path.is_empty() {

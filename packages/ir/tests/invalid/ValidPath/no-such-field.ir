@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+function main(): Void {
+	local row: { x: Int53 } = record(0)
+	local value: A.First({ x: Int53 }) | A.Second({ y: Int53 }) = tag(A.First, row)
+	call console.log(value[A.First|A.Second].x)
+}

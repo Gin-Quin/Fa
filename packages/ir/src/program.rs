@@ -423,6 +423,20 @@ impl Type {
 			.find(|record| record.kind() == Kind::Tagged(tag))
 	}
 
+	/// The position of a named field in an object carried by a tag.
+	pub fn tagged_field(&self, tag: &str, name: &str) -> Option<(Record<'_>, usize)> {
+		let Type::Tagged(member) = self.alternative(Kind::Tagged(tag))? else {
+			return None;
+		};
+		let data = member.data()?;
+		if data.kind() != Some(Kind::Object) {
+			return None;
+		}
+		let record = data.record()?;
+		let index = record.fields.iter().position(|field| field.name == name)?;
+		Some((record, index))
+	}
+
 	pub fn field_step(&self, position: usize) -> Option<(Record<'_>, usize)> {
 		self.records().find_map(|record| {
 			let index = position.checked_sub(record.offset)?;
@@ -614,6 +628,12 @@ impl Range {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PathStep {
 	Position(usize),
+	/// A field with the same type on every listed object payload. Narrowing
+	/// can exclude other alternatives of the enclosing union.
+	Shared {
+		tags: Vec<String>,
+		name: String,
+	},
 	Index(Operand),
 }
 
@@ -623,6 +643,21 @@ impl PathStep {
 			Self::Position(position) => {
 				let (record, index) = current.field_step(*position)?;
 				Some((record, &record.fields[index].value_type))
+			}
+			Self::Shared { tags, name } => {
+				let [first, _, ..] = tags.as_slice() else {
+					return None;
+				};
+				let (record, index) = current.tagged_field(first, name)?;
+				let selected = &record.fields[index].value_type;
+				for (position, tag) in tags.iter().enumerate().skip(1) {
+					let (other, field) = current.tagged_field(tag, name)?;
+					if tags[..position].contains(tag) || &other.fields[field].value_type != selected
+					{
+						return None;
+					}
+				}
+				Some((record, selected))
 			}
 			Self::Index(_) => current.array(),
 		}
@@ -649,7 +684,7 @@ impl Place {
 	pub fn indices(&self) -> impl Iterator<Item = &Operand> {
 		self.path.iter().filter_map(|step| match step {
 			PathStep::Index(index) => Some(index),
-			PathStep::Position(_) => None,
+			PathStep::Position(_) | PathStep::Shared { .. } => None,
 		})
 	}
 

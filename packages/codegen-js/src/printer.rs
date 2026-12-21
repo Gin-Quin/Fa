@@ -186,6 +186,11 @@ impl<'program> Printer<'program> {
 							text.push_str(&fa_ir::step(record.fields, position - record.offset));
 						}
 					}
+					fa_ir::PathStep::Shared { name, .. } => {
+						// Every participating tag carries an inline object.
+						text.push('.');
+						text.push_str(name);
+					}
 					fa_ir::PathStep::Index(index) => {
 						text.push('[');
 						match index {

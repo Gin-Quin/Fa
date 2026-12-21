@@ -128,10 +128,16 @@ pub(super) fn tokenize(text: &str) -> Vec<Token<'_>> {
 			scan_string(&mut characters);
 		} else if first.is_ascii_alphanumeric() || matches!(first, '_' | '%' | '-' | '.') {
 			// A place is one token, its steps into tuples included: `line.ends[1].x`.
+			let mut bracket = false;
 			while characters.as_str().starts_with(|character: char| {
-				character.is_ascii_alphanumeric() || matches!(character, '_' | '.' | '[' | ']')
+				character.is_ascii_alphanumeric()
+					|| matches!(character, '_' | '.' | '[' | ']')
+					|| (bracket && character == '|')
 			}) {
 				let next = characters.next();
+				if matches!(next, Some('[' | ']')) {
+					bracket = next == Some('[');
+				}
 				if next == Some('[') && characters.as_str().starts_with(['%', '-', '@']) {
 					characters.next();
 				}

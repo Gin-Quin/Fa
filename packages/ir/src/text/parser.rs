@@ -503,6 +503,29 @@ impl<'text> Parser<'text> {
 					.map_or(path.len(), |index| index + 1)
 			};
 			let (written, rest) = path.split_at(length);
+			if let Some(tags) = written
+				.strip_prefix('[')
+				.and_then(|text| text.strip_suffix(']'))
+				&& tags.contains('|')
+				&& let Some(field) = rest.strip_prefix('.')
+			{
+				let length = field.find(['.', '[']).unwrap_or(field.len());
+				let (name, rest) = field.split_at(length);
+				let step = PathStep::Shared {
+					tags: tags.split('|').map(str::to_owned).collect(),
+					name: name.to_owned(),
+				};
+				if let Some((_, selected)) = step.resolve(current) {
+					current = selected;
+				}
+				place.path.push(step);
+				token.position.column = token
+					.position
+					.column
+					.saturating_add((written.len() + length + 1) as u32);
+				path = rest;
+				continue;
+			}
 			let field = current.records().find_map(|record| {
 				let fields = record.fields;
 				(0..fields.len())

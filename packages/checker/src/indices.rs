@@ -142,6 +142,30 @@ impl<'tree> Checker<'tree> {
 			}
 			_ => {}
 		}
+		if body.cover.is_none() && bounds.proof() == Proof::Unknown {
+			let name = self
+				.tree
+				.source
+				.get(span.start..span.end)
+				.filter(|text| !text.contains('\n'))
+				.unwrap_or("index");
+			let source = length.span();
+			let items = self
+				.tree
+				.source
+				.get(source.start..source.end)
+				.filter(|text| !text.contains('\n'))
+				.unwrap_or("items");
+			let upper = if bounds.end_allowed { "<=" } else { "<" };
+			let guard = match (bounds.lower, bounds.upper) {
+				(Proof::Always, _) => format!("{name} {upper} {items}.length"),
+				(_, Proof::Always) => format!("-{items}.length <= {name}"),
+				_ => format!("-{items}.length <= {name} {upper} {items}.length"),
+			};
+			self.error(codes::UNHANDLED_ERROR,
+				format!("`{operation}` can fail with `IndexError`. Test the index with `if {guard}`, or use `try` or `catch`."), span);
+			return None;
+		}
 		self.held(body, index, span, |checker, body, local| {
 			let index = checker.local_value(body, local, span)?;
 			let position = checker.normalized(length.clone(), index.clone())?;

@@ -243,6 +243,15 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 
 ## 5. Level 1
 
+### Scope of level 1
+
+The [level plan](tasks/Implement%20language%20level%201.md) groups the tests by feature. Three boundaries follow from the receiver or the kind of call.
+
+- **Direct calls** include named arguments and defaults. Evaluate written arguments once in source order, then missing defaults in parameter order, then the preconditions. A default can use earlier parameters. A supplied argument skips its default. Calls through function values and user methods come with level 2.
+- **Membership** uses the right operand. Ranges, `Fields` and arrays belong to level 1. `score is in passing` reads a range. `score is 0..60` matches a pattern. [Writing `in` before a literal range](../packages/checker/tests/cases/ranges/membership.fa) gives `W-RNG-1`. Sets and map keys follow their collections at level 2. Pools and columnars follow at level 7. A string search uses `includes`.
+- **Numbers** include both arbitrary precision integers and percentages. `12n + BigInt(5)` must stay exact and `Integer(big)` checks the destination bounds. The percentage in `40.0 * 50%` represents a fraction and gives the float `20.0`. Adding `20% + 30%` gives a percentage. `Float(50%)` explicitly reads the fraction.
+
+
 Level 1 arrives in [slices](tasks/Implement%20language%20level%201.md). Each slice lifts refusals of section 2.2 and says here what it accepts, what the checked program gains and what the documentation left open.
 
 ### 5.1 Sized and ranged integers

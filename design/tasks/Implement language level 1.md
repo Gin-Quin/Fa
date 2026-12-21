@@ -17,6 +17,11 @@ depends-on:
   - "[[Decide the level for default arguments]]"
   - "[[Decide the scope of is in]]"
   - "[[Distinguish release and development overflow checks]]"
+  - "[[Check named arguments and defaults on direct calls]]"
+  - "[[Check membership in arrays]]"
+  - "[[Implement arbitrary precision integers]]"
+  - "[[Implement percentages]]"
+  - "[[Complete built-in numeric operations]]"
   - "[[Resolve jumps and Never calls in operands]]"
 ---
 
@@ -65,11 +70,16 @@ The [contracts draft](Reconcile%20the%20contracts%20documentation%20with%20the%2
 | 5b | [Resolve jumps and Never calls in operands](Resolve%20jumps%20and%20Never%20calls%20in%20operands.md) | What happens after `value ?? return`? |
 | Driver | [Distinguish release and development overflow checks](Distinguish%20release%20and%20development%20overflow%20checks.md) | Compare a possible overflow under both policies |
 
-## Questions to settle
+## Scope decisions
 
-- [Decide the scope of is in](Decide%20the%20scope%20of%20is%20in.md). Distinguish stored ranges, flags and collections.
-- [Decide the level for default arguments](Decide%20the%20level%20for%20default%20arguments.md). Agree on the evaluation order before checking a call.
-- [Decide when to support BigInt and Percentage](Decide%20when%20to%20support%20BigInt%20and%20Percentage.md) (27). Assign each type to a level separately.
+The [checker design](../checker.md#scope-of-level-1) records the level and the first example for each family.
+
+| Implementation | Decision |
+| --- | --- |
+| [Array membership](Check%20membership%20in%20arrays.md) | [Scope of `is in`](Decide%20the%20scope%20of%20is%20in.md) |
+| [Named arguments and defaults](Check%20named%20arguments%20and%20defaults%20on%20direct%20calls.md) | [Direct calls](Decide%20the%20level%20for%20default%20arguments.md) |
+| [BigInt](Implement%20arbitrary%20precision%20integers.md) and [Percentage](Implement%20percentages.md) | [Number types](Decide%20when%20to%20support%20BigInt%20and%20Percentage.md) |
+| [Numeric members](Complete%20built-in%20numeric%20operations.md) | [Built-in members](../checker.md#526-built-in-members) |
 
 ## Integrated through a8acd0c91
 

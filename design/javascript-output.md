@@ -283,7 +283,7 @@ function $overflow(exact, type, place) {
 
 When only arithmetic can stop the program at a source location, the printer puts the body of `$stop` directly in `$overflow`.
 
-An operation without `or stop` is written without a check: the proof that it fits is the checker's, and only the interpreter verifies it.
+An operation without an overflow suffix has a proof from the checker. The interpreter verifies the result. A module with rounded arithmetic also protects the operand assumptions of that proof.
 
 An operation with `or stop` checks the inclusive range of the place receiving the result, on declaration or assignment. The type name on the operation is for the message alone. For example, an addition into `Integer<0, 200>` can say `or stop "Score"`. The call is `$add(score, step, "Score", "main.fa:5:6", 0, 200)`.
 
@@ -322,9 +322,13 @@ The printer makes this choice separately for each operation. A program that only
 
 Decided by Fable on 2026-12-20.
 
-### 3.5 Refused integers
+### 3.5 Wide and release integers
 
-The generator accepts every integer type contained in `Int53`. It refuses a local, parameter, field, array item, error or result whose range extends past either bound, and any constant or enumeration member outside `Int53`, wherever it occurs.
+Explicit 64- and 128-bit integers use JavaScript `BigInt`. A literal gets the appropriate spelling at its destination. Mixed operations convert the number operand to a `BigInt`. A store, argument or result that changes representation uses `Number` or `BigInt`, also when projecting a field in a record or array. The generator refuses native `Integer` ranges and enumeration members outside `Int53`. A wide constant can occur directly in the IR.
+
+`or wrap` uses [modular arithmetic](intermediate-representation.md#25-values) with `BigInt` even for small destinations. This avoids losing low bits in a 32-bit product. `$wrapPower` reduces after each multiplication, so even a `UInt128` exponent needs at most 128 squarings. Only the final result converts back to a number for narrow destinations.
+
+`or round` uses binary64 arithmetic. The helper `$integer` allows finite results beyond the safe interval, checking bounds when a subsequent store or proof requires them. The generator adds these guards only in modules that can produce rounded integers. The [release arithmetic example](../packages/codegen-js/tests/programs/release-arithmetic.js) shows both operations.
 
 ### 3.6 Failures
 
@@ -433,7 +437,7 @@ A different root or prefix, a different absent value or a copy such as `{...user
 | Runs | Each program of the IR corpus (`conformance/ir/`) is generated, run with Bun, and compared with the output, the exit status and the standard error it announces |
 | Presentation off | The same runs with the direct translation only: both forms behave the same |
 | Limits (`tests/limits.rs`) | The `try` around the entry written only for a program that repeats, the rethrow of other errors by `$limit`, the folds and merges bounded in depth, and console calls of 256 arguments or with every byte of a string |
-| Refusals (`tests/refusals.rs`) | The locals, parameters, results and constants outside `Int53`, refused with their function and their name |
+| Refusals (`tests/refusals.rs`) | Native integer ranges and enumeration members outside `Int53`, and exact wide constants |
 
 ## 6. Decisions
 

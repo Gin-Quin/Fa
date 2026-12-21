@@ -7,18 +7,31 @@ pub enum Command {
 	Help,
 	Version,
 	Check(String),
-	Run(String),
-	Test(Vec<String>),
+	Run {
+		file: String,
+		overflow_checks: bool,
+	},
+	Test {
+		files: Vec<String>,
+		overflow_checks: bool,
+	},
 	Build {
 		file: String,
 		output: Option<String>,
+		overflow_checks: bool,
 	},
 	Format {
 		files: Vec<String>,
 		check: bool,
 	},
-	Intermediate(String),
-	Interpret(String),
+	Intermediate {
+		file: String,
+		overflow_checks: bool,
+	},
+	Interpret {
+		file: String,
+		overflow_checks: bool,
+	},
 }
 
 /// The commands, as `fa help` writes them.
@@ -40,6 +53,11 @@ Commands:
                                             list the files that are not formatted
   help                                      describe the commands
   version                                   write the version of fa
+
+Arithmetic:
+  --overflow-checks=true|false              stop on possible integer overflow (on by
+                                            default except for build; applies to
+                                            run, test, build and compiler commands)
 
 For the developers of the compiler:
   compiler ir <file.fa>                     write the intermediate representation of a file
@@ -78,6 +96,7 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 	let mut files = Vec::new();
 	let mut output = None;
 	let mut check = false;
+	let mut overflow_checks = None;
 	for argument in rest {
 		match argument.as_str() {
 			"--check" if name == "format" => check = true,
@@ -90,19 +109,42 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 				}
 				output = Some(option["--output=".len()..].to_owned());
 			}
+			option
+				if !matches!(name.as_str(), "format" | "check")
+					&& (option == "--overflow-checks"
+						|| option.starts_with("--overflow-checks=")) =>
+			{
+				if overflow_checks.is_some() {
+					return Err("`--overflow-checks` is given twice".to_owned());
+				}
+				overflow_checks = Some(match option {
+					"--overflow-checks=true" => true,
+					"--overflow-checks=false" => false,
+					_ => {
+						return Err(
+							"expected `--overflow-checks=true` or `--overflow-checks=false`"
+								.to_owned(),
+						);
+					}
+				});
+			}
 			option if option.starts_with('-') => {
 				return Err(format!("unknown option `{option}` for `fa {name}`"));
 			}
 			file => files.push(file.to_owned()),
 		}
 	}
+	let overflow_checks = overflow_checks.unwrap_or(name != "build");
 	if name == "test" {
 		if let Some(file) = files.iter().find(|file| !fa_driver::is_test_file(file)) {
 			return Err(format!(
 				"`{file}` is not a test file: its name must end with `.test.fa`"
 			));
 		}
-		return Ok(Command::Test(files));
+		return Ok(Command::Test {
+			files,
+			overflow_checks,
+		});
 	}
 	if files.is_empty() {
 		return Err(format!("`fa {name}` needs a file"));
@@ -126,10 +168,23 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 	}
 	Ok(match name.as_str() {
 		"check" => Command::Check(file),
-		"run" => Command::Run(file),
-		"build" => Command::Build { file, output },
+		"run" => Command::Run {
+			file,
+			overflow_checks,
+		},
+		"build" => Command::Build {
+			file,
+			output,
+			overflow_checks,
+		},
 		"format" => Command::Format { files, check },
-		"compiler ir" => Command::Intermediate(file),
-		_ => Command::Interpret(file),
+		"compiler ir" => Command::Intermediate {
+			file,
+			overflow_checks,
+		},
+		_ => Command::Interpret {
+			file,
+			overflow_checks,
+		},
 	})
 }

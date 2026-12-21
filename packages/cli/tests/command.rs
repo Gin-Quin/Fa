@@ -816,3 +816,89 @@ fn the_test_runner_cleans_up_its_module_even_when_an_assertion_fails() {
 	);
 	assert_eq!(files(&temporary), [".keep"]);
 }
+
+#[test]
+fn build_uses_release_arithmetic_and_every_command_can_override_its_default() {
+	let file = "examples/main.fa";
+	let folder = folder("overflow-policy", &[(file, STOP)]);
+	let build = || {
+		finish(
+			Command::new(fa_driver::bun().unwrap())
+				.current_dir(&folder)
+				.arg("examples/build/bun/main.js"),
+		)
+	};
+	let rounded = outcome(0, "before\n9007199254740992\n", "");
+	assert_eq!(fa(&folder, &["build", file]), outcome(0, "", ""));
+	assert_eq!(build(), rounded);
+	for arguments in [
+		&["run", file, "--overflow-checks=false"][..],
+		&["compiler", "interpret", "--overflow-checks=false", file],
+	] {
+		assert_eq!(fa(&folder, arguments), rounded);
+	}
+	assert_eq!(
+		fa(&folder, &["build", "--overflow-checks=true", file]),
+		outcome(0, "", "")
+	);
+	assert_eq!(build(), outcome(101, "before\n", STOP_ERRORS));
+	let ir = fa(
+		&folder,
+		&["compiler", "ir", file, "--overflow-checks=false"],
+	);
+	assert!(ir.output.contains(" or round"), "{ir:?}");
+}
+
+#[test]
+fn tests_can_exercise_release_arithmetic() {
+	let source = r#"function next = (n: Int8): Int8 => n + 1
+test "wrap" { assert next(127) == -128 }
+"#;
+	let folder = folder("test-wrap", &[("math.test.fa", source)]);
+	assert_eq!(fa(&folder, &["test"]).status, 1);
+	for arguments in [
+		&["test", "--overflow-checks=false"][..],
+		&[
+			"compiler",
+			"interpret",
+			"math.test.fa",
+			"--overflow-checks=false",
+		],
+	] {
+		assert_eq!(
+			fa(&folder, arguments),
+			outcome(0, "pass math.test.fa:2:1 wrap\n", "")
+		);
+	}
+}
+
+#[test]
+fn overflow_checks_takes_one_explicit_boolean() {
+	let folder = folder("overflow-option", &[("main.fa", HELLO)]);
+	for option in [
+		"--overflow-checks",
+		"--overflow-checks=",
+		"--overflow-checks=off",
+	] {
+		assert_eq!(
+			fa(&folder, &["run", "main.fa", option]),
+			outcome(
+				1,
+				"",
+				"fa: expected `--overflow-checks=true` or `--overflow-checks=false`\n"
+			)
+		);
+	}
+	assert_eq!(
+		fa(
+			&folder,
+			&[
+				"build",
+				"main.fa",
+				"--overflow-checks=true",
+				"--overflow-checks=false"
+			]
+		),
+		outcome(1, "", "fa: `--overflow-checks` is given twice\n")
+	);
+}

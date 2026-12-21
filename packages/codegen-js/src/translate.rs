@@ -12,6 +12,10 @@ use crate::tree::{self, Expression, Helper, Iteration, Operator, Read};
 
 pub fn module(program: &Program) -> tree::Module {
 	let entry = program.entry;
+	let rounds_integers = program
+		.functions
+		.iter()
+		.any(|function| rounds(&function.body));
 	let mut functions = Vec::with_capacity(program.functions.len());
 	let mut calls = Vec::with_capacity(program.functions.len());
 	let mut incoming = vec![0; program.functions.len()];
@@ -24,6 +28,7 @@ pub fn module(program: &Program) -> tree::Module {
 		let mut returned = vec![false; function.locals.len()];
 		mark_locals(&function.body, &mut changed, &mut returned);
 		let mut translator = Translator {
+			rounds_integers,
 			program,
 			testing: !program.tests.is_empty(),
 			function,
@@ -57,11 +62,40 @@ pub fn module(program: &Program) -> tree::Module {
 		.map(|test| invocation(program, test.function))
 		.collect();
 	tree::Module {
+		rounds_integers,
 		catch_limits: (loops && concatenates) || has_cycle(&calls, incoming),
 		functions,
 		top_level,
 		tests,
 	}
+}
+
+/// A rounded Integer can pass through calls and aggregates. Only modules
+/// that produce one need guards at uses that rely on the safe interval.
+fn rounds(block: &Block) -> bool {
+	block.statements.iter().any(|statement| match statement {
+		Statement::Declare {
+			value: Some(value), ..
+		}
+		| Statement::Assign { value, .. } => matches!(
+			value,
+			Value::Binary {
+				overflow: Overflow::Round,
+				..
+			} | Value::Unary {
+				overflow: Overflow::Round,
+				..
+			}
+		),
+		Statement::If {
+			then_block,
+			else_block,
+			..
+		} => rounds(then_block) || rounds(else_block),
+		Statement::Loop { body, .. } => rounds(body),
+		Statement::Catch { body, handler, .. } => rounds(body) || rounds(handler),
+		_ => false,
+	})
 }
 
 fn invocation(program: &Program, id: FunctionId) -> tree::Function {
@@ -195,6 +229,7 @@ enum Receiver {
 /// Record, in the same walk, what decides the shape of the entry (calls, `return`) and whether it
 /// needs the `try` (calls, loops, string growth).
 struct Translator<'program> {
+	rounds_integers: bool,
 	program: &'program Program,
 	testing: bool,
 	function: &'program fa_ir::Function,
@@ -384,7 +419,7 @@ impl<'program> Translator<'program> {
 								value: Box::new(value),
 							};
 						}
-						assigned(value, result, target)
+						assigned(value, result, target, self.rounds_integers)
 					}
 					Callee::Builtin(_) => {
 						let change = call.array_change().expect("value-producing builtin");
@@ -395,9 +430,14 @@ impl<'program> Translator<'program> {
 						if change.method == fa_ir::Builtin::ArrayPop
 							&& !matches!(item, Type::Union(_))
 						{
-							assigned(value, &Type::Union(vec![Type::None, item.clone()]), target)
+							assigned(
+								value,
+								&Type::Union(vec![Type::None, item.clone()]),
+								target,
+								self.rounds_integers,
+							)
 						} else {
-							assigned(value, item, target)
+							assigned(value, item, target, self.rounds_integers)
 						}
 					}
 				}
@@ -424,19 +464,31 @@ impl<'program> Translator<'program> {
 		operand: &Operand,
 		overflow: &Overflow,
 	) -> Expression {
-		let value = self.operand(operand);
+		let mut value = self.operand(operand);
+		if self.rounds_integers
+			&& operator == UnaryOperator::Negate
+			&& *overflow != Overflow::Round
+			&& matches!(target, Type::Integer(_))
+		{
+			value = bounded_integer(value, &self.value_type(operand), Range::INT53);
+		}
 		match operator {
 			UnaryOperator::Negate if target.float().is_some() => {
 				Expression::Negate(Box::new(value))
 			}
-			UnaryOperator::Negate if wide(target) || wide(&self.value_type(operand)) => {
+			UnaryOperator::Negate
+				if matches!(overflow, Overflow::Wrap)
+					|| wide(target)
+					|| wide(&self.value_type(operand)) =>
+			{
 				let value = represent(value, &self.value_type(operand), true);
 				let result = Expression::Negate(Box::new(value));
 				self.wide_result(target, result, overflow)
 			}
 			UnaryOperator::Negate => match overflow {
 				// `0 - a` and not `-a`, which makes `-0` from `0`.
-				Overflow::Impossible => {
+				Overflow::Wrap => unreachable!("wrapped using BigInt"),
+				Overflow::Impossible | Overflow::Round => {
 					Expression::binary(Operator::Subtract, Expression::Integer(0), value)
 				}
 				Overflow::Stop {
@@ -449,7 +501,12 @@ impl<'program> Translator<'program> {
 				&Type::Integer(Range::INT53),
 				wide(target),
 			),
-			UnaryOperator::FlagBits => assigned(value, &self.value_type(operand), target),
+			UnaryOperator::FlagBits => assigned(
+				value,
+				&self.value_type(operand),
+				target,
+				self.rounds_integers,
+			),
 			UnaryOperator::FlagNames => {
 				let Type::Fields(paths) = &*self.value_type(operand) else {
 					unreachable!("validated set")
@@ -500,8 +557,23 @@ impl<'program> Translator<'program> {
 			};
 		}
 		let types = (self.value_type(left), self.value_type(right));
-		let (left, right) = (self.operand(left), self.operand(right));
-		if wide(target) || wide(&types.0) || wide(&types.1) {
+		let (mut left, mut right) = (self.operand(left), self.operand(right));
+		let big = wide(&types.0) || wide(&types.1);
+		if *overflow == Overflow::Round && !big {
+			let result = self.unchecked_binary(target, operator, left, right);
+			return helper_call(Helper::Integer, vec![result], false);
+		}
+		if self.rounds_integers && matches!(target, Type::Integer(_)) {
+			let range = match overflow {
+				Overflow::Wrap | Overflow::Round => {
+					Range::wide(Range::INT128.minimum, Range::UINT128.maximum)
+				}
+				_ => Range::INT53,
+			};
+			left = bounded_integer(left, &types.0, range);
+			right = bounded_integer(right, &types.1, range);
+		}
+		if *overflow == Overflow::Wrap || wide(target) || big {
 			if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
 				let equality = if operator == BinaryOperator::Equal {
 					Operator::Equal
@@ -570,6 +642,17 @@ impl<'program> Translator<'program> {
 			BinaryOperator::FloorRemainder => {
 				helper_call(Helper::BigRemainder, vec![left, right], false)
 			}
+			BinaryOperator::Power if *overflow == Overflow::Round => {
+				let number = helper_call(Helper::RoundedBigPower, vec![left, right], false);
+				return helper_call(Helper::Integer, vec![number], false);
+			}
+			BinaryOperator::Power if *overflow == Overflow::Wrap => {
+				let Type::Integer(range) = target else {
+					unreachable!("wrapped arithmetic requires an integer destination");
+				};
+				let width = Expression::BigInt(range.maximum - range.minimum + 1);
+				helper_call(Helper::WrapPower, vec![left, right, width], false)
+			}
 			BinaryOperator::Power => {
 				if let Overflow::Stop {
 					type_name,
@@ -594,7 +677,21 @@ impl<'program> Translator<'program> {
 
 	fn wide_result(&self, target: &Type, result: Expression, overflow: &Overflow) -> Expression {
 		let result = match overflow {
-			Overflow::Impossible => result,
+			Overflow::Impossible | Overflow::Round => result,
+			Overflow::Wrap => {
+				let Type::Integer(range) = target else {
+					unreachable!("wrapped arithmetic requires an integer destination");
+				};
+				helper_call(
+					Helper::Wrap,
+					vec![
+						result,
+						Expression::BigInt(range.minimum),
+						Expression::BigInt(range.maximum),
+					],
+					false,
+				)
+			}
 			Overflow::Stop {
 				type_name,
 				location,
@@ -922,7 +1019,12 @@ impl<'program> Translator<'program> {
 				(0..fields.len()).map(|index| field(place, index)).collect(),
 			);
 		}
-		assigned(self.operand(operand), &self.value_type(operand), target)
+		assigned(
+			self.operand(operand),
+			&self.value_type(operand),
+			target,
+			self.rounds_integers,
+		)
 	}
 
 	/// A store of a record read from a place copies it, unless no change can be seen through
@@ -987,6 +1089,21 @@ impl<'program> Translator<'program> {
 	}
 }
 
+fn bounded_integer(value: Expression, source: &Type, range: Range) -> Expression {
+	if source.alternative(Kind::Number) != Some(&Type::Integer(Range::INT53)) {
+		return value;
+	}
+	helper_call(
+		Helper::Integer,
+		vec![
+			value,
+			integer(range.minimum, range.wide),
+			integer(range.maximum, range.wide),
+		],
+		false,
+	)
+}
+
 fn wide(value_type: &Type) -> bool {
 	match value_type.alternative(Kind::Number) {
 		Some(Type::Integer(range)) => range.wide,
@@ -1040,7 +1157,13 @@ pub fn converts_number(source: &Type, target: &Type) -> bool {
 		&& target.alternative(Kind::Number).is_some()
 }
 
-pub fn assigned(value: Expression, source: &Type, target: &Type) -> Expression {
+pub fn assigned(mut value: Expression, source: &Type, target: &Type, rounds: bool) -> Expression {
+	if rounds
+		&& let Some(Type::Integer(range)) = target.alternative(Kind::Number)
+		&& *range != Range::INT53
+	{
+		value = bounded_integer(value, source, *range);
+	}
 	if target.alternative(Kind::Number).is_some() {
 		represent(value, source, wide(target))
 	} else {

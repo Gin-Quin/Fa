@@ -699,6 +699,12 @@ impl<'text> Parser<'text> {
 		if !self.consume("or") {
 			return Ok(Overflow::Impossible);
 		}
+		if self.consume("wrap") {
+			return Ok(Overflow::Wrap);
+		}
+		if self.consume("round") {
+			return Ok(Overflow::Round);
+		}
 		self.require("stop")?;
 		Ok(Overflow::Stop {
 			type_name: self.take().string()?,

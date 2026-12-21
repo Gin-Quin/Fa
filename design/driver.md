@@ -20,6 +20,10 @@ pub struct Compilation {
 
 pub fn compile(source: &str, file: &str, target: Target) -> Result<Compilation, InternalError>;
 
+pub fn compile_with_overflow_checks(
+	source: &str, file: &str, target: Target, overflow_checks: bool,
+) -> Result<Compilation, InternalError>;
+
 impl Compilation {
 	pub fn has_errors(&self) -> bool;
 	/// The diagnostics as the command line writes them.
@@ -99,6 +103,19 @@ For each file with selected tests, the runner writes one temporary module and st
 
 Each result on standard output gives the outcome, declaration location and qualified name, for example `pass math.test.fa:4:2 addition.positive`. An assertion or an escaping error fails one test (entry status 1). A runtime stop (101) or timeout also marks the remaining selected tests of the file `not run`. The next file still runs. The command exits with 1 on any failure. The [driver tests](../packages/driver/tests/tests.rs) compare each entry on the interpreter and both JavaScript styles.
 
+### Arithmetic overflow
+
+`compile` enables overflow checks. `compile_with_overflow_checks` passes the choice to lowering after type checking. Both reject a certain overflow. The checks for division, indexing and conversions are independent of this choice.
+
+| Command | Default for possible integer overflow |
+| --- | --- |
+| `fa run`, `fa test`, `fa compiler ir`, `fa compiler interpret` | Development, stop at the arithmetic expression |
+| `fa build` | Release, wrap within the destination interval or round a JavaScript `Integer` |
+
+These commands accept one `--overflow-checks=true` or `--overflow-checks=false` before or after their files. `fa check` only produces diagnostics. Standalone files have no project configuration. Reading the build option `overflowChecks` belongs with package configuration.
+
+The [driver tests](../packages/driver/tests/overflow.rs) run native IR and both JavaScript styles. The [command tests](../packages/cli/tests/command.rs) also run the built module on Bun.
+
 ## 3. Not yet
 
 | Missing | Arrives with |
@@ -109,7 +126,7 @@ Each result on standard output gives the outcome, declaration location and quali
 | Package test discovery, workspace selection, neighboring modules, test configuration | Level 2 |
 | `fa test --watch`, `--coverage` | Later tooling |
 | `fa check --fix`, `--format=json` | The language server |
-| A build without overflow checks: `fa build` keeps the checks of `fa run` | `or wrap` in the IR (level 1) |
+| Project defaults for `overflowChecks` | Package configuration (level 2) |
 | The source line under a diagnostic | A later task |
 
 ## 4. Tests

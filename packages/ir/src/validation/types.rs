@@ -481,12 +481,17 @@ impl Validator<'_, '_> {
 				}
 				None
 			}
-			// The exact result is only known at run time. Either `or stop` checks it against the
-			// range of the destination, or the overflow is `Impossible`: the checker proved that it
-			// fits, with facts the types of the IR do not carry. The validator trusts that proof
-			// (the interpreter verifies it), so only the kind of the destination is checked here.
+			// The checker supplies the proof for Impossible. Otherwise the
+			// destination determines the bounds or the rounding semantics.
 			Output::IntegerArithmetic => {
-				if !target.is_none_or(integer) {
+				if *overflow == Overflow::Round
+					&& target.is_some_and(|target| *target != Type::Integer(Range::INT53))
+				{
+					self.report(
+						Rule::ResultType,
+						"rounded integer arithmetic requires an Int53 destination",
+					);
+				} else if !target.is_none_or(integer) {
 					self.report(
 						Rule::ResultType,
 						"integer arithmetic requires an integer destination",

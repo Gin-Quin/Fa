@@ -21,7 +21,18 @@ mod ranges;
 /// Lowers a checked program. `file` is the name written in the IR and in the messages of the
 /// runtime checks; `source_map` gives the line and the column of a span.
 pub fn lower(program: &checked::Program, file: &str, source_map: &SourceMap) -> Program {
+	lower_with_overflow_checks(program, file, source_map, true)
+}
+
+/// Choose how to execute arithmetic whose result may leave its destination.
+pub fn lower_with_overflow_checks(
+	program: &checked::Program,
+	file: &str,
+	source_map: &SourceMap,
+	overflow_checks: bool,
+) -> Program {
 	let context = Context {
+		overflow_checks,
 		target: program.target,
 		types: &program.types,
 		source_map,
@@ -61,6 +72,7 @@ pub fn lower(program: &checked::Program, file: &str, source_map: &SourceMap) -> 
 }
 
 struct Context<'source> {
+	overflow_checks: bool,
 	target: Target,
 	types: &'source checked::Types,
 	source_map: &'source SourceMap,
@@ -1018,6 +1030,15 @@ impl Builder<'_> {
 		let Type::Integer(integer) = expression.value_type else {
 			return Overflow::Impossible;
 		};
+		if !self.context.overflow_checks {
+			return if self.context.target == Target::JavaScript
+				&& integer == checked::IntegerBase::Integer.whole(Target::JavaScript)
+			{
+				Overflow::Round
+			} else {
+				Overflow::Wrap
+			};
+		}
 		Overflow::Stop {
 			type_name: integer.name(self.context.target),
 			location: self.context.location(expression.span),

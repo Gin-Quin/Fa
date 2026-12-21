@@ -21,7 +21,7 @@ pub enum Engine {
 	Interpreter,
 }
 
-pub fn run(mut files: Vec<String>, engine: Engine) -> Result<i32, Failure> {
+pub fn run(mut files: Vec<String>, engine: Engine, overflow_checks: bool) -> Result<i32, Failure> {
 	if files.is_empty() {
 		files = discover()?;
 	}
@@ -29,7 +29,7 @@ pub fn run(mut files: Vec<String>, engine: Engine) -> Result<i32, Failure> {
 	let mut focused = false;
 	let mut errors = false;
 	for file in files {
-		let Some(program) = compile(&file)?.program else {
+		let Some(program) = compile(&file, overflow_checks)?.program else {
 			errors = true;
 			continue;
 		};

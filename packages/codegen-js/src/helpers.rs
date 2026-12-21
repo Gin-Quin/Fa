@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 28] = [
+pub const NAMES: [&str; 32] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -32,6 +32,10 @@ pub const NAMES: [&str; 28] = [
 	"$checkedBigPower",
 	"$toNumber",
 	"$toBigInt",
+	"$wrap",
+	"$wrapPower",
+	"$integer",
+	"$roundedBigPower",
 	"$overflow",
 	"$stop",
 	"$limit",
@@ -200,6 +204,46 @@ const CHECKED_BIG_POWER: &str =
 }
 ";
 
+// Subtracting the minimum also handles a range that does not contain zero.
+const WRAP: &str = "function $wrap(value, minimum, maximum) {
+	const width = maximum - minimum + 1n;
+	return minimum + ((value - minimum) % width + width) % width;
+}
+";
+
+// Reduce each product before squaring again, including for very large exponents.
+const WRAP_POWER: &str = "function $wrapPower(base, exponent, width) {
+	let result = 1n;
+	base %= width;
+	while (exponent > 0n) {
+		if (exponent % 2n === 1n) {
+			result = result * base % width;
+		}
+		exponent /= 2n;
+		base = base * base % width;
+	}
+	return result;
+}
+";
+
+// Finite numbers can flow through unbounded Integer stores even beyond
+// Int53. A proof or a different destination can require a narrower range.
+const INTEGER: &str = r#"function $integer(value, minimum = -Infinity, maximum = Infinity) {
+	if (typeof value === "number" && (!Number.isFinite(value) || value < minimum || value > maximum)) {
+		console.error("stop: Integer outside the proven range");
+		process.exit(101);
+	}
+	return value;
+}
+"#;
+
+// Preserve the parity of the exponent when converting a BigInt to a number.
+// For exponents >= 1024 only 0 and ±1 can give finite results.
+const ROUNDED_BIG_POWER: &str = "function $roundedBigPower(base, exponent) {
+	return $power(Number(base), Number(exponent < 1024n ? exponent : 1024n + exponent % 2n));
+}
+";
+
 // A store or comparison may have a union on either side. Preserve its other alternatives.
 const TO_NUMBER: &str = r#"function $toNumber(value) {
 	return typeof value === "bigint" ? Number(value) : value;
@@ -249,6 +293,10 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::CheckedBigPower => return CHECKED_BIG_POWER.to_string(),
 		Helper::ToNumber => return TO_NUMBER.to_string(),
 		Helper::ToBigInt => return TO_BIG_INT.to_string(),
+		Helper::Wrap => return WRAP.to_string(),
+		Helper::WrapPower => return WRAP_POWER.to_string(),
+		Helper::Integer => return INTEGER.to_string(),
+		Helper::RoundedBigPower => return ROUNDED_BIG_POWER.to_string(),
 		Helper::Check => ("result", "", "result"),
 		Helper::CheckedPower => ("left, right", "$power(left, right)", "exact"),
 	};
@@ -271,7 +319,7 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 	let detail = if helper == Helper::CheckedPower {
 		"const exponent = Math.min(right, 128 + right % 2);
 		const power = BigInt(left) ** BigInt(exponent);
-		const exact = BigInt.asIntN(128, power) === power ? power : `${left} ** ${right}`;\n\t\t"
+		const exact = BigInt.asIntN(128, power) === power || BigInt.asUintN(128, power) === power ? power : `${left} ** ${right}`;\n\t\t"
 	} else {
 		""
 	};

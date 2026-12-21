@@ -817,6 +817,10 @@ impl BinaryOperator {
 pub enum Overflow {
 	/// It cannot happen: the lowering proved it, and no check is generated.
 	Impossible,
+	/// Reduce the result modulo the size of the destination interval.
+	Wrap,
+	/// Emit JavaScript number arithmetic, including its rounding outside Int53.
+	Round,
 	/// The program stops. The message names the type as the source writes it.
 	Stop {
 		type_name: String,

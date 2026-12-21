@@ -1,0 +1,10 @@
+-- exit: 70
+-- stderr: internal error: zero divisor (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local divisor: Int53 = 0
+	local quotient: Int53 = floor_divide(1, divisor) or round
+	call console.log(quotient)
+}

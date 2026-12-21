@@ -21,10 +21,11 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | A parameter, a `let`, a `mutable` | A local of the same name and of the type of its declaration. When the function already has a local of this name, the next ones are `name.1`, `name.2`, … in the order of their declaration. |
 | An intermediate result | A temporary `%0`, `%1`, … of the type of its expression, numbered in the order of creation in the function, declared in the block that computes it |
 | A loop | A label `@0`, `@1`, … numbered in the order of the source in the function |
-| `Integer` | `Int53` for JavaScript, `Int64` for native code |
+| `Integer` | `Int53` for JavaScript, `NativeInteger` for native code |
 | `Float`, `Float64` | `Float64` on both targets |
 | `Float32` | `Float32` on both targets |
 | `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32` | The range of the same name |
+| `Int64`, `UInt64`, `Int128`, `UInt128` | The wide range of the same name, or `WideInteger<a, b>` for a refinement |
 | `Integer<min = a, max = b>`, `Int8<…>`, … | `Integer<a, b>`; a bound not written is the bound of the type refined, so `Integer<min = 0>` is `Integer<0, 9007199254740991>` for JavaScript |
 | `Boolean`, `String`, no result, `Never` | `Boolean`, `String`, `Void`, `Never` |
 | `String \| Integer` and other unions | `fa_ir::Type::union` orders the alternatives by kind. For example, `Int53 \| String` on JavaScript. |
@@ -36,7 +37,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 
 A local enters the IR when its declaration is lowered. A declaration that the checker removed because it can never run gives none.
 
-The type of a declared local can differ from the range of its value: `let wide: Int16 = a`, with `a: Int8`, copies `a` into an `Int16`, and `let small: Integer<min = 0, max = 10> = five` copies an `Integer` that the checker knows to be 5. The IR accepts both: a narrower type holds the [proof of the checker](intermediate-representation.md#23-types), which the interpreter verifies. The type of an arithmetic expression is the type the checker checked its result against, so its temporary or the local that receives it has that range, and an intermediate result is an `Int53` or an `Int64`.
+The type of a declared local can differ from the range of its value: `let wide: Int16 = a`, with `a: Int8`, copies `a` into an `Int16`, and `let small: Integer<min = 0, max = 10> = five` copies an `Integer` that the checker knows to be 5. The IR accepts both: a narrower type holds the [proof of the checker](intermediate-representation.md#23-types), which the interpreter verifies. The type of an arithmetic expression is the type the checker checked its result against, so its temporary or the local that receives it has that range, and an intermediate result keeps its checked integer representation.
 
 ## 3. Expressions
 
@@ -80,9 +81,11 @@ The errors of a function, and those that leave the top level, are the error type
 
 **[`catch`](checker.md#525-errors). Decided by Fable on 2026-12-20.** The two blocks use the same lowering as the branches of an `if`. For [a value](../packages/lowering/tests/programs/catch_value.ir), each completing block assigns the result local. For [a statement](../packages/lowering/tests/programs/catch_statement.ir), neither needs a destination. The error local enters the IR after the first block and before the handler, with the type the checker gave it. A [partial handler](../packages/lowering/tests/programs/catch_partial.ir) tests the tag and throws the remaining error from the handler. A `do` on the left writes its statements in place as usual.
 
-An arithmetic operation that the checker marks as possibly overflowing ends with `or stop "Name" at line:column`. The name is the type of the expression as the documentation writes it (`Integer`, `Int8`, `Integer<min = 0, max = 200>`). The place is the first character of the expression, both numbers counted from 1.
+With overflow checks enabled, an arithmetic operation that the checker marks as possibly overflowing ends with `or stop "Name" at line:column`. The name is the type of the expression as the documentation writes it (`Integer`, `Int8`, `Integer<min = 0, max = 200>`). The place is the first character of the expression, both numbers counted from 1.
 
 An [uncertain divisor, exponent or integer conversion](../packages/lowering/tests/programs/guarded_arithmetic.ir) arrives as an ordinary conditional with a throwing branch. The operation reads the successful result only. Both operand order and handler scope follow the usual expression walk.
+
+With checks disabled, a possible overflow becomes `or wrap` on native targets, fixed-width integers and refined intervals. A plain JavaScript `Integer` uses `or round`. A possible overflow carries the whole destination interval as its fact, so the same proof applies to a wrapped result. A rounded value requires [additional care](intermediate-representation.md#25-values) before relying on its bounds. A compiler-generated counter with a potentially open end keeps its stop in both modes. A wrap or stalled increment could break the strict progress required by a range loop.
 
 The [proof of the divisor or exponent](checker.md#512-integer-division-remainder-and-power) leaves no test in the IR. The [average of two bytes](../packages/lowering/tests/programs/floor_divide.ir) and a [decimal digit](../packages/lowering/tests/programs/floor_remainder.ir) fit their destinations. The [square of a byte](../packages/lowering/tests/programs/power.ir) can overflow and carries `or stop`. The checker has already turned each compound assignment into an assignment of the same operation.
 

@@ -38,6 +38,17 @@ impl Display for InternalError {
 
 /// Parses, checks and lowers a source file, and validates the program it gives.
 pub fn compile(source: &str, file: &str, target: Target) -> Result<Compilation, InternalError> {
+	compile_with_overflow_checks(source, file, target, true)
+}
+
+/// Selects the handling of possible arithmetic overflow. The checker and its
+/// facts are independent of this choice.
+pub fn compile_with_overflow_checks(
+	source: &str,
+	file: &str,
+	target: Target,
+	overflow_checks: bool,
+) -> Result<Compilation, InternalError> {
 	let tree = fa_parser::parse(source);
 	let mut diagnostics = tree.diagnostics.clone();
 	let mut program = None;
@@ -45,7 +56,12 @@ pub fn compile(source: &str, file: &str, target: Target) -> Result<Compilation, 
 		let checked = fa_checker::check_file(&tree, target, file);
 		diagnostics.extend(checked.diagnostics);
 		if let Some(checked) = &checked.program {
-			let lowered = fa_lowering::lower(checked, file, &tree.source_map);
+			let lowered = fa_lowering::lower_with_overflow_checks(
+				checked,
+				file,
+				&tree.source_map,
+				overflow_checks,
+			);
 			validate(&lowered, file)?;
 			program = Some(lowered);
 		}

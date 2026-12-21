@@ -15,6 +15,8 @@ use fa_ir::{
 	UnaryOperator, Value,
 };
 
+const OUTSIDE_PROOF: &str = "Integer outside the proven range";
+
 const MAXIMUM_DEPTH: usize = 20_000;
 // A level of depth costs at most 4,160 bytes of stack, a call with its body, as measured on x86-64
 // debug frames with objdump; twice that leaves room for other platforms and builds.
@@ -206,6 +208,8 @@ enum Datum<'run> {
 	/// Projection keeps the member for display only, and clears it in an integer place.
 	Integer(Integer, Option<&'run Member>),
 	Flags(u128, &'run [String]),
+	/// An unchecked JavaScript Integer outside the exactly representable interval.
+	Rounded(f64),
 	/// A float, and whether it prints as a `Float32`: it holds the type of the last place it entered.
 	Float(f64, bool),
 	Boolean(bool),
@@ -220,6 +224,9 @@ impl PartialEq for Datum<'_> {
 		match (self, other) {
 			(Self::Integer(left, _), Self::Integer(right, _)) => left == right,
 			(Self::Flags(left, _), Self::Flags(right, _)) => left == right,
+			(Self::Rounded(left), Self::Rounded(right)) => left == right,
+			(Self::Rounded(number), Self::Integer(exact, _))
+			| (Self::Integer(exact, _), Self::Rounded(number)) => rounded_integer(*number) == *exact,
 			(Self::Float(left, _), Self::Float(right, _)) => left == right,
 			(Self::Boolean(left), Self::Boolean(right)) => left == right,
 			(Self::Text(left), Self::Text(right)) => left.value == right.value,
@@ -414,9 +421,27 @@ fn print_flags(bits: u128, paths: &[String], output: &mut dyn Printer) -> fmt::R
 }
 
 impl Datum<'_> {
+	fn number(&self) -> f64 {
+		match self {
+			Self::Integer(number, _) => number.as_f64(),
+			Self::Rounded(number) => *number,
+			_ => unreachable!("validated integer"),
+		}
+	}
+
+	fn integer(&self) -> Integer {
+		match self {
+			Self::Integer(number, _) => *number,
+			Self::Rounded(number) => rounded_integer(*number),
+			_ => unreachable!("validated integer"),
+		}
+	}
+
 	fn kind(&self) -> Kind<'_> {
 		match self {
-			Self::Integer(..) | Self::Flags(..) | Self::Float(..) => Kind::Number,
+			Self::Integer(..) | Self::Flags(..) | Self::Rounded(_) | Self::Float(..) => {
+				Kind::Number
+			}
 			Self::Boolean(_) => Kind::Boolean,
 			Self::Text(_) => Kind::String,
 			Self::Record(shape, _) => shape.kind().expect("record kind"),
@@ -429,7 +454,9 @@ impl Datum<'_> {
 			Self::Flags(bits, paths) => print_flags(*bits, paths, output),
 			Self::Integer(_, Some(member)) => output.write_str(&member.name),
 			Self::Integer(number, None) => write!(output, "{number}"),
-			Self::Float(number, false) => output.write_str(&float_text(*number)),
+			Self::Float(number, false) | Self::Rounded(number) => {
+				output.write_str(&float_text(*number))
+			}
 			Self::Float(number, true) => output.write_str(&float32_text(*number)),
 			Self::Boolean(boolean) => write!(output, "{boolean}"),
 			Self::Text(text) => output.write_units(&text.value),
@@ -517,6 +544,13 @@ impl Datum<'_> {
 	fn compare(&self, other: &Self, test: fn(Ordering) -> bool) -> bool {
 		let order = match (self, other) {
 			(Self::Integer(left, _), Self::Integer(right, _)) => left.partial_cmp(right),
+			(Self::Rounded(left), Self::Rounded(right)) => left.partial_cmp(right),
+			(Self::Rounded(left), Self::Integer(right, _)) => {
+				rounded_integer(*left).partial_cmp(right)
+			}
+			(Self::Integer(left, _), Self::Rounded(right)) => {
+				left.partial_cmp(&rounded_integer(*right))
+			}
 			(Self::Float(left, _), Self::Float(right, _)) => left.partial_cmp(right),
 			(Self::Text(left), Self::Text(right)) => Some(left.value.cmp(&right.value)),
 			_ => unreachable!("validated ordering comparison"),
@@ -605,6 +639,13 @@ impl<'run> Frame<'run, '_> {
 				return Ok(Datum::Flags(number.as_u128(), paths));
 			}
 			(Datum::Flags(_, paths), Some(Type::Fields(expected))) if *paths == expected => (),
+			(Datum::Rounded(_), Some(Type::Integer(Range::INT53))) => return Ok(value),
+			(Datum::Rounded(number), Some(Type::Integer(range)))
+				if range.contains(rounded_integer(*number)) =>
+			{
+				return Ok(Datum::Integer(rounded_integer(*number), None));
+			}
+			(Datum::Rounded(_), _) => return Err(self.run.stop(OUTSIDE_PROOF)),
 			(Datum::Integer(number, _), Some(Type::Integer(range))) if range.contains(*number) => {
 				return Ok(Datum::Integer(*number, None));
 			}
@@ -803,9 +844,7 @@ impl<'run> Frame<'run, '_> {
 		container: &str,
 		items: &str,
 	) -> Result<usize, i32> {
-		let Datum::Integer(index, _) = index else {
-			unreachable!("validated index")
-		};
+		let index = index.integer();
 		if index < 0 || index >= (length + usize::from(allow_end)) as i128 {
 			return Err(self.internal_error(format_args!(
 				"index {index} is outside {container} of {length} {items}"
@@ -996,6 +1035,8 @@ impl<'run> Frame<'run, '_> {
 				operand,
 				overflow,
 			} => match (operator, self.read(operand)?) {
+				(Negate, value) if *overflow == Overflow::Round => self.rounded(-value.number())?,
+				(Negate, Rounded(_)) => return Err(self.run.stop(OUTSIDE_PROOF)),
 				(Negate, Integer(value, _)) => self.integer_result(target, -value, overflow)?,
 				(Negate, Float(value, _)) => self.float_result(target, -value)?,
 				(Length, Record(_, items)) => {
@@ -1005,7 +1046,9 @@ impl<'run> Frame<'run, '_> {
 					self.integer_result(target, (text.value.len() as i128).into(), overflow)?
 				}
 				(Not, Boolean(value)) => Boolean(!value),
-				(ToFloat, Integer(value, _)) => self.float_result(target, value.as_f64())?,
+				(ToFloat, value @ (Integer(..) | Rounded(_))) => {
+					self.float_result(target, value.number())?
+				}
 				(ToFloat, Float(value, _)) => self.float_result(target, value)?,
 				(FlagBits, Flags(bits, _)) => self.integer_result(target, bits.into(), overflow)?,
 				(FlagNames, Flags(bits, paths)) => {
@@ -1034,6 +1077,7 @@ impl<'run> Frame<'run, '_> {
 				right,
 				overflow,
 			} => {
+				let wide = *overflow == Overflow::Round && (self.wide(left) || self.wide(right));
 				let (left, right) = (self.read(left)?, self.read(right)?);
 				match (operator, left, right) {
 					(FlagUnion, Flags(left, paths), Flags(right, _)) => Flags(left | right, paths),
@@ -1075,14 +1119,68 @@ impl<'run> Frame<'run, '_> {
 					(_, Float(left, _), Float(right, _)) => {
 						self.float_result(target, float_operation(*operator, left, right))?
 					}
-					(_, Integer(left, _), Integer(right, _)) => {
-						let result = self.integer_operation(*operator, left, right, overflow)?;
-						self.integer_result(target, result, overflow)?
+					(_, left, right) => {
+						let Type::Integer(range) = target else {
+							unreachable!("validated integer arithmetic");
+						};
+						if let Some(reason) = operator.invalid_right_operand(right.integer()) {
+							return Err(self.internal_error(reason));
+						}
+						if *overflow == Overflow::Round && !wide {
+							self.rounded(number_operation(
+								*operator,
+								left.number(),
+								right.number(),
+							))?
+						} else {
+							let left = self.exact_operand(left, overflow)?;
+							let right = self.exact_operand(right, overflow)?;
+							if wide {
+								return self.rounded(wide_operation(*operator, left, right));
+							}
+							let result =
+								self.integer_operation(*operator, left, right, *range, overflow)?;
+							self.integer_result(target, result, overflow)?
+						}
 					}
-					_ => unreachable!("validated binary operation"),
 				}
 			}
 		})
+	}
+
+	fn wide(&self, operand: &Operand) -> bool {
+		match operand {
+			Operand::Constant(Constant::Integer(number)) => !Range::INT53.contains(*number),
+			Operand::Place(place) => {
+				matches!(place.value_type(self.function), Some(Type::Integer(range)) if range.wide)
+			}
+			_ => false,
+		}
+	}
+
+	/// An unchecked number may participate in a modular or wide operation if
+	/// the exact integer fits. A checker proof assumes the entire safe bound.
+	fn exact_operand(&self, value: Datum, overflow: &Overflow) -> Result<Integer, i32> {
+		let integer = value.integer();
+		if matches!(value, Datum::Rounded(_))
+			&& (matches!(overflow, Overflow::Impossible | Overflow::Stop { .. })
+				|| integer < Range::INT128.minimum
+				|| integer > Range::UINT128.maximum)
+		{
+			return Err(self.run.stop(OUTSIDE_PROOF));
+		}
+		Ok(integer)
+	}
+
+	fn rounded(&self, number: f64) -> Result<Datum<'run>, i32> {
+		if !number.is_finite() {
+			return Err(self.run.stop(OUTSIDE_PROOF));
+		}
+		if number.abs() <= Range::INT53.maximum.as_f64() {
+			Ok(Datum::Integer(Integer::new(number as i128), None))
+		} else {
+			Ok(Datum::Rounded(number))
+		}
 	}
 
 	fn integer_operation(
@@ -1090,15 +1188,16 @@ impl<'run> Frame<'run, '_> {
 		operator: BinaryOperator,
 		left: Integer,
 		right: Integer,
+		range: Range,
 		overflow: &Overflow,
 	) -> Result<Integer, i32> {
 		use BinaryOperator::*;
-		if let Some(reason) = operator.invalid_right_operand(right) {
-			return Err(self.internal_error(reason));
-		}
 		Ok(match operator {
 			Add => left + right,
 			Subtract => left - right,
+			Multiply | Power if *overflow == Overflow::Wrap => {
+				modular_product(operator, left, right, range.maximum - range.minimum + 1)
+			}
 			// The product of two UInt128s can use all 256 unsigned bits.
 			Multiply => left.checked_mul(right).ok_or_else(|| {
 				self.overflow(left.unsigned_abs() * right.unsigned_abs(), overflow)
@@ -1135,12 +1234,16 @@ impl<'run> Frame<'run, '_> {
 		result: Integer,
 		overflow: &Overflow,
 	) -> Result<Datum<'run>, i32> {
-		if matches!(overflow, Overflow::Stop { .. })
-			&& let Type::Integer(range) = target
-			&& !range.contains(result)
-		{
-			return Err(self.overflow(result, overflow));
-		}
+		let result = match (overflow, target) {
+			(Overflow::Wrap, Type::Integer(range)) => {
+				let width = range.maximum - range.minimum + 1;
+				range.minimum + (result - range.minimum).rem_euclid(width)
+			}
+			(Overflow::Stop { .. }, Type::Integer(range)) if !range.contains(result) => {
+				return Err(self.overflow(result, overflow));
+			}
+			_ => result,
+		};
 		self.project(Datum::Integer(result, None), target)
 	}
 
@@ -1153,7 +1256,7 @@ impl<'run> Frame<'run, '_> {
 				format_args!("integer overflow: {result} doesn't fit in {type_name}"),
 				*location,
 			),
-			Overflow::Impossible => {
+			Overflow::Impossible | Overflow::Wrap | Overflow::Round => {
 				self.internal_error(format_args!("{result} is outside every integer type"))
 			}
 		}
@@ -1180,6 +1283,93 @@ impl<'run> Frame<'run, '_> {
 			"{reason}\n  at {}:{location}",
 			self.function.file
 		))
+	}
+}
+
+/// Compare with every possible exact Fa integer without rounding that integer
+/// first. Use just-outside sentinels for numbers beyond even the widest range.
+fn rounded_integer(number: f64) -> Integer {
+	if number >= 2.0_f64.powi(128) {
+		Range::UINT128.maximum + 1
+	} else if number < -2.0_f64.powi(127) {
+		Range::INT128.minimum - 1
+	} else if number >= 0.0 {
+		Integer::from(number as u128)
+	} else {
+		Integer::new(number as i128)
+	}
+}
+
+/// Reduce first. Even with a width of 2^128 two residues fit in an unsigned
+/// 256-bit product, and a power takes at most 128 squarings.
+fn modular_product(
+	operator: BinaryOperator,
+	left: Integer,
+	mut right: Integer,
+	width: Integer,
+) -> Integer {
+	let modulo = |n: Integer| n.rem_euclid(width).as_u256();
+	let mut base = modulo(left);
+	let modulus = width.as_u256();
+	if operator == BinaryOperator::Multiply {
+		return (base * modulo(right) % modulus).as_i256();
+	}
+	let mut result = Integer::ONE.as_u256();
+	while right > 0 {
+		if right % 2 == 1 {
+			result = result * base % modulus;
+		}
+		right /= 2;
+		base = base * base % modulus;
+	}
+	result.as_i256()
+}
+
+/// The binary64 operations of unchecked JavaScript integers. Use the same
+/// sequence of multiplications as the emitted power helper.
+fn number_operation(operator: BinaryOperator, mut left: f64, mut right: f64) -> f64 {
+	use BinaryOperator::*;
+	match operator {
+		FloorDivide => (left / right).floor(),
+		FloorRemainder => float_floor_division(left, right).1,
+		Power => {
+			let mut result = 1.0;
+			while right > 0.0 {
+				if right % 2.0 == 1.0 {
+					result *= left;
+				}
+				right = (right / 2.0).floor();
+				left *= left;
+			}
+			result
+		}
+		_ => float_operation(operator, left, right),
+	}
+}
+
+/// Preserve both wide operands through cancellation. Decimal conversion also
+/// rounds a 256-bit product once, avoiding a rounding of each 128-bit half.
+fn wide_operation(operator: BinaryOperator, left: Integer, right: Integer) -> f64 {
+	use BinaryOperator::*;
+	match operator {
+		Add => (left + right).to_string().parse().expect("integer"),
+		Subtract => (left - right).to_string().parse().expect("integer"),
+		Multiply => {
+			let product = left.unsigned_abs() * right.unsigned_abs();
+			let magnitude: f64 = product.to_string().parse().expect("integer");
+			if (left < 0) != (right < 0) {
+				-magnitude
+			} else {
+				magnitude
+			}
+		}
+		FloorDivide => floor_divide(left, right).as_f64(),
+		FloorRemainder => (left - floor_divide(left, right) * right).as_f64(),
+		Power => {
+			let exponent = right.min(1024 + right % 2);
+			number_operation(operator, left.as_f64(), exponent.as_f64())
+		}
+		_ => unreachable!("integer arithmetic"),
 	}
 }
 

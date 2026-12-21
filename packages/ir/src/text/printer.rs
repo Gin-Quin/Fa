@@ -131,14 +131,15 @@ impl Display for Location {
 
 impl Display for Overflow {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
-		if let Self::Stop {
-			type_name,
-			location,
-		} = self
-		{
-			write!(output, " or stop {} at {location}", Quoted(type_name))?;
+		match self {
+			Self::Impossible => Ok(()),
+			Self::Wrap => output.write_str(" or wrap"),
+			Self::Round => output.write_str(" or round"),
+			Self::Stop {
+				type_name,
+				location,
+			} => write!(output, " or stop {} at {location}", Quoted(type_name)),
 		}
-		Ok(())
 	}
 }
 

@@ -1,0 +1,24 @@
+-- prints: -128 255 3 -128 -128
+-- prints: 1 255 1 0
+-- prints: 9007199254740992 9007199254740992 0
+file "main.fa"
+entry main
+
+function main(): Void {
+	local signed: Int8 = add(127, 1) or wrap
+	local unsigned: UInt8 = subtract(0, 1) or wrap
+	local refined: Integer<2, 4> = subtract(1, 4) or wrap
+	local opposite: Int8 = negate(-128) or wrap
+	local quotient: Int8 = floor_divide(-128, -1) or wrap
+	call console.log(signed, unsigned, refined, opposite, quotient)
+	local high: UInt128 = 340282366920938463463374607431768211455
+	local product: UInt128 = multiply(high, high) or wrap
+	local power: UInt8 = power(high, high) or wrap
+	local square: UInt128 = power(high, 2) or wrap
+	local large: Int64 = power(2, high) or wrap
+	call console.log(product, power, square, large)
+	local a: Int53 = add(9007199254740991, 1) or round
+	local b: Int53 = add(a, 1) or round
+	local c: Int53 = subtract(a, b) or round
+	call console.log(a, b, c)
+}

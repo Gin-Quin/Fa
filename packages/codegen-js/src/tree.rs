@@ -11,6 +11,7 @@ pub struct Function {
 }
 
 pub struct Module {
+	pub rounds_integers: bool,
 	/// Catch the limits of the host around the top-level statements.
 	pub catch_limits: bool,
 	/// The functions written as JavaScript functions, in the order of the program.
@@ -222,6 +223,10 @@ pub enum Helper {
 	CheckedBigPower,
 	ToNumber,
 	ToBigInt,
+	Wrap,
+	WrapPower,
+	Integer,
+	RoundedBigPower,
 }
 
 impl Helper {
@@ -244,6 +249,10 @@ impl Helper {
 				| Self::BigPower
 				| Self::ToNumber
 				| Self::ToBigInt
+				| Self::Wrap
+				| Self::WrapPower
+				| Self::Integer
+				| Self::RoundedBigPower
 		)
 	}
 }
@@ -578,7 +587,9 @@ impl Expression {
 				| Callee::Power
 				| Callee::RoundToFloat32
 				| Callee::FromCodePoint => false,
-				Callee::Helper { helper, .. } => helper.checks_result(),
+				Callee::Helper { helper, .. } => {
+					helper.checks_result() || *helper == Helper::Integer
+				}
 				_ => true,
 			},
 			_ => false,

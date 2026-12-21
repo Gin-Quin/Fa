@@ -31,6 +31,7 @@ const PRIMARY: u8 = 10;
 
 pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	let mut printer = Printer {
+		rounds_integers: module.rounds_integers,
 		program,
 		names,
 		output: String::new(),
@@ -62,7 +63,9 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		printer.entries(module);
 	}
 	sections.push(std::mem::take(&mut printer.output));
-	if printer.helpers.contains_key(&Helper::CheckedPower) {
+	if printer.helpers.contains_key(&Helper::CheckedPower)
+		|| printer.helpers.contains_key(&Helper::RoundedBigPower)
+	{
 		printer.helpers.entry(Helper::Power).or_default();
 	}
 	for (&helper, &bounded) in &printer.helpers {
@@ -85,6 +88,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 }
 
 struct Printer<'program> {
+	rounds_integers: bool,
 	program: &'program Program,
 	names: &'program Names,
 	output: String,
@@ -694,8 +698,12 @@ impl<'program> Printer<'program> {
 		let first = scalar.next();
 		let only_none = matches!(first, Some((Type::None, _))) && scalar.next().is_none();
 		let mut result = first.map(|_| {
-			let scalar =
-				crate::translate::assigned(Expression::Place(place.clone()), source_type, target);
+			let scalar = crate::translate::assigned(
+				Expression::Place(place.clone()),
+				source_type,
+				target,
+				self.rounds_integers,
+			);
 			(self.expression(&scalar, PRIMARY), PRIMARY)
 		});
 		for (given, expected) in crate::tree::copied_records(source_type, target) {

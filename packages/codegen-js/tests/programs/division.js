@@ -40,7 +40,7 @@ function $checkedPower(left, right, type, place, minimum = Number.MIN_SAFE_INTEG
 	if (result < minimum || result > maximum) {
 		const exponent = Math.min(right, 128 + right % 2);
 		const power = BigInt(left) ** BigInt(exponent);
-		const exact = BigInt.asIntN(128, power) === power ? power : `${left} ** ${right}`;
+		const exact = BigInt.asIntN(128, power) === power || BigInt.asUintN(128, power) === power ? power : `${left} ** ${right}`;
 		$overflow(exact, type, place);
 	}
 	return result;

@@ -149,7 +149,19 @@ impl Value {
 			return self;
 		};
 		let side = self.numeric_side(types);
-		self.expression.value_type = Type::Integer(integer);
+		if types.both_integer_kinds(self.value_type())
+			&& !matches!(self.expression.kind, ExpressionKind::Local(_))
+		{
+			// A field, item or block can still produce either representation.
+			// Local reads already project to their checked type in lowering.
+			self.expression = Expression {
+				span: self.span(),
+				value_type: Type::Integer(integer),
+				kind: ExpressionKind::ToInteger(Box::new(self.expression)),
+			};
+		} else {
+			self.expression.value_type = Type::Integer(integer);
+		}
 		self.narrowed_from = None;
 		self.integer_payload = None;
 		self.interval = Some(side.interval);

@@ -17,3 +17,9 @@ console.log(high(Int64.maxValue), literal(Int64.maxValue), high(0), literal(0), 
 -- prints: true true false false true false
 console.log(identify(fromOptional(none)), identify(fromOptional(Int64(5))))
 -- prints: narrow 5 wide 5
+let pair: Array<Mixed> = [2, Int64(9007199254740993)]
+type Box = { value: Mixed }
+let box = Box { value = Int64(9007199254740993) }
+let total: Int64 = pair[0] + pair[1]
+console.log(total, box.value + 1, pair[1] > pair[0])
+-- prints: 9007199254740995 9007199254740994 true

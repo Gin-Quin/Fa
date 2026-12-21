@@ -241,7 +241,7 @@ impl<'tree> Checker<'tree> {
 }
 
 /// Keep the depth of a disjunction logarithmic in the number of items.
-fn any<T>(items: &[T], test: &impl Fn(&T) -> Option<Condition>) -> Option<Condition> {
+pub(crate) fn any<T>(items: &[T], test: &impl Fn(&T) -> Option<Condition>) -> Option<Condition> {
 	match items {
 		[] => None,
 		[only] => test(only),

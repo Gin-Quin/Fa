@@ -10,6 +10,7 @@ use crate::facts::{Condition, Facts, LoopFacts, Side};
 use crate::intervals::Interval;
 use crate::iteration::Iteration;
 use crate::membership::LiteralTest;
+use crate::object_unions::Discriminant;
 use crate::values::{Wants, Way};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +33,8 @@ pub struct LocalState<'tree> {
 	pub is_read: bool,
 	pub item_of: Option<LocalId>,
 	pub literal_tests: Vec<LiteralTest>,
+	/// The immutable owner captured when reading a literal field.
+	pub discriminant: Option<Box<Discriminant>>,
 	/// The numeric payload belongs to one assignment of this union place.
 	pub integer_payload: Option<Box<(crate::facts::Origin, Side)>>,
 	/// A value of the outermost scope of the top level is a module value, which is never
@@ -238,6 +241,7 @@ impl<'tree> Body<'tree> {
 			is_read: false,
 			item_of: None,
 			literal_tests: Vec::new(),
+			discriminant: None,
 			integer_payload: None,
 			is_module_value: self.return_rule == ReturnRule::TopLevel && self.is_outermost_scope(),
 		});

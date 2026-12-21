@@ -811,6 +811,7 @@ impl<'tree> Checker<'tree> {
 			.unwrap_or((value_type, side));
 		value.expression.value_type = value_type;
 		if let Type::Union(union) = value_type {
+			value.discriminant = body.local(local)?.discriminant.clone();
 			value.integer_payload = self
 				.types
 				.integer_hull(value_type)

@@ -11,6 +11,7 @@ use crate::checked::{
 };
 use crate::facts::{Condition, Facts, Origin, Proof, Side};
 use crate::intervals::Interval;
+use crate::object_unions::Discriminant;
 
 /// What running some code may do: have an effect, reach a `break` of the innermost loop
 /// around it, and complete.
@@ -78,6 +79,8 @@ pub struct Value {
 	pub expression: Expression,
 	/// When a read leaves a smaller union, tests still address the original positions.
 	pub narrowed_from: Option<Box<(UnionId, Side)>>,
+	/// The immutable owner captured when reading a literal field.
+	pub discriminant: Option<Box<Discriminant>>,
 	/// An integer payload is separate from the position of its alternative.
 	pub integer_payload: Option<Box<Side>>,
 	/// The interval of an integer, Boolean, collection length or union position. `None` means the range of its type.
@@ -153,6 +156,7 @@ impl Value {
 		Value {
 			integer_literal: false,
 			narrowed_from: None,
+			discriminant: None,
 			integer_payload: None,
 			expression: Expression {
 				kind,
@@ -172,9 +176,8 @@ impl Value {
 			.as_deref()
 			.copied()
 			.unwrap_or((union, self.side()));
-		if let ExpressionKind::SharedField { field, .. } = &self.expression.kind
-			&& self.narrowed_from.is_some()
-			&& let Some(condition) = field.discriminant(checker, source, side, item)
+		if let Some(discriminant) = &self.discriminant
+			&& let Some(condition) = discriminant.holds(checker, item)
 		{
 			return condition;
 		}

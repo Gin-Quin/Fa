@@ -156,32 +156,43 @@ impl SharedField {
 			.iter()
 			.all(|choice| choice.value_type(types) == first)
 	}
+}
 
+/// The tag at the time of the read. Updates to the source change the place,
+/// while a saved discriminator continues to describe the previous value.
+#[derive(Clone, Debug)]
+pub struct Discriminant {
+	field: SharedField,
+	union: UnionId,
+	side: Side,
+}
+
+impl Discriminant {
 	/// A literal discriminant describes its owner's position. If the
 	/// alternative accepts several literals, the test can still fail there.
-	pub(crate) fn discriminant(
-		&self,
-		checker: &Checker,
-		union: UnionId,
-		side: Side,
-		literal: Type,
-	) -> Option<Condition> {
-		self.choices
+	pub fn holds(&self, checker: &Checker, literal: Type) -> Option<Condition> {
+		let choices: Vec<_> = self
+			.field
+			.choices
 			.iter()
-			.filter_map(|choice| {
-				let field = choice.value_type(&checker.types);
-				if !checker.types.accepts(field, literal) {
-					return None;
-				}
-				let member = side.at_position(checker.position(union, choice.member));
-				if literal == field {
-					Some(member)
-				} else {
-					let test = Condition::holds(Side::within(Interval::of_type(Type::Boolean)?));
-					Some(Condition::And(Box::new(member), Box::new(test)))
-				}
+			.filter(|choice| {
+				checker
+					.types
+					.accepts(choice.value_type(&checker.types), literal)
 			})
-			.reduce(|left, right| Condition::Or(Box::new(left), Box::new(right)))
+			.collect();
+		crate::membership::any(&choices, &|choice| {
+			let field = choice.value_type(&checker.types);
+			let member = self
+				.side
+				.at_position(checker.position(self.union, choice.member));
+			if literal == field {
+				Some(member)
+			} else {
+				let test = Condition::holds(Side::within(Interval::of_type(Type::Boolean)?));
+				Some(Condition::And(Box::new(member), Box::new(test)))
+			}
+		})
 	}
 }
 
@@ -255,14 +266,22 @@ impl<'tree> Checker<'tree> {
 				.as_deref()
 				.copied()
 				.unwrap_or((union, object.side()));
+			let discriminant = (literals
+				&& matches!(result, Type::Union(_))
+				&& source.1.origin.is_some())
+			.then(|| {
+				Box::new(Discriminant {
+					field: field.clone(),
+					union: source.0,
+					side: source.1,
+				})
+			});
 			let kind = ExpressionKind::SharedField {
 				object: Box::new(object.expression),
 				field,
 			};
 			let mut value = Value::new(kind, result, span).with(None, object.effects);
-			if literals && matches!(result, Type::Union(_)) {
-				value.narrowed_from = Some(Box::new(source));
-			}
+			value.discriminant = discriminant;
 			return Some(value);
 		}
 

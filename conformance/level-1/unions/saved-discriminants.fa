@@ -1,0 +1,19 @@
+type Left = { kind: "left", a: Integer }
+type Right = { kind: "right", b: Integer }
+type Item = Left | Right
+
+function size = (v: Item): Integer => when v.kind is {
+	"left" => v.a
+	"right" => v.b
+}
+
+function saved = (v: Item): Integer => {
+	let k = v.kind
+	if k == "left" { return v.a }
+	v.b
+}
+
+let left = Left { kind = "left", a = 1 }
+let right = Right { kind = "right", b = 2 }
+console.log(size(left), size(right), saved(left), saved(right))
+-- prints: 1 2 1 2

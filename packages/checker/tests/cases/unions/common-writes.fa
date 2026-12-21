@@ -4,3 +4,14 @@ mutable row: A | B = { kind = "b", count = 1, data = "x" }
 row.kind = "a" -- error: E-NAR-1
 row.count += 1 -- error: E-OBJ-10
 row.data = 2 -- error: E-NAR-1
+
+type X = { kind: "x", x: Integer }
+type Y = { kind: "y", y: Integer }
+function replaced = (initial: X | Y, other: X | Y) => {
+	mutable item = initial
+	let tag = item.kind
+	item = other
+	if tag == "x" {
+		console.log(item.x) -- error: E-NAR-1
+	}
+}

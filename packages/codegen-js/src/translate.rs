@@ -1333,6 +1333,9 @@ fn record_text(place: &Place, record: fa_ir::Record) -> Expression {
 			None => Expression::String(tag.into()),
 		};
 	}
+	if record.is_range() {
+		return range_text(place, record.offset);
+	}
 	if fields.is_empty() {
 		return Expression::String("{}".into());
 	}
@@ -1356,5 +1359,31 @@ fn record_text(place: &Place, record: fa_ir::Record) -> Expression {
 		);
 	}
 	tree::push_text(&mut parts, if tuple { ")" } else { " }" });
+	Expression::Template(parts)
+}
+
+fn range_text(place: &Place, offset: usize) -> Expression {
+	let empty = || Expression::String("".into());
+	let end = field_place(place, offset + 1);
+	let start = Expression::binary(Operator::Coalesce, field(place, offset), empty());
+	let inclusive = Expression::conditional(
+		field(place, offset + 2),
+		Expression::String("=".into()),
+		empty(),
+	);
+	let mut tail = Vec::new();
+	tree::push_value(&mut tail, inclusive);
+	tree::push_value(&mut tail, Expression::Place(end.clone()));
+	let mut parts = Vec::new();
+	tree::push_value(&mut parts, start);
+	tree::push_text(&mut parts, "..");
+	tree::push_value(
+		&mut parts,
+		Expression::conditional(
+			test_none(&end, Operator::Equal),
+			empty(),
+			Expression::Template(tail),
+		),
+	);
 	Expression::Template(parts)
 }

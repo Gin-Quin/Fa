@@ -436,6 +436,21 @@ impl Datum<'_> {
 				}
 			};
 		}
+		if shape.record().is_some_and(fa_ir::Record::is_range)
+			&& let [start, end, Self::Boolean(inclusive)] = record.value.as_slice()
+		{
+			if !matches!(start, Self::None) {
+				start.fmt(output)?;
+			}
+			output.write_str("..")?;
+			if !matches!(end, Self::None) {
+				if *inclusive {
+					output.write_str("=")?;
+				}
+				end.fmt(output)?;
+			}
+			return Ok(());
+		}
 		let (open, close, names) = match shape {
 			Type::Array(_) => ("[", "]", None),
 			Type::Record(fields) if fields.is_empty() => return output.write_str("{}"),

@@ -1,0 +1,21 @@
+-- prints: 1..=4
+-- prints: ..=4
+-- prints: ..
+-- prints: -3..
+-- prints: { start = 1, end = 2, includesEnd = true }
+file "ranges.fa"
+entry main
+
+function main(): Void {
+	local whole: { start: Int53?, end: Int53?, includesEnd: Boolean } = record(1, 4, true)
+	call console.log(whole)
+	whole.start = none
+	call console.log(whole)
+	whole.end = none
+	call console.log(whole)
+	whole.start = -3
+	local %0: String = to_text(whole)
+	call console.log(%0)
+	local other: { start: Int8?, end: Int8?, includesEnd: Boolean } = record(1, 2, true)
+	call console.log(other)
+}

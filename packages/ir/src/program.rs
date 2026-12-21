@@ -225,6 +225,23 @@ pub struct Record<'a> {
 }
 
 impl<'a> Record<'a> {
+	/// A Range uses the ordinary record layout. Its exact shape determines
+	/// the printed form, as with a tuple.
+	pub fn is_range(self) -> bool {
+		let [start, end, inclusive] = self.fields else {
+			return false;
+		};
+		start.name == "start"
+			&& end.name == "end"
+			&& inclusive.name == "includesEnd"
+			&& inclusive.value_type == Type::Boolean
+			&& start.value_type == end.value_type
+			&& matches!(
+				start.value_type.alternatives(),
+				[Type::Integer(Range::INT53 | Range::NATIVE_INTEGER), Type::None]
+			)
+	}
+
 	/// The destinations of a constructor, one per fixed field or array item.
 	pub fn slots(self, count: usize) -> impl ExactSizeIterator<Item = (&'a str, &'a Type)> {
 		let length = if matches!(self.value_type, Type::Array(_)) {

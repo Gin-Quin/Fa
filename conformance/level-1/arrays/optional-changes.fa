@@ -1,0 +1,8 @@
+mutable items: Array<Integer>? = []
+if items is not none {
+	items.clear()
+	items.push(1)
+	items.push(2)
+	console.log(items.length, items)
+}
+-- prints: 2 [1, 2]

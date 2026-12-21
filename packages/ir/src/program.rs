@@ -783,6 +783,9 @@ pub enum BinaryOperator {
 	FloorDivide,
 	FloorRemainder,
 	Power,
+	/// Floating-point extrema propagate NaN and distinguish both zero signs.
+	Minimum,
+	Maximum,
 	Equal,
 	NotEqual,
 	Less,

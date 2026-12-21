@@ -733,6 +733,16 @@ impl<'program> Translator<'program> {
 				let product = Expression::binary(Operator::Multiply, left, right);
 				return Expression::binary(Operator::Add, product, Expression::Integer(0));
 			}
+			BinaryOperator::Minimum | BinaryOperator::Maximum => {
+				let callee = match operator {
+					BinaryOperator::Minimum => tree::Callee::Minimum,
+					_ => tree::Callee::Maximum,
+				};
+				return Expression::Call {
+					callee,
+					arguments: vec![left, right],
+				};
+			}
 			BinaryOperator::Power if float => {
 				return Expression::Call {
 					callee: tree::Callee::Power,

@@ -1,0 +1,12 @@
+-- prints: -Infinity Infinity NaN
+file "main.fa"
+entry main
+
+function main(): Void {
+	local low: Float64 = minimum(0.0, -0.0)
+	local high: Float64 = maximum(-0.0, 0.0)
+	local down: Float64 = divide(1.0, low)
+	local up: Float64 = divide(1.0, high)
+	local missing: Float32 = minimum(NaN, 1.0)
+	call console.log(down, up, missing)
+}

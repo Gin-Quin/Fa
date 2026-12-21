@@ -191,6 +191,8 @@ pub enum Callee {
 	IsArray,
 	/// `Math.floor`, `Number.isNaN`, … or the helper `$round`.
 	FloatFunction(FloatFunction),
+	Minimum,
+	Maximum,
 	/// `Math.pow`, the power of two floats.
 	Power,
 	/// `String.fromCodePoint`, the string of a code point.
@@ -588,6 +590,8 @@ impl Expression {
 				| Callee::BigInt
 				| Callee::IsArray
 				| Callee::FloatFunction(_)
+				| Callee::Minimum
+				| Callee::Maximum
 				| Callee::Power
 				| Callee::RoundToFloat32
 				| Callee::FromCodePoint => false,

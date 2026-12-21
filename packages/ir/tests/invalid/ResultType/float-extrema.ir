@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local n: Int53 = minimum(1.0, 2.0)
+}

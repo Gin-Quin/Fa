@@ -1408,6 +1408,15 @@ fn float_operation(operator: BinaryOperator, left: f64, right: f64) -> f64 {
 		FloorDivide => float_floor_division(left, right).0,
 		FloorRemainder => float_floor_division(left, right).1,
 		Power => float_power(left, right),
+		Minimum | Maximum if left.is_nan() || right.is_nan() => f64::NAN,
+		// With NaN handled above, total order puts -0 before +0.
+		Minimum | Maximum => {
+			if left.total_cmp(&right).is_lt() == (operator == Minimum) {
+				left
+			} else {
+				right
+			}
+		}
 		_ => unreachable!("validated float arithmetic"),
 	}
 }

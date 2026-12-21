@@ -171,6 +171,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Tag | `tag(Shape.Circle, %0)`, `tag(Shape.Labelled, "north")`, `tag(Shape.Point)` | One operand for a member with data, zero otherwise | The destination alternative with this tag |
 | Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers or two floats of one type | The type of the operands for floats, the kind for integers |
 | Divide | `divide(a, b)` | Two floats of one type | Their type |
+| Floating-point extrema | `minimum(a, b)`, `maximum(a, b)` | Two floats of one type | Their type. NaN propagates and −0 precedes +0. |
 | Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers with `b != 0`, or two floats of one type | As for `add` |
 | Power | `power(a, b)` | Two integers with `b >= 0`, or two floats of one type | As for `add` |
 | Negate | `negate(a)` | An integer or a float | The type of a float, the kind of an integer |

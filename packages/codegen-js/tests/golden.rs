@@ -40,6 +40,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"float-floor-division",
 		"float-power",
 		"float-functions",
+		"float-extrema",
 		"float-square-root",
 		"float32-arithmetic",
 		"float32-printing",

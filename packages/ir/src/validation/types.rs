@@ -403,7 +403,7 @@ impl Validator<'_, '_> {
 			Add | Subtract | Multiply | FloorDivide | FloorRemainder | Power => {
 				(integers(left, right), Output::IntegerArithmetic)
 			}
-			Divide => (
+			Divide | Minimum | Maximum => (
 				floats,
 				Output::Float(float.unwrap_or(&Type::Float64).clone()),
 			),

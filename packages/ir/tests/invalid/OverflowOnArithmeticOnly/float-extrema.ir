@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local n: Float64 = maximum(0.0, 1.0) or wrap
+}

@@ -627,6 +627,8 @@ impl<'program> Printer<'program> {
 				FloatFunction::IsNan => "Number.isNaN",
 				FloatFunction::IsFinite => "Number.isFinite",
 			},
+			Callee::Minimum => "Math.min",
+			Callee::Maximum => "Math.max",
 			Callee::Power => "Math.pow",
 			Callee::RoundToFloat32 => "Math.fround",
 			Callee::FromCodePoint => "String.fromCodePoint",

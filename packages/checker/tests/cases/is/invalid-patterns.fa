@@ -1,0 +1,8 @@
+type A = { x: Integer }
+type B = { x: Integer, y: Integer }
+function extra = (v: A | String) => v is B -- error: E-CMP-7
+function acts = (v: A | String) => v is Thing.Color -- error: TY007
+function thing = (v: A | String, a: A) => v is a.x -- error: TY084
+function wrong = (v: Integer) => v is 1 + 2 -- error: E-WHEN-3
+function number = (v: Integer) => v is (0)
+function list = (v: Array<Integer> | String) => v is Array<Int8> -- error: E-CMP-7

@@ -144,6 +144,14 @@ impl<'tree> Checker<'tree> {
 				self.later(construct, span);
 				return None;
 			}
+			Member::NotField => {
+				self.error(
+					codes::BLOCK_OF_FIELDS,
+					"Declare an object field as `name: Type` or `name = value`",
+					span,
+				);
+				return None;
+			}
 			Member::Invalid => return None,
 		};
 		let text = self.text(name);
@@ -521,6 +529,14 @@ impl<'tree> Checker<'tree> {
 			}
 			Member::Later(construct) => {
 				self.later(construct, span);
+				return None;
+			}
+			Member::NotField => {
+				self.error(
+					codes::BLOCK_OF_FIELDS,
+					"An object literal expects fields. Use `do { … }` for a block of statements",
+					span,
+				);
 				return None;
 			}
 			Member::Spread(_) | Member::Invalid => return None,

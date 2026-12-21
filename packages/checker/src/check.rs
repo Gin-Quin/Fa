@@ -347,6 +347,18 @@ impl<'tree> Checker<'tree> {
 			.then_some(name)
 	}
 
+	fn later_type(&mut self, name: &str, span: SourceSpan) -> bool {
+		let Some(level @ 2..) = prelude_level(name) else {
+			return false;
+		};
+		self.error(
+			codes::LATER_LEVEL,
+			format!("The type `{name}` is not available yet (language level {level})"),
+			span,
+		);
+		true
+	}
+
 	/// The type written at `index`. `Void` and `Never` are accepted only as the result of a
 	/// function: elsewhere `Never` is refused with its level.
 	pub fn written_type(&mut self, index: usize, is_result: bool) -> Option<Type> {
@@ -368,6 +380,17 @@ impl<'tree> Checker<'tree> {
 			}
 			if name == "Tuple" {
 				return self.tuple_type(arguments, span);
+			}
+			if name == "Optional" || ArrayStorage::named(name).is_some() {
+				self.error(
+					codes::UNKNOWN_TYPE,
+					format!("`{name}` needs one item type, as in `{name}<Integer>`"),
+					span,
+				);
+				return None;
+			}
+			if self.later_type(name, span) {
+				return None;
 			}
 		}
 		let name = match syntax::view(self.tree, index) {
@@ -461,12 +484,7 @@ impl<'tree> Checker<'tree> {
 				if let Some(id) = self.builtin_error(name) {
 					return Some(Type::Tagged(id));
 				}
-				if let Some(level @ 2..) = prelude_level(name) {
-					self.error(
-						codes::LATER_LEVEL,
-						format!("The type `{name}` is not available yet (language level {level})"),
-						span,
-					);
+				if self.later_type(name, span) {
 					return None;
 				}
 				let message = match name {

@@ -13,3 +13,6 @@ type Invalid = Hero.name -- error: TY084
 let encoding = message.toUtf8 -- error: E-LEVEL-1
 let num = 1.5
 let conversion = num.toString -- error: E-LEVEL-1
+let pair: Array<Integer, String> = [] -- error: TY007
+let two: Optional<String, Integer> = none -- error: TY007
+let columns: GrowingArray<Integer, String> = [] -- error: TY007

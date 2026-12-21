@@ -1,6 +1,6 @@
 //! The view of the syntax tree: the only module that matches on `fa_parser::Node`. A group
-//! disappears here, before anything classifies the node. Every construct that level 0 does
-//! not accept is named here with its level.
+//! disappears here, before anything classifies the node. Forms reserved for a
+//! later language level carry the name of the feature and its level.
 
 use fa_parser::nodes::{
 	CompoundOperator, ContractKind, IntegerLiteral, StringPart, TestModifier, WhenBranch,
@@ -229,6 +229,8 @@ pub enum View<'tree> {
 	EmptyGroup,
 	/// `...`, which leaves out code in an example.
 	Placeholder,
+	/// A known form outside the context in which it has a meaning.
+	Misplaced,
 	/// Code the parser could not read: it already reported it.
 	Invalid,
 	/// A construct of a later level, with the name it declares, if any.
@@ -589,7 +591,10 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		},
 		Node::Invalid => View::Invalid,
 		Node::Placeholder => View::Placeholder,
-		other => View::Later(later_construct(other), declared_name(other)),
+		other => match later_construct(tree, other) {
+			Some(feature) => View::Later(feature, declared_name(other)),
+			None => View::Misplaced,
+		},
 	}
 }
 
@@ -738,7 +743,7 @@ pub fn signature(
 	index: usize,
 ) -> Result<Signature<'_>, (Later, SourceSpan)> {
 	let refuse = |construct, level| Err((later(construct, level), span(tree, index)));
-	let expression = match node(tree, index) {
+	let expression = match node(tree, ungrouped(tree, index)) {
 		Node::Function { is_async: true, .. } => return refuse("an `async` function", 5),
 		Node::Function { parameters, .. } if !parameters.is_empty() => {
 			return refuse("a generic function", 2);
@@ -748,7 +753,7 @@ pub fn signature(
 			..
 		} => return refuse("a function declared with a function type", 2),
 		Node::Function { expression, .. } | Node::Predicate { expression, .. } => expression,
-		_ => return refuse("this declaration", 1),
+		_ => unreachable!("only a function or predicate declaration has a signature"),
 	};
 	let arrow = node(tree, ungrouped(tree, *expression));
 	let Node::ArrowFunction { signature, body } = arrow else {
@@ -915,6 +920,7 @@ pub enum Member {
 	},
 	Spread(usize),
 	Later(Later),
+	NotField,
 	Invalid,
 }
 
@@ -933,13 +939,15 @@ pub fn member(tree: &TypedSyntaxTree, index: usize) -> Member {
 				field(tree, readonly, *name, *type_expression, *expression)
 			}
 			Node::Invalid => Member::Invalid,
-			_ => Member::Later(later("a computed field name", 1)),
+			_ => Member::NotField,
 		},
 		Node::Identifier { name } => field(tree, readonly, *name, None, Some(index)),
 		Node::Spread { right } if !readonly => Member::Spread(*right),
 		Node::Function { .. } => Member::Later(later("a method", 2)),
 		Node::Invalid => Member::Invalid,
-		other => Member::Later(later_construct(other)),
+		Node::Type { .. } => Member::Later(later("a nested type", 2)),
+		Node::MemberIndex { .. } => Member::Later(later("a nested field selection", 2)),
+		other => later_construct(tree, other).map_or(Member::NotField, Member::Later),
 	}
 }
 
@@ -998,24 +1006,24 @@ pub fn parameter(tree: &TypedSyntaxTree, index: usize) -> Parameter {
 
 const CONTRACT_CLAUSE: &str = "a contract on a function value";
 
-/// The construct of a node that level 0 does not accept.
-fn later_construct(node: &Node) -> Later {
-	match node {
-		Node::TuplePattern { .. } => later("a tuple pattern", 1),
+/// A disabled feature is separate from a recognized form in the wrong
+/// context, such as a statement between the fields of an object.
+fn later_construct(tree: &TypedSyntaxTree, node: &Node) -> Option<Later> {
+	Some(match node {
+		Node::TuplePattern { .. } => later("destructuring a tuple", 2),
 		Node::For {
 			is_compile_time: false,
 			..
 		} => later("a parallel `for`", 7),
-		Node::Try { .. } => later("`try`", 1),
-		Node::Throw { .. } => later("`throw`", 1),
-		Node::Catch { .. } => later("`catch`", 1),
 		Node::ContractClause { .. } => later(CONTRACT_CLAUSE, 2),
 		Node::Predicate { .. } => later("an exported predicate", 2),
-		Node::Throws { .. } => later("`throws`", 1),
-		Node::Union { .. } => later("a union", 1),
-		Node::Is { .. } => later("`is`", 1),
-		Node::Readonly { .. } => later("`readonly`", 1),
-		Node::Assignment { .. } => later("a member declaration", 1),
+		Node::Throws { signature, .. }
+			if generic_type(tree, *signature)
+				.is_some_and(|(name, _)| tree.name(name) == "Task") =>
+		{
+			later("a `Task` type with `throws`", 5)
+		}
+		Node::Throws { .. } => later("a function type with `throws`", 2),
 		Node::GenericApplication { .. } => later("a generic application `<…>`", 2),
 		Node::ArrowFunction { signature, .. } if !signature.clauses.is_empty() => {
 			later(CONTRACT_CLAUSE, 2)
@@ -1051,8 +1059,8 @@ fn later_construct(node: &Node) -> Later {
 		Node::If { .. } | Node::For { .. } | Node::Test { .. } => {
 			later("compile-time code (`@`)", 7)
 		}
-		_ => later("this construct", 1),
-	}
+		_ => return None,
+	})
 }
 
 /// Before `=>` the parser reads parentheses as a parameter list. In a
@@ -1110,6 +1118,7 @@ pub enum Pattern {
 	Range(Vec<Bound>),
 	Tuple,
 	Later(Later),
+	Invalid,
 }
 
 pub fn pattern(tree: &TypedSyntaxTree, index: usize) -> Pattern {
@@ -1144,7 +1153,7 @@ pub fn pattern(tree: &TypedSyntaxTree, index: usize) -> Pattern {
 		| Node::Optional { .. }
 		| Node::Error
 		| Node::Members { .. } => Pattern::Type,
-		Node::Access { .. } => Pattern::Later(later("a member pattern", 1)),
-		_ => Pattern::Later(later("this pattern", 1)),
+		Node::Access { .. } => Pattern::Later(later("a nested member pattern", 2)),
+		other => later_construct(tree, other).map_or(Pattern::Invalid, Pattern::Later),
 	}
 }

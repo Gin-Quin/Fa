@@ -670,7 +670,17 @@ impl<'tree> Checker<'tree> {
 			}
 			Pattern::Member(first) => {
 				let Some(qualifier) = self.type_qualifier(body, first) else {
-					self.later(later("a type or member pattern", 1), span);
+					if let syntax::View::Name(name) = syntax::view(self.tree, first) {
+						let name = self.text(name);
+						if body.lookup(name).is_none() {
+							self.written_type(first, false)?;
+						}
+					}
+					self.error(
+						codes::INVALID_MEMBER,
+						"A member pattern needs the name of its type, as in `Color.red`",
+						span,
+					);
 					return None;
 				};
 				if let Type::Enumeration(_) = qualifier {
@@ -688,6 +698,14 @@ impl<'tree> Checker<'tree> {
 				self.error(
 					codes::TUPLE_PATTERN,
 					"A pattern is never a tuple: test the parts separately",
+					span,
+				);
+				None
+			}
+			Pattern::Invalid => {
+				self.error(
+					codes::IMPOSSIBLE_PATTERN,
+					"Use a literal, a type, a qualified member or a range as the pattern",
 					span,
 				);
 				None
@@ -746,36 +764,23 @@ impl<'tree> Checker<'tree> {
 					matching.push(ty);
 					patterns.matched.push((ty, Some(Interval::units(text))));
 				}
-			} else if let Type::Enumeration(id) = actual {
-				if let Some(wanted) = self.types.enumeration_id(expected)
-					&& wanted.same_declaration(id)
-				{
-					let numbers: Vec<_> = self
-						.types
-						.enumeration_members(wanted)
-						.map(|member| member.value)
-						.filter(|&number| self.types.includes_member(id, number))
-						.collect();
-					for number in numbers {
-						let ty = Type::Enumeration(self.types.enumeration_subset(id, vec![number]));
-						let bounds = Some(Interval::exact(number));
-						matching.push(ty);
-						patterns.matched.push((ty, bounds));
-						adds |= item.cover(bounds)?;
-					}
-				}
-			} else if matches!(patterns.subject_type, Type::Union(_))
-				&& self
-					.types
-					.members(&expected)
-					.iter()
-					.any(|&part| self.partial_match(actual, part))
+			} else if let Type::Enumeration(id) = actual
+				&& let Some(wanted) = self.types.enumeration_id(expected)
+				&& wanted.same_declaration(id)
 			{
-				self.later(
-					later("a type pattern matching part of an alternative", 1),
-					span,
-				);
-				return None;
+				let numbers: Vec<_> = self
+					.types
+					.enumeration_members(wanted)
+					.map(|member| member.value)
+					.filter(|&number| self.types.includes_member(id, number))
+					.collect();
+				for number in numbers {
+					let ty = Type::Enumeration(self.types.enumeration_subset(id, vec![number]));
+					let bounds = Some(Interval::exact(number));
+					matching.push(ty);
+					patterns.matched.push((ty, bounds));
+					adds |= item.cover(bounds)?;
+				}
 			}
 		}
 		if matching.is_empty() {
@@ -791,10 +796,6 @@ impl<'tree> Checker<'tree> {
 			)
 		})?;
 		Some((test, adds))
-	}
-
-	fn partial_match(&self, actual: Type, expected: Type) -> bool {
-		self.types.accepts(actual, expected)
 	}
 
 	pub fn alternative_test(

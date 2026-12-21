@@ -210,7 +210,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-OBJ-10` | An assignment to a `readonly` field or through one, an update (`.=`) included. | Documented |
 | `E-OBJ-11` | An assignment targets a computed property such as `length`. | Level 1 |
 | `E-OBJ-13` | A right side of `.=` that is not an object literal written in place (the parser), or that holds a spread (the checker). | Documented |
-| `E-OBJ-14` | A block that holds fields separated by commas, as braces after `=>`: `=> { x = 0, y = 0 }`. The message asks for the type before the braces. | Documented |
+| `E-OBJ-14` | The braces of a block contain fields, or an object contains statements. The diagnostic suggests a typed literal or a `do` block. | Documented |
 | `E-OPT-1` | A value that may be `none` where `none` is not accepted, or an operand that may be `none` of an arithmetic operation, an ordering, `not`, a prefix `-`, `+` on strings, a compound assignment, or a step that `.` or `[…]` reads, after `?.` too: the message of `.` proposes `?.`. | Documented |
 | `E-OPT-2` | The literal `none` where `none` is not accepted. | Documented |
 | `E-OPT-3` | `?.` after a value that is not an optional by its type, narrowing included: never `none`, or always (`None`), the step of a chain before a second `?.` included. | Documented |
@@ -229,7 +229,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-TUP-5` | Values separated by commas outside parentheses: `let pair = 1, 2`. | New |
 | `E-TYPE-1` | A value whose type is not the written one: declaration, assignment, argument, result, `return`, a field given by a spread. The source of a spread or the target of an update that is not an object, a tuple included. An empty or anonymous enumeration or named union. A binding on a member without data. | Documented |
 | `E-WHEN-1` | A `when` leaves a possible value unhandled. | Documented |
-| `E-WHEN-3` | A pattern of a `when` cannot match any value of the subject type. | Documented |
+| `E-WHEN-3` | A pattern cannot match the subject of a `when`, or the expression in pattern position has no pattern form. | Documented |
 | `E-WHEN-4` | A guard after a pattern. | Parser |
 | `E-WHEN-5` | A tuple pattern, in a `when` or after `is`. | Documented |
 | `E-WHEN-6` | A binding on `else`. | Parser |
@@ -253,7 +253,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `MOD014` | A test occurs outside the top level or namespace of a test file. | Level 1 |
 | `TEST001` | A test name must be a string literal. | Level 1 |
 | `TEST002` | A namespace contains two tests with the same name. | Level 1 |
-| `TY007` | A type name that does not exist, or a name of the prelude of level 0 that is not a type (`console`). | Documented |
+| `TY007` | An unknown type, a value name in type position, or a built-in array or optional type missing its single item type. | Documented |
 | `TY040` | Two remaining alternatives of a written or inferred union cannot be distinguished. The message explains why and suggests a named union. | Documented |
 | `TY041` | A store into an object union matches more than one alternative. | Level 1 |
 | `TY051` | Two members of a named union declare the same literal value. | Level 1 |
@@ -403,7 +403,7 @@ The design is the use of **learn** in [section 6.2](#62-four-operations). The do
 | `assert condition` | A statement. Its condition is a `Boolean` (`E-BOOL-1` otherwise). It has an effect, since it can stop, and it completes. |
 | The code after it | Starts with the facts of its condition true, as after `if not condition { return }`. Inside a block, only the rest of that block. |
 | A condition that the facts decide, a literal included | `W-BOOL-1` through the path of `if` and `while`: “This condition is always true: remove the `assert`”, or “… always false: the program always stops here”. When it is always false, the code after it is never reached ([section 6.4](#64-the-flow-in-a-body)). |
-| `assert` used as a value | Refused like any statement used as a value: `E-LEVEL-1`, “a statement used as a value”. |
+| `assert` used as a value | `E-DECL-9` because a statement yields no value. |
 
 **The checked program.** `Statement::Assert` holds the checked condition, its original spelling and the span of the statement, whose first character is the place of the stop. The [lowering](lowering.md#4-statements) evaluates the condition once and stops with `assertion failed` when it is false.
 
@@ -567,7 +567,7 @@ The design is [section 6.5](#65-loops). The documentation is [`for`](../document
 - **The passes.** The variable is the counter. Join the end of the body and every `continue` before advancing it. The usual loop facts keep `low <= i` and the test gives `i < high`, enough to prove a callee's `where`. A write to `high` leaves the counter below the value read on entry. The new value needs its own proof.
 - **The statement.** Keep the `for` intact until lowering. It gives no value. A range without an end completes only through a `break`, as for `loop`.
 - **The increment.** Lower to one loop, the one of a `while` on the counter. The counter advances at the end of the body and before each `continue`. A bounded increment needs no check. Leave after the last included value, even at the maximum. An open range uses the ordinary integer overflow stop at the range.
-- **Refusals.** A missing start gets `E-RNG-3`, a second name `E-LOOP-3`. Iterables other than ranges and arrays, destructuring, parallel and compile-time loops get `E-LEVEL-1`.
+- **Refusals.** A missing start gives `E-RNG-3`. A second name on a range loop gives `E-LOOP-3`. A source outside ranges, arrays, byte sequences and strings must be iterable (`E-LOOP-1`). Destructuring follows at level 2. Parallel and compile-time loops follow at level 7.
 - **An empty range.** Check the body as code never reached. There is no written condition to warn about.
 - **Rehearsals.** Walk the same code as on the last pass, silently.
 
@@ -996,7 +996,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 | `{ ...defaults, port = 8080 }` | The spread gives every field of its source by name, a copy as any store makes. The source is any expression of an object type, evaluated once at its place in the written order; an optional is `E-OPT-1` until the facts prove it present, any other value, a tuple included, `E-TYPE-1`. A field written after it, or a later spread, replaces what it gives; a field written before a spread that gives it again is `E-OBJ-8`. With an expected type, each field it gives must be a field of that type (`E-OBJ-1`) and goes there as any value does (`E-TYPE-1`); the others take their default, `none`, or `E-OBJ-2`. Without one, the literal has the fields in the order each first appears, and a value or a spread that replaces a field goes where its type is expected and keeps it. |
 | `settings .= { port = 8080, secure = true }` | On the place that `settings.port = …` accepts: a `mutable` local or a path below one, of an object type that is not a tuple (`E-TYPE-1`), never through a `readonly` field (`E-OBJ-10`), present by the facts (`E-OPT-1`); a `let` or a parameter is `E-DECL-4`. The right side is a literal written in place, the shorthand included: each field of the target (`E-OBJ-1`), once (`E-OBJ-3`), not `readonly` (`E-OBJ-10`), with a value that goes into it; another right side is `E-OBJ-13` from the parser, a spread `E-OBJ-13`. Every value is evaluated first, then the fields are assigned in the written order, so `point .= { x = point.y, y = point.x }` swaps. `{}` does nothing. An update is a statement. |
 
-**Later levels.** A generic type, a block-local type, user methods, private fields, type spreads and a type used as a value belong to level 2. A recursive declaration waits for the ownership rules of level 3. A field in a clause gives `E-CONTRACT-2`.
+**Later levels.** A generic type, a nested or block-local type, user methods, private fields, type spreads and a type used as a value belong to level 2. A recursive declaration waits for the ownership rules of level 3. A field in a clause gives `E-CONTRACT-2`.
 
 **Refused.** A missing or incompatible field in an existing value gives `E-TYPE-1`. A literal with an extra field gives `E-OBJ-1`, and `readonly` in a value literal gives `E-OBJ-10`. Equality requires one type to accept the other. An incompatible comparison gives `E-CMP-1`. Ordering objects gives `E-CMP-2`. A join can keep distinguishable [object alternatives](#520-unions).
 
@@ -1109,7 +1109,7 @@ The documentation is [tuples](../documentation/values/tuples.md) (the top, "Acce
 | `Pair { … }`, `Pair(1, 2)` for `type Pair = Tuple<…>` | `E-TYPE-1` (not an object type), `E-OBJ-6`, which shows the parentheses |
 | `let (a, b) = pair`, `for (a, b) in` | `E-LEVEL-1` (destructuring, level 2) |
 | A tuple pattern in `when` | `E-WHEN-5` |
-| An index of a value other than a tuple or [array](#524-arrays) | `E-LEVEL-1` |
+| An index of a scalar such as an integer | `E-TYPE-1`. Strings, arrays and byte sequences use [sequence indexing](#524-arrays). |
 
 **The checked program.** Nothing new. A tuple type is `Type::Object` of the fields `0`, `1`, … in `Types`, which `Types::is_tuple` recognizes: a name of the source never starts with a digit. A literal is `ExpressionKind::Object` with the position of each item, an item read `ExpressionKind::Field`, an item assigned a position of the path of `Statement::Assign`. The [lowering](lowering.md#3-expressions) writes the record of the IR whose fields are named by their positions, which is the tuple of the IR, with no line of its own.
 

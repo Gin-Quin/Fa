@@ -223,7 +223,7 @@ pub const MUTABLE_RECEIVER: &str = "EFF007";
 pub const CONFLICTING_CHANGE: &str = "EFF001";
 /// A right side of `.=` that is not an object literal written in place: a spread.
 pub const UPDATE_NOT_IN_PLACE: &str = "E-OBJ-13";
-/// A block that holds fields, as braces after `=>`: `=> { x = 0, y = 0 }`.
+/// An object where a block is needed, or statements where fields are expected.
 pub const BLOCK_OF_FIELDS: &str = "E-OBJ-14";
 /// A type name that does not exist.
 pub const UNKNOWN_TYPE: &str = "TY007";

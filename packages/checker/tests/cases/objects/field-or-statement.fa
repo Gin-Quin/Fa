@@ -1,0 +1,7 @@
+let bad = { let age = 3 } -- error: E-OBJ-14
+type Invalid = { mutable value = 2 } -- error: E-OBJ-14
+let standalone = do { let age = 3
+	age
+}
+let object = { age = 3 }
+console.log(standalone, object)

@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String? = "abc"
+	local index: Int53? = index_of(text, "b")
+}

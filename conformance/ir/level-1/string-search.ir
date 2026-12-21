@@ -1,0 +1,27 @@
+-- prints: true true true
+-- prints: 1 4 none
+-- prints: 0 5 true
+-- prints: false 1
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = "😀a😀"
+	local low: String = unit_at(text, 1)
+	local high: String = unit_at(text, 0)
+	local has: Boolean = includes(text, low)
+	local first: Boolean = starts_with(text, high)
+	local final: Boolean = ends_with(text, low)
+	call console.log(has, first, final)
+	local initial: Int53? = index_of(text, low)
+	local last: Int64? = last_index_of(text, low)
+	local missing: Int64? = index_of(text, "z")
+	call console.log(initial, last, missing)
+	local start: Int53? = index_of(text, "")
+	local end: Int53? = last_index_of(text, "")
+	local everywhere: Boolean = includes("", "")
+	call console.log(start, end, everywhere)
+	local absent: Boolean = includes("a", "aa")
+	local overlap: Int53? = last_index_of("aaa", "aa")
+	call console.log(absent, overlap)
+}

@@ -104,7 +104,12 @@ OperationNames!(BinaryOperator,
 	FlagSubset => "flag_subset",
 	UnitAt => "unit_at",
 	CodeUnitAt => "code_unit_at",
-	CodePointAt => "code_point_at"
+	CodePointAt => "code_point_at",
+	Includes => "includes",
+	StartsWith => "starts_with",
+	EndsWith => "ends_with",
+	IndexOf => "index_of",
+	LastIndexOf => "last_index_of"
 );
 
 fn is_named_float(text: &str) -> bool {

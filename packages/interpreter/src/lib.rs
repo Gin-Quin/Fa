@@ -304,6 +304,20 @@ impl Printer for Units {
 	}
 }
 
+/// An empty search matches every boundary, including the end.
+/// Sliding by a single code unit also finds overlapping matches.
+fn text_position(text: &[u16], search: &[u16], last: bool) -> Option<usize> {
+	if search.is_empty() {
+		return Some(if last { text.len() } else { 0 });
+	}
+	let mut windows = text.windows(search.len());
+	if last {
+		windows.rposition(|units| units == search)
+	} else {
+		windows.position(|units| units == search)
+	}
+}
+
 /// JavaScript uses fixed notation in [1e-6, 1e21) and prints both zeros alike.
 fn float_text(value: f64) -> String {
 	if value == 0.0 {
@@ -1201,6 +1215,23 @@ impl<'run> Frame<'run, '_> {
 					(Concatenate, Text(left), Text(right)) => {
 						let (left, right) = (left.value.as_slice(), right.value.as_slice());
 						self.text(left.len() + right.len(), || [left, right].concat())?
+					}
+					(StartsWith, Text(text), Text(search)) => {
+						Boolean(text.value.starts_with(&search.value))
+					}
+					(EndsWith, Text(text), Text(search)) => {
+						Boolean(text.value.ends_with(&search.value))
+					}
+					(Includes, Text(text), Text(search)) => {
+						Boolean(text_position(&text.value, &search.value, false).is_some())
+					}
+					(IndexOf | LastIndexOf, Text(text), Text(search)) => {
+						match text_position(&text.value, &search.value, *operator == LastIndexOf) {
+							Some(index) => {
+								self.integer_result(target, (index as i128).into(), overflow)?
+							}
+							Option::None => Datum::None,
+						}
 					}
 					(CodeUnitAt, Text(text), index) => {
 						let index =

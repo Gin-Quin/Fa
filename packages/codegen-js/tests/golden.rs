@@ -129,6 +129,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"error-from-a-never-function",
 		"string-lengths",
 		"string-code-units",
+		"string-search",
 		"string-units-rejoined",
 		"string-surrogate-halves",
 		"string-slices",

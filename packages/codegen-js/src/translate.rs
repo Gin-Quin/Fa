@@ -609,6 +609,20 @@ impl<'program> Translator<'program> {
 				result
 			};
 		}
+		if matches!(
+			operator,
+			BinaryOperator::IndexOf | BinaryOperator::LastIndexOf
+		) {
+			let read = if operator == BinaryOperator::IndexOf {
+				Read::IndexOf
+			} else {
+				Read::LastIndexOf
+			};
+			let index = read_string(read, self.operand(left), self.operand(right));
+			let position = helper_call(Helper::Position, vec![index], false);
+			let source = Type::union([Type::Integer(Range::INT53), Type::None]);
+			return represent(position, &source, wide(target));
+		}
 		// Exponentiation and repeated squaring can hit the engine limit
 		// even without a loop in the source.
 		self.grows_big_integer |= *target == Type::BigInt
@@ -870,12 +884,18 @@ impl<'program> Translator<'program> {
 			| BinaryOperator::BitXor
 			| BinaryOperator::ShiftLeft
 			| BinaryOperator::ShiftRight => unreachable!("handled with the bit width"),
-			BinaryOperator::UnitAt => return string_at(Read::Unit, left, right),
-			BinaryOperator::CodeUnitAt => return string_at(Read::CodeUnit, left, right),
+			BinaryOperator::Includes => return read_string(Read::Includes, left, right),
+			BinaryOperator::StartsWith => return read_string(Read::StartsWith, left, right),
+			BinaryOperator::EndsWith => return read_string(Read::EndsWith, left, right),
+			BinaryOperator::IndexOf | BinaryOperator::LastIndexOf => {
+				unreachable!("handled with the optional integer representation")
+			}
+			BinaryOperator::UnitAt => return read_string(Read::Unit, left, right),
+			BinaryOperator::CodeUnitAt => return read_string(Read::CodeUnit, left, right),
 			BinaryOperator::CodePointAt => {
 				return Expression::Call {
 					callee: tree::Callee::FromCodePoint,
-					arguments: vec![string_at(Read::CodePoint, left, right)],
+					arguments: vec![read_string(Read::CodePoint, left, right)],
 				};
 			}
 		};
@@ -1408,12 +1428,11 @@ fn helper_call(helper: Helper, arguments: Vec<Expression>, explicit_bounds: bool
 	}
 }
 
-/// The index is proven, so JavaScript writes no test.
-fn string_at(read: Read, text: Expression, index: Expression) -> Expression {
-	Expression::At {
+fn read_string(read: Read, text: Expression, argument: Expression) -> Expression {
+	Expression::ReadString {
 		read,
 		text: Box::new(text),
-		index: Box::new(index),
+		argument: Box::new(argument),
 	}
 }
 

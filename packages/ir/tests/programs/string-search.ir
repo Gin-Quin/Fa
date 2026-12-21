@@ -1,0 +1,11 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local start: Boolean = starts_with("a", "")
+	local end: Boolean = ends_with("a", "")
+	local found: Boolean = includes("a", "a")
+	local first: Int53? = index_of("a", "a")
+	local last: Int64? = last_index_of("a", "a")
+	call console.log(start, end, found, first, last)
+}

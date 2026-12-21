@@ -456,13 +456,22 @@ impl<'program> Printer<'program> {
 				format!("{}.length", self.expression(value, PRIMARY)),
 				PRIMARY,
 			),
-			Expression::At { read, text, index } => {
+			Expression::ReadString {
+				read,
+				text,
+				argument,
+			} => {
 				let text = self.expression(text, PRIMARY);
-				let index = self.expression(index, CONDITIONAL);
+				let argument = self.expression(argument, CONDITIONAL);
 				let access = match read {
-					Read::Unit => format!("{text}[{index}]"),
-					Read::CodeUnit => format!("{text}.charCodeAt({index})"),
-					Read::CodePoint => format!("{text}.codePointAt({index})"),
+					Read::Unit => format!("{text}[{argument}]"),
+					Read::CodeUnit => format!("{text}.charCodeAt({argument})"),
+					Read::CodePoint => format!("{text}.codePointAt({argument})"),
+					Read::Includes => format!("{text}.includes({argument})"),
+					Read::StartsWith => format!("{text}.startsWith({argument})"),
+					Read::EndsWith => format!("{text}.endsWith({argument})"),
+					Read::IndexOf => format!("{text}.indexOf({argument})"),
+					Read::LastIndexOf => format!("{text}.lastIndexOf({argument})"),
 				};
 				(access, PRIMARY)
 			}

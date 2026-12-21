@@ -66,7 +66,7 @@ pub enum Iteration {
 	Some(Place),
 }
 
-/// What a read of a string at an index gives.
+/// Reading a position or searching a string.
 #[derive(Clone, Copy)]
 pub enum Read {
 	/// `text[index]`: the code unit, as a string.
@@ -75,6 +75,11 @@ pub enum Read {
 	CodeUnit,
 	/// `text.codePointAt(index)`: the code point, as a number.
 	CodePoint,
+	Includes,
+	StartsWith,
+	EndsWith,
+	IndexOf,
+	LastIndexOf,
 }
 
 pub enum Expression {
@@ -90,11 +95,11 @@ pub enum Expression {
 	StringSlice(Box<[Expression; 3]>),
 	/// `value.length`, of an array or a string.
 	Length(Box<Expression>),
-	/// A read of a string at an index.
-	At {
+	/// A UTF-16 read or search with one argument.
+	ReadString {
 		read: Read,
 		text: Box<Expression>,
-		index: Box<Expression>,
+		argument: Box<Expression>,
 	},
 	Iterate {
 		place: Place,
@@ -246,6 +251,7 @@ pub enum Helper {
 	TryInteger,
 	ParseInteger,
 	ParseFloat,
+	Position,
 }
 
 impl Helper {
@@ -278,6 +284,7 @@ impl Helper {
 				| Self::TryInteger
 				| Self::ParseInteger
 				| Self::ParseFloat
+				| Self::Position
 		)
 	}
 }
@@ -494,7 +501,7 @@ impl Expression {
 			| Expression::TypeOf(operand)
 			| Expression::Length(operand) => vec![operand],
 			Expression::Binary { left, right, .. } => vec![left, right],
-			Expression::At { text, index, .. } => vec![text, index],
+			Expression::ReadString { text, argument, .. } => vec![text, argument],
 			Expression::Conditional {
 				condition,
 				then_value,
@@ -537,7 +544,7 @@ impl Expression {
 			| Expression::TypeOf(operand)
 			| Expression::Length(operand) => vec![operand],
 			Expression::Binary { left, right, .. } => vec![left, right],
-			Expression::At { text, index, .. } => vec![text, index],
+			Expression::ReadString { text, argument, .. } => vec![text, argument],
 			Expression::Conditional {
 				condition,
 				then_value,

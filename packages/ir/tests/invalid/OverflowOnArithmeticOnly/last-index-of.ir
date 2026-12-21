@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local index: Int53? = last_index_of("aa", "a") or stop "Integer" at 1:1
+}

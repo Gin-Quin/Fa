@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 38] = [
+pub const NAMES: [&str; 39] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -42,6 +42,7 @@ pub const NAMES: [&str; 38] = [
 	"$tryInteger",
 	"$parseInteger",
 	"$parseFloat",
+	"$position",
 	"$overflow",
 	"$stop",
 	"$limit",
@@ -273,6 +274,11 @@ const ROUNDED_BIG_POWER: &str = "function $roundedBigPower(base, exponent) {
 }
 ";
 
+const POSITION: &str = r"function $position(index) {
+	return index < 0 ? undefined : index;
+}
+";
+
 // JavaScript's Number and BigInt also accept whitespace, empty strings
 // and radix prefixes. Parse only the complete decimal grammar of the IR.
 const PARSE_INTEGER: &str = r"function $parseInteger(text) {
@@ -344,6 +350,7 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::RoundedBigPower => return ROUNDED_BIG_POWER.to_string(),
 		Helper::ParseInteger => return PARSE_INTEGER.to_string(),
 		Helper::ParseFloat => return PARSE_FLOAT.to_string(),
+		Helper::Position => return POSITION.to_string(),
 		Helper::Check => ("result", "", "result"),
 		Helper::CheckedPower => ("left, right", "$power(left, right)", "exact"),
 	};

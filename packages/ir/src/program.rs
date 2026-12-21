@@ -899,6 +899,13 @@ pub enum BinaryOperator {
 	/// The code point that starts at a proven index of a string: two units for a surrogate pair,
 	/// else one.
 	CodePointAt,
+	/// Search for a contiguous sequence of UTF-16 code units.
+	Includes,
+	StartsWith,
+	EndsWith,
+	/// The first or last matching position, or none.
+	IndexOf,
+	LastIndexOf,
 }
 
 impl BinaryOperator {

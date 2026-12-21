@@ -199,6 +199,8 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Comparable alternatives as described below, or either operand of type `None` | Boolean |
 | Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers, two floats of one type, two percentages or two strings | Boolean |
 | Concatenate | `concatenate(a, b)` | Two strings | String |
+| Search | `includes(text, search)`, `starts_with(text, search)`, `ends_with(text, search)` | Two strings | Boolean |
+| Position | `index_of(text, search)`, `last_index_of(text, search)` | Two strings | The first or last matching code unit offset, or `none`. The destination must admit both integers and `none`. |
 | Unit at | `unit_at(text, index)` | A plain string and an integer with `0 <= index < length` | String: the code unit at the index, as a string of one unit |
 | Code unit at | `code_unit_at(text, index)` | The same | `UInt16`: the code unit as a number, stored by the integer rule |
 | Code point at | `code_point_at(text, index)` | The same | String: the code point that starts at the index, two units when the unit at the index is a high surrogate (`D800` to `DBFF`) followed by a low one (`DC00` to `DFFF`), else one unit |
@@ -284,6 +286,8 @@ if quotient - floor > 0.5:
 **Float comparisons** follow IEEE 754. The two zeros compare equal. With either operand NaN, only `not_equal` is true.
 
 **A string is a sequence of UTF-16 code units**, as a JavaScript string is. Half of a surrogate pair alone, a **lone surrogate**, is a value a string can hold: `unit_at`, `code_point_at` and `slice` give one when they cut a pair, and `concatenate` of the two halves gives the pair again. `length` counts code units: `length("😀")` is 2.
+
+**[String search](../conformance/ir/level-1/string-search.ir)** matches consecutive code units, including a single half of a surrogate pair. Overlapping matches count. An empty search occurs at every boundary, including the end, so the first position is zero and the last is the length. The interpreter compares slices of code units. JavaScript uses its string methods and changes the negative result of a failed search to `undefined` before any integer conversion.
 
 **Strings compare by UTF-16 code unit.** `less("\u{10000}", "\u{FFFF}")` is true, because the first code unit of U+10000 is `D800`. A lone surrogate compares as the unit it is.
 

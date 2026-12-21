@@ -486,6 +486,11 @@ impl Validator<'_, '_> {
 				both(left, right, &Type::String),
 				Output::Exact(Type::String),
 			),
+			Includes | StartsWith | EndsWith => (
+				both(left, right, &Type::String),
+				Output::Exact(Type::Boolean),
+			),
+			IndexOf | LastIndexOf => (both(left, right, &Type::String), Output::Position),
 			// The validator trusts the proof of the index, as for an array.
 			UnitAt | CodePointAt => (text_index(left, right), Output::Exact(Type::String)),
 			CodeUnitAt => (
@@ -536,6 +541,15 @@ impl Validator<'_, '_> {
 		}
 		match output {
 			Output::Exact(result) => Some(result),
+			Output::Position => {
+				if target.is_some_and(|ty| !ty.has_none() || ty.integer_range().is_none()) {
+					self.report(
+						Rule::ResultType,
+						"a search position requires an integer or none",
+					);
+				}
+				None
+			}
 			Output::Parsed(number) => {
 				let optional = Type::union([number, Type::None]);
 				if target.is_some_and(|target| *target != optional) {
@@ -618,6 +632,7 @@ impl Validator<'_, '_> {
 enum Output {
 	/// The operation itself can fail, so its destination must include none.
 	Parsed(Type),
+	Position,
 	IntegerArithmetic,
 	Bits,
 	FlagBits(usize),

@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local index: Int53 = index_of("a", "b")
+}

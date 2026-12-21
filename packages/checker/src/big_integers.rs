@@ -5,12 +5,9 @@ use fa_parser::SourceSpan;
 use num_bigint::{BigInt, Sign};
 
 use crate::check::Checker;
-use crate::checked::{
-	ArithmeticOperator, ComparisonOperator, ExpressionKind, Integer, Overflow, Type,
-};
+use crate::checked::{ArithmeticOperator, ExpressionKind, Integer, Type};
 use crate::codes;
 use crate::intervals::{self, Interval};
-use crate::scopes::Body;
 use crate::values::{Effects, Value};
 
 impl Interval {
@@ -126,35 +123,5 @@ impl<'tree> Checker<'tree> {
 		let interval = value.side().interval;
 		let kind = ExpressionKind::ToBigInt(Box::new(value.expression));
 		Some(Value::new(kind, Type::BigInt, span).with(Some(interval), value.effects))
-	}
-
-	pub fn big_absolute(
-		&mut self,
-		body: &mut Body<'tree>,
-		value: Value,
-		span: SourceSpan,
-	) -> Option<Value> {
-		let mut result = self.held(body, value, span, |checker, body, local| {
-			let value = checker.local_value(body, local, span)?;
-			let negative = checker.compared(
-				vec![value.clone(), Value::big_integer(Integer::ZERO, span)],
-				&[ComparisonOperator::Less],
-				span,
-			)?;
-			let opposite = Value::new(
-				ExpressionKind::Negate {
-					operand: Box::new(value.expression.clone()),
-					overflow: Overflow::Impossible,
-				},
-				Type::BigInt,
-				span,
-			);
-			Some(Value::choice(negative, opposite, value, Type::BigInt, span))
-		})?;
-		result.interval = Some(Interval {
-			minimum: Integer::ZERO,
-			..Interval::big()
-		});
-		Some(result)
 	}
 }

@@ -36,13 +36,6 @@ function quotient(left: BigInt, right: BigInt): BigInt throws .DivisionByZero {
 function %entry(): Void throws .ArithmeticError({ message: String }) | .DivisionByZero {
 	local value: BigInt = power(2n, 200n)
 	local %0: BigInt = call quotient(value, -3n)
-	local %1: Boolean = less(value, 0n)
-	local %2: BigInt
-	if %1 {
-		%2 = negate(value)
-	} else {
-		%2 = value
-	}
-	local %3: UInt8 = call byte(255n)
-	call console.log(%0, %2, %3)
+	local %1: UInt8 = call byte(255n)
+	call console.log(%0, value, %1)
 }

@@ -175,7 +175,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Percentage arithmetic | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two percentages | Percentage |
 | Scale | `multiply(a, b)` | A float and a percentage in either order | The float type |
 | Divide | `divide(a, b)` | Two floats of one type or two percentages | Their float type or `Float64` for two percentages |
-| Floating-point extrema | `minimum(a, b)`, `maximum(a, b)` | Two floats of one type | Their type. NaN propagates and −0 precedes +0. |
+| Floating-point extrema | `minimum(a, b)`, `maximum(a, b)` | Two floats of one type or two percentages | Their type. NaN propagates and −0 precedes +0. |
 | Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers with `b != 0`, or two floats of one type | As for `add` |
 | Power | `power(a, b)` | Two integers with `b >= 0`, or two floats of one type | As for `add` |
 | Negate | `negate(a)` | An integer, a float or a percentage | The type of a float or percentage, the kind of an integer |

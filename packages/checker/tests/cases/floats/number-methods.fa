@@ -1,0 +1,13 @@
+let size = 5
+console.log(Math.max(1.5, size)) -- error: E-NUM-11
+console.log(Math.min(size)) -- error: FN024
+console.log(Math.max(1, 2, 3)) -- error: FN025
+console.log(Math.min("hello", "world")) -- error: E-TYPE-1
+console.log(Math.unknown(2)) -- error: E-OBJ-5
+console.log(Int8.minValue.abs()) -- error: E-NUM-10
+console.log(size.clamp(1)) -- error: FN024
+console.log(size.abs(1)) -- error: FN025
+console.log(size.clamp(2, "text")) -- error: E-TYPE-1
+let big: BigInt = 42
+console.log(Math.max(size, big)) -- error: E-NUM-11
+console.log(Math.min(20%, 0.1)) -- error: E-NUM-11

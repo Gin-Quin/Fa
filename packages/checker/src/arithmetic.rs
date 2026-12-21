@@ -188,7 +188,7 @@ impl<'tree> Checker<'tree> {
 		Some(())
 	}
 
-	fn destination(
+	pub(super) fn destination(
 		&mut self,
 		wants: Wants,
 		operands: &[&Expression],
@@ -240,7 +240,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The verdict of an operation, or an error when it always overflows.
-	fn overflow(
+	pub(super) fn overflow(
 		&mut self,
 		verdict: Verdict,
 		destination: IntegerType,

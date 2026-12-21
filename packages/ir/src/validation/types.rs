@@ -419,7 +419,9 @@ impl Validator<'_, '_> {
 		let floats = float.is_some_and(|float| both(left, right, float));
 		let percentages = both(left, right, &Type::Percentage);
 		let (valid, output) = match operator {
-			Add | Subtract | Multiply if percentages => (true, Output::Exact(Type::Percentage)),
+			Add | Subtract | Multiply | Minimum | Maximum if percentages => {
+				(true, Output::Exact(Type::Percentage))
+			}
 			Divide if percentages => (true, Output::Float(Type::Float64)),
 			Multiply
 				if let Some(float) = float

@@ -90,6 +90,14 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let (&member, receiver) = operands.split_last()?;
+		if let &[first] = receiver
+			&& let View::Name(qualifier) = syntax::view(self.tree, first)
+			&& self.text(qualifier) == "Math"
+			&& body.lookup("Math").is_none()
+			&& let View::Name(name) = syntax::view(self.tree, member)
+		{
+			return self.math(body, self.text(name), arguments, span);
+		}
 		if let View::Name(name) = syntax::view(self.tree, member)
 			&& self.text(name) == "toString"
 		{
@@ -134,9 +142,14 @@ impl<'tree> Checker<'tree> {
 					return Some(value.as_ref().clone().at(span));
 				}
 				match (value.value_type(), self.text(*name)) {
-					(Type::BigInt, "abs") => {
+					(number, "clamp")
+						if number.is_float() || matches!(number, Type::Integer(_)) =>
+					{
+						return self.clamp(body, value.as_ref().clone(), arguments, span);
+					}
+					(Type::BigInt | Type::Integer(_), "abs") => {
 						self.argument_count("abs", span, arguments, std::iter::empty())?;
-						return self.big_absolute(body, value.as_ref().clone(), span);
+						return self.integer_absolute(body, value.as_ref().clone(), span);
 					}
 					(Type::Array(id), "get") => {
 						return self.array_get(body, value.as_ref().clone(), id, arguments, span);
@@ -317,14 +330,14 @@ fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember>
 			_ => return None,
 		},
 		(float, false) if float.is_float() => match name {
-			"clamp" => BuiltinMember::Later(Some(later("`clamp()` on a float", 1))),
+			"clamp" => BuiltinMember::Later(Some(later("a method used as a value", 2))),
 			_ => {
 				let (_, function) = FLOAT_METHODS.iter().find(|(method, _)| *method == name)?;
 				BuiltinMember::Method(*function)
 			}
 		},
 		(Type::Integer(_), false) if matches!(name, "abs" | "clamp") => {
-			BuiltinMember::Later(Some(later("`abs()` or `clamp()` on an integer", 1)))
+			BuiltinMember::Later(Some(later("a method used as a value", 2)))
 		}
 		(_, false) => BuiltinMember::Later(None),
 		(float, true) if float.is_float() => {

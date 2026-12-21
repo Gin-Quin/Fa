@@ -1,0 +1,53 @@
+function bound = (x: Integer) => {
+	let a: Integer<min = 6> = Math.max(x, 6)
+	let b: Integer<max = 2> = Math.min(2, x)
+	let c: Integer<min = 1, max = 9> = x.clamp(1, 9)
+	console.log(a, b, c)
+}
+bound(-7)
+bound(10)
+-- prints: 6 -7 1
+-- prints: 10 2 9
+let small: Int8 = -127
+let magnitude: Int8 = small.abs()
+let x: UInt8 = 255
+console.log(magnitude, x.abs(), x.clamp(200, 230))
+-- prints: 127 255 230
+let large = UInt128.maxValue
+console.log(Math.max(large, 2), Math.min(1, large))
+-- prints: 340282366920938463463374607431768211455 1
+function read = (x: Integer): Integer => {
+	console.log(x)
+	x
+}
+console.log(read(-3).abs(), read(4).clamp(read(0), read(3)))
+-- prints: -3
+-- prints: 4
+-- prints: 0
+-- prints: 3
+-- prints: 3 3
+mutable saved = 10
+console.log(Math.max(saved, do {
+	saved = 1
+	saved
+}), saved)
+-- prints: 10 1
+console.log(Math.max(340282366920938463463374607431768211456n, 123n))
+console.log(Math.min(25%, 75%), Math.max(50%, 10%))
+-- prints: 340282366920938463463374607431768211456
+-- prints: 25% 50%
+function stopped = (): Integer => {
+	console.log(Math.min(read(3), return 5))
+}
+function first = (): Integer => {
+	console.log(read(1).clamp(return 6, read(99)))
+}
+console.log(stopped(), first())
+-- prints: 3
+-- prints: 1
+-- prints: 5 6
+let bound64: UInt64 = 10
+console.log(Math.max(bound64, 18_446_744_073_709_551_615))
+console.log(Math.min(9_007_199_254_740_993, 10_000_000_000_000_000n))
+-- prints: 18446744073709551615
+-- prints: 9007199254740993

@@ -956,6 +956,11 @@ pub enum ExpressionKind {
 		operation: StringRead,
 	},
 	/// A method of a float, which takes no argument: `ratio.round()`.
+	FloatExtremum {
+		maximum: bool,
+		left: Box<Expression>,
+		right: Box<Expression>,
+	},
 	FloatFunction {
 		function: FloatFunction,
 		operand: Box<Expression>,

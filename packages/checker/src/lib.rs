@@ -22,6 +22,7 @@ mod integer_set;
 mod intervals;
 mod iteration;
 mod logic;
+mod math;
 mod members;
 mod membership;
 mod named_unions;

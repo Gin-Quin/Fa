@@ -792,6 +792,19 @@ impl Builder<'_> {
 				right,
 				overflow,
 			} => self.arithmetic(*operator, left, right, self.overflow(*overflow, expression)),
+			FloatExtremum {
+				maximum,
+				left,
+				right,
+			} => binary(
+				if *maximum {
+					BinaryOperator::Maximum
+				} else {
+					BinaryOperator::Minimum
+				},
+				self.before(left, [right.as_ref()]),
+				self.operand(right),
+			),
 			Concatenate { left, right } => binary(
 				BinaryOperator::Concatenate,
 				self.before(left, [right.as_ref()]),

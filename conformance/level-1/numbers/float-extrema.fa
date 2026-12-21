@@ -1,0 +1,13 @@
+console.log(Math.min(2.5, 0), 7.5.clamp(0.0, 5.0))
+-- prints: 0 5
+let single: Float32 = 0.75
+let bounded: Float32 = single.clamp(0.0, 0.5)
+let more: Float32 = Math.max(single, 0.5)
+console.log(bounded, more, Float.nan.clamp(0.0, 1.0))
+-- prints: 0.5 0.75 NaN
+console.log(Math.min(Float.nan, 2.0), Math.max(-2.0, Float.nan))
+-- prints: NaN NaN
+console.log(1.0 / Math.min(0.0, -0.0), 1.0 / Math.max(-0.0, 0.0))
+-- prints: -Infinity Infinity
+console.log(Math.min((Float.nan)%, 25%))
+-- prints: NaN%

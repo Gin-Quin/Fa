@@ -1344,7 +1344,7 @@ The documentation is [numbers](../documentation/values/numbers.md#constants) and
 
 **Decided by Fable on 2026-12-20.**
 
-1. **Calling a member of a built-in type is level 1, with the type that has it; defining a method stays level 2.** A method of an object, of an enumeration or of a named union member keeps `E-LEVEL-1` for level 2, as every member of a type whose members come with a later task does: `text.toUpperCase()`, `items.map(f)`, `byte.wrappingAdd(1)`.
+1. **Calling a member of a built-in type belongs to its level.** User methods on objects, enumerations and named union members enter at level 2. A built-in method used as a value needs function values at that level.
 2. **Member lookup** in `members.rs` uses the receiver type, name and form. Methods that need places, checked arguments or bounds dispatch from `Checker::method_call`. Other members use `member_of`. Three forms reach it: a property read without parentheses (`items.length`, from the read of a field), a method called with its arguments (`ratio.isNaN()`, from a call whose callee is `receiver.name`), and a constant read from the name of a type (`Float.infinity`, from a path whose first name is a number type of the prelude that no local hides). `items.length` moved there: the read of a field no longer tests the name `length`.
 3. **The members.**
 
@@ -1352,19 +1352,25 @@ The documentation is [numbers](../documentation/values/numbers.md#constants) and
 | --- | --- | --- |
 | A value of a float type | `floor()`, `ceil()`, `truncate()`, `round()`, `sqrt()`, `abs()` | The receiver's float type: `ExpressionKind::FloatFunction` |
 | A value of a float type | `isNaN()`, `isFinite()` | `Boolean` |
+| An integer, a big integer or a percentage | `abs()` | The magnitude in the original numeric kind |
+| An integer or float | `clamp(min, max)` | The receiver’s numeric type |
+| `Math` | `min(a, b)`, `max(a, b)` | The common numeric kind, with the selected bounds for integers |
+| A fixed integer type | `round`, `floor`, `ceil`, `truncate` | An integer after a checked conversion |
 | An array or string | `length` | `Integer`, the length in the facts ([section 5.24](#524-arrays)) |
 | An array or string | `capacity`, `reserve(n)` | A nonnegative integer, or `Void` |
 | An array or string | `get(i)` | Optional item or optional string |
 | A string | `codeUnitAt(i)` | Integer from 0 to 65535 |
 | An array | `push`, `insert`, `delete`, `take`, `pop`, `clear` | `take` returns the item and `pop` an optional, the others return `Void` |
 | `Float`, `Float64`, `Float32` | `maxValue`, `infinity`, `nan`, `epsilon` (2^-52, and 2^-23 for `Float32`) | A float constant of that type |
-| `Int8` to `Int32`, `UInt8` to `UInt32`, `Integer` | `minValue`, `maxValue`; `Integer.jsMaxSafeInteger`, 2^53 − 1 on every target | An integer constant of that type, with its exact interval |
+| A fixed integer type | `minValue`, `maxValue` and `Integer.jsMaxSafeInteger` on `Integer` | An integer with its exact interval |
 
 4. **A receiver is any expression**, evaluated once: a local, a parameter, a literal (`2.5.round()`, `-2.5.round()`, which the parser reads as `(-2.5).round()`), a parenthesized expression (`(left / right).isNaN()`), a call. It must be present by the facts, as for `.`.
 5. **A constant is the literal it stands for.** The checked program holds `ExpressionKind::Float` or `ExpressionKind::Integer`, so `Int8.maxValue + 1` is the certain overflow `E-NUM-10`, `let big: Integer = Int32.maxValue + 1` is accepted, and a finite float constant adapts beside a `Float32` as a literal does. An infinity or NaN keeps its type: `single < Float.infinity` is `E-NUM-11` (write `Float32.infinity`).
-6. **Refusals.** A name that the type does not have is `E-OBJ-5`, which names the type and the member: “a `Float` has no member `size`”, “`Int8` has no member `nan`”. Parentheses on a property or a constant are `FN064`: “`length` is not a method: write it without parentheses”. A method read without parentheses is `E-LEVEL-1`: “`round` is a method: call it, like `round()` (a method used as a value comes at language level 2)”. An argument given to a method is `FN025`. `clamp()` on a float, `abs()` and `clamp()` on an integer, and `Integer.round`, `Integer.floor`, `Integer.ceil`, `Integer.truncate`, `Integer.parse` (a conversion that can fail, row 16 of the level) keep `E-LEVEL-1` with their own message. The arguments of a refused method are still checked.
+6. **Diagnostics.** An unknown built-in member gives `E-OBJ-5`. Calling a constant or property gives `FN064`. Missing or extra arguments give `FN024` or `FN025`. A method used without parentheses needs a function value.
 
 **Decided while building it.** The receiver of a method is checked before its arguments, and an object, an enumeration or a tagged receiver is refused after it is checked. A `Float32` constant printed by the console or a template goes into a local of its type in the [lowering](lowering.md#3-expressions), since its type chooses its printed form. A constant in the bound of a written type (`Integer<min = -Integer.jsMaxSafeInteger>`) stays refused with the generic types.
+
+**Extrema.** The checker [selects the result interval](../packages/checker/src/math.rs) by applying the same minimum or maximum to the two lower bounds and to the two upper bounds. A clamp selects the larger of the receiver and lower bound, then the smaller of that result and the upper bound. A potentially negative integer magnitude uses the ordinary negation verdict, including the minimum signed integer.
 
 ### 5.27 Fields
 

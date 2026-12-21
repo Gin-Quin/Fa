@@ -39,6 +39,7 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		Object(parts) => parts.iter().any(|part| changes(part.evaluated())),
 		Arithmetic { left, right, .. }
 		| FlagsOperation { left, right, .. }
+		| FloatExtremum { left, right, .. }
 		| Concatenate { left, right }
 		| And { left, right }
 		| Or { left, right }

@@ -1,0 +1,44 @@
+function change = (index: Integer) => {
+	mutable items = [10, 20]
+	items.insert(index, 90) catch error => console.log(error)
+	console.log(items)
+	let value = items.take(index) catch error => { console.log(error)
+		0 }
+	console.log(value, items)
+	items.delete(index) catch error => console.log(error)
+	console.log(items)
+}
+change(2)
+-- prints: [10, 20, 90]
+-- prints: 90 [10, 20]
+-- prints: IndexError { index = 2, length = 2 }
+-- prints: [10, 20]
+change(-3)
+-- prints: IndexError { index = -3, length = 2 }
+-- prints: [10, 20]
+-- prints: IndexError { index = -3, length = 2 }
+-- prints: 0 [10, 20]
+-- prints: IndexError { index = -3, length = 2 }
+-- prints: [10, 20]
+function getIndex = (): Integer => {
+	console.log("index")
+	-1
+}
+mutable grid = [[1], [2, 3]]
+let snapshot = grid
+try grid[getIndex()].push(4)
+console.log(grid, snapshot)
+-- prints: index
+-- prints: [[1], [2, 3, 4]] [[1], [2, 3]]
+for row in grid {
+	row.push(5)
+}
+console.log(grid)
+-- prints: [[1, 5], [2, 3, 4, 5]]
+mutable rows = [[1], [2]]
+try rows[0][0] = do {
+	rows[1].clear()
+	4
+}
+console.log(rows)
+-- prints: [[4], []]

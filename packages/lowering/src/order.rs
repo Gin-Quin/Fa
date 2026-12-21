@@ -2,7 +2,7 @@
 //! evaluating another operand can assign it before then.
 
 use fa_checker::checked::{
-	Block, Expression, ExpressionKind, LocalId, Range, Statement, TemplatePart,
+	Block, Callee, Expression, ExpressionKind, LocalId, Range, Statement, TemplatePart,
 };
 
 pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -> bool {
@@ -30,6 +30,12 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		| Fallback { left, right } => changes(left) || changes(right),
 		Comparison { first, rest } => {
 			changes(first) || rest.iter().any(|(_, value)| changes(value))
+		}
+		Call {
+			callee: Callee::Builtin(builtin),
+			arguments,
+		} if builtin.changes_array() => {
+			depends_on(&arguments[0], &local) || arguments.iter().any(changes)
 		}
 		Call { arguments, .. } | Array(arguments) => arguments.iter().any(changes),
 		Template(parts) => parts

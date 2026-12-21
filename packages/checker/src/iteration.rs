@@ -327,11 +327,48 @@ impl<'tree> Checker<'tree> {
 				body.facts.assign(item, Side::within(range));
 			}
 		}
+		if let Some(writes) = &mut body.selections {
+			writes.push((root, path));
+		}
 		Some(())
 	}
 }
 
 impl Body<'_> {
+	/// Keep a log only until the outermost destination has been checked.
+	pub fn selecting<T>(&mut self, check: impl FnOnce(&mut Self, usize) -> T) -> T {
+		let outer = self.selections.is_none();
+		let mark = self.selections.get_or_insert_with(Vec::new).len();
+		let result = check(self, mark);
+		if outer {
+			self.selections = None;
+		}
+		result
+	}
+
+	/// A write to an ancestor may invalidate an index. A change to a sibling,
+	/// or a write below the selected item, preserves the bounds of the path.
+	pub fn invalidated(
+		&self,
+		mark: usize,
+		local: LocalId,
+		path: &[PathStep],
+		receiver: bool,
+	) -> bool {
+		let (root, path) = self.expand_path(local, path);
+		self.selections.as_ref().is_some_and(|writes| {
+			writes[mark..].iter().any(|(changed, prefix)| {
+				*changed == root
+					&& prefix.len() <= path.len()
+					&& overlaps(prefix, &path)
+					&& (receiver
+						|| path[prefix.len()..]
+							.iter()
+							.any(|step| matches!(step, PathStep::Index(_))))
+			})
+		})
+	}
+
 	/// Paths of nested loop bindings are relative to the original array.
 	fn expand_path(&self, local: LocalId, path: &[PathStep]) -> (LocalId, FieldPath) {
 		let Some(iteration) = self.iterations.iter().find(|it| it.item == Some(local)) else {
@@ -356,7 +393,7 @@ impl Body<'_> {
 	}
 }
 
-fn place_root(value: &Expression) -> Option<LocalId> {
+pub fn place_root(value: &Expression) -> Option<LocalId> {
 	match &value.kind {
 		ExpressionKind::Local(local) => Some(*local),
 		ExpressionKind::Index { array, .. } => place_root(array),

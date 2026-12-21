@@ -10,7 +10,7 @@ use crate::checked::{
 	Statement, TaggedId, Type,
 };
 use crate::codes;
-use crate::facts::{Bound, Condition, Facts, Origin, Side};
+use crate::facts::{Bound, Condition, Facts, Side};
 use crate::intervals::Interval;
 use crate::iteration::Counter;
 use crate::scopes::{Body, BreakValue, Jumps, LocalKind, Rehearsal, ReturnRule, gather};
@@ -769,35 +769,38 @@ fn assignment<'tree>(
 	operator: Option<CompoundOperator>,
 	value: usize,
 ) -> Checked {
-	let is_update = operator == Some(CompoundOperator::Update);
-	let mut declarations = Vec::new();
-	let place = assigned_place(checker, body, target, is_update, &mut declarations);
-	let length = place
-		.as_ref()
-		.and_then(|place| place.length.map(|origin| (place.local, origin)));
-	let effects = place
-		.as_ref()
-		.and_then(|place| place.read.as_ref())
-		.map_or(Effects::NONE, |read| read.effects);
-	let span = checker.span(index);
-	let (statement, assigned) = if is_update {
-		update(checker, body, place?, value, span)?
-	} else {
-		assign_value(checker, body, place, target, operator, value)?
-	};
-	// An index proof belongs to the array read before the index and the value.
-	if let Some((local, origin)) = length
-		&& body.facts.read(local)?.origin != Some(origin)
-	{
-		checker.later(later("replacing an array while assigning an item", 3), span);
-		return None;
-	}
-	let effects = effects.then(assigned);
-	if declarations.is_empty() {
-		return Some((statement, effects));
-	}
-	declarations.push(statement);
-	Some((statement_block(declarations, span), effects))
+	body.selecting(|body, mark| {
+		let is_update = operator == Some(CompoundOperator::Update);
+		let mut declarations = Vec::new();
+		let place = assigned_place(checker, body, target, is_update, &mut declarations);
+		let selected = place
+			.as_ref()
+			.filter(|place| !place.path.is_empty())
+			.map(|place| (place.local, place.path.clone()));
+		let effects = place
+			.as_ref()
+			.and_then(|place| place.read.as_ref())
+			.map_or(Effects::NONE, |read| read.effects);
+		let span = checker.span(index);
+		let (statement, assigned) = if is_update {
+			update(checker, body, place?, value, span)?
+		} else {
+			assign_value(checker, body, place, target, operator, value)?
+		};
+		// An index proof belongs to the array read before the index and the value.
+		if let Some((local, path)) = selected
+			&& body.invalidated(mark, local, &path, false)
+		{
+			checker.later(later("replacing an array while assigning an item", 3), span);
+			return None;
+		}
+		let effects = effects.then(assigned);
+		if declarations.is_empty() {
+			return Some((statement, effects));
+		}
+		declarations.push(statement);
+		Some((statement_block(declarations, span), effects))
+	})
 }
 
 fn statement_block(statements: Vec<Statement>, span: SourceSpan) -> Statement {
@@ -929,8 +932,6 @@ fn update<'tree>(
 struct AssignedPlace {
 	local: LocalId,
 	path: FieldPath,
-	/// The identity of the root array’s length before checking the target.
-	length: Option<Origin>,
 	value_type: Type,
 	/// A compound assignment reads the place before evaluating its right side.
 	read: Option<Value>,
@@ -1038,16 +1039,11 @@ fn assigned_place<'tree>(
 			return Some(AssignedPlace {
 				local,
 				path: Vec::new(),
-				length: None,
 				value_type,
 				read: None,
 			});
 		}
 		(LocalKind::Mutable, true) => {
-			let length = match value_type {
-				Type::Array(_) => body.facts.read(local)?.origin,
-				_ => None,
-			};
 			let mut read = assignment_read(checker, body, target)?;
 			if is_update {
 				read = checker.object_of(read, ".=")?.0;
@@ -1056,7 +1052,6 @@ fn assigned_place<'tree>(
 			return Some(AssignedPlace {
 				local,
 				path,
-				length,
 				value_type: read.value_type(),
 				read: Some(read),
 			});

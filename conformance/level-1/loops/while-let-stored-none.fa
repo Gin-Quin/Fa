@@ -1,6 +1,8 @@
--- brief: → `1` (stops at the stored `none`)
 mutable stack: Array<Integer?> = [1, none, 3]
 mutable n = 0
-while let v = stack.pop() { n += 1 }
+while let v = stack.pop() {
+	n += 1
+	assert v == 3
+}
 console.log(n)
 -- prints: 1

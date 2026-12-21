@@ -1,0 +1,18 @@
+file "array_methods.fa"
+entry %entry
+
+function %entry(): Void {
+	local items: Array<Int53> = array(1, 2)
+	call array.push(items, 3)
+	local %0: Int53 = length(items)
+	call array.insert(items, %0, 4)
+	local %1: Int53 = length(items)
+	local %2: Int53 = add(%1, -1)
+	call array.delete(items, %2)
+	local %3: Int53 = call array.take(items, 0)
+	local %4: Int53? = call array.pop(items)
+	call console.log(%3, %4, items)
+	items = array()
+	local %5: Integer<0, 9007199254740991> = length(items)
+	call console.log(%5)
+}

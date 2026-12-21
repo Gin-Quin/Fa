@@ -1,0 +1,29 @@
+let fixed = [1]
+fixed.push(3) -- error: EFF007
+fixed.reserve(1) -- error: EFF007
+mutable items = [1, 2]
+items.reserve(-1) -- error: E-NUM-6
+items.reserve(1.5) -- error: E-TYPE-1
+items.capacity = 1 -- error: E-OBJ-11
+items.insert(3, 1) -- error: CL060
+items.insert(-3, 1) -- error: CL060
+items.push("string") -- error: E-TYPE-1
+items.pop(2) -- error: FN025
+items.delete(2) -- error: CL060
+for item in items {
+	console.log(item)
+	items.push(3) -- error: E-LOOP-4
+	items.delete(0) -- error: E-LOOP-4
+	items.clear() -- error: E-LOOP-4
+	items.reserve(1) -- error: E-LOOP-4
+}
+items.clear()
+items.take(0) -- error: CL060
+function change = (items: Array<Integer>, index: Integer) => {
+	mutable local = items
+	local.delete(index) -- error: E-ERR-3
+	local.take(index) -- error: E-ERR-3
+	local.insert(index, 1) -- error: E-ERR-3
+}
+mutable words = ["a", "b"]
+console.log(words[words.capacity - 1]) -- error: E-ERR-3

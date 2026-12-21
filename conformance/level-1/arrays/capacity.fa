@@ -1,0 +1,17 @@
+function capacity = (): Integer<min = 0> => {
+	console.log("additional")
+	100
+}
+mutable values: Array<Integer> = []
+values.reserve(capacity())
+values.push(1)
+values.reserve(0)
+console.log(values.capacity, values.length, values)
+-- prints: additional
+-- prints: 1 1 [1]
+mutable text = "😀"
+text.reserve(capacity())
+let count: Integer<min = 0> = text.capacity
+console.log(count)
+-- prints: additional
+-- prints: 2

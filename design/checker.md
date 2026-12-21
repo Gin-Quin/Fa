@@ -1202,8 +1202,8 @@ The language specifies [arrays](../documentation/collections/arrays.md) and [ran
 
 1. **Type and stores.** `Type::Array(ArrayId)` names an item type held once in `Types`. Arrays share the tuple kind. Two distinct arrays or an array and a tuple in a written union give `TY040`. An array accepts another when its item type accepts the other's item type by the field rule. This includes widening `Int8` to `Integer` and selecting fewer fields of each object. Every store copies the value. The engines may share storage while no change can be observed. Level 3 will require `copy` for a second owner.
 2. **Literals.** A list literal takes the expected array type, including the array alternative of a union. Each item takes its expected type like a function argument, recursively. Otherwise `Checker::join` joins the items in order as it joins branches. Thus `[1, "a"]` has type `Array<Integer | String>`, `[1, 2.5]` gives `TY040` and `[]` contributes no item to a join.
-3. **Length.** The value of a plain array local in the [facts](#61-one-form-of-fact) is its length. `items.length` reads that side as an `Integer`. The range is 0 through 2⁴⁸, exact for a literal. A copy names the same value and a whole assignment writes a new side. Parameters and call results start with the range, subject to their contracts. A future operation that changes length will write the same place. Guards, saved tests, early exits, range loops, clauses and predicates all use the usual integer relations.
-4. **Read.** Evaluate the array, then its integer index, each once. Ask `Facts::prove` for `0 − index <= 0` and `index − length <= −1`. Two proofs give the item type. A refuted bound gives `CL060`. Otherwise `E-LEVEL-1` suggests the missing guard until indexing can throw `IndexError`.
+3. **Length.** The value of a plain array local in the [facts](#61-one-form-of-fact) is its length. `items.length` reads that side as an `Integer`. The range is 0 through 2⁴⁸, exact for a literal. A copy names the same value and a whole assignment writes a new side. Parameters and call results start with the range, subject to their contracts. A change in length writes the same place. Guards, saved tests, early exits, range loops, clauses and predicates all use the usual integer relations.
+4. **Read.** Evaluate the array, then its signed index, each once. Check the original index against the length before converting a negative index to a position. A successful read gives the item type. See the bounds below.
 5. **Comparison and printing.** For `==` and `!=` one array type must accept the other. The IR compares the lengths and the items in order. Length alone cannot establish equality. Ordering gives `E-CMP-2`. The console and templates use the same bracketed form with quoted strings, as in `["Ada", "Grace"]`.
 6. **[Lowering](lowering.md#3-expressions).** `Array<T>` keeps its item type in the IR. `ExpressionKind::Array` supplies the operands of `array(…)`, `Length` gives `length(items)` on a plain array and `Index` adds a proven step to a place.
 
@@ -1223,13 +1223,15 @@ The first name binds the indexed place. Writes require a mutable source with no 
 
 **Counting from the end.** On a successful read or write, a negative index becomes `length + index`. A mixed interval needs a sign test. The opposite signs make overflow impossible. The checker holds an expression used by more than one test. For [nested assignments](../conformance/level-1/arrays/checked-writes.fa) each length and index is fixed on the way down, before evaluating the right operand or changing the destination.
 
+**[Structural changes](../packages/checker/src/array_methods.rs).** A method takes a mutable place. The checker holds its indices before the arguments, including each successful bounds check. An insertion accepts the end position. Other indexed methods require an existing item. An argument that changes the receiving collection or an ancestor gives `EFF001`. The same path comparison protects each indexed write during evaluation of its value. Disjoint fields and distinct constant indices can still change.
+
+On success, `push` and `insert` add one to the length, `delete` and `take` subtract one, and `clear` resets it to zero. A `pop` of a possibly empty array returns an optional and keeps zero as a possible length. A failing check leaves the array untouched. The active engines read `capacity` as `length`, but a capacity gives no proof of an initialized item. On arrays and strings, `reserve` checks and evaluates a nonnegative argument once and preserves the length.
+
 **Empty arrays. Decided by Fable on 2026-12-20.** Without context, `[]` has type `Array<Never>`. Every item type accepts `Never`, so the usual join gives `[[1, 2], []]` the type `Array<Array<Integer>>` and `if flag { [1] } else { [] }` the type `Array<Integer>`. Equality works in either order. An argument, a written result and a typed field default supply their expected type as before.
 
 **Decided while building it.** Like `none`, an array whose item type remains unknown cannot give a type to a name, an inferred field or a tuple item. This gives `CL001` even inside another array. An inferred function result also needs a concrete item type, although a function can infer `None`. Until reference checking, replacing an array during evaluation of an item assignment so that its length has another identity gives `E-LEVEL-1`. The proof at the target no longer covers the store.
 
-**Limits. Decided by Fable on 2026-12-20.** A field or item read has only its type's range. An optional or union local names its alternative position, even when narrowed. Each length read there starts afresh. Neither a nested literal nor a guard on `box.items.length` proves `box.items[0] = 2`, `pair[0][index] = 1` or `grid[row][column] = value`. These writes and the same reads keep `E-LEVEL-1` until operations can throw (row 16, then 18b3), when `try box.items[0] = 2` can handle the missing proof. For a read, bind the array once with `let items = box.items` or `let row = grid[0]`, then test its length before indexing. `get`, slices, methods, destructuring, `from` and other collections keep their later-level refusals.
-
-`length` is a [built-in member](#526-built-in-members) of an array, found in the same table as the methods of a float.
+**Limits.** A field or item read has only its type's range. An optional or union local names its alternative position, even when narrowed. Each length read there starts afresh. A guard on `box.items.length` cannot prove `box.items[0] = 2` yet. Use `try` or `catch` for the uncertain index, or bind the array once and test that local's length before a read.
 
 **Legacy diagnostics.** The array case `ar-3` and the number cases `T-NUM-82-a` and `T-NUM-82-b` describe the same error. All use the array code `CL060` in place of the older `E-NUM-17`.
 
@@ -1289,8 +1291,8 @@ The documentation is [numbers](../documentation/values/numbers.md#constants) and
 
 **Decided by Fable on 2026-12-20.**
 
-1. **Calling a member of a built-in type is level 1, with the type that has it; defining a method stays level 2.** A method of an object, of an enumeration or of a named union member keeps `E-LEVEL-1` for level 2, as every member of a type whose members come with a later task does: `text.toUpperCase()`, `items.push(3)`, `byte.wrappingAdd(1)`.
-2. **One place finds a member**, `Checker::builtin_member` in `members.rs`, by the type of the receiver and the name, in one table (`member_of`). Three forms reach it: a property read without parentheses (`items.length`, from the read of a field), a method called with its arguments (`ratio.isNaN()`, from a call whose callee is `receiver.name`), and a constant read from the name of a type (`Float.infinity`, from a path whose first name is a number type of the prelude that no local hides). `items.length` moved there: the read of a field no longer tests the name `length`.
+1. **Calling a member of a built-in type is level 1, with the type that has it; defining a method stays level 2.** A method of an object, of an enumeration or of a named union member keeps `E-LEVEL-1` for level 2, as every member of a type whose members come with a later task does: `text.toUpperCase()`, `items.map(f)`, `byte.wrappingAdd(1)`.
+2. **Member lookup** in `members.rs` uses the receiver type, name and form. Methods that need places, checked arguments or bounds dispatch from `Checker::method_call`. Other members use `member_of`. Three forms reach it: a property read without parentheses (`items.length`, from the read of a field), a method called with its arguments (`ratio.isNaN()`, from a call whose callee is `receiver.name`), and a constant read from the name of a type (`Float.infinity`, from a path whose first name is a number type of the prelude that no local hides). `items.length` moved there: the read of a field no longer tests the name `length`.
 3. **The members.**
 
 | Receiver | Members | Result |
@@ -1298,6 +1300,10 @@ The documentation is [numbers](../documentation/values/numbers.md#constants) and
 | A value of a float type | `floor()`, `ceil()`, `truncate()`, `round()`, `sqrt()`, `abs()` | The receiver's float type: `ExpressionKind::FloatFunction` |
 | A value of a float type | `isNaN()`, `isFinite()` | `Boolean` |
 | An array or string | `length` | `Integer`, the length in the facts ([section 5.24](#524-arrays)) |
+| An array or string | `capacity`, `reserve(n)` | A nonnegative integer, or `Void` |
+| An array or string | `get(i)` | Optional item or optional string |
+| A string | `codeUnitAt(i)` | Integer from 0 to 65535 |
+| An array | `push`, `insert`, `delete`, `take`, `pop`, `clear` | `take` returns the item and `pop` an optional, the others return `Void` |
 | `Float`, `Float64`, `Float32` | `maxValue`, `infinity`, `nan`, `epsilon` (2^-52, and 2^-23 for `Float32`) | A float constant of that type |
 | `Int8` to `Int32`, `UInt8` to `UInt32`, `Integer` | `minValue`, `maxValue`; `Integer.jsMaxSafeInteger`, 2^53 − 1 on every target | An integer constant of that type, with its exact interval |
 

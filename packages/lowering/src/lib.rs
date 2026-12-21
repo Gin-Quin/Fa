@@ -1001,8 +1001,26 @@ impl Builder<'_> {
 		use checked::Builtin::*;
 		let callee = match callee {
 			checked::Callee::Function(function) => Callee::Function(FunctionId(function.0)),
-			checked::Callee::Builtin(ConsoleLog) => Callee::Builtin(fa_ir::Builtin::ConsoleLog),
-			checked::Callee::Builtin(ConsoleError) => Callee::Builtin(fa_ir::Builtin::ConsoleError),
+			checked::Callee::Builtin(builtin) => {
+				let callee = Callee::Builtin(match builtin {
+					ConsoleLog => fa_ir::Builtin::ConsoleLog,
+					ConsoleError => fa_ir::Builtin::ConsoleError,
+					ArrayPush => fa_ir::Builtin::ArrayPush,
+					ArrayInsert => fa_ir::Builtin::ArrayInsert,
+					ArrayDelete => fa_ir::Builtin::ArrayDelete,
+					ArrayTake => fa_ir::Builtin::ArrayTake,
+					ArrayPop => fa_ir::Builtin::ArrayPop,
+				});
+				if builtin.changes_array() {
+					let (receiver, rest) = arguments.split_first().expect("array receiver");
+					let place = self.place(receiver);
+					let item = self.context.types.array_item(receiver.value_type);
+					let mut arguments = vec![Operand::Place(place)];
+					arguments.extend(self.operands(rest, false, item));
+					return Call { callee, arguments };
+				}
+				callee
+			}
 		};
 		let arguments = self.operands(arguments, matches!(callee, Callee::Builtin(_)), None);
 		Call { callee, arguments }

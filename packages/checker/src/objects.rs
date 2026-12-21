@@ -614,7 +614,7 @@ impl<'tree> Checker<'tree> {
 			ExpressionKind::Length(_) => {
 				self.error(
 					codes::COMPUTED_PROPERTY,
-					"The length is computed and cannot be assigned",
+					"A computed property cannot be assigned",
 					expression.span,
 				);
 				None

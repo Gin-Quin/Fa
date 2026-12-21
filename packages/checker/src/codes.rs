@@ -193,6 +193,10 @@ pub const WRITTEN_BEFORE_SPREAD: &str = "E-OBJ-8";
 pub const READONLY_FIELD: &str = "E-OBJ-10";
 /// The length or capacity of a collection is computed by its operations.
 pub const COMPUTED_PROPERTY: &str = "E-OBJ-11";
+/// A mutating method needs a mutable receiver.
+pub const MUTABLE_RECEIVER: &str = "EFF007";
+/// A later argument invalidates the receiver during a call.
+pub const CONFLICTING_CHANGE: &str = "EFF001";
 /// A right side of `.=` that is not an object literal written in place: a spread.
 pub const UPDATE_NOT_IN_PLACE: &str = "E-OBJ-13";
 /// A block that holds fields, as braces after `=>`: `=> { x = 0, y = 0 }`.

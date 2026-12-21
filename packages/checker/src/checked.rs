@@ -1053,4 +1053,15 @@ pub enum Callee {
 pub enum Builtin {
 	ConsoleLog,
 	ConsoleError,
+	ArrayPush,
+	ArrayInsert,
+	ArrayDelete,
+	ArrayTake,
+	ArrayPop,
+}
+
+impl Builtin {
+	pub fn changes_array(self) -> bool {
+		!matches!(self, Self::ConsoleLog | Self::ConsoleError)
+	}
 }

@@ -1,0 +1,8 @@
+mutable items = [1, 2]
+items.push(3)
+items.insert(items.length, 4)
+items.delete(-1)
+console.log(items.take(0), items.pop(), items)
+items.clear()
+items.reserve(1)
+console.log(items.capacity)

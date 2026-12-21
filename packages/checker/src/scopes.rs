@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use fa_parser::SourceSpan;
 
-use crate::checked::{LocalId, Type};
+use crate::checked::{FieldPath, LocalId, Type};
 use crate::facts::{Condition, Facts, LoopFacts, Side};
 use crate::intervals::Interval;
 use crate::iteration::Iteration;
@@ -130,6 +130,8 @@ pub struct Body<'tree> {
 	pub jumps: Option<Jumps>,
 	/// Array places whose structure must stay fixed until their loops end.
 	pub iterations: Vec<Iteration>,
+	/// Writes while evaluating a destination, its indices and the following operands.
+	pub selections: Option<Vec<(LocalId, FieldPath)>>,
 	/// The first `return` without a value, for a function whose result is inferred.
 	pub bare_return: Option<SourceSpan>,
 	/// The errors that may leave the body: those written after `throws`, `Never` for a block
@@ -164,6 +166,7 @@ impl<'tree> Body<'tree> {
 			return_rule,
 			jumps: None,
 			iterations: Vec::new(),
+			selections: None,
 			bare_return: None,
 			declared_errors: None,
 			errors: Type::Never,

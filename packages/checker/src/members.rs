@@ -4,6 +4,7 @@
 
 use fa_parser::{Name, SourceSpan};
 
+use crate::array_methods::Change;
 use crate::check::{Checker, conversion_type};
 use crate::checked::{ExpressionKind, FloatFunction, Integer, IntegerBase, TemplatePart, Type};
 use crate::codes;
@@ -19,7 +20,7 @@ pub enum Receiver {
 
 /// A member that a built-in type has.
 enum BuiltinMember {
-	/// `items.length`
+	/// `items.length` or the storage observation `items.capacity`
 	Length,
 	/// `ratio.round()`: a method without argument.
 	Method(FloatFunction),
@@ -105,38 +106,54 @@ impl<'tree> Checker<'tree> {
 			let kind = ExpressionKind::Template(vec![TemplatePart::Expression(value.expression)]);
 			return Some(Value::new(kind, Type::String, span).with(Some(length), value.effects));
 		}
-		let receiver = self.receiver(body, receiver, span);
-		let member = syntax::view(self.tree, member);
-		if let (Some(Some(Receiver::Value(value))), View::Name(name)) = (&receiver, &member) {
-			match (value.value_type(), self.text(*name)) {
-				(Type::Array(id), "get") => {
-					return self.array_get(body, value.as_ref().clone(), id, arguments, span);
+		body.selecting(|body, mark| {
+			let receiver = self.receiver(body, receiver, span);
+			let member = syntax::view(self.tree, member);
+			if let (Some(Some(Receiver::Value(value))), View::Name(name)) = (&receiver, &member) {
+				match (value.value_type(), self.text(*name)) {
+					(Type::Array(id), "get") => {
+						return self.array_get(body, value.as_ref().clone(), id, arguments, span);
+					}
+					(Type::Array(_) | Type::String, name)
+						if let Some(method) = Change::named(name)
+							&& (method == Change::Reserve
+								|| matches!(value.value_type(), Type::Array(_))) =>
+					{
+						return self.change_array(
+							body,
+							value.as_ref().clone(),
+							(method, mark),
+							name,
+							arguments,
+							span,
+						);
+					}
+					(Type::String, name @ ("get" | "codeUnitAt")) => {
+						self.argument_count(name, span, arguments, ["index"].into_iter())?;
+						let operation = (name != "get").then_some(name);
+						return self.string_item(
+							body,
+							value.as_ref().clone(),
+							arguments[0],
+							operation,
+							span,
+						);
+					}
+					_ => {}
 				}
-				(Type::String, name @ ("get" | "codeUnitAt")) => {
-					self.argument_count(name, span, arguments, ["index"].into_iter())?;
-					let operation = (name != "get").then_some(name);
-					return self.string_item(
-						body,
-						value.as_ref().clone(),
-						arguments[0],
-						operation,
-						span,
-					);
+			}
+			// The arguments are checked for their own errors, even when the method is refused.
+			self.arguments(body, arguments, &[], None);
+			match (receiver?, member) {
+				(Some(receiver), View::Name(name)) => {
+					self.builtin_member(receiver, name, Some(arguments), span)
 				}
-				_ => {}
+				_ => {
+					self.later(later("a method", 2), span);
+					None
+				}
 			}
-		}
-		// The arguments are checked for their own errors, even when the method is refused.
-		self.arguments(body, arguments, &[], None);
-		match (receiver?, member) {
-			(Some(receiver), View::Name(name)) => {
-				self.builtin_member(receiver, name, Some(arguments), span)
-			}
-			_ => {
-				self.later(later("a method", 2), span);
-				None
-			}
-		}
+		})
 	}
 
 	/// The receiver of a method: the name of a number type, or a value. `Some(None)` for a value
@@ -227,6 +244,17 @@ impl<'tree> Checker<'tree> {
 				};
 				Value::new(kind, result, span).with(None, operand.effects)
 			}
+			(BuiltinMember::Length, Receiver::Value(array), None) if text == "capacity" => {
+				// Both engines observe the length. Portable facts only guarantee
+				// nonnegative capacity and room for the initialized items.
+				let mut size = self.integer();
+				size.minimum = Integer::ZERO;
+				let mut value = self.length(*array, span);
+				value.origin = None;
+				value.expression.value_type = Type::Integer(size);
+				value.interval.as_mut()?.maximum = size.maximum;
+				value
+			}
 			(BuiltinMember::Length, Receiver::Value(array), None) => self.length(*array, span),
 			(BuiltinMember::Integer(value), ..) => Value::integer(value, receiver_type, span),
 			(BuiltinMember::Float(value), ..) => Value::float(value, receiver_type, span),
@@ -240,7 +268,9 @@ impl<'tree> Checker<'tree> {
 /// that type itself when `of_type`; `None` when the type does not have it.
 fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember> {
 	Some(match (receiver, of_type) {
-		(Type::Array(_) | Type::String, false) if name == "length" => BuiltinMember::Length,
+		(Type::Array(_) | Type::String, false) if matches!(name, "length" | "capacity") => {
+			BuiltinMember::Length
+		}
 		(float, false) if float.is_float() => match name {
 			"clamp" => BuiltinMember::Later(Some(later("`clamp()` on a float", 1))),
 			_ => {

@@ -324,7 +324,15 @@ impl<'program> Translator<'program> {
 				let value = self.call(call);
 				match call.callee {
 					Callee::Function(id) => {
-						assigned(value, &self.program.function(id).result, target)
+						let result = &self.program.function(id).result;
+						if converts_fields(result, target) {
+							return Expression::ProjectCall {
+								function: id,
+								target: target.clone(),
+								value: Box::new(value),
+							};
+						}
+						assigned(value, result, target)
 					}
 					Callee::Builtin(_) => {
 						let change = call.array_change().expect("value-producing builtin");
@@ -441,6 +449,12 @@ impl<'program> Translator<'program> {
 				} else {
 					Operator::NotEqual
 				};
+				if matches!(
+					(&left, &right),
+					(Expression::Place(_), Expression::Place(_))
+				) {
+					return self.equality(equality, left, right);
+				}
 				return self.equality(
 					equality,
 					represent(left, &types.0, true),
@@ -823,6 +837,14 @@ impl<'program> Translator<'program> {
 	/// Reading the object itself drops the enclosing tag, even for a borrowed argument.
 	fn argument(&self, operand: &Operand, target: &Type) -> Expression {
 		if let Operand::Place(place) = operand
+			&& converts_fields(self.place_type(place), target)
+		{
+			return Expression::Copy {
+				place: place.clone(),
+				target: target.clone(),
+			};
+		}
+		if let Operand::Place(place) = operand
 			&& let Some(data) = place.data_type(self.function)
 			&& data.kind() == Some(Kind::Object)
 		{
@@ -836,7 +858,7 @@ impl<'program> Translator<'program> {
 	}
 
 	/// A store of a record read from a place copies it, unless no change can be seen through
-	/// either name. A function argument can borrow because the callee cannot change it.
+	/// either name. A call argument needs a copy only when a field changes representation.
 	fn store(&self, receiver: Receiver, target: &Type, operand: &Operand) -> Expression {
 		let value = self.argument(operand, target);
 		match operand {
@@ -855,7 +877,8 @@ impl<'program> Translator<'program> {
 		if tree::copied_records(self.place_type(place), target)
 			.next()
 			.is_some()
-			&& !self.shares(receiver, place.local)
+			&& (!self.shares(receiver, place.local)
+				|| converts_fields(self.place_type(place), target))
 		{
 			return tree::copied(value, target);
 		}
@@ -919,7 +942,33 @@ fn from_big(value: Expression, target: &Type) -> Expression {
 	}
 }
 
-fn assigned(value: Expression, source: &Type, target: &Type) -> Expression {
+/// A record may be shared only when all of its numeric fields keep their representation.
+pub fn converts_fields(source: &Type, target: &Type) -> bool {
+	if source == target {
+		return false;
+	}
+	tree::copied_records(source, target).any(|(given, expected)| {
+		if let (Type::Array(given), Type::Array(expected)) = (given.value_type, expected.value_type)
+		{
+			return converts_number(given, expected) || converts_fields(given, expected);
+		}
+		expected.fields.iter().enumerate().any(|(index, field)| {
+			let position = field
+				.position_in(given.fields, index)
+				.expect("accepted field");
+			let source = &given.fields[position].value_type;
+			converts_number(source, &field.value_type) || converts_fields(source, &field.value_type)
+		})
+	})
+}
+
+pub fn converts_number(source: &Type, target: &Type) -> bool {
+	wide(source) != wide(target)
+		&& source.alternative(Kind::Number).is_some()
+		&& target.alternative(Kind::Number).is_some()
+}
+
+pub fn assigned(value: Expression, source: &Type, target: &Type) -> Expression {
 	if target.alternative(Kind::Number).is_some() {
 		represent(value, source, wide(target))
 	} else {

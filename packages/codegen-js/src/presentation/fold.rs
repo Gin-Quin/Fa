@@ -46,6 +46,12 @@ pub fn into(
 	if depth > MAXIMUM_EXPRESSION_DEPTH {
 		return false;
 	}
+	// The copy needs the original field types to convert integers.
+	if let Expression::Copy { target, .. } = read
+		&& crate::translate::converts_fields(&presenter.locals[local.index()].value_type, target)
+	{
+		return false;
+	}
 	// Copying a literal can drop or reorder effects. An optional read may still
 	// share a record, so keep its name for the copy.
 	if matches!(read, Expression::Copy { .. })

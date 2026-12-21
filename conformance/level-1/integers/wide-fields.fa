@@ -1,0 +1,17 @@
+type Count = { n: Integer }
+type Wide = { n: Int64 }
+
+function count = (): Count => Count { n = 3 }
+function increment = (x: Wide): Int64 => x.n + 1
+function another = (x: Count): Wide => x
+let first: Wide = count()
+let small = count()
+let second: Wide = small
+let list: Array<Wide> = [small, count()]
+console.log(first.n + 1, second.n + 1, increment(small), another(small).n + 1)
+-- prints: 4 4 4 4
+console.log(list[0].n + 1, list[1].n + 1)
+-- prints: 4 4
+let n: Int64 = list.length
+console.log(n + 1)
+-- prints: 3

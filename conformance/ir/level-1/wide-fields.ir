@@ -1,0 +1,26 @@
+-- prints: 4 4 4 true true 2
+file "main.fa"
+entry main
+
+function read(): { n: Int53 } {
+	local item: { n: Int53 } = record(3)
+	return item
+}
+
+function main(): Void {
+	local small: { n: Int53 } = call read()
+	local wide: { n: Int64 } = call read()
+	local first: Int64 = add(wide.n, 1)
+	local list: Array<{ n: Int53 }> = array(small, small)
+	local large: Array<{ n: Int64 }> = list
+	local second: Int64 = add(large[0].n, 1)
+	local copy: { n: Int53 } = wide
+	local third: Int53 = add(copy.n, 1)
+	local a: Int53 | { n: Int53 } = small
+	local b: Int64 | { n: Int64 } = a
+	local equal: Boolean = equal(a, b)
+	local number: Int64? = 1
+	local numeric: Boolean = is(number, Int64)
+	local size: Int64 = length(list)
+	call console.log(first, second, third, equal, numeric, size)
+}

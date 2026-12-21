@@ -445,6 +445,22 @@ impl<'program> Printer<'program> {
 			}
 			Expression::TagIdentifier(name) => (self.names.tag(name).to_string(), PRIMARY),
 			Expression::Copy { place, target } => self.copy(place, target),
+			Expression::ProjectCall {
+				function,
+				target,
+				value,
+			} => {
+				let argument = self.expression(value, CONDITIONAL);
+				let parameter = self.parameter("result");
+				let source = &self.program.function(*function).result;
+				self.callbacks.push(vec![(parameter.clone(), source)]);
+				let (converted, _) = self.copy(&crate::tree::ITEM.into(), target);
+				self.callbacks.pop();
+				(
+					format!("({parameter} => ({converted}))({argument})"),
+					PRIMARY,
+				)
+			}
 			Expression::Object(shape, fields) if shape.kind() == Some(fa_ir::Kind::Tuple) => {
 				let items: Vec<_> = fields
 					.iter()
@@ -662,7 +678,11 @@ impl<'program> Printer<'program> {
 			.filter(|(member, _)| member.fields().is_none());
 		let first = scalar.next();
 		let only_none = matches!(first, Some((Type::None, _))) && scalar.next().is_none();
-		let mut result = first.map(|_| (source.clone(), PRIMARY));
+		let mut result = first.map(|_| {
+			let scalar =
+				crate::translate::assigned(Expression::Place(place.clone()), source_type, target);
+			(self.expression(&scalar, PRIMARY), PRIMARY)
+		});
 		for (given, expected) in crate::tree::copied_records(source_type, target) {
 			let copy = self.copy_record(place, given, expected);
 			result = Some(match result {
@@ -681,7 +701,9 @@ impl<'program> Printer<'program> {
 
 	fn copy_array(&mut self, place: &Place, slice: Option<String>, target: &Type) -> String {
 		let (_, item) = self.place_type(place).array().unwrap();
-		if crate::tree::copied_records(item, target).next().is_none() {
+		if crate::tree::copied_records(item, target).next().is_none()
+			&& !crate::translate::converts_number(item, target)
+		{
 			return slice.unwrap_or_else(|| format!("[...{}]", self.place(place)));
 		}
 		let body = Expression::Copy {
@@ -740,11 +762,7 @@ impl<'program> Printer<'program> {
 				.expect("validated field");
 			let mut path = place.clone();
 			path.push_field(given.offset + position);
-			let value = if is_record(field) {
-				self.copy(&path, &field.value_type).0
-			} else {
-				self.place(&path)
-			};
+			let value = self.copy(&path, &field.value_type).0;
 			entries.push(if tuple {
 				value
 			} else {

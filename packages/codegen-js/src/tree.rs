@@ -113,6 +113,12 @@ pub enum Expression {
 		place: Place,
 		target: Type,
 	},
+	/// Convert fields in a returned aggregate after evaluating the call once.
+	ProjectCall {
+		function: FunctionId,
+		target: Type,
+		value: Box<Expression>,
+	},
 	/// Keep the layout through folding so a copy can select fields by name.
 	Object(Type, Vec<Expression>),
 	Integer(i128),
@@ -433,7 +439,8 @@ impl Expression {
 			| Expression::Boolean(_)
 			| Expression::String(_)
 			| Expression::Undefined => Vec::new(),
-			Expression::Optional { base: operand, .. }
+			Expression::ProjectCall { value: operand, .. }
+			| Expression::Optional { base: operand, .. }
 			| Expression::Not(operand)
 			| Expression::Negate(operand)
 			| Expression::MemberName(_, operand)
@@ -473,7 +480,8 @@ impl Expression {
 			| Expression::Boolean(_)
 			| Expression::String(_)
 			| Expression::Undefined => Vec::new(),
-			Expression::Optional { base: operand, .. }
+			Expression::ProjectCall { value: operand, .. }
+			| Expression::Optional { base: operand, .. }
 			| Expression::Not(operand)
 			| Expression::Negate(operand)
 			| Expression::MemberName(_, operand)

@@ -1,0 +1,41 @@
+type Tiny = Int32<min = 0, max = 10>
+type Huge = Int64<min = 0, max = 10>
+type Both = Tiny | Huge
+function typed = (value: Both): String => when value is {
+	Int64<min = 4> => "wide high"
+	Int64 => "wide low"
+	Int32<min = 4> => "narrow high"
+	Int32 => "narrow low"
+}
+function matches = (value: Both): Boolean => value is 3..6
+function literal = (value: Both): Boolean => value is 5
+let n: Tiny = 5
+let w: Huge = 5
+let z: Huge = 0
+console.log(typed(0), typed(n), typed(w), typed(z))
+-- prints: narrow low narrow high wide high wide low
+console.log(matches(n), matches(w), matches(z), literal(n), literal(w), literal(z))
+-- prints: true true false true true false
+function low = (value: Both | String): Boolean => value is 0..4
+console.log(low(n), low(w), low(z), low("0"))
+-- prints: false false true false
+type Three = Int32<min = 3, max = 3> | Int64<min = 3, max = 3>
+function exact = (n: Three): String => when n is {
+	3 => "three"
+}
+console.log(exact(3), exact(Int64(3)))
+-- prints: three three
+function outside = (n: Int8 | Int64): Boolean => n is Int64
+let high: Int32 = 32768
+console.log(outside(128), outside(high))
+-- prints: true true
+type Small = Int32<max = 2>
+type Large = Int32<min = 4>
+type Many = Small | Large | Int64
+function named = (n: Many): String => when n is {
+	Small => "small"
+	Large => "large"
+	Int64 => "wide"
+}
+console.log(named(0), named(3), named(4), named(Int64(0)), named(Int64(4)))
+-- prints: small wide large wide wide

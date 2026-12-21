@@ -88,10 +88,10 @@ fn equality_condition(checker: &Checker, left: &Value, right: &Value) -> Option<
 		};
 		let equal = Condition::equal(value.numeric_side(&checker.types), number.side());
 		if number.constant().is_some() {
-			return Some(value.in_integer_range(checker, number.side().interval, equal));
+			return Some(value.in_integer_range(checker, number.side().interval, equal, None));
 		}
 		return Some(Condition::And(
-			Box::new(value.integer_kind(checker)),
+			Box::new(value.integer_kind(checker, None)),
 			Box::new(equal),
 		));
 	}

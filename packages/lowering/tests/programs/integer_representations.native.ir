@@ -1,0 +1,36 @@
+file "integer_representations.fa"
+entry %entry
+
+function kind(value: NativeInteger | Int64): String {
+	local %0: Boolean = is(value, Int64)
+	local %1: String
+	if %0 {
+		%1 = "wide"
+	} else {
+		%1 = "narrow"
+	}
+	return %1
+}
+
+function select(wide: Boolean): NativeInteger | Int64 {
+	local %0: NativeInteger | Int64
+	if wide {
+		local %1: Int64 = 5
+		%0 = %1
+	} else {
+		%0 = 5
+	}
+	return %0
+}
+
+function %entry(): Void {
+	local %0: Int64 = 5
+	local stored: NativeInteger | Int64 = %0
+	local %1: String = call kind(5)
+	local %2: String = call kind(stored)
+	local %3: NativeInteger | Int64 = call select(false)
+	local %4: String = call kind(%3)
+	local %5: NativeInteger | Int64 = call select(true)
+	local %6: String = call kind(%5)
+	call console.log(%1, %2, %4, %6)
+}

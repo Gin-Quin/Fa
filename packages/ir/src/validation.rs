@@ -239,7 +239,11 @@ impl<'program> Validator<'program, '_> {
 	/// Check every type, including those nested inside a record.
 	fn written_type(&mut self, value_type: &Type) {
 		if let Type::Union(types) = value_type {
+			// The two numeric kinds can coexist for fixed integer ranges.
+			let mixed = value_type.alternative(Kind::Number).is_some()
+				&& value_type.alternative(Kind::Wide).is_some();
 			if types.len() < 2
+				|| mixed && !value_type.both_integer_kinds()
 				|| types.iter().any(|member| member.kind().is_none())
 				|| !types
 					.iter()

@@ -1,0 +1,51 @@
+type Value = Integer | String | Int64
+function show = (value: Value): String => if value is Int64 { "large {value}" } else { "{value}" }
+let large: Int64 = 5
+let zero: Int64 = UInt64.minValue
+console.log(show(1), show("x"), show(large), show(Int64(5)), show(zero))
+-- prints: 1 x large 5 large 5 large 0
+
+function kind = (value: Int32 | Int64): String => when value is {
+	Int32 => "narrow {value}"
+	Int64 => "wide {value}"
+}
+console.log(kind(Int32(3)), kind(large), kind(Int64(3)), kind(3))
+-- prints: narrow 3 wide 5 wide 3 narrow 3
+
+function forward = (v: Value): Value => v
+function choose = (flag: Boolean): Value => if flag { 5 } else { largeNumber() }
+function largeNumber = (): Int64 => 5
+console.log(show(forward(choose(false))), show(forward(choose(true))))
+-- prints: large 5 5
+let val: Value = Int64(5)
+console.log(show(val), val == 5)
+-- prints: large 5 true
+function arithmetic = (n: Int32 | Int64): Int64 => n + 1
+console.log(arithmetic(1), arithmetic(Int64(1)))
+-- prints: 2 2
+
+type Maybe = Int32 | Int64 | None
+function optional = (n: Maybe): String => when n is {
+	none => "absent"
+	Int32 => "narrow"
+	Int64 => "wide"
+}
+console.log(optional(none), optional(0), optional(Int64(0)))
+-- prints: absent narrow wide
+let entries: Array<Maybe> = [none, 3, Int64(3)]
+console.log(entries, optional(entries[0]), optional(entries[1]), optional(entries[2]))
+-- prints: [none, 3, 3] absent narrow wide
+console.log(kind(UInt64.minValue), kind(9223372036854775807))
+-- prints: wide 0 wide 9223372036854775807
+let narrow: Int32 | Int64 = 3
+let wide: Int32 | Int64 = Int64(3)
+console.log(kind(narrow), kind(wide))
+-- prints: narrow 3 wide 3
+console.log(narrow is Int32, narrow is Int64, wide is Int32, wide is Int64)
+-- prints: true false false true
+function replaced = (n: Int32): String => {
+	let value: Int32 | Int64 = Int64(n)
+	kind(value)
+}
+console.log(replaced(3))
+-- prints: wide 3

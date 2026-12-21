@@ -213,10 +213,22 @@ impl Value {
 	/// Widening can leave every position unchanged, so a test of the original
 	/// still narrows the copy. Otherwise only the interval carries over.
 	fn position_in(&self, checker: &Checker, union: UnionId) -> Side {
-		if matches!(self.value_type(), Type::Integer(_)) {
-			let positions = checker.types.alternatives(union).iter().enumerate()
-				.filter(|(_, item)| matches!(item, Type::Integer(integer) if !Interval::of(*integer).is_disjoint(self.side().interval)))
-				.map(|(position, _)| Interval::exact(position as i128));
+		if let Type::Integer(source) = self.value_type() {
+			let mixed = checker.types.both_integer_kinds(Type::Union(union));
+			let range = self.side().interval;
+			let positions = checker
+				.types
+				.alternatives(union)
+				.iter()
+				.enumerate()
+				.filter_map(|(position, item)| {
+					let Type::Integer(integer) = item else {
+						return None;
+					};
+					let compatible = !mixed || source.base.is_wide() == integer.base.is_wide();
+					(compatible && !Interval::of(*integer).is_disjoint(range))
+						.then(|| Interval::exact(position as i128))
+				});
 			if let Some(range) = positions.reduce(Interval::hull) {
 				return Side::within(range);
 			}

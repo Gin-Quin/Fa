@@ -14,3 +14,7 @@ function wrong = (n: Odd): Integer => when n is {
 	2 => 0 -- error: E-WHEN-3
 	else => n
 }
+type WideOverlap = Int64 | UInt64 -- error: TY040
+function wrongKind = (n: Int32 | Int64): Boolean => if n is Int64 {
+	n is Int32 -- error: E-CMP-7
+} else { false }

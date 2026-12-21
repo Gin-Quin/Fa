@@ -224,10 +224,12 @@ pub enum Type {
 	Never,
 }
 
-/// The order of alternatives in a union. Integers, enumerations and floats share one kind.
+/// The order of alternatives in a union. Explicit 64- and 128-bit integers
+/// retain their storage kind alongside ordinary integers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind<'a> {
 	Number,
+	Wide,
 	Boolean,
 	String,
 	Tuple,
@@ -296,8 +298,10 @@ impl<'a> Record<'a> {
 impl Type {
 	pub fn kind(&self) -> Option<Kind<'_>> {
 		Some(match self {
+			Type::Integer(range) if range.wide => Kind::Wide,
+			Type::BigInt => Kind::Wide,
+			Type::Fields(paths) if paths.len() > 32 => Kind::Wide,
 			Type::Integer(_)
-			| Type::BigInt
 			| Type::Enumeration(_)
 			| Type::Fields(_)
 			| Type::Float32
@@ -368,10 +372,22 @@ impl Type {
 			.find(|member| member.kind() == Some(kind))
 	}
 
+	/// An integer can change representation on a store or an equality.
+	/// A mixed union prefers the member of the value's own storage kind.
+	pub fn numeric(&self) -> Option<&Type> {
+		self.alternative(Kind::Number)
+			.or_else(|| self.alternative(Kind::Wide))
+	}
+
+	pub fn both_integer_kinds(&self) -> bool {
+		matches!(self.alternative(Kind::Number), Some(Type::Integer(_)))
+			&& matches!(self.alternative(Kind::Wide), Some(Type::Integer(_)))
+	}
+
 	/// The bounds for an arithmetic destination. With `or none` its type
 	/// is optional, but the same bounds decide whether a result fits.
 	pub fn integer_range(&self) -> Option<Range> {
-		match self.alternative(Kind::Number)? {
+		match self.numeric()? {
 			Type::Integer(range) => Some(*range),
 			_ => None,
 		}
@@ -444,11 +460,14 @@ impl Type {
 		})
 	}
 
-	/// Pairs of alternatives of the same kind, including different numeric types.
+	/// Pair numeric alternatives even across representations. Agreement of
+	/// their underlying types is checked separately for stores and equality.
 	pub fn shared<'a>(&'a self, other: &'a Type) -> impl Iterator<Item = (&'a Type, &'a Type)> {
-		self.alternatives()
-			.iter()
-			.filter_map(move |member| Some((member, other.alternative(member.kind()?)?)))
+		self.alternatives().iter().filter_map(move |member| {
+			let same = other.alternative(member.kind()?);
+			let target = same.or_else(|| member.numeric().and_then(|_| other.numeric()))?;
+			Some((member, target))
+		})
 	}
 
 	pub fn shared_records<'a>(

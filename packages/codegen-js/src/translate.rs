@@ -686,10 +686,7 @@ impl<'program> Translator<'program> {
 			}
 			// Wide flag sets also use JavaScript bigint. Their operations
 			// keep the declared flag paths and use the flag helpers below.
-			if matches!(
-				target.alternative(Kind::Number),
-				Some(Type::Integer(_) | Type::BigInt)
-			) {
+			if matches!(target.numeric(), Some(Type::Integer(_) | Type::BigInt)) {
 				return self.wide_binary(
 					target,
 					operator,
@@ -1294,12 +1291,7 @@ fn floating_result(target: &Type) -> bool {
 }
 
 fn wide(value_type: &Type) -> bool {
-	match value_type.alternative(Kind::Number) {
-		Some(Type::Integer(range)) => range.wide,
-		Some(Type::BigInt) => true,
-		Some(Type::Fields(paths)) => paths.len() > 32,
-		_ => false,
-	}
+	value_type.alternative(Kind::Wide).is_some()
 }
 
 fn integer(value: fa_ir::Integer, big: bool) -> Expression {
@@ -1342,19 +1334,32 @@ pub fn converts_fields(source: &Type, target: &Type) -> bool {
 }
 
 pub fn converts_number(source: &Type, target: &Type) -> bool {
-	wide(source) != wide(target)
-		&& source.alternative(Kind::Number).is_some()
-		&& target.alternative(Kind::Number).is_some()
+	!target.both_integer_kinds()
+		&& (source.both_integer_kinds() || wide(source) != wide(target))
+		&& source.numeric().is_some()
+		&& target.numeric().is_some()
 }
 
 pub fn assigned(mut value: Expression, source: &Type, target: &Type, rounds: bool) -> Expression {
+	if target.both_integer_kinds() {
+		// A store into a union preserves an existing representation. An
+		// untyped constant can instead fit only the other alternative.
+		if let Type::Integer(source_range) = source
+			&& let Some(Type::Integer(expected)) = target.alternative(source.kind().unwrap())
+			&& source_range.minimum == source_range.maximum
+			&& !expected.contains(source_range.minimum)
+		{
+			return represent(value, source, !source_range.wide);
+		}
+		return value;
+	}
 	if rounds
-		&& let Some(Type::Integer(range)) = target.alternative(Kind::Number)
+		&& let Some(Type::Integer(range)) = target.numeric()
 		&& *range != Range::INT53
 	{
 		value = bounded_integer(value, source, Range::INT53);
 	}
-	if target.alternative(Kind::Number).is_some() {
+	if target.numeric().is_some() {
 		represent(value, source, wide(target))
 	} else {
 		value
@@ -1364,7 +1369,7 @@ pub fn assigned(mut value: Expression, source: &Type, target: &Type, rounds: boo
 /// Convert only the integer alternative of a union. A literal always gets the
 /// right spelling directly, even when it lies outside the safe number range.
 fn represent(value: Expression, source: &Type, big: bool) -> Expression {
-	if wide(source) == big || source.alternative(Kind::Number).is_none() {
+	if (!source.both_integer_kinds() && wide(source) == big) || source.numeric().is_none() {
 		return value;
 	}
 	if let Expression::Integer(number) = value {
@@ -1482,7 +1487,8 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 			},
 			Expression::TagIdentifier(tag.into()),
 		),
-		Kind::Number => type_of(if wide(value_type) { "bigint" } else { "number" }),
+		Kind::Number => type_of("number"),
+		Kind::Wide => type_of("bigint"),
 		Kind::String => type_of("string"),
 		Kind::Boolean => type_of("boolean"),
 		Kind::None => test_none(place, Operator::Equal),
@@ -1594,9 +1600,9 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 			Some(other) => Expression::conditional(test_kind(place, value_type, kind), text, other),
 		});
 	};
-	match value_type.alternative(Kind::Number) {
-		Some(Type::Fields(paths)) => branch(
-			Kind::Number,
+	match value_type.numeric() {
+		Some(flags @ Type::Fields(paths)) => branch(
+			flags.kind().unwrap(),
 			helper_call(
 				Helper::FlagText,
 				vec![flag_names(Expression::Place(place.clone()), paths)],

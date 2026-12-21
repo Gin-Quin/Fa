@@ -227,20 +227,26 @@ impl Builder<'_> {
 			Type::String | Type::Literal(_) => fa_ir::Type::String,
 			Type::None => fa_ir::Type::None,
 			Type::Union(union) => {
-				// the literals of a union are one `String`, and follow each other in the store
 				let distinguish_objects = self.context.types.has_object_choice(value_type);
-				let mut alternatives: Vec<_> = self
+				// Keep one hull per integer representation. The string
+				// literals follow each other and all become one String.
+				let integers = [false, true].into_iter().filter_map(|wide| {
+					self.context
+						.types
+						.integer_storage(value_type, Some(wide))
+						.map(Type::Integer)
+				});
+				let others = self
 					.context
 					.types
 					.alternatives(union)
 					.iter()
-					.map(|&alternative| {
-						let ty = if matches!(alternative, Type::Integer(_)) {
-							Type::Integer(self.context.types.integer_hull(value_type).unwrap())
-						} else {
-							alternative
-						};
-						let data = self.value_type(ty);
+					.copied()
+					.filter(|item| !matches!(item, Type::Integer(_)));
+				let mut alternatives: Vec<_> = integers
+					.chain(others)
+					.map(|alternative| {
+						let data = self.value_type(alternative);
 						if distinguish_objects
 							&& let Type::Object(id) = alternative
 							&& !self.context.types.is_tuple(id)
@@ -378,7 +384,20 @@ impl Builder<'_> {
 	fn needs_temporary(&self, destination: &Destination, value_type: Type, value: &Value) -> bool {
 		let arithmetic =
 			matches!(value, Value::Binary { .. } | Value::Unary { .. }) && value_type.is_number();
-		if !arithmetic && !matches!(value, Value::Record(_)) {
+		let conversion = match (value_type, value) {
+			(Type::Integer(integer), Value::Use(operand)) => {
+				let source = match operand {
+					Operand::Constant(constant) => &constant.value_type(),
+					Operand::Place(place) => self.place_type(place),
+				};
+				source.both_integer_kinds()
+					|| source
+						.integer_range()
+						.is_some_and(|range| range.wide != integer.base.is_wide())
+			}
+			_ => false,
+		};
+		if !conversion && !arithmetic && !matches!(value, Value::Record(_)) {
 			return false;
 		}
 		let target = match destination {
@@ -388,7 +407,11 @@ impl Builder<'_> {
 			Destination::Assign(place) => self.place_type(place),
 			_ => return false,
 		};
-		if value_type.is_float() {
+		if conversion {
+			// A dual integer destination preserves the incoming kind, so
+			// the conversion must first acquire a place of its own.
+			target.both_integer_kinds()
+		} else if value_type.is_float() {
 			target.float() != Some(&self.value_type(value_type))
 		} else if matches!(
 			value,

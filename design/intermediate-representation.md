@@ -121,13 +121,16 @@ A **tagged type** has a fully qualified member name and optionally one data type
 
 A **union** has at least two alternatives, one per kind in the following order. Each distinct tag counts separately.
 
-1. A number (one integer range, one enumeration, one Fields type, `Float32`, `Float64` or `Percentage`)
-2. `Boolean`
-3. `String`
-4. An array or a tuple
-5. An object
-6. Tagged alternatives in lexicographic order of their full tags
-7. `None`
+1. A number (an ordinary integer range, an enumeration, a Fields type of up to 32 flags, `Float32`, `Float64` or `Percentage`)
+2. A wide number (a wide integer range, a Fields type with more than 32 flags or `BigInt`)
+3. `Boolean`
+4. `String`
+5. An array or a tuple
+6. An object
+7. Tagged alternatives in lexicographic order of their full tags
+8. `None`
+
+The two numeric kinds can currently appear together for fixed integer ranges. Each kind then holds its own interval. A store of a typed integer preserves its kind. A bare integer constant takes the ordinary kind within `Int53` and the wide kind beyond, unless only the other kind holds it. See [the example](../packages/ir/tests/programs/integer-representations.ir).
 
 Each alternative has values and is itself a single type. `Type::union` flattens nested unions, orders the alternatives and returns a sole alternative directly. Repeated kinds stay visible for validation. The printer writes a pair ending in `None` as `T?` and every other union with ` | ` between alternatives. For example, `String | Int53?` prints as `Int53 | String | None`.
 
@@ -213,7 +216,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 
 **`is` tests only the kind.** For a tagged alternative this tests the full tag. For `x: Int8 | String`, `is(x, Int8)` tests for a number. `is(x, Int53)` is invalid because the type must match an alternative exactly. For `y: Enum { red, blue } | String`, `is(y, Enum { red, blue })` tests for a number in the same way. No range, membership or field check runs.
 
-**Unions compare by their shared kinds.** At least one kind must be shared, and every shared pair must compare under its usual rule. Two integer ranges compare, but an integer and a float, or a `Float32` and a `Float64`, cannot compare even when both unions also contain `String`. Two values are equal if they hold the same kind and their contents compare equal. Thus `Int53?` and `String?` can be equal only when both hold `none`. Either operand of type `None` can always compare with the other.
+**Unions compare by their shared kinds.** At least one kind must be shared, and every shared pair must compare under its usual rule. Two integer ranges compare, but an integer and a float, or a `Float32` and a `Float64`, cannot compare even when both unions also contain `String`. Integer values compare by value even across the two storage kinds. Other values are equal if they hold the same kind and their contents compare equal. Thus `Int53?` and `String?` can be equal only when both hold `none`. Either operand of type `None` can always compare with the other.
 
 **Two arrays compare equal** when they have the same length and their items compare equal in order. Item types follow the record field comparison rule at every depth, including for `not_equal`.
 
@@ -517,7 +520,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ValidRange` | gives each integer type a minimum that is not above its maximum, and keeps every bound and every integer constant between −2^63 and 2^63 − 1. |
 | `ValidFields` | gives a Fields type up to 128 distinct paths of source identifiers. Every group occupies one consecutive run of bits and no leaf is a group. |
 | `ValidEnumeration` | gives an enumeration at least one member, distinct source identifiers and distinct integer values from 0 through 2^63 − 1. |
-| `ValidUnion` | gives a union at least two alternatives with values, each a single kind in strictly increasing [kind order](#23-types). This rejects nested unions in memory, repeated tags even with different data, repeated kinds (including `T??` and `None?`), `Void` and `Never`. |
+| `ValidUnion` | gives a union at least two alternatives with values, each a single kind in strictly increasing [kind order](#23-types). This rejects mixing the two numeric kinds outside fixed integer ranges, nested unions in memory, repeated tags even with different data, repeated kinds (including `T??` and `None?`), `Void` and `Never`. |
 | `ValidTag` | gives a tag at least two nonreserved identifiers joined by dots and gives its data, if present, a valid type with values. |
 | `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct source identifiers, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). The same rules apply inside each field type. |
 | `ValidArray` | gives the array a valid item type with values. |

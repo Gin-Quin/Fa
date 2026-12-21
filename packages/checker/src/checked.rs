@@ -366,8 +366,10 @@ impl Types {
 
 	pub(crate) fn alternative(&self, value_type: Type, kind: Kind) -> Option<Type> {
 		if kind == Kind::Number
-			&& let Some(number) = self.integer_hull(value_type)
-		{
+			&& let Some(number) = self.integer_storage(
+				value_type,
+				self.both_integer_kinds(value_type).then_some(false),
+			) {
 			return Some(Type::Integer(number));
 		}
 		self.members(&value_type)
@@ -431,6 +433,12 @@ impl Types {
 				.alternatives(union)
 				.iter()
 				.all(|&item| self.accepts_with(expected, item, numbers)),
+			(Type::Union(_), Type::Integer(integer)) if self.both_integer_kinds(expected) => {
+				self.integers(expected).any(|item| {
+					item.base.is_wide() == integer.base.is_wide()
+						&& self.accepts_with(Type::Integer(item), given, numbers)
+				})
+			}
 			(Type::Union(union), _) => self
 				.alternatives(union)
 				.iter()
@@ -576,8 +584,13 @@ impl Types {
 		types: impl IntoIterator<Item = Type>,
 		source: UnionSource,
 	) -> Type {
-		let absorbs = |first, second| match (source, first) {
-			(UnionSource::Written, Type::Object(_) | Type::Array(_)) => first == second,
+		let absorbs = |first, second| match (source, first, second) {
+			(UnionSource::Written, Type::Object(_) | Type::Array(_), _) => first == second,
+			(UnionSource::Written, Type::Integer(a), Type::Integer(b))
+				if a.base.is_wide() != b.base.is_wide() =>
+			{
+				false
+			}
 			_ => self.accepts(first, second),
 		};
 		let mut alternatives = Vec::new();

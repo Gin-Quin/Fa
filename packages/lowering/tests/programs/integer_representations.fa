@@ -1,0 +1,5 @@
+type Mixed = Integer | Int64
+function kind = (value: Mixed): String => if value is Int64 { "wide" } else { "narrow" }
+function select = (wide: Boolean): Mixed => if wide { Int64(5) } else { 5 }
+let stored: Mixed = Int64(5)
+console.log(kind(5), kind(stored), kind(select(false)), kind(select(true)))

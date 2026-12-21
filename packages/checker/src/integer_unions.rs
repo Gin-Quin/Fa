@@ -1,10 +1,12 @@
-//! Disjoint integer alternatives share one IR integer. The checker retains
+//! Disjoint integer alternatives of each storage kind share an IR integer. The checker retains
 //! each range for coverage and tests, alongside the payload's numeric facts.
 
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{IntegerBase, IntegerType, LocalId, Type, Types};
+use crate::checked::{
+	Expression, ExpressionKind, IntegerBase, IntegerType, LocalId, Target, Type, Types,
+};
 use crate::codes;
 use crate::facts::{Condition, Side};
 use crate::integer_set::IntegerSet;
@@ -40,28 +42,57 @@ impl Types {
 		self.integers(value_type).nth(1).is_some()
 	}
 
-	/// One representation for the integer alternatives of a union.
+	/// A numeric operation can read either representation. A type test may
+	/// need to select one storage kind before comparing the payload.
 	pub fn integer_hull(&self, value_type: Type) -> Option<IntegerType> {
-		self.integers(value_type).reduce(|a, b| {
-			let minimum = a.minimum.min(b.minimum);
-			let maximum = a.maximum.max(b.maximum);
-			let base = if a.base == b.base {
-				a.base
-			} else if a.base.is_wide() || b.base.is_wide() {
-				if maximum > i128::MAX {
-					IntegerBase::UInt128
-				} else {
-					IntegerBase::Int128
-				}
-			} else {
-				IntegerBase::Integer
-			};
-			IntegerType {
-				base,
-				minimum,
-				maximum,
+		self.integer_storage(value_type, None)
+	}
+
+	pub fn both_integer_kinds(&self, value_type: Type) -> bool {
+		self.integers(value_type).any(|n| n.base.is_wide())
+			&& self.integers(value_type).any(|n| !n.base.is_wide())
+	}
+
+	/// A scalar store picks one storage kind. Prefer the operand's own
+	/// representation when both alternatives contain the entire interval.
+	pub(crate) fn integer_destination(
+		&self,
+		expected: Type,
+		range: Interval,
+		prefer_wide: bool,
+	) -> Option<bool> {
+		[prefer_wide, !prefer_wide].into_iter().find(|&wide| {
+			let mut missing = IntegerSet::new(range);
+			for item in self.integers(expected).filter(|n| n.base.is_wide() == wide) {
+				missing.remove(Interval::of(item));
 			}
+			missing.is_empty()
 		})
+	}
+
+	pub fn integer_storage(&self, value_type: Type, wide: Option<bool>) -> Option<IntegerType> {
+		self.integers(value_type)
+			.filter(|n| wide.is_none_or(|wide| n.base.is_wide() == wide))
+			.reduce(|a, b| {
+				let minimum = a.minimum.min(b.minimum);
+				let maximum = a.maximum.max(b.maximum);
+				let base = if a.base == b.base {
+					a.base
+				} else if a.base.is_wide() || b.base.is_wide() {
+					if maximum > i128::MAX {
+						IntegerBase::UInt128
+					} else {
+						IntegerBase::Int128
+					}
+				} else {
+					IntegerBase::Integer
+				};
+				IntegerType {
+					base,
+					minimum,
+					maximum,
+				}
+			})
 	}
 }
 
@@ -126,13 +157,35 @@ impl Value {
 		self
 	}
 
-	pub fn integer_kind(&self, checker: &Checker) -> Condition {
+	/// A bare IR constant no longer carries its Fa type. Materialize a
+	/// typed store when the representation matters at a union boundary.
+	pub fn into_integer_alternative(mut self, types: &Types, expected: Type) -> Option<Self> {
+		let Type::Integer(source) = self.value_type() else {
+			return Some(self);
+		};
+		let wide =
+			types.integer_destination(expected, self.side().interval, source.base.is_wide())?;
+		let constant = matches!(self.expression.kind, ExpressionKind::Integer(_));
+		let default_wide = !Interval::bounds(Target::JavaScript).contains(self.side().interval);
+		if wide != source.base.is_wide() || constant && wide != default_wide {
+			self.expression = Expression {
+				span: self.span(),
+				value_type: Type::Integer(types.integer_storage(expected, Some(wide))?),
+				kind: ExpressionKind::ToInteger(Box::new(self.expression)),
+			};
+			self.integer_literal = false;
+		}
+		Some(self)
+	}
+
+	pub fn integer_kind(&self, checker: &Checker, wide: Option<bool>) -> Condition {
 		let Type::Union(union) = self.value_type() else {
 			return Condition::holds(Side::within(Interval::exact(1)));
 		};
 		any(&checker
 			.types
 			.integers(self.value_type())
+			.filter(|n| wide.is_none_or(|wide| n.base.is_wide() == wide))
 			.map(|n| self.holds(checker, union, Type::Integer(n)))
 			.collect::<Vec<_>>())
 	}
@@ -144,6 +197,7 @@ impl Value {
 		checker: &Checker,
 		range: Interval,
 		bounds: Condition,
+		wide: Option<bool>,
 	) -> Condition {
 		let Type::Union(union) = self.value_type() else {
 			return bounds;
@@ -151,6 +205,7 @@ impl Value {
 		let tests = checker
 			.types
 			.integers(self.value_type())
+			.filter(|n| wide.is_none_or(|wide| n.base.is_wide() == wide))
 			.filter_map(|integer| {
 				let whole = Interval::of(integer);
 				if range.is_disjoint(whole) {
@@ -187,11 +242,11 @@ impl Checker<'_> {
 		range: Interval,
 		expected: Type,
 	) -> bool {
-		let mut missing = IntegerSet::new(range);
-		for item in self.types.integers(expected) {
-			missing.remove(Interval::of(item));
-		}
-		if missing.is_empty() {
+		if self
+			.types
+			.integer_destination(expected, range, false)
+			.is_some()
+		{
 			return true;
 		}
 		let (code, subject) = if literal && range.minimum == range.maximum {

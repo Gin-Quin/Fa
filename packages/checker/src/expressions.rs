@@ -212,6 +212,11 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		if let Wants::Type(expected) = wants.value()
+			&& self.types.both_integer_kinds(expected)
+		{
+			value = value.into_integer_alternative(&self.types, expected)?;
+		}
+		if let Wants::Type(expected) = wants.value()
 			&& self.types.needs_item_type(value.value_type())
 		{
 			// A store supplies a type even when the value came from an indexed expression.
@@ -235,11 +240,15 @@ impl<'tree> Checker<'tree> {
 	/// An already checked value. An integer can fit by its interval or compare
 	/// with an integer of another range even when its type alone is too wide.
 	pub fn position(&self, union: UnionId, given: Type) -> i128 {
+		let mixed = self.types.both_integer_kinds(Type::Union(union));
 		self.types
 			.alternatives(union)
 			.iter()
 			.position(|&item| match (item, given) {
-				(Type::Integer(a), Type::Integer(b)) => Interval::of(a).contains(Interval::of(b)),
+				(Type::Integer(a), Type::Integer(b)) => {
+					(!mixed || a.base.is_wide() == b.base.is_wide())
+						&& Interval::of(a).contains(Interval::of(b))
+				}
 				_ => self.types.holds(item, given),
 			})
 			.expect("a checked value has an alternative") as i128
@@ -559,6 +568,15 @@ impl<'tree> Checker<'tree> {
 		}
 		if let Some(float) = self.wanted_float(wants) {
 			return self.float_literal(literal.magnitude, literal.is_negative, float, span);
+		}
+		if let Wants::Type(expected) = wants.value()
+			&& self.types.both_integer_kinds(expected)
+		{
+			return Some(Value::integer_literal(
+				signed(literal),
+				Type::Integer(self.integer()),
+				span,
+			));
 		}
 		if let Wants::Type(Type::Integer(expected)) = self.wanted(wants, Kind::Number)
 			&& expected.base.is_wide()

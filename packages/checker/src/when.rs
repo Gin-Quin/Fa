@@ -662,10 +662,16 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(Value, bool)> {
 		let mut matching = Vec::new();
 		let mut adds = false;
+		let mixed = self
+			.types
+			.both_integer_kinds(body.local(patterns.local)?.value_type?);
 		for item in &mut patterns.alternatives {
 			let actual = item.value_type;
-			if matches!(actual, Type::Integer(_)) {
+			if let Type::Integer(given) = actual {
 				for integer in self.types.integers(expected) {
+					if mixed && given.base.is_wide() != integer.base.is_wide() {
+						continue;
+					}
 					if let Some(added) = item.cover(Some(Interval::of(integer))) {
 						let ty = Type::Integer(integer);
 						if !matching.contains(&ty) {
@@ -760,13 +766,20 @@ impl<'tree> Checker<'tree> {
 		expected: IntegerType,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let Some(hull) = self.types.integer_hull(subject.value_type()) else {
+		let wide = self
+			.types
+			.both_integer_kinds(body.local(local)?.value_type?)
+			.then_some(expected.base.is_wide());
+		let Some(hull) = self.types.integer_storage(subject.value_type(), wide) else {
 			return Some(Value::boolean(false, span));
 		};
 		let range = Interval::of(expected);
-		let kind = !self.types.only_integers(subject.value_type());
+		let kind = self.types.both_integer_kinds(subject.value_type())
+			|| !self.types.only_integers(subject.value_type());
 		let mut guard = if kind {
-			let original = self.types.integer_hull(body.local(local)?.value_type?)?;
+			let original = self
+				.types
+				.integer_storage(body.local(local)?.value_type?, Some(hull.base.is_wide()))?;
 			let mut test = Value::new(
 				ExpressionKind::Is {
 					local,
@@ -775,7 +788,7 @@ impl<'tree> Checker<'tree> {
 				Type::Boolean,
 				span,
 			);
-			test.condition = Some(subject.integer_kind(self));
+			test.condition = Some(subject.integer_kind(self, wide));
 			Some(test)
 		} else {
 			None
@@ -804,7 +817,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let operators = vec![ComparisonOperator::LessOrEqual; values.len() - 1];
 		let mut test = self.compared(values, &operators, span)?;
-		test.condition = Some(subject.in_integer_range(self, range, test.condition()));
+		test.condition = Some(subject.in_integer_range(self, range, test.condition(), wide));
 		if let Some(first) = guard.take() {
 			test.expression.kind = ExpressionKind::And {
 				left: Box::new(first.expression),
@@ -839,33 +852,36 @@ impl<'tree> Checker<'tree> {
 		literal: Value,
 		span: SourceSpan,
 	) -> Option<(Value, bool)> {
-		let Some(item) = patterns.alternatives.iter_mut().find(|item| {
-			match (item.value_type, literal.value_type()) {
+		let subject = self.local_value(body, patterns.local, span)?;
+		let mut adds = None;
+		let mut possible = false;
+		for item in &mut patterns.alternatives {
+			let accepts = match (item.value_type, literal.value_type()) {
 				(Type::Integer(integer), Type::Integer(_)) => {
 					Interval::of(integer).contains(literal.side().interval)
 				}
 				_ => self.types.holds(item.value_type, literal.value_type()),
+			};
+			if accepts
+				&& self.comparable(item.value_type, literal.value_type())
+				&& let Some(added) = item.literal(&literal)
+			{
+				let matched = match &literal.expression.kind {
+					ExpressionKind::String(text) => self.types.add_literal(text),
+					_ => item.value_type,
+				};
+				patterns.matched.push((matched, literal.interval));
+				adds = Some(added || adds.unwrap_or(false));
+				possible |= self
+					.types
+					.members(&subject.value_type())
+					.contains(&item.value_type);
 			}
-		}) else {
-			return patterns.exclude(span);
-		};
-		if !self.comparable(item.value_type, literal.value_type()) {
-			return patterns.exclude(span);
 		}
-		let Some(adds) = item.literal(&literal) else {
+		let Some(adds) = adds else {
 			return patterns.exclude(span);
 		};
-		let matched = match &literal.expression.kind {
-			ExpressionKind::String(text) => self.types.add_literal(text),
-			_ => item.value_type,
-		};
-		patterns.matched.push((matched, literal.interval));
-		let subject = self.local_value(body, patterns.local, span)?;
-		if !self
-			.types
-			.members(&subject.value_type())
-			.contains(&item.value_type)
-		{
+		if !possible {
 			return Some((Value::boolean(false, span), adds));
 		}
 		let test = self.compared(vec![subject, literal], &[ComparisonOperator::Equal], span)?;
@@ -899,6 +915,22 @@ impl<'tree> Checker<'tree> {
 				&tests,
 				span,
 				|checker, body, test| match test {
+					Test::Alternative
+						if checker.types.both_integer_kinds(patterns.subject_type) =>
+					{
+						checker.logic_chain(
+							body,
+							LogicOperator::Or,
+							&[false, true],
+							span,
+							|checker, body, wide| {
+								let integer = checker
+									.types
+									.integer_storage(patterns.subject_type, Some(wide))?;
+								checker.alternative_test(body, local, Type::Integer(integer), span)
+							},
+						)
+					}
 					Test::Alternative => checker.alternative_test(body, local, value_type, span),
 					Test::Bound(Bound::Start(index)) => {
 						checker.lower_bound(body, local, value_type, index, &mut range)
@@ -924,7 +956,7 @@ impl<'tree> Checker<'tree> {
 			.matched
 			.push((value_type, range.or_else(|| Interval::of_type(value_type))));
 		if let Some(range) = range {
-			test.condition = Some(subject.in_integer_range(self, range, test.condition()));
+			test.condition = Some(subject.in_integer_range(self, range, test.condition(), None));
 		}
 		test.effects.has_effect |= range.is_none();
 		Some((test, adds))

@@ -573,7 +573,7 @@ impl Validator<'_, '_> {
 			}
 			Output::FlagBits(count) => {
 				if let Some(target) = target
-					&& !matches!(target.alternative(Kind::Number), Some(Type::Integer(range))
+					&& !matches!(target.numeric(), Some(Type::Integer(range))
                         if range.minimum <= 0 && range.maximum >= (Integer::ONE << count.min(128)) - 1)
 				{
 					self.report(
@@ -648,7 +648,13 @@ enum Output {
 fn fits(expected: &Type, given: &Type, operand: Option<&Operand>) -> bool {
 	match operand {
 		Some(Operand::Constant(Constant::Integer(value))) => {
-			match expected.alternative(Kind::Number) {
+			if expected.both_integer_kinds() {
+				return expected
+					.alternatives()
+					.iter()
+					.any(|ty| matches!(ty, Type::Integer(range) if range.contains(*value)));
+			}
+			match expected.numeric() {
 				Some(Type::Integer(range)) => range.contains(*value),
 				Some(Type::Fields(paths)) => {
 					*value >= 0 && *value < (Integer::ONE << paths.len().min(128))

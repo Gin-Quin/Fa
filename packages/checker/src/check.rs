@@ -487,7 +487,8 @@ impl<'tree> Checker<'tree> {
 				.iter()
 				.find(|&&other| match (first, other) {
 					(Type::Integer(a), Type::Integer(b)) => {
-						!Interval::of(a).is_disjoint(Interval::of(b))
+						a.base.is_wide() == b.base.is_wide()
+							&& !Interval::of(a).is_disjoint(Interval::of(b))
 					}
 					(Type::Object(a), Type::Object(b))
 						if kind == Some(Kind::Object) && !self.types.is_tuple(b) =>

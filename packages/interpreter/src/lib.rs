@@ -11,8 +11,8 @@ use std::thread;
 
 use fa_ir::{
 	ArrayChange, BigInt, BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Integer,
-	Kind, Label, Location, Member, Operand, Overflow, PathStep, Place, Program, Range, Statement,
-	Type, UnaryOperator, Value,
+	Kind, Label, Location, Operand, Overflow, PathStep, Place, Program, Range, Statement, Type,
+	UnaryOperator, Value,
 };
 
 use num_integer::Integer as _;
@@ -216,8 +216,8 @@ enum FloatFormat {
 /// A value while the program runs. A string is shared by its holders, never copied.
 #[derive(Clone)]
 enum Datum<'run> {
-	/// Projection keeps the member for display only, and clears it in an integer place.
-	Integer(Integer, Option<&'run Member>),
+	/// The last typed store selects the numeric kind or the enumeration.
+	Integer(Integer, Option<&'run Type>),
 	Flags(u128, &'run [String]),
 	Big(Rc<Metered<'run, BigInt>>),
 	/// An unchecked JavaScript Integer outside the exactly representable interval.
@@ -470,11 +470,13 @@ impl Datum<'_> {
 
 	fn kind(&self) -> Kind<'_> {
 		match self {
-			Self::Integer(..)
-			| Self::Flags(..)
-			| Self::Big(_)
-			| Self::Rounded(_)
-			| Self::Float(..) => Kind::Number,
+			Self::Integer(_, Some(ty)) => ty.kind().expect("integer storage"),
+			Self::Integer(n, None) if !Range::INT53.contains(*n) => Kind::Wide,
+			Self::Flags(_, paths) if paths.len() > 32 => Kind::Wide,
+			Self::Big(_) => Kind::Wide,
+			Self::Integer(..) | Self::Flags(..) | Self::Rounded(_) | Self::Float(..) => {
+				Kind::Number
+			}
 			Self::Boolean(_) => Kind::Boolean,
 			Self::Text(_) => Kind::String,
 			Self::Record(shape, _) => shape.kind().expect("record kind"),
@@ -498,8 +500,10 @@ impl Datum<'_> {
 		let value = self.displayed();
 		match value {
 			Self::Flags(bits, paths) => print_flags(*bits, paths, output),
-			Self::Integer(_, Some(member)) => output.write_str(&member.name),
-			Self::Integer(number, None) => write!(output, "{number}"),
+			Self::Integer(number, Some(ty)) if let Some(member) = ty.member(*number) => {
+				output.write_str(&member.name)
+			}
+			Self::Integer(number, _) => write!(output, "{number}"),
 			Self::Big(number) => write!(output, "{}", number.value),
 			Self::Float(number, FloatFormat::Double) | Self::Rounded(number) => {
 				output.write_str(&float_text(*number))
@@ -656,7 +660,19 @@ impl<'run> Frame<'run, '_> {
 	/// Project by name and verify the retained fields. An unchanged record
 	/// already satisfies its type, since its fields were checked on entry.
 	fn project(&self, value: Datum<'run>, expected: &'run Type) -> Result<Datum<'run>, i32> {
-		let member = expected.alternative(value.kind());
+		let mut member = expected.alternative(value.kind());
+		if let Datum::Integer(n, _) = &value {
+			if member.is_none() {
+				member = expected.numeric();
+			} else if expected.both_integer_kinds()
+				&& matches!(member, Some(Type::Integer(range)) if !range.contains(*n))
+			{
+				member = expected
+					.alternatives()
+					.iter()
+					.find(|ty| matches!(ty, Type::Integer(range) if range.contains(*n)));
+			}
+		}
 		match (&value, member) {
 			(Datum::Record(source, record), Some(shape)) => {
 				if shape == *source {
@@ -693,12 +709,10 @@ impl<'run> Frame<'run, '_> {
 			(Datum::Rounded(_), Some(Type::Integer(Range::INT53))) => return Ok(value),
 			(Datum::Rounded(_), _) => return Err(self.run.stop(OUTSIDE_PROOF)),
 			(Datum::Integer(number, _), Some(Type::Integer(range))) if range.contains(*number) => {
-				return Ok(Datum::Integer(*number, None));
+				return Ok(Datum::Integer(*number, member));
 			}
-			(Datum::Integer(number, _), Some(target))
-				if let Some(member) = target.member(*number) =>
-			{
-				return Ok(Datum::Integer(*number, Some(member)));
+			(Datum::Integer(number, _), Some(target)) if target.member(*number).is_some() => {
+				return Ok(Datum::Integer(*number, Some(target)));
 			}
 			(Datum::Float(number, _), Some(Type::Float32))
 				if fa_ir::Float64::new(*number).is_binary32() =>

@@ -1,0 +1,20 @@
+file "main.fa"
+entry main
+
+function inspect(value: Int32 | Int64 | String): Void {
+	local small: Boolean = is(value, Int32)
+	local large: Boolean = is(value, Int64)
+	call console.log(value, small, large)
+}
+
+function main(): Void {
+	local small: Int32 = 3
+	local large: Int64 = 3
+	local a: Int32 | Int64 = small
+	local b: Int32 | Int64 = large
+	local same: Boolean = equal(a, b)
+	call console.log(same)
+	call inspect(a)
+	call inspect(b)
+	call inspect("3")
+}

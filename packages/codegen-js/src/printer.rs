@@ -191,7 +191,7 @@ impl<'program> Printer<'program> {
 						text.push('.');
 						text.push_str(name);
 					}
-					fa_ir::PathStep::Index(index) => {
+					fa_ir::PathStep::Index(index) | fa_ir::PathStep::Byte(index) => {
 						text.push('[');
 						match index {
 							fa_ir::Operand::Place(index) => text.push_str(self.local(index.local)),
@@ -694,6 +694,9 @@ impl<'program> Printer<'program> {
 			Callee::AsIntN => "BigInt.asIntN",
 			Callee::AsUintN => "BigInt.asUintN",
 			Callee::IsArray => "Array.isArray",
+			Callee::IsBytes => "ArrayBuffer.isView",
+			Callee::ToBytes => "Uint8Array.from",
+			Callee::BytesToArray => "Array.from",
 			Callee::FloatFunction(function) => match function {
 				FloatFunction::Floor => "Math.floor",
 				FloatFunction::Ceiling => "Math.ceil",
@@ -837,6 +840,9 @@ impl<'program> Printer<'program> {
 		given: fa_ir::Record,
 		expected: fa_ir::Record,
 	) -> String {
+		if *expected.value_type == Type::Bytes {
+			return format!("{}.slice()", self.place(place));
+		}
 		if let Type::Array(target) = expected.value_type {
 			return self.copy_array(place, None, target);
 		}

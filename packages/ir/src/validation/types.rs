@@ -290,9 +290,12 @@ impl Validator<'_, '_> {
 				self.index(start, Rule::OperandTypes);
 				self.index(end, Rule::OperandTypes);
 				match given {
-					Some(Type::Array(_) | Type::String) | None => given,
+					Some(Type::Array(_) | Type::Bytes | Type::String) | None => given,
 					Some(_) => {
-						self.report(Rule::OperandTypes, "slice requires an array or string");
+						self.report(
+							Rule::OperandTypes,
+							"slice requires an array, bytes or a string",
+						);
 						None
 					}
 				}
@@ -377,8 +380,20 @@ impl Validator<'_, '_> {
 			}
 			UnaryOperator::Negate => (given.is_none_or(integer), Output::IntegerArithmetic),
 			UnaryOperator::BitNot => (given.is_none_or(integer), Output::Bits),
+			UnaryOperator::ToBytes => (
+				given.is_none_or(
+					|given| matches!(given, Type::Array(item) if **item == Type::Integer(Range::UINT8)),
+				),
+				Output::Exact(Type::Bytes),
+			),
+			UnaryOperator::BytesToArray => (
+				given.is_none_or(|given| *given == Type::Bytes),
+				Output::ByteArray,
+			),
 			UnaryOperator::Length => (
-				given.is_none_or(|given| matches!(given, Type::Array(_) | Type::String)),
+				given.is_none_or(|given| {
+					matches!(given, Type::Array(_) | Type::Bytes | Type::String)
+				}),
 				Output::Exact(Type::Integer(Range::new(0, 1_i64 << 48))),
 			),
 			UnaryOperator::Not => (
@@ -479,6 +494,15 @@ impl Validator<'_, '_> {
 		{
 			self.report(Rule::OperandTypes, format!("shift outside 0..{width}"));
 		}
+		if operator == FilledBytes
+			&& (matches!(left, Operand::Constant(Constant::Integer(n)) if *n < 0)
+				|| matches!(right, Operand::Constant(Constant::Integer(n)) if !(0..=255).contains(n)))
+		{
+			self.report(
+				Rule::OperandTypes,
+				"invalid length or byte for filled_bytes",
+			);
+		}
 		let [left, right] = self.float_operands([left, right], target);
 		let (left, right) = (left.as_ref(), right.as_ref());
 		let float = [left, right]
@@ -488,6 +512,7 @@ impl Validator<'_, '_> {
 		let floats = float.is_some_and(|float| both(left, right, float));
 		let percentages = both(left, right, &Type::Percentage);
 		let (valid, output) = match operator {
+			FilledBytes => (integers(left, right), Output::Exact(Type::Bytes)),
 			Add | Subtract | Multiply | Minimum | Maximum if percentages => {
 				(true, Output::Exact(Type::Percentage))
 			}
@@ -590,6 +615,17 @@ impl Validator<'_, '_> {
 		}
 		match output {
 			Output::Exact(result) => Some(result),
+			Output::ByteArray => {
+				if target
+					.is_some_and(|ty| !matches!(ty.array(), Some((_, Type::Integer(Range::UINT8)))))
+				{
+					self.report(
+						Rule::ResultType,
+						"bytes_to_array requires an Array<UInt8> destination",
+					);
+				}
+				None
+			}
 			Output::Position => {
 				if target.is_some_and(|ty| !ty.has_none() || ty.integer_range().is_none()) {
 					self.report(
@@ -679,6 +715,7 @@ impl Validator<'_, '_> {
 }
 
 enum Output {
+	ByteArray,
 	/// The operation itself can fail, so its destination must include none.
 	Parsed(Type),
 	Position,

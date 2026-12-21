@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local data: Bytes = filled_bytes(1, 0)
+	call array.push(data, 1)
+}

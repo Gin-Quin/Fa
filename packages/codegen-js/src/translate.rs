@@ -540,6 +540,14 @@ impl<'program> Translator<'program> {
 					location,
 				} => self.checked(target, Helper::Negate, vec![value], type_name, *location),
 			},
+			UnaryOperator::ToBytes | UnaryOperator::BytesToArray => Expression::Call {
+				callee: if operator == UnaryOperator::ToBytes {
+					tree::Callee::ToBytes
+				} else {
+					tree::Callee::BytesToArray
+				},
+				arguments: vec![value],
+			},
 			UnaryOperator::Length => represent(
 				Expression::Length(Box::new(value)),
 				&Type::Integer(Range::INT53),
@@ -618,6 +626,14 @@ impl<'program> Translator<'program> {
 		right: &Operand,
 		overflow: &Overflow,
 	) -> Expression {
+		if operator == BinaryOperator::FilledBytes {
+			self.may_exceed_limit = true;
+			return helper_call(
+				Helper::FilledBytes,
+				vec![self.index(left), self.index(right)],
+				false,
+			);
+		}
 		if matches!(
 			operator,
 			BinaryOperator::UnitAt | BinaryOperator::CodeUnitAt | BinaryOperator::CodePointAt
@@ -908,6 +924,7 @@ impl<'program> Translator<'program> {
 			BinaryOperator::IndexOf | BinaryOperator::LastIndexOf => {
 				unreachable!("handled with the optional integer representation")
 			}
+			BinaryOperator::FilledBytes => unreachable!("handled as a construction"),
 			BinaryOperator::UnitAt => return read_string(Read::Unit, left, right),
 			BinaryOperator::CodeUnitAt => return read_string(Read::CodeUnit, left, right),
 			BinaryOperator::CodePointAt => {
@@ -978,6 +995,17 @@ impl<'program> Translator<'program> {
 		}
 		if left != right {
 			tests.extend(record_guard(right, right_type, kind, equal));
+		}
+		if *first.value_type == Type::Bytes {
+			let test = helper_call(
+				Helper::EqualBytes,
+				vec![
+					Expression::Place(left.clone()),
+					Expression::Place(right.clone()),
+				],
+				false,
+			);
+			tests.push(if equal { test } else { test.negated() });
 		}
 		if let (Type::Array(left_item), Type::Array(right_item)) =
 			(first.value_type, second.value_type)
@@ -1484,6 +1512,10 @@ fn record_guard(place: &Place, value_type: &Type, kind: Kind, equal: bool) -> Op
 pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Expression {
 	let value = || Expression::Place(place.clone());
 	let has = |kind| value_type.alternative(kind).is_some();
+	let bytes = || Expression::Call {
+		callee: tree::Callee::IsBytes,
+		arguments: vec![value()],
+	};
 	let array = || Expression::Call {
 		callee: tree::Callee::IsArray,
 		arguments: vec![value()],
@@ -1513,8 +1545,9 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 		Kind::String => type_of("string"),
 		Kind::Boolean => type_of("boolean"),
 		Kind::None => test_none(place, Operator::Equal),
-		Kind::Tuple if has(Kind::Object) || tagged => array(),
-		Kind::Object if tagged || has(Kind::Tuple) => {
+		Kind::Bytes => bytes(),
+		Kind::Tuple if has(Kind::Object) || has(Kind::Bytes) || tagged => array(),
+		Kind::Object if tagged || has(Kind::Bytes) || has(Kind::Tuple) => {
 			let mut tests = Vec::new();
 			if value_type
 				.alternatives()
@@ -1532,6 +1565,9 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 					},
 					Expression::Undefined,
 				));
+			}
+			if has(Kind::Bytes) {
+				tests.push(bytes().negated());
 			}
 			if has(Kind::Tuple) {
 				tests.push(array().negated());
@@ -1687,6 +1723,13 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 }
 
 fn record_text(place: &Place, record: fa_ir::Record, inside_record: bool) -> Expression {
+	if *record.value_type == Type::Bytes {
+		return helper_call(
+			Helper::BytesText,
+			vec![Expression::Place(place.clone())],
+			false,
+		);
+	}
 	if let Type::Array(item) = record.value_type {
 		let body = shown(
 			Expression::Place(tree::ITEM.into()),

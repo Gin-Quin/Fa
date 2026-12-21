@@ -210,6 +210,7 @@ pub enum Type {
 	Percentage,
 	Boolean,
 	String,
+	Bytes,
 	/// An object, or a tuple when the fields are named by their positions: see [`is_tuple`].
 	Record(Vec<Field>),
 	Array(Box<Type>),
@@ -232,6 +233,7 @@ pub enum Kind<'a> {
 	Wide,
 	Boolean,
 	String,
+	Bytes,
 	Tuple,
 	Object,
 	Tagged(&'a str),
@@ -309,6 +311,7 @@ impl Type {
 			| Type::Percentage => Kind::Number,
 			Type::Boolean => Kind::Boolean,
 			Type::String => Kind::String,
+			Type::Bytes => Kind::Bytes,
 			Type::Array(_) => Kind::Tuple,
 			Type::Record(fields) if is_tuple(field_names(fields)) => Kind::Tuple,
 			Type::Record(_) => Kind::Object,
@@ -412,10 +415,17 @@ impl Type {
 	pub fn fields(&self) -> Option<&[Field]> {
 		match self {
 			Type::Record(fields) => Some(fields),
-			Type::Array(_) => Some(&[]),
+			Type::Array(_) | Type::Bytes => Some(&[]),
 			Type::Tagged(member) => Some(member.data.as_deref().map_or(&[], std::slice::from_ref)),
 			_ => None,
 		}
+	}
+
+	pub fn bytes(&self) -> Option<(Record<'_>, &Type)> {
+		static BYTE: Type = Type::Integer(Range::UINT8);
+		self.records()
+			.find(|r| *r.value_type == Type::Bytes)
+			.map(|r| (r, &BYTE))
 	}
 
 	pub fn array(&self) -> Option<(Record<'_>, &Type)> {
@@ -654,6 +664,8 @@ pub enum PathStep {
 		name: String,
 	},
 	Index(Operand),
+	/// A union can have both a Bytes alternative and an array or tuple.
+	Byte(Operand),
 }
 
 impl PathStep {
@@ -678,7 +690,8 @@ impl PathStep {
 				}
 				Some((record, selected))
 			}
-			Self::Index(_) => current.array(),
+			Self::Index(_) => current.array().or_else(|| current.bytes()),
+			Self::Byte(_) => current.bytes(),
 		}
 	}
 }
@@ -702,7 +715,7 @@ impl From<LocalId> for Place {
 impl Place {
 	pub fn indices(&self) -> impl Iterator<Item = &Operand> {
 		self.path.iter().filter_map(|step| match step {
-			PathStep::Index(index) => Some(index),
+			PathStep::Index(index) | PathStep::Byte(index) => Some(index),
 			PathStep::Position(_) | PathStep::Shared { .. } => None,
 		})
 	}
@@ -876,6 +889,8 @@ impl StringOperation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UnaryOperator {
+	ToBytes,
+	BytesToArray,
 	Length,
 	Negate,
 	BitNot,
@@ -920,6 +935,7 @@ impl FloatFunction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BinaryOperator {
+	FilledBytes,
 	Add,
 	Subtract,
 	Multiply,

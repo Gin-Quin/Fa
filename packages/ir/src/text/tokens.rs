@@ -132,13 +132,16 @@ pub(super) fn tokenize(text: &str) -> Vec<Token<'_>> {
 			while characters.as_str().starts_with(|character: char| {
 				character.is_ascii_alphanumeric()
 					|| matches!(character, '_' | '.' | '[' | ']')
-					|| (bracket && character == '|')
+					|| (bracket && matches!(character, '|' | ':'))
 			}) {
 				let next = characters.next();
 				if matches!(next, Some('[' | ']')) {
 					bracket = next == Some('[');
 				}
-				if next == Some('[') && characters.as_str().starts_with(['%', '-', '@']) {
+				if bracket
+					&& matches!(next, Some('[' | ':'))
+					&& characters.as_str().starts_with(['%', '-', '@'])
+				{
 					characters.next();
 				}
 				if next == Some('e')

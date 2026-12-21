@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local data: Bytes = filled_bytes(1, 0)
+	local wrong: Array<UInt64> = bytes_to_array(data)
+}

@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 41] = [
+pub const NAMES: [&str; 44] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -45,6 +45,9 @@ pub const NAMES: [&str; 41] = [
 	"$position",
 	"$utf8Length",
 	"$replacement",
+	"$filledBytes",
+	"$equalBytes",
+	"$bytesText",
 	"$overflow",
 	"$stop",
 	"$limit",
@@ -87,6 +90,20 @@ fn report(signature: &str, reason: &str, status: &str) -> String {
 "
 	)
 }
+
+const FILLED_BYTES: &str = r#"function $filledBytes(length, value) {
+	const bytes = new Uint8Array(length);
+	if (value !== 0) bytes.fill(value);
+	return bytes;
+}"#;
+
+const EQUAL_BYTES: &str = r#"function $equalBytes(left, right) {
+	return left.length === right.length && left.every((value, index) => value === right[index]);
+}"#;
+
+const BYTES_TEXT: &str = r#"function $bytesText(bytes) {
+	return "[" + bytes.join(", ") + "]";
+}"#;
 
 const UTF8_LENGTH: &str = r#"function $utf8Length(text) {
 	let length = 0;
@@ -370,6 +387,9 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::Position => return POSITION.to_string(),
 		Helper::Utf8Length => return UTF8_LENGTH.to_string(),
 		Helper::Replacement => return REPLACEMENT.to_string(),
+		Helper::FilledBytes => return FILLED_BYTES.to_string(),
+		Helper::EqualBytes => return EQUAL_BYTES.to_string(),
+		Helper::BytesText => return BYTES_TEXT.to_string(),
 		Helper::Check => ("result", "", "result"),
 		Helper::CheckedPower => ("left, right", "$power(left, right)", "exact"),
 	};

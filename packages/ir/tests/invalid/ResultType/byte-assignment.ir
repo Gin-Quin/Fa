@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local data: Bytes = filled_bytes(2, 0)
+	data[0] = 256
+}

@@ -204,6 +204,9 @@ pub enum Callee {
 	AsIntN,
 	AsUintN,
 	IsArray,
+	IsBytes,
+	ToBytes,
+	BytesToArray,
 	/// `Math.floor`, `Number.isNaN`, … or the helper `$round`.
 	FloatFunction(FloatFunction),
 	Minimum,
@@ -264,6 +267,9 @@ pub enum Helper {
 	Position,
 	Utf8Length,
 	Replacement,
+	FilledBytes,
+	EqualBytes,
+	BytesText,
 }
 
 impl Helper {
@@ -299,6 +305,9 @@ impl Helper {
 				| Self::Position
 				| Self::Utf8Length
 				| Self::Replacement
+				| Self::FilledBytes
+				| Self::EqualBytes
+				| Self::BytesText
 		)
 	}
 }
@@ -635,6 +644,9 @@ impl Expression {
 				| Callee::AsIntN
 				| Callee::AsUintN
 				| Callee::IsArray
+				| Callee::IsBytes
+				| Callee::ToBytes
+				| Callee::BytesToArray
 				| Callee::FloatFunction(_)
 				| Callee::Minimum
 				| Callee::Maximum
@@ -643,7 +655,11 @@ impl Expression {
 				| Callee::FromCodePoint => false,
 				Callee::Transform(operation) => grows_string(*operation),
 				Callee::Helper { helper, .. } => {
-					helper.checks_result() || matches!(helper, Helper::Integer | Helper::BigPower)
+					helper.checks_result()
+						|| matches!(
+							helper,
+							Helper::Integer | Helper::BigPower | Helper::FilledBytes
+						)
 				}
 				_ => true,
 			},

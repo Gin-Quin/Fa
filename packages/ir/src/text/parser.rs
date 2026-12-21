@@ -300,6 +300,7 @@ impl<'text> Parser<'text> {
 			"Percentage" => Ok(Type::Percentage),
 			"Boolean" => Ok(Type::Boolean),
 			"String" => Ok(Type::String),
+			"Bytes" => Ok(Type::Bytes),
 			"None" => Ok(Type::None),
 			"Void" => Ok(Type::Void),
 			"Never" => Ok(Type::Never),
@@ -541,6 +542,14 @@ impl<'text> Parser<'text> {
 				place.push_field(index);
 				current = &field.value_type;
 			} else if let Some(index) = written
+				.strip_prefix("[byte:")
+				.and_then(|s| s.strip_suffix(']'))
+			{
+				place.path.push(PathStep::Byte(self.index(token, index)?));
+				if let Some((_, item)) = current.bytes() {
+					current = item;
+				}
+			} else if let Some(index) = written
 				.strip_prefix('[')
 				.and_then(|text| text.strip_suffix(']'))
 				&& !matches!(current.alternative(Kind::Tuple), Some(Type::Record(_)))
@@ -548,7 +557,7 @@ impl<'text> Parser<'text> {
 				&& !is_tag(index)
 			{
 				place.path.push(PathStep::Index(self.index(token, index)?));
-				if let Some((_, item)) = current.array() {
+				if let Some((_, item)) = current.array().or_else(|| current.bytes()) {
 					current = item;
 				}
 			} else {

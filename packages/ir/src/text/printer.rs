@@ -13,6 +13,7 @@ impl Display for Type {
 			Type::Percentage => output.write_str("Percentage"),
 			Type::Boolean => output.write_str("Boolean"),
 			Type::String => output.write_str("String"),
+			Type::Bytes => output.write_str("Bytes"),
 			Type::Void => output.write_str("Void"),
 			Type::Never => output.write_str("Never"),
 			Type::None => output.write_str("None"),
@@ -309,6 +310,7 @@ impl Printer<'_> {
 			PathStep::Shared { tags, name } => {
 				text.push_str(&format!("[{}].{name}", tags.join("|")))
 			}
+			PathStep::Byte(index) => text.push_str(&format!("[byte:{}]", self.operand(index))),
 			PathStep::Index(index) => text.push_str(&format!("[{}]", self.operand(index))),
 		});
 		if selected.is_none() && !place.path.is_empty() {

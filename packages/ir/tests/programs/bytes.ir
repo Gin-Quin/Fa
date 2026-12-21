@@ -1,0 +1,14 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<UInt8> = array(0, 255)
+	local data: Bytes = to_bytes(items)
+	local filled: Bytes = filled_bytes(3, 5)
+	local copy: Array<UInt8> = bytes_to_array(filled)
+	local choice: Bytes | Array<String> = data
+	choice[byte:0] = 7
+	local first: UInt8 = choice[byte:0]
+	local part: Bytes = slice(data, 1, 2)
+	call console.log(first, part, copy)
+}

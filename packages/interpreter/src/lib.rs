@@ -248,7 +248,7 @@ impl PartialEq for Datum<'_> {
 			(Self::Record(left, first), Self::Record(right, second))
 				if self.kind() == other.kind() =>
 			{
-				if matches!(left, Type::Array(_)) {
+				if matches!(left, Type::Array(_) | Type::Bytes) {
 					return first.value == second.value;
 				}
 				let (left, right, first, second) = if left.accepts_for_equality(right) {
@@ -579,7 +579,7 @@ impl Datum<'_> {
 			return Ok(());
 		}
 		let (open, close, names) = match shape {
-			Type::Array(_) => ("[", "]", None),
+			Type::Array(_) | Type::Bytes => ("[", "]", None),
 			Type::Record(fields) if fields.is_empty() => return output.write_str("{}"),
 			Type::Record(fields) if fa_ir::is_tuple(fa_ir::field_names(fields)) => ("(", ")", None),
 			_ => ("{ ", " }", shape.fields()),
@@ -906,7 +906,7 @@ impl<'run> Frame<'run, '_> {
 					self.aggregate(value, shape.value_type)?,
 					position - shape.offset,
 				),
-				PathStep::Index(operand) => {
+				PathStep::Index(operand) | PathStep::Byte(operand) => {
 					let record = self.aggregate(value, shape.value_type)?;
 					(record, self.array_index(operand, record.len(), false)?)
 				}
@@ -984,7 +984,10 @@ impl<'run> Frame<'run, '_> {
 		shape: &'run Type,
 		values: impl ExactSizeIterator<Item = Result<Datum<'run>, i32>>,
 	) -> Result<Datum<'run>, i32> {
-		let bytes = values.len() * size_of::<Datum>();
+		let bytes = values
+			.len()
+			.checked_mul(size_of::<Datum>())
+			.ok_or_else(|| self.run.stop("out of memory"))?;
 		let mut fields = self.run.hold(bytes, || Vec::with_capacity(values.len()))?;
 		for value in values {
 			fields.value.push(value?);
@@ -1176,6 +1179,11 @@ impl<'run> Frame<'run, '_> {
 				}
 				(Negate, Float(value, _)) => self.float_result(target, -value)?,
 				(Negate, Big(value)) => self.big_value(value.value.bits(), || -&value.value)?,
+				(ToBytes, Record(_, items)) => Record(&Type::Bytes, items),
+				(BytesToArray, Record(_, items)) => {
+					let (array, _) = target.array().expect("validated byte array");
+					Record(array.value_type, items)
+				}
 				(Length, Record(_, items)) => {
 					self.integer_result(target, (items.value.len() as i128).into(), overflow)?
 				}
@@ -1263,6 +1271,13 @@ impl<'run> Frame<'run, '_> {
 					(Concatenate, Text(left), Text(right)) => {
 						let (left, right) = (left.value.as_slice(), right.value.as_slice());
 						self.text(left.len() + right.len(), || [left, right].concat())?
+					}
+					(FilledBytes, length, value) => {
+						let length = usize::try_from(length.integer())
+							.map_err(|_| self.run.stop("out of memory"))?;
+						let (shape, byte) = target.bytes().expect("validated bytes");
+						let value = self.project(value, byte)?;
+						self.record(shape.value_type, (0..length).map(|_| Ok(value.clone())))?
 					}
 					(StartsWith, Text(text), Text(search)) => {
 						Boolean(text.value.starts_with(&search.value))

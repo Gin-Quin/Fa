@@ -532,6 +532,19 @@ impl Validator<'_, '_> {
 			}
 			// The checker supplies the proof for Impossible. Otherwise the
 			// destination determines the bounds or the rounding semantics.
+			Output::IntegerArithmetic if *overflow == Overflow::None => {
+				if let Some(target) = target
+					&& (!target.has_none()
+						|| target.alternatives().len() != 2
+						|| target.integer_range().is_none())
+				{
+					self.report(
+						Rule::ResultType,
+						"arithmetic with `or none` requires an optional integer destination",
+					);
+				}
+				None
+			}
 			Output::IntegerArithmetic | Output::IntegerConversion => {
 				if *overflow == Overflow::Round
 					&& target.is_some_and(|target| *target != Type::Integer(Range::INT53))

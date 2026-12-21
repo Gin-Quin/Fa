@@ -1,0 +1,14 @@
+let x: UInt8 = 250
+console.log(x.checkedAdd(0)) -- error: E-ERR-3
+console.log(x.checkedAdd(12)) -- error: E-ERR-3
+console.log(x.saturatingPow(-1)) -- error: E-NUM-12
+console.log(x.checkedPow(-1)) -- error: E-NUM-12
+console.log(x.wrappingPow(-1)) -- error: E-NUM-12
+function exponent = (): Integer => 2
+console.log(x.wrappingPow(exponent())) -- error: E-ERR-3
+console.log(x.wrappingAdd(-1)) -- error: E-NUM-6
+console.log(x.saturatingMul(2.5)) -- error: E-TYPE-1
+console.log(x.wrappingPow(2n)) -- error: E-TYPE-1
+console.log(x.saturatingPow(1.0)) -- error: E-TYPE-1
+console.log(x.wrappingSub()) -- error: FN024
+console.log(x.saturatingPow(1, 2)) -- error: FN025

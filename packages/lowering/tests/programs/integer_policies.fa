@@ -1,0 +1,5 @@
+function byte = (value: UInt8): UInt8 throws ArithmeticError => try value.checkedAdd(1)
+let n: UInt8 = 250
+let wrapped: Integer = n.wrappingAdd(10)
+console.log(wrapped, n.saturatingPow(2), try byte(n))
+console.log(Integer.maxValue.wrappingAdd(1))

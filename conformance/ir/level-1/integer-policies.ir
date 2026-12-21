@@ -1,0 +1,20 @@
+-- prints: 4 255 none 255 none
+-- prints: -170141183460469231731687303715884105728 none 340282366920938463463374607431768211455 none
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: UInt8 = 250
+	local wrapped: UInt8 = add(x, 10) or wrap
+	local clamped: UInt8 = add(x, 10) or saturate
+	local overflow: UInt8? = add(x, 10) or none
+	local accepted: UInt8? = add(x, 5) or none
+	local negative: UInt8? = negate(x) or none
+	call console.log(wrapped, clamped, overflow, accepted, negative)
+	local maximum: UInt128 = 340282366920938463463374607431768211455
+	local power: Int128 = power(-2, maximum) or saturate
+	local square: UInt128? = multiply(maximum, maximum) or none
+	local product: UInt128 = multiply(maximum, maximum) or saturate
+	local last: UInt128? = power(3, maximum) or none
+	call console.log(power, square, product, last)
+}

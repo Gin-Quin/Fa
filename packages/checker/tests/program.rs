@@ -815,3 +815,25 @@ fn an_unproven_string_index_names_the_method_and_points_to_the_index() {
 		"{message}"
 	);
 }
+
+#[test]
+fn explicit_methods_keep_the_receiver_type_and_ignore_the_larger_store() {
+	let program = program(
+		"let x: UInt8 = 250
+let wrapped: Int64 = x.wrappingAdd(10)
+let saturated: Integer = x.saturatingMul(2)
+let checked: Int16 = try x.checkedSub(255)",
+	);
+	let byte = Type::Integer(IntegerBase::UInt8.whole(Target::JavaScript));
+	for position in 1..=3 {
+		assert_eq!(value_of(&program, position).value_type, byte);
+	}
+	assert_eq!(overflow(value_of(&program, 1)), Overflow::Wrap);
+	assert_eq!(overflow(value_of(&program, 2)), Overflow::Saturate);
+	let ExpressionKind::Fallback { left, right } = &value_of(&program, 3).kind else {
+		panic!("a checked operation handles a missing result");
+	};
+	assert_eq!(overflow(left), Overflow::None);
+	assert!(left.value_type.may_be_none());
+	assert!(matches!(&right.kind, ExpressionKind::Throw(_)));
+}

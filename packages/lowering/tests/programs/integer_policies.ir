@@ -1,0 +1,28 @@
+file "integer_policies.fa"
+entry %entry
+
+function byte(value: UInt8): UInt8 throws .ArithmeticError({ message: String }) {
+	local %0: UInt8? = add(value, 1) or none
+	local %1: Boolean = equal(%0, none)
+	local %2: UInt8
+	if %1 {
+		local %3: { message: String } = record("integer overflow: the result of checkedAdd doesn't fit in UInt8")
+		local %4: .ArithmeticError({ message: String }) = tag(.ArithmeticError, %3)
+		throw %4
+	} else {
+		%2 = %0
+	}
+	return %2
+}
+
+function %entry(): Void throws .ArithmeticError({ message: String }) {
+	local n: UInt8 = 250
+	local %0: UInt8 = add(n, 10) or wrap
+	local wrapped: Int53 = %0
+	local %1: UInt8 = power(n, 2) or saturate
+	local %2: UInt8 = call byte(n)
+	call console.log(wrapped, %1, %2)
+	local %3: Int64 = add(9007199254740991, 1) or wrap
+	local %4: Int53 = add(%3, 0) or stop "Integer" at 5:13
+	call console.log(%4)
+}

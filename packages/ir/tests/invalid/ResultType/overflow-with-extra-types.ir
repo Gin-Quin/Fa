@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local result: Int8 | String | None = add(127, 1) or none
+}

@@ -479,15 +479,17 @@ impl<'program> Translator<'program> {
 		if self.rounds_integers
 			&& operator == UnaryOperator::Negate
 			&& *overflow != Overflow::Round
-			&& matches!(target, Type::Integer(_))
+			&& target.integer_range().is_some()
 		{
 			value = bounded_integer(value, &self.value_type(operand), Range::INT53);
 		}
 		match operator {
 			UnaryOperator::Negate if floating_result(target) => Expression::Negate(Box::new(value)),
 			UnaryOperator::Negate
-				if matches!(overflow, Overflow::Wrap)
-					|| wide(target)
+				if matches!(
+					overflow,
+					Overflow::Wrap | Overflow::Saturate | Overflow::None
+				) || wide(target)
 					|| wide(&self.value_type(operand)) =>
 			{
 				let value = represent(value, &self.value_type(operand), true);
@@ -496,7 +498,9 @@ impl<'program> Translator<'program> {
 			}
 			UnaryOperator::Negate => match overflow {
 				// `0 - a` and not `-a`, which makes `-0` from `0`.
-				Overflow::Wrap => unreachable!("wrapped using BigInt"),
+				Overflow::Wrap | Overflow::Saturate | Overflow::None => {
+					unreachable!("computed using BigInt")
+				}
 				Overflow::Impossible | Overflow::Round => {
 					Expression::binary(Operator::Subtract, Expression::Integer(0), value)
 				}
@@ -604,7 +608,7 @@ impl<'program> Translator<'program> {
 			let result = self.unchecked_binary(target, operator, left, right);
 			return helper_call(Helper::Integer, vec![result], false);
 		}
-		if self.rounds_integers && matches!(target, Type::Integer(_)) {
+		if self.rounds_integers && target.integer_range().is_some() {
 			let range = match overflow {
 				Overflow::Wrap | Overflow::Round => {
 					Range::wide(Range::INT128.minimum, Range::UINT128.maximum)
@@ -614,7 +618,12 @@ impl<'program> Translator<'program> {
 			left = bounded_integer(left, &types.0, range);
 			right = bounded_integer(right, &types.1, range);
 		}
-		if *overflow == Overflow::Wrap || wide(target) || big {
+		if matches!(
+			overflow,
+			Overflow::Wrap | Overflow::Saturate | Overflow::None
+		) || wide(target)
+			|| big
+		{
 			if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
 				let equality = if operator == BinaryOperator::Equal {
 					Operator::Equal
@@ -692,6 +701,9 @@ impl<'program> Translator<'program> {
 				let number = helper_call(Helper::RoundedBigPower, vec![left, right], false);
 				return helper_call(Helper::Integer, vec![number], false);
 			}
+			BinaryOperator::Power if matches!(overflow, Overflow::Saturate | Overflow::None) => {
+				helper_call(Helper::BoundedPower, vec![left, right], false)
+			}
 			BinaryOperator::Power if *overflow == Overflow::Wrap => {
 				let Type::Integer(range) = target else {
 					unreachable!("wrapped arithmetic requires an integer destination");
@@ -724,12 +736,17 @@ impl<'program> Translator<'program> {
 	fn wide_result(&self, target: &Type, result: Expression, overflow: &Overflow) -> Expression {
 		let result = match overflow {
 			Overflow::Impossible | Overflow::Round => result,
-			Overflow::Wrap => {
-				let Type::Integer(range) = target else {
-					unreachable!("wrapped arithmetic requires an integer destination");
+			Overflow::Wrap | Overflow::Saturate | Overflow::None => {
+				let range = target
+					.integer_range()
+					.expect("validated integer destination");
+				let helper = match overflow {
+					Overflow::Saturate => Helper::Saturate,
+					Overflow::None => Helper::TryInteger,
+					_ => Helper::Wrap,
 				};
 				helper_call(
-					Helper::Wrap,
+					helper,
 					vec![
 						result,
 						Expression::BigInt(range.minimum.to_string()),
@@ -743,7 +760,12 @@ impl<'program> Translator<'program> {
 				location,
 			} => self.checked(target, Helper::Check, vec![result], type_name, *location),
 		};
-		from_big(result, target)
+		if *overflow == Overflow::None && !wide(target) {
+			// Number(undefined) would turn a missing result into NaN.
+			helper_call(Helper::ToNumber, vec![result], false)
+		} else {
+			from_big(result, target)
+		}
 	}
 
 	fn unchecked_binary(

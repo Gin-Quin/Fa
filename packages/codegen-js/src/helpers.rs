@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 33] = [
+pub const NAMES: [&str; 36] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -37,6 +37,9 @@ pub const NAMES: [&str; 33] = [
 	"$wrapPower",
 	"$integer",
 	"$roundedBigPower",
+	"$saturate",
+	"$boundedPower",
+	"$tryInteger",
 	"$overflow",
 	"$stop",
 	"$limit",
@@ -219,6 +222,22 @@ const WRAP: &str = "function $wrap(value, minimum, maximum) {
 }
 ";
 
+const SATURATE: &str = "function $saturate(value, minimum, maximum) {
+	return value < minimum ? minimum : value > maximum ? maximum : value;
+}
+";
+
+// Beyond 128 only the sign, zero and ±1 can affect a clamp or an optional result.
+const BOUNDED_POWER: &str = "function $boundedPower(base, exponent) {
+	return base ** (exponent < 128n ? exponent : 128n + exponent % 2n);
+}
+";
+
+const TRY_INTEGER: &str = "function $tryInteger(value, minimum, maximum) {
+	return value < minimum || value > maximum ? undefined : value;
+}
+";
+
 // Reduce each product before squaring again, including for very large exponents.
 const WRAP_POWER: &str = "function $wrapPower(base, exponent, width) {
 	let result = 1n;
@@ -303,6 +322,9 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::ToNumber => return TO_NUMBER.to_string(),
 		Helper::ToBigInt => return TO_BIG_INT.to_string(),
 		Helper::Wrap => return WRAP.to_string(),
+		Helper::Saturate => return SATURATE.to_string(),
+		Helper::BoundedPower => return BOUNDED_POWER.to_string(),
+		Helper::TryInteger => return TRY_INTEGER.to_string(),
 		Helper::WrapPower => return WRAP_POWER.to_string(),
 		Helper::Integer => return INTEGER.to_string(),
 		Helper::RoundedBigPower => return ROUNDED_BIG_POWER.to_string(),

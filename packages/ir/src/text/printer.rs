@@ -136,6 +136,8 @@ impl Display for Overflow {
 		match self {
 			Self::Impossible => Ok(()),
 			Self::Wrap => output.write_str(" or wrap"),
+			Self::Saturate => output.write_str(" or saturate"),
+			Self::None => output.write_str(" or none"),
 			Self::Round => output.write_str(" or round"),
 			Self::Stop {
 				type_name,

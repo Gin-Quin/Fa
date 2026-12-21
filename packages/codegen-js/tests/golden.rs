@@ -30,6 +30,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"release-arithmetic",
 		"to-integer",
 		"arbitrary-integers",
+		"integer-policies",
 		"wide-fields",
 		"narrow-result",
 		"narrow-product",

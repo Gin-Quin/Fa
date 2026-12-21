@@ -1187,7 +1187,7 @@ impl<'run> Frame<'run, '_> {
 						self.float_result(target, float_operation(*operator, left, right))?
 					}
 					(_, left, right) => {
-						let Type::Integer(range) = target else {
+						let Some(range) = target.integer_range() else {
 							unreachable!("validated integer arithmetic");
 						};
 						if let Some(reason) = operator.invalid_right_operand(right.integer()) {
@@ -1206,7 +1206,7 @@ impl<'run> Frame<'run, '_> {
 								return self.rounded(wide_operation(*operator, left, right));
 							}
 							let result =
-								self.integer_operation(*operator, left, right, *range, overflow)?;
+								self.integer_operation(*operator, left, right, range, overflow)?;
 							self.integer_result(target, result, overflow)?
 						}
 					}
@@ -1279,8 +1279,10 @@ impl<'run> Frame<'run, '_> {
 	fn exact_operand(&self, value: Datum, overflow: &Overflow) -> Result<Integer, i32> {
 		let integer = value.integer();
 		if matches!(value, Datum::Rounded(_))
-			&& (matches!(overflow, Overflow::Impossible | Overflow::Stop { .. })
-				|| integer < Range::INT128.minimum
+			&& (matches!(
+				overflow,
+				Overflow::Impossible | Overflow::Stop { .. } | Overflow::None | Overflow::Saturate
+			) || integer < Range::INT128.minimum
 				|| integer > Range::UINT128.maximum)
 		{
 			return Err(self.run.stop(OUTSIDE_PROOF));
@@ -1314,6 +1316,11 @@ impl<'run> Frame<'run, '_> {
 			Multiply | Power if *overflow == Overflow::Wrap => {
 				modular_product(operator, left, right, range.maximum - range.minimum + 1)
 			}
+			// For a clamp or an optional result, the side of any overflow
+			// beyond all supported ranges is enough to decide the result.
+			Multiply if matches!(overflow, Overflow::Saturate | Overflow::None) => {
+				left.saturating_mul(right)
+			}
 			// The product of two UInt128s can use all 256 unsigned bits.
 			Multiply => left.checked_mul(right).ok_or_else(|| {
 				self.overflow(left.unsigned_abs() * right.unsigned_abs(), overflow)
@@ -1323,6 +1330,9 @@ impl<'run> Frame<'run, '_> {
 			Power => {
 				// From 128 on only 0 and ±1 can fit, and only parity matters.
 				let bounded = right.min(128 + right % 2).as_u32();
+				if matches!(overflow, Overflow::Saturate | Overflow::None) {
+					return Ok(left.saturating_pow(bounded));
+				}
 				left.checked_pow(bounded)
 					.filter(|power| {
 						Range::INT128.contains(*power) || Range::UINT128.contains(*power)
@@ -1350,12 +1360,14 @@ impl<'run> Frame<'run, '_> {
 		result: Integer,
 		overflow: &Overflow,
 	) -> Result<Datum<'run>, i32> {
-		let result = match (overflow, target) {
-			(Overflow::Wrap, Type::Integer(range)) => {
+		let result = match (overflow, target.integer_range()) {
+			(Overflow::None, Some(range)) if !range.contains(result) => return Ok(Datum::None),
+			(Overflow::Saturate, Some(range)) => result.clamp(range.minimum, range.maximum),
+			(Overflow::Wrap, Some(range)) => {
 				let width = range.maximum - range.minimum + 1;
 				range.minimum + (result - range.minimum).rem_euclid(width)
 			}
-			(Overflow::Stop { .. }, Type::Integer(range)) if !range.contains(result) => {
+			(Overflow::Stop { .. }, Some(range)) if !range.contains(result) => {
 				return Err(self.overflow(result, overflow));
 			}
 			_ => result,
@@ -1372,9 +1384,11 @@ impl<'run> Frame<'run, '_> {
 				format_args!("integer overflow: {result} doesn't fit in {type_name}"),
 				*location,
 			),
-			Overflow::Impossible | Overflow::Wrap | Overflow::Round => {
-				self.internal_error(format_args!("{result} is outside every integer type"))
-			}
+			Overflow::Impossible
+			| Overflow::Wrap
+			| Overflow::Round
+			| Overflow::Saturate
+			| Overflow::None => self.internal_error(format_args!("{result} is outside every integer type")),
 		}
 	}
 

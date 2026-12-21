@@ -18,6 +18,7 @@ mod facts;
 mod fields;
 mod functions;
 mod indices;
+mod integer_methods;
 mod integer_set;
 mod intervals;
 mod iteration;

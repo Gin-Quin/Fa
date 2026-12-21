@@ -232,6 +232,9 @@ pub enum Helper {
 	WrapPower,
 	Integer,
 	RoundedBigPower,
+	Saturate,
+	BoundedPower,
+	TryInteger,
 }
 
 impl Helper {
@@ -259,6 +262,9 @@ impl Helper {
 				| Self::WrapPower
 				| Self::Integer
 				| Self::RoundedBigPower
+				| Self::Saturate
+				| Self::BoundedPower
+				| Self::TryInteger
 		)
 	}
 }

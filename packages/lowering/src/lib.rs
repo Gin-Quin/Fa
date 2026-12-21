@@ -356,7 +356,9 @@ impl Builder<'_> {
 		if value_type.is_float() {
 			target.float() != Some(&self.value_type(value_type))
 		} else if arithmetic {
-			matches!(target, fa_ir::Type::Union(_))
+			// A method computes against its receiver's bounds, even if a
+			// later assignment stores its result in a wider destination.
+			matches!(target, fa_ir::Type::Union(_)) || *target != self.value_type(value_type)
 		} else {
 			let literal = self.value_type(value_type);
 			target.record().map(|record| record.fields)
@@ -1060,13 +1062,17 @@ impl Builder<'_> {
 	}
 
 	fn overflow(&self, overflow: checked::Overflow, expression: &Expression) -> Overflow {
-		if overflow == checked::Overflow::Impossible {
-			return Overflow::Impossible;
+		match overflow {
+			checked::Overflow::Impossible => return Overflow::Impossible,
+			checked::Overflow::Wrap => return Overflow::Wrap,
+			checked::Overflow::Saturate => return Overflow::Saturate,
+			checked::Overflow::None => return Overflow::None,
+			checked::Overflow::Stop | checked::Overflow::Possible => {}
 		}
 		let Type::Integer(integer) = expression.value_type else {
 			return Overflow::Impossible;
 		};
-		if !self.context.overflow_checks {
+		if overflow == checked::Overflow::Possible && !self.context.overflow_checks {
 			return if self.context.target == Target::JavaScript
 				&& integer == checked::IntegerBase::Integer.whole(Target::JavaScript)
 			{

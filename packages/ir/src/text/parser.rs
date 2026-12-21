@@ -711,6 +711,12 @@ impl<'text> Parser<'text> {
 		if self.consume("wrap") {
 			return Ok(Overflow::Wrap);
 		}
+		if self.consume("saturate") {
+			return Ok(Overflow::Saturate);
+		}
+		if self.consume("none") {
+			return Ok(Overflow::None);
+		}
 		if self.consume("round") {
 			return Ok(Overflow::Round);
 		}

@@ -1089,15 +1089,20 @@ pub enum ComparisonOperator {
 	GreaterOrEqual,
 }
 
-/// Whether the exact result of an arithmetic operation can be outside the range of its type.
-/// A result that is always outside is an error of the program, so it is never in a checked
-/// program.
+/// How to handle an arithmetic result outside the range of its type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Overflow {
 	/// The checker proved that the result fits: no check at run time.
 	Impossible,
-	/// The result is checked at run time, and the program stops when it does not fit.
+	/// Apply the build policy when the result can overflow.
 	Possible,
+	/// An explicit method always follows its own policy.
+	Wrap,
+	Saturate,
+	/// A checked method tests for a missing result and throws ArithmeticError.
+	None,
+	/// The final safe-integer check of an explicit method on JavaScript.
+	Stop,
 }
 
 /// The functions of one float, which the methods of a float call.

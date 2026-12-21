@@ -223,3 +223,76 @@ if y >= 9007199254740991 {{
 		);
 	}
 }
+
+#[test]
+fn explicit_policies_do_not_depend_on_the_profile() {
+	let source = r#"let v: UInt8 = 250
+let widened: Integer = v.wrappingAdd(10)
+console.log(widened, v.saturatingMul(2), v.checkedAdd(10) catch error => 0)
+let n = UInt128.maxValue
+console.log(n.wrappingMul(n), n.saturatingMul(n), n.checkedMul(n) catch error => 7)
+let x: Int8 = -2
+console.log(x.wrappingPow(n), x.saturatingPow(n), x.checkedPow(n) catch error => 12)
+function exponent = (): Integer => -2
+console.log(x.wrappingPow(exponent()) catch error => 13, x.checkedPow(exponent()) catch error => 14)
+let two = 2
+console.log(two.wrappingPow(64))
+"#;
+	for checks in [true, false] {
+		for target in [Target::JavaScript, Target::Native] {
+			run(
+				source,
+				target,
+				checks,
+				0,
+				"4 255 0\n1 340282366920938463463374607431768211455 7\n0 -128 12\n13 14\n0\n",
+				"",
+			);
+		}
+	}
+}
+
+#[test]
+fn an_explicit_integer_policy_observes_the_javascript_bound_after_64_bit_arithmetic() {
+	for checks in [true, false] {
+		for method in ["wrappingAdd", "saturatingAdd"] {
+			let source = format!("let n = 9007199254740991\nconsole.log(n.{method}(1))\n");
+			run(&source, Target::Native, checks, 0, "9007199254740992\n", "");
+			run(
+				&source,
+				Target::JavaScript,
+				checks,
+				101,
+				"",
+				"stop: integer overflow: 9007199254740992 doesn't fit in Integer\n  at main.fa:2:13\n",
+			);
+		}
+		for (method, result) in [
+			("wrappingPow", "-9223372036854775808"),
+			("saturatingPow", "9223372036854775807"),
+		] {
+			let source = format!("let n = 2\nconsole.log(n.{method}(63))\n");
+			run(
+				&source,
+				Target::Native,
+				checks,
+				0,
+				&format!("{result}\n"),
+				"",
+			);
+			run(
+				&source,
+				Target::JavaScript,
+				checks,
+				101,
+				"",
+				&format!(
+					"stop: integer overflow: {result} doesn't fit in Integer\n  at main.fa:2:13\n"
+				),
+			);
+		}
+		let source = "let n = 9007199254740991\nconsole.log(n.checkedAdd(1) catch error => 37)\n";
+		run(source, Target::Native, checks, 0, "9007199254740992\n", "");
+		run(source, Target::JavaScript, checks, 0, "37\n", "");
+	}
+}

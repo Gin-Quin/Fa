@@ -1,0 +1,17 @@
+let x = UInt128.maxValue
+console.log(x.wrappingMul(x), x.saturatingMul(x), x.checkedMul(x) catch error => 42)
+-- prints: 1 340282366920938463463374607431768211455 42
+let min = Int128.minValue
+console.log(min.wrappingSub(1), min.saturatingSub(1), min.checkedSub(1) catch error => -1)
+-- prints: 170141183460469231731687303715884105727 -170141183460469231731687303715884105728 -1
+let n: Int64 = -2
+console.log(n.wrappingPow(x), n.saturatingPow(x), n.checkedPow(x) catch error => 55)
+-- prints: 0 -9223372036854775808 55
+console.log(n.saturatingPow(64), try n.checkedPow(63))
+-- prints: 9223372036854775807 -9223372036854775808
+let i: Int32 = 2_000_000_000
+console.log(i.wrappingAdd(i), i.wrappingMul(i), i.saturatingAdd(i), i.wrappingSub(-i))
+-- prints: -294967296 -1651507200 2147483647 -294967296
+let w: UInt32 = 4_000_000_000
+console.log(w.wrappingAdd(500_000_000), w.wrappingMul(3))
+-- prints: 205032704 3410065408

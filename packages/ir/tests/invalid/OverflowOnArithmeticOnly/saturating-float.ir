@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local result: Float64 = multiply(2.0, 3.0) or saturate
+}

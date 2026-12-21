@@ -1,0 +1,14 @@
+function trace = (): UInt8 => {
+	console.log("receiver")
+	3
+}
+function checked = (): Integer => {
+	console.log(trace().checkedAdd(return 1))
+}
+function shifted = (): Integer => {
+	console.log(trace().saturatingPow(return 2))
+}
+console.log(checked(), shifted())
+-- prints: receiver
+-- prints: receiver
+-- prints: 1 2

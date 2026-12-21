@@ -8,6 +8,7 @@ use crate::array_methods::Change;
 use crate::check::{Checker, conversion_type};
 use crate::checked::{ExpressionKind, FloatFunction, Integer, IntegerBase, TemplatePart, Type};
 use crate::codes;
+use crate::integer_methods::IntegerMethod;
 use crate::scopes::Body;
 use crate::syntax::{self, Later, View, later};
 use crate::values::Value;
@@ -146,6 +147,15 @@ impl<'tree> Checker<'tree> {
 						if number.is_float() || matches!(number, Type::Integer(_)) =>
 					{
 						return self.clamp(body, value.as_ref().clone(), arguments, span);
+					}
+					(Type::Integer(_), name) if let Some(method) = IntegerMethod::named(name) => {
+						return self.integer_method(
+							body,
+							value.as_ref().clone(),
+							method,
+							arguments,
+							span,
+						);
 					}
 					(Type::BigInt | Type::Integer(_), "abs") => {
 						self.argument_count("abs", span, arguments, std::iter::empty())?;

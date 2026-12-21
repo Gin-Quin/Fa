@@ -353,6 +353,15 @@ impl Type {
 			.find(|member| member.kind() == Some(kind))
 	}
 
+	/// The bounds for an arithmetic destination. With `or none` its type
+	/// is optional, but the same bounds decide whether a result fits.
+	pub fn integer_range(&self) -> Option<Range> {
+		match self.alternative(Kind::Number)? {
+			Type::Integer(range) => Some(*range),
+			_ => None,
+		}
+	}
+
 	/// A path numbers tuple items, object fields and member data in alternative order.
 	pub fn records(&self) -> impl Iterator<Item = Record<'_>> {
 		let mut offset = 0;
@@ -839,6 +848,10 @@ pub enum Overflow {
 	Impossible,
 	/// Reduce the result modulo the size of the destination interval.
 	Wrap,
+	/// Clamp to the nearer endpoint of the destination interval.
+	Saturate,
+	/// Give `none` on overflow, for a checked method to turn into a failure.
+	None,
 	/// Emit JavaScript number arithmetic, including its rounding outside Int53.
 	Round,
 	/// The program stops. The message names the type as the source writes it.

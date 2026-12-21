@@ -1,0 +1,22 @@
+mutable receiver: UInt8 = 250
+let wrapped = receiver.wrappingAdd(do {
+	receiver = 2
+	10
+})
+console.log(wrapped, receiver)
+-- prints: 4 2
+let saturated = receiver.saturatingPow(do {
+	receiver = 3
+	7
+})
+console.log(saturated, receiver)
+-- prints: 128 3
+let checked = receiver.checkedMul(do {
+	receiver = 1
+	100
+}) catch error => 9
+console.log(checked, receiver)
+-- prints: 9 1
+function message = (n: UInt8): String => "{n.checkedAdd(1)}" catch error => error.message
+console.log(message(254), message(255))
+-- prints: 255 integer overflow: the result of checkedAdd doesn't fit in UInt8

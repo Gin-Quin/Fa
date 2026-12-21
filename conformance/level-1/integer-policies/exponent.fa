@@ -1,0 +1,27 @@
+function base = (): Int8 => {
+	console.log("base")
+	-2
+}
+function exp = (n: Integer): Integer => {
+	console.log("exponent")
+	n
+}
+console.log(base().wrappingPow(exp(-1)) catch error => 1)
+-- prints: base
+-- prints: exponent
+-- prints: 1
+console.log(base().saturatingPow(exp(8)) catch error => 2)
+-- prints: base
+-- prints: exponent
+-- prints: 127
+console.log(base().checkedPow(exp(9)) catch error => 3)
+-- prints: base
+-- prints: exponent
+-- prints: 3
+console.log(base().checkedPow(exp(-1)) catch error => 4)
+-- prints: base
+-- prints: exponent
+-- prints: 4
+function wrapped = (value: Int8, n: Integer): Int8 => if n >= 0 { value.wrappingPow(n) } else { 0 }
+console.log(wrapped(0, 0), wrapped(127, 2), wrapped(1, -2))
+-- prints: 1 1 0

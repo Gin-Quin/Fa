@@ -20,7 +20,12 @@ use crate::values::{Value, Wants, known};
 fn bases(expression: &Expression, found: &mut Vec<IntegerBase>) {
 	match &expression.kind {
 		ExpressionKind::Negate { operand, .. } => bases(operand, found),
-		ExpressionKind::Arithmetic { left, right, .. } => {
+		ExpressionKind::Arithmetic {
+			left,
+			right,
+			overflow: Overflow::Impossible | Overflow::Possible,
+			..
+		} => {
 			bases(left, found);
 			bases(right, found);
 		}
@@ -299,7 +304,7 @@ impl<'tree> Checker<'tree> {
 
 	/// A possible failure guards the right operand. The ordinary lowering of a
 	/// binary operation still evaluates the left first, even if the guard throws.
-	fn checked_operand(
+	pub fn checked_operand(
 		&mut self,
 		body: &mut Body<'tree>,
 		operator: ArithmeticOperator,

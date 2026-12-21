@@ -319,7 +319,7 @@ impl Validator<'_, '_> {
 			}
 			UnaryOperator::Negate => (given.is_none_or(integer), Output::IntegerArithmetic),
 			UnaryOperator::Length => (
-				given.is_none_or(|given| matches!(given, Type::Array(_))),
+				given.is_none_or(|given| matches!(given, Type::Array(_) | Type::String)),
 				Output::Exact(Type::Integer(Range::new(0, 1 << 48))),
 			),
 			UnaryOperator::Not => (
@@ -398,6 +398,12 @@ impl Validator<'_, '_> {
 			Concatenate => (
 				both(left, right, &Type::String),
 				Output::Exact(Type::String),
+			),
+			// The validator trusts the proof of the index, as for an array.
+			UnitAt | CodePointAt => (text_index(left, right), Output::Exact(Type::String)),
+			CodeUnitAt => (
+				text_index(left, right),
+				Output::Exact(Type::Integer(Range::UINT16)),
 			),
 			// Two integers, two floats of one type or two strings.
 			Less | LessOrEqual | Greater | GreaterOrEqual => (
@@ -494,6 +500,11 @@ fn integer(value_type: &Type) -> bool {
 
 fn integers(left: Option<&Type>, right: Option<&Type>) -> bool {
 	left.is_none_or(integer) && right.is_none_or(integer)
+}
+
+/// A plain string and an integer index into it.
+fn text_index(text: Option<&Type>, index: Option<&Type>) -> bool {
+	text.is_none_or(|text| *text == Type::String) && index.is_none_or(integer)
 }
 
 fn both(left: Option<&Type>, right: Option<&Type>, expected: &Type) -> bool {

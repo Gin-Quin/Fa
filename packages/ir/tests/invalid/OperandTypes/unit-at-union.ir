@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: Int53 | String = "a"
+	local unit: String = unit_at(text, 0)
+}

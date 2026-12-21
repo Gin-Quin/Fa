@@ -14,7 +14,7 @@ function mebibyte(): String {
 	local text: String = "x"
 	local doublings: Int53 = 0
 	loop @0 {
-		local done: Boolean = equal(doublings, 20)
+		local done: Boolean = equal(doublings, 19)
 		if done {
 			break @0
 		}

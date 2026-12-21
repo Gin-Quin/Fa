@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local character: String = code_point_at("a", 0) or stop "String" at 1:1
+}

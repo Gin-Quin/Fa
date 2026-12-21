@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local character: Int53? = code_point_at("a", 0)
+}

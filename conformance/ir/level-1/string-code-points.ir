@@ -1,0 +1,25 @@
+-- prints: 0: a
+-- prints: 1: 😀
+-- prints: 3: b
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = "a😀b"
+	local index: Int53 = 0
+	loop @0 {
+		local %0: Int53 = length(text)
+		local %1: Boolean = less(index, %0)
+		local %2: Boolean = not(%1)
+		if %2 {
+			break @0
+		}
+		local character: String = code_point_at(text, index)
+		local %3: String = to_text(index)
+		local %4: String = concatenate(%3, ": ")
+		local %5: String = concatenate(%4, character)
+		call console.log(%5)
+		local %6: Int53 = length(character)
+		index = add(index, %6)
+	}
+}

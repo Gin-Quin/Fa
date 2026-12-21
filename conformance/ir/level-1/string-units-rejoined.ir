@@ -1,0 +1,22 @@
+-- prints: Fa! true
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = "Fa!"
+	local copy: String = ""
+	local index: Int53 = 0
+	loop @0 {
+		local %0: Int53 = length(text)
+		local %1: Boolean = less(index, %0)
+		local %2: Boolean = not(%1)
+		if %2 {
+			break @0
+		}
+		local unit: String = unit_at(text, index)
+		copy = concatenate(copy, unit)
+		index = add(index, 1)
+	}
+	local same: Boolean = equal(copy, text)
+	call console.log(copy, same)
+}

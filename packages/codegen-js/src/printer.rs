@@ -11,7 +11,8 @@ use fa_ir::{
 use crate::helpers::{self, CAUGHT, FAILURE};
 use crate::names::Names;
 use crate::tree::{
-	Callee, Expression, Function, Helper, Iteration, Module, Operator, Statement, TemplatePart,
+	Callee, Expression, Function, Helper, Iteration, Module, Operator, Read, Statement,
+	TemplatePart,
 };
 
 /// The precedence levels of the operators the output uses, from the loosest.
@@ -413,7 +414,20 @@ impl<'program> Printer<'program> {
 				};
 				(text, PRIMARY)
 			}
-			Expression::Length(place) => (format!("{}.length", self.place(place)), PRIMARY),
+			Expression::Length(value) => (
+				format!("{}.length", self.expression(value, PRIMARY)),
+				PRIMARY,
+			),
+			Expression::At { read, text, index } => {
+				let text = self.expression(text, PRIMARY);
+				let index = self.expression(index, CONDITIONAL);
+				let access = match read {
+					Read::Unit => format!("{text}[{index}]"),
+					Read::CodeUnit => format!("{text}.charCodeAt({index})"),
+					Read::CodePoint => format!("{text}.codePointAt({index})"),
+				};
+				(access, PRIMARY)
+			}
 			Expression::Iterate {
 				place,
 				method,
@@ -564,6 +578,7 @@ impl<'program> Printer<'program> {
 			},
 			Callee::Power => "Math.pow",
 			Callee::RoundToFloat32 => "Math.fround",
+			Callee::FromCodePoint => "String.fromCodePoint",
 		};
 		let arguments: Vec<String> = arguments
 			.iter()

@@ -1,0 +1,26 @@
+-- prints: �
+-- prints: � { half = "�" } ("a", "�")
+-- prints: a�b
+-- stderr: �
+-- stderr: a�b ["�", "😀"]
+-- stderr: error: x�
+-- exit: 1
+file "main.fa"
+entry main
+
+function main(): Void throws String {
+	local high: String = unit_at("😀", 0)
+	local low: String = unit_at("😀", 1)
+	call console.log(high)
+	local half: { half: String } = record(high)
+	local pair: (String, String) = record("a", low)
+	call console.log(high, half, pair)
+	local %0: String = concatenate("a", low)
+	local template: String = concatenate(%0, "b")
+	call console.log(template)
+	call console.error(low)
+	local halves: Array<String> = array(low, "😀")
+	call console.error(template, halves)
+	local error: String = concatenate("x", high)
+	throw error
+}

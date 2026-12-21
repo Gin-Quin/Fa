@@ -1,16 +1,17 @@
--- 127 MiB of strings live at the end, and never more than 127.5 MiB while they are built.
+-- 127 MiB of strings live at the end, and never more than 127.5 MiB while they are built: a code
+-- unit takes two bytes.
 -- prints: done
 file "main.fa"
 entry main
 
 function main(): Void {
-	local first: String = call doubled(26)
-	local second: String = call doubled(25)
-	local third: String = call doubled(24)
-	local fourth: String = call doubled(23)
-	local fifth: String = call doubled(22)
-	local sixth: String = call doubled(21)
-	local seventh: String = call doubled(20)
+	local first: String = call doubled(25)
+	local second: String = call doubled(24)
+	local third: String = call doubled(23)
+	local fourth: String = call doubled(22)
+	local fifth: String = call doubled(21)
+	local sixth: String = call doubled(20)
+	local seventh: String = call doubled(19)
 	call console.log("done")
 }
 

@@ -13,7 +13,7 @@ function sixty_four_mebibytes(): String {
 	local text: String = "x"
 	local doublings: Int53 = 0
 	loop @0 {
-		local done: Boolean = equal(doublings, 26)
+		local done: Boolean = equal(doublings, 25)
 		if done {
 			break @0
 		}

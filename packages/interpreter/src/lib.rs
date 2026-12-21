@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::fmt::{self, Display};
+use std::fmt::{self, Display, Write as _};
 use std::io::{BufWriter, Write};
 use std::panic::resume_unwind;
 use std::rc::Rc;
@@ -22,6 +22,8 @@ const STACK_SIZE: usize = MAXIMUM_DEPTH * 4_160 * 2;
 /// The bytes of live strings, records and locals a run may hold. With the stack above, the interpreter
 /// stays under 512 MB of address space.
 const MAXIMUM_MEMORY: usize = 128 << 20;
+/// The bytes of a code unit of a string.
+const UNIT: usize = size_of::<u16>();
 
 /// Runs a program that passed `fa_ir::validate`, and gives its exit status. It never flushes the
 /// writers: the caller gives writers that need no flush, or flushes them itself.
@@ -172,7 +174,8 @@ enum Datum<'run> {
 	/// A float, and whether it prints as a `Float32`: it holds the type of the last place it entered.
 	Float(f64, bool),
 	Boolean(bool),
-	Text(Rc<Metered<'run, String>>),
+	/// The UTF-16 code units of a string, which may hold a lone surrogate.
+	Text(Rc<Metered<'run, Vec<u16>>>),
 	Record(&'run Type, Rc<Metered<'run, Vec<Datum<'run>>>>),
 	None,
 }
@@ -208,18 +211,41 @@ impl PartialEq for Datum<'_> {
 	}
 }
 
+/// The console and the messages write UTF-8, so a lone surrogate prints as U+FFFD.
 impl Display for Datum<'_> {
 	fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-		match self {
-			Datum::Integer(_, Some(member)) => formatter.write_str(&member.name),
-			Datum::Integer(number, None) => number.fmt(formatter),
-			Datum::Float(number, false) => formatter.write_str(&float_text(*number)),
-			Datum::Float(number, true) => formatter.write_str(&float32_text(*number)),
-			Datum::Boolean(boolean) => boolean.fmt(formatter),
-			Datum::Text(text) => formatter.write_str(&text.value),
-			Datum::Record(..) => self.show(formatter),
-			Datum::None => formatter.write_str("none"),
-		}
+		self.print(formatter)
+	}
+}
+
+/// Where a value prints: a new string keeps every code unit, a writer of UTF-8 replaces each lone
+/// surrogate with U+FFFD.
+trait Printer: fmt::Write {
+	fn write_units(&mut self, units: &[u16]) -> fmt::Result;
+}
+
+impl Printer for fmt::Formatter<'_> {
+	fn write_units(&mut self, units: &[u16]) -> fmt::Result {
+		char::decode_utf16(units.iter().copied()).try_for_each(|character| {
+			self.write_char(character.unwrap_or(char::REPLACEMENT_CHARACTER))
+		})
+	}
+}
+
+/// The code units of a string that `to_text` makes.
+struct Units(Vec<u16>);
+
+impl fmt::Write for Units {
+	fn write_str(&mut self, text: &str) -> fmt::Result {
+		self.0.extend(text.encode_utf16());
+		Ok(())
+	}
+}
+
+impl Printer for Units {
+	fn write_units(&mut self, units: &[u16]) -> fmt::Result {
+		self.0.extend_from_slice(units);
+		Ok(())
 	}
 }
 
@@ -283,15 +309,27 @@ fn to_precision(value: f64, digits: usize) -> f64 {
 	decimal.parse::<f64>().expect("a decimal").copysign(value)
 }
 
-/// Count the formatted bytes before allocating. A record can repeat a shared string
+/// Count the code units of a printed form before allocating. A record can repeat a shared string
 /// many times, so its text can exceed the memory limit even when the record fits.
 #[derive(Default)]
 struct TextLength(usize);
 
 impl fmt::Write for TextLength {
 	fn write_str(&mut self, text: &str) -> fmt::Result {
-		self.0 += text.len();
-		if self.0 > MAXIMUM_MEMORY {
+		self.count(text.encode_utf16().count())
+	}
+}
+
+impl Printer for TextLength {
+	fn write_units(&mut self, units: &[u16]) -> fmt::Result {
+		self.count(units.len())
+	}
+}
+
+impl TextLength {
+	fn count(&mut self, units: usize) -> fmt::Result {
+		self.0 += units;
+		if self.0 > MAXIMUM_MEMORY / UNIT {
 			return Err(fmt::Error);
 		}
 		Ok(())
@@ -309,15 +347,43 @@ impl Datum<'_> {
 		}
 	}
 
-	/// Strings take quotes in records and diagnostics.
-	fn quoted(&self) -> impl Display {
-		fmt::from_fn(move |output| match self {
-			Self::Text(text) => fa_ir::quoted_string(&text.value).fmt(output),
-			other => other.fmt(output),
-		})
+	fn print(&self, output: &mut dyn Printer) -> fmt::Result {
+		match self {
+			Self::Integer(_, Some(member)) => output.write_str(&member.name),
+			Self::Integer(number, None) => write!(output, "{number}"),
+			Self::Float(number, false) => output.write_str(&float_text(*number)),
+			Self::Float(number, true) => output.write_str(&float32_text(*number)),
+			Self::Boolean(boolean) => write!(output, "{boolean}"),
+			Self::Text(text) => output.write_units(&text.value),
+			Self::Record(..) => self.show(output),
+			Self::None => output.write_str("none"),
+		}
 	}
 
-	fn show(&self, output: &mut fmt::Formatter) -> fmt::Result {
+	/// Strings take quotes in records and diagnostics.
+	fn quoted(&self) -> impl Display {
+		fmt::from_fn(move |output| self.print_quoted(output))
+	}
+
+	/// The escaped characters are ASCII, so the units between them keep every surrogate pair.
+	fn print_quoted(&self, output: &mut dyn Printer) -> fmt::Result {
+		let Self::Text(text) = self else {
+			return self.print(output);
+		};
+		output.write_char('"')?;
+		let mut start = 0;
+		for (index, unit) in text.value.iter().enumerate() {
+			if let Some(escaped) = char::from_u32(u32::from(*unit)).and_then(fa_ir::escape) {
+				output.write_units(&text.value[start..index])?;
+				output.write_str(escaped)?;
+				start = index + 1;
+			}
+		}
+		output.write_units(&text.value[start..])?;
+		output.write_char('"')
+	}
+
+	fn show(&self, output: &mut dyn Printer) -> fmt::Result {
 		let Self::Record(shape, record) = self else {
 			unreachable!()
 		};
@@ -325,8 +391,15 @@ impl Datum<'_> {
 			output.write_str(&member.tag)?;
 			return match record.value.first() {
 				None => Ok(()),
-				Some(data) if data.kind() == Kind::Object => write!(output, " {data}"),
-				Some(data) => write!(output, "({})", data.quoted()),
+				Some(data) if data.kind() == Kind::Object => {
+					output.write_char(' ')?;
+					data.print(output)
+				}
+				Some(data) => {
+					output.write_char('(')?;
+					data.print_quoted(output)?;
+					output.write_char(')')
+				}
 			};
 		}
 		let (open, close, names) = match shape {
@@ -343,7 +416,7 @@ impl Datum<'_> {
 			if let Some(fields) = names {
 				write!(output, "{} = ", fields[index].name)?;
 			}
-			value.quoted().fmt(output)?;
+			value.print_quoted(output)?;
 		}
 		output.write_str(close)
 	}
@@ -352,9 +425,7 @@ impl Datum<'_> {
 		let order = match (self, other) {
 			(Self::Integer(left, _), Self::Integer(right, _)) => left.partial_cmp(right),
 			(Self::Float(left, _), Self::Float(right, _)) => left.partial_cmp(right),
-			(Self::Text(left), Self::Text(right)) => {
-				Some(left.value.encode_utf16().cmp(right.value.encode_utf16()))
-			}
+			(Self::Text(left), Self::Text(right)) => Some(left.value.cmp(&right.value)),
 			_ => unreachable!("validated ordering comparison"),
 		};
 		order.is_some_and(test)
@@ -599,7 +670,7 @@ impl<'run> Frame<'run, '_> {
 			let record = self.aggregate(value, shape.value_type)?;
 			let index = match step {
 				PathStep::Position(position) => position - shape.offset,
-				PathStep::Index(operand) => self.index(operand, record.len(), false)?,
+				PathStep::Index(operand) => self.array_index(operand, record.len(), false)?,
 			};
 			visit(index);
 			value = &record[index];
@@ -619,13 +690,25 @@ impl<'run> Frame<'run, '_> {
 		}
 	}
 
-	fn index(&self, operand: &Operand, length: usize, allow_end: bool) -> Result<usize, i32> {
-		let Datum::Integer(index, _) = self.read(operand)? else {
+	fn array_index(&self, operand: &Operand, length: usize, allow_end: bool) -> Result<usize, i32> {
+		self.index(self.read(operand)?, length, allow_end, "an array", "items")
+	}
+
+	/// Verify a proven index into an array or a string, given as `container` and `items`.
+	fn index(
+		&self,
+		index: Datum,
+		length: usize,
+		allow_end: bool,
+		container: &str,
+		items: &str,
+	) -> Result<usize, i32> {
+		let Datum::Integer(index, _) = index else {
 			unreachable!("validated index")
 		};
 		if !(0..(length + usize::from(allow_end)) as i128).contains(&index) {
 			return Err(self.internal_error(format_args!(
-				"index {index} is outside an array of {length} items"
+				"index {index} is outside {container} of {length} {items}"
 			)));
 		}
 		Ok(index as usize)
@@ -639,15 +722,17 @@ impl<'run> Frame<'run, '_> {
 			Operand::Constant(Constant::Boolean(boolean)) => Datum::Boolean(*boolean),
 			Operand::Constant(Constant::None) => Datum::None,
 			Operand::Constant(Constant::String(string)) => {
-				return self.text(string.len(), || string.clone());
+				return self.text(string.encode_utf16().count(), || {
+					string.encode_utf16().collect()
+				});
 			}
 			Operand::Place(place) => self.value(place, |_| {})?.clone(),
 		})
 	}
 
-	/// Creates a string of `length` bytes.
-	fn text(&self, length: usize, make: impl FnOnce() -> String) -> Result<Datum<'run>, i32> {
-		Ok(Datum::Text(Rc::new(self.run.hold(length, make)?)))
+	/// Creates a string of `length` code units.
+	fn text(&self, length: usize, make: impl FnOnce() -> Vec<u16>) -> Result<Datum<'run>, i32> {
+		Ok(Datum::Text(Rc::new(self.run.hold(length * UNIT, make)?)))
 	}
 
 	fn record(
@@ -668,13 +753,14 @@ impl<'run> Frame<'run, '_> {
 	}
 
 	fn to_text(&self, shown: &Datum) -> Result<Datum<'run>, i32> {
-		use fmt::Write;
 		let mut length = TextLength::default();
-		write!(length, "{shown}").map_err(|_| self.run.stop("out of memory"))?;
+		shown
+			.print(&mut length)
+			.map_err(|_| self.run.stop("out of memory"))?;
 		self.text(length.0, || {
-			let mut text = String::with_capacity(length.0);
-			write!(text, "{shown}").unwrap();
-			text
+			let mut text = Units(Vec::with_capacity(length.0));
+			shown.print(&mut text).unwrap();
+			text.0
 		})
 	}
 
@@ -727,7 +813,7 @@ impl<'run> Frame<'run, '_> {
 		let (array, positions) = self.positions(place)?;
 		let length = self.aggregate(array, shape.value_type)?.len();
 		let index = match index {
-			Some(index) => self.index(index, length, method == ArrayInsert)?,
+			Some(index) => self.array_index(index, length, method == ArrayInsert)?,
 			None if method == ArrayPush => length,
 			None if length == 0 => return Ok(Flow::Return(Some(Datum::None))),
 			None => length - 1,
@@ -780,8 +866,8 @@ impl<'run> Frame<'run, '_> {
 				match self.read(sequence)? {
 					Record(shape, items) => {
 						let length = items.value.len();
-						let start = self.index(start, length, true)?;
-						let end = self.index(end, length, true)?;
+						let start = self.array_index(start, length, true)?;
+						let end = self.array_index(end, length, true)?;
 						if start > end {
 							return Err(self.internal_error(format_args!(
 								"slice start {start} exceeds end {end}"
@@ -815,6 +901,9 @@ impl<'run> Frame<'run, '_> {
 				(Length, Record(_, items)) => {
 					self.integer_result(target, items.value.len() as i128, overflow)?
 				}
+				(Length, Text(text)) => {
+					self.integer_result(target, text.value.len() as i128, overflow)?
+				}
 				(Not, Boolean(value)) => Boolean(!value),
 				(ToFloat, Integer(value, _)) => self.float_result(target, value as f64)?,
 				(ToFloat, Float(value, _)) => self.float_result(target, value)?,
@@ -843,8 +932,25 @@ impl<'run> Frame<'run, '_> {
 					(Greater, left, right) => Boolean(left.compare(&right, Ordering::is_gt)),
 					(GreaterOrEqual, left, right) => Boolean(left.compare(&right, Ordering::is_ge)),
 					(Concatenate, Text(left), Text(right)) => {
-						let (left, right) = (left.value.as_str(), right.value.as_str());
+						let (left, right) = (left.value.as_slice(), right.value.as_slice());
 						self.text(left.len() + right.len(), || [left, right].concat())?
+					}
+					(CodeUnitAt, Text(text), index) => {
+						let index =
+							self.index(index, text.value.len(), false, "a string", "code units")?;
+						self.integer_result(target, i128::from(text.value[index]), overflow)?
+					}
+					(UnitAt | CodePointAt, Text(text), index) => {
+						let units = text.value.as_slice();
+						let start =
+							self.index(index, units.len(), false, "a string", "code units")?;
+						let pair = *operator == CodePointAt
+							&& matches!(
+								units.get(start..start + 2),
+								Some([0xD800..=0xDBFF, 0xDC00..=0xDFFF])
+							);
+						let length = if pair { 2 } else { 1 };
+						self.text(length, || units[start..start + length].to_vec())?
 					}
 					(_, Float(left, _), Float(right, _)) => {
 						self.float_result(target, float_operation(*operator, left, right))?

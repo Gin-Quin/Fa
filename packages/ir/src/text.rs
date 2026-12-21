@@ -7,7 +7,7 @@ mod printer;
 mod tokens;
 
 pub use parser::parse;
-pub use printer::quoted_string;
+pub use printer::escape;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseError {
@@ -83,7 +83,10 @@ OperationNames!(BinaryOperator,
 	LessOrEqual => "less_or_equal",
 	Greater => "greater",
 	GreaterOrEqual => "greater_or_equal",
-	Concatenate => "concatenate"
+	Concatenate => "concatenate",
+	UnitAt => "unit_at",
+	CodeUnitAt => "code_unit_at",
+	CodePointAt => "code_point_at"
 );
 
 fn is_named_float(text: &str) -> bool {

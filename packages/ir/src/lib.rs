@@ -15,5 +15,5 @@ pub use program::{
 	UnaryOperator, Value, field_names, is_tuple, step, values_are_positions,
 };
 
-pub use text::{ParseError, parse, quoted_string};
+pub use text::{ParseError, escape, parse};
 pub use validation::{Rule, ValidationError, validate};

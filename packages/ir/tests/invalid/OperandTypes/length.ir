@@ -2,5 +2,5 @@ file "main.fa"
 entry main
 
 function main(): Void {
-	local count: Int53 = length("a")
+	local count: Int53 = length(1)
 }

@@ -1,0 +1,20 @@
+-- prints: 1 1
+-- prints: false
+-- prints: true 2 😀
+file "main.fa"
+entry main
+
+function main(): Void {
+	local face: String = "😀"
+	local high: String = unit_at(face, 0)
+	local low: String = unit_at(face, 1)
+	local high_length: Int53 = length(high)
+	local low_length: Int53 = length(low)
+	call console.log(high_length, low_length)
+	local same: Boolean = equal(high, low)
+	call console.log(same)
+	local joined: String = concatenate(high, low)
+	local whole: Boolean = equal(joined, face)
+	local joined_length: Int53 = length(joined)
+	call console.log(whole, joined_length, joined)
+}

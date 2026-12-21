@@ -1,0 +1,7 @@
+-- error: 6:23: unknown operation "code_unit"
+file "main.fa"
+entry main
+
+function main(): Void {
+	local unit: UInt16 = code_unit("a", 0)
+}

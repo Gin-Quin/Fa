@@ -114,6 +114,15 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"error-does-not-catch-a-stop",
 		"error-does-not-catch-a-stack-overflow",
 		"error-from-a-never-function",
+		"string-lengths",
+		"string-code-units",
+		"string-units-rejoined",
+		"string-surrogate-halves",
+		"string-lone-surrogate-order",
+		"string-code-points",
+		"string-cut-surrogates",
+		"string-lone-surrogate-output",
+		"string-lone-surrogate-to-text",
 	] {
 		let file = format!("{name}.ir");
 		let path = levels

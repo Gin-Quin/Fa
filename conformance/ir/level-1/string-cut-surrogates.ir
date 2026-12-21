@@ -1,0 +1,25 @@
+-- prints: 1 55357
+-- prints: 1 56832
+-- prints: 2 1
+file "main.fa"
+entry main
+
+function main(): Void {
+	local high: String = unit_at("😀", 0)
+	local low: String = unit_at("😀", 1)
+	local ends_high: String = concatenate("a", high)
+	local last: String = code_point_at(ends_high, 1)
+	local last_length: Int53 = length(last)
+	local last_unit: UInt16 = code_unit_at(last, 0)
+	call console.log(last_length, last_unit)
+	local starts_low: String = concatenate(low, "b")
+	local first: String = code_point_at(starts_low, 0)
+	local first_length: Int53 = length(first)
+	local first_unit: UInt16 = code_unit_at(first, 0)
+	call console.log(first_length, first_unit)
+	local reversed: String = concatenate(low, high)
+	local reversed_length: Int53 = length(reversed)
+	local unpaired: String = code_point_at(reversed, 0)
+	local unpaired_length: Int53 = length(unpaired)
+	call console.log(reversed_length, unpaired_length)
+}

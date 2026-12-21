@@ -1,0 +1,22 @@
+-- prints: 97
+-- prints: 55357
+-- prints: 56832
+-- prints: 233
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = "a😀é"
+	local index: Int53 = 0
+	loop @0 {
+		local %0: Int53 = length(text)
+		local %1: Boolean = less(index, %0)
+		local %2: Boolean = not(%1)
+		if %2 {
+			break @0
+		}
+		local unit: UInt16 = code_unit_at(text, index)
+		call console.log(unit)
+		index = add(index, 1)
+	}
+}

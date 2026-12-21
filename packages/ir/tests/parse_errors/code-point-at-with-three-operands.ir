@@ -1,0 +1,7 @@
+-- error: 6:28: expected 2 operands for code_point_at, found 3
+file "main.fa"
+entry main
+
+function main(): Void {
+	local character: String = code_point_at("a", 0, 1)
+}

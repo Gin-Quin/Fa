@@ -1,0 +1,12 @@
+const face = "😀";
+const high = face[0];
+const low = face[1];
+const high_length = high.length;
+const low_length = low.length;
+console.log(high_length, low_length);
+const same = high === low;
+console.log(same);
+const joined = high + low;
+const whole = joined === face;
+const joined_length = joined.length;
+console.log(whole, joined_length, joined);

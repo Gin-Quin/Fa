@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String? = "a"
+	local count: Int53 = length(text)
+}

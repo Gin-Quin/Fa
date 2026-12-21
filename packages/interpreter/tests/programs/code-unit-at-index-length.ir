@@ -1,0 +1,14 @@
+-- prints: 98
+-- exit: 70
+-- stderr: internal error: index 2 is outside a string of 2 code units (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = "ab"
+	local last: UInt16 = code_unit_at(text, 1)
+	call console.log(last)
+	local index: Int53 = length(text)
+	local unit: UInt16 = code_unit_at(text, index)
+	call console.log(unit)
+}

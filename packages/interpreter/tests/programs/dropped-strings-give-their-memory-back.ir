@@ -20,7 +20,7 @@ function half_a_mebibyte(): String {
 	local text: String = "x"
 	local doublings: Int53 = 0
 	loop @0 {
-		local done: Boolean = equal(doublings, 19)
+		local done: Boolean = equal(doublings, 18)
 		if done {
 			break @0
 		}

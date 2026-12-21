@@ -80,7 +80,7 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | Enumeration | `Enum { red, green, blue }`, `Enum { pending = 0, active = 1, archived = 9 }` | The integers named by its members |
 | Float | `Float64`, `Float32` | IEEE 754 binary64, binary32, on every target |
 | Boolean | `Boolean` | `true`, `false` |
-| String | `String` | A sequence of Unicode characters, compared by UTF-16 code unit |
+| String | `String` | A sequence of UTF-16 code units, which may hold a lone surrogate, compared by code unit: see [strings](#strings) |
 | None | `None` | `none` only |
 | Record | `{ x: Int53, y: Int53 }` | One value per field, in order |
 | Tuple | `(Int53, String)` | A record whose fields are named by their positions `0`, `1`, … |
@@ -152,7 +152,7 @@ Reading a place copies its value, including all nested records and arrays. After
 
 A float constant stores the bits of a binary64 value. The two zeros are distinct constants. Every NaN has the same representation. A finite constant uses the shortest decimal digits that read back as the same value, with a decimal point or an exponent so the parser can distinguish it from an integer. The [text a program prints](#25-values) can differ.
 
-A string constant uses the escapes `\\`, `\"`, `\n`, `\r`, `\t`, `\0` and `\u{…}` with one to six hexadecimal digits that name a Unicode character, never half of a surrogate pair. The printer writes a backslash, a double quote, a line feed, a carriage return, a tab and a null character with these escapes, and every other control character with `\u{…}`.
+A string constant uses the escapes `\\`, `\"`, `\n`, `\r`, `\t`, `\0` and `\u{…}` with one to six hexadecimal digits that name a Unicode character, never half of a surrogate pair: a lone surrogate comes only from an operation that cuts a pair. The printer writes a backslash, a double quote, a line feed, a carriage return, a tab and a null character with these escapes, and every other control character with `\u{…}`.
 
 ### 2.5 Values
 
@@ -163,7 +163,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Use | `x`, `42` | Any type but `Void` and `Never` | The same type |
 | Record | `record(a, b)` | One operand per field of the destination record, in order | A new record |
 | Array | `array(a, b)`, `array()` | Zero or more operands, each fitting the destination array item type by the field rule | A new array |
-| Length | `length(items)` | One plain array | `Integer<0, 281474976710656>` (0 through 2⁴⁸), stored by the integer rule |
+| Length | `length(items)`, `length(text)` | One plain array or one plain string | `Integer<0, 281474976710656>` (0 through 2⁴⁸): the number of items or of code units, stored by the integer rule |
 | Slice | `slice(items, start, end)` | One plain array and two integers with `0 <= start <= end <= length` | A new array of the same type with the items from `start` up to but excluding `end` |
 | Tag | `tag(Shape.Circle, %0)`, `tag(Shape.Labelled, "north")`, `tag(Shape.Point)` | One operand for a member with data, zero otherwise | The destination alternative with this tag |
 | Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers or two floats of one type | The type of the operands for floats, the kind for integers |
@@ -179,6 +179,9 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Comparable alternatives as described below, or either operand of type `None` | Boolean |
 | Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers, two floats of one type or two strings | Boolean |
 | Concatenate | `concatenate(a, b)` | Two strings | String |
+| Unit at | `unit_at(text, index)` | A plain string and an integer with `0 <= index < length` | String: the code unit at the index, as a string of one unit |
+| Code unit at | `code_unit_at(text, index)` | The same | `UInt16`: the code unit as a number, stored by the integer rule |
+| Code point at | `code_point_at(text, index)` | The same | String: the code point that starts at the index, two units when the unit at the index is a high surrogate (`D800` to `DBFF`) followed by a low one (`DC00` to `DFFF`), else one unit |
 | To text | `to_text(a)` | Any type with values, including records and unions | String |
 | Call | `call name(a, b)` | The parameters of the function | Its result, which is neither `Void` nor `Never` |
 
@@ -236,7 +239,11 @@ if quotient - floor > 0.5:
 
 **Float comparisons** follow IEEE 754. The two zeros compare equal. With either operand NaN, only `not_equal` is true.
 
-**Strings compare by UTF-16 code unit.** `less("\u{10000}", "\u{FFFF}")` is true, because the first code unit of U+10000 is `D800`.
+**A string is a sequence of UTF-16 code units**, as a JavaScript string is. Half of a surrogate pair alone, a **lone surrogate**, is a value a string can hold: `unit_at` and `code_point_at` give one when they cut a pair, and `concatenate` of the two halves gives the pair again. `length` counts code units: `length("😀")` is 2.
+
+**Strings compare by UTF-16 code unit.** `less("\u{10000}", "\u{FFFF}")` is true, because the first code unit of U+10000 is `D800`. A lone surrogate compares as the unit it is.
+
+**An index into a string is proven**, like an [index into an array](#24-operands-and-constants): `unit_at`, `code_unit_at` and `code_point_at` promise `0 <= index < length`. The validator trusts it, the other engines too, and the interpreter verifies it at each operation: `internal error: index 3 is outside a string of 3 code units (function main of main.fa)`, status 70. A unit of a string is a new string and not a place, since a string has no assignment of a unit.
 
 **`none` equals only `none`.** Two `none` are equal, a value and `none` are not, and two values compare as their type does. The lowering writes `x is none` as `equal(x, none)`.
 
@@ -246,7 +253,7 @@ Two records are equal when all the selected fields are equal. The empty object c
 
 **To text** gives the decimal digits of an integer with a leading `-` when it is negative, `true` or `false` for a Boolean, the string itself for a string, and `none` for `none`. An enumeration gives the member name without quotes, even inside a record or tuple, as in `{ color = red, size = 3 }` and `(green, "text")`. A union gives the text of the alternative held, including the quotes for a string inside a record or tuple.
 
-A record prints the fields of the operand type in their declared order as `{ x = 1, y = 2 }`, or `{}` when empty. Each field uses its own printed form, including nested records. Inside a record a string has double quotes. A backslash, double quote, line feed, carriage return, tab and null character become `\\`, `\"`, `\n`, `\r`, `\t` and `\0` respectively. Every other character stays as it is. Thus `{ name = "none", point = { x = 1 }, label = none }` distinguishes a string from an absent value. A tuple prints its items in order between parentheses, separated by `, `, each as a field prints: `(1, "one", (2, none), { x = 3 })`.
+A record prints the fields of the operand type in their declared order as `{ x = 1, y = 2 }`, or `{}` when empty. Each field uses its own printed form, including nested records. Inside a record a string has double quotes. A backslash, double quote, line feed, carriage return, tab and null character become `\\`, `\"`, `\n`, `\r`, `\t` and `\0` respectively. Every other character stays as it is, a lone surrogate too: `to_text` of `{ half: String }` holding one gives a string that holds it. Thus `{ name = "none", point = { x = 1 }, label = none }` distinguishes a string from an absent value. A tuple prints its items in order between parentheses, separated by `, `, each as a field prints: `(1, "one", (2, none), { x = 3 })`.
 
 An array prints its items as fields between brackets, separated by `, `, as in `[]`, `[1, 2, 3]` or `["Ada", "Grace"]`. This form also applies inside another value.
 
@@ -361,7 +368,7 @@ The statements of a block run in order. A local declared without a value has no 
 
 ### 3.2 Output
 
-`console.log` and `console.error` write UTF-8. A string of level 0 always holds whole characters: half of a surrogate pair without its other half arrives with the first operation that can split a string, at level 1.
+`console.log` and `console.error` write UTF-8. A lone surrogate has no UTF-8 encoding, so every output writes U+FFFD (`�`, the bytes `EF BF BD`) in its place: both consoles, alone, inside a record, a tuple or an array, and the `error:` line of an error that leaves the entry. Only the output replaces it: `to_text` and `concatenate` keep the units as they are. Bun and Node write the same bytes.
 
 A program that cannot write, to a closed pipe for example, ends with the status 1.
 
@@ -405,7 +412,7 @@ A limit is the engine's own and is not a rule of the language. A conformance pro
 
 | Engine | Stack | Memory |
 | --- | --- | --- |
-| Interpreter | 20,000 open blocks, the body of a function included: a call nested in ten blocks costs eleven levels. | 128 MiB of live strings, record field slots, array item slots and locals of the open calls. A string, record or array allocation is counted once until its last holder drops it. A write to a shared record or array counts each new allocation along the path. The locals of a call are counted while it runs. The stop comes before the allocation. |
+| Interpreter | 20,000 open blocks, the body of a function included: a call nested in ten blocks costs eleven levels. | 128 MiB of live strings (two bytes per code unit), record field slots, array item slots and locals of the open calls. A string, record or array allocation is counted once until its last holder drops it. A write to a shared record or array counts each new allocation along the path. The locals of a call are counted while it runs. The stop comes before the allocation. |
 | JavaScript | The host throws a `RangeError` (`Maximum call stack size exceeded`). | The host throws a `RangeError` (`Out of memory`): Bun does it for a string longer than 2^31 − 1. |
 
 The JavaScript catches these errors around the entry of the program: see the [JavaScript output](javascript-output.md). An engine that the system ends before it can answer (the kernel kills a process that asks too much) gives no stop: the limits above are there so that it does not happen in the interpreter.
@@ -452,7 +459,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local, its fields or items only after its declaration, inside the block that declares it. The `error` of a `do … catch` is declared at the start of its handler. |
 | `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning below a local or changing an array through it reads it. An index local is read on both sides of assignments. The first block may fail before or after any of its statements, so a handler starts from what was assigned when the `do … catch` started, and after the statement a local is assigned when both blocks assign it. |
-| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor `Float32` and `Float64`: a float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices and slice bounds require integers. Both `length` and `slice` require a plain array. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
+| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor `Float32` and `Float64`: a float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices and slice bounds require integers. `slice` requires a plain array. `length` accepts a plain array or a string. `unit_at`, `code_unit_at` and `code_point_at` require a plain string and an integer. The validator trusts the bound of the index. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
 | `ResultType` | checks each store by the [rule of types](#23-types). A `slice` stores like a use of the array. A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires an array alternative and checks each argument against its item type. A `tag` requires a destination alternative with the given tag and exactly its data operands. A float operation (arithmetic, `negate`, `to_float`, the float functions but the two tests) requires a destination whose number alternative is its float type, never a wider one, because the engines round where the destination says. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values). |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never a union. |
@@ -652,3 +659,16 @@ Decided by Fable on 2026-12-20.
 - **A slice is a [value](#25-values).** The new array and the source can change independently. All indices and half-open bounds are proven. The lowering normalizes negative indices and ranges and writes tests and throws for unproven bounds.
 - **Three operations need no new IR.** The lowering assigns `array()` for `clear`. On the interpreter and JavaScript it reads `length` for `capacity` and evaluates only the argument of `reserve`.
 - The checker and lowering follow in 20b. Spreads, concatenation, callbacks, sorting, reversal, searches, string slices and reference invalidation remain separate work.
+
+### Strings
+
+Decided by Fable on 2026-12-20.
+
+- **A string is a sequence of UTF-16 code units**, as the [documentation](../documentation/values/strings.md) says: a JavaScript string on every engine. A lone surrogate is a value a string can hold. A constant never holds one, and its rule does not change: a lone surrogate comes from an operation that cuts a pair.
+- **The interpreter holds the code units.** It is the reference, not the fast engine: a text is its units (`u16`), so equality and order are those of the units, a concatenation of two halves is the pair again and a length is a count, none with a line of its own. A printed form goes to a printer that takes text and units: a new string keeps them, a writer of UTF-8 replaces each lone surrogate. The meter counts two bytes per code unit, the memory the units take, so the programs of the limits make strings of half as many units as before for the same bytes.
+- **`length` takes a plain array or a plain string.** On a string it gives the number of code units, in the range of the length of an array.
+- **Three operations read a string at an index**, beside `concatenate`: `unit_at` gives the unit as a string of one unit, `code_unit_at` as a `UInt16`, `code_point_at` the code point that starts there. They are operations and not steps of a place: the item of an array can be assigned, while a unit of a string is a new string, since the language has no character type and no assignment of a unit. `for character in text` will be a loop of the lowering that reads `code_point_at` and adds `length(character)` to its index.
+- **The index is proven**, like the index of an array: the validator trusts it, the interpreter verifies it at each operation, JavaScript writes no test. An unproven index will be a test and a `throw` written by the lowering, and `get` a test that gives `none`.
+- **An output replaces each lone surrogate with U+FFFD**: `console.log`, `console.error` and the `error:` line of an error that leaves the entry. `to_text`, a template and the printed form of a record keep the units as they are. Bun 1.4.5 and Node 26.13.1 write `EF BF BD` for a lone surrogate on both consoles, alone and inside a longer text, so JavaScript needs no helper.
+- **Nothing else changes**: the escapes of a quoted string inside a record, the comparison by code units, the constants.
+- The checker and the lowering follow in 22b, `slice` on a string in 22c. Negative indices, the methods of strings and the capacity follow separately.

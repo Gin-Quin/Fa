@@ -1,0 +1,18 @@
+-- prints: { half = "�" } 14 55357
+-- prints: true
+file "main.fa"
+entry main
+
+function main(): Void {
+	local high: String = unit_at("😀", 0)
+	local half: { half: String } = record(high)
+	local text: String = to_text(half)
+	local count: Int53 = length(text)
+	local unit: UInt16 = code_unit_at(text, 10)
+	call console.log(text, count, unit)
+	local low: String = unit_at("😀", 1)
+	local %0: String = unit_at(text, 10)
+	local joined: String = concatenate(%0, low)
+	local whole: Boolean = equal(joined, "😀")
+	call console.log(whole)
+}

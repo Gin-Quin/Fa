@@ -1,0 +1,17 @@
+const high = "😀"[0];
+const low = "😀"[1];
+const ends_high = `a${high}`;
+const last = String.fromCodePoint(ends_high.codePointAt(1));
+const last_length = last.length;
+const last_unit = last.charCodeAt(0);
+console.log(last_length, last_unit);
+const starts_low = `${low}b`;
+const first = String.fromCodePoint(starts_low.codePointAt(0));
+const first_length = first.length;
+const first_unit = first.charCodeAt(0);
+console.log(first_length, first_unit);
+const reversed = low + high;
+const reversed_length = reversed.length;
+const unpaired = String.fromCodePoint(reversed.codePointAt(0));
+const unpaired_length = unpaired.length;
+console.log(reversed_length, unpaired_length);

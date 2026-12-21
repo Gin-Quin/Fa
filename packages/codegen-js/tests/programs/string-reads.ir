@@ -1,0 +1,20 @@
+-- prints: 4 b 98 😀 😀
+file "main.fa"
+entry main
+
+function main(): Void {
+	local first: String = "ab"
+	local second: String = "😀"
+	local %0: String = concatenate(first, second)
+	local count: Int53 = length(%0)
+	local index: Int53 = 0
+	local %1: Int53 = add(index, 1)
+	local %2: String = concatenate(first, second)
+	local unit: String = unit_at(%2, %1)
+	local %3: String = concatenate(first, second)
+	local code: UInt16 = code_unit_at(%3, %1)
+	local %4: String = concatenate(first, second)
+	local character: String = code_point_at(%4, 2)
+	local %5: String = code_point_at(second, index)
+	call console.log(count, unit, code, character, %5)
+}

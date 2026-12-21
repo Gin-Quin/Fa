@@ -1,0 +1,18 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = "a😀b"
+	local index: Int53 = 1
+	local count: Int53 = length(text)
+	local constant: UInt16 = length("héllo")
+	local half: String = unit_at(text, index)
+	local first: String? = unit_at("a😀b", 0)
+	local unit: UInt16 = code_unit_at(text, 0)
+	local wide: Int53 = code_unit_at("ab", index)
+	local character: Int53 | String = code_point_at(text, index)
+	local pair: { character: String, unit: Int32 } = record("", 0)
+	pair.character = code_point_at("😀", 0)
+	pair.unit = code_unit_at(text, index)
+	call console.log(count, constant, half, first, unit, wide, character, pair)
+}

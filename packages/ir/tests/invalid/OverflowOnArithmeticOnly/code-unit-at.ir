@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local unit: UInt16 = code_unit_at("a", 0) or stop "UInt16" at 1:1
+}

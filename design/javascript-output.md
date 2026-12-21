@@ -124,6 +124,10 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `less`, `less_or_equal`, `greater`, `greater_or_equal` | `a < b`, `a <= b`, `a > b`, `a >= b` |
 | `not` | `!a` |
 | `concatenate` | `a + b` |
+| `length(text)` | `text.length`, `"héllo".length`, `(a + b).length` |
+| `unit_at(text, index)` | `text[index]` |
+| `code_unit_at(text, index)` | `text.charCodeAt(index)` |
+| `code_point_at(text, index)` | `String.fromCodePoint(text.codePointAt(index))` |
 | `to_text` or a console argument on an enumeration | `["red", "green"][color]` or `{0: "pending", 1: "active", 9: "archived"}[status]` |
 | `to_text` on other scalars and scalar unions | `String(a)`, or `a` for a string. A possible `none` first gives `a ?? "none"` |
 | `to_text` or a console argument on an array | `` `[${items.join(", ")}]` `` for integers, `` `[${names.map(item => $quote(item)).join(", ")}]` `` for strings |
@@ -227,6 +231,10 @@ function $round(value) {
 Only the square root of a `Float32` takes `Math.fround(…)`: every other result is already a value of its operand's type.
 
 **Strings compare like in the IR.** `<` on two JavaScript strings compares UTF-16 code units.
+
+**A string is a JavaScript string**, a sequence of UTF-16 code units as in the [IR](intermediate-representation.md#strings), so `length`, the reads at an index and a lone surrogate need nothing of their own. The index is proven, so a read writes no test. The text of a read is any expression, as the receiver of `.length` is: a temporary folds into it, `(first + second)[1]`.
+
+**An output writes U+FFFD for a lone surrogate** without a helper: Bun 1.4.5 and Node 26.13.1 write `EF BF BD` for it on both consoles, alone and inside a longer text, as the IR asks.
 
 **A console call writes its texts as they are.** JavaScript reads the directives `%s`, `%d` and the others in a string argument that other arguments follow: Node in the first argument, Bun in any of them. A record containing a string at any depth can also hold a `%`. So when a text that may hold a `%` is followed by another argument, the call takes one argument instead, a template that joins the arguments with one space: `` console.log(`${text} ${count}`) ``. A single argument is never read so, and the other calls keep their arguments. A call with more than 255 arguments takes one template too: Bun drops the arguments after the 255th without a word.
 
@@ -571,3 +579,12 @@ Decided by Fable on 2026-12-20.
 - **The [sharing rule](#record-sharing) applies to every written place.** It covers the array itself, an inserted value and the items of a slice, including when a temporary folds into a copy.
 
 An assignment in the IR evaluates its right side first. JavaScript resolves the destination first. When a removal and a nested destination share a root, a block holds the result until the removal has run. For example, `items[0].x = call array.take(items, 0)` writes to the item that just shifted into position zero.
+
+### Strings
+
+Decided by Fable on 2026-12-20.
+
+- **A string is a JavaScript string**, which is already a sequence of UTF-16 code units: `length` is `.length`, `unit_at` is `text[index]`, `code_unit_at` is `charCodeAt`, `code_point_at` is `String.fromCodePoint(text.codePointAt(index))`, as the [documentation](../documentation/values/strings.md) says. There is no helper.
+- **The index is proven**, so a read writes no test, as an index into an array writes none.
+- **A read takes any expression**, and `.length` too: one node of the tree, `Expression::At`, holds the text and the index as operands, so the order of evaluation and the folds are those of every other operation, and a temporary folds into the text, `(first + second)[1]`.
+- **No helper for the output.** Bun and Node write U+FFFD for a lone surrogate on both consoles and in the `error:` line, as the [IR](intermediate-representation.md#32-output) asks.

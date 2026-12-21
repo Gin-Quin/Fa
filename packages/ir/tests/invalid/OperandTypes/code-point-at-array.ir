@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<String> = array("a")
+	local character: String = code_point_at(items, 0)
+}

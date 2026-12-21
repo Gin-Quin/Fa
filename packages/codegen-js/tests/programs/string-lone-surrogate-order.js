@@ -1,0 +1,15 @@
+const high = "😀"[0];
+const low = "😀"[1];
+const again = "😁"[0];
+const below = "日" < high;
+const above = high < "ｱ";
+console.log(below, above);
+const equal_halves = high === again;
+const beyond = high > "￿";
+console.log(equal_halves, beyond);
+const prefix = high < "😀";
+const halves = high <= low;
+console.log(prefix, halves);
+const pair_below = "😀" < "ｱ";
+const emoji_above = "😀" >= low;
+console.log(pair_below, emoji_above);

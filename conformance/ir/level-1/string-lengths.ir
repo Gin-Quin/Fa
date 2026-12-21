@@ -1,0 +1,16 @@
+-- prints: 5 3 2 4 0
+-- prints: 7
+file "main.fa"
+entry main
+
+function main(): Void {
+	local accented: Int53 = length("héllo")
+	local japanese: Int53 = length("日本語")
+	local emoji: Int53 = length("😀")
+	local flag: Int53 = length("🇫🇷")
+	local empty: Int53 = length("")
+	call console.log(accented, japanese, emoji, flag, empty)
+	local text: String = concatenate("héllo", "😀")
+	local total: Int53 = length(text)
+	call console.log(total)
+}

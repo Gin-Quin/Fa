@@ -1,0 +1,24 @@
+-- prints: true true
+-- prints: true false
+-- prints: true true
+-- prints: true false
+file "main.fa"
+entry main
+
+function main(): Void {
+	local high: String = unit_at("😀", 0)
+	local low: String = unit_at("😀", 1)
+	local again: String = unit_at("😁", 0)
+	local below: Boolean = less("日", high)
+	local above: Boolean = less(high, "ｱ")
+	call console.log(below, above)
+	local equal_halves: Boolean = equal(high, again)
+	local beyond: Boolean = greater(high, "￿")
+	call console.log(equal_halves, beyond)
+	local prefix: Boolean = less(high, "😀")
+	local halves: Boolean = less_or_equal(high, low)
+	call console.log(prefix, halves)
+	local pair_below: Boolean = less("😀", "ｱ")
+	local emoji_above: Boolean = greater_or_equal("😀", low)
+	call console.log(pair_below, emoji_above)
+}

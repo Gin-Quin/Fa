@@ -703,6 +703,13 @@ pub enum BinaryOperator {
 	Greater,
 	GreaterOrEqual,
 	Concatenate,
+	/// The code unit of a string at a proven index, as a string of one unit.
+	UnitAt,
+	/// The code unit of a string at a proven index, as a number.
+	CodeUnitAt,
+	/// The code point that starts at a proven index of a string: two units for a surrogate pair,
+	/// else one.
+	CodePointAt,
 }
 
 impl BinaryOperator {

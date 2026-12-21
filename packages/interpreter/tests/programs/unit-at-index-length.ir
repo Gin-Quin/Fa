@@ -1,0 +1,9 @@
+-- exit: 70
+-- stderr: internal error: index 3 is outside a string of 3 code units (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local unit: String = unit_at("abc", 3)
+	call console.log(unit)
+}

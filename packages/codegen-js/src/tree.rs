@@ -63,15 +63,33 @@ pub enum Iteration {
 	Some(Place),
 }
 
+/// What a read of a string at an index gives.
+#[derive(Clone, Copy)]
+pub enum Read {
+	/// `text[index]`: the code unit, as a string.
+	Unit,
+	/// `text.charCodeAt(index)`: the code unit, as a number.
+	CodeUnit,
+	/// `text.codePointAt(index)`: the code point, as a number.
+	CodePoint,
+}
+
 pub enum Expression {
 	/// The payload of the failure in the current handler.
 	Caught,
-	Length(Place),
 	/// A slice owns its outer array. A later copy can still need to copy its items.
 	Slice {
 		place: Place,
 		bounds: Box<[Expression; 2]>,
 		target: Option<Type>,
+	},
+	/// `value.length`, of an array or a string.
+	Length(Box<Expression>),
+	/// A read of a string at an index.
+	At {
+		read: Read,
+		text: Box<Expression>,
+		index: Box<Expression>,
 	},
 	Iterate {
 		place: Place,
@@ -161,6 +179,8 @@ pub enum Callee {
 	FloatFunction(FloatFunction),
 	/// `Math.pow`, the power of two floats.
 	Power,
+	/// `String.fromCodePoint`, the string of a code point.
+	FromCodePoint,
 	/// `Math.fround`, the nearest binary32 value.
 	RoundToFloat32,
 }
@@ -387,7 +407,6 @@ impl Expression {
 		match self {
 			Expression::Caught
 			| Expression::Place(_)
-			| Expression::Length(_)
 			| Expression::Iterate { .. }
 			| Expression::Tag { .. }
 			| Expression::TagIdentifier(_)
@@ -401,8 +420,10 @@ impl Expression {
 			| Expression::Not(operand)
 			| Expression::Negate(operand)
 			| Expression::MemberName(_, operand)
-			| Expression::TypeOf(operand) => vec![operand],
+			| Expression::TypeOf(operand)
+			| Expression::Length(operand) => vec![operand],
 			Expression::Binary { left, right, .. } => vec![left, right],
+			Expression::At { text, index, .. } => vec![text, index],
 			Expression::Conditional {
 				condition,
 				then_value,
@@ -425,7 +446,6 @@ impl Expression {
 		match self {
 			Expression::Caught
 			| Expression::Place(_)
-			| Expression::Length(_)
 			| Expression::Iterate { .. }
 			| Expression::Tag { .. }
 			| Expression::TagIdentifier(_)
@@ -439,8 +459,10 @@ impl Expression {
 			| Expression::Not(operand)
 			| Expression::Negate(operand)
 			| Expression::MemberName(_, operand)
-			| Expression::TypeOf(operand) => vec![operand],
+			| Expression::TypeOf(operand)
+			| Expression::Length(operand) => vec![operand],
 			Expression::Binary { left, right, .. } => vec![left, right],
+			Expression::At { text, index, .. } => vec![text, index],
 			Expression::Conditional {
 				condition,
 				then_value,
@@ -462,7 +484,6 @@ impl Expression {
 	/// Every local the expression reads, each time it appears.
 	pub fn reads(&self, found: &mut Vec<LocalId>) {
 		if let Expression::Place(place)
-		| Expression::Length(place)
 		| Expression::Slice { place, .. }
 		| Expression::Iterate { place, .. }
 		| Expression::Tag { place, .. }
@@ -515,7 +536,8 @@ impl Expression {
 				| Callee::IsArray
 				| Callee::FloatFunction(_)
 				| Callee::Power
-				| Callee::RoundToFloat32 => false,
+				| Callee::RoundToFloat32
+				| Callee::FromCodePoint => false,
 				Callee::Helper { helper, .. } => helper.checks_result(),
 				_ => true,
 			},

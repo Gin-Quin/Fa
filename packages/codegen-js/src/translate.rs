@@ -8,7 +8,7 @@ use fa_ir::{
 	Location, Operand, Overflow, Place, Program, Range, Statement, Type, UnaryOperator, Value,
 };
 
-use crate::tree::{self, Expression, Helper, Iteration, Operator};
+use crate::tree::{self, Expression, Helper, Iteration, Operator, Read};
 
 pub fn module(program: &Program) -> tree::Module {
 	let entry = program.entry;
@@ -356,12 +356,7 @@ impl<'program> Translator<'program> {
 					location,
 				} => self.checked(target, Helper::Negate, vec![value], type_name, *location),
 			},
-			UnaryOperator::Length => {
-				let Expression::Place(place) = value else {
-					unreachable!("array operand")
-				};
-				Expression::Length(place)
-			}
+			UnaryOperator::Length => Expression::Length(Box::new(value)),
 			UnaryOperator::Not => value.negated(),
 			UnaryOperator::ToFloat => value,
 			UnaryOperator::FloatFunction(function) => Expression::Call {
@@ -466,6 +461,14 @@ impl<'program> Translator<'program> {
 				self.concatenates = true;
 				Operator::Concatenate
 			}
+			BinaryOperator::UnitAt => return string_at(Read::Unit, left, right),
+			BinaryOperator::CodeUnitAt => return string_at(Read::CodeUnit, left, right),
+			BinaryOperator::CodePointAt => {
+				return Expression::Call {
+					callee: tree::Callee::FromCodePoint,
+					arguments: vec![string_at(Read::CodePoint, left, right)],
+				};
+			}
 		};
 		Expression::binary(operator, left, right)
 	}
@@ -533,8 +536,8 @@ impl<'program> Translator<'program> {
 		{
 			tests.push(Expression::binary(
 				operator,
-				Expression::Length(left.clone()),
-				Expression::Length(right.clone()),
+				Expression::Length(Box::new(Expression::Place(left.clone()))),
+				Expression::Length(Box::new(Expression::Place(right.clone()))),
 			));
 			let body = Self::compare(
 				operator,
@@ -789,6 +792,15 @@ fn helper_call(helper: Helper, arguments: Vec<Expression>, explicit_bounds: bool
 			explicit_bounds,
 		},
 		arguments,
+	}
+}
+
+/// The index is proven, so JavaScript writes no test.
+fn string_at(read: Read, text: Expression, index: Expression) -> Expression {
+	Expression::At {
+		read,
+		text: Box::new(text),
+		index: Box::new(index),
 	}
 }
 

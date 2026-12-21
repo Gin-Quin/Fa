@@ -5,7 +5,7 @@ entry main
 
 function main(): Void {
 	local text: String = "x"
-	local remaining: Int8 = 25
+	local remaining: Int8 = 24
 	loop @0 {
 		local done: Boolean = equal(remaining, 0)
 		if done {

@@ -347,5 +347,7 @@ See [structural typing](/advanced/structural-typing) for how object types relate
 
 The [checker](../../design/checker.md#518-types-and-objects) records the declared field order, types, defaults and writability. A literal evaluates explicit values and spreads in source order, then supplies missing defaults. The IR builds a record in the destination order. A copy to a narrower type keeps only the destination fields.
 
+The [checker tracks field paths](../../packages/checker/src/field_facts.rs) rooted in a local or parameter. Narrowing changes the type of a read. A later assignment still uses the declared type of the field, so an optional field can receive `none` again.
+
 The [object programs](../../conformance/level-1/objects/) exercise construction, defaults, nested writes, value spreads and updates. Private members and type inheritance follow user-defined methods and type operations at level 2. Native code can construct a result in the caller's slot when this preserves evaluation order.
 :::

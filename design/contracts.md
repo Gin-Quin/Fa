@@ -79,7 +79,7 @@ An explicit `assert` remains executable in all builds. Reaching the statement af
 
 ### Identity comes before logic
 
-Level 1 tracks local values, lengths and union positions. The following path rules also describe the later work on fields, aliases and suspension.
+Level 1 tracks local values, [field paths and tuple positions](checker.md#518-types-and-objects), lengths and union alternatives within a body. The table also describes later work on references, effects and suspension.
 
 Use the [reference checker's paths and alias rules](../documentation/advanced/reference-checking.md#places-and-paths). A path identifies storage. A fact is about an observation of that storage at a particular point. For instance, the presence of `order.lines`, its length and its first element can change independently.
 
@@ -164,7 +164,7 @@ Call through the visible contract. A stored function cannot ask for more or prom
 
 ## Integration and acceptance
 
-The [level 1 plan](tasks/Implement%20language%20level%201.md) covers the single-file examples. Extend the same flow operations to fields and references in the checker. The ownership pass in the level 3 IR still decides moves, copies and destruction. Any exit effect needed for a source proof must be covered before lowering. An unknown effect costs the affected fact.
+The [level 1 tests](tasks/Implement%20language%20level%201.md) cover the single-file examples. Extend the same flow operations to field paths in signatures and writes through references. The ownership pass in the level 3 IR still decides moves, copies and destruction. Any exit effect needed for a source proof must be covered before lowering. An unknown effect costs the affected fact.
 
 | Earliest dependency | Acceptance test |
 | --- | --- |

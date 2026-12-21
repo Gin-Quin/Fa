@@ -26,6 +26,7 @@ mod named_unions;
 mod objects;
 mod ranges;
 mod scopes;
+mod slices;
 mod statements;
 mod strings;
 mod syntax;

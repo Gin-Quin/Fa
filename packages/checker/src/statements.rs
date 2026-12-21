@@ -978,7 +978,7 @@ fn assignment_read<'tree>(
 			checker.error(codes::NOT_MUTABLE, IMMUTABLE_TEXT, span);
 			return None;
 		}
-		checker.item_of(body, value, index, span)
+		checker.item_of(body, value, index, span, true)
 	})
 }
 

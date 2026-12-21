@@ -123,6 +123,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"string-code-units",
 		"string-units-rejoined",
 		"string-surrogate-halves",
+		"string-slices",
 		"string-lone-surrogate-order",
 		"string-code-points",
 		"string-cut-surrogates",

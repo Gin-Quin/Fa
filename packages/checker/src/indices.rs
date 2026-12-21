@@ -23,6 +23,16 @@ pub struct Bounds {
 }
 
 impl Bounds {
+	/// A field of a stored Range can be absent, even when every present
+	/// value would fail the check. Test it only on the present branch.
+	pub fn stored(end_allowed: bool) -> Self {
+		Self {
+			lower: Proof::Unknown,
+			upper: Proof::Unknown,
+			end_allowed,
+		}
+	}
+
 	pub fn new(body: &Body, length: Side, index: Side, end_allowed: bool) -> Self {
 		let lower = body.facts.prove(Bound {
 			left: Side::within(Interval {
@@ -101,13 +111,18 @@ impl<'tree> Checker<'tree> {
 		}
 		let span = index.span();
 		let integer = Type::Integer(self.integer());
+		let interval = length.side().interval;
+		let sum = Interval {
+			minimum: interval.minimum + bounds.minimum,
+			maximum: interval.maximum + bounds.maximum,
+		};
 		let kind = ExpressionKind::Arithmetic {
 			operator: ArithmeticOperator::Add,
 			left: Box::new(length.expression),
 			right: Box::new(index.expression.clone()),
 			overflow: Overflow::Impossible,
 		};
-		let from_end = Value::new(kind, integer, span).with(None, index.effects);
+		let from_end = Value::new(kind, integer, span).with(Some(sum), index.effects);
 		if bounds.maximum < 0 {
 			return Some(from_end);
 		}

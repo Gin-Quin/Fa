@@ -707,7 +707,7 @@ pub enum Value {
 	Is(Operand, Type),
 	Record(Vec<Operand>),
 	Array(Vec<Operand>),
-	/// Sequence, inclusive start and exclusive end. Keep three operands off the stack.
+	/// Array or string, inclusive start and exclusive end. Strings count UTF-16 units.
 	Slice(Box<[Operand; 3]>),
 	Tag(String, Option<Operand>),
 	Unary {

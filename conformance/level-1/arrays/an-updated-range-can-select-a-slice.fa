@@ -1,0 +1,19 @@
+function select = (values: Array<Integer>, span: Range): Array<Integer> throws IndexError => try values[span]
+let values = [1, 2, 3]
+mutable range = 1..2
+console.log(select(values, range) catch error => [])
+range.includesEnd = true
+console.log(select(values, range) catch error => [])
+range.end = none
+console.log(select(values, range) catch error => [])
+range.start = -4
+let invalid = values[range] catch error => {
+	console.log(error)
+	[]
+}
+console.log(invalid)
+-- prints: [2]
+-- prints: [2, 3]
+-- prints: [2, 3]
+-- prints: IndexError { index = -4, length = 3 }
+-- prints: []

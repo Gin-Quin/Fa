@@ -1,0 +1,13 @@
+file "slices.fa"
+entry %entry
+
+function %entry(): Void {
+	local items: Array<Int53> = array(1, 2, 3)
+	local %0: Int53 = add(2, 1)
+	local %1: Array<Int53> = slice(items, 1, %0)
+	local %2: Int53 = length(items)
+	local %3: Array<Int53> = slice(items, 0, %2)
+	local %4: String = "😀"
+	local %5: String = slice(%4, 0, 1)
+	call console.log(%1, %3, %5)
+}

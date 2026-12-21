@@ -80,18 +80,11 @@ impl<'tree> Checker<'tree> {
 	pub fn array_item(
 		&mut self,
 		body: &mut Body<'tree>,
-		mut array: Value,
+		array: Value,
 		id: ArrayId,
-		index: usize,
+		index: Value,
 		span: SourceSpan,
 	) -> Option<Value> {
-		if crate::syntax::range(self.tree, index).is_some() {
-			self.later(crate::syntax::later("an array slice", 1), span);
-			return None;
-		}
-		body.iterated_length(&mut array);
-		let wants = Wants::Type(Type::Integer(self.integer()));
-		let index = self.operand(body, index, wants)?;
 		let bounds = Bounds::new(body, array.side(), index.side(), false);
 		let local = if bounds.needs_length(&index) {
 			Some(body.temporary(span, Type::Integer(self.integer()))?)

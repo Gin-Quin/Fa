@@ -1,0 +1,22 @@
+mutable groups = [[1], [2], [3], [4]]
+mutable part = groups[1..=-2]
+part[0] = [9]
+groups[2] = [8]
+for row in part {
+	for item in row { item += 1 }
+}
+for row in groups {
+	for item in row { item *= 10 }
+}
+console.log(groups, part)
+console.log(groups[..], groups[1..], groups[..2], groups[-2..-1])
+console.log(groups[3..1], groups[4..], groups[..0])
+let empty: Array<Integer> = []
+console.log(empty[..])
+-- prints: [[10], [20], [80], [40]] [[10], [4]]
+-- prints: [[10], [20], [80], [40]] [[20], [80], [40]] [[10], [20]] [[80]]
+-- prints: [] [] []
+-- prints: []
+let literal: Array<Integer> = [][..]
+console.log(literal, groups[1..3][0])
+-- prints: [] [20]

@@ -990,6 +990,30 @@ impl<'run> Frame<'run, '_> {
 		Ok(Flow::Completed)
 	}
 
+	/// The lowering promises half-open, ordered bounds on the saved sequence.
+	fn slice(&self, target: &'run Type, operands: &[Operand; 3]) -> Result<Datum<'run>, i32> {
+		let [sequence, start, end] = operands;
+		let sequence = self.read(sequence)?;
+		let (length, kind, units) = match &sequence {
+			Datum::Text(text) => (text.value.len(), "a string", "code units"),
+			Datum::Record(_, items) => (items.value.len(), "an array", "items"),
+			_ => unreachable!("validated slice"),
+		};
+		let start = self.index(self.read(start)?, length, true, kind, units)?;
+		let end = self.index(self.read(end)?, length, true, kind, units)?;
+		if start > end {
+			return Err(self.internal_error(format_args!("slice start {start} exceeds end {end}")));
+		}
+		match sequence {
+			Datum::Text(text) => self.text(end - start, || text.value[start..end].to_vec()),
+			Datum::Record(shape, items) => {
+				let slice = self.record(shape, items.value[start..end].iter().cloned().map(Ok))?;
+				self.project(slice, target)
+			}
+			_ => unreachable!("validated slice"),
+		}
+	}
+
 	fn evaluate(&self, target: &'run Type, value: &Value) -> Result<Datum<'run>, i32> {
 		use BinaryOperator::*;
 		use Datum::*;
@@ -1000,25 +1024,7 @@ impl<'run> Frame<'run, '_> {
 				Boolean(Some(self.read(operand)?.kind()) == member.kind())
 			}
 			Value::Use(operand) => self.read_as(operand, target)?,
-			Value::Slice(operands) => {
-				let [sequence, start, end] = operands.as_ref();
-				match self.read(sequence)? {
-					Record(shape, items) => {
-						let length = items.value.len();
-						let start = self.array_index(start, length, true)?;
-						let end = self.array_index(end, length, true)?;
-						if start > end {
-							return Err(self.internal_error(format_args!(
-								"slice start {start} exceeds end {end}"
-							)));
-						}
-						let slice =
-							self.record(shape, items.value[start..end].iter().cloned().map(Ok))?;
-						self.project(slice, target)?
-					}
-					_ => unreachable!("validated slice"),
-				}
-			}
+			Value::Slice(operands) => self.slice(target, operands)?,
 			Value::Array(_) | Value::Record(_) | Value::Tag(..) => {
 				let (shape, operands) = value.constructor(target).expect("validated constructor");
 				self.record(

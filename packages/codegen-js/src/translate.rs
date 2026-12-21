@@ -444,6 +444,13 @@ impl<'program> Translator<'program> {
 			}
 			Value::Slice(operands) => {
 				let [sequence, start, end] = operands.as_ref();
+				if *self.value_type(sequence) == Type::String {
+					return Expression::StringSlice(Box::new([
+						self.operand(sequence),
+						self.index(start),
+						self.index(end),
+					]));
+				}
 				let Operand::Place(place) = sequence else {
 					unreachable!("array operand")
 				};

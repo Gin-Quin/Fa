@@ -241,9 +241,9 @@ impl Validator<'_, '_> {
 				self.index(start, Rule::OperandTypes);
 				self.index(end, Rule::OperandTypes);
 				match given {
-					Some(Type::Array(_)) | None => given,
+					Some(Type::Array(_) | Type::String) | None => given,
 					Some(_) => {
-						self.report(Rule::OperandTypes, "slice requires an array");
+						self.report(Rule::OperandTypes, "slice requires an array or string");
 						None
 					}
 				}

@@ -422,6 +422,13 @@ impl<'program> Printer<'program> {
 				let path = self.path(place, *start);
 				(format!("{base}?.{}", path.trim_start_matches('.')), PRIMARY)
 			}
+			Expression::StringSlice(operands) => {
+				let [text, start, end] = operands.as_ref();
+				let text = self.expression(text, PRIMARY);
+				let start = self.expression(start, CONDITIONAL);
+				let end = self.expression(end, CONDITIONAL);
+				(format!("{text}.slice({start}, {end})"), PRIMARY)
+			}
 			Expression::Slice {
 				place,
 				bounds,

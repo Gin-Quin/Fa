@@ -1,0 +1,25 @@
+function cut = (text: String, span: Range): String throws IndexError => try text[span]
+function show = (text: String, span: Range) => {
+	let result = cut(text, span) catch error => {
+		console.log(error)
+		"missing"
+	}
+	console.log("[{result}]")
+}
+show("A😀B", 1..=-2)
+show("A😀B", -3..3)
+show("A😀B", ..=4)
+show("A😀B", -5..)
+show("A😀B", 4..0)
+show("", ..)
+show("", ..=0)
+-- prints: [😀]
+-- prints: [😀]
+-- prints: IndexError { index = 4, length = 4 }
+-- prints: [missing]
+-- prints: IndexError { index = -5, length = 4 }
+-- prints: [missing]
+-- prints: []
+-- prints: []
+-- prints: IndexError { index = 0, length = 0 }
+-- prints: [missing]

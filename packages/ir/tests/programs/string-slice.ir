@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = "😀"
+	local prefix: String = slice(text, 0, 1)
+	local suffix: String? = slice("😀", 1, 2)
+	local all: Int53 | String = slice(text, 0, 2)
+	call console.log(prefix, suffix, all)
+}

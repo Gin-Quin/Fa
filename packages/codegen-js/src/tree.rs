@@ -86,6 +86,8 @@ pub enum Expression {
 		bounds: Box<[Expression; 2]>,
 		target: Option<Type>,
 	},
+	/// A string can also be sliced directly from a literal.
+	StringSlice(Box<[Expression; 3]>),
 	/// `value.length`, of an array or a string.
 	Length(Box<Expression>),
 	/// A read of a string at an index.
@@ -476,6 +478,7 @@ impl Expression {
 			} => vec![condition, then_value, else_value],
 			Expression::Object(_, fields) => fields.iter().collect(),
 			Expression::Slice { bounds, .. } => bounds.iter().collect(),
+			Expression::StringSlice(operands) => operands.iter().collect(),
 			Expression::Call { arguments, .. } => arguments.iter().collect(),
 			Expression::Template(parts) => parts
 				.iter()
@@ -517,6 +520,7 @@ impl Expression {
 			} => vec![condition, then_value, else_value],
 			Expression::Object(_, fields) => fields.iter_mut().collect(),
 			Expression::Slice { bounds, .. } => bounds.iter_mut().collect(),
+			Expression::StringSlice(operands) => operands.iter_mut().collect(),
 			Expression::Call { arguments, .. } => arguments.iter_mut().collect(),
 			Expression::Template(parts) => parts
 				.iter_mut()

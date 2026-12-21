@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local maybe: String? = "Fa"
+	local text: String = slice(maybe, 0, 1)
+}

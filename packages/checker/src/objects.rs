@@ -623,6 +623,14 @@ impl<'tree> Checker<'tree> {
 	) -> Option<FieldPath> {
 		match &mut expression.kind {
 			ExpressionKind::Local(_) => Some(Vec::new()),
+			ExpressionKind::Slice(_) | ExpressionKind::Do(_) if writing => {
+				self.error(
+					codes::NOT_MUTABLE,
+					"This expression gives a copy, which cannot be assigned",
+					expression.span,
+				);
+				None
+			}
 			ExpressionKind::Length(_) => {
 				self.error(
 					codes::COMPUTED_PROPERTY,
@@ -840,7 +848,7 @@ impl<'tree> Checker<'tree> {
 			},
 			Step::Item { index, node } => {
 				let span = SourceSpan::new(value.span().start, self.span(node).end);
-				self.item_of(body, value, index, span)
+				self.item_of(body, value, index, span, false)
 			}
 		}
 	}

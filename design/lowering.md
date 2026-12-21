@@ -123,6 +123,8 @@ A narrowed scalar operand goes through a local of its type. A narrowed object, t
 
 **Empty arrays.** The IR requires an item type with values. A store supplies its destination type, including a temporary for an operand whose item type the join supplied. For example, both rows of `[[1], []]` use `Array<Int53>` on JavaScript. An empty array without a destination, as in `[].length` or an equality, uses `Array<None>` in the IR. No element can be observed there.
 
+**[Array and string slices](../packages/lowering/tests/programs/slices.ir).** The checker supplies the saved source and two ordered, half-open endpoints. The lowering emits one `slice` for both sequence types. Assignment, argument passing and return use the same value semantics as other arrays and strings.
+
 **[String indexing](../packages/lowering/tests/programs/string_units.ir).** A successful read uses `unit_at` for `[]` and `get`, or `code_unit_at` for the integer value of a unit. The ordinary conditional and error paths supplied by the checker keep the read out of a failed access.
 
 **[String iteration](../packages/lowering/tests/programs/for_string.ir).** A `for` reads `length` from the saved text before the loop. Each round reads `code_point_at(text, index)` once. Both a `continue` and the end of the body add the length of that code point to the index. An unnamed binding still holds the point for the increment.

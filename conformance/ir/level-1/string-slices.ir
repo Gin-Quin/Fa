@@ -1,0 +1,20 @@
+-- prints: � � 😀 true
+-- prints: Fa 0 Fa
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = "a😀b"
+	local start: UInt8 = 1
+	local upper: String = slice(text, start, 2)
+	local lower: String = slice("a😀b", 2, 3)
+	local complete: String = concatenate(upper, lower)
+	local middle: String = slice(text, 1, 3)
+	local same: Boolean = equal(complete, middle)
+	call console.log(upper, lower, complete, same)
+	local box: { text: String } = record("Fa")
+	local empty: String = slice(box.text, 2, 2)
+	local count: Int53 = length(empty)
+	local full: String? = slice(box.text, 0, 2)
+	call console.log(box.text, count, full)
+}

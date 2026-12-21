@@ -1,0 +1,16 @@
+let text = "A😀B"
+let first = text[1..2]
+let second = text[-2..=-2]
+console.log(first.length, second.length, first, second, first + second == "😀")
+console.log(text[..], text[1..-1], text[..=-2], text[-3..])
+console.log(text[4..] == "", text[3..1] == "", ""[..] == "")
+-- prints: 1 1 � � true
+-- prints: A😀B 😀 A😀 😀B
+-- prints: true true true
+function maybe = (value: String?) => {
+	if value is not none {
+		console.log(value[..])
+	}
+}
+maybe("a😀")
+-- prints: a😀

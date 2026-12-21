@@ -87,6 +87,7 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `fields.rs` | Structural flag types, key sets, union, difference, membership and the range proof for conversion. |
 | `enumerations.rs` | Enumeration declarations, member lookup and the range proof for an explicit integer conversion. |
 | `named_unions.rs` | Named union declarations, member lookup, construction forms, the value a pattern binds and selection of object data. |
+| `slices.rs` | Shared half-open bounds of array and string slices. |
 | `strings.rs` | UTF-16 lengths of literals and templates, code point and code unit reads. |
 | `arrays.rs` | List literals, the length of an array and the two bounds of an index. |
 | `testing.rs` | Declarations of a test file, namespace groups, names and the initial state of each test. |
@@ -1224,6 +1225,10 @@ A string loop holds the original text once, even when the body assigns another s
 The first name binds the indexed place. Writes require a mutable source with no readonly field along the path. Writing an item through its index invalidates any facts about a binding that may name that item. Each loop protects the collection and its ancestors against replacement, including through an outer loop binding. Distinct fields and distinct constant indices are disjoint. Potentially equal indices overlap. Effects through other reference aliases and functions follow at level 3.
 
 **Checking an index (18b3, 2026-12-21).** The original integer must be at least the negated length and strictly below the length. An empty array has no valid item. [Bounds](../packages/checker/src/indices.rs) compares only the endpoints the facts leave uncertain. A known miss gives `CL060`, an uncertain miss needs `try` or `catch` (`E-ERR-3`). [The error](../conformance/level-1/arrays/checked-indices.fa) retains the original index, including its sign, and the length. `get` returns the item or `none` for the same bounds, including a known miss.
+
+**[Slices](../documentation/values/ranges.md#slicing-with-a-range).** A slice reads the source, then the start and end in order, before checking either bound. It keeps any value that another operand could change. A missing start means zero. A missing end means the length, even when a stored range still has `includesEnd` set. A written range keeps the endpoint facts. A stored range needs a handler or `try` because its fields can change.
+
+The two endpoints use the index checks below. A start or exclusive end may also equal the length. An inclusive end must fit as an item index before adding one. When the normalized end precedes the start, the slice uses the start for both bounds. A string counts UTF-16 code units. An array slice is a copy, including all nested items. A slice cannot be the target of an assignment.
 
 **Counting from the end.** On a successful read or write, a negative index becomes `length + index`. A mixed interval needs a sign test. The opposite signs make overflow impossible. The checker holds an expression used by more than one test. For [nested assignments](../conformance/level-1/arrays/checked-writes.fa) each length and index is fixed on the way down, before evaluating the right operand or changing the destination.
 

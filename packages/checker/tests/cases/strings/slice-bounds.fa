@@ -1,0 +1,8 @@
+let text = "ab"
+console.log(text[0..2], text[..=1], text[-2..=0])
+console.log(text[0..=2]) -- error: CL060
+console.log(text[-3..1]) -- error: CL060
+console.log(text[..-3]) -- error: CL060
+console.log(""[..=0]) -- error: CL060
+console.log("😀"[..1][0])
+console.log("😀"[..1][1]) -- error: CL060

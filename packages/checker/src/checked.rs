@@ -915,6 +915,8 @@ pub enum ExpressionKind {
 	Object(Vec<ObjectPart>),
 	Array(Vec<Expression>),
 	Length(Box<Expression>),
+	/// The sequence and two ordered, half-open bounds in 0..=length.
+	Slice(Box<[Expression; 3]>),
 	/// A UTF-16 read at an index proven in bounds.
 	ReadString {
 		text: Box<Expression>,

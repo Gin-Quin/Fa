@@ -1,0 +1,8 @@
+-- exit: 70
+-- stderr: internal error: slice start 2 exceeds end 1 (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = slice("😀", 2, 1)
+}

@@ -1,0 +1,13 @@
+const text = "a😀b";
+const start = 1;
+const upper = text.slice(start, 2);
+const lower = "a😀b".slice(2, 3);
+const complete = upper + lower;
+const middle = text.slice(1, 3);
+const same = complete === middle;
+console.log(`${upper} ${lower} ${complete} ${same}`);
+const box = {text: "Fa"};
+const empty = box.text.slice(2, 2);
+const count = empty.length;
+const full = box.text.slice(0, 2);
+console.log(`${box.text} ${count} ${full ?? "none"}`);

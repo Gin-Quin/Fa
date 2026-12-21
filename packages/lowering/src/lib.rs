@@ -754,6 +754,7 @@ impl Builder<'_> {
 			None => Value::Use(Operand::Constant(Constant::None)),
 			Local(local) => return self.read(*local, expression.value_type, destination),
 			InRange { item, range } => self.in_range(item, range),
+			Slice(operands) => self.slice(operands),
 			ReadString {
 				text,
 				index,
@@ -872,6 +873,15 @@ impl Builder<'_> {
 			_ => Value::Use(self.operand(operand)),
 		};
 		self.write(destination.stored(), value_type, value)
+	}
+
+	fn slice(&mut self, operands: &[Expression; 3]) -> Value {
+		let [sequence, start, end] = operands;
+		Value::Slice(Box::new([
+			self.before(sequence, [start, end]),
+			self.before(start, [end]),
+			self.operand(end),
+		]))
 	}
 
 	fn arithmetic(

@@ -1,0 +1,22 @@
+let data = [1, 2, 3]
+let part = data[-3..=-2]
+console.log(part[1])
+console.log(part[2]) -- error: CL060
+console.log(data[4..]) -- error: CL060
+console.log(data[-4..]) -- error: CL060
+console.log(data[..4]) -- error: CL060
+console.log(data[..=3]) -- error: CL060
+console.log(data[1..=0][0]) -- error: CL060
+function read = (items: Array<Integer>, bound: Integer) => {
+	console.log(items[bound..]) -- error: E-ERR-3
+	console.log(items[..bound]) -- error: E-ERR-3
+	if 0 <= bound and bound <= items.length {
+		console.log(items[..bound], items[bound..])
+	}
+	if 0 <= bound and bound < items.length {
+		console.log(items[..=bound])
+	}
+}
+mutable numbers = [1, 2, 3]
+numbers[1..] = [5, 6] -- error: E-DECL-3
+numbers[..][0] = 5 -- error: E-DECL-3

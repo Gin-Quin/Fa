@@ -1,0 +1,40 @@
+function build = (): Array<Integer> => {
+	console.log("source")
+	[1, 2, 3, 4]
+}
+function endpoint = (value: Integer): Integer => {
+	console.log(value)
+	value
+}
+console.log(build()[endpoint(1)..endpoint(-1)] catch error => [])
+console.log(build()[endpoint(-5)..endpoint(1)] catch error => {
+	console.log(error)
+	[]
+})
+mutable values = [10, 20, 30]
+mutable left = 1
+let result = values[left..(do {
+	values = []
+	left = 0
+	3
+})]
+console.log(result, values, left)
+-- prints: source
+-- prints: 1
+-- prints: -1
+-- prints: [2, 3]
+-- prints: source
+-- prints: -5
+-- prints: 1
+-- prints: IndexError { index = -5, length = 4 }
+-- prints: []
+-- prints: [20, 30] [] 0
+mutable numbers = [10, 20, 30]
+let stored = numbers[do {
+	numbers = []
+	console.log("range")
+	1..
+}] catch error => []
+console.log(stored, numbers)
+-- prints: range
+-- prints: [20, 30] []

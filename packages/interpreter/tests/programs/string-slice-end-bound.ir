@@ -1,0 +1,8 @@
+-- exit: 70
+-- stderr: internal error: index 3 is outside a string of 2 code units (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = slice("😀", 0, 3)
+}

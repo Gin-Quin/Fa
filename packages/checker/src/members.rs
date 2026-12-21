@@ -5,7 +5,7 @@
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::{Checker, conversion_type};
-use crate::checked::{ExpressionKind, FloatFunction, IntegerBase, Type};
+use crate::checked::{ExpressionKind, FloatFunction, IntegerBase, TemplatePart, Type};
 use crate::codes;
 use crate::scopes::Body;
 use crate::syntax::{self, Later, View, later};
@@ -86,6 +86,24 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let (&member, receiver) = operands.split_last()?;
+		if let View::Name(name) = syntax::view(self.tree, member)
+			&& self.text(name) == "toString"
+		{
+			let end = self.span(*receiver.last()?).end;
+			let value = self.access(body, receiver, SourceSpan::new(span.start, end))?;
+			self.arguments(body, arguments, &[], None);
+			self.argument_count("toString", span, arguments, std::iter::empty())?;
+			if value.value_type() == Type::Void {
+				self.error(
+					codes::INTERPOLATE_VOID,
+					"This expression gives no value to print",
+					value.span(),
+				);
+				return None;
+			}
+			let kind = ExpressionKind::Template(vec![TemplatePart::Expression(value.expression)]);
+			return Some(Value::new(kind, Type::String, span).with(None, value.effects));
+		}
 		let receiver = self.receiver(body, receiver, span);
 		// The arguments are checked for their own errors, even when the method is refused.
 		self.arguments(body, arguments, &[], None);
@@ -203,9 +221,7 @@ fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember>
 	Some(match (receiver, of_type) {
 		(Type::Array(_), false) if name == "length" => BuiltinMember::Length,
 		(float, false) if float.is_float() => match name {
-			"clamp" | "toString" => {
-				BuiltinMember::Later(Some(later("`clamp()` or `toString()` on a float", 1)))
-			}
+			"clamp" => BuiltinMember::Later(Some(later("`clamp()` on a float", 1))),
 			_ => {
 				let (_, function) = FLOAT_METHODS.iter().find(|(method, _)| *method == name)?;
 				BuiltinMember::Method(*function)

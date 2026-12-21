@@ -1,0 +1,8 @@
+-- From T-ERR-25 and its neighbours.
+type E = Errors { A }
+function always = (e: E): Boolean => e is Error -- warning: W-ERR-4
+function never = (e: E): Boolean => e is not Error -- error: E-CMP-7
+function mixed = (value: E | Integer): Boolean => value is Error
+function impossible = (value: String): Boolean => value is Error -- error: E-CMP-7
+function hidden = (error: Error): Integer => error.index -- error: E-NAR-1
+let bad: Error = { index = 0, length = 0 } -- error: E-TYPE-1

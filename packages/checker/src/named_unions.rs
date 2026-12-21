@@ -106,6 +106,7 @@ impl Checker<'_> {
 	pub fn constructor_type(&mut self, index: usize) -> Option<Type> {
 		let value_type = self.written_type(index, false)?;
 		if let Type::Tagged(id) = value_type
+			&& !self.types.tagged(id).union_name.is_empty()
 			&& !matches!(syntax::view(self.tree, index), View::Access(_))
 		{
 			return self.wrong_form(id, self.span(index));

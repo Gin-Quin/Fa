@@ -388,7 +388,7 @@ impl Datum<'_> {
 			unreachable!()
 		};
 		if let Type::Tagged(member) = shape {
-			output.write_str(&member.tag)?;
+			output.write_str(fa_ir::tag_label(&member.tag))?;
 			return match record.value.first() {
 				None => Ok(()),
 				Some(data) if data.kind() == Kind::Object => {

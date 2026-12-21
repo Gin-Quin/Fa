@@ -60,6 +60,7 @@ pub enum View<'tree> {
 	String(&'tree str),
 	/// `none`.
 	None,
+	ErrorType,
 	Template(&'tree [StringPart]),
 	Name(Name),
 	ImplicitMember(Name),
@@ -259,6 +260,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		Node::Boolean(value) => View::Boolean(*value),
 		Node::StringLiteral(text) => View::String(text),
 		Node::None => View::None,
+		Node::Error => View::ErrorType,
 		Node::Optional { value } => View::Optional(*value),
 		Node::Union { operands } => View::Union(operands),
 		Node::Is {
@@ -881,7 +883,6 @@ fn later_construct(node: &Node) -> Later {
 		Node::Try { .. } => later("`try`", 1),
 		Node::Throw { .. } => later("`throw`", 1),
 		Node::Catch { .. } => later("`catch`", 1),
-		Node::Error => later("`error`", 1),
 		Node::ContractClause { .. } => later(CONTRACT_CLAUSE, 1),
 		Node::Predicate { .. } => later("an exported predicate", 2),
 		Node::Throws { .. } => later("`throws`", 1),
@@ -997,6 +998,7 @@ pub fn pattern(tree: &TypedSyntaxTree, index: usize) -> Pattern {
 		Node::Identifier { .. }
 		| Node::GenericApplication { .. }
 		| Node::Optional { .. }
+		| Node::Error
 		| Node::Members { .. } => Pattern::Type,
 		Node::Access { .. } => Pattern::Later(later("a member pattern", 1)),
 		_ => Pattern::Later(later("this pattern", 1)),

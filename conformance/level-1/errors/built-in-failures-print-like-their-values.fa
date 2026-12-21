@@ -1,0 +1,8 @@
+function fail = () throws IndexError => {
+	throw IndexError { index = 3, length = 1 }
+}
+fail() catch error => console.log(error.index, error.length)
+-- prints: 3 1
+try fail()
+-- exit: 1
+-- stderr: error: IndexError { index = 3, length = 1 }

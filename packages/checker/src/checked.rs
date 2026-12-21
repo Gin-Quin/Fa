@@ -195,6 +195,14 @@ pub struct Tagged {
 
 impl Tagged {
 	pub fn tag(&self) -> String {
+		if self.union_name.is_empty() {
+			return self.name.clone();
+		}
+		self.ir_tag()
+	}
+
+	/// A leading dot identifies a member of the root namespace.
+	pub fn ir_tag(&self) -> String {
 		format!("{}.{}", self.union_name, self.name)
 	}
 }
@@ -242,6 +250,7 @@ impl Field {
 pub struct Types {
 	enumerations: Vec<Enumeration>,
 	tagged: Vec<Tagged>,
+	pub(crate) all_errors: Option<Type>,
 	literals: Vec<String>,
 	unions: Vec<Vec<Type>>,
 	objects: Vec<Vec<Field>>,
@@ -394,6 +403,20 @@ impl Types {
 		union
 	}
 
+	pub(crate) fn builtin_error(&self, name: &str) -> Option<TaggedId> {
+		self.tagged
+			.iter()
+			.position(|member| {
+				member.is_error
+					&& if member.union_name.is_empty() {
+						member.name == name
+					} else {
+						member.union_name == name
+					}
+			})
+			.map(|position| TaggedId(position as u32))
+	}
+
 	pub fn tagged(&self, id: TaggedId) -> &Tagged {
 		&self.tagged[id.0 as usize]
 	}
@@ -412,7 +435,8 @@ impl Types {
 			return None;
 		};
 		let member = self.tagged(first);
-		(self.members(&member.union) == members).then_some(&member.union_name)
+		(!member.union_name.is_empty() && self.members(&member.union) == members)
+			.then_some(&member.union_name)
 	}
 
 	pub(crate) fn add_enumeration(&mut self, enumeration: Enumeration) -> Type {

@@ -44,6 +44,9 @@ fn number(text: &str) -> bool {
 }
 
 pub(crate) fn is_tag(text: &str) -> bool {
+	if let Some(member) = text.strip_prefix('.') {
+		return identifier(member) && !is_reserved(member);
+	}
 	text.contains('.')
 		&& text
 			.split('.')

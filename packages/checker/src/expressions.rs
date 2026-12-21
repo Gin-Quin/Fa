@@ -31,6 +31,9 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn type_name(&self, value_type: Type) -> String {
+		if self.types.all_errors == Some(value_type) {
+			return "Error".to_owned();
+		}
 		match value_type {
 			Type::Integer(integer) => integer.name(self.target),
 			Type::Enumeration(id) => self.types.enumeration(id).name.clone(),
@@ -473,6 +476,7 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			View::Later(later, _) => later,
+			View::ErrorType => later("a type used as a value", 2),
 			View::Optional(_) => later("an optional type used as a value", 1),
 			View::Union(_) => later("a union", 1),
 			View::Function { .. } => later("a function declared inside a block", 2),
@@ -659,6 +663,11 @@ impl<'tree> Checker<'tree> {
 	fn name(&mut self, body: &mut Body<'tree>, name: Name, span: SourceSpan) -> Option<Value> {
 		let text = self.text(name);
 		let Some(local) = body.lookup(text) else {
+			if let Some(id) = self.builtin_error(text)
+				&& self.types.tagged(id).union_name.is_empty()
+			{
+				return self.bare_member(id, span);
+			}
 			if self.function_named(text).is_some() {
 				self.later(later("a function used as a value", 2), span);
 			} else if self.declared_type(text).is_some() {

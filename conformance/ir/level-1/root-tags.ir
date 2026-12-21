@@ -1,0 +1,15 @@
+-- prints: Read { index = -1 } User.Read 1
+-- prints: Read { index = 2 } false
+file "main.fa"
+entry main
+
+function main(): Void {
+	local data: { index: Int53 } = record(-1)
+	local value: .Read({ index: Int53 }) | User.Read = tag(.Read, data)
+	local other: User.Read = tag(User.Read)
+	local size: Int53 = 1
+	call console.log(value, other, size)
+	value[.Read].index = 2
+	local same: Boolean = is(value, User.Read)
+	call console.log(value, same)
+}

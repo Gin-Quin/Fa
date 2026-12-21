@@ -4,14 +4,80 @@
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, LocalId, Type};
+use crate::checked::{ExpressionKind, Field, LocalId, TaggedId, Type};
 use crate::codes;
 use crate::facts::Facts;
 use crate::scopes::{Body, Cover, LocalKind, gather};
 use crate::statements;
 use crate::values::{BlockValue, Effects, Value, Wants, Way};
 
+/// The declared name and the fields of the single member, in display order.
+const BUILTINS: &[(&str, &[&str])] = &[
+	("IndexError", &["index", "length"]),
+	("CapacityError", &[]),
+	("KeyNotFound", &["key"]),
+	("DivisionByZero", &[]),
+	("ArithmeticError", &["message"]),
+	("ParseError", &["input", "message"]),
+	("Utf8Error", &["position"]),
+	("Cancelled", &[]),
+];
+
 impl<'tree> Checker<'tree> {
+	/// The prelude uses the same nominal alternatives and ordinary object data as `Errors`.
+	pub fn builtin_error(&mut self, name: &str) -> Option<TaggedId> {
+		let (_, names) = BUILTINS.iter().find(|(builtin, _)| *builtin == name)?;
+		if let Some(id) = self.types.builtin_error(name) {
+			return Some(id);
+		}
+		let data = if names.is_empty() {
+			None
+		} else {
+			let fields = names
+				.iter()
+				.map(|&field| {
+					let value_type = match field {
+						"index" | "length" | "position" => Type::Integer(self.integer()),
+						_ => Type::String,
+					};
+					Field::new(field.to_owned(), value_type)
+				})
+				.collect();
+			Some(Type::Object(self.types.add_object(fields)))
+		};
+		let (qualifier, member) = if name == "CapacityError" {
+			(name, "InlineFull")
+		} else {
+			("", name)
+		};
+		let Type::Tagged(id) =
+			self.types
+				.add_named_union(qualifier, vec![(member.to_owned(), data)], true)
+		else {
+			unreachable!("one error member")
+		};
+		Some(id)
+	}
+
+	/// In a single compilation unit `Error` is the union of all its error members.
+	pub fn error_type(&mut self, span: SourceSpan) -> Option<Type> {
+		if let Some(errors) = self.types.all_errors {
+			return Some(errors);
+		}
+		let mut errors = Vec::new();
+		for &(name, _) in BUILTINS {
+			errors.push(Type::Tagged(self.builtin_error(name)?));
+		}
+		for position in 0..self.declared_types.len() {
+			if self.declared_errors_at(position) {
+				errors.push(self.resolved(position, span)?);
+			}
+		}
+		let errors = self.types.union(errors);
+		self.types.all_errors = Some(errors);
+		Some(errors)
+	}
+
 	/// The type written after `throws`: errors only.
 	pub fn declared_errors(&mut self, index: usize) -> Option<Type> {
 		let errors = self.written_type(index, false)?;

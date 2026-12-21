@@ -73,6 +73,17 @@ impl<'tree> Checker<'tree> {
 			.position(|declared| self.text(declared.name) == text)
 	}
 
+	/// All declarations have been registered before signatures and bodies are checked.
+	pub fn declared_errors_at(&self, position: usize) -> bool {
+		matches!(
+			syntax::view(self.tree, self.declared_types[position].value),
+			View::NamedUnion {
+				are_errors: true,
+				..
+			}
+		)
+	}
+
 	/// The type that a declared type names. A type met again while it is resolved holds itself.
 	/// A chain of names nests like code.
 	pub fn resolved(&mut self, position: usize, span: SourceSpan) -> Option<Type> {
@@ -646,7 +657,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// A local can shadow the name of a type in a qualified member.
-	pub fn type_qualifier(&self, body: &Body, index: usize) -> Option<usize> {
+	pub fn type_qualifier(&mut self, body: &Body, index: usize) -> Option<Type> {
 		let View::Name(name) = syntax::view(self.tree, index) else {
 			return None;
 		};
@@ -654,7 +665,11 @@ impl<'tree> Checker<'tree> {
 		if body.lookup(text).is_some() {
 			return None;
 		}
-		self.declared_type(text)
+		if text == "CapacityError" {
+			return self.builtin_error(text).map(Type::Tagged);
+		}
+		let position = self.declared_type(text)?;
+		self.resolved(position, name.span())
 	}
 
 	/// `a.b.c` starts with a value or a qualified member. Each step after the first
@@ -668,11 +683,10 @@ impl<'tree> Checker<'tree> {
 		let (&first, names) = operands.split_first()?;
 		self.nested(span, names.len().saturating_sub(1), |checker| {
 			let (value, names) = if let Some((&member, rest)) = names.split_first()
-				&& let Some(position) = checker.type_qualifier(body, first)
+				&& let Some(qualifier) = checker.type_qualifier(body, first)
 				&& let View::Name(name) = syntax::view(checker.tree, member)
 			{
 				let member_span = SourceSpan::new(span.start, name.span().end);
-				let qualifier = checker.resolved(position, span)?;
 				let value = match qualifier {
 					Type::Enumeration(id) => checker.enumeration_member(id, name, member_span)?,
 					_ => {

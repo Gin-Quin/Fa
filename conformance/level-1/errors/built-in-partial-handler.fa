@@ -1,0 +1,12 @@
+function find = (index: Integer): Integer throws DivisionByZero | IndexError => {
+	if index == 0 { throw DivisionByZero }
+	throw IndexError { index, length = 0 }
+}
+function recover = (index: Integer): Integer throws DivisionByZero => {
+	find(index) catch error => when error is {
+		IndexError as bad => bad.index
+		else => throw error
+	}
+}
+console.log(recover(2) catch error => -1, recover(0) catch error => -1)
+-- prints: 2 -1

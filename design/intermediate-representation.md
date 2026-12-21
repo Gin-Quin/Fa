@@ -257,7 +257,7 @@ A record prints the fields of the operand type in their declared order as `{ x =
 
 An array prints its items as fields between brackets, separated by `, `, as in `[]`, `[1, 2, 3]` or `["Ada", "Grace"]`. This form also applies inside another value.
 
-A tagged value prints its full tag everywhere. Object data follows a space, as in `Shape.Circle { radius = 1.5 }`. Other data prints as a field in parentheses, as in `Shape.Labelled("north")`, `Id.User(12)` and `Shape.Pair((1, "one"))`. A member without data prints just `Shape.Point`.
+A tagged value prints its full tag everywhere, omitting the leading dot of a root member. Object data follows a space, as in `Shape.Circle { radius = 1.5 }`. Other data prints as a field in parentheses, as in `Shape.Labelled("north")`, `Id.User(12)` and `Shape.Pair((1, "one"))`. A member without data prints just `Shape.Point`.
 
 For a float, `to_text` and both console calls give JavaScript's `String(value)`. Both zeros print as `0`. Other finite values use the shortest digits that read back as the same value, choosing the closest decimal and breaking ties toward the even last digit. A magnitude from 10⁻⁶ inclusive to 10²¹ exclusive prints in decimal without a trailing `.0` (`2`, `0.30000000000000004`). Other magnitudes use a signed exponent (`1.5e-7`, `1e+21`). The remaining values print as `NaN`, `Infinity` and `-Infinity`.
 
@@ -333,7 +333,7 @@ exponent   = "e" [ "+" | "-" ] number
 type       = alternative { "|" alternative }
 alternative = ( named_type | enumeration | array_type | record_type | tuple_type | tagged ) { "?" }
 tagged     = tag [ "(" type ")" ]
-tag        = identifier "." identifier { "." identifier }
+tag        = "." identifier | identifier "." identifier { "." identifier }
 enumeration = "Enum" "{" [ identifier { "," identifier } | pinned { "," pinned } ] "}"
 pinned     = identifier "=" integer
 array_type = "Array" "<" type ">"
@@ -621,6 +621,7 @@ Decided by Fable on 2026-12-20.
 
 Decided by Fable on 2026-12-20.
 
+- **A root member has no qualifier.** Its leading dot distinguishes it from a local in the text, as in `tag(.IndexError, data)` and `error[.IndexError].index`. The dot stays in the identity of the tag. `tag_label` omits it for display.
 - **A member is a type in the tree.** `Type::Tagged` holds the full tag and optional data, written in parentheses. The lowering gives each tag one definition. The validator checks each occurrence locally.
 - **A named union uses the existing alternatives.** `Kind::Tagged` carries the tag, so sorting, matching, narrowing, equality and `is` use the ordinary union rules. Combining two named unions flattens both. A single member such as `UserId.User(Int53)` stands alone.
 - **The data occupies one field when present.** The constructor selects its layout by tag. The path names that same slot by tag and can assign below it. A tagged value and its data remain distinct at every store.
@@ -638,7 +639,7 @@ Decided by Fable on 2026-12-20.
 - **A failure goes to the innermost handler, else it leaves the function.** One rule for `throw` and for a call of a function that fails: its error must go into the `error` of the innermost `do` whose first block holds the statement, or else into the error type of the function. A call carries no mark: `try` is what the checker asks of a call that fails, not a notion of the IR. A handler does not choose among errors: it tests the error and throws the rest again.
 - **The entry may fail.** An error that leaves it ends the program with `error: ` and the text of `to_text`, then the status 1. A stop and an internal error are not errors: no handler catches them.
 - **The interpreter verifies the error as any store**, at the handler and at the exit of a function. Neither the validator nor JavaScript can see a broken proof there.
-- **What is left**: operations that throw (division, index) arrive with row 16, the built-in `Error` type and function types with `throws` later.
+- **The source checker** supplies error members, including [prelude errors](checker.md#525-errors), using the ordinary tagged types.
 
 ### Arrays
 

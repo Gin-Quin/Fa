@@ -70,6 +70,8 @@ pub const NOT_AN_ERROR_TYPE: &str = "EF020";
 pub const NEEDLESS_TRY: &str = "W-ERR-1";
 /// `catch` on an expression that cannot fail.
 pub const NEEDLESS_CATCH: &str = "W-ERR-2";
+/// A value that can only be an error tested with `is Error`.
+pub const ALWAYS_ERROR: &str = "W-ERR-4";
 
 /// An `if` used as a value without `else`.
 pub const IF_WITHOUT_ELSE: &str = "E-IF-1";

@@ -1031,6 +1031,7 @@ fn record_text(place: &Place, record: fa_ir::Record) -> Expression {
 	}
 	let fields = record.fields;
 	if let Kind::Tagged(tag) = record.kind() {
+		let tag = fa_ir::tag_label(tag);
 		return match fields.first() {
 			Some(data) => shown(
 				field(place, record.offset),

@@ -1,0 +1,9 @@
+type Local = Errors { Bad }
+function view = (value: Integer | Local | DivisionByZero): String => {
+	if value is Error {
+		return value.toString()
+	}
+	"{value + 1}"
+}
+console.log(view(1), view(Local.Bad), view(DivisionByZero))
+-- prints: 2 Local.Bad DivisionByZero

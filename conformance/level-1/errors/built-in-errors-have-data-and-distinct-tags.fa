@@ -1,0 +1,22 @@
+function describe = (error: Error): String => when error is {
+	IndexError as bad => "index {bad.index} of {bad.length}"
+	DivisionByZero => "zero"
+	Network.Lost => "lost"
+	else => error.toString()
+}
+type Network = Errors { Lost, Bad = { message: String } }
+let error = IndexError { index = -4, length = 2 }
+console.log(error, describe(error))
+-- prints: IndexError { index = -4, length = 2 } index -4 of 2
+console.log(describe(DivisionByZero), describe(Network.Lost))
+-- prints: zero lost
+console.log(describe(Network.Bad { message = "delay" }))
+-- prints: Network.Bad { message = "delay" }
+console.log(ArithmeticError { message = "overflow" }, CapacityError.InlineFull)
+-- prints: ArithmeticError { message = "overflow" } CapacityError.InlineFull
+console.log(describe(ParseError { input = "x", message = "invalid" }))
+-- prints: ParseError { input = "x", message = "invalid" }
+console.log(describe(KeyNotFound { key = "x" }), describe(Utf8Error { position = 3 }))
+-- prints: KeyNotFound { key = "x" } Utf8Error { position = 3 }
+console.log(describe(Cancelled), describe(CapacityError.InlineFull))
+-- prints: Cancelled CapacityError.InlineFull

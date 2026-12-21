@@ -163,7 +163,7 @@ impl Builder<'_> {
 			Type::Tagged(id) => {
 				let member = self.context.types.tagged(id);
 				fa_ir::Type::Tagged(fa_ir::Tagged::new(
-					member.tag(),
+					member.ir_tag(),
 					member.data.map(|data| self.value_type(data)),
 				))
 			}
@@ -754,7 +754,7 @@ impl Builder<'_> {
 				self.operand(right),
 			),
 			Tag(id, data) => Value::Tag(
-				self.context.types.tagged(*id).tag(),
+				self.context.types.tagged(*id).ir_tag(),
 				data.as_ref().map(|value| self.operand(value)),
 			),
 			Object(fields) => self.record(fields),

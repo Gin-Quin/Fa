@@ -48,7 +48,7 @@ const PRELUDE: &[(u8, &str)] = &[
 		 Float Float32 Float64 GrowingArray Int8 Int16 Int32 Int64 Int128 Keys \
 		 Lowercase Math Never None Omit Optional Parameters Partial Percentage \
 		 Pick Range Record Required Return Tuple Type UInt8 UInt16 UInt32 UInt64 \
-		 UInt128 Union Uppercase Values ArithmeticError DivisionByZero IndexError \
+		 UInt128 Union Uppercase Values ArithmeticError CapacityError DivisionByZero IndexError \
 		 KeyNotFound ParseError Utf8Error arguments",
 	),
 	(2, "GrowingMap GrowingSet Map Set std"),
@@ -327,6 +327,7 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let name = match syntax::view(self.tree, index) {
+			View::ErrorType => return self.error_type(span),
 			View::Enumeration(_) => return self.anonymous_enumeration(span),
 			View::NamedUnion { .. } => return self.anonymous_union(span),
 			View::Access([first, member]) => {
@@ -370,6 +371,9 @@ impl<'tree> Checker<'tree> {
 			_ => {
 				if let Some(position) = self.declared_type(name) {
 					return self.resolved(position, span);
+				}
+				if let Some(id) = self.builtin_error(name) {
+					return Some(Type::Tagged(id));
 				}
 				match prelude_level(name) {
 					Some(level) if level > 0 => self.later(later("this type", level), span),

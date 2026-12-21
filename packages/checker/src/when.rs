@@ -258,7 +258,14 @@ impl<'tree> Checker<'tree> {
 				}
 			};
 			let subject = checker.subject(value_span);
-			checker.decided_test(subject, patterns.subject_type, matches, negated, span)
+			checker.decided_test(
+				subject,
+				patterns.subject_type,
+				matches,
+				negated,
+				pattern,
+				span,
+			)
 		})
 	}
 
@@ -270,6 +277,7 @@ impl<'tree> Checker<'tree> {
 		subject_type: Type,
 		matches: bool,
 		negated: bool,
+		pattern: usize,
 		span: SourceSpan,
 	) -> Option<Value> {
 		let message = format!(
@@ -283,7 +291,13 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let message = format!("{message}, so this test is always true: remove it");
-		self.warning(codes::ALWAYS_MATCHES, message, span);
+		let warning =
+			if matches && matches!(syntax::view(self.tree, pattern), syntax::View::ErrorType) {
+				codes::ALWAYS_ERROR
+			} else {
+				codes::ALWAYS_MATCHES
+			};
+		self.warning(warning, message, span);
 		Some(Value::new(
 			ExpressionKind::Boolean(true),
 			Type::Boolean,
@@ -511,6 +525,11 @@ impl<'tree> Checker<'tree> {
 			}
 			Pattern::Type => {
 				let expected = self.written_type(index, false)?;
+				if let Type::Tagged(id) = expected
+					&& self.types.tagged(id).union_name.is_empty()
+				{
+					patterns.member = Some(id);
+				}
 				self.type_pattern(body, patterns, expected, span)
 			}
 			Pattern::ImplicitMember(name) => {
@@ -527,11 +546,11 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 			Pattern::Member(first) => {
-				let Some(position) = self.type_qualifier(body, first) else {
+				let Some(qualifier) = self.type_qualifier(body, first) else {
 					self.later(later("a type or member pattern", 1), span);
 					return None;
 				};
-				if let Type::Enumeration(_) = self.resolved(position, span)? {
+				if let Type::Enumeration(_) = qualifier {
 					return self.literal_pattern(body, patterns, index);
 				}
 				let expected = self.written_type(index, false)?;

@@ -15,5 +15,10 @@ pub use program::{
 	UnaryOperator, Value, field_names, is_tuple, step, values_are_positions,
 };
 
+/// A root member uses a leading dot in the IR to distinguish it from a local.
+pub fn tag_label(tag: &str) -> &str {
+	tag.strip_prefix('.').unwrap_or(tag)
+}
+
 pub use text::{ParseError, escape, parse};
 pub use validation::{Rule, ValidationError, validate};

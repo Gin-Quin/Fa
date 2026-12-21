@@ -1,0 +1,18 @@
+function check = (half: Percentage, single: Float32, double: Float) => {
+	let a: Percentage = half + 20%
+	let b: Percentage = 50% - half
+	let c: Percentage = half * half
+	let d: Float = half / 50%
+	let e: Float32 = half * single
+	let f: Float32 = single * half
+	let g: Float = half * double
+	let h: Float = double * half
+	let i: Percentage = -half
+	let j: Percentage = i.abs()
+	let k: Percentage = if single == 1 { half } else { 40% }
+	let l: Percentage = (double + 3)%
+	let m: Percentage = Percentage(single)
+	let n: Float = Float(half)
+	let o: Float32 = Float32(half)
+	console.log(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o)
+}

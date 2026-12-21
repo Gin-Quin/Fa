@@ -1,0 +1,6 @@
+function scale = (single: Float32, rate: Percentage): Float => single * rate
+
+let width = 30
+let half: Percentage = (width + 20)%
+let part = Percentage(12.5)
+console.log(half, Float(half), half / part, part * half, scale(0.2, half))

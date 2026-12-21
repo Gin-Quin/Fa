@@ -1,0 +1,13 @@
+function width = (): Integer => {
+	console.log("width")
+	30
+}
+function margin = (): Integer => {
+	console.log("margin")
+	10
+}
+console.log((width() + margin())%, Percentage(width()))
+-- prints: width
+-- prints: margin
+-- prints: width
+-- prints: 40% 30%

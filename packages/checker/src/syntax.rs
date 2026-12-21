@@ -82,6 +82,7 @@ pub enum View<'tree> {
 	Integer(IntegerLiteral),
 	BigInteger(Name),
 	Float(f64),
+	Percentage(usize),
 	Boolean(bool),
 	String(&'tree str),
 	/// `none`.
@@ -341,6 +342,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		Node::BigInteger(text) => View::BigInteger(*text),
 		Node::ImplicitMember { name } => View::ImplicitMember(*name),
 		Node::Number(value) => View::Float(*value),
+		Node::Percentage { value } => View::Percentage(*value),
 		Node::Boolean(value) => View::Boolean(*value),
 		Node::StringLiteral(text) => View::String(text),
 		Node::None => View::None,
@@ -989,7 +991,6 @@ const CONTRACT_CLAUSE: &str = "a contract clause (`where`, `ensures`)";
 /// The construct of a node that level 0 does not accept.
 fn later_construct(node: &Node) -> Later {
 	match node {
-		Node::Percentage { .. } => later("a percentage", 1),
 		Node::TuplePattern { .. } => later("a tuple pattern", 1),
 		Node::For {
 			is_compile_time: false,
@@ -1086,6 +1087,11 @@ pub enum Pattern {
 
 pub fn pattern(tree: &TypedSyntaxTree, index: usize) -> Pattern {
 	match node(tree, index) {
+		Node::Percentage { value }
+			if matches!(node(tree, *value), Node::Integer(_) | Node::Number(_)) =>
+		{
+			Pattern::Literal
+		}
 		Node::Integer(_)
 		| Node::BigInteger(_)
 		| Node::Boolean(_)

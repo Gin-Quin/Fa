@@ -60,7 +60,9 @@ impl Alternative {
 			},
 			Type::BigInt => Remaining::BigIntegers(Vec::new()),
 			Type::String => Remaining::Strings(Vec::new()),
-			float if float.is_float() => Remaining::Floats(Vec::new()),
+			number if number.is_float() || number == Type::Percentage => {
+				Remaining::Floats(Vec::new())
+			}
 			_ => Remaining::All,
 		};
 		Self {
@@ -110,6 +112,14 @@ impl Alternative {
 			}
 			(Remaining::Floats(floats), ExpressionKind::Float(bits)) => {
 				Some(insert(floats, f64::from_bits(*bits)))
+			}
+			(Remaining::Floats(floats), ExpressionKind::ToPercentage(operand)) => {
+				let value = match operand.kind {
+					ExpressionKind::Integer(value) => value.as_f64(),
+					ExpressionKind::Float(bits) => f64::from_bits(bits),
+					_ => return None,
+				};
+				Some(insert(floats, value / 100.0))
 			}
 			// the literal of a literal type covers its one value
 			(Remaining::All, _) if self.value_type == value.value_type() => {

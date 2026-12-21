@@ -26,6 +26,7 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		| FloatFunction { operand, .. }
 		| ToFloat(operand)
 		| ToBigInt(operand)
+		| ToPercentage(operand)
 		| ToInteger(operand) => changes(operand),
 		Tag(_, data) => data.as_deref().is_some_and(changes),
 		Throw(error) => changes(error),

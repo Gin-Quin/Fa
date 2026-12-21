@@ -2,7 +2,7 @@ let x = missing -- error: E-DECL-1
 x()
 function g = ({z: Integer}) => z -- error: E-LEVEL-1
 g(1)
-function h = (): Percentage => { -- error: E-LEVEL-1
+function h = (): Task => { -- error: E-LEVEL-1
 	return 1
 }
 h()

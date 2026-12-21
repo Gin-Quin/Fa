@@ -686,6 +686,7 @@ impl<'tree> Checker<'tree> {
 		match (destination, value.value_type()) {
 			(Type::Integer(integer), _) => self.integer_conversion(body, integer, value, span),
 			(Type::BigInt, _) => self.big_integer_conversion(value, span),
+			(Type::Percentage, _) => self.percentage(value, span),
 			(float, source) if float.is_float() && source.is_number() => {
 				Some(value.into_float(float).at(span))
 			}

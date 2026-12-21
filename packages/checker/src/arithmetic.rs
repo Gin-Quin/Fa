@@ -95,6 +95,21 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
+	/// Both the suffix and the constructor divide the operand by 100.
+	pub fn percentage(&mut self, value: Value, span: SourceSpan) -> Option<Value> {
+		if !matches!(value.value_type(), Type::Integer(_)) && !value.value_type().is_float() {
+			let source = self.describe(value.value_type());
+			self.error(
+				codes::TYPE_MISMATCH,
+				format!("Cannot convert {source} to `Percentage`: expected an integer or a float"),
+				value.span(),
+			);
+			return None;
+		}
+		let kind = ExpressionKind::ToPercentage(Box::new(value.expression));
+		Some(Value::new(kind, Type::Percentage, span).with(None, value.effects))
+	}
+
 	pub fn negate(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -109,7 +124,9 @@ impl<'tree> Checker<'tree> {
 		self.check_operands([&operand], wants)?;
 		let operand = self.present(operand, "-")?;
 		let (value_type, overflow, interval) = match operand.value_type() {
-			float if float.is_float() => (float, Overflow::Impossible, None),
+			number if number.is_float() || number == Type::Percentage => {
+				(number, Overflow::Impossible, None)
+			}
 			Type::BigInt => (
 				Type::BigInt,
 				Overflow::Impossible,
@@ -553,18 +570,19 @@ impl<'tree> Checker<'tree> {
 		};
 		// the conversion goes to the wider float of the two: `Float32(count)`, `Float(single)`
 		let numbers = [left, right].map(|value| self.without_none(value.value_type()));
-		let target = if numbers.contains(&Some(Type::Float)) {
-			Type::Float
-		} else if numbers.contains(&Some(Type::Float32)) {
-			Type::Float32
-		} else {
-			Type::BigInt
-		};
+		let target =
+			if numbers.contains(&Some(Type::Float)) || numbers.contains(&Some(Type::Percentage)) {
+				Type::Float
+			} else if numbers.contains(&Some(Type::Float32)) {
+				Type::Float32
+			} else {
+				Type::BigInt
+			};
 		let name = self.type_name(target);
 		let converted = |value: &Value, number| {
 			let span = value.span();
 			let source = self.tree.source.get(span.start..span.end).unwrap_or("…");
-			if number == Some(target) {
+			if number == Some(target) || symbol == "*" && number == Some(Type::Percentage) {
 				source.to_owned()
 			} else {
 				format!("{name}({source})")
@@ -635,6 +653,17 @@ impl<'tree> Checker<'tree> {
 				left = left.into_float(Type::Float);
 				right = right.into_float(Type::Float);
 				(Type::Float, Overflow::Impossible, None, None)
+			}
+			(Type::Percentage, Type::Percentage, Add | Subtract | Multiply) => {
+				(Type::Percentage, Overflow::Impossible, None, None)
+			}
+			(Type::Percentage, Type::Percentage, Divide) => {
+				(Type::Float, Overflow::Impossible, None, None)
+			}
+			(float, Type::Percentage, Multiply) | (Type::Percentage, float, Multiply)
+				if float.is_float() =>
+			{
+				(float, Overflow::Impossible, None, None)
 			}
 			(float, other, _) if float.is_float() && float == other => {
 				(float, Overflow::Impossible, None, None)

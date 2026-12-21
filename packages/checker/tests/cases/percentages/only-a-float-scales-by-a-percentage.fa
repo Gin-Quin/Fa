@@ -1,0 +1,12 @@
+let count = 5
+let invalid = count * 10% -- error: E-NUM-11
+let plain = 50% * 2 -- error: E-NUM-11
+let reverse = 2 * 50% -- error: E-NUM-11
+let sum = 50% + 0.5 -- error: E-NUM-11
+let difference = 0.5 - 50% -- error: E-NUM-11
+let quotient = 2.0 / 50% -- error: E-NUM-11
+let floor = 20% // 10% -- error: E-NUM-11
+let remainder = 20% %% 10% -- error: E-NUM-11
+let power = 10% ** 20% -- error: E-NUM-11
+let equal = 50% == 0.5 -- error: E-NUM-11
+let order = 0 < 50% -- error: E-NUM-11

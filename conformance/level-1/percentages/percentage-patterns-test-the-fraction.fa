@@ -1,0 +1,10 @@
+function exact = (rate: Percentage | String) => when rate is {
+	50% => "half"
+	25.0% => "quarter"
+	-10% => "negative"
+	else => "other"
+}
+console.log(exact(50%), exact(25%), exact(10%), exact("half"), exact(-10%))
+-- prints: half quarter other other negative
+console.log(50% is 50%, 50% is not 10%)
+-- prints: true true

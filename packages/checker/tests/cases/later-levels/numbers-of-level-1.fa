@@ -1,3 +1,0 @@
-let big: BigInt = 12n
-console.log(big * 2n)
-let half = 50% -- error: E-LEVEL-1

@@ -1,0 +1,13 @@
+function choose = (flag: Boolean): Percentage => if flag { 50% } else { 12.5% }
+function show = (rate: Percentage | String, optional: Percentage?) => {
+	console.log(rate, optional, { rate, optional })
+	console.log("{rate} {optional}", rate.toString())
+}
+show(choose(true), none)
+-- prints: 50% none { rate = 50%, optional = none }
+-- prints: 50% none 50%
+show("label", choose(false))
+-- prints: label 12.5% { rate = "label", optional = 12.5% }
+-- prints: label 12.5% label
+console.log([1.2345678901234567%, 12345678901234.25%, 0.1% + 0.2%], (10%, 0.1))
+-- prints: [1.23456789012346%, 12345678901234.3%, 0.3%] (10%, 0.1)

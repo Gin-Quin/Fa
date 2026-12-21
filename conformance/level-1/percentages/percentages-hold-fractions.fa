@@ -1,0 +1,16 @@
+let half: Percentage = 50%
+let single: Float32 = 0.2
+let part: Float32 = half * single
+let scale: Float32 = single * half
+let count: UInt64 = 125
+console.log(half, 12.5%, 10%, (count)%, Percentage(25), 0x32%)
+-- prints: 50% 12.5% 10% 125% 25% 50%
+console.log(Float(half), Float32(half), 40.0 * half, half * 2.0, part, scale)
+-- prints: 0.5 0.5 20 1 0.1 0.1
+console.log(20% + 30%, half - 20%, half * half, half / 25%, -half, (-half).abs())
+-- prints: 50% 30% 25% 2 -50% 50%
+console.log(0% < 25% <= half, half >= half > -half, half == 50%, 50% != 10%)
+-- prints: true true true true
+let nan = (Float.nan)%
+console.log(nan, nan == nan, nan != nan, nan < nan, nan is in [nan])
+-- prints: NaN% false true false false

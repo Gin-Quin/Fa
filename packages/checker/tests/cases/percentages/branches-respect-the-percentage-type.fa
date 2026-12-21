@@ -1,0 +1,6 @@
+function choose = (flag: Boolean) => if flag { 50% } else { 0.5 } -- error: TY040
+function select = (rate: Percentage) => when rate is {
+	25% => 1
+	25.0% => 2 -- warning: W-WHEN-1
+	else => 3
+}

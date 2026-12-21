@@ -24,6 +24,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | `Integer` | `Int53` for JavaScript, `NativeInteger` for native code |
 | `Float`, `Float64` | `Float64` on both targets |
 | `Float32` | `Float32` on both targets |
+| `Percentage` | `Percentage` on both targets |
 | `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32` | The range of the same name |
 | `Int64`, `UInt64`, `Int128`, `UInt128` | The wide range of the same name, or `WideInteger<a, b>` for a refinement |
 | `Integer<min = a, max = b>`, `Int8<…>`, … | `Integer<a, b>`; a bound not written is the bound of the type refined, so `Integer<min = 0>` is `Integer<0, 9007199254740991>` for JavaScript |
@@ -56,7 +57,8 @@ Each expression becomes statements, then an operand that holds its value.
 | [`UInt64.truncate(value)`](../packages/lowering/tests/programs/float_integer.ir) | The rounded float and its range test, then `local %10: UInt64 = to_integer(%3)` | `%10` |
 | `BigInt(a)` on a bounded integer | `local %0: BigInt = to_bigint(a)` | `%0` |
 | [`UInt8(value)`](../packages/lowering/tests/programs/arbitrary_integers.ir) on a big integer | The range guard when needed, then `local %6: UInt8 = to_integer(%1)` | `%6` |
-| `Float(a)` on an integer | `local %0: Float64 = to_float(a)` | `%0` |
+| [`(a)%` or `Percentage(a)`](../packages/lowering/tests/programs/percentages.ir) | `local %0: Percentage = to_percentage(a)` | `%0` |
+| `Float(a)` on an integer or a percentage | `local %0: Float64 = to_float(a)` | `%0` |
 | `Float32(a)` on an integer or a `Float` | `local %0: Float32 = to_float(a)` | `%0` |
 | `a / b` on floats | `local %0: Float64 = divide(a, b)` | `%0` |
 | `ratio.round()`, `single.sqrt()`, `ratio.isNaN()` | `local %0: Float64 = round(ratio)`, `local %0: Float32 = square_root(single)`, `local %0: Boolean = is_nan(ratio)` | `%0` |

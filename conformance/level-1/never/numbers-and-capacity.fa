@@ -1,0 +1,12 @@
+function percentage = (): Integer => {
+	console.log((return 11)%)
+}
+function arbitrary = (): Integer => {
+	console.log(BigInt(return 12))
+}
+function inline = (): Integer => {
+	mutable items: InlineArray<Integer, 0> = []
+	items.push(return 13)
+}
+console.log(percentage(), arbitrary(), inline())
+-- prints: 11 12 13

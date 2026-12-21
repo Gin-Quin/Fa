@@ -724,6 +724,12 @@ The documentation is [numbers](../documentation/values/numbers.md#floats) and [a
 
 **Slice 6c3.** The constants (`Float.maxValue`, `Float32.epsilon`) and the methods of a float (`isNaN()`, `round()`, `sqrt()`) are [built-in members](#526-built-in-members).
 
+#### Percentages
+
+A [percentage](../documentation/values/numbers.md#percentages) is a number with its own type. The parser limits the suffix to literals and parenthesized expressions. The checker gives `50%`, `(width + margin)%` and `Percentage(value)` the same `ToPercentage` operation on an integer or a float. A plain literal where a percentage is expected gives `E-NUM-9`. An explicit conversion such as `Float(50%)` reads the fraction.
+
+The [arithmetic rules](../packages/checker/tests/cases/percentages/arithmetic-keeps-the-result-type.fa) keep the percentage type for addition, subtraction and multiplication between percentages, negation and `abs()`. Division between percentages gives a `Float`. Multiplication by a float in either order gives that float type. Other arithmetic mixes and comparisons across types give `E-NUM-11`. Comparison within the type follows the rules for floats, including NaN. A percentage literal pattern in `when` or `is` compares the fraction, so `25%` covers `25.0%`.
+
 ### 5.15 Optionals
 
 The documentation is [optionals](../documentation/values/optionals.md) down to "Testing for none", [equality and `is`](../documentation/operations/logical.md#equality) and [inferred types](../documentation/values/declaring-values.md#inferred-types). The IR is the one of [optionals](intermediate-representation.md#optionals).

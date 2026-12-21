@@ -216,6 +216,7 @@ impl Builder<'_> {
 			Type::Float => fa_ir::Type::Float64,
 			Type::BigInt => fa_ir::Type::BigInt,
 			Type::Float32 => fa_ir::Type::Float32,
+			Type::Percentage => fa_ir::Type::Percentage,
 			Type::Boolean => fa_ir::Type::Boolean,
 			Type::String | Type::Literal(_) => fa_ir::Type::String,
 			Type::None => fa_ir::Type::None,
@@ -808,6 +809,7 @@ impl Builder<'_> {
 			)),
 			FlagNames(operand)
 			| ToFloat(operand)
+			| ToPercentage(operand)
 			| Not(operand)
 			| Length(operand)
 			| FloatFunction { operand, .. } => {
@@ -1405,6 +1407,7 @@ fn unary_operator(kind: &ExpressionKind) -> UnaryOperator {
 	let function = match kind {
 		ExpressionKind::FlagNames(_) => return UnaryOperator::FlagNames,
 		ExpressionKind::ToFloat(_) => return UnaryOperator::ToFloat,
+		ExpressionKind::ToPercentage(_) => return UnaryOperator::ToPercentage,
 		ExpressionKind::Not(_) => return UnaryOperator::Not,
 		ExpressionKind::Length(_) => return UnaryOperator::Length,
 		ExpressionKind::FloatFunction { function, .. } => function,

@@ -42,6 +42,7 @@ impl<'tree> Checker<'tree> {
 			Type::Enumeration(id) => self.types.enumeration(id).name.clone(),
 			Type::Float => "Float".to_string(),
 			Type::Float32 => "Float32".to_string(),
+			Type::Percentage => "Percentage".to_string(),
 			Type::Boolean => "Boolean".to_string(),
 			Type::String => "String".to_string(),
 			Type::Literal(id) => format!("\"{}\"", self.types.literal(id)),
@@ -250,6 +251,17 @@ impl<'tree> Checker<'tree> {
 				)
 			}
 			_ if self.types.accepts(expected, actual) => return true,
+			(Type::Percentage, _)
+				if matches!(
+					value.expression.kind,
+					ExpressionKind::Integer(_) | ExpressionKind::Float(_)
+				) =>
+			{
+				(
+					codes::MISSING_PERCENT,
+					"Expected a `Percentage` here: write the number with a `%` suffix".to_string(),
+				)
+			}
 			(_, Type::None) if matches!(value.expression.kind, ExpressionKind::None) => {
 				let optional = self.optional(expected);
 				let message = format!(
@@ -365,6 +377,13 @@ impl<'tree> Checker<'tree> {
 			View::Enumeration(_) => self.anonymous_enumeration(span),
 			View::NamedUnion { .. } => self.anonymous_union(span),
 			View::ImplicitMember(name) => self.implicit_member(name, span, wants),
+			View::Percentage(operand) => {
+				let value = self.value(body, operand, Wants::Operand)?;
+				if !value.effects.completes {
+					return Some(value.at(span));
+				}
+				self.percentage(value, span)
+			}
 			View::Negate(operand) => self.negate(body, operand, span, wants),
 			View::Not(operand) => self.not(body, operand, span),
 			View::Arithmetic { operator, operands } => {

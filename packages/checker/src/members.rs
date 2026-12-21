@@ -312,6 +312,10 @@ fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember>
 			"toStringArray" => BuiltinMember::FlagNames,
 			_ => return None,
 		},
+		(Type::Percentage, false) => match name {
+			"abs" => BuiltinMember::Method(FloatFunction::Absolute),
+			_ => return None,
+		},
 		(float, false) if float.is_float() => match name {
 			"clamp" => BuiltinMember::Later(Some(later("`clamp()` on a float", 1))),
 			_ => {

@@ -117,6 +117,8 @@ pub const LITERAL_DOES_NOT_FIT: &str = "E-NUM-6";
 pub const LITERAL_TOO_LARGE: &str = "E-NUM-7";
 /// A float literal that overflows, or an integer literal that loses precision.
 pub const FLOAT_LITERAL_DOES_NOT_FIT: &str = "E-NUM-8";
+/// A plain literal where a percentage is expected.
+pub const MISSING_PERCENT: &str = "E-NUM-9";
 /// An arithmetic result that is always outside the range of its type.
 pub const CERTAIN_OVERFLOW: &str = "E-NUM-10";
 /// An operation or comparison between numbers of different kinds.

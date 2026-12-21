@@ -112,6 +112,8 @@ pub enum Type {
 	Float,
 	/// The binary32 values, which a `Float` holds exactly.
 	Float32,
+	/// A fraction stored as a binary64 value.
+	Percentage,
 	Boolean,
 	String,
 	/// A string literal written as a type: its one value, held by [`Types`].
@@ -132,7 +134,7 @@ pub enum Type {
 
 impl Type {
 	pub fn is_number(self) -> bool {
-		matches!(self, Type::Integer(_) | Type::BigInt) || self.is_float()
+		matches!(self, Type::Integer(_) | Type::BigInt | Type::Percentage) || self.is_float()
 	}
 
 	pub fn is_float(self) -> bool {
@@ -314,6 +316,7 @@ impl Types {
 			| Type::BigInt
 			| Type::Float
 			| Type::Float32
+			| Type::Percentage
 			| Type::Enumeration(_)
 			| Type::Fields(_) => Kind::Number,
 			Type::Boolean => Kind::Boolean,
@@ -910,6 +913,7 @@ pub enum ExpressionKind {
 	/// The bits of a binary64 constant, preserving the sign of zero.
 	Float(u64),
 	ToFloat(Box<Expression>),
+	ToPercentage(Box<Expression>),
 	/// Store the underlying integer or convert a proven finite whole float.
 	ToInteger(Box<Expression>),
 	Boolean(bool),

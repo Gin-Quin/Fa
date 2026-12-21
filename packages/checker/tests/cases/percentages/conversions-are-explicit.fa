@@ -1,0 +1,15 @@
+let number: Percentage = 50 -- error: E-NUM-9
+let decimal: Percentage = 50.0 -- error: E-NUM-9
+let fraction: Float = 50% -- error: E-TYPE-1
+let single: Float32 = 50% -- error: E-TYPE-1
+let integer: Integer = 50% -- error: E-TYPE-1
+let quotient: Percentage = 50% / 25% -- error: E-TYPE-1
+let product: Percentage = 40.0 * 20% -- error: E-TYPE-1
+let duplicate = Percentage(50%) -- error: E-TYPE-1
+let nested = (50%)% -- error: E-TYPE-1
+let invalid = (true)% -- error: E-TYPE-1
+let missing = Percentage() -- error: FN024
+let extra = Percentage(50, 25) -- error: FN025
+let text = Percentage("25") -- error: E-TYPE-1
+let floor = 20%.floor() -- error: E-OBJ-5
+let test = 20%.isNaN() -- error: E-OBJ-5

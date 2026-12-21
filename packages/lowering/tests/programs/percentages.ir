@@ -1,0 +1,19 @@
+file "percentages.fa"
+entry %entry
+
+function scale(single: Float32, rate: Percentage): Float64 {
+	local %0: Float32 = multiply(single, rate)
+	return %0
+}
+
+function %entry(): Void {
+	local width: Int53 = 30
+	local %0: Int53 = add(width, 20)
+	local half: Percentage = to_percentage(%0)
+	local part: Percentage = to_percentage(12.5)
+	local %1: Float64 = to_float(half)
+	local %2: Float64 = divide(half, part)
+	local %3: Percentage = multiply(part, half)
+	local %4: Float64 = call scale(0.20000000298023224, half)
+	call console.log(half, %1, %2, %3, %4)
+}

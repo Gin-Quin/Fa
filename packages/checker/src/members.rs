@@ -226,6 +226,14 @@ impl<'tree> Checker<'tree> {
 							span,
 						);
 					}
+					(Type::Array(id), "toArray") if id.is_bytes() => {
+						self.argument_count("toArray", span, arguments, std::iter::empty())?;
+						return Some(self.bytes_to_array(value.as_ref().clone(), span));
+					}
+					(Type::Array(id), "get") => {
+						return self.array_get(body, value.as_ref().clone(), id, arguments, span);
+					}
+					(Type::Array(id), _) if id.is_bytes() => {}
 					(
 						Type::Array(id),
 						name @ ("insert" | "pop" | "take" | "delete" | "clear" | "deleteWhere"
@@ -276,9 +284,6 @@ impl<'tree> Checker<'tree> {
 							name,
 							span,
 						);
-					}
-					(Type::Array(id), "get") => {
-						return self.array_get(body, value.as_ref().clone(), id, arguments, span);
 					}
 					(Type::Array(_) | Type::String, name)
 						if let Some(method) = Change::named(name)
@@ -496,6 +501,13 @@ fn method_name(receiver: Type, name: &str) -> bool {
 /// that type itself when `of_type`; `None` when the type does not have it.
 fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember> {
 	Some(match (receiver, of_type) {
+		(Type::Array(id), false) if id.is_bytes() => match name {
+			"length" => BuiltinMember::Length,
+			"get" | "isEmpty" | "toArray" | "toString" => {
+				BuiltinMember::Later(Some(later("a method used as a value", 2)))
+			}
+			_ => return None,
+		},
 		(Type::Array(_) | Type::String, false) if matches!(name, "length" | "capacity") => {
 			BuiltinMember::Length
 		}

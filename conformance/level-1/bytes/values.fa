@@ -1,0 +1,26 @@
+mutable items: Array<Byte> = [0, 10, Byte.maxValue]
+mutable bytes: Bytes = Bytes.from(items = items)
+items[0] = 9
+bytes[-2] = 42
+mutable copied = bytes.toArray()
+copied.push(5)
+console.log(items, bytes, copied)
+console.log(bytes.length, bytes[0], bytes.get(-1), bytes.get(3), bytes.toString())
+-- prints: [9, 10, 255] [0, 42, 255] [0, 42, 255, 5]
+-- prints: 3 0 255 none [0, 42, 255]
+let empty = Bytes.from([])
+let zero = Bytes.filled(3)
+console.log(empty, empty.isEmpty(), empty[..], empty == Bytes.filled(0), empty != zero)
+console.log(zero, zero.isEmpty(), zero == Bytes.from([0, 0, 0]))
+-- prints: [] true [] true true
+-- prints: [0, 0, 0] false true
+mutable middle: Bytes = bytes[1..=-1]
+middle[0] = Byte(1)
+console.log(bytes, middle, bytes[3..], bytes[2..0])
+-- prints: [0, 42, 255] [1, 255] [] []
+let original = { data = bytes }
+for _byte, index in bytes {
+	_byte = Byte(index)
+}
+console.log(bytes, original)
+-- prints: [0, 1, 2] { data = [0, 42, 255] }

@@ -12,6 +12,8 @@ use crate::values::{Value, Wants};
 
 pub enum Constructor {
 	Array(ArrayStorage, Option<usize>),
+	Bytes,
+	FilledBytes,
 	String,
 }
 
@@ -23,9 +25,7 @@ impl<'tree> Checker<'tree> {
 		let View::Name(method) = syntax::view(self.tree, *member) else {
 			return None;
 		};
-		if self.text(method) != "from" {
-			return None;
-		}
+		let method = self.text(method);
 		let (name, written) = match syntax::generic_type(self.tree, *receiver) {
 			Some((name, _)) => (name, Some(*receiver)),
 			None => {
@@ -39,11 +39,13 @@ impl<'tree> Checker<'tree> {
 		if body.lookup(name).is_some() {
 			return None;
 		}
-		match name {
-			name if let Some(storage) = ArrayStorage::named(name) => {
+		match (name, method) {
+			(name, "from") if let Some(storage) = ArrayStorage::named(name) => {
 				Some(Constructor::Array(storage, written))
 			}
-			"String" if written.is_none() => Some(Constructor::String),
+			("String", "from") if written.is_none() => Some(Constructor::String),
+			("Bytes", "from") if written.is_none() => Some(Constructor::Bytes),
+			("Bytes", "filled") if written.is_none() => Some(Constructor::FilledBytes),
 			_ => None,
 		}
 	}
@@ -104,13 +106,21 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
-		let (index, capacity) = self.construction_arguments(arguments, span)?;
-		let (source, result) = match constructor {
-			Constructor::String => (
-				self.value(body, index, Wants::Type(Type::String))?,
-				Type::String,
-			),
+		let ((source, result), capacity) = match constructor {
+			Constructor::Bytes => return self.bytes_from(body, arguments, span),
+			Constructor::FilledBytes => return self.filled_bytes(body, arguments, span),
+			Constructor::String => {
+				let (index, capacity) = self.construction_arguments(arguments, span)?;
+				(
+					(
+						self.value(body, index, Wants::Type(Type::String))?,
+						Type::String,
+					),
+					capacity,
+				)
+			}
 			Constructor::Array(storage, written) => {
+				let (index, capacity) = self.construction_arguments(arguments, span)?;
 				let literal = matches!(syntax::view(self.tree, index), View::List(_));
 				let expected = match (written, wants.value()) {
 					(Some(ty), _) => Some(self.written_type(ty, false)?),
@@ -130,7 +140,7 @@ impl<'tree> Checker<'tree> {
 					}
 					_ => None,
 				};
-				self.array_source(body, index, storage, expected)?
+				(self.array_source(body, index, storage, expected)?, capacity)
 			}
 		};
 		if !source.effects.completes {
@@ -170,7 +180,7 @@ impl<'tree> Checker<'tree> {
 		if !source.effects.completes {
 			return Some((source, Type::Never));
 		}
-		let Type::Array(id) = source.value_type() else {
+		if !matches!(source.value_type(), Type::Array(id) if !id.is_bytes()) {
 			self.error(
 				codes::TYPE_MISMATCH,
 				format!(
@@ -181,6 +191,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		};
+		let id = self.types.array_id(source.value_type())?;
 		let result = expected.unwrap_or_else(|| {
 			self.types
 				.array_with_storage(self.types.item_type(id), storage)

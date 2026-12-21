@@ -66,11 +66,13 @@ impl<'tree> Checker<'tree> {
 			},
 			Type::Object(_) if self.is_range(value_type) => "Range".to_string(),
 			Type::Object(object) => self.object_name(object),
+
 			Type::Array(id) => {
 				let item = self.type_name(self.types.item_type(id));
 				match id.storage {
 					ArrayStorage::Inline(limit) => format!("InlineArray<{item}, {limit}>"),
 					ArrayStorage::Growing => format!("GrowingArray<{item}>"),
+					ArrayStorage::Bytes => "Bytes".to_string(),
 					ArrayStorage::Dynamic => format!("Array<{item}>"),
 				}
 			}

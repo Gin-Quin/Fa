@@ -148,7 +148,7 @@ impl<'tree> Checker<'tree> {
 				let owner = self.describe(value.value_type());
 				self.error(
 					codes::TYPE_MISMATCH,
-					format!("Cannot index {owner}. Use a tuple, an array or a string"),
+					format!("Cannot index {owner}. Use a tuple, array, string or byte sequence"),
 					span,
 				);
 				return None;

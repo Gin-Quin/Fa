@@ -7,6 +7,7 @@ mod arrays;
 mod big_integers;
 mod bits;
 mod branches;
+mod bytes;
 mod check;
 pub mod checked;
 mod codes;

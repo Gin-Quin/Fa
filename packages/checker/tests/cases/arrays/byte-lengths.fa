@@ -1,0 +1,22 @@
+let items: Array<Byte> = [1, 2, 3]
+let bytes = Bytes.from(items)
+console.log(bytes[2], bytes[-3])
+let outside = bytes[3] -- error: CL060
+let pastEnd = bytes[1..=3] -- error: CL060
+let empty = Bytes.filled(0)
+let before = empty[-1] -- error: CL060
+function bounded = (size: Integer<min = 2, max = 4>) => {
+	let block = Bytes.filled(value = 255, length = size)
+	console.log(block[1], block[-2])
+	let past = block[4] -- error: CL060
+	let maybePast = block[2] -- error: E-ERR-3
+}
+mutable changed = Bytes.filled(3)
+changed[0] = 7
+console.log(changed[2])
+changed = Bytes.filled(1)
+let pastChanged = changed[2] -- error: CL060
+for byte in changed {
+	console.log(byte)
+	changed = Bytes.filled(2) -- error: E-LOOP-4
+}

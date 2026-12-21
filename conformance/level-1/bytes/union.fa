@@ -1,0 +1,17 @@
+type Choice = Bytes | Array<String> | { value: Integer }
+function show = (input: Choice) => {
+	mutable data = input
+	if data is Bytes {
+		for _byte in data {
+			_byte = 7
+		}
+		for _item, index in data { if index == 0 { data[index] = 3 } }
+	}
+	console.log(data is Bytes, data is Array<String>, data is { value: Integer }, data)
+}
+show(Bytes.from([1, 2]))
+show(["a"])
+show({ value = 42 })
+-- prints: true false false [3, 7]
+-- prints: false true false ["a"]
+-- prints: false false true { value = 42 }

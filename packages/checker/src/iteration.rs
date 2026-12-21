@@ -43,6 +43,7 @@ pub struct Iteration {
 	path: FieldPath,
 	length: Side,
 	index: Expression,
+	sequence: Type,
 	item: Option<LocalId>,
 }
 
@@ -272,6 +273,7 @@ impl<'tree> Checker<'tree> {
 			path,
 			length,
 			index,
+			sequence: Type::Array(id),
 			item: None,
 		};
 		let binding = if let Some(name) = source.name {
@@ -385,7 +387,7 @@ impl Body<'_> {
 					&& (receiver
 						|| path[prefix.len()..]
 							.iter()
-							.any(|step| matches!(step, PathStep::Index(_))))
+							.any(|step| matches!(step, PathStep::Index(..))))
 			})
 		})
 	}
@@ -396,7 +398,10 @@ impl Body<'_> {
 			return (local, path.to_vec());
 		};
 		let mut full = iteration.path.clone();
-		full.push(PathStep::Index(Box::new(iteration.index.clone())));
+		full.push(PathStep::Index(
+			iteration.sequence,
+			Box::new(iteration.index.clone()),
+		));
 		full.extend_from_slice(path);
 		(iteration.root, full)
 	}
@@ -435,9 +440,10 @@ fn same_place(value: &Expression, root: LocalId, path: &[PathStep]) -> bool {
 			ExpressionKind::SharedField { object, field },
 			Some((PathStep::Shared(expected), prefix)),
 		) => field == expected && same_place(object, root, prefix),
-		(ExpressionKind::Index { array, index, .. }, Some((PathStep::Index(expected), prefix))) => {
-			index.kind == expected.kind && same_place(array, root, prefix)
-		}
+		(
+			ExpressionKind::Index { array, index, .. },
+			Some((PathStep::Index(_, expected), prefix)),
+		) => index.kind == expected.kind && same_place(array, root, prefix),
 		_ => false,
 	}
 }
@@ -448,7 +454,7 @@ fn overlaps(left: &[PathStep], right: &[PathStep]) -> bool {
 		(PathStep::Field(_, a), PathStep::Field(_, b)) => a == b,
 		(PathStep::Shared(a), PathStep::Shared(b)) => a.name == b.name,
 		(PathStep::Field(_, index), PathStep::Shared(field)) | (PathStep::Shared(field), PathStep::Field(_, index)) => field.choices.iter().any(|choice| choice.field == *index),
-		(PathStep::Index(a), PathStep::Index(b)) => !matches!((&a.kind, &b.kind), (ExpressionKind::Integer(a), ExpressionKind::Integer(b)) if a != b),
+		(PathStep::Index(_, a), PathStep::Index(_, b)) => !matches!((&a.kind, &b.kind), (ExpressionKind::Integer(a), ExpressionKind::Integer(b)) if a != b),
 		_ => false,
 	})
 }

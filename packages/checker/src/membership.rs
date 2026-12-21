@@ -71,7 +71,9 @@ impl<'tree> Checker<'tree> {
 			return Some(values.after(item).at(span));
 		}
 		let test = match values.value_type() {
-			Type::Array(id) => self.array_membership(body, item, values, id, span),
+			Type::Array(id) if !id.is_bytes() => {
+				self.array_membership(body, item, values, id, span)
+			}
 			kind if self.expected_flags(Wants::Type(kind)).is_some() => {
 				self.flag_membership(item, values, span)
 			}

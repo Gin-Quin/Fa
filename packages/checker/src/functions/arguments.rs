@@ -69,13 +69,13 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The parameter position and value expression of each supplied argument.
-	fn positions(
+	pub(crate) fn positions(
 		&mut self,
 		name: &str,
 		span: SourceSpan,
 		arguments: &[usize],
 		parameters: &[(&str, Type)],
-		defaults: &[Option<DefaultArgument>],
+		has_default: impl Fn(usize) -> bool,
 	) -> Option<Vec<(usize, usize)>> {
 		let mut provided = vec![false; parameters.len()];
 		let mut named = false;
@@ -128,7 +128,7 @@ impl<'tree> Checker<'tree> {
 			positions.push((position, value));
 		}
 		for (position, &(parameter, _)) in parameters.iter().enumerate() {
-			if !provided[position] && defaults[position].is_none() {
+			if !provided[position] && !has_default(position) {
 				self.error(
 					codes::MISSING_ARGUMENT,
 					format!("`{name}` needs an argument for `{parameter}`: add it to the call"),
@@ -150,7 +150,8 @@ impl<'tree> Checker<'tree> {
 		defaults: &[Option<DefaultArgument>],
 	) -> Option<Value> {
 		let name = self.functions[function.0 as usize].name;
-		let positions = self.positions(name, span, arguments, parameters, defaults)?;
+		let positions =
+			self.positions(name, span, arguments, parameters, |i| defaults[i].is_some())?;
 		let mut locals = vec![None; parameters.len()];
 		let mut statements = Vec::with_capacity(parameters.len());
 		let mut effects = Effects::NONE;

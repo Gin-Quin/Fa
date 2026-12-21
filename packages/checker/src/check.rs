@@ -74,6 +74,9 @@ pub fn prelude_level(name: &str) -> Option<u8> {
 
 /// The integer type that this name writes, if any.
 fn integer_base(name: &str) -> Option<IntegerBase> {
+	if name == "Byte" {
+		return Some(IntegerBase::UInt8);
+	}
 	IntegerBase::ALL
 		.into_iter()
 		.find(|base| base.name() == name)
@@ -434,6 +437,7 @@ impl<'tree> Checker<'tree> {
 		match name {
 			"Boolean" => Some(Type::Boolean),
 			"String" => Some(Type::String),
+			"Bytes" => Some(self.bytes()),
 			"Range" => Some(self.range_type()),
 			"None" => Some(Type::None),
 			"Void" if is_result => Some(Type::Void),

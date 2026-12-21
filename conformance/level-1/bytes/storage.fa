@@ -1,0 +1,11 @@
+let data = Bytes.from([])
+let bytes: Bytes | Array<Byte> = []
+console.log(data.isEmpty(), bytes is Bytes, bytes is Array<Byte>)
+-- prints: true false true
+
+mutable buffer: GrowingArray<Byte> = [65, 66]
+let saved = Bytes.from(Array.from(buffer))
+buffer[0] = 67
+let items = GrowingArray.from(saved.toArray())
+console.log(saved, buffer, items)
+-- prints: [65, 66] [67, 66] [65, 66]

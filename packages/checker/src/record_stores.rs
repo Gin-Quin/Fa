@@ -135,7 +135,9 @@ impl<'tree> Checker<'tree> {
 				Some(checker.object_alternative(value, target))
 			}
 			Type::Array(from) => {
-				let to = checker.types.array_id(target)?;
+				let Type::Array(to) = checker.types.alternative_for(target, source)? else {
+					return None;
+				};
 				checker.project_items(body, value, from, to)
 			}
 			_ => Some(value),

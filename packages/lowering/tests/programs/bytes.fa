@@ -1,0 +1,4 @@
+mutable bytes = Bytes.filled(2, 255)
+bytes[1] = 3
+let items = bytes.toArray()
+console.log(Bytes.from(items), bytes[1..], bytes.length)

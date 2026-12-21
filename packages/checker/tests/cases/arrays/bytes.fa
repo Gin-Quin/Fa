@@ -1,0 +1,37 @@
+mutable data = Bytes.filled(3)
+data[0] = 256 -- error: E-NUM-6
+data.push(0) -- error: E-OBJ-5
+data.insert(0, 1) -- error: E-OBJ-5
+data.delete(0) -- error: E-OBJ-5
+data.take(0) -- error: E-OBJ-5
+data.pop() -- error: E-OBJ-5
+data.clear() -- error: E-OBJ-5
+data.reserve(2) -- error: E-OBJ-5
+let capacity = data.capacity -- error: E-OBJ-5
+data.length = 5 -- error: E-OBJ-11
+let extra = Bytes.filled(2, capacity = 4) -- error: FN023
+let extraFrom = Bytes.from([1], capacity = 4) -- error: FN023
+let missing = Bytes.from() -- error: FN024
+let noLength = Bytes.filled(value = 2) -- error: FN024
+let duplicate = Bytes.filled(2, length = 1) -- error: FN022
+let invalid: Bytes = [1, 2] -- error: E-TYPE-1
+let array: Array<Byte> = data -- error: E-TYPE-1
+let text: String = data -- error: E-TYPE-1
+let stringSource = Bytes.from("abc") -- error: E-TYPE-1
+let byteSource = Bytes.from(data) -- error: E-TYPE-1
+let negative = Bytes.filled(-1) -- error: E-NUM-6
+let tooLarge = Bytes.filled(1, value = 256) -- error: E-NUM-6
+let tooSmall = Bytes.from([-1]) -- error: E-NUM-6
+let immutable = Bytes.from([1])
+immutable[0] = 2 -- error: E-DECL-4
+let badIndex = data.get("0") -- error: E-TYPE-1
+let argument = data.toArray(1) -- error: FN025
+function unchecked = (bytes: Bytes, index: Integer) => bytes[index] -- error: E-ERR-3
+function fill = (n: Integer) => Bytes.filled(n) -- error: E-NUM-14
+let emptyBytes: Bytes = [] -- error: E-TYPE-1
+let growing: GrowingArray<Byte> = [1]
+let grownBytes = Bytes.from(growing) -- error: E-TYPE-1
+let copied = Array.from(data) -- error: E-TYPE-1
+let total = data.sum() -- error: E-OBJ-5
+let get = data.get -- error: E-LEVEL-1
+let copyArray = data.toArray -- error: E-LEVEL-1

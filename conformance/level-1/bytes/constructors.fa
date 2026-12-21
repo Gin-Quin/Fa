@@ -1,0 +1,24 @@
+function value = (): Byte => {
+	console.log("value")
+	255
+}
+function length = (): Integer<min = 2, max = 4> => {
+	console.log("length")
+	3
+}
+let bytes = Bytes.filled(value = value(), length = length())
+console.log(bytes, bytes[1], bytes[-2])
+-- prints: value
+-- prints: length
+-- prints: [255, 255, 255] 255 255
+function make = (size: Integer<min = 0>, byte: Byte): Bytes => Bytes.filled(size, byte)
+console.log(make(4, 17), make(0, 0))
+-- prints: [17, 17, 17, 17] []
+function read = (input: Bytes, i: Integer): Byte throws IndexError => try input[i]
+console.log(try read(bytes, -1), read(bytes, 3) catch _error => 0)
+-- prints: 255 0
+let digits: Array<Integer<min = 0, max = 9>> = [1, 2]
+let packed = Bytes.from(digits)
+let widened: Array<Integer> = packed.toArray()
+console.log(packed, widened)
+-- prints: [1, 2] [1, 2]

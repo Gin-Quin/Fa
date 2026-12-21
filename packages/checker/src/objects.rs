@@ -707,7 +707,7 @@ impl<'tree> Checker<'tree> {
 					let value = std::mem::replace(index.as_mut(), held);
 					declarations.push(Statement::Declare { local, value });
 				}
-				path.push(PathStep::Index(index.clone()));
+				path.push(PathStep::Index(array.value_type, index.clone()));
 				Some(path)
 			}
 			ExpressionKind::SharedField { object, field } => {

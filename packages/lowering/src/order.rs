@@ -23,6 +23,8 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		| FlagNames(operand)
 		| Not(operand)
 		| Length(operand)
+		| ToBytes(operand)
+		| BytesToArray(operand)
 		| Capacity(operand, _)
 		| FloatFunction { operand, .. }
 		| ToFloat(operand)
@@ -40,6 +42,7 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		Index { array, index, .. } => changes(array) || changes(index),
 		ReadString { text, index, .. } => changes(text) || changes(index),
 		SearchString { text, search, .. } => changes(text) || changes(search),
+		FilledBytes(operands) => operands.iter().any(changes),
 		Slice(operands) => operands.iter().any(changes),
 		Transform(_, operands) => operands.iter().any(changes),
 		InRange { item, range } => changes(item) || changes(range),

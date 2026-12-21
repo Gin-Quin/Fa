@@ -260,6 +260,7 @@ impl Builder<'_> {
 				alternatives.dedup();
 				fa_ir::Type::union(alternatives)
 			}
+			Type::Array(id) if id.is_bytes() => fa_ir::Type::Bytes,
 			Type::Array(id) => {
 				let item = match self.context.types.item_type(id) {
 					Type::Never => self.empty_item.clone(),
@@ -384,7 +385,14 @@ impl Builder<'_> {
 			}
 			_ => false,
 		};
-		if !conversion && !arithmetic && !matches!(value, Value::Record(_)) {
+		let byte_array = matches!(
+			value,
+			Value::Unary {
+				operator: UnaryOperator::BytesToArray,
+				..
+			}
+		);
+		if !conversion && !arithmetic && !byte_array && !matches!(value, Value::Record(_)) {
 			return false;
 		}
 		let target = match destination {
@@ -415,6 +423,8 @@ impl Builder<'_> {
 			}
 		) {
 			// Widening the store cannot change the width of the operation.
+			target != &self.value_type(value_type)
+		} else if byte_array {
 			target != &self.value_type(value_type)
 		} else if arithmetic {
 			// A method computes against its receiver's bounds, even if a
@@ -480,7 +490,7 @@ impl Builder<'_> {
 				unreachable!("an array loop binding names an item")
 			};
 			let mut place = self.place(array);
-			self.index(&mut place, index);
+			self.index(&mut place, array.value_type, index);
 			return Some(place);
 		}
 		if binding.is_binding
@@ -930,7 +940,17 @@ impl Builder<'_> {
 				false,
 				self.context.types.array_item(expression.value_type),
 			)),
-			FlagNames(operand)
+			FilledBytes(values) => {
+				let [length, byte] = values.as_ref();
+				binary(
+					BinaryOperator::FilledBytes,
+					self.before(length, [byte]),
+					self.operand(byte),
+				)
+			}
+			ToBytes(operand)
+			| BytesToArray(operand)
+			| FlagNames(operand)
 			| ToFloat(operand)
 			| ToPercentage(operand)
 			| Not(operand)
@@ -1144,7 +1164,9 @@ impl Builder<'_> {
 		for step in path {
 			match step {
 				checked::PathStep::Field(object, field) => self.select(&mut place, *object, *field),
-				checked::PathStep::Index(index) => self.index(&mut place, index),
+				checked::PathStep::Index(sequence, index) => {
+					self.index(&mut place, *sequence, index)
+				}
 				checked::PathStep::Shared(field) => place.path.push(self.shared_field(field)),
 			}
 		}
@@ -1196,7 +1218,7 @@ impl Builder<'_> {
 		place.push_field(record.offset + field);
 	}
 
-	fn index(&mut self, place: &mut Place, index: &Expression) {
+	fn index(&mut self, place: &mut Place, sequence: Type, index: &Expression) {
 		let mut operand = self.operand(index);
 		if matches!(&operand, Operand::Place(place) if !place.path.is_empty()) {
 			operand = self.write(
@@ -1205,7 +1227,16 @@ impl Builder<'_> {
 				Value::Use(operand),
 			);
 		}
-		place.path.push(PathStep::Index(operand));
+		if matches!(sequence, Type::Array(id) if id.is_bytes())
+			&& self
+				.place_type(place)
+				.alternative(fa_ir::Kind::Tuple)
+				.is_some()
+		{
+			place.path.push(PathStep::Byte(operand));
+		} else {
+			place.path.push(PathStep::Index(operand));
+		}
 	}
 
 	/// The place that a read selects: a field or item of a local, read where it is, even
@@ -1239,7 +1270,7 @@ impl Builder<'_> {
 						unary(UnaryOperator::Length, Operand::Place(place.clone())),
 					);
 				}
-				self.index(&mut place, index);
+				self.index(&mut place, array.value_type, index);
 				place
 			}
 			_ => match self.expression(expression, Destination::Temporary) {
@@ -1625,6 +1656,8 @@ fn unary_operator(kind: &ExpressionKind) -> UnaryOperator {
 		ExpressionKind::ToFloat(_) => return UnaryOperator::ToFloat,
 		ExpressionKind::ToPercentage(_) => return UnaryOperator::ToPercentage,
 		ExpressionKind::Not(_) => return UnaryOperator::Not,
+		ExpressionKind::ToBytes(_) => return UnaryOperator::ToBytes,
+		ExpressionKind::BytesToArray(_) => return UnaryOperator::BytesToArray,
 		ExpressionKind::Length(_) => return UnaryOperator::Length,
 		ExpressionKind::FloatFunction { function, .. } => function,
 		_ => unreachable!("an expression of one operand"),

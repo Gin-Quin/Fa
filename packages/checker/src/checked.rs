@@ -270,6 +270,7 @@ pub enum ArrayStorage {
 	Dynamic,
 	Growing,
 	Inline(u32),
+	Bytes,
 }
 
 impl ArrayStorage {
@@ -295,6 +296,10 @@ impl ArrayId {
 			ArrayStorage::Inline(limit) => Some(limit),
 			_ => None,
 		}
+	}
+
+	pub fn is_bytes(self) -> bool {
+		self.storage == ArrayStorage::Bytes
 	}
 }
 
@@ -366,6 +371,7 @@ pub(crate) enum Kind {
 	Number,
 	Boolean,
 	String,
+	Bytes,
 	Tuple,
 	Object,
 	Tagged(TaggedId),
@@ -384,6 +390,7 @@ impl Types {
 			| Type::Fields(_) => Kind::Number,
 			Type::Boolean => Kind::Boolean,
 			Type::String | Type::Literal(_) => Kind::String,
+			Type::Array(id) if id.is_bytes() => Kind::Bytes,
 			Type::Array(_) => Kind::Tuple,
 			Type::Object(id) if self.is_tuple(id) => Kind::Tuple,
 			Type::Object(_) => Kind::Object,
@@ -492,7 +499,10 @@ impl Types {
 			(Type::Array(expected), Type::Array(given)) => {
 				// An untyped empty list receives its storage from the other
 				// arm of a join, just as it receives its item type.
-				if given.storage == ArrayStorage::Dynamic && self.item_type(given) == Type::Never {
+				if !expected.is_bytes()
+					&& given.storage == ArrayStorage::Dynamic
+					&& self.item_type(given) == Type::Never
+				{
 					return true;
 				}
 				if expected.storage != given.storage {
@@ -995,7 +1005,7 @@ pub struct FieldChoice {
 pub enum PathStep {
 	Field(Type, usize),
 	Shared(SharedField),
-	Index(Box<Expression>),
+	Index(Type, Box<Expression>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1199,6 +1209,9 @@ pub enum ExpressionKind {
 	/// An object literal: its parts, in the written order.
 	Object(Vec<ObjectPart>),
 	Array(Vec<Expression>),
+	ToBytes(Box<Expression>),
+	BytesToArray(Box<Expression>),
+	FilledBytes(Box<[Expression; 2]>),
 	Length(Box<Expression>),
 	/// A compile-time bound. Evaluating the receiver may still have effects.
 	Capacity(Box<Expression>, u32),

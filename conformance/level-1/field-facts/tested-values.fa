@@ -1,0 +1,34 @@
+type State = { name: String, step: Integer?, text: String? }
+function check = (state: State) => {
+	if state.step is 2 {
+		let step: 2 = state.step
+		console.log(step)
+	}
+	if state.name is "ready" {
+		let message: "ready" = state.name
+		console.log(message)
+	}
+	if state.name == "pending" {
+		let message: "pending" = state.name
+		console.log(message)
+	}
+	if state.text is not none and state.text is "OK" {
+		let status: "OK" = state.text
+		console.log(status)
+	}
+	when state.step is {
+		0..2 => {
+			let step: Integer<min = 0, max = 1> = state.step
+			console.log(step)
+		}
+		else => console.log("other")
+	}
+}
+check({ step = 2, name = "ready", text = "OK" })
+-- prints: 2
+-- prints: ready
+-- prints: OK
+-- prints: other
+check({ step = 1, name = "pending", text = none })
+-- prints: pending
+-- prints: 1

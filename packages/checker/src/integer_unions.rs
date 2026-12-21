@@ -4,9 +4,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{
-	Expression, ExpressionKind, IntegerBase, IntegerType, LocalId, Target, Type, Types,
-};
+use crate::checked::{Expression, ExpressionKind, IntegerBase, IntegerType, Target, Type, Types};
 use crate::codes;
 use crate::facts::{Condition, Side};
 use crate::integer_set::IntegerSet;
@@ -99,21 +97,18 @@ impl Types {
 impl Body<'_> {
 	/// The union position can be known while its payload is still unknown.
 	/// A write or a join may give the position a new identity.
-	pub fn integer_side(&mut self, local: LocalId, position: Side, bounds: Interval) -> Side {
+	pub fn integer_side(&mut self, position: Side, bounds: Interval) -> Side {
 		let Some(origin) = position.origin else {
 			return Side::within(bounds);
 		};
-		let payload = &mut self.locals[local.0 as usize].integer_payload;
-		if let Some((source, side)) = payload.as_deref()
-			&& origin == *source
-		{
+		if let Some(side) = self.integer_payloads.get(&(origin, bounds)) {
 			let resolved = self.facts.resolve(*side);
 			if resolved.origin.is_some() {
 				return resolved;
 			}
 		}
 		let side = self.facts.new_value(bounds);
-		*payload = Some(Box::new((origin, side)));
+		self.integer_payloads.insert((origin, bounds), side);
 		side
 	}
 }

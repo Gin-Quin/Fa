@@ -1,0 +1,20 @@
+type State = { items: Array<Integer>?, visits: Integer?, name: String }
+function change = (a: State, b: State) => {
+	mutable state = a
+	if state.items is not none and state.items.length > 0 {
+		let previous = state.items
+		state.items.clear()
+		console.log(previous[0])
+		console.log(state.items[0]) -- error: CL060
+	}
+	if state.visits is 4 {
+		state.visits = b.visits
+		let four: 4 = state.visits -- error: E-OPT-1
+		console.log(four)
+	}
+	if state.name == "ready" {
+		state.name = b.name
+		let exact: "ready" = state.name -- error: E-TYPE-1
+		console.log(exact)
+	}
+}

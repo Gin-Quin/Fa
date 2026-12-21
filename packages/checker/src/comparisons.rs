@@ -193,9 +193,6 @@ impl<'tree> Checker<'tree> {
 				[(left, right), (right, left)]
 					.into_iter()
 					.find_map(|(value, other)| {
-						let ExpressionKind::Local(_) = value.expression.kind else {
-							return None;
-						};
 						let ExpressionKind::String(text) = &other.expression.kind else {
 							return None;
 						};

@@ -1,0 +1,19 @@
+function head = (input: Array<Integer>?): Integer => {
+	if input is not none and input.length > 0 { return input[0] }
+	-1
+}
+function last = (record: { name: String? }): String => {
+	if record.name is none or record.name.length == 0 { return "empty" }
+	record.name[-1]
+}
+console.log(head([4]), head([]), head(none))
+-- prints: 4 -1 -1
+console.log(last({ name = "ok" }), last({ name = "" }), last({ name = none }))
+-- prints: k empty empty
+mutable box: { items: Array<Integer>? } = { items = [3] }
+if box.items is not none {
+	box.items.clear()
+	box.items.push(9)
+	console.log(box.items[0])
+}
+-- prints: 9

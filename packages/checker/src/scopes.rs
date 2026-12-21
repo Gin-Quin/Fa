@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use fa_parser::SourceSpan;
 
 use crate::checked::{FieldPath, LocalId, Type};
-use crate::facts::{Condition, Facts, LoopFacts, Side};
+use crate::facts::{Condition, Facts, LoopFacts, Origin, Side};
 use crate::field_facts::Observation;
 use crate::intervals::Interval;
 use crate::iteration::Iteration;
@@ -35,11 +35,8 @@ pub struct LocalState<'tree> {
 	pub literal_string: Option<Box<str>>,
 	pub is_read: bool,
 	pub item_of: Option<LocalId>,
-	pub literal_tests: Vec<LiteralTest>,
 	/// The immutable owner captured when reading a literal field.
 	pub discriminant: Option<Box<Discriminant>>,
-	/// The numeric payload belongs to one assignment of this union place.
-	pub integer_payload: Option<Box<(crate::facts::Origin, Side)>>,
 	/// A value of the outermost scope of the top level is a module value, which is never
 	/// reported as unused.
 	pub is_module_value: bool,
@@ -144,6 +141,9 @@ pub struct Body<'tree> {
 	/// What is known of the integer and Boolean locals at the point reached.
 	pub facts: Facts,
 	pub observations: Vec<Observation>,
+	/// Tests follow the observed value through the temporary of a match.
+	pub literal_tests: Vec<LiteralTest>,
+	pub integer_payloads: HashMap<(Origin, Interval), Side>,
 	pub offsets: OffsetRule,
 	pub return_rule: ReturnRule,
 	/// The jumps of the innermost loop body.
@@ -184,6 +184,8 @@ impl<'tree> Body<'tree> {
 			pending_parameters: &[],
 			facts: Facts::new(),
 			observations: Vec::new(),
+			literal_tests: Vec::new(),
+			integer_payloads: HashMap::new(),
 			offsets: OffsetRule::Checked,
 			return_rule,
 			jumps: None,
@@ -251,9 +253,7 @@ impl<'tree> Body<'tree> {
 			literal_string: None,
 			is_read: false,
 			item_of: None,
-			literal_tests: Vec::new(),
 			discriminant: None,
-			integer_payload: None,
 			is_module_value: self.return_rule == ReturnRule::TopLevel && self.is_outermost_scope(),
 		});
 		if let Some(scope) = self.scopes.last_mut() {
@@ -307,13 +307,11 @@ impl<'tree> Body<'tree> {
 			for field in &self.observations {
 				field.include(&self.facts, &mut ways);
 			}
-			for state in &self.locals {
-				if let Some(&(source, payload)) = state.integer_payload.as_deref() {
-					ways.include_payload(source, payload);
-				}
-				for test in &state.literal_tests {
-					ways.include_payload(test.source, test.position);
-				}
+			for (&(source, _), &payload) in &self.integer_payloads {
+				ways.include_payload(source, payload);
+			}
+			for test in &self.literal_tests {
+				ways.include_payload(test.source, test.position);
 			}
 			self.facts.join(ways);
 		}

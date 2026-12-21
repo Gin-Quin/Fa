@@ -11,6 +11,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::facts::{Bound, Condition, Facts, Side};
+use crate::field_facts::FieldChange;
 use crate::intervals::Interval;
 use crate::iteration::{Counter, Source};
 use crate::scopes::{Body, BreakValue, Cover, Jumps, LocalKind, Rehearsal, ReturnRule, gather};
@@ -1001,7 +1002,13 @@ fn assign_value<'tree>(
 		};
 		body.facts.assign(local, side);
 	}
-	checker.change_fields(body, local, &path, value.as_ref(), checker.span(target));
+	checker.change_fields(
+		body,
+		local,
+		&path,
+		FieldChange::Store(value.as_ref()),
+		checker.span(target),
+	);
 	let value = value?;
 	checker.write_start(body, local, &path, value.value_type());
 	let effects = value.effects.then(AN_EFFECT);
@@ -1051,7 +1058,13 @@ fn update<'tree>(
 				let mut path = place.path.clone();
 				path.push(step);
 				checker.check_write(body, place.local, &path, value.span())?;
-				checker.change_fields(body, place.local, &path, Some(value), value.span());
+				checker.change_fields(
+					body,
+					place.local,
+					&path,
+					FieldChange::Store(Some(value)),
+					value.span(),
+				);
 				checker.write_start(body, place.local, &path, value.value_type());
 				Some(path)
 			})

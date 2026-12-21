@@ -10,6 +10,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::facts::{Bound, Proof, Side};
+use crate::field_facts::FieldChange;
 use crate::indices::Bounds;
 use crate::intervals::Interval;
 use crate::iteration::place_root;
@@ -371,10 +372,11 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		self.check_write(body, local, &path, span)?;
-		self.change_fields(body, local, &path, None, span);
-		// On a narrowed union the local records the alternative, never its payload length.
-		if path.is_empty() && matches!(body.local(local)?.value_type, Some(Type::Array(_))) {
-			method.update_length(body, local, length);
+		if !matches!(method, Change::Reserve | Change::Sort | Change::Reverse) {
+			self.change_fields(body, local, &path, FieldChange::Contents, span);
+			if let Some(slot) = self.length_slot(body, local, &path, value_type, span) {
+				method.update_length(body, slot, length);
+			}
 		}
 		let Some(result) = result else {
 			return Some(void_block(statements, effects, span));

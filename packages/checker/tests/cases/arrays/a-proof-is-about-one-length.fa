@@ -18,7 +18,7 @@ function nested = (box: { items: Array<Integer> }, maybe: Array<Integer>?) => {
 		console.log(box.items[0])
 	}
 	if maybe is not none and maybe.length > 0 {
-		console.log(maybe[0]) -- error: E-ERR-3
+		console.log(maybe[0])
 	}
 }
 

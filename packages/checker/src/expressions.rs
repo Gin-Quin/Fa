@@ -889,9 +889,11 @@ impl<'tree> Checker<'tree> {
 		let Some(side) = body.facts.read(local) else {
 			return Some(value);
 		};
-		let (value_type, side) = body
-			.literal_members(local, side)
-			.unwrap_or((value_type, side));
+		let (value_type, side) = if self.types.accepts(value_type, Type::String) {
+			body.literal_members(side).unwrap_or((value_type, side))
+		} else {
+			(value_type, side)
+		};
 		value.expression.value_type = value_type;
 		if let Type::Enumeration(id) = value_type {
 			body.facts
@@ -902,14 +904,14 @@ impl<'tree> Checker<'tree> {
 			value.integer_payload = if let Some(ty @ Type::Enumeration(id)) =
 				self.types.alternative(value_type, Kind::Number)
 			{
-				let payload = body.integer_side(local, side, Interval::of_type(ty)?);
+				let payload = body.integer_side(side, Interval::of_type(ty)?);
 				body.facts
 					.track_members(payload, self.types.enumeration(id).values());
 				Some(Box::new(payload))
 			} else {
 				self.types
 					.integer_hull(value_type)
-					.map(|integer| Box::new(body.integer_side(local, side, Interval::of(integer))))
+					.map(|integer| Box::new(body.integer_side(side, Interval::of(integer))))
 			};
 			let alternatives = self.types.alternatives(union);
 			let possible: Vec<_> = side
@@ -922,6 +924,18 @@ impl<'tree> Checker<'tree> {
 					value.narrowed_from = Some(Box::new((union, side)));
 				} else if matches!(value.value_type(), Type::Integer(_)) {
 					return Some(value.into_integer_value(&self.types));
+				} else if matches!(value.value_type(), Type::String | Type::Array(_)) {
+					let length = body.payload_length(local, value.value_type(), value.span())?;
+					if value.value_type() == Type::String
+						&& let Some((members, position)) = body.literal_members(length)
+					{
+						value.expression.value_type = members;
+						value.interval = Some(position.interval);
+						value.origin = position.origin;
+					} else {
+						value.interval = Some(length.interval);
+						value.origin = length.origin;
+					}
 				} else if matches!(value.value_type(), Type::Enumeration(_))
 					&& let Some(payload) = value.integer_payload.take()
 				{

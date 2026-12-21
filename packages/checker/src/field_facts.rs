@@ -11,6 +11,13 @@ use crate::iteration::{overlaps, place};
 use crate::scopes::Body;
 use crate::values::Value;
 
+pub enum FieldChange<'a> {
+	/// The right side can be missing after a diagnostic. In that case the
+	/// next pass of a loop cannot rely on anything about the old value.
+	Store(Option<&'a Value>),
+	Contents,
+}
+
 #[derive(Clone)]
 pub struct Observation {
 	root: LocalId,
@@ -38,6 +45,25 @@ impl Observation {
 }
 
 impl Body<'_> {
+	/// The length of a narrowed collection has its own identity. Keeping the
+	/// alternative selected does not keep its old length after a mutation.
+	pub fn payload_length(
+		&mut self,
+		slot: LocalId,
+		collection: Type,
+		span: SourceSpan,
+	) -> Option<Side> {
+		let (root, fields) = self
+			.observations
+			.iter()
+			.find(|known| known.slot == slot)
+			.map_or((slot, Vec::new()), |known| {
+				(known.root, known.fields.clone())
+			});
+		let length = self.observe(root, fields, collection, span)?;
+		self.facts.read(length)
+	}
+
 	/// Allocate the fact slot lazily. Neither a declaration nor a copy is
 	/// emitted for it. A join can forget a slot observed on only one arm.
 	fn observe(
@@ -118,6 +144,22 @@ impl<'tree> Checker<'tree> {
 		Some(field)
 	}
 
+	/// A direct collection uses its own fact slot. A field or a narrowed
+	/// alternative uses the same slot that received its length at the read.
+	pub fn length_slot(
+		&self,
+		body: &mut Body,
+		local: LocalId,
+		path: &[PathStep],
+		collection: Type,
+		span: SourceSpan,
+	) -> Option<LocalId> {
+		if path.is_empty() && body.local(local)?.value_type == Some(collection) {
+			return Some(local);
+		}
+		body.observe(local, self.field_names(path)?, collection, span)
+	}
+
 	/// A replacement invalidates descendants. A method only changes the
 	/// collection's contents, so an optional still holds the same alternative.
 	pub fn change_fields(
@@ -125,11 +167,11 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body,
 		local: LocalId,
 		path: &[PathStep],
-		value: Option<&Value>,
+		change: FieldChange<'_>,
 		span: SourceSpan,
 	) {
 		let names = self.field_names(path);
-		let stored = if let Some(value) = value
+		let stored = if let FieldChange::Store(Some(value)) = change
 			&& let Some(fields) = &names
 			&& let Some(declared) = self.field_type(path)
 			&& let Some(slot) = body.observe(local, fields.clone(), declared, span)
@@ -160,7 +202,8 @@ impl<'tree> Checker<'tree> {
 			};
 			if let Some(prefix) = prefix
 				&& field.fields.starts_with(prefix)
-				&& (value.is_some() || !matches!(field.declared, Type::Union(_)))
+				&& (matches!(change, FieldChange::Store(_))
+					|| matches!(field.declared, Type::Array(_) | Type::String))
 				&& let Some(range) = Interval::of_type(field.declared)
 			{
 				body.facts.assign(field.slot, Side::within(range));

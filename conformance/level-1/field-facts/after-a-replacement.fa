@@ -1,0 +1,16 @@
+type Value = { amount: Integer? }
+function report = (a: Value, b: Value) => {
+	mutable current = a
+	let before = current.amount is not none
+	current = b
+	if before {
+		console.log(current.amount ?? -1)
+	}
+	if current.amount is none { current.amount = 2 }
+	console.log(current.amount + 1)
+}
+report({ amount = 5 }, { amount = none })
+-- prints: -1
+-- prints: 3
+report({ amount = none }, { amount = 10 })
+-- prints: 11

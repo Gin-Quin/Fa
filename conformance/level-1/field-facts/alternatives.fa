@@ -1,0 +1,32 @@
+type Step = Union { Count = { value: Integer }, Stop }
+type Label = { text: String }
+type Code = { number: Integer }
+type Row = { step: Step, message: Label | Code, source: UInt64 | Integer }
+function print = (row: Row) => {
+	if row.message is Label {
+		console.log(row.message.text, row.message)
+	} else {
+		console.log(row.message.number, row.message)
+	}
+	if row.source is UInt64 {
+		console.log(row.source + 1)
+	} else {
+		console.log(row.source - 1)
+	}
+}
+mutable row = Row { step = Step.Count { value = 2 }, message = Label { text = "ready" }, source = UInt64(5) }
+print(row)
+-- prints: ready { text = "ready" }
+-- prints: 6
+if row.step is Step.Count {
+	row.step.value += 3
+	console.log(row.step)
+	row.step = Step.Stop
+}
+console.log(row.step)
+-- prints: Step.Count { value = 5 }
+-- prints: Step.Stop
+row .= { message = Code { number = 1 }, source = 8 }
+print(row)
+-- prints: 1 { number = 1 }
+-- prints: 7

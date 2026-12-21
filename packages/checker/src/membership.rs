@@ -3,7 +3,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ArrayId, Expression, ExpressionKind, Integer, LocalId, Type};
+use crate::checked::{ArrayId, Expression, ExpressionKind, Integer, Type};
 use crate::codes;
 use crate::facts::{Condition, Origin, Side};
 use crate::intervals::Interval;
@@ -22,20 +22,16 @@ pub struct LiteralTest {
 }
 
 impl Body<'_> {
-	pub fn literal_members(&self, local: LocalId, current: Side) -> Option<(Type, Side)> {
+	pub fn literal_members(&self, current: Side) -> Option<(Type, Side)> {
 		let source = current.origin?;
-		self.local(local)?
-			.literal_tests
-			.iter()
-			.rev()
-			.find_map(|test| {
-				if test.source != source {
-					return None;
-				}
-				let position = self.facts.resolve(test.position);
-				(position.interval.maximum < test.position.interval.maximum)
-					.then_some((test.members, position))
-			})
+		self.literal_tests.iter().rev().find_map(|test| {
+			if test.source != source {
+				return None;
+			}
+			let position = self.facts.resolve(test.position);
+			(position.interval.maximum < test.position.interval.maximum)
+				.then_some((test.members, position))
+		})
 	}
 }
 
@@ -242,27 +238,22 @@ impl<'tree> Checker<'tree> {
 		item: &Value,
 		literals: Vec<Type>,
 	) -> Option<Condition> {
-		let ExpressionKind::Local(local) = item.expression.kind else {
-			return None;
-		};
 		if !self.types.accepts(item.value_type(), Type::String) {
 			return None;
 		}
 		let includes_none = literals.contains(&Type::None);
 		let members = self.types.union(literals);
 		let outside = Integer::from(self.types.members(&members).len() as i128);
-		let source = body.facts.read(local)?.origin?;
+		let source = item.origin?;
 		let position = body.facts.new_value(Interval {
 			minimum: 0.into(),
 			maximum: outside,
 		});
-		body.locals[local.0 as usize]
-			.literal_tests
-			.push(LiteralTest {
-				source,
-				members,
-				position,
-			});
+		body.literal_tests.push(LiteralTest {
+			source,
+			members,
+			position,
+		});
 		let matches = Condition::at_most(position, Side::within(Interval::exact(outside)), -1);
 		let Type::Union(union) = item.value_type() else {
 			return Some(matches);

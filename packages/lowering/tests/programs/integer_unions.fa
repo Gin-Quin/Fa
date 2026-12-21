@@ -1,0 +1,10 @@
+type Option = 1 | 3 | 5
+type Value = Option | String
+function odd = (value: Value): Boolean => value is Option
+function read = (value: Integer | String): Int8 => if value is Int8 { value } else { 0 }
+function ordinal = (value: Option): Integer => when value is {
+	1 => 0
+	3 => 1
+	5 => 2
+}
+console.log(odd(5), read(-128), read("x"), ordinal(3))

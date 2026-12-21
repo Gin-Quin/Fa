@@ -92,6 +92,9 @@ impl<'tree> Checker<'tree> {
 	/// or a union of literals alone, is a `String` there, the facts of its position aside.
 	pub fn present(&mut self, value: Value, operator: &str) -> Option<Value> {
 		let actual = value.value_type();
+		if matches!(actual, Type::Union(_)) && self.types.only_integers(actual) {
+			return Some(value.into_integer_value(&self.types));
+		}
 		if let Some(length) = self.literal_length(actual) {
 			let Value {
 				expression,
@@ -193,6 +196,13 @@ impl<'tree> Checker<'tree> {
 			{
 				value = self.object_data(value);
 			}
+			if matches!(value.value_type(), Type::Union(_))
+				&& self.types.only_integers(value.value_type())
+				&& self.types.integer_hull(expected).is_some()
+				&& !self.types.multiple_integers(expected)
+			{
+				value = value.into_integer_value(&self.types);
+			}
 		}
 		let is_void = value.value_type() == Type::Void;
 		if let Wants::Type(expected) = wants.value()
@@ -227,7 +237,10 @@ impl<'tree> Checker<'tree> {
 		self.types
 			.alternatives(union)
 			.iter()
-			.position(|&item| self.types.holds(item, given))
+			.position(|&item| match (item, given) {
+				(Type::Integer(a), Type::Integer(b)) => Interval::of(a).contains(Interval::of(b)),
+				_ => self.types.holds(item, given),
+			})
 			.expect("a checked value has an alternative") as i128
 	}
 
@@ -236,6 +249,10 @@ impl<'tree> Checker<'tree> {
 		let actual = value.value_type();
 		if !self.check_object_choice(expected, actual, value.span()) {
 			return false;
+		}
+		if matches!(actual, Type::Integer(_)) && self.types.multiple_integers(expected) {
+			let literal = matches!(value.expression.kind, ExpressionKind::Integer(_));
+			return self.fits_union(value.span(), literal, value.side().interval, expected);
 		}
 		let target = self
 			.types
@@ -789,6 +806,10 @@ impl<'tree> Checker<'tree> {
 			.unwrap_or((value_type, side));
 		value.expression.value_type = value_type;
 		if let Type::Union(union) = value_type {
+			value.integer_payload = self
+				.types
+				.integer_hull(value_type)
+				.map(|integer| Box::new(body.integer_side(local, side, Interval::of(integer))));
 			let alternatives = self.types.alternatives(union);
 			let possible: Vec<_> = side
 				.possible_positions(&body.facts)
@@ -798,6 +819,8 @@ impl<'tree> Checker<'tree> {
 				value.expression.value_type = self.types.union(possible);
 				if matches!(value.value_type(), Type::Union(_)) {
 					value.narrowed_from = Some(Box::new((union, side)));
+				} else if matches!(value.value_type(), Type::Integer(_)) {
+					return Some(value.into_integer_value(&self.types));
 				}
 				return Some(value);
 			}

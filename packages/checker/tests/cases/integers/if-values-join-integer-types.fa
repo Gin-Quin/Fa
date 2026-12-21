@@ -10,5 +10,5 @@ let tooLarge = if level > 0 { level } else { 500 } -- error: E-NUM-6
 let overlapping = if level > 0 { level } else { other }
 let expected: Int16 = if level > 0 { level } else { other }
 let checked: Int8 = if level > 0 { level } else { other } -- error: E-NUM-14
-let union = if level > 0 { readLow() } else { readHigh() } -- error: E-LEVEL-1
+let union = if level > 0 { readLow() } else { readHigh() }
 console.log(adapted, tooLarge, overlapping, expected, checked, union)

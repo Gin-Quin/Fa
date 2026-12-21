@@ -1,0 +1,35 @@
+type Low = Integer<min = 0, max = 9>
+type High = Integer<min = 20, max = 29>
+type Level = Low | High
+function level = (value: Level): String => if value is 0..10 { "low" } else { "high" }
+function low = (value: Low): Integer => value
+function high = (value: High): Integer => value
+function numeric = (value: Level): Integer => if value is Low { low(value) } else { high(value) }
+function span = (value: Level): Integer => when value is {
+	0..5 => value
+	5..25 => value + 1
+	25.. => value + 2
+}
+function mixed = (value: Level | String): String => when value is {
+	Low => "low {low(value)}"
+	High => "high {high(value)}"
+	String => value
+}
+console.log(level(3), level(22), numeric(5), numeric(23))
+-- prints: low high 5 23
+console.log(span(0), span(8), span(20), span(29))
+-- prints: 0 9 21 31
+console.log(mixed(3), mixed(22), mixed("text"))
+-- prints: low 3 high 22 text
+function choose = (flag: Boolean) => if flag { getLow() } else { getHigh() }
+function getLow = (): Low => 5
+function getHigh = (): High => 25
+console.log(level(choose(true)), level(choose(false)))
+-- prints: low high
+function selection = (value: Level): Integer => {
+	if value is not 0..10 { return high(value) }
+	low(value)
+}
+function narrow = (value: Level | String): Integer<min = 2, max = 24> => if value is 2..25 { value } else { 10 }
+console.log(selection(4), selection(21), narrow(0), narrow(9), narrow(20), narrow(25), narrow("x"))
+-- prints: 4 21 10 9 20 10 10

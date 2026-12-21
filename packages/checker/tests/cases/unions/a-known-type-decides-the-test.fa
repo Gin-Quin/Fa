@@ -9,4 +9,4 @@ function check = (number: Int8 | String) => {
 	console.log(number is Integer | String) -- warning: W-CMP-1
 	console.log(number is Unknown) -- error: TY007
 }
-function partial = (number: Integer | String) => number is Int8 -- error: E-LEVEL-1
+function partial = (number: Integer | String) => number is Int8

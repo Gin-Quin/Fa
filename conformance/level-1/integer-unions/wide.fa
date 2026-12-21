@@ -1,0 +1,26 @@
+type Big = UInt128<min = 340282366920938463463374607431768211450>
+type Small = UInt128<max = 9>
+type Both = Small | Big
+function read = (value: Both?): String => when value is {
+	none => "absent"
+	Small => "small {value}"
+	Big => "big {value}"
+}
+function byte = (value: UInt128 | String): UInt8 => if value is UInt8 { value } else { 0 }
+console.log(read(1), read(340282366920938463463374607431768211455), read(none))
+-- prints: small 1 big 340282366920938463463374607431768211455 absent
+console.log(byte(0), byte(255), byte(256), byte(UInt128.maxValue), byte("1"))
+-- prints: 0 255 0 0 0
+type Negative = Int64<max = -1>
+type Positive = Int64<min = 4>
+function wide = (value: Negative | Positive): Boolean => value is 4..
+console.log(wide(Int64.minValue), wide(Int64.maxValue))
+-- prints: false true
+type Literal = 18446744073709551616
+function large = (n: Literal): UInt128 => n
+console.log(large(18446744073709551616))
+-- prints: 18446744073709551616
+type Extreme = Int128<max = -1> | UInt128<min = 340282366920938463463374607431768211450>
+function sign = (value: Extreme): String => if value is Int128 { "negative {value}" } else { "positive {value}" }
+console.log(sign(Int128.minValue), sign(UInt128.maxValue))
+-- prints: negative -170141183460469231731687303715884105728 positive 340282366920938463463374607431768211455

@@ -1,0 +1,70 @@
+file "integer_unions.fa"
+entry %entry
+
+function odd(value: Integer<1, 5> | String): Boolean {
+	local %0: Boolean = is(value, Integer<1, 5>)
+	if %0 {
+		local %1: Integer<1, 5> = value
+		%0 = less_or_equal(%1, 1)
+	}
+	local %2: Boolean = not(%0)
+	if %2 {
+		local %3: Boolean = is(value, Integer<1, 5>)
+		if %3 {
+			local %4: Integer<3, 5> = value
+			%3 = less_or_equal(%4, 3)
+		}
+		%0 = %3
+	}
+	local %5: Boolean = not(%0)
+	if %5 {
+		%0 = is(value, Integer<1, 5>)
+	}
+	return %0
+}
+
+function read(value: Int53 | String): Int8 {
+	local %0: Boolean = is(value, Int53)
+	if %0 {
+		local %1: Int53 = value
+		local %2: Boolean = less_or_equal(-128, %1)
+		if %2 {
+			%2 = less_or_equal(%1, 127)
+		}
+		%0 = %2
+	}
+	local %3: Int53
+	if %0 {
+		%3 = value
+	} else {
+		%3 = 0
+	}
+	return %3
+}
+
+function ordinal(value: Integer<1, 5>): Int53 {
+	local %0: Boolean = equal(value, 1)
+	local %1: Int53
+	if %0 {
+		%1 = 0
+	} else {
+		local %2: Integer<3, 5> = value
+		local %3: Boolean = equal(%2, 3)
+		local %4: Int53
+		if %3 {
+			%4 = 1
+		} else {
+			%4 = 2
+		}
+		%1 = %4
+	}
+	return %1
+}
+
+function %entry(): Void {
+	local %0: Boolean = call odd(5)
+	local %1: Int8 = call read(-128)
+	local %2: Int8 = call read("x")
+	local %3: Int53 = call ordinal(3)
+	call console.log(%0, %1, %2, %3)
+}

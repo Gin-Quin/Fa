@@ -1551,29 +1551,42 @@ fn rounded_integer(number: f64) -> Integer {
 	}
 }
 
-/// Reduce first. Even with a width of 2^128 two residues fit in an unsigned
-/// 256-bit product, and a power takes at most 128 squarings.
+/// At most 128 squarings. A product fits 256 bits for each ordinary
+/// width, even UInt128. A hull that spans Int128 and UInt128 can be
+/// wider, so double and add residues if the product would overflow.
 fn modular_product(
 	operator: BinaryOperator,
 	left: Integer,
 	mut right: Integer,
 	width: Integer,
 ) -> Integer {
-	let modulo = |n: Integer| n.rem_euclid(width).as_u256();
-	let mut base = modulo(left);
-	let modulus = width.as_u256();
+	let mut base = left.rem_euclid(width);
+	let multiply = |mut a: Integer, mut b: Integer| {
+		if let Some(product) = a.as_u256().checked_mul(b.as_u256()) {
+			return (product % width.as_u256()).as_i256();
+		}
+		let mut result = Integer::ZERO;
+		while b > 0 {
+			if b % 2 == 1 {
+				result = (result + a) % width;
+			}
+			a = (a + a) % width;
+			b >>= 1;
+		}
+		result
+	};
 	if operator == BinaryOperator::Multiply {
-		return (base * modulo(right) % modulus).as_i256();
+		return multiply(base, right.rem_euclid(width));
 	}
-	let mut result = Integer::ONE.as_u256();
+	let mut result = Integer::ONE;
 	while right > 0 {
 		if right % 2 == 1 {
-			result = result * base % modulus;
+			result = multiply(result, base);
 		}
 		right /= 2;
-		base = base * base % modulus;
+		base = multiply(base, base);
 	}
-	result.as_i256()
+	result
 }
 
 /// Interpret the low bits using the signedness and width of the receiver.

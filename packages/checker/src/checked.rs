@@ -365,6 +365,11 @@ impl Types {
 	}
 
 	pub(crate) fn alternative(&self, value_type: Type, kind: Kind) -> Option<Type> {
+		if kind == Kind::Number
+			&& let Some(number) = self.integer_hull(value_type)
+		{
+			return Some(Type::Integer(number));
+		}
 		self.members(&value_type)
 			.iter()
 			.copied()

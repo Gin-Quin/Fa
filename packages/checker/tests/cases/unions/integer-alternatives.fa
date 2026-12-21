@@ -1,0 +1,9 @@
+type Answer = 42
+type Answers = 1 | 2
+type Ranges = Integer<max = 0> | Integer<min = 1>
+let answer: Answer = 42
+let first: Answers = 1
+let second: Answers = 2
+let bad: Answers = 3 -- error: E-NUM-6
+let any: Ranges = answer
+console.log(any, first, second)

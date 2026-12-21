@@ -7,6 +7,7 @@ use crate::check::Checker;
 use crate::checked::{ExpressionKind, Kind, Statement, Type, UnionSource};
 use crate::codes;
 use crate::facts::Facts;
+use crate::intervals::Interval;
 use crate::scopes::{Body, OffsetRule, gather};
 use crate::statements;
 use crate::syntax::{self, View};
@@ -237,6 +238,14 @@ impl<'tree> Checker<'tree> {
 	pub fn join(&mut self, first: Way, second: Way, wants: Wants) -> Option<Way> {
 		let span = SourceSpan::new(first.span.start, second.span.end);
 		let (value_type, interval) = match (first.value_type, second.value_type) {
+			(Some(Type::Integer(_)), Some(Type::Integer(_)))
+				if let Wants::Type(expected) = wants.value()
+					&& self.types.multiple_integers(expected) =>
+			{
+				// Each arm was checked against the disjoint set. Its hull
+				// alone might include values in one of the gaps.
+				(Some(expected), None)
+			}
 			(Some(first_type), Some(second_type)) if first_type == second_type => {
 				let interval = first.interval.zip(second.interval);
 				(
@@ -254,7 +263,13 @@ impl<'tree> Checker<'tree> {
 					_ => self.inferred_union(first, second, span)?,
 				};
 				let interval = if matches!(value_type, Type::Integer(_)) {
-					Some(known(first.interval, left).hull(known(second.interval, right)))
+					let range = |way: Way, ty| match ty {
+						Type::Union(_) if let Some(number) = self.types.integer_hull(ty) => {
+							Interval::of(number)
+						}
+						_ => known(way.interval, ty),
+					};
+					Some(range(first, left).hull(range(second, right)))
 				} else {
 					None
 				};
@@ -278,6 +293,11 @@ impl<'tree> Checker<'tree> {
 					self.types.alternative(other.value_type(), Kind::Number)
 			{
 				let interval = known(way.interval, way.value_type());
+				if self.types.multiple_integers(other.value_type()) {
+					return self
+						.fits_union(way.span, true, interval, other.value_type())
+						.then_some(other.value_type());
+				}
 				return self
 					.fits(way.span, true, interval, integer, OffsetRule::Checked)
 					.then_some(other.value_type());

@@ -79,6 +79,22 @@ fn equality_condition(checker: &Checker, left: &Value, right: &Value) -> Option<
 				.or_else(|| Some(Condition::equal(left.side(), right.side())));
 		}
 	};
+	if matches!(other, Type::Integer(_)) && checker.types.integer_hull(value.value_type()).is_some()
+	{
+		let number = if matches!(left.value_type(), Type::Integer(_)) {
+			left
+		} else {
+			right
+		};
+		let equal = Condition::equal(value.numeric_side(&checker.types), number.side());
+		if number.constant().is_some() {
+			return Some(value.in_integer_range(checker, number.side().interval, equal));
+		}
+		return Some(Condition::And(
+			Box::new(value.integer_kind(checker)),
+			Box::new(equal),
+		));
+	}
 	// a `String` beside a union of literals is in no alternative of its own
 	let alternative = checker.types.alternative_for(Type::Union(union), other)?;
 	let position = value.holds(checker, union, alternative);

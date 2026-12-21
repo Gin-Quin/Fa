@@ -1,0 +1,26 @@
+function byte = (value: Int8): String => "byte {value}"
+function describe = (value: Integer | String): String => if value is Int8 { byte(value) } else { "other {value}" }
+function optional = (value: Integer?): Int8 => if value is -8..=8 { value } else { 0 }
+function equal = (value: Integer?): 42 => if value == 42 { value } else { 42 }
+console.log(describe(127), describe(-128), describe(128), describe("x"))
+-- prints: byte 127 byte -128 other 128 other x
+console.log(optional(none), optional(-8), optional(8), optional(10), equal(42))
+-- prints: 0 -8 8 0 42
+type Part = Integer<min = 10, max = 20>
+function classify = (value: Integer | String): String => when value is {
+	Part => "middle"
+	Integer => "integer"
+	String => value
+}
+console.log(classify(10), classify(21), classify("text"))
+-- prints: middle integer text
+function assigned = (initial: Integer?, other: Integer?): Int8 => {
+	mutable item: Integer? = initial
+	if item is Int8 {
+		item = other
+		if item is Int8 { return item }
+	}
+	0
+}
+console.log(assigned(42, 1000), assigned(10, -10), assigned(3, none))
+-- prints: 0 -10 0

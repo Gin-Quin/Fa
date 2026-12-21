@@ -329,7 +329,9 @@ impl<'program> Validator<'program, '_> {
 			);
 		}
 		let valid = if range.wide {
-			Range::INT128.includes(*range) || Range::UINT128.includes(*range)
+			// The hull of disjoint signed and unsigned alternatives can
+			// cross zero and still reach the top of UInt128.
+			range.minimum >= Range::INT128.minimum && range.maximum <= Range::UINT128.maximum
 		} else {
 			Range::INT64.includes(*range)
 		};

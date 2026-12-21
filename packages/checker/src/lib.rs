@@ -22,6 +22,7 @@ mod functions;
 mod indices;
 mod integer_methods;
 mod integer_set;
+mod integer_unions;
 mod intervals;
 mod iteration;
 mod logic;

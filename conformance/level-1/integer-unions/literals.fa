@@ -1,0 +1,31 @@
+type Answer = 42
+type Score = -1 | 0 | 42
+function answer = (): Answer => 42
+function describe = (score: Score): String => when score is {
+	-1 => "none"
+	0 => "zero"
+	42 => "answer"
+}
+function next = (score: Score): Integer => score + 1
+console.log(describe(-1), describe(0), describe(answer()), next(42))
+-- prints: none zero answer 43
+function pick = (score: Score?): String => when score is {
+	none => "absent"
+	0 | -1 => "low"
+	Answer => "high"
+}
+console.log(pick(none), pick(0), pick(42), pick(-1))
+-- prints: absent low high low
+mutable changing: Score = -1
+changing = 42
+console.log(describe(changing))
+-- prints: answer
+function choose = (flag: Boolean): Score => if flag { -1 } else { 42 }
+let selected: Score = if next(0) > 0 { 0 } else { 42 }
+let stored: Array<Score> = [0, -1, 42]
+console.log(describe(choose(false)), selected, stored)
+-- prints: answer 0 [0, -1, 42]
+function negative = (value: Score): Boolean => value < 0
+function nonzero = (value: Score): Integer => if value == 0 { 0 } else { 42 // value }
+console.log(negative(-1), negative(42), nonzero(-1), nonzero(42))
+-- prints: true false -42 1

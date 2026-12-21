@@ -1,3 +1,0 @@
-type Answer = 42 -- error: E-LEVEL-1
-type Answers = 1 | 2 -- error: E-LEVEL-1
-type Ranges = Integer<max = 0> | Integer<min = 1> -- error: E-LEVEL-1

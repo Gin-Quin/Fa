@@ -619,6 +619,14 @@ impl<'tree> Checker<'tree> {
 			return Some(right.after(left));
 		}
 		let left = self.present(left, operator.symbol())?;
+		// Preserving the union can prove nonzero even when the hull spans zero.
+		let excludes_zero = matches!(operator, FloorDivide | FloorRemainder)
+			&& matches!(right.value_type(), Type::Union(_))
+			&& self.types.only_integers(right.value_type())
+			&& self
+				.types
+				.integers(right.value_type())
+				.all(|n| n.maximum < 0 || n.minimum > 0);
 		let right = self.present(right, operator.symbol())?;
 		self.check_operands([&left, &right], wants)?;
 		let mut left = self.adapted(left, right.value_type())?;
@@ -681,7 +689,9 @@ impl<'tree> Checker<'tree> {
 				(Type::BigInt, Overflow::Impossible, Some(interval), None)
 			}
 			(Type::Integer(_), Type::Integer(_), _) => {
-				right = self.checked_operand(body, operator, right)?;
+				if !excludes_zero {
+					right = self.checked_operand(body, operator, right)?;
+				}
 				effects = left.effects.then(right.effects);
 				let (destination, overflow, interval, origin) =
 					self.integer_arithmetic(body, operator, &left, &right, wants, span)?;

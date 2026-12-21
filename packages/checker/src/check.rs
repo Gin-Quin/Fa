@@ -373,6 +373,24 @@ impl<'tree> Checker<'tree> {
 			}
 			View::Name(name) => self.text(name),
 			View::String(text) => return Some(self.types.add_literal(text)),
+			View::Integer(literal) => {
+				let number = crate::expressions::signed(literal);
+				let base = if Interval::bounds(self.target).contains(Interval::exact(number)) {
+					IntegerBase::Integer
+				} else if i128::try_from(number).is_ok() {
+					IntegerBase::Int128
+				} else if number >= 0 {
+					IntegerBase::UInt128
+				} else {
+					self.default_integer(number, span)?;
+					return None;
+				};
+				return Some(Type::Integer(IntegerType {
+					base,
+					minimum: number,
+					maximum: number,
+				}));
+			}
 			View::Invalid => return None,
 			View::Later(later, _) => {
 				self.later(later, span);
@@ -437,7 +455,7 @@ impl<'tree> Checker<'tree> {
 		for &operand in operands {
 			if matches!(
 				syntax::view(self.tree, operand),
-				View::Integer(_) | View::Boolean(_) | View::Float(_)
+				View::Boolean(_) | View::Float(_)
 			) {
 				return refused(self);
 			}
@@ -465,24 +483,23 @@ impl<'tree> Checker<'tree> {
 		let members = self.types.members(&value_type);
 		for (index, &first) in members.iter().enumerate() {
 			let kind = self.types.kind(first);
-			let Some(&second) = members[..index].iter().find(|&&other| {
-				if let (Type::Object(a), Type::Object(b)) = (first, other)
-					&& kind == Some(Kind::Object)
-					&& !self.types.is_tuple(b)
-				{
-					return !self.types.distinguish_objects(a, b);
-				}
-				self.types.holds(first, other) || self.types.holds(other, first)
-			}) else {
+			let Some(&second) = members[..index]
+				.iter()
+				.find(|&&other| match (first, other) {
+					(Type::Integer(a), Type::Integer(b)) => {
+						!Interval::of(a).is_disjoint(Interval::of(b))
+					}
+					(Type::Object(a), Type::Object(b))
+						if kind == Some(Kind::Object) && !self.types.is_tuple(b) =>
+					{
+						!self.types.distinguish_objects(a, b)
+					}
+					_ => self.types.holds(first, other) || self.types.holds(other, first),
+				})
+			else {
 				continue;
 			};
 			let reason = match (first, second) {
-				(Type::Integer(a), Type::Integer(b))
-					if Interval::of(a).is_disjoint(Interval::of(b)) =>
-				{
-					self.later(later("a union of disjoint ranges", 1), span);
-					return None;
-				}
 				(Type::Object(_), Type::Object(_)) if kind == Some(Kind::Object) => {
 					"each object needs a required field the other lacks or a distinct literal field"
 				}

@@ -231,7 +231,12 @@ impl Builder<'_> {
 					.alternatives(union)
 					.iter()
 					.map(|&alternative| {
-						let data = self.value_type(alternative);
+						let ty = if matches!(alternative, Type::Integer(_)) {
+							Type::Integer(self.context.types.integer_hull(value_type).unwrap())
+						} else {
+							alternative
+						};
+						let data = self.value_type(ty);
 						if distinguish_objects
 							&& let Type::Object(id) = alternative
 							&& !self.context.types.is_tuple(id)

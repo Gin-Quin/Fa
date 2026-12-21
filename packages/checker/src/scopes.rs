@@ -32,6 +32,8 @@ pub struct LocalState<'tree> {
 	pub is_read: bool,
 	pub item_of: Option<LocalId>,
 	pub literal_tests: Vec<LiteralTest>,
+	/// The numeric payload belongs to one assignment of this union place.
+	pub integer_payload: Option<Box<(crate::facts::Origin, Side)>>,
 	/// A value of the outermost scope of the top level is a module value, which is never
 	/// reported as unused.
 	pub is_module_value: bool,
@@ -236,6 +238,7 @@ impl<'tree> Body<'tree> {
 			is_read: false,
 			item_of: None,
 			literal_tests: Vec::new(),
+			integer_payload: None,
 			is_module_value: self.return_rule == ReturnRule::TopLevel && self.is_outermost_scope(),
 		});
 		if let Some(scope) = self.scopes.last_mut() {

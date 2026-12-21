@@ -78,6 +78,8 @@ pub struct Value {
 	pub expression: Expression,
 	/// When a read leaves a smaller union, tests still address the original positions.
 	pub narrowed_from: Option<Box<(UnionId, Side)>>,
+	/// An integer payload is separate from the position of its alternative.
+	pub integer_payload: Option<Box<Side>>,
 	/// The interval of an integer, Boolean, collection length or union position. `None` means the range of its type.
 	pub interval: Option<Interval>,
 	/// The immutable value and exact offset, when known.
@@ -151,6 +153,7 @@ impl Value {
 		Value {
 			integer_literal: false,
 			narrowed_from: None,
+			integer_payload: None,
 			expression: Expression {
 				kind,
 				value_type,
@@ -192,6 +195,9 @@ impl Value {
 	pub fn saved(&self, checker: &Checker, facts: &mut Facts, place: Type) -> Side {
 		match (place, &self.condition) {
 			(Type::Union(union), _) => self.position_in(checker, union),
+			(Type::Integer(_), _) if matches!(self.value_type(), Type::Union(_)) => {
+				self.numeric_side(&checker.types)
+			}
 			(Type::String, _) if self.value_type() != Type::String => {
 				Side::within(checker.printed_length(self))
 			}
@@ -204,6 +210,14 @@ impl Value {
 	/// Widening can leave every position unchanged, so a test of the original
 	/// still narrows the copy. Otherwise only the interval carries over.
 	fn position_in(&self, checker: &Checker, union: UnionId) -> Side {
+		if matches!(self.value_type(), Type::Integer(_)) {
+			let positions = checker.types.alternatives(union).iter().enumerate()
+				.filter(|(_, item)| matches!(item, Type::Integer(integer) if !Interval::of(*integer).is_disjoint(self.side().interval)))
+				.map(|(position, _)| Interval::exact(position as i128));
+			if let Some(range) = positions.reduce(Interval::hull) {
+				return Side::within(range);
+			}
+		}
 		let Type::Union(given) = self.value_type() else {
 			return Side::within(Interval::exact(checker.position(union, self.value_type())));
 		};

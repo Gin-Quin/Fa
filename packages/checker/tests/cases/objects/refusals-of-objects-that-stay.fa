@@ -7,4 +7,4 @@ type Walker = { x: Integer, function walk = (self) => 1 } -- error: E-LEVEL-1
 type Secret = { #x: Integer } -- error: E-LEVEL-1
 function positive = (point: Point) where point.x > 0 => point -- error: E-CONTRACT-2
 console.log(point.x, x)
-let marked = { readonly x = 1 } -- error: E-LEVEL-1
+let marked = { readonly x = 1 } -- error: E-OBJ-10

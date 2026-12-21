@@ -17,5 +17,5 @@ if maybe is not none {
 if path.first is not none {
 	console.log(path.first.x) -- error: E-OPT-1
 }
-console.log(segment.start.x.size) -- error: E-LEVEL-1
+console.log(segment.start.x.size) -- error: E-OBJ-5
 segment.start.move() -- error: E-LEVEL-1

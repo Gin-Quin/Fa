@@ -561,9 +561,9 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			View::Later(later, _) => later,
-			View::ErrorType => later("a type used as a value", 2),
-			View::Optional(_) => later("an optional type used as a value", 1),
-			View::Union(_) => later("a union", 1),
+			View::ErrorType | View::Optional(_) | View::Union(_) => {
+				later("a type used as a value", 2)
+			}
 			View::Function { .. } => later("a function declared inside a block", 2),
 			View::For(_) | View::While { .. } => {
 				self.error(
@@ -573,7 +573,14 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			_ => later("a statement used as a value", 1),
+			_ => {
+				self.error(
+					codes::VOID_VALUE,
+					"This statement has no value. Write it on its own line",
+					span,
+				);
+				return None;
+			}
 		};
 		self.later(refusal, span);
 		None

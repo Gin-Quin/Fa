@@ -313,7 +313,7 @@ pub fn ungrouped(tree: &TypedSyntaxTree, mut index: usize) -> usize {
 pub fn marked_name(text: &str) -> Option<Later> {
 	match text.as_bytes().first() {
 		Some(b'@') => Some(later("compile-time code (`@`)", 7)),
-		Some(b'#') => Some(later("a private member (`#`)", 1)),
+		Some(b'#') => Some(later("a private member (`#`)", 2)),
 		_ => None,
 	}
 }
@@ -1005,7 +1005,7 @@ fn later_construct(node: &Node) -> Later {
 		Node::For {
 			is_compile_time: false,
 			..
-		} => later("a parallel `for`", 1),
+		} => later("a parallel `for`", 7),
 		Node::Try { .. } => later("`try`", 1),
 		Node::Throw { .. } => later("`throw`", 1),
 		Node::Catch { .. } => later("`catch`", 1),

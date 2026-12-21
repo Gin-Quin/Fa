@@ -1,4 +1,4 @@
 function positive = (): (Int8<min = 0>) => 1
 function small = (): ((Int8)) => 1
-function pair = (): (Int8, Int8) => 1 -- error: E-LEVEL-1
+function pair = (): (Int8, Int8) => 1 -- error: TY007
 console.log(positive(), small())

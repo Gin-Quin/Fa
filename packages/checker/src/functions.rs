@@ -721,7 +721,13 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 			_ => {
-				self.later(later("a conversion to this type", 1), span);
+				self.error(
+					codes::NOT_CALLABLE,
+					format!(
+						"`{name}` does not define a conversion. Give a value of this type directly"
+					),
+					span,
+				);
 				None
 			}
 		}

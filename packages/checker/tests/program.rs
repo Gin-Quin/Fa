@@ -892,3 +892,35 @@ fn constant_integer_bounds_follow_the_target() {
 		Some("E-NUM-19")
 	);
 }
+
+#[test]
+fn a_refusal_names_the_feature_and_its_later_level() {
+	for (source, feature, level) in [
+		("type Secret = { #x: Integer }", "private member", 2),
+		("console.log(arguments)", "arguments", 2),
+		("let fn = \"Fa\".toUpperCase", "method", 2),
+		("let fn = [1].push", "method", 2),
+		("let a: Never = 1", "Never", 2),
+		("for parallel i in 0..3 { }", "parallel", 7),
+	] {
+		let (_, message) = pointed_text(source);
+		assert!(message.contains(feature), "{message}");
+		assert!(message.contains(&format!("level {level}")), "{message}");
+	}
+}
+
+#[test]
+fn a_malformed_level_one_construct_gets_a_correction() {
+	for (source, correction) in [
+		("let bad: (Int8, Int8) = (2, 1)", "Tuple<"),
+		("let bad: Array = [1]", "Array<"),
+		("let bad: Fields = 1", "Fields {"),
+		("let bad = { readonly a = 1 }", "object type"),
+		("let bad = \"hi\".size", "has no member"),
+		("let bad = 1[0]", "index"),
+		("let ready = true\nlet bad = assert ready", "statement"),
+	] {
+		let (_, message) = pointed_text(source);
+		assert!(message.contains(correction), "{message}");
+	}
+}

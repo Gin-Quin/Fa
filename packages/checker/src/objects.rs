@@ -497,7 +497,11 @@ impl<'tree> Checker<'tree> {
 		let span = self.span(member);
 		let (name, type_expression, value) = match syntax::member(self.tree, member) {
 			Member::Field { readonly: true, .. } => {
-				self.later(later("`readonly` in an object literal", 1), span);
+				self.error(
+					codes::READONLY_FIELD,
+					"Write `readonly` on the field in the object type. Give the field an ordinary value here",
+					span,
+				);
 				return None;
 			}
 			Member::Field {

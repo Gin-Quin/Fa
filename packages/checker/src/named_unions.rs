@@ -127,7 +127,14 @@ impl Checker<'_> {
 		let (Some(name), View::Name(member)) =
 			(self.types.union_name(items), syntax::view(self.tree, index))
 		else {
-			self.later(later("a member of this type", 1), span);
+			let owner = self.type_name(union);
+			self.error(
+				codes::INVALID_MEMBER,
+				format!(
+					"`{owner}` has no member types. Use the name of an enumeration, a named union or an error type"
+				),
+				span,
+			);
 			return None;
 		};
 		let text = self.text(member);

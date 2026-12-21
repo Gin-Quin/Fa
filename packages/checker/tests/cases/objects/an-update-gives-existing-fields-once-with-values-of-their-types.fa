@@ -19,5 +19,5 @@ for step in 0..3 {
 	settings .= { secure = step } -- error: E-TYPE-1
 	settings .= { secure = not settings.secure }
 }
-let value = (settings .= { port = 1 }) -- error: E-LEVEL-1
+let value = (settings .= { port = 1 }) -- error: E-DECL-9
 console.log(settings, value)

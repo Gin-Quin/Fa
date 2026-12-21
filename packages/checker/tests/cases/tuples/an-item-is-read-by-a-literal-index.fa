@@ -21,4 +21,4 @@ let dotted = pair.0 -- error: E-TUP-4
 let absent = maybe[1] -- error: E-OPT-1
 let field = pair.x -- error: E-OBJ-5
 let point = Point { x = 1, y = 2 }
-let index = point[0] -- error: E-LEVEL-1
+let index = point[0] -- error: E-TYPE-1

@@ -381,7 +381,12 @@ impl<'tree> Checker<'tree> {
 			Receiver::Value(value) => (value.value_type(), false),
 			Receiver::Type(value_type) => (*value_type, true),
 		};
-		let Some(member) = member_of(receiver_type, of_type, text) else {
+		let member = member_of(receiver_type, of_type, text);
+		let Some(member) = member.filter(|member| {
+			!matches!(member, BuiltinMember::Later(None))
+				|| arguments.is_some()
+				|| method_name(receiver_type, text)
+		}) else {
 			let owner = match of_type {
 				true => format!("`{}`", self.type_name(receiver_type)),
 				false => self.describe(receiver_type),
@@ -395,17 +400,13 @@ impl<'tree> Checker<'tree> {
 				self.later(refusal, span);
 				return None;
 			}
-			(BuiltinMember::Later(None), _, None) => {
-				let refusal = later("a member of a value that is not an object", 1);
-				self.later(refusal, span);
-				return None;
-			}
 			(BuiltinMember::Later(None), _, Some(_)) => {
 				self.later(later("a method", 2), span);
 				return None;
 			}
 			(
 				BuiltinMember::Method(_)
+				| BuiltinMember::Later(None)
 				| BuiltinMember::FlagNames
 				| BuiltinMember::Rounded(_)
 				| BuiltinMember::Parse,
@@ -462,6 +463,32 @@ impl<'tree> Checker<'tree> {
 			_ => unreachable!("a method and a property have a value as receiver"),
 		};
 		Some(value)
+	}
+}
+
+/// Direct calls take the specialised paths above. Without parentheses, recognise
+/// a method before diagnosing an unknown field.
+fn method_name(receiver: Type, name: &str) -> bool {
+	if name == "toString" || StringOperation::named(receiver, name).is_some() {
+		return true;
+	}
+	match receiver {
+		Type::String => {
+			StringSearch::named(name).is_some()
+				|| matches!(name, "get" | "isEmpty" | "reserve" | "codeUnitAt")
+		}
+		Type::Array(_) => {
+			Change::named(name).is_some()
+				|| matches!(
+					name,
+					"get" | "includes" | "indexOf" | "isEmpty" | "sort" | "reverse" | "sum"
+				)
+		}
+		Type::Integer(_) => {
+			IntegerMethod::named(name).is_some() || BitOperator::named(name).is_some()
+		}
+		Type::BigInt => name == "abs",
+		_ => false,
 	}
 }
 

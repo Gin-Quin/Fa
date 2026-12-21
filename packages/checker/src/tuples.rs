@@ -8,7 +8,7 @@ use crate::checked::{ExpressionKind, Field, IntegerBase, Kind, ObjectPart, Type}
 use crate::codes;
 use crate::constants::ConstantError;
 use crate::scopes::Body;
-use crate::syntax::{self, View, later};
+use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants};
 
 impl<'tree> Checker<'tree> {
@@ -145,11 +145,10 @@ impl<'tree> Checker<'tree> {
 			}
 			Type::Object(id) if self.types.is_tuple(id) => id,
 			_ => {
-				self.later(
-					later(
-						"an index of a value that is not a tuple, array or string",
-						1,
-					),
+				let owner = self.describe(value.value_type());
+				self.error(
+					codes::TYPE_MISMATCH,
+					format!("Cannot index {owner}. Use a tuple, an array or a string"),
 					span,
 				);
 				return None;

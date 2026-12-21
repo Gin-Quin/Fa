@@ -1,0 +1,12 @@
+let count = 3
+let message = "ok"
+let items = [1, 2]
+let size = count.size -- error: E-OBJ-5
+let missing = items.position -- error: E-OBJ-5
+let typo = message.lenght -- error: E-OBJ-5
+let append = items.push -- error: E-LEVEL-1
+let strip = message.trim -- error: E-LEVEL-1
+let view: Array = items -- error: TY007
+let missingItem: Optional = 1 -- error: TY007
+type Hero = { name: String }
+type Invalid = Hero.name -- error: TY084

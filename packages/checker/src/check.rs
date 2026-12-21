@@ -47,14 +47,16 @@ const PRELUDE: &[(u8, &str)] = &[
 	(0, "Boolean Integer String Void console"),
 	(
 		1,
-		"Array BigInt Byte Bytes Capitalize DeepKeys Enum Error Errors Fields \
-		 Float Float32 Float64 GrowingArray InlineArray Int8 Int16 Int32 Int64 Int128 Keys \
-		 Lowercase Math Never None Omit Optional Parameters Partial Percentage \
-		 Pick Range Record Required Return Tuple Type UInt8 UInt16 UInt32 UInt64 \
-		 UInt128 Union Uppercase Values ArithmeticError CapacityError DivisionByZero IndexError \
-		 KeyNotFound ParseError Utf8Error arguments",
+		"Array BigInt Byte Bytes Enum Error Errors Fields Float Float32 Float64 \
+		 GrowingArray InlineArray Int8 Int16 Int32 Int64 Int128 Math Never None Optional \
+		 Percentage Range Tuple UInt8 UInt16 UInt32 UInt64 UInt128 Union ArithmeticError \
+		 CapacityError DivisionByZero IndexError KeyNotFound ParseError Utf8Error",
 	),
-	(2, "GrowingMap GrowingSet Map Set std"),
+	(
+		2,
+		"Capitalize DeepKeys GrowingMap GrowingSet Keys Lowercase Map Omit Parameters \
+		 Partial Pick Record Required Return Set Type Uppercase Values arguments std",
+	),
 	(5, "Cancelled Task"),
 	(6, "Subscription"),
 	(
@@ -293,11 +295,18 @@ impl<'tree> Checker<'tree> {
 			.map(|declaration| declaration.span());
 		let is_top_level = body.return_rule == ReturnRule::TopLevel;
 		match (prelude_level(name), declaration) {
-			(Some(0), _) => {
-				let construct = "a name of the prelude used as a value (level 0 only calls `console.log` and `console.error`)";
-				self.later(later(construct, 2), span);
+			(Some(level), _) => {
+				let (use_of_name, level) = if level <= 1 {
+					(" used as a value", 2)
+				} else {
+					("", level)
+				};
+				self.error(
+					codes::LATER_LEVEL,
+					format!("`{name}`{use_of_name} is not available yet (language level {level})"),
+					span,
+				);
 			}
-			(Some(level), _) => self.later(later("this part of the prelude", level), span),
 			(_, Some(declaration)) if is_top_level && span.end <= declaration.start => {
 				self.later(
 					later("a top-level value used above its declaration", 2),
@@ -402,8 +411,20 @@ impl<'tree> Checker<'tree> {
 				self.later(later, span);
 				return None;
 			}
+			View::Tuple { .. } => {
+				self.error(
+					codes::UNKNOWN_TYPE,
+					"Write a tuple type as `Tuple<First, Second>`. Parentheses make a tuple value",
+					span,
+				);
+				return None;
+			}
+			View::Boolean(_) | View::Float(_) => {
+				self.later(later("a Boolean or floating-point literal type", 2), span);
+				return None;
+			}
 			_ => {
-				self.later(syntax::later("this type", 1), span);
+				self.error(codes::UNKNOWN_TYPE, "Expected a type here", span);
 				return None;
 			}
 		};
@@ -417,6 +438,10 @@ impl<'tree> Checker<'tree> {
 			"None" => Some(Type::None),
 			"Void" if is_result => Some(Type::Void),
 			"Never" if is_result => Some(Type::Never),
+			"Never" => {
+				self.later(later("`Never` as a stored type", 2), span);
+				None
+			}
 			"Void" => {
 				self.error(
 					codes::VOID_VALUE,
@@ -432,16 +457,31 @@ impl<'tree> Checker<'tree> {
 				if let Some(id) = self.builtin_error(name) {
 					return Some(Type::Tagged(id));
 				}
-				match prelude_level(name) {
-					Some(level) if level > 0 => self.later(later("this type", level), span),
-					_ => self.error(
-						codes::UNKNOWN_TYPE,
-						format!(
-							"`{name}` is not a type: use `Integer`, `Float`, `Boolean` or `String`"
-						),
+				if let Some(level @ 2..) = prelude_level(name) {
+					self.error(
+						codes::LATER_LEVEL,
+						format!("The type `{name}` is not available yet (language level {level})"),
 						span,
-					),
+					);
+					return None;
 				}
+				let message = match name {
+					"Array" | "GrowingArray" | "Optional" => {
+						format!("Give `{name}` an item type, for example `{name}<Integer>`")
+					}
+					"Tuple" => "Write the item types in `Tuple<First, Second>`".into(),
+					"InlineArray" => {
+						"Give an item type and capacity, for example `InlineArray<Integer, 4>`"
+							.into()
+					}
+					"Fields" | "Enum" | "Union" | "Errors" => {
+						format!("Declare the members with `type Name = {name} {{ … }}`")
+					}
+					_ => format!(
+						"`{name}` is not a type: use `Integer`, `Float`, `Boolean` or `String`"
+					),
+				};
+				self.error(codes::UNKNOWN_TYPE, message, span);
 				None
 			}
 		}
@@ -453,26 +493,24 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		is_result: bool,
 	) -> Option<Type> {
-		let refused = |checker: &mut Self| {
-			checker.later(later("a union", 1), span);
-			None
-		};
 		let mut types = Vec::with_capacity(operands.len());
 		for &operand in operands {
-			if matches!(
-				syntax::view(self.tree, operand),
-				View::Boolean(_) | View::Float(_)
-			) {
-				return refused(self);
-			}
 			let value_type = self.written_type(operand, true)?;
 			if value_type == Type::Void {
-				return refused(self);
+				self.error(
+					codes::VOID_VALUE,
+					"`Void` cannot be a union member. Use `None` for an absent value",
+					self.span(operand),
+				);
+				return None;
 			}
 			types.push(value_type);
 		}
 		match self.union(types, UnionSource::Written, span)? {
-			Type::Never if !is_result => refused(self),
+			Type::Never if !is_result => {
+				self.later(later("`Never` as a stored type", 2), span);
+				None
+			}
 			value_type => Some(value_type),
 		}
 	}

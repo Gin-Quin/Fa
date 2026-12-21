@@ -6,6 +6,20 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-21
 
+### Enumeration subsets, collections and string operations
+
+**Checkpoint** `af295ae41` · Rust formatting and Clippy passed · 812 tests passed · one parser stress test ignored by default
+
+| Change | Evidence |
+| --- | --- |
+| [Constant expressions](tasks/Use%20constant%20integer%20bounds%20and%20tuple%20positions.md) | Tuple reads and writes use the same positions. Target bounds determine integer constants. |
+| [Enumeration members](tasks/Enumerate%20and%20parse%20enumeration%20members.md) | The declaration still identifies a member in a wider union. |
+| [Array ordering and sums](tasks/Order%20and%20sum%20arrays%20without%20callbacks.md) | Mixed integer representations reach the right element. Sorting a copy preserves its source. |
+| [Growing arrays](tasks/Implement%20growing%20arrays.md) | An empty fallback gets its destination storage. Changing the storage of a typed array requires a constructor. |
+| [Strings](tasks/Transform%20UTF-16%20strings.md) | Positions count code units. Character iteration and grapheme splitting have separate tests. |
+
+After the checkpoint, `6481d5f4d`, `0c0f669ce` and `68fb8ab8e` completed the order operations, growing arrays and member subsets. `70fe4d443` separates invalid expressions from the features of later levels.
+
 ### Unions, pattern bindings and searches
 
 **Checkpoint** `c9009fb60` · Rust formatting and Clippy passed · 810 tests passed · one parser stress test ignored by default

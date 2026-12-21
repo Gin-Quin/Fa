@@ -31,6 +31,9 @@ depends-on:
   - "[[Use constant integer bounds and tuple positions]]"
   - "[[Order and sum arrays without callbacks]]"
   - "[[Transform UTF-16 strings]]"
+  - "[[Implement growing arrays]]"
+  - "[[Implement Bytes and UTF-8 conversion]]"
+  - "[[Review the level 1 implementation notes]]"
 ---
 
 # Implement language level 1

@@ -708,6 +708,9 @@ pub enum Statement {
 		body_completes: bool,
 	},
 	While {
+		/// With a binding the condition gives an optional, and the binding holds
+		/// its present value. Without one the condition gives a Boolean.
+		binding: Option<LocalId>,
 		condition: Expression,
 		body: Block,
 	},

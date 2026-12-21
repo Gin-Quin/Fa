@@ -1,0 +1,16 @@
+type Point = { x: Integer }
+
+mutable point: Point? = { x = 7 }
+while let item = point {
+	point = none
+	console.log(item.x)
+}
+mutable word: String? = "abc"
+while let text = word {
+	console.log(text)
+	break
+}
+console.log(word)
+-- prints: 7
+-- prints: abc
+-- prints: abc

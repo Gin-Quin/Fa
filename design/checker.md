@@ -152,6 +152,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-LOOP-3` | A second name in a `for` over a range. A range has no index. | Decided |
 | `E-LOOP-6` | A `for` or a `while` used as a value. | Documented |
 | `E-LOOP-7` | `break` with a value in a `for` or a `while`. | Documented |
+| `E-LOOP-10` | `while let` on a source whose type excludes either a present value or `none`. | Documented |
 | `E-LOOP-11` | `break` without a value in a `loop` used as a value. | Documented |
 | `E-LOOP-12` | `break` or `continue` outside a loop. | Documented |
 | `E-LOOP-14` | `break` followed by a name that is not a value, a function nor a name of the prelude: a label. | Documented |
@@ -732,6 +733,7 @@ The documentation is [optionals](../documentation/values/optionals.md), [narrowi
 | A declaration without a written type | `let alias = found` shares the position, so a test of `found` narrows `alias`. |
 | An assignment | The position of the assigned value. After `sum = 0`, `sum` holds a value. After `sum = find()`, either position is possible. |
 | `value is none`, `value == none`, `none == value` | The condition “the position is 0”. `is not none` and `!=` negate it. A saved test, early exit, `assert` or `while` uses that same condition. |
+| `while let item = source { … }` | Recheck the optional source at the start of each round. The body sees its present outcome and binds an immutable copy without `None`. The absent outcome joins the exits from `break`. |
 | `maybe == 42` | True implies position 1. False leaves both positions possible. |
 | A read at a known position | At 1, a value of type `T` known by its type only. At 0, a value of type `None`. |
 | `left ?? right` | The left side when it is not `none`, else the right side, which runs only then: it is checked with the left side absent, and the facts after join the way that skips it, as for `or`. The type is the type of two ways, the inner type of the left side and the type of the right side: optional only when the right side is, a literal adapts (to a float too), and an expected type goes to the right side and its optional to the left side. A chain is read from the left. |

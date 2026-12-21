@@ -83,7 +83,9 @@ pub(super) fn block_writes(block: &Block, local: LocalId) -> bool {
 				|| range.end.as_ref().is_some_and(|end| writes(end, local))
 				|| block_writes(body, local)
 		}
-		While { condition, body } => writes(condition, local) || block_writes(body, local),
+		While {
+			condition, body, ..
+		} => writes(condition, local) || block_writes(body, local),
 		Break(None) | Continue | Return(None) => false,
 	}) || block
 		.result

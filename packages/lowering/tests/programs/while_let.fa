@@ -1,0 +1,5 @@
+mutable next: Integer? = 42
+while let answer = next {
+	next = none
+	console.log(answer)
+}

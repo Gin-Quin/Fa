@@ -153,6 +153,7 @@ pub enum View<'tree> {
 	},
 	For(ForRange),
 	While {
+		binding: Option<Name>,
 		condition: usize,
 		body: usize,
 	},
@@ -429,7 +430,22 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 				body: *body,
 			})
 		}
+		Node::WhileLet {
+			pattern,
+			expression,
+			body,
+		} => {
+			let Node::Identifier { name } = node(tree, *pattern) else {
+				return View::Invalid;
+			};
+			View::While {
+				binding: Some(*name),
+				condition: *expression,
+				body: *body,
+			}
+		}
 		Node::While { expression, body } => View::While {
+			binding: None,
 			condition: *expression,
 			body: *body,
 		},
@@ -862,7 +878,6 @@ fn later_construct(node: &Node) -> Later {
 			is_compile_time: false,
 			..
 		} => later("a parallel `for`", 1),
-		Node::WhileLet { .. } => later("`while let`", 1),
 		Node::Try { .. } => later("`try`", 1),
 		Node::Throw { .. } => later("`throw`", 1),
 		Node::Catch { .. } => later("`catch`", 1),

@@ -1,0 +1,19 @@
+function next = (number: Integer): Integer? => {
+	console.log("checking {number}")
+	if number < 3 { number } else { none }
+}
+
+mutable count = 0
+while let item = next(count) {
+	count += 1
+	if item == 1 { continue }
+	console.log(item + 10)
+}
+console.log(count)
+-- prints: checking 0
+-- prints: 10
+-- prints: checking 1
+-- prints: checking 2
+-- prints: 12
+-- prints: checking 3
+-- prints: 3

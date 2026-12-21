@@ -208,6 +208,7 @@ if c {
 | `if c { … } else { … }` | `if c { … } else { … }` |
 | `loop { … }` | `loop @0 { … }`. Used as a value, `local %0: Int53` before it, without a value, as for an `if` value |
 | `do { … }` | The statements of the block in place, then its result written to the destination of the `do`, which needs no temporary of its own |
+| [`while let item = value { … }`](../packages/lowering/tests/programs/while_let.ir) | Evaluate the source once inside the loop, break on `equal(value, none)`, then copy into a local of its narrowed type before running the body. |
 | `while c { … }` | `loop @0 { local %0: Boolean = not(c)`, `if %0 { break @0 }`, then the body `}` |
 | `for i in start..end { … }` | `local i: Int53 = start`, the end read once, then `loop @0 { local %0: Boolean = less(i, end)`, `local %1: Boolean = not(%0)`, `if %1 { break @0 }`, the body, then `i = add(i, 1) }` |
 | `break`, `continue` | `break @0`, `continue @0` with the label of the innermost loop. In a `for`, the statements that advance the counter come before the `continue`. |

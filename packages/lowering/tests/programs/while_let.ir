@@ -1,0 +1,15 @@
+file "while_let.fa"
+entry %entry
+
+function %entry(): Void {
+	local next: Int53? = 42
+	loop @0 {
+		local %0: Boolean = equal(next, none)
+		if %0 {
+			break @0
+		}
+		local answer: Int53 = next
+		next = none
+		call console.log(answer)
+	}
+}

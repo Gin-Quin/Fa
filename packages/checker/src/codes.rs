@@ -84,6 +84,8 @@ pub const MISSING_START: &str = "E-RNG-3";
 pub const LOOP_WITHOUT_VALUE: &str = "E-LOOP-6";
 /// `break` with a value in a `for` or a `while`.
 pub const BREAK_VALUE_OUTSIDE_LOOP_VALUE: &str = "E-LOOP-7";
+/// A `while let` source that is not optional.
+pub const WHILE_NOT_OPTIONAL: &str = "E-LOOP-10";
 /// `break` without a value in a `loop` used as a value.
 pub const BREAK_WITHOUT_VALUE: &str = "E-LOOP-11";
 /// `break` or `continue` outside a loop.

@@ -270,9 +270,10 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 		} => assignment(checker, body, index, target, operator, value),
 		View::For(range) => for_statement(checker, body, range),
 		View::While {
+			binding,
 			condition,
 			body: loop_body,
-		} => while_statement(checker, body, condition, loop_body),
+		} => while_statement(checker, body, binding, condition, loop_body),
 		View::Loop(loop_body) => loop_statement(checker, body, span, loop_body),
 		View::Break(value) => break_statement(checker, body, span, value),
 		View::Continue => continue_statement(checker, body, span),
@@ -322,7 +323,7 @@ fn expression_statement<'tree>(
 
 enum Repetition<'counter> {
 	Forever(BreakValue),
-	While(usize),
+	While(Option<Name>, usize),
 	For(&'counter Counter),
 }
 
@@ -335,19 +336,34 @@ struct Counter {
 }
 
 /// The condition of a loop, if any, its body, and the join of the values of its `break`s.
-type Pass = (Option<Value>, BlockValue, Option<Way>);
+type Pass = (Option<LoopTest>, BlockValue, Option<Way>);
+
+struct LoopTest {
+	value: Value,
+	binding: Option<LocalId>,
+}
 
 fn while_statement<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
+	binding: Option<Name>,
 	condition: usize,
 	loop_body: usize,
 ) -> Checked {
-	let (condition, block, _) = repeat(checker, body, &Repetition::While(condition), loop_body)?;
-	let condition = condition?;
-	let effects = condition.effects.then(AN_EFFECT);
+	body.open_scope();
+	let pass = repeat(
+		checker,
+		body,
+		&Repetition::While(binding, condition),
+		loop_body,
+	);
+	body.close_scope();
+	let (condition, block, _) = pass?;
+	let LoopTest { value, binding } = condition?;
+	let effects = value.effects.then(AN_EFFECT);
 	let statement = Statement::While {
-		condition: condition.expression,
+		binding,
+		condition: value.expression,
 		body: block.block,
 	};
 	Some((statement, effects))
@@ -516,9 +532,52 @@ impl Repetition<'_> {
 		&self,
 		checker: &mut Checker<'tree>,
 		body: &mut Body<'tree>,
-	) -> Option<(Option<Value>, Facts)> {
+	) -> Option<(Option<LoopTest>, Facts)> {
 		let (condition, enter, exit) = match self {
-			Self::While(index) => checker.condition(body, *index, ConditionOf::While),
+			Self::While(None, index) => {
+				let (condition, enter, exit) = checker.condition(body, *index, ConditionOf::While);
+				(
+					condition.map(|value| LoopTest {
+						value,
+						binding: None,
+					}),
+					enter,
+					exit,
+				)
+			}
+			Self::While(Some(name), index) => {
+				let value = checker.operand(body, *index, Wants::Value)?;
+				let value = checker.optional_operand(
+					value,
+					codes::WHILE_NOT_OPTIONAL,
+					"is never `none`: `while let` needs an optional value",
+					"is always `none`, so this loop never runs",
+				)?;
+				let Type::Union(union) = value.value_type() else {
+					unreachable!()
+				};
+				let (exit, mut enter) =
+					body.facts
+						.outcomes(&value.holds(checker, union, Type::None));
+				let inner = checker.without_none(value.value_type())?;
+				let local = checker.declare(body, *name, LocalKind::Let, Some(inner))?;
+				if let Some(range) = Interval::of_type(inner) {
+					enter.declare(
+						local,
+						range,
+						Side::within(range),
+						matches!(inner, Type::Union(_)),
+					);
+				}
+				(
+					Some(LoopTest {
+						value,
+						binding: Some(local),
+					}),
+					enter,
+					exit,
+				)
+			}
 			Self::For(Counter {
 				local,
 				range,

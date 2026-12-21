@@ -1,0 +1,8 @@
+let number = 3
+while let item = number { } -- error: E-LOOP-10
+mutable value: Integer? = 1
+while let item = value {
+	item += 1 -- error: E-DECL-3
+	value = none
+}
+console.log(item) -- error: E-DECL-1

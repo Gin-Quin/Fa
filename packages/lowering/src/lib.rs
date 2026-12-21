@@ -369,7 +369,11 @@ impl Builder<'_> {
 			Expression(expression) => {
 				self.evaluate(expression);
 			}
-			While { condition, body } => self.repetition(Some(condition), body, None),
+			While {
+				binding,
+				condition,
+				body,
+			} => self.repetition(Some((condition, *binding)), body, None),
 			For {
 				local,
 				range,
@@ -436,14 +440,30 @@ impl Builder<'_> {
 
 	fn repetition(
 		&mut self,
-		condition: Option<&Expression>,
+		condition: Option<(&Expression, Option<checked::LocalId>)>,
 		body: &checked::Block,
 		result: Option<LocalId>,
 	) {
 		self.labeled_loop(|builder, label| {
-			if let Some(condition) = condition {
-				let test = builder.operand(condition);
-				builder.leave_unless(label, test);
+			if let Some((condition, binding)) = condition {
+				let value = builder.operand(condition);
+				if let Some(local) = binding {
+					let absent = binary(
+						BinaryOperator::Equal,
+						value.clone(),
+						Operand::Constant(Constant::None),
+					);
+					let absent = builder.write(Destination::Temporary, Type::Boolean, absent);
+					builder.when(absent, |builder| builder.emit(Statement::Break(label)));
+					let destination = builder.named(local);
+					builder.write(
+						destination,
+						builder.source[local.0 as usize].value_type,
+						Value::Use(value),
+					);
+				} else {
+					builder.leave_unless(label, value);
+				}
 			}
 			let counter = None;
 			let enclosing = Enclosing {

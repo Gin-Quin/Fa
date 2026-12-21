@@ -1,0 +1,3 @@
+console.log(2n ** 340282366920938463463374607431768211456n)
+-- exit: 101
+-- stderr: stop: out of memory

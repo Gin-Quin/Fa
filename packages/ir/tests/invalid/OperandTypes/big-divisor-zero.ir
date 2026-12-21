@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local result: BigInt = floor_remainder(7n, 0n)
+}

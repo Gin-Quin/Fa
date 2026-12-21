@@ -1,0 +1,10 @@
+let value = BigInt(UInt128.maxValue)
+console.log(UInt128(value), BigInt(Int128.minValue), BigInt(255), UInt8(255n))
+-- prints: 340282366920938463463374607431768211455 -170141183460469231731687303715884105728 255 255
+function check = (v: BigInt): UInt128 throws ArithmeticError => try UInt128(v)
+function text = (v: BigInt): String => "{check(v)}" catch error => error.message
+console.log(text(-1n), text(value + 1n), text(value))
+-- prints: -1 doesn't fit in UInt128 340282366920938463463374607431768211456 doesn't fit in UInt128 340282366920938463463374607431768211455
+function byte = (v: BigInt): Int8 => if -128 <= v <= 127 { Int8(v) } else { 1 }
+console.log(byte(128n), byte(-128n), byte(42n))
+-- prints: 1 -128 42

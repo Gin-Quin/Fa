@@ -1,0 +1,48 @@
+file "arbitrary_integers.fa"
+entry %entry
+
+function byte(value: BigInt): UInt8 throws .ArithmeticError({ message: String }) {
+	local %0: Boolean = less_or_equal(0n, value)
+	if %0 {
+		%0 = less_or_equal(value, 255n)
+	}
+	local %1: BigInt
+	if %0 {
+		%1 = value
+	} else {
+		local %2: String = to_text(value)
+		local %3: String = concatenate(%2, " doesn't fit in UInt8")
+		local %4: { message: String } = record(%3)
+		local %5: .ArithmeticError({ message: String }) = tag(.ArithmeticError, %4)
+		throw %5
+	}
+	local %6: UInt8 = to_integer(%1)
+	return %6
+}
+
+function quotient(left: BigInt, right: BigInt): BigInt throws .DivisionByZero {
+	local %0: Boolean = not_equal(right, 0n)
+	local %1: BigInt
+	if %0 {
+		%1 = right
+	} else {
+		local %2: .DivisionByZero = tag(.DivisionByZero)
+		throw %2
+	}
+	local %3: BigInt = floor_divide(left, %1)
+	return %3
+}
+
+function %entry(): Void throws .ArithmeticError({ message: String }) | .DivisionByZero {
+	local value: BigInt = power(2n, 200n)
+	local %0: BigInt = call quotient(value, -3n)
+	local %1: Boolean = less(value, 0n)
+	local %2: BigInt
+	if %1 {
+		%2 = negate(value)
+	} else {
+		%2 = value
+	}
+	local %3: UInt8 = call byte(255n)
+	call console.log(%0, %2, %3)
+}

@@ -214,6 +214,7 @@ impl Builder<'_> {
 				))
 			}
 			Type::Float => fa_ir::Type::Float64,
+			Type::BigInt => fa_ir::Type::BigInt,
 			Type::Float32 => fa_ir::Type::Float32,
 			Type::Boolean => fa_ir::Type::Boolean,
 			Type::String | Type::Literal(_) => fa_ir::Type::String,
@@ -747,6 +748,8 @@ impl Builder<'_> {
 				self.before(left, [right.as_ref()]),
 				self.operand(right),
 			),
+			BigInt(number) => Value::Use(Operand::Constant(Constant::BigInt(number.clone()))),
+			ToBigInt(operand) => unary(UnaryOperator::ToBigInt, self.operand(operand)),
 			Float(bits) => Value::Use(Operand::Constant(Constant::Float64(fa_ir::Float64::new(
 				f64::from_bits(*bits),
 			)))),
@@ -875,7 +878,9 @@ impl Builder<'_> {
 	) -> Operand {
 		let value = match operand.value_type {
 			Type::Fields(_) => unary(UnaryOperator::FlagBits, self.operand(operand)),
-			ty if ty.is_float() => unary(UnaryOperator::ToInteger, self.operand(operand)),
+			ty if ty.is_float() || ty == Type::BigInt => {
+				unary(UnaryOperator::ToInteger, self.operand(operand))
+			}
 			_ => Value::Use(self.operand(operand)),
 		};
 		self.write(destination.stored(), value_type, value)

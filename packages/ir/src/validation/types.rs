@@ -318,6 +318,9 @@ impl Validator<'_, '_> {
 			UnaryOperator::Negate if let Some(float) = given.filter(|given| given.is_float()) => {
 				(true, Output::Float(float.clone()))
 			}
+			UnaryOperator::Negate if given == Some(&Type::BigInt) => {
+				(true, Output::Exact(Type::BigInt))
+			}
 			UnaryOperator::Negate => (given.is_none_or(integer), Output::IntegerArithmetic),
 			UnaryOperator::Length => (
 				given.is_none_or(|given| matches!(given, Type::Array(_) | Type::String)),
@@ -327,11 +330,15 @@ impl Validator<'_, '_> {
 				given.is_none_or(|given| *given == Type::Boolean),
 				Output::Exact(Type::Boolean),
 			),
-			UnaryOperator::ToInteger => {
-				(given.is_none_or(Type::is_float), Output::IntegerConversion)
-			}
+			UnaryOperator::ToBigInt => (given.is_none_or(integer), Output::Exact(Type::BigInt)),
+			UnaryOperator::ToInteger => (
+				given.is_none_or(|given| given.is_float() || *given == Type::BigInt),
+				Output::IntegerConversion,
+			),
 			UnaryOperator::ToFloat => (
-				given.is_none_or(|given| integer(given) || given.is_float()),
+				given.is_none_or(|given| {
+					integer(given) || given.is_float() || *given == Type::BigInt
+				}),
 				Output::Float(
 					target
 						.and_then(Type::float)
@@ -387,6 +394,11 @@ impl Validator<'_, '_> {
 		{
 			self.report(Rule::OperandTypes, format!("{reason} for {operator}"));
 		}
+		if let Operand::Constant(Constant::BigInt(value)) = right
+			&& let Some(reason) = operator.invalid_big_operand(value)
+		{
+			self.report(Rule::OperandTypes, format!("{reason} for {operator}"));
+		}
 		let [left, right] = self.float_operands([left, right], target);
 		let (left, right) = (left.as_ref(), right.as_ref());
 		let float = [left, right]
@@ -399,6 +411,14 @@ impl Validator<'_, '_> {
 				if let Some(float) = float =>
 			{
 				(floats, Output::Float(float.clone()))
+			}
+			Add | Subtract | Multiply | FloorDivide | FloorRemainder | Power
+				if left == Some(&Type::BigInt) || right == Some(&Type::BigInt) =>
+			{
+				(
+					both(left, right, &Type::BigInt),
+					Output::Exact(Type::BigInt),
+				)
 			}
 			Add | Subtract | Multiply | FloorDivide | FloorRemainder | Power => {
 				(integers(left, right), Output::IntegerArithmetic)
@@ -429,7 +449,10 @@ impl Validator<'_, '_> {
 			),
 			// Two integers, two floats of one type or two strings.
 			Less | LessOrEqual | Greater | GreaterOrEqual => (
-				integers(left, right) || floats || both(left, right, &Type::String),
+				integers(left, right)
+					|| floats
+					|| both(left, right, &Type::String)
+					|| both(left, right, &Type::BigInt),
 				Output::Exact(Type::Boolean),
 			),
 			Equal | NotEqual => (

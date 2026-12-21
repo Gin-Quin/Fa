@@ -1,0 +1,14 @@
+function read = (): BigInt => 5n
+let n = 1
+console.log(1n + n) -- error: E-NUM-11
+console.log(read() * 1.0) -- error: E-NUM-11
+console.log(read() == n) -- error: E-NUM-11
+console.log(Int8(128n)) -- error: E-NUM-10
+console.log(Int8(read())) -- error: E-ERR-3
+console.log(BigInt(1.5)) -- error: E-NUM-16
+console.log(3n // 0n) -- error: E-NUM-12
+console.log(3n %% read()) -- error: E-ERR-3
+console.log(2n ** -1n) -- error: E-NUM-12
+console.log(2n ** read()) -- error: E-ERR-3
+console.log(Int64.maxValue + 1n) -- error: E-NUM-11
+console.log(1n + Integer.minValue) -- error: E-NUM-11

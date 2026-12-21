@@ -1,0 +1,4 @@
+function byte = (value: BigInt): UInt8 throws ArithmeticError => try UInt8(value)
+function quotient = (left: BigInt, right: BigInt): BigInt throws DivisionByZero => try left // right
+let value = 2n ** 200n
+console.log(try quotient(value, -3n), value.abs(), try byte(BigInt(255)))

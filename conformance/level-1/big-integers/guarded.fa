@@ -1,0 +1,13 @@
+function divisor = (n: BigInt): BigInt => n
+let value = divisor(0n)
+console.log(10n // value catch error => 23n, 10n %% value catch error => 24n)
+-- prints: 23 24
+function quotient = (n: BigInt): BigInt => if n != 0n { -7n // n } else { 0n }
+console.log(quotient(2n), quotient(-2n), 7n %% -2n)
+-- prints: -4 3 -1
+function exp = (n: BigInt): BigInt throws ArithmeticError => try 3n ** n
+console.log(try exp(3n), exp(-1n) catch error => 0n)
+-- prints: 27 0
+function positive = (n: BigInt): BigInt => if n >= 0n { (-1n) ** n } else { 0n }
+console.log(positive(340282366920938463463374607431768211457n), 0n ** 0n)
+-- prints: -1 1

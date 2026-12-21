@@ -184,6 +184,7 @@ impl Tagged {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
 	Integer(Range),
+	BigInt,
 	Enumeration(Vec<Member>),
 	/// Dotted leaf paths in bit order, bit zero first.
 	Fields(Vec<String>),
@@ -279,6 +280,7 @@ impl Type {
 	pub fn kind(&self) -> Option<Kind<'_>> {
 		Some(match self {
 			Type::Integer(_)
+			| Type::BigInt
 			| Type::Enumeration(_)
 			| Type::Fields(_)
 			| Type::Float32
@@ -658,6 +660,7 @@ pub enum Operand {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Constant {
 	Integer(Integer),
+	BigInt(crate::BigInt),
 	Float64(Float64),
 	Boolean(bool),
 	String(String),
@@ -672,6 +675,7 @@ impl Constant {
 				maximum: *value,
 				wide: !Range::INT53.contains(*value),
 			}),
+			Self::BigInt(_) => Type::BigInt,
 			Self::Float64(_) => Type::Float64,
 			Self::Boolean(_) => Type::Boolean,
 			Self::String(_) => Type::String,
@@ -743,7 +747,9 @@ pub enum UnaryOperator {
 	Negate,
 	Not,
 	ToFloat,
-	/// Its operand is a finite whole float in the destination range.
+	/// Convert a fixed integer to an arbitrary precision integer.
+	ToBigInt,
+	/// Its operand is a finite whole float or a big integer in the destination range.
 	ToInteger,
 	ToText,
 	FlagBits,
@@ -807,6 +813,11 @@ pub enum BinaryOperator {
 
 impl BinaryOperator {
 	/// The validator checks a constant and the interpreter checks the value read.
+	pub fn invalid_big_operand(self, value: &crate::BigInt) -> Option<&'static str> {
+		let sign = value.cmp(&crate::BigInt::ZERO);
+		self.invalid_right_operand(Integer::new(sign as i128))
+	}
+
 	pub fn invalid_right_operand(self, value: Integer) -> Option<&'static str> {
 		match self {
 			Self::FloorDivide | Self::FloorRemainder if value == 0 => Some("zero divisor"),

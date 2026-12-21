@@ -38,6 +38,7 @@ struct Alternative {
 enum Remaining {
 	All,
 	Integers(IntegerSet),
+	BigIntegers(Vec<num_bigint::BigInt>),
 	Strings(Vec<String>),
 	Flags { values: Vec<u128>, width: u32 },
 	Floats(Vec<f64>),
@@ -57,6 +58,7 @@ impl Alternative {
 				values: Vec::new(),
 				width: checker.types.flags(id).len() as u32,
 			},
+			Type::BigInt => Remaining::BigIntegers(Vec::new()),
 			Type::String => Remaining::Strings(Vec::new()),
 			float if float.is_float() => Remaining::Floats(Vec::new()),
 			_ => Remaining::All,
@@ -99,6 +101,9 @@ impl Alternative {
 			}
 			(Remaining::Flags { values: sets, .. }, ExpressionKind::Flags(bits)) => {
 				Some(insert(sets, *bits))
+			}
+			(Remaining::BigIntegers(integers), ExpressionKind::BigInt(number)) => {
+				Some(insert(integers, number.clone()))
 			}
 			(Remaining::Strings(strings), ExpressionKind::String(text)) => {
 				Some(insert(strings, text.clone()))

@@ -105,6 +105,7 @@ pub enum Type {
 	/// The type whose only value is `none`.
 	None,
 	Integer(IntegerType),
+	BigInt,
 	Enumeration(EnumerationId),
 	Fields(FieldsId),
 	/// `Float` and `Float64`: the binary64 values.
@@ -131,7 +132,7 @@ pub enum Type {
 
 impl Type {
 	pub fn is_number(self) -> bool {
-		matches!(self, Type::Integer(_)) || self.is_float()
+		matches!(self, Type::Integer(_) | Type::BigInt) || self.is_float()
 	}
 
 	pub fn is_float(self) -> bool {
@@ -310,6 +311,7 @@ impl Types {
 	pub(crate) fn kind(&self, value_type: Type) -> Option<Kind> {
 		Some(match value_type {
 			Type::Integer(_)
+			| Type::BigInt
 			| Type::Float
 			| Type::Float32
 			| Type::Enumeration(_)
@@ -903,6 +905,8 @@ pub enum ExpressionKind {
 		right: Box<Expression>,
 	},
 	Integer(Integer),
+	BigInt(num_bigint::BigInt),
+	ToBigInt(Box<Expression>),
 	/// The bits of a binary64 constant, preserving the sign of zero.
 	Float(u64),
 	ToFloat(Box<Expression>),

@@ -296,6 +296,7 @@ impl<'text> Parser<'text> {
 			}
 			"Float32" => Ok(Type::Float32),
 			"Float64" => Ok(Type::Float64),
+			"BigInt" => Ok(Type::BigInt),
 			"Boolean" => Ok(Type::Boolean),
 			"String" => Ok(Type::String),
 			"None" => Ok(Type::None),
@@ -563,6 +564,13 @@ impl<'text> Parser<'text> {
 				self.take();
 				let value = text.parse().map_err(|_| token.expected("a float"))?;
 				Constant::Float64(Float64::new(value))
+			}
+			text if numeric && text.ends_with('n') => {
+				self.take();
+				let value = text[..text.len() - 1]
+					.parse()
+					.map_err(|_| token.expected("a big integer"))?;
+				Constant::BigInt(value)
 			}
 			_ if numeric => Constant::Integer(self.integer()?),
 			text if token.is_name() || is_reserved(text) || text.contains(['.', '[']) => {

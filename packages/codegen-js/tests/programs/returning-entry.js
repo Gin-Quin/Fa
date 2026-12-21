@@ -25,6 +25,8 @@ function $limit(error) {
 			console.error("stop: stack overflow");
 			break;
 		case "Out of memory":
+		case "Out of memory: BigInt generated from this operation is too big":
+		case "Maximum BigInt size exceeded":
 		case "Invalid string length":
 			console.error("stop: out of memory");
 			break;

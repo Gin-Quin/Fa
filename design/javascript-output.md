@@ -103,7 +103,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Integer `negate` without check | `0 - a` |
 | Float `multiply`, `divide`, `negate` | `a * b`, `a / b`, `-a` |
 | Float `floor_divide`, `floor_remainder`, `power` | `$floorDivide(a, b)`, `$floorRemainder(a, b)`, `Math.pow(a, b)` |
-| `to_float` | `a` (every supported integer is already an exact number, and a `Float32` is a `Float64`) |
+| `to_float` | `Number(a)` for a wide integer or a `BigInt`, otherwise `a` |
 | `floor`, `ceiling`, `truncate`, `round`, `square_root`, `absolute`, `is_nan`, `is_finite` | `Math.floor(a)`, `Math.ceil(a)`, `Math.trunc(a)`, `$round(a)`, `Math.sqrt(a)`, `Math.abs(a)`, `Number.isNaN(a)`, `Number.isFinite(a)` |
 | An operation other than `negate` and the exact float functions whose destination is a `Float32` | The same expression inside `Math.fround(…)`: `Math.fround(single * 2.0)`, `Math.fround(count)` for `to_float` |
 | `local color: Enum { red, green } = 1` | `const color = 1;` |
@@ -326,6 +326,8 @@ Decided by Fable on 2026-12-20.
 ### 3.5 Wide and release integers
 
 Explicit 64- and 128-bit integers use JavaScript `BigInt`. A literal gets the appropriate spelling at its destination. Mixed operations convert the number operand to a `BigInt`. A store, argument or result that changes representation uses `Number` or `BigInt`, also when projecting a field in a record or array. The generator refuses native `Integer` ranges and enumeration members outside `Int53`. A wide constant can occur directly in the IR.
+
+[Fa `BigInt`](../packages/codegen-js/tests/programs/arbitrary-integers.js) uses the same representation. Its literals keep all digits and its arithmetic has no overflow check. The quotient and remainder helpers implement floor division for negative operands. The module catches a host limit on the size of a multiplication or power as an out-of-memory stop. A conversion from a rounded `Integer` to an exact representation first verifies the safe bound on which later proofs depend.
 
 `or wrap` uses [modular arithmetic](intermediate-representation.md#25-values) with `BigInt` even for small destinations. This avoids losing low bits in a 32-bit product. `$wrapPower` reduces after each multiplication, so even a `UInt128` exponent needs at most 128 squarings. Only the final result converts back to a number for narrow destinations.
 

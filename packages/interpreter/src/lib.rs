@@ -10,10 +10,13 @@ use std::rc::Rc;
 use std::thread;
 
 use fa_ir::{
-	ArrayChange, BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Integer, Kind,
-	Label, Location, Member, Operand, Overflow, PathStep, Place, Program, Range, Statement, Type,
-	UnaryOperator, Value,
+	ArrayChange, BigInt, BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Integer,
+	Kind, Label, Location, Member, Operand, Overflow, PathStep, Place, Program, Range, Statement,
+	Type, UnaryOperator, Value,
 };
+
+use num_integer::Integer as _;
+use num_traits::ToPrimitive;
 
 const OUTSIDE_PROOF: &str = "Integer outside the proven range";
 
@@ -21,7 +24,7 @@ const MAXIMUM_DEPTH: usize = 20_000;
 // A level of depth costs at most 4,160 bytes of stack, a call with its body, as measured on x86-64
 // debug frames with objdump; twice that leaves room for other platforms and builds.
 const STACK_SIZE: usize = MAXIMUM_DEPTH * 4_160 * 2;
-/// The bytes of live strings, records and locals a run may hold. With the stack above, the interpreter
+/// The bytes of live strings, records, big integers and locals a run may hold. With the stack above, the interpreter
 /// stays under 512 MB of address space.
 const MAXIMUM_MEMORY: usize = 128 << 20;
 /// The bytes of a code unit of a string.
@@ -208,6 +211,7 @@ enum Datum<'run> {
 	/// Projection keeps the member for display only, and clears it in an integer place.
 	Integer(Integer, Option<&'run Member>),
 	Flags(u128, &'run [String]),
+	Big(Rc<Metered<'run, BigInt>>),
 	/// An unchecked JavaScript Integer outside the exactly representable interval.
 	Rounded(f64),
 	/// A float, and whether it prints as a `Float32`: it holds the type of the last place it entered.
@@ -224,6 +228,7 @@ impl PartialEq for Datum<'_> {
 		match (self, other) {
 			(Self::Integer(left, _), Self::Integer(right, _)) => left == right,
 			(Self::Flags(left, _), Self::Flags(right, _)) => left == right,
+			(Self::Big(left), Self::Big(right)) => left.value == right.value,
 			(Self::Rounded(left), Self::Rounded(right)) => left == right,
 			(Self::Rounded(number), Self::Integer(exact, _))
 			| (Self::Integer(exact, _), Self::Rounded(number)) => rounded_integer(*number) == *exact,
@@ -439,9 +444,11 @@ impl Datum<'_> {
 
 	fn kind(&self) -> Kind<'_> {
 		match self {
-			Self::Integer(..) | Self::Flags(..) | Self::Rounded(_) | Self::Float(..) => {
-				Kind::Number
-			}
+			Self::Integer(..)
+			| Self::Flags(..)
+			| Self::Big(_)
+			| Self::Rounded(_)
+			| Self::Float(..) => Kind::Number,
 			Self::Boolean(_) => Kind::Boolean,
 			Self::Text(_) => Kind::String,
 			Self::Record(shape, _) => shape.kind().expect("record kind"),
@@ -454,6 +461,7 @@ impl Datum<'_> {
 			Self::Flags(bits, paths) => print_flags(*bits, paths, output),
 			Self::Integer(_, Some(member)) => output.write_str(&member.name),
 			Self::Integer(number, None) => write!(output, "{number}"),
+			Self::Big(number) => write!(output, "{}", number.value),
 			Self::Float(number, false) | Self::Rounded(number) => {
 				output.write_str(&float_text(*number))
 			}
@@ -544,6 +552,7 @@ impl Datum<'_> {
 	fn compare(&self, other: &Self, test: fn(Ordering) -> bool) -> bool {
 		let order = match (self, other) {
 			(Self::Integer(left, _), Self::Integer(right, _)) => left.partial_cmp(right),
+			(Self::Big(left), Self::Big(right)) => left.value.partial_cmp(&right.value),
 			(Self::Rounded(left), Self::Rounded(right)) => left.partial_cmp(right),
 			(Self::Rounded(left), Self::Integer(right, _)) => {
 				rounded_integer(*left).partial_cmp(right)
@@ -640,11 +649,6 @@ impl<'run> Frame<'run, '_> {
 			}
 			(Datum::Flags(_, paths), Some(Type::Fields(expected))) if *paths == expected => (),
 			(Datum::Rounded(_), Some(Type::Integer(Range::INT53))) => return Ok(value),
-			(Datum::Rounded(number), Some(Type::Integer(range)))
-				if range.contains(rounded_integer(*number)) =>
-			{
-				return Ok(Datum::Integer(rounded_integer(*number), None));
-			}
 			(Datum::Rounded(_), _) => return Err(self.run.stop(OUTSIDE_PROOF)),
 			(Datum::Integer(number, _), Some(Type::Integer(range))) if range.contains(*number) => {
 				return Ok(Datum::Integer(*number, None));
@@ -662,7 +666,8 @@ impl<'run> Frame<'run, '_> {
 			(Datum::Float(number, _), Some(Type::Float64)) => {
 				return Ok(Datum::Float(*number, false));
 			}
-			(Datum::Boolean(_), Some(Type::Boolean))
+			(Datum::Big(_), Some(Type::BigInt))
+			| (Datum::Boolean(_), Some(Type::Boolean))
 			| (Datum::Text(_), Some(Type::String))
 			| (Datum::None, Some(Type::None)) => (),
 			_ => return Err(self.outside(&value, expected)),
@@ -857,6 +862,9 @@ impl<'run> Frame<'run, '_> {
 	fn read(&self, operand: &Operand) -> Result<Datum<'run>, i32> {
 		Ok(match operand {
 			Operand::Constant(Constant::Integer(number)) => Datum::Integer(*number, None),
+			Operand::Constant(Constant::BigInt(number)) => {
+				self.big_value(number.bits(), || number.clone())?
+			}
 			Operand::Constant(Constant::Float64(number)) => Datum::Float(number.value(), false),
 			Operand::Constant(Constant::Boolean(boolean)) => Datum::Boolean(*boolean),
 			Operand::Constant(Constant::None) => Datum::None,
@@ -1045,6 +1053,7 @@ impl<'run> Frame<'run, '_> {
 				(Negate, Rounded(_)) => return Err(self.run.stop(OUTSIDE_PROOF)),
 				(Negate, Integer(value, _)) => self.integer_result(target, -value, overflow)?,
 				(Negate, Float(value, _)) => self.float_result(target, -value)?,
+				(Negate, Big(value)) => self.big_value(value.value.bits(), || -&value.value)?,
 				(Length, Record(_, items)) => {
 					self.integer_result(target, (items.value.len() as i128).into(), overflow)?
 				}
@@ -1066,6 +1075,28 @@ impl<'run> Frame<'run, '_> {
 							.into_iter()
 							.map(|name| self.text(name.len(), || name.encode_utf16().collect())),
 					)?
+				}
+				(ToFloat, Big(number)) => {
+					self.float_result(target, number.value.to_f64().expect("rounded number"))?
+				}
+				(ToBigInt, Integer(value, _)) => self.big_value(128, || {
+					if value < 0 {
+						BigInt::from(value.as_i128())
+					} else {
+						BigInt::from(value.as_u128())
+					}
+				})?,
+				(ToBigInt, Rounded(_)) => return Err(self.run.stop(OUTSIDE_PROOF)),
+				(ToInteger, Big(number)) => {
+					let Some(value) = number
+						.value
+						.to_i128()
+						.map(fa_ir::Integer::new)
+						.or_else(|| number.value.to_u128().map(fa_ir::Integer::from))
+					else {
+						return Err(self.outside(&Big(number), target));
+					};
+					self.project(Integer(value, Option::None), target)?
 				}
 				(ToInteger, Float(value, _)) => {
 					if !value.is_finite() || value.fract() != 0.0 {
@@ -1131,6 +1162,9 @@ impl<'run> Frame<'run, '_> {
 						let length = if pair { 2 } else { 1 };
 						self.text(length, || units[start..start + length].to_vec())?
 					}
+					(_, Big(left), Big(right)) => {
+						self.big_operation(*operator, &left.value, &right.value)?
+					}
 					(_, Float(left, _), Float(right, _)) => {
 						self.float_result(target, float_operation(*operator, left, right))?
 					}
@@ -1161,6 +1195,55 @@ impl<'run> Frame<'run, '_> {
 				}
 			}
 		})
+	}
+
+	/// Reserve the result before allocating limbs. Reads and copies share it.
+	fn big_value(&self, bits: u64, make: impl FnOnce() -> BigInt) -> Result<Datum<'run>, i32> {
+		let bytes = bits
+			.div_ceil(64)
+			.saturating_mul(8)
+			.saturating_add(size_of::<BigInt>() as u64);
+		let bytes = usize::try_from(bytes).unwrap_or(usize::MAX);
+		Ok(Datum::Big(Rc::new(self.run.hold(bytes, make)?)))
+	}
+
+	fn big_operation(
+		&self,
+		operator: BinaryOperator,
+		left: &BigInt,
+		right: &BigInt,
+	) -> Result<Datum<'run>, i32> {
+		use BinaryOperator::*;
+		if let Some(reason) = operator.invalid_big_operand(right) {
+			return Err(self.internal_error(reason));
+		}
+		let bits = left.bits().max(right.bits()) + 1;
+		match operator {
+			Add => self.big_value(bits, || left + right),
+			Subtract => self.big_value(bits, || left - right),
+			Multiply => self.big_value(left.bits() + right.bits(), || left * right),
+			FloorDivide => self.big_value(left.bits() + 1, || left.div_floor(right)),
+			FloorRemainder => self.big_value(right.bits(), || left.mod_floor(right)),
+			Power => {
+				// Huge exponents are still cheap for zero and ±1.
+				let exponent = if left.bits() <= 1 {
+					if *right == BigInt::ZERO {
+						0
+					} else if right.is_odd() {
+						1
+					} else {
+						2
+					}
+				} else {
+					right
+						.to_u32()
+						.ok_or_else(|| self.run.stop("out of memory"))?
+				};
+				let bits = left.bits().saturating_mul(exponent.into()).max(1);
+				self.big_value(bits, || left.pow(exponent))
+			}
+			_ => unreachable!("validated big integer arithmetic"),
+		}
 	}
 
 	fn wide(&self, operand: &Operand) -> bool {

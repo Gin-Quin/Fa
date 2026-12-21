@@ -9,9 +9,15 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 	use ExpressionKind::*;
 	let changes = |value: &Expression| writes(value, local);
 	match &expression.kind {
-		Flags(_) | Integer(_) | Float(_) | Boolean(_) | String(_) | None | Local(_) | Is { .. } => {
-			false
-		}
+		Flags(_)
+		| BigInt(_)
+		| Integer(_)
+		| Float(_)
+		| Boolean(_)
+		| String(_)
+		| None
+		| Local(_)
+		| Is { .. } => false,
 		Negate { operand, .. }
 		| FlagNames(operand)
 		| Not(operand)
@@ -19,6 +25,7 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		| Capacity(operand, _)
 		| FloatFunction { operand, .. }
 		| ToFloat(operand)
+		| ToBigInt(operand)
 		| ToInteger(operand) => changes(operand),
 		Tag(_, data) => data.as_deref().is_some_and(changes),
 		Throw(error) => changes(error),

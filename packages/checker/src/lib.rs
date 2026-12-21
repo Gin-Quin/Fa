@@ -4,6 +4,7 @@
 mod arithmetic;
 mod array_methods;
 mod arrays;
+mod big_integers;
 mod branches;
 mod check;
 pub mod checked;

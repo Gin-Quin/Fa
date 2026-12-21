@@ -127,7 +127,7 @@ pub enum Expression {
 	/// Keep the layout through folding so a copy can select fields by name.
 	Object(Type, Vec<Expression>),
 	Integer(i128),
-	BigInt(fa_ir::Integer),
+	BigInt(String),
 	Float64(Float64),
 	Boolean(bool),
 	String(String),
@@ -271,7 +271,7 @@ pub enum TemplatePart {
 pub fn push_value(parts: &mut Vec<TemplatePart>, value: Expression) {
 	match value {
 		Expression::String(text) => push_text(parts, &text),
-		Expression::BigInt(integer) => push_text(parts, &integer.to_string()),
+		Expression::BigInt(integer) => push_text(parts, &integer),
 		Expression::Integer(integer) => push_text(parts, &integer.to_string()),
 		Expression::Boolean(boolean) => push_text(parts, &boolean.to_string()),
 		Expression::Template(nested) => {
@@ -596,7 +596,7 @@ impl Expression {
 				| Callee::RoundToFloat32
 				| Callee::FromCodePoint => false,
 				Callee::Helper { helper, .. } => {
-					helper.checks_result() || *helper == Helper::Integer
+					helper.checks_result() || matches!(helper, Helper::Integer | Helper::BigPower)
 				}
 				_ => true,
 			},

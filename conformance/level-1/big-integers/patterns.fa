@@ -1,0 +1,14 @@
+function name = (number: BigInt): String => when number is {
+	0 => "zero"
+	340282366920938463463374607431768211456n => "high"
+	340282366920938463463374607431768211457n => "higher"
+	else => "other"
+}
+console.log(name(0n), name(340282366920938463463374607431768211456n), name(340282366920938463463374607431768211457n), name(1n))
+-- prints: zero high higher other
+function show = (value: BigInt | String): String => when value is {
+	BigInt => "number {value}"
+	String => value
+}
+console.log(show(29n), show("none"))
+-- prints: number 29 none

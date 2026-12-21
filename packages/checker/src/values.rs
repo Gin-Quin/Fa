@@ -64,6 +64,9 @@ pub enum CallFact {
 /// A checked expression, with its effects and what the facts need of it.
 #[derive(Clone)]
 pub struct Value {
+	/// Only an unsuffixed literal can adapt to BigInt. A constant such as
+	/// `Int64.maxValue` retains its type even when its value is known.
+	pub integer_literal: bool,
 	pub expression: Expression,
 	/// When a read leaves a smaller union, tests still address the original positions.
 	pub narrowed_from: Option<Box<(UnionId, Side)>>,
@@ -77,6 +80,13 @@ pub struct Value {
 }
 
 impl Value {
+	pub fn integer_literal(value: Integer, value_type: Type, span: SourceSpan) -> Self {
+		Value {
+			integer_literal: true,
+			..Self::integer(value, value_type, span)
+		}
+	}
+
 	pub fn integer(value: Integer, value_type: Type, span: SourceSpan) -> Self {
 		Value::new(ExpressionKind::Integer(value), value_type, span)
 			.with(Some(Interval::exact(value)), Effects::NONE)
@@ -131,6 +141,7 @@ impl Value {
 
 	pub fn new(kind: ExpressionKind, value_type: Type, span: SourceSpan) -> Self {
 		Value {
+			integer_literal: false,
 			narrowed_from: None,
 			expression: Expression {
 				kind,

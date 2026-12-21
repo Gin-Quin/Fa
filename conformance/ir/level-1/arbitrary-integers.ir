@@ -1,0 +1,21 @@
+-- prints: 340282366920938463463374607431768211456 115792089237316195423570985008687907853269984665640564039457584007913129639936
+-- prints: -4 1 -2 0 15
+-- prints: true -340282366920938463463374607431768211456
+file "main.fa"
+entry main
+
+function main(): Void {
+	local base: BigInt = 340282366920938463463374607431768211456n
+	local square: BigInt = multiply(base, base)
+	call console.log(base, square)
+	local q: BigInt = floor_divide(-7n, 2n)
+	local r: BigInt = floor_remainder(-7n, 2n)
+	local small: Int8 = to_integer(-2n)
+	local zero: BigInt = to_bigint(0)
+	local n: BigInt = to_bigint(15)
+	call console.log(q, r, small, zero, n)
+	local p: BigInt = power(2n, 256n)
+	local same: Boolean = equal(p, square)
+	local opposite: BigInt = negate(base)
+	call console.log(same, opposite)
+}

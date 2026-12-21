@@ -7,6 +7,7 @@ impl Display for Type {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		match self {
 			Type::Array(item) => write!(output, "Array<{item}>"),
+			Type::BigInt => output.write_str("BigInt"),
 			Type::Float32 => output.write_str("Float32"),
 			Type::Float64 => output.write_str("Float64"),
 			Type::Boolean => output.write_str("Boolean"),
@@ -313,6 +314,7 @@ impl Printer<'_> {
 		match operand {
 			Operand::Constant(Constant::Boolean(value)) => value.to_string(),
 			Operand::Constant(Constant::Integer(value)) => value.to_string(),
+			Operand::Constant(Constant::BigInt(value)) => format!("{value}n"),
 			Operand::Constant(Constant::Float64(value)) => value.to_string(),
 			Operand::Constant(Constant::String(value)) => Quoted(value).to_string(),
 			Operand::Constant(Constant::None) => "none".into(),

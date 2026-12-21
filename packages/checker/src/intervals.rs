@@ -39,7 +39,7 @@ impl Interval {
 		}
 	}
 
-	fn negated(self) -> Self {
+	pub fn negated(self) -> Self {
 		Interval {
 			minimum: -self.maximum,
 			maximum: -self.minimum,
@@ -65,6 +65,7 @@ impl Interval {
 	pub fn of_type(value_type: Type) -> Option<Self> {
 		match value_type {
 			Type::Integer(integer) => Some(Interval::of(integer)),
+			Type::BigInt => Some(Interval::big()),
 			Type::Enumeration(id) => Some(Interval {
 				minimum: id.minimum.into(),
 				maximum: id.maximum.into(),

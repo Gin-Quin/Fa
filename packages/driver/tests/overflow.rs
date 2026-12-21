@@ -200,3 +200,26 @@ console.log(output(Float.nan), output(Float.infinity))
 		);
 	}
 }
+
+#[test]
+fn promoting_a_rounded_integer_cannot_reuse_a_stale_bound() {
+	for conversion in ["Int64", "BigInt"] {
+		let source = format!(
+			r#"function next = (n: Integer): Integer => n + 1
+let y = next(9007199254740991)
+if y >= 9007199254740991 {{
+	let widened = {conversion}(y)
+	console.log(widened)
+}}
+"#
+		);
+		run(
+			&source,
+			Target::JavaScript,
+			false,
+			101,
+			"",
+			"stop: Integer outside the proven range\n",
+		);
+	}
+}

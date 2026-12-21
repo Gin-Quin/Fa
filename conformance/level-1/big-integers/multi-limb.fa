@@ -5,12 +5,12 @@ let a = 123_456_789_012_345_678_901_234_567_890n
 let b = 98_765_432_109_876_543_210_987_654_321n
 console.log(a * b)
 console.log(a + b, a - b, b - a)
-console.log((try a // b), (try a %% b))
-console.log((try -a // b), (try -a %% b), (try a // -b), (try a %% -b), (try -a // -b), (try -a %% -b))
+console.log((a // b), (a %% b))
+console.log((-a // b), (-a %% b), (a // -b), (a %% -b), (-a // -b), (-a %% -b))
 let square = a * a
-console.log((try square // b), (try square %% b), square // 7n, square %% -7n)
+console.log((square // b), (square %% b), square // 7n, square %% -7n)
 let big = 2n ** 200n
-console.log(big, (try big // (2n ** 100n + 1n)), big %% 1_000_000_007n)
+console.log(big, (big // (2n ** 100n + 1n)), big %% 1_000_000_007n)
 console.log(3n ** 100n, (-3n) ** 51n, 0n ** 0n, (-1n) ** 1001n)
 let edge = 4_611_686_018_427_387_903n
 console.log(edge + 1n, -edge - 1n, -edge - 2n, edge * 2n)
@@ -18,12 +18,12 @@ console.log(edge + 1n > edge, -edge - 2n < -edge - 1n, edge + 1n == 4_611_686_01
 console.log(9_223_372_036_854_775_807n + 1n, -9_223_372_036_854_775_808n - 1n)
 let wide: Int64 = 9_223_372_036_854_775_807
 console.log(BigInt(wide) * BigInt(wide), BigInt(wide) + 1n)
-console.log((try Int64(edge)), Float(big), Float(a), Float(-b))
+console.log((Int64(edge)), Float(big), Float(a), Float(-b))
 console.log("interpolated {a * b}")
 let values = [a, -b, 0n, edge + 1n]
 console.log(values)
 let product = a * b * a * b
-console.log((try product // (a * b)), (try product %% (b * b + 1n)), (try product // (b * b + 1n)))
+console.log((product // (a * b)), (try product %% (b * b + 1n)), (try product // (b * b + 1n)))
 console.log(1n - 1n, 0n * a, (-a).abs(), a.abs() == a)
 console.log((10n ** 30n).toString(), 10n ** 30n - 1n)
 mutable total = 0n
@@ -35,7 +35,7 @@ mutable factorial = 1n
 for index in 1..=40 {
 	factorial *= BigInt(index)
 }
-console.log(factorial, (try factorial // (2n ** 64n)), (try factorial %% (2n ** 64n)))
+console.log(factorial, (factorial // (2n ** 64n)), (factorial %% (2n ** 64n)))
 -- prints: 12193263113702179522618503273362292333223746380111126352690
 -- prints: 222222221122222222112222222211 24691356902469135690246913569 -24691356902469135690246913569
 -- prints: 1 24691356902469135690246913569
@@ -62,7 +62,8 @@ for value in items {
 	sum += value
 }
 console.log(sum, items[0] == huge, items[1] < items[2])
-console.log(try Int64(huge - 1n))
+function narrow = (number: BigInt): Int64 throws ArithmeticError => try Int64(number)
+console.log(try narrow(huge - 1n))
 -- prints: 3 true true
 -- exit: 1
--- stderr: ArithmeticError { message = "1180591620717411303423 doesn't fit in Int64" }
+-- stderr: error: ArithmeticError { message = "1180591620717411303423 doesn't fit in Int64" }

@@ -1,0 +1,22 @@
+let huge = 340282366920938463463374607431768211456n
+let base: BigInt = 18446744073709551616
+console.log(base * base, 2n ** 256, 1 + huge - 1n)
+-- prints: 340282366920938463463374607431768211456 115792089237316195423570985008687907853269984665640564039457584007913129639936 340282366920938463463374607431768211456
+console.log(0b1010n, 0o777n, -0xFFn, -0n, 1_234n, -(-huge))
+-- prints: 10 511 -255 0 1234 340282366920938463463374607431768211456
+console.log(huge == base * base, 0 < huge < huge + 1, bigText(-huge))
+-- prints: true true 340282366920938463463374607431768211456
+function bigText = (value: BigInt): String => value.abs().toString()
+let group: Array<BigInt> = [0, -huge, 1]
+console.log(group, { count = huge }, "{huge}", group[1] == -huge)
+-- prints: [0, -340282366920938463463374607431768211456, 1] { count = 340282366920938463463374607431768211456 } 340282366920938463463374607431768211456 true
+let maybe: BigInt? = 0n
+console.log(maybe, 1n / 2n, Float(123n), Float32(17n))
+-- prints: 0 0.5 123 17
+mutable total = 1n
+for index in 1..=40 { total *= BigInt(index) }
+console.log(total)
+-- prints: 815915283247897734345611269596115894272000000000
+let sum: BigInt = 10000000000000000000 + 1
+console.log(sum, Float(2n ** 2000n), Float(9007199254740993n))
+-- prints: 10000000000000000001 Infinity 9007199254740992

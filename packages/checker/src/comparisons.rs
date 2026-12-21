@@ -42,7 +42,9 @@ fn comparison_condition(
 	right: &Value,
 ) -> Option<Condition> {
 	let order = |first: &Value, second: &Value, maximum| {
-		let (Type::Integer(_), Type::Integer(_)) = (first.value_type(), second.value_type()) else {
+		let ((Type::Integer(_), Type::Integer(_)) | (Type::BigInt, Type::BigInt)) =
+			(first.value_type(), second.value_type())
+		else {
 			return None;
 		};
 		Some(Condition::at_most(first.side(), second.side(), maximum))

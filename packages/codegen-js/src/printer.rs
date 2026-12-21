@@ -514,7 +514,11 @@ impl<'program> Printer<'program> {
 			}
 			Expression::BigInt(value) => (
 				format!("{value}n"),
-				if *value < 0 { UNARY } else { PRIMARY },
+				if value.starts_with('-') {
+					UNARY
+				} else {
+					PRIMARY
+				},
 			),
 			Expression::Integer(value) if *value < 0 => (value.to_string(), UNARY),
 			Expression::Integer(value) => (value.to_string(), PRIMARY),

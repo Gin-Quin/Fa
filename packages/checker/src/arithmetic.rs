@@ -104,6 +104,11 @@ impl<'tree> Checker<'tree> {
 		let operand = self.present(operand, "-")?;
 		let (value_type, overflow, interval) = match operand.value_type() {
 			float if float.is_float() => (float, Overflow::Impossible, None),
+			Type::BigInt => (
+				Type::BigInt,
+				Overflow::Impossible,
+				Some(operand.side().interval.negated()),
+			),
 			Type::Integer(_) => {
 				let destination = self.destination(wants, &[&operand.expression], span)?;
 				let exact = known(operand.interval, operand.value_type());
@@ -133,6 +138,9 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn numeric_operand(&self, wants: Wants) -> Wants {
+		if self.wanted(wants, Kind::Number) == Wants::Type(Type::BigInt) {
+			return Wants::Type(Type::BigInt);
+		}
 		Wants::NumericOperand(self.wide_hint(wants))
 	}
 
@@ -142,7 +150,11 @@ impl<'tree> Checker<'tree> {
 		values: impl IntoIterator<Item = &'value Value> + Clone,
 		wants: Wants,
 	) -> Option<()> {
-		let wide = |value: &Value| matches!(self.types.alternative(value.value_type(), Kind::Number), Some(Type::Integer(integer)) if integer.base.is_wide());
+		let wide = |value: &Value| match self.types.alternative(value.value_type(), Kind::Number) {
+			Some(Type::Integer(integer)) => integer.base.is_wide(),
+			Some(Type::BigInt) => true,
+			_ => false,
+		};
 		if self.wide_hint(wants).is_none() && !values.clone().into_iter().any(wide) {
 			for value in values {
 				if let ExpressionKind::Integer(number) = value.expression.kind {
@@ -329,7 +341,7 @@ impl<'tree> Checker<'tree> {
 		let mut guarded = self.held(body, right, span, |checker, body, local| {
 			let value = checker.local_value(body, local, span)?;
 			let value_type = value.value_type();
-			let zero = Value::integer(0.into(), Type::Integer(checker.integer()), span);
+			let zero = Value::integer_literal(0.into(), Type::Integer(checker.integer()), span);
 			let valid = checker.compared(vec![value.clone(), zero], &[comparison], span)?;
 			Some(Value::choice(valid, value, failure, value_type, span))
 		})?;
@@ -452,7 +464,7 @@ impl<'tree> Checker<'tree> {
 		let value_type = Type::Integer(destination);
 		let name = self.type_name(value_type);
 		let value = self.present(value, &name)?;
-		if !matches!(value.value_type(), Type::Integer(_)) {
+		if !matches!(value.value_type(), Type::Integer(_) | Type::BigInt) {
 			let advice = if value.value_type().is_float() {
 				"choose how to round it with `round`, `floor`, `ceil` or `truncate`"
 			} else {
@@ -486,11 +498,11 @@ impl<'tree> Checker<'tree> {
 				let source_type = value.value_type();
 				let mut values = Vec::new();
 				if source.minimum < range.minimum {
-					values.push(Value::integer(range.minimum, value_type, span));
+					values.push(Value::integer_literal(range.minimum, value_type, span));
 				}
 				values.push(value.clone());
 				if source.maximum > range.maximum {
-					values.push(Value::integer(range.maximum, value_type, span));
+					values.push(Value::integer_literal(range.maximum, value_type, span));
 				}
 				let operators = vec![ComparisonOperator::LessOrEqual; values.len() - 1];
 				let fits = checker.compared(values, &operators, span)?;
@@ -537,8 +549,10 @@ impl<'tree> Checker<'tree> {
 		let numbers = [left, right].map(|value| self.without_none(value.value_type()));
 		let target = if numbers.contains(&Some(Type::Float)) {
 			Type::Float
-		} else {
+		} else if numbers.contains(&Some(Type::Float32)) {
 			Type::Float32
+		} else {
+			Type::BigInt
 		};
 		let name = self.type_name(target);
 		let converted = |value: &Value, number| {
@@ -608,13 +622,20 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			(Type::Integer(_), Type::Integer(_), Divide) => {
+			(Type::Integer(_), Type::Integer(_), Divide) | (Type::BigInt, Type::BigInt, Divide) => {
 				left = left.into_float(Type::Float);
 				right = right.into_float(Type::Float);
 				(Type::Float, Overflow::Impossible, None, None)
 			}
 			(float, other, _) if float.is_float() && float == other => {
 				(float, Overflow::Impossible, None, None)
+			}
+			(Type::BigInt, Type::BigInt, _) => {
+				right = self.checked_operand(body, operator, right)?;
+				effects = left.effects.then(right.effects);
+				let interval =
+					Interval::big_operation(operator, left.side().interval, right.side().interval);
+				(Type::BigInt, Overflow::Impossible, Some(interval), None)
 			}
 			(Type::Integer(_), Type::Integer(_), _) => {
 				right = self.checked_operand(body, operator, right)?;

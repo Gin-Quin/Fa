@@ -22,6 +22,7 @@ pub fn module(program: &Program) -> tree::Module {
 	let mut entry_returns = false;
 	let mut loops = false;
 	let mut concatenates = false;
+	let mut grows_big_integer = false;
 	for (index, function) in program.functions.iter().enumerate() {
 		let id = FunctionId(index as u32);
 		let mut changed = vec![false; function.locals.len()];
@@ -38,6 +39,7 @@ pub fn module(program: &Program) -> tree::Module {
 			returns: false,
 			loops: false,
 			concatenates: false,
+			grows_big_integer: false,
 			handler: None,
 		};
 		let body = translator.block(&function.body);
@@ -45,6 +47,7 @@ pub fn module(program: &Program) -> tree::Module {
 		entry_returns |= id == entry && translator.returns;
 		loops |= translator.loops;
 		concatenates |= translator.concatenates;
+		grows_big_integer |= translator.grows_big_integer;
 		for &callee in &translator.calls {
 			incoming[callee] += 1;
 		}
@@ -63,7 +66,7 @@ pub fn module(program: &Program) -> tree::Module {
 		.collect();
 	tree::Module {
 		rounds_integers,
-		catch_limits: (loops && concatenates) || has_cycle(&calls, incoming),
+		catch_limits: grows_big_integer || (loops && concatenates) || has_cycle(&calls, incoming),
 		functions,
 		top_level,
 		tests,
@@ -240,6 +243,7 @@ struct Translator<'program> {
 	returns: bool,
 	loops: bool,
 	concatenates: bool,
+	grows_big_integer: bool,
 	/// The error of the innermost `do … catch` whose first block is being translated.
 	handler: Option<LocalId>,
 }
@@ -522,6 +526,18 @@ impl<'program> Translator<'program> {
 			}
 			UnaryOperator::Not => value.negated(),
 			UnaryOperator::ToFloat => represent(value, &self.value_type(operand), false),
+			UnaryOperator::ToBigInt => {
+				let source = self.value_type(operand);
+				let value = if self.rounds_integers {
+					bounded_integer(value, &source, Range::INT53)
+				} else {
+					value
+				};
+				represent(value, &source, true)
+			}
+			UnaryOperator::ToInteger if *self.value_type(operand) == Type::BigInt => {
+				from_big(value, target)
+			}
 			UnaryOperator::ToInteger if wide(target) => Expression::Call {
 				callee: tree::Callee::BigInt,
 				arguments: vec![value],
@@ -541,7 +557,10 @@ impl<'program> Translator<'program> {
 					.records()
 					.any(|record| contains_string(record.value_type));
 				if value_type.alternatives().iter().any(|member| {
-					matches!(member, Type::Integer(_) | Type::Float64 | Type::Boolean)
+					matches!(
+						member,
+						Type::Integer(_) | Type::BigInt | Type::Float64 | Type::Boolean
+					)
 				}) {
 					to_text(shown)
 				} else {
@@ -571,6 +590,10 @@ impl<'program> Translator<'program> {
 				result
 			};
 		}
+		// Exponentiation and repeated squaring can hit the engine limit
+		// even without a loop in the source.
+		self.grows_big_integer |= *target == Type::BigInt
+			&& matches!(operator, BinaryOperator::Power | BinaryOperator::Multiply);
 		let types = (self.value_type(left), self.value_type(right));
 		let (mut left, mut right) = (self.operand(left), self.operand(right));
 		let big = wide(&types.0) || wide(&types.1);
@@ -607,7 +630,7 @@ impl<'program> Translator<'program> {
 					represent(right, &types.1, true),
 				);
 			}
-			if matches!(target, Type::Integer(_)) {
+			if matches!(target, Type::Integer(_)) || wide(target) {
 				return self.wide_binary(
 					target,
 					operator,
@@ -665,7 +688,7 @@ impl<'program> Translator<'program> {
 				let Type::Integer(range) = target else {
 					unreachable!("wrapped arithmetic requires an integer destination");
 				};
-				let width = Expression::BigInt(range.maximum - range.minimum + 1);
+				let width = Expression::BigInt((range.maximum - range.minimum + 1).to_string());
 				helper_call(Helper::WrapPower, vec![left, right, width], false)
 			}
 			BinaryOperator::Power => {
@@ -701,8 +724,8 @@ impl<'program> Translator<'program> {
 					Helper::Wrap,
 					vec![
 						result,
-						Expression::BigInt(range.minimum),
-						Expression::BigInt(range.maximum),
+						Expression::BigInt(range.minimum.to_string()),
+						Expression::BigInt(range.maximum.to_string()),
 					],
 					false,
 				)
@@ -1102,6 +1125,7 @@ impl<'program> Translator<'program> {
 
 	fn operand(&self, operand: &Operand) -> Expression {
 		match operand {
+			Operand::Constant(Constant::BigInt(value)) => Expression::BigInt(value.to_string()),
 			Operand::Constant(Constant::Integer(value)) => {
 				integer(*value, !Range::INT53.contains(*value))
 			}
@@ -1132,6 +1156,7 @@ fn bounded_integer(value: Expression, source: &Type, range: Range) -> Expression
 fn wide(value_type: &Type) -> bool {
 	match value_type.alternative(Kind::Number) {
 		Some(Type::Integer(range)) => range.wide,
+		Some(Type::BigInt) => true,
 		Some(Type::Fields(paths)) => paths.len() > 32,
 		_ => false,
 	}
@@ -1139,7 +1164,7 @@ fn wide(value_type: &Type) -> bool {
 
 fn integer(value: fa_ir::Integer, big: bool) -> Expression {
 	if big {
-		Expression::BigInt(value)
+		Expression::BigInt(value.to_string())
 	} else {
 		Expression::Integer(value.as_i128())
 	}
@@ -1187,7 +1212,7 @@ pub fn assigned(mut value: Expression, source: &Type, target: &Type, rounds: boo
 		&& let Some(Type::Integer(range)) = target.alternative(Kind::Number)
 		&& *range != Range::INT53
 	{
-		value = bounded_integer(value, source, *range);
+		value = bounded_integer(value, source, Range::INT53);
 	}
 	if target.alternative(Kind::Number).is_some() {
 		represent(value, source, wide(target))
@@ -1203,7 +1228,7 @@ fn represent(value: Expression, source: &Type, big: bool) -> Expression {
 		return value;
 	}
 	if let Expression::Integer(number) = value {
-		return Expression::BigInt(number.into());
+		return Expression::BigInt(number.to_string());
 	}
 	if matches!(source, Type::Union(_)) {
 		return helper_call(

@@ -38,6 +38,7 @@ impl<'tree> Checker<'tree> {
 		match value_type {
 			Type::Integer(integer) => integer.name(self.target),
 			Type::Fields(id) => format!("Fields {{ {} }}", self.types.flags(id).join(", ")),
+			Type::BigInt => "BigInt".to_owned(),
 			Type::Enumeration(id) => self.types.enumeration(id).name.clone(),
 			Type::Float => "Float".to_string(),
 			Type::Float32 => "Float32".to_string(),
@@ -464,10 +465,13 @@ impl<'tree> Checker<'tree> {
 	/// A literal, or an expression refused without looking inside.
 	fn simple(&mut self, view: View<'tree>, span: SourceSpan, wants: Wants) -> Option<Value> {
 		let refusal = match view {
-			View::Integer(_) | View::Float(_) | View::String(_) if self.parser_reported(span) => {
+			View::Integer(_) | View::BigInteger(_) | View::Float(_) | View::String(_)
+				if self.parser_reported(span) =>
+			{
 				return None;
 			}
 			View::Integer(literal) => return self.literal(literal, span, wants),
+			View::BigInteger(text) => return Value::big_literal(self.text(text), span),
 			View::Float(value) => {
 				let float = self.wanted_float(wants).unwrap_or(Type::Float);
 				return self.rounded_literal(value, float, span);
@@ -533,13 +537,16 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
+		if self.wanted(wants, Kind::Number) == Wants::Type(Type::BigInt) {
+			return Some(Value::big_integer(signed(literal), span));
+		}
 		if let Some(float) = self.wanted_float(wants) {
 			return self.float_literal(literal.magnitude, literal.is_negative, float, span);
 		}
 		if let Wants::Type(Type::Integer(expected)) = self.wanted(wants, Kind::Number)
 			&& expected.base.is_wide()
 		{
-			return Some(Value::integer(
+			return Some(Value::integer_literal(
 				signed(literal),
 				Type::Integer(expected),
 				span,
@@ -549,7 +556,11 @@ impl<'tree> Checker<'tree> {
 			Wants::NumericOperand(_) if signed(literal) >= i128::MIN => signed(literal),
 			_ => self.integer_literal(literal, span)?,
 		};
-		Some(Value::integer(value, Type::Integer(self.integer()), span))
+		Some(Value::integer_literal(
+			value,
+			Type::Integer(self.integer()),
+			span,
+		))
 	}
 
 	pub fn integer_literal(
@@ -643,6 +654,12 @@ impl<'tree> Checker<'tree> {
 	pub fn adapted(&mut self, mut value: Value, other: Type) -> Option<Value> {
 		let float = (self.types.alternative(other, Kind::Number)).filter(|other| other.is_float());
 		match &value.expression.kind {
+			ExpressionKind::Integer(number)
+				if value.integer_literal
+					&& self.types.alternative(other, Kind::Number) == Some(Type::BigInt) =>
+			{
+				Some(Value::big_integer(*number, value.span()))
+			}
 			ExpressionKind::Integer(number)
 				if let Some(float) = float
 					&& matches!(value.value_type(), Type::Integer(_)) =>

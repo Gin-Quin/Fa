@@ -647,6 +647,7 @@ impl<'tree> Checker<'tree> {
 		let name = self.type_name(destination);
 		let wants = match destination {
 			Type::Tagged(id) => Wants::Type(self.member_argument(id, span)?),
+			Type::BigInt => Wants::NumericOperand(None),
 			Type::Integer(target) if target.base.is_wide() => {
 				self.numeric_operand(Wants::Type(destination))
 			}
@@ -671,6 +672,7 @@ impl<'tree> Checker<'tree> {
 		}
 		match (destination, value.value_type()) {
 			(Type::Integer(integer), _) => self.integer_conversion(body, integer, value, span),
+			(Type::BigInt, _) => self.big_integer_conversion(value, span),
 			(float, source) if float.is_float() && source.is_number() => {
 				Some(value.into_float(float).at(span))
 			}

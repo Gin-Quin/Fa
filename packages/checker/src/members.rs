@@ -131,6 +131,10 @@ impl<'tree> Checker<'tree> {
 			}
 			if let (Some(Some(Receiver::Value(value))), View::Name(name)) = (&receiver, &member) {
 				match (value.value_type(), self.text(*name)) {
+					(Type::BigInt, "abs") => {
+						self.argument_count("abs", span, arguments, std::iter::empty())?;
+						return self.big_absolute(body, value.as_ref().clone(), span);
+					}
 					(Type::Array(id), "get") => {
 						return self.array_get(body, value.as_ref().clone(), id, arguments, span);
 					}

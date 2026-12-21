@@ -80,6 +80,7 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | --- | --- | --- |
 | Integer | `Integer<minimum, maximum>` | The integers of the range, bounds included |
 | Fields | `Fields { read, nested.write, nested.execute }` | One unsigned bit per leaf in the given order |
+| Big integer | `BigInt` | All integers, with arbitrary precision |
 | Enumeration | `Enum { red, green, blue }`, `Enum { pending = 0, active = 1, archived = 9 }` | The integers named by its members |
 | Float | `Float64`, `Float32` | IEEE 754 binary64, binary32, on every target |
 | Boolean | `Boolean` | `true`, `false` |
@@ -180,7 +181,8 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Flag bits | `flag_bits(a)` | A Fields value | An integer with room for every mask of that type |
 | Flag names | `flag_names(a)` | A Fields value | `Array<String>` of selected dotted paths in bit order |
 | To float | `to_float(a)` | An integer or a float | The float type of the destination, rounded to nearest |
-| To integer | `to_integer(a)` | A finite float already rounded to a whole value | The exact integer within the destination range, with one zero |
+| To big integer | `to_bigint(a)` | A bounded integer | Its exact value as `BigInt` |
+| To integer | `to_integer(a)` | A `BigInt` or a finite float already rounded to a whole value | The exact integer within the destination range, with one zero |
 | Float function | `floor(a)`, `ceiling(a)`, `truncate(a)`, `round(a)`, `square_root(a)`, `absolute(a)` | A float | Its type |
 | Float test | `is_nan(a)`, `is_finite(a)` | A float | Boolean |
 | Not | `not(a)` | A Boolean | Boolean |
@@ -224,6 +226,8 @@ A rounded JavaScript `Integer` can leave the safe interval. Its finite value pas
 **Integer floor division, remainder and power.** The quotient rounds towards negative infinity. The remainder is zero or has the sign of the divisor, and the quotient times the divisor plus the remainder gives the dividend. `power(0, 0)` gives 1.
 
 The [checker](checker.md#512-integer-division-remainder-and-power) promises the right operand meets the condition in the table, with or without `or stop`. The validator rejects a constant that breaks it under `OperandTypes`. The interpreter verifies the value and reports a broken promise as an internal error (`zero divisor` or `negative exponent`, status 70).
+
+**[Big integers](../conformance/ir/level-1/arbitrary-integers.ir).** A constant is a signed decimal integer followed by `n`. The same arithmetic operations and comparisons apply to two `BigInt` operands, with the same nonzero divisor and nonnegative exponent requirements. `negate` and every integer arithmetic operation on them yield a `BigInt` and take no overflow suffix. A bounded integer must first go through `to_bigint`. `to_float` rounds the exact value and `to_text` writes decimal digits without the suffix. The interpreter shares immutable values and accounts for their size against its memory limit. It reserves the result before exponentiating and handles the bases zero and ±1 directly for arbitrary exponents.
 
 `to_integer` requires a plain integer destination. The source must have a proven finite whole value in its range. Rounding and the `ArithmeticError` path occur before this operation. The interpreter verifies the proof, like a checked index. An overflow suffix here violates `OverflowOnArithmeticOnly`.
 

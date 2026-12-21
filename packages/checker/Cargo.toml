@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 ethnum = "1.5.3"
 fa-parser = { path = "../parser" }
+num-bigint = "0.4.6"
 
 [dev-dependencies]
 fa-conformance = { path = "../conformance" }

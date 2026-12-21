@@ -429,6 +429,9 @@ pub enum Wants {
 	Operand,
 	/// A numeric operand can adapt to a wide destination or its other operand.
 	NumericOperand(Option<IntegerBase>),
+	/// A constructor supplies a type for list literals in its source.
+	/// A stored inline array keeps its capacity until the copy.
+	ArraySource(Type),
 	/// A value of this type.
 	Type(Type),
 	/// A value of this type that the function returns: each value that an `if` does not hand

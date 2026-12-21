@@ -78,7 +78,7 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		let target = match wants.value() {
-			Wants::Type(expected) => self.types.array_id(expected),
+			Wants::Type(expected) | Wants::ArraySource(expected) => self.types.array_id(expected),
 			_ => None,
 		};
 		let capacity = target.and_then(|id| id.capacity);

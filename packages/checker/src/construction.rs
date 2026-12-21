@@ -128,7 +128,7 @@ impl<'tree> Checker<'tree> {
 					}
 					_ => None,
 				};
-				self.array_source(body, index, expected, literal)?
+				self.array_source(body, index, expected)?
 			}
 		};
 		if !source.effects.completes {
@@ -161,11 +161,8 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		index: usize,
 		expected: Option<Type>,
-		literal: bool,
 	) -> Option<(Value, Type)> {
-		let wants = expected
-			.filter(|_| literal)
-			.map_or(Wants::Value, Wants::Type);
+		let wants = expected.map_or(Wants::Value, Wants::ArraySource);
 		let source = self.value(body, index, wants)?;
 		if !source.effects.completes {
 			return Some((source, Type::Never));

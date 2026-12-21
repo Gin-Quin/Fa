@@ -13,3 +13,7 @@ function first = (source: Array<Integer>): Integer => {
 	}
 	0
 }
+function choose = (flag: Boolean) => Array<Float>.from(if flag { [1] } else { [] })
+let fixed: InlineArray<Integer, 2> = [4]
+let indirect = Array<Integer>.from(do { fixed })
+let constructed = Array<Float>.from(do { [1] })

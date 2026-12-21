@@ -10,3 +10,7 @@ console.log(single, double)
 let narrow: Array<{ name: String }> = Array.from([{ name = "Ada" }]) -- warning: WCL001
 console.log(narrow)
 -- prints: [{ name = "Ada" }]
+function choose = (flag: Boolean) => Array<Float>.from(if flag { [1] } else { [] })
+let half = choose(true)[0] catch error => 0.0
+console.log(half + 0.5, choose(false))
+-- prints: 1.5 []

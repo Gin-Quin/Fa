@@ -247,6 +247,13 @@ pub struct ArrayId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ObjectId(u32);
 
+impl ObjectId {
+	/// A tag in the compiler's namespace. Source tags have at most two names.
+	pub fn ir_tag(self) -> String {
+		format!("Fa.Object.Case{}", self.0)
+	}
+}
+
 /// A field of an object type: a name and a type that has values.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Field {
@@ -364,6 +371,11 @@ impl Types {
 	/// Whether the alternative of a union holds the values of `given`: it is `given`, or it has
 	/// the same kind and more than one value.
 	pub(crate) fn holds(&self, alternative: Type, given: Type) -> bool {
+		if let (Type::Object(id), Type::Object(_)) = (alternative, given)
+			&& !self.is_tuple(id)
+		{
+			return self.accepts(alternative, given);
+		}
 		alternative == given
 			|| (!self.has_one_value(alternative) && self.kind(alternative) == self.kind(given))
 	}
@@ -959,6 +971,8 @@ pub enum ExpressionKind {
 	},
 	/// A named union member and its data, if any.
 	Tag(TaggedId, Option<Box<Expression>>),
+	/// The record chosen for a store into a union of several objects.
+	ObjectAlternative(ObjectId, Box<Expression>),
 	/// An object literal: its parts, in the written order.
 	Object(Vec<ObjectPart>),
 	Array(Vec<Expression>),

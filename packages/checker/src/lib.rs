@@ -29,6 +29,7 @@ mod members;
 mod membership;
 mod named_unions;
 mod number_parsing;
+mod object_unions;
 mod objects;
 mod ranges;
 mod scopes;

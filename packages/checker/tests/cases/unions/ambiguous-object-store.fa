@@ -1,0 +1,8 @@
+type A = { a: Integer }
+type B = { b: Integer }
+type Both = { a: Integer, b: Integer }
+let both = Both { a = 1, b = 2 }
+let u: A | B = both -- error: TY041
+let v: B | A = { a = 1, b = 2 } -- error: TY041
+type Bad = { kind: "a" | "b" } | { kind: "b" | "c" } -- error: TY040
+type Incomplete = { x: Integer? } | { y: Integer } -- error: TY040

@@ -19,6 +19,7 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		| Local(_)
 		| Is { .. } => false,
 		Negate { operand, .. }
+		| ObjectAlternative(_, operand)
 		| FlagNames(operand)
 		| Not(operand)
 		| Length(operand)

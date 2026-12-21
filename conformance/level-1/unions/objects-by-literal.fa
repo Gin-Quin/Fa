@@ -1,0 +1,18 @@
+type Point = { kind: "point", length: Integer }
+type Line = { kind: "line", length: Integer }
+type Element = Point | Line
+function size = (item: Element): Integer => when item is {
+	Point => 0
+	Line => item.length
+}
+let point: Element = { kind = "point", length = 2 }
+let line: Element = { length = 3, kind = "line" }
+console.log(size(point), size(line), point == line)
+-- prints: 0 3 false
+let elements: Array<Element> = [{ kind = "line", length = 4 }, point, line]
+for item in elements {
+	console.log(item is Line, size(item))
+}
+-- prints: true 4
+-- prints: false 0
+-- prints: true 3

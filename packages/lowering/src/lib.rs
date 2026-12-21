@@ -222,12 +222,23 @@ impl Builder<'_> {
 			Type::None => fa_ir::Type::None,
 			Type::Union(union) => {
 				// the literals of a union are one `String`, and follow each other in the store
+				let distinguish_objects = self.context.types.has_object_choice(value_type);
 				let mut alternatives: Vec<_> = self
 					.context
 					.types
 					.alternatives(union)
 					.iter()
-					.map(|&alternative| self.value_type(alternative))
+					.map(|&alternative| {
+						let data = self.value_type(alternative);
+						if distinguish_objects
+							&& let Type::Object(id) = alternative
+							&& !self.context.types.is_tuple(id)
+						{
+							fa_ir::Type::Tagged(fa_ir::Tagged::transparent(id.ir_tag(), data))
+						} else {
+							data
+						}
+					})
 					.collect();
 				alternatives.dedup();
 				fa_ir::Type::union(alternatives)
@@ -312,6 +323,19 @@ impl Builder<'_> {
 	}
 
 	fn write(&mut self, destination: Destination, value_type: Type, value: Value) -> Operand {
+		// Inferred joins have no expected type while each arm is checked.
+		// Wrap their object result only when the join actually needs a tag.
+		if let Type::Object(id) = value_type
+			&& let Destination::Assign(place) = &destination
+			&& self.object_tag(place, value_type).is_some()
+		{
+			let data = self.write(Destination::Operand, value_type, value);
+			self.emit(Statement::Assign {
+				place: place.clone(),
+				value: Value::Tag(id.ir_tag(), Some(data)),
+			});
+			return Operand::Place(place.clone());
+		}
 		if self.needs_temporary(&destination, value_type, &value) {
 			let result = self.write(Destination::Temporary, value_type, value);
 			return self.write(destination, value_type, Value::Use(result));
@@ -797,10 +821,14 @@ impl Builder<'_> {
 				self.before(text, [index.as_ref()]),
 				self.operand(index),
 			),
-			Is { local, alternative } => Value::Is(
-				Operand::Place(self.binding(*local)),
-				self.value_type(*alternative),
-			),
+			Is { local, alternative } => {
+				let place = self.binding(*local);
+				let member = self
+					.object_tag(&place, *alternative)
+					.map(|record| record.value_type.clone())
+					.unwrap_or_else(|| self.value_type(*alternative));
+				Value::Is(Operand::Place(place), member)
+			}
 			Bits {
 				receiver,
 				operator,
@@ -839,6 +867,7 @@ impl Builder<'_> {
 				self.context.types.tagged(*id).ir_tag(),
 				data.as_ref().map(|value| self.operand(value)),
 			),
+			ObjectAlternative(id, data) => Value::Tag(id.ir_tag(), Some(self.operand(data))),
 			Object(fields) => self.record(fields),
 			Array(items) => Value::Array(self.operands(
 				items,
@@ -1011,7 +1040,9 @@ impl Builder<'_> {
 		value_type: Type,
 		destination: Destination,
 	) -> Operand {
-		let read = Value::Use(Operand::Place(self.binding(local)));
+		let mut place = self.binding(local);
+		self.object_data(&mut place, value_type);
+		let read = Value::Use(Operand::Place(place));
 		let declared = self.source[local.0 as usize].value_type;
 		let is_narrowed = self.value_type(declared) != self.value_type(value_type);
 		let destination = match destination {
@@ -1061,8 +1092,25 @@ impl Builder<'_> {
 		place
 	}
 
+	/// The transparent tag exists only while several objects share a union.
+	fn object_tag(&self, place: &Place, object: Type) -> Option<fa_ir::Record<'_>> {
+		let Type::Object(id) = object else {
+			return None;
+		};
+		self.place_type(place).tagged(&id.ir_tag())
+	}
+
+	/// A narrowed read projects the record in place. A write through it
+	/// changes the selected alternative, including through a nested path.
+	fn object_data(&self, place: &mut Place, object: Type) {
+		if let Some(record) = self.object_tag(place, object) {
+			place.push_field(record.offset);
+		}
+	}
+
 	/// A path counts tuple items, object fields and member data in the IR's order.
 	fn select(&self, place: &mut Place, object: Type, field: usize) {
+		self.object_data(place, object);
 		let object = self.value_type(object);
 		let kind = object.kind().unwrap();
 		let record = self

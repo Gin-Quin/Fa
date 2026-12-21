@@ -279,10 +279,7 @@ impl<'tree> Checker<'tree> {
 		let expected = match written {
 			Some(Type::Tagged(id)) => Some(self.member_object(id, span)?),
 			Some(value_type) => Some(self.literal_type(value_type, span)?),
-			None => match self.wanted(wants, Kind::Object) {
-				Wants::Type(Type::Object(object)) if !self.types.is_tuple(object) => Some(object),
-				_ => None,
-			},
+			None => self.expected_object(wants, members),
 		};
 		let fields = expected.map(|object| self.types.fields(object).to_vec());
 		let mut literal = Literal::new(fields, members.len());

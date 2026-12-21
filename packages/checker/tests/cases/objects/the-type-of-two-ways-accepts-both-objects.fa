@@ -8,4 +8,4 @@ let second = reverse(false, hero, hero)
 console.log(first.name, second.name)
 console.log(first.powers) -- error: E-OBJ-5
 console.log(second.powers) -- error: E-OBJ-5
-function unrelated = (flag: Boolean) => if flag { { name = "A" } } else { { age = 3 } } -- error: E-LEVEL-1
+function unrelated = (flag: Boolean) => if flag { { name = "A" } } else { { age = 3 } }

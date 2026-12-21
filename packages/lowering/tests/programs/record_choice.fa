@@ -1,0 +1,5 @@
+type A = { key: "left", score: Integer }
+type B = { key: "right", score: Integer }
+function score = (choice: A | B): Integer =>
+	if choice is A { choice.score } else { -choice.score }
+console.log(score({ key = "right", score = 2 }))

@@ -1,0 +1,28 @@
+type Point = { x: Integer, label: String }
+type Circle = { radius: Integer, label: String }
+type Shape = Point | Circle
+function describe = (shape: Shape): String => when shape is {
+	Point => "x{shape.x}"
+	Circle => "r{shape.radius}"
+}
+
+function widen = (circle: Circle): Shape => circle
+let both = { x = 1, radius = 2, label = "both" }
+let member = widen(both)
+console.log(member is Point, member is Circle, describe(member), member)
+-- prints: false true r2 { radius = 2, label = "both" }
+console.log(describe({ x = 4, label = "p" }), describe({ label = "c", radius = 5 }))
+-- prints: x4 r5
+
+mutable item: Shape = { x = 3, label = "first" }
+if item is Point {
+	item.x += 2
+}
+let first = item
+item = { radius = 6, label = "last" }
+console.log(describe(first), describe(item))
+-- prints: x5 r6
+
+function choose = (flag: Boolean) => if flag { { name = "A" } } else { { age = 3 } }
+console.log(choose(true), choose(false))
+-- prints: { name = "A" } { age = 3 }

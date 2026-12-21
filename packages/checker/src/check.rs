@@ -4,8 +4,8 @@
 use fa_parser::{Diagnostic, Name, Node, SourceSpan, TypedSyntaxTree};
 
 use crate::checked::{
-	Body as CheckedBody, Field, IntegerBase, IntegerType, Kind, Local, MAXIMUM_DEPTH, Program,
-	Target, Type, Types, UnionSource,
+	Body as CheckedBody, IntegerBase, IntegerType, Kind, Local, MAXIMUM_DEPTH, Program, Target,
+	Type, Types, UnionSource,
 };
 use crate::codes;
 use crate::functions::FunctionEntry;
@@ -465,10 +465,15 @@ impl<'tree> Checker<'tree> {
 		let members = self.types.members(&value_type);
 		for (index, &first) in members.iter().enumerate() {
 			let kind = self.types.kind(first);
-			let Some(&second) = members[..index]
-				.iter()
-				.find(|&&other| self.types.holds(first, other) || self.types.holds(other, first))
-			else {
+			let Some(&second) = members[..index].iter().find(|&&other| {
+				if let (Type::Object(a), Type::Object(b)) = (first, other)
+					&& kind == Some(Kind::Object)
+					&& !self.types.is_tuple(b)
+				{
+					return !self.types.distinguish_objects(a, b);
+				}
+				self.types.holds(first, other) || self.types.holds(other, first)
+			}) else {
 				continue;
 			};
 			let reason = match (first, second) {
@@ -478,22 +483,8 @@ impl<'tree> Checker<'tree> {
 					self.later(later("a union of disjoint ranges", 1), span);
 					return None;
 				}
-				(Type::Object(a), Type::Object(b)) if kind == Some(Kind::Object) => {
-					let distinct = |a, b| {
-						self.types.fields(a).iter().any(|field| {
-							!field.value_type.may_be_none()
-								&& Field::find(self.types.fields(b), &field.name).is_none()
-						})
-					};
-					if distinct(a, b) && distinct(b, a) {
-						if source == UnionSource::Join {
-							self.later(later("a union distinguished by fields", 1), span);
-							return None;
-						}
-						"distinguishing objects by their fields is not supported yet"
-					} else {
-						"each object needs a required field the other lacks"
-					}
+				(Type::Object(_), Type::Object(_)) if kind == Some(Kind::Object) => {
+					"each object needs a required field the other lacks or a distinct literal field"
 				}
 				(Type::Object(_), Type::Object(_)) => "both are tuples",
 				(Type::Array(_), Type::Array(_)) => "both are arrays",

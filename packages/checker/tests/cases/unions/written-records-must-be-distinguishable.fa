@@ -3,7 +3,7 @@ type Detail = { name: String, age: Integer }
 type Person = Label | Detail -- error: TY040
 type Reverse = Detail | Label -- error: TY040
 type MaybeLabel = Label? | Detail -- error: TY040
-type Objects = { x: Integer } | { y: Integer } -- error: TY040
+type Objects = { x: Integer } | { y: Integer }
 type Pairs = Tuple<Int8, String> | Tuple<Integer, String> -- error: TY040
 type Point = { x: Integer }
 let point: Point | Point = { x = 1 }

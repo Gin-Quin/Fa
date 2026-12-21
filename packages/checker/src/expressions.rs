@@ -215,6 +215,9 @@ impl<'tree> Checker<'tree> {
 			value = Value::new(ExpressionKind::Do(block.block), target, span)
 				.with(block.interval, effects);
 		}
+		if let Wants::Type(expected) = wants.value() {
+			value = self.object_alternative(value, expected);
+		}
 		Some(value)
 	}
 
@@ -231,6 +234,9 @@ impl<'tree> Checker<'tree> {
 	/// An integer has its own interval, which even its type can fail to contain in a clause.
 	fn goes_into(&mut self, body: &Body<'tree>, value: &Value, expected: Type) -> bool {
 		let actual = value.value_type();
+		if !self.check_object_choice(expected, actual, value.span()) {
+			return false;
+		}
 		let target = self
 			.types
 			.alternative_for(expected, actual)

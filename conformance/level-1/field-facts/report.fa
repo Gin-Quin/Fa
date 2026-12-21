@@ -1,0 +1,19 @@
+type Report = { title: String, scores: Array<Integer>? }
+function score = (items: Array<Integer>, index: Integer = 0): Integer
+	where index >= 0 and index < items.length
+=> items[index]
+
+function title = (data: Bytes): String => String.fromUtf8(data) catch error => "at {error.position}"
+
+mutable report = Report { title = title("été 🌞".toUtf8()), scores = [12, 4] }
+let snapshot = report
+if report.scores is not none and report.scores.length > 0 {
+	report.scores.push(9)
+	report.scores.sortInPlace()
+	console.log(report.title, score(items = report.scores), report.scores.sum())
+}
+-- prints: été 🌞 4 25
+console.log(report.scores, snapshot.scores, title(Bytes.from([65, 255])))
+-- prints: [4, 9, 12] [12, 4] at 1
+console.log(UInt128.maxValue, 340282366920938463463374607431768211455n + 1n, 64.0 * 25%)
+-- prints: 340282366920938463463374607431768211455 340282366920938463463374607431768211456 16

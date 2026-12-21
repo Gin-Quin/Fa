@@ -2,7 +2,7 @@
 
 The intermediate representation (IR) is the only thing an engine reads. The [lowering](compiler-architecture.md#pipeline) writes into it every answer about the meaning of a program, so that the interpreter, the JavaScript generator and the native engine cannot answer differently.
 
-This page specifies the IR of [level 0](compiler-architecture.md#language-levels) and the parts of level 1 already implemented. Section 6 lists later additions. The crate is `fa-ir` (`packages/ir`).
+This page specifies the IR of [levels 0 and 1](compiler-architecture.md#language-levels). Section 6 lists later additions. The [crate](../packages/ir/) is `fa-ir`.
 
 ## 1. Principles
 
@@ -86,11 +86,13 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | Float | `Float64`, `Float32` | IEEE 754 binary64, binary32, on every target |
 | Boolean | `Boolean` | `true`, `false` |
 | String | `String` | A sequence of UTF-16 code units, which may hold a lone surrogate, compared by code unit: see [strings](#strings) |
+| Bytes | `Bytes` | A fixed number of writable `UInt8` items, in order |
 | None | `None` | `none` only |
 | Record | `{ x: Int53, y: Int53 }` | One value per field, in order |
 | Tuple | `(Int53, String)` | A record whose fields are named by their positions `0`, `1`, … |
 | Array | `Array<Int53>`, `Array<{ x: Int53 }?>`, `Array<Array<String>>` | Any number of values of one item type, in order |
 | Tagged | `Shape.Point`, `Shape.Labelled(String)`, `Shape.Circle({ radius: Float64 })` | One named union member, with its data if any |
+| Transparent tag | `Greeting.Hello(= String)` | A distinct alternative whose printed form is its data |
 | Union | `Int53 \| String`, `Float64 \| { x: Int53 } \| None`, `Int53?` | The values of any one alternative |
 | Void | `Void` | None: only the result type of a function that returns nothing |
 | Never | `Never` | None: only the result type of a function that never returns. A call of it ends its path, as `return` and `stop` do. |
@@ -115,9 +117,11 @@ An object accepts another when each expected field finds a field of the same nam
 
 An **array** accepts another array when its item type accepts the source item type by the field rule. The item type can be any type with values, including a union. A tuple and an array share a kind but neither accepts the other.
 
+A [byte sequence](../conformance/ir/level-1/bytes.ir) keeps its own kind. It can coexist with an array or tuple in a union. `to_bytes` and `bytes_to_array` explicitly copy between `Array<UInt8>` and `Bytes`. A path to an item can change a byte, and a slice can take any contiguous subsequence. Neither changes the length of the source.
+
 The rule applies to declarations, assignments of locals, fields and items, operands of `record` and `array`, arguments and results. A store keeps just the destination fields in their declared order. For example, storing `{ powers: String, name: String }` in `{ name: String }` keeps only `name`. The interpreter verifies the promises of the retained fields as it selects them. A broken promise reports the offending value and the expected field type.
 
-A **tagged type** has a fully qualified member name and optionally one data type with values. The data can itself be a union or tagged type. Two tagged types are identical when both parts agree. A store requires the same tag and the same presence of data. The destination data type must accept the source data type by the field rule. Crossing between a member and its data requires an explicit constructor or path step.
+A **tagged type** has a fully qualified member name and optionally one data type with values. The data can itself be a union or tagged type. The tag, its data type and the transparency of its printed form determine its identity. A store requires the same tag and the same presence of data. The destination data type must accept the source data type by the field rule. Crossing between a member and its data requires an explicit constructor or path step.
 
 A **union** has at least two alternatives, one per kind in the following order. Each distinct tag counts separately.
 
@@ -125,12 +129,13 @@ A **union** has at least two alternatives, one per kind in the following order. 
 2. A wide number (a wide integer range, a Fields type with more than 32 flags or `BigInt`)
 3. `Boolean`
 4. `String`
-5. An array or a tuple
-6. An object
-7. Tagged alternatives in lexicographic order of their full tags
-8. `None`
+5. `Bytes`
+6. An array or a tuple
+7. An object
+8. Tagged alternatives in lexicographic order of their full tags
+9. `None`
 
-The two numeric kinds can currently appear together for fixed integer ranges. Each kind then holds its own interval. A store of a typed integer preserves its kind. A bare integer constant takes the ordinary kind within `Int53` and the wide kind beyond, unless only the other kind holds it. See [the example](../packages/ir/tests/programs/integer-representations.ir).
+Both numeric kinds can coexist, as in [`Int53 | BigInt` and `Float64 | UInt64`](../conformance/ir/level-1/numeric-kinds.ir). The runtime representation selects the alternative. With [two fixed integer ranges](../packages/ir/tests/programs/integer-representations.ir), a store of a typed integer preserves its kind. A bare integer constant takes the ordinary kind within `Int53` and the wide kind beyond, unless only the other kind holds it. A constant ending in `n` is a `BigInt`.
 
 Each alternative has values and is itself a single type. `Type::union` flattens nested unions, orders the alternatives and returns a sole alternative directly. Repeated kinds stay visible for validation. The printer writes a pair ending in `None` as `T?` and every other union with ` | ` between alternatives. For example, `String | Int53?` prints as `Int53 | String | None`.
 
@@ -146,13 +151,18 @@ An operand is a constant or a **place**. A place is a local followed by a path o
 
 A data step selects the data of a tagged alternative. For example, `shape[Shape.Circle].radius` reads a float and `label[Shape.Labelled]` reads a string. Positions count tuple items first, then object fields, then one slot per tagged alternative with data in tag order. A lone member with data has position zero. As for a field, the step promises that the value holds the selected alternative. The interpreter verifies the promise on reads and writes. An assignment can pass through a data step, as in `shape[Shape.Circle].radius = 2.0`. To replace the entire data, assign a new tagged value to the containing place.
 
+A [shared field step](../conformance/ir/level-1/shared-fields.ir) such as `a[A.Left|B.Right].count` lists at least two distinct tags. Each must carry a record with the named field of exactly the same type. The records may list their fields in different orders. The interpreter verifies the active tag and resolves the position on its layout. The same step serves reads and writes.
+
 An **index step** takes a local or constant of integer type, as in `items[index]`, `grid[row][column]`, `users[index].name` or `line.points[0].x`. Brackets select a position on a tuple and an index on an array. A step through a union promises the array alternative. Every index promises `0 <= index < length`. The interpreter verifies both promises on reads and writes. A broken bound gives `internal error: index 3 is outside an array of 3 items (function main of main.fa)` and status 70. There is no indexing from the end in the IR.
+
+An ordinary index can also select a byte. A path through a union of bytes and an array or tuple can specify the byte alternative with `data[byte:index]` (`PathStep::Byte`). Both forms require the same bounds proof.
 
 Reading a place copies its value, including all nested records and arrays. After `local second: { count: Int53 } = first`, assigning `second.count` leaves `first.count` unchanged and conversely. This holds for every store, including fields, items, operands of `record` and `array`, and returned results. A function can read a record argument without copying it because it cannot assign through the parameter. A store from the parameter still copies. Level 3 adds the other ways to use a value: moving it and borrowing it.
 
 | Constant | Text form | Type |
 | --- | --- | --- |
 | Integer | `42`, `-7` | Any integer range, enumeration or Fields mask that contains it |
+| Arbitrary precision integer | `42n`, `-7n` | `BigInt` |
 | Float | `2.0`, `0.1`, `1e21`, `-0.0`, `NaN`, `Infinity`, `-Infinity` | `Float64`, and `Float32` when it is a binary32 value |
 | Boolean | `true`, `false` | `Boolean` |
 | String | `"text"` | `String` |
@@ -171,8 +181,14 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Use | `x`, `42` | Any type but `Void` and `Never` | The same type |
 | Record | `record(a, b)` | One operand per field of the destination record, in order | A new record |
 | Array | `array(a, b)`, `array()` | Zero or more operands, each fitting the destination array item type by the field rule | A new array |
-| Length | `length(items)`, `length(text)` | One plain array or one plain string | `Integer<0, 281474976710656>` (0 through 2⁴⁸): the number of items or of code units, stored by the integer rule |
-| Slice | `slice(items, start, end)`, `slice(text, start, end)` | One plain array or string and two integers with `0 <= start <= end <= length` | A value of the same type with the items or UTF-16 units from `start` up to but excluding `end` |
+| Length | `length(items)`, `length(text)` | A plain array, byte sequence or string | `Integer<0, 281474976710656>` (0 through 2⁴⁸): the number of items, bytes or code units, stored by the integer rule |
+| Slice | `slice(items, start, end)`, `slice(text, start, end)` | A plain array, byte sequence or string and two integers with `0 <= start <= end <= length` | A value of the same type with the items, bytes or UTF-16 units from `start` up to but excluding `end` |
+| To bytes | `to_bytes(items)` | An array of bytes | `Bytes` |
+| Filled bytes | `filled_bytes(count, value)` | A nonnegative length and a byte | `Bytes` |
+| To array | `bytes_to_array(data)` | `Bytes` | `Array<UInt8>` |
+| Encode UTF-8 | `encode_utf8(text)` | `String` | `Bytes` |
+| Decode UTF-8 | `decode_utf8(data)` | `Bytes` | String or position of the first invalid subsequence |
+| Lossy decoding | `decode_utf8_lossy(data)` | `Bytes` | String with replacement characters |
 | Tag | `tag(Shape.Circle, %0)`, `tag(Shape.Labelled, "north")`, `tag(Shape.Point)` | One operand for a member with data, zero otherwise | The destination alternative with this tag |
 | Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers or two floats of one type | The type of the operands for floats, the kind for integers |
 | Percentage arithmetic | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two percentages | Percentage |
@@ -203,6 +219,15 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers, two floats of one type, two percentages or two strings | Boolean |
 | Concatenate | `concatenate(a, b)` | Two strings | String |
 | Search | `includes(text, search)`, `starts_with(text, search)`, `ends_with(text, search)` | Two strings | Boolean |
+| Case | `upper_case(text)`, `lower_case(text)` | A string | String |
+| Whitespace | `trim(text)`, `trim_start(text)`, `trim_end(text)` | A string | String |
+| Encoding queries | `utf8_length(text)`, `well_formed(text)` | A string | Integer byte count or Boolean, respectively |
+| Segmentation | `code_points(text)`, `characters(text)` | A string | Array of `UInt32` or array of strings, respectively |
+| Split | `split(text, separator)` | Two strings | Array of strings |
+| Join | `join(items, separator)` | Array of strings and a string | String |
+| Replace | `replace(text, old, new)`, `replace_all(text, old, new)` | Three strings | String with the first or all matches replaced literally |
+| Pad | `pad_start(text, length, fill)`, `pad_end(text, length, fill)` | String, integer and string | String |
+| Repeat | `repeat(text, count)` | String and a nonnegative integer | String |
 | Position | `index_of(text, search)`, `last_index_of(text, search)` | Two strings | The first or last matching code unit offset, or `none`. The destination must admit both integers and `none`. |
 | Unit at | `unit_at(text, index)` | A plain string and an integer with `0 <= index < length` | String: the code unit at the index, as a string of one unit |
 | Code unit at | `code_unit_at(text, index)` | The same | `UInt16`: the code unit as a number, stored by the integer rule |
@@ -385,9 +410,11 @@ value      = operand
            | "record" "(" [ operand { "," operand } ] ")"
            | operation "(" operand { "," operand } ")" [ overflow ]
            | "call" callee "(" [ operand { "," operand } ] ")"
-overflow   = "or" ( "stop" string "at" number ":" number | "wrap" | "round" )
-place      = name { "." identifier | "[" ( integer | [ "@" ] name | tag ) "]" }
-operand    = [ "@" ] place | integer | float | "true" | "false" | "none" | string
+overflow   = "or" ( "stop" string "at" number ":" number | "wrap" | "saturate" | "none" | "round" )
+place      = name { "." identifier | "[" ( index | "byte:" index | tag ) "]" | shared }
+index      = integer | [ "@" ] name
+shared     = "[" tag "|" tag { "|" tag } "]." identifier
+operand    = [ "@" ] place | integer [ "n" ] | float | "true" | "false" | "none" | string
 float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infinity" | "-Infinity"
 exponent   = "e" [ "+" | "-" ] number
 type       = alternative { "|" alternative }
@@ -402,7 +429,8 @@ array_type = "Array" "<" type ">"
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
 field      = identifier ":" type
-named_type = "Float32" | "Float64" | "Percentage" | "Boolean" | "String" | "None" | "Void" | "Never" | "Integer" "<" integer "," integer ">" | range name
+named_type = "Float32" | "Float64" | "BigInt" | "Percentage" | "Boolean" | "String" | "Bytes"
+           | "None" | "Void" | "Never" | ( "Integer" | "WideInteger" ) "<" integer "," integer ">" | range name
 name       = identifier [ "." number ] | "%" ( identifier | number )
 function_name = identifier | "%" ( identifier | number )
 label      = "@" number
@@ -484,7 +512,7 @@ A limit is the engine's own and is not a rule of the language. A conformance pro
 
 | Engine | Stack | Memory |
 | --- | --- | --- |
-| Interpreter | 20,000 open blocks, the body of a function included: a call nested in ten blocks costs eleven levels. | 128 MiB of live strings (two bytes per code unit), record field slots, array item slots and locals of the open calls. A string, record or array allocation is counted once until its last holder drops it. A write to a shared record or array counts each new allocation along the path. The locals of a call are counted while it runs. The stop comes before the allocation. |
+| Interpreter | 20,000 open blocks, the body of a function included: a call nested in ten blocks costs eleven levels. | 128 MiB of live strings (two bytes per code unit), large integers, record field slots, array and byte sequence item slots and locals of the open calls. A string, record or array allocation is counted once until its last holder drops it. A write to a shared record or array counts each new allocation along the path. The locals of a call are counted while it runs. The stop comes before the allocation. |
 | JavaScript | The host throws a `RangeError` (`Maximum call stack size exceeded`). | The host throws a `RangeError` (`Out of memory`): Bun does it for a string longer than 2^31 − 1. |
 
 The JavaScript catches these errors around the entry of the program: see the [JavaScript output](javascript-output.md). An engine that the system ends before it can answer (the kernel kills a process that asks too much) gives no stop: the limits above are there so that it does not happen in the interpreter.
@@ -523,17 +551,17 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ValidRange` | gives each integer type a minimum that is not above its maximum, and keeps every bound and every integer constant between −2^63 and 2^63 − 1. |
 | `ValidFields` | gives a Fields type up to 128 distinct paths of source identifiers. Every group occupies one consecutive run of bits and no leaf is a group. |
 | `ValidEnumeration` | gives an enumeration at least one member, distinct source identifiers and distinct integer values from 0 through 2^63 − 1. |
-| `ValidUnion` | gives a union at least two alternatives with values, each a single kind in strictly increasing [kind order](#23-types). This rejects mixing the two numeric kinds outside fixed integer ranges, nested unions in memory, repeated tags even with different data, repeated kinds (including `T??` and `None?`), `Void` and `Never`. |
+| `ValidUnion` | gives a union at least two alternatives with values, each a single kind in strictly increasing [kind order](#23-types). This rejects nested unions in memory, repeated tags even with different data, repeated kinds (including `T??` and `None?`), `Void` and `Never`. |
 | `ValidTag` | gives a tag at least two nonreserved identifiers joined by dots and gives its data, if present, a valid type with values. |
 | `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct source identifiers, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). The same rules apply inside each field type. |
 | `ValidArray` | gives the array a valid item type with values. |
-| `ValidPath` | selects a field, tuple item, array item or member data at every step. An array index is a local or a constant. The validator trusts the bound proof. An assignment never ends at member data. |
+| `ValidPath` | Each step selects a field, tuple item, array item, byte or member data. A shared field has the same type in all listed record payloads. An index is a local or a constant. The validator trusts the bound proof. An assignment never ends at member data. |
 | `ReadOnlyParameterFields` | never assigns a field or item or changes an array through a parameter, at any depth. |
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local, its fields or items only after its declaration, inside the block that declares it. The `error` of a `do … catch` is declared at the start of its handler. |
 | `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning below a local or changing an array through it reads it. An index local is read on both sides of assignments. The first block may fail before or after any of its statements, so a handler starts from what was assigned when the `do … catch` started, and after the statement a local is assigned when both blocks assign it. |
 | `OperandTypes` | gives `assertion_failed` one or two operands. It gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor `Float32` and `Float64`: a float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices and slice bounds require integers. `slice` and `length` accept a plain array or a string. `unit_at`, `code_unit_at` and `code_point_at` require a plain string and an integer. The validator trusts the bound of the index. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
-| `ResultType` | checks each store by the [rule of types](#23-types). A `slice` stores like a use of its array or string. A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires an array alternative and checks each argument against its item type. A `tag` requires a destination alternative with the given tag and exactly its data operands. A float operation (arithmetic, `negate`, `to_float`, the float functions but the two tests) requires a destination whose number alternative is its float type, never a wider one, because the engines round where the destination says. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values), except that `or none` requires an optional integer destination. |
+| `ResultType` | checks each store by the [rule of types](#23-types). A `slice` stores like a use of its array, byte sequence or string. A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires an array alternative and checks each argument against its item type. A `tag` requires a destination alternative with the given tag and exactly its data operands. A float operation (arithmetic, `negate`, `to_float`, the float functions but the two tests) requires a destination whose number alternative is its float type, never a wider one, because the engines round where the destination says. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values), except that `or none` requires an optional integer destination. |
 | `OverflowOnArithmeticOnly` | writes `or stop`, `or wrap`, `or saturate`, `or none` or `or round` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never a union. |
 | `KnownCallee` | calls functions that exist. |
@@ -566,7 +594,7 @@ Each parameter and each `local` statement makes one local, in the order of the t
 
 **A valid program has one text, and one program for its text.** The order of the locals and the syntax of the names are rules of validity for this reason: printing a valid program then parsing the text always gives the same program.
 
-Integer constants and bounds are `i128`, and an engine computes the exact result of an operation in 128 bits, which is always enough for the [values of level 0](#23-types).
+The [crate](../packages/ir/src/lib.rs) uses `ethnum::I256` for constants and bounds of fixed integer types. The signed workspace accommodates negative bounds and the full `UInt128` range. The interpreter uses checked operations and modular arithmetic where a product or power could exceed that workspace. Arbitrary precision values use `num_bigint::BigInt`.
 
 ## 6. What the later levels add
 
@@ -579,7 +607,6 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 1 | **Places** already cover locals, record fields and array items on both sides of an assignment. `Float32` ([done](#float32)), wider integers, checked conversions, `or wrap` for the builds without overflow checks. Array changes and slices ([done](#array-operations)), other array methods, literal types, unions with several object alternatives. **Failure** ([done](#34-failures)): a function has an error type, `throw` fails, `do … catch` handles the failures of its first block; next come operations that throw (division, index). Labeled blocks, for `for`. [Default arguments](checker.md#528-named-arguments-and-parameter-defaults) are ordinary functions the caller calls after saving all supplied arguments. |
 | 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
@@ -678,8 +705,8 @@ Decided by Fable on 2026-12-20.
 Decided by Fable on 2026-12-20.
 
 - **One type tree, one constructor.** A type is a tree, so it prints alone and two types are equal when they are written alike: a table of types with identifiers would make a type print only with its program. The [kind order](#23-types) gives each union a single printed form. Each engine reads the same alternatives, including `None`.
-- **The value identifies the alternative.** An interpreter record keeps a reference to its field layout. The field names distinguish a tuple from an object. There is no union tag. Projection selects fields by name at a store, while a path selects its record by position.
-- **Only the kind test needs a new operation.** Existing stores carry proofs. Equality compares contents and printing follows the held value. Two object alternatives and literal types remain for later slices.
+- **The value identifies the alternative.** An interpreter record keeps its field layout. The field names distinguish a tuple from an object. Multiple object alternatives use transparent tags. Projection selects fields by name at a store, while a path selects a position or a shared field.
+- **A kind test selects a representation.** The checker supplies any additional comparisons of integer bounds or string literals. Equality compares contents and printing follows the held value.
 
 ### Enumerations
 
@@ -699,7 +726,7 @@ Decided by Fable on 2026-12-20.
 - **A named union uses the existing alternatives.** `Kind::Tagged` carries the tag, so sorting, matching, narrowing, equality and `is` use the ordinary union rules. Combining two named unions flattens both. A single member such as `UserId.User(Int53)` stands alone.
 - **The data occupies one field when present.** The constructor selects its layout by tag. The path names that same slot by tag and can assign below it. A tagged value and its data remain distinct at every store.
 - **The interpreter retains the layout with the value.** The same storage verifies proofs, projects fields and copies on write. For example, selecting circle data on a point reports `internal error: Shape.Point is outside Shape.Circle({ radius: Float64 }) (function main of main.fa)` and exits with status 70. Equality and the [printed form](#25-values) use the retained tag and data.
-- The checker and lowering follow separately. Literal members await literal types. Recursive types and `Errors` are outside this slice.
+- **Transparent tags** preserve identity in equality and kind tests. Printing a literal member or an anonymous object shows only the data in the surrounding text context. An error retains its qualified name.
 
 ### Errors
 
@@ -720,9 +747,9 @@ Decided by Fable on 2026-12-20.
 
 - **One item type and one kind shared with tuples.** `Array<T>` accepts arrays by the field rule. A union can contain only one array or tuple. The usual kind test handles `is(value, Array<Int53>)`.
 - **The destination supplies the item type.** The same constructor walk feeds every operand to its slot, including zero operands for `array()`. The unary operation `length` gives an integer.
-- **Every index is proven.** A place holds positions and indices. The interpreter verifies the selected alternative and the bounds before entering an item. The lowering will normalize negative indices and write tests for unproven indices, with a throw on failure or `none` for `get`.
+- **Every index is proven.** A place holds positions and indices. The checker supplies signed bounds and failure paths. The interpreter verifies the selected alternative and the normalized position before entering an item.
 - **An array is a value.** The interpreter stores and meters item slots like record fields, shares the allocation and copies along a written path. A change of item type projects and verifies each item. Equality compares lengths and ordered contents. Both consoles and `to_text` use the same bracketed form and field quoting.
-- The checker and lowering follow in 18b. Methods, slices, iteration, references and other collections follow separately.
+- **Inline and growing arrays** use the initialized prefix of an ordinary array. The checker supplies capacity checks and rejects structural changes that move or remove an item of a growing array.
 
 ### Array operations
 
@@ -731,7 +758,7 @@ Decided by Fable on 2026-12-20.
 - **An effect is a [call](#26-statements).** `push`, `insert`, `delete`, `take`, `pop`, `reverse` and `sort` change the first argument in place. The interpreter detaches shared storage along the written path and counts each new slot against its memory limit before insertion. Removal releases the slot.
 - **An item crosses a store in either direction.** Adding one follows the array constructor rule. A result of `take` or `pop` follows the ordinary call rule, including narrowing on proof. Popping an optional can give `none` from either an empty array or a stored `none`.
 - **A slice is a [value](#25-values).** The new array and the source can change independently. All indices and half-open bounds are proven. The lowering normalizes negative indices and ranges and writes tests and throws for unproven bounds.
-- **Three operations need no new IR.** The lowering assigns `array()` for `clear`. On the interpreter and JavaScript it reads `length` for `capacity` and evaluates only the argument of `reserve`.
+- **Storage hints** preserve argument evaluation. `clear` assigns `array()`. Dynamic arrays, growing arrays and strings report length as capacity on the active engines. An inline array reports its declared capacity after evaluating the receiver.
 - **[Reordering](../conformance/ir/level-1/array-reordering.ir)** preserves length. Natural sort accepts integer ranges (including a union of both storage kinds), `BigInt`, `Float32`, `Float64`, `Percentage` and `String`. It uses ascending numeric or UTF-16 code unit order. Equivalent values retain their relative order, including signed zeros. NaNs form a final equivalent group.
 - The checker uses a [private copy](checker.md#524-arrays) for `reverse()` and `sort()`. The loop for `sum()` uses the ordinary addition and overflow operators.
 
@@ -741,9 +768,16 @@ Decided by Fable on 2026-12-20.
 
 - **A string is a sequence of UTF-16 code units**, as the [documentation](../documentation/values/strings.md) says: a JavaScript string on every engine. A lone surrogate is a value a string can hold. A constant never holds one, and its rule does not change: a lone surrogate comes from an operation that cuts a pair.
 - **The interpreter holds the code units.** It is the reference, not the fast engine: a text is its units (`u16`), so equality and order are those of the units, a concatenation of two halves is the pair again and a length is a count, none with a line of its own. A printed form goes to a printer that takes text and units: a new string keeps them, a writer of UTF-8 replaces each lone surrogate. The meter counts two bytes per code unit, the memory the units take, so the programs of the limits make strings of half as many units as before for the same bytes.
-- **`length` takes a plain array or a plain string.** On a string it gives the number of code units, in the range of the length of an array.
+- **`length`** counts array items, bytes or UTF-16 units according to the type of its operand.
 - **Three operations read a string at an index**, beside `concatenate`: `unit_at` gives the unit as a string of one unit, `code_unit_at` as a `UInt16`, `code_point_at` the code point that starts there. They are operations and not steps of a place: the item of an array can be assigned, while a unit of a string is a new string, since the language has no character type and no assignment of a unit. `for character in text` will be a loop of the lowering that reads `code_point_at` and adds `length(character)` to its index.
-- **The index is proven**, like the index of an array: the validator trusts it, the interpreter verifies it at each operation, JavaScript writes no test. An unproven index will be a test and a `throw` written by the lowering, and `get` a test that gives `none`.
+- **The index is proven.** The interpreter verifies it at each operation. The checked program supplies tests and typed failures for uncertain reads and produces `none` on a failed `get`.
 - **An output replaces each lone surrogate with U+FFFD**: `console.log`, `console.error` and the `error:` line of an error that leaves the entry. `to_text`, a template and the printed form of a record keep the units as they are. Bun 1.4.5 and Node 26.13.1 write `EF BF BD` for a lone surrogate on both consoles, alone and inside a longer text, so JavaScript needs no helper.
 - **Nothing else changes**: the escapes of a quoted string inside a record, the comparison by code units, the constants.
 - The checker normalizes string indices and slice endpoints in UTF-16 units. The interpreter verifies both bounds, copies the selected units and accounts for their memory. JavaScript uses `.slice(start, end)`.
+- **[Text operations](../conformance/ir/level-1/text-operations.ir)** use `Value::Transform` with a `StringOperation` and its operands. The validator checks arity, argument types and the result type. Splitting on an empty separator gives individual code units. Character segmentation uses extended grapheme clusters. Padding uses a target length in units and can cut a surrogate pair.
+
+### Bytes and UTF-8
+
+[Byte sequence operations](../conformance/ir/level-1/bytes.ir) preserve the fixed length of a value. The [interpreter](../packages/interpreter/src/strings.rs) uses copy-on-write item slots and meters each slot like an array item. Thus its memory limit depends on the slot size as well as the byte count. JavaScript uses `Uint8Array`.
+
+[Encoding and decoding](../conformance/ir/level-1/utf8.ir) preserve an initial byte order mark. Encoding replaces isolated surrogates with U+FFFD. Strict decoding returns a string or the zero-based start of the first invalid subsequence. The checked failure path uses that position to construct `Utf8Error`. Lossy decoding emits one U+FFFD per maximal invalid subpart.

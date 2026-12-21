@@ -33,11 +33,11 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 
 ### 2.2 Refused with `E-LEVEL-1`
 
-Everything else the parser accepts gets one `E-LEVEL-1` error that names the construct and its level. The checker gives the refused expression no type and reports nothing more about it.
+The checker reports a construct outside the current [language level](compiler-architecture.md#language-levels) once, with its level. It gives the refused expression no type and avoids cascading errors at its uses. [Section 5](#5-level-1) describes the additions to the original level 0 subset.
 
-The main ones: floats, `/`, the integers that [section 5.1](#51-sized-and-ranged-integers) still refuses (conversions and methods of integers), objects, arrays, tuples, type declarations, unions, optionals, `when`, `for` other than [over a range](#510-for-over-a-range), tests (level 1); generics, methods, destructuring, function values and lambdas, functions declared inside a block, a function that reads a top-level value, `import`, `export` (level 2); `use`, `copy`, references (level 3); `async`, `await`, `start` (level 5); a name that starts with `@` (level 7).
+Level 2 introduces generics, user methods, private members, destructuring, function values, lambdas, declarations inside a block, access to module values in functions, imports and exports. The checker already distinguishes a call of a built-in method from the use of that method as a value.
 
-A name with a meaning of its own is refused as an ordinary name: `self` as a parameter (methods, level 2), a name that starts with `#` (private members, level 1).
+References, `use` and `copy` belong to level 3. Tasks, `await` and `start` belong to level 5. Compile-time forms starting with `@` belong to level 7.
 
 ### 2.3 Range analysis
 
@@ -81,18 +81,27 @@ The checker finds the types and functions of the file, reads the predicate signa
 | Module | Decides |
 | --- | --- |
 | `syntax.rs` | The shape of each node, after removing its groups, a chain of fields and items that a `?.` starts as one safe access, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
+| `lib.rs` | Public entry points, targets and check results. |
 | `checked.rs` | The checked program and its store of literals, unions, objects, arrays, enumerations and named union members. |
 | `check.rs` | The entry point, the state shared by all bodies (functions, declared types, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers, unions, object, tuple and array types and declared names included), the optional of a type, and the checked program at the end. |
 | `objects.rs` | The types declared with `type` and their resolution, object types, object literals and their spreads, the fields an update assigns, the read of a field (a member of another type goes to `members.rs`), the safe access `?.`, the call of an object type, defaults and writable paths. |
+| `record_stores.rs` | Preservation of record alternatives across stores, nested conversions and joins. |
+| `object_unions.rs` | Object alternatives, the choice of a literal’s destination, shared fields and discriminants. |
 | `fields.rs` | Structural flag types, key sets, union, difference, membership and the range proof for conversion. |
 | `enumerations.rs` | Enumeration declarations, member lookup and the range proof for an explicit integer conversion. |
 | `named_unions.rs` | Named union declarations, member lookup, construction forms, the value a pattern binds and selection of object data. |
+| `iteration.rs` | Loop counters, indexed places for array items and code points for string iterations. |
+| `ranges.rs` | Stored ranges, missing endpoints and membership. |
 | `slices.rs` | Shared half-open bounds of array and string slices. |
-| `strings.rs` | UTF-16 lengths of literals and templates, code point and code unit reads. |
+| `bytes.rs` | Byte constructors, length facts and UTF-8 conversion with the invalid position on failure. |
+| `strings.rs` | UTF-16 lengths of literals and templates, code point and code unit reads, string operations and searches. |
 | `arrays.rs` | List literals, the length of an array and the two bounds of an index. |
+| `construction.rs` | Copying constructors, expected item types and capacity hints. |
+| `array_methods.rs` | Writable receivers, length changes, reordering and sums. |
+| `indices.rs` | Signed positions, bounds proofs, failure paths and optional reads. |
 | `testing.rs` | Declarations of a test file, namespace groups, names and the initial state of each test. |
 | `errors.rs` | The type after `throws`, `throw`, the code that `try` or `catch` covers, a call that can fail, the errors that leave a body and their comparison with the declared ones. |
-| `membership.rs` | Membership in a stored range, a flag set or an array, and the facts of a literal list. |
+| `membership.rs` | Membership in a stored range, a flag set or an array. Literal lists, equality and patterns share proofs about the contents of strings. |
 | `members.rs` | The members of the built-in types, in one table: a property (`items.length`), a method (`ratio.round()`) and a constant of a type (`Float.nan`), with the refusal of each wrong form. |
 | `tuples.rs` | The written forms of tuples: the type `Tuple<…>`, the literal `(a, b)`, commas without parentheses, and the read of an item `pair[0]`. |
 | `functions/arguments.rs` | Direct calls with named or omitted arguments, including the internal functions that evaluate defaults. |
@@ -102,6 +111,12 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `values.rs` | What checking an expression gives: its type, its interval, its condition and its effects, a block as a value, one way to a joined value, and what the place of an expression wants of it. |
 | `expressions.rs` | The dispatch over the kinds of expression, whether a value goes where a type is expected (an integer: whether it fits), literals, templates, names, and the read of a local narrowed by the facts. |
 | `arithmetic.rs` | Negation and the arithmetic operators, the type each result is checked against, the overflow verdict, and the divisor and exponent that the facts must prove valid. |
+| `parsing.rs` | Conversions from decimal text and enumeration names, with checked failure paths. |
+| `math.rs` | Extrema, clamping and absolute values. |
+| `integer_methods.rs` | Checked, wrapping and saturating arithmetic. |
+| `bits.rs` | Bit operations and shift bounds at the width of the receiver. |
+| `big_integers.rs` | Arbitrary precision literals, conversions and arithmetic. |
+| `constants.rs` | Closed integer expressions in type arguments and tuple positions. |
 | `comparisons.rs` | Chains of comparisons, with the facts through a chain and the condition each comparison gives. |
 | `logic.rs` | `not` (the one negation of a Boolean), `and`, `or` and `??`, with the facts through each, the refusal of a left side of `??` or `?.` that is not an optional, and the condition of an `if`, a `while`, an `assert` or a clause, with its two outcomes. |
 | `branches.rs` | `do` blocks, `if`, as a statement or as a value, in one walk, and the join of the values of several ways. |
@@ -126,9 +141,10 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `CL001` | An inferred declaration or result leaves an array item type unknown (section 5.24). | Legacy |
 | `CL024` | `sum()` on an array with nonnumeric items. | Legacy |
 | `CL025` | `sort()` or `sortInPlace()` on items with no natural order. | Legacy |
-| `CL060` | The facts refute a bound of an array index. | Legacy |
-| `E-LEVEL-1` | A construct of a later level; the message names it and its level. This includes a name starting with `@` or `#`, a `self` parameter, a declaration that takes a name of the prelude, a name of the prelude of a later level, a name of the prelude used as a value (level 0 only calls `console.log` and `console.error`), and a top-level value used above its declaration or in a function. | Architecture rule 5 |
-| `E-LIMIT-1` | Code that nests deeper than `MAXIMUM_DEPTH` (rule 6): “This code nests deeper than 256 levels: split it into smaller parts”, followed, inside a chain of inferred results, by “or write the result type of `f`”. Expanding more than 256 defaults for one omitted field also reaches this limit. Reported once per file. | New |
+| `CL040` | A method can move or remove an existing item of a growing array. | Legacy |
+| `CL060` | The facts exclude an index or a required slice endpoint. | Legacy |
+| `CL061` | A fixed capacity must be a closed integer expression within `UInt32`. | Level 1 |
+| `CL062` | A literal exceeds its fixed capacity or a push certainly has no room. | Level 1 |
 | `E-BOOL-1` | A condition, or an operand of `not`, `and`, `or`, that is not a `Boolean`. | Documented |
 | `E-CMP-1` | `==`, `!=` or a comparison between two types. | Documented |
 | `E-CMP-2` | An ordering on a Boolean, object, tuple, array or union member (checked before `E-CMP-1`). | Documented |
@@ -153,13 +169,14 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-DO-2` | `return` at the top level. | Documented |
 | `E-ERR-1` | `throw` of a value whose type is not errors only. | Documented |
 | `E-ERR-2` | `throw` of an error that the function does not declare: “`saveScore` does not declare `ApiError.TimeoutError`”. | Documented |
-| `E-ERR-3` | An operation can throw `DivisionByZero` or `ArithmeticError` and nothing handles it, or a call of a function that can fail has neither `try` nor `catch`. | Documented |
+| `E-ERR-3` | A checked operation or a call can fail and has no handler or propagation. The diagnostic names the possible errors. | Documented |
 | `E-ERR-4` | `try` that propagates an error that the function does not declare. | Documented |
 | `E-ERR-6` | A `try` in the left operand of a `catch`. | Parser for a direct `try`, checker otherwise |
 | `E-ERR-10` | A declared error that never leaves the body, at the `throws`: the message names each one, or says that the function never fails. | Documented |
-| `EF020` | A type after `throws` that is not errors only. | Documented |
 | `E-IF-1` | An `if` used as a value without `else`. | Documented |
 | `E-IF-3` | A branch without a value where the other one has one. | Documented |
+| `E-LEVEL-1` | The construct depends on a later language level. The message names the construct and that level. | Architecture rule 5 |
+| `E-LIMIT-1` | Code that nests deeper than `MAXIMUM_DEPTH` (rule 6): “This code nests deeper than 256 levels: split it into smaller parts”, followed, inside a chain of inferred results, by “or write the result type of `f`”. Expanding more than 256 defaults for one omitted field also reaches this limit. Reported once per file. | New |
 | `E-LOOP-1` | `for` over a value that cannot be iterated. | Documented |
 | `E-LOOP-3` | A second name in a `for` over a range. A range has no index. | Decided |
 | `E-LOOP-4` | A write can change the structure of the array being iterated. | Documented |
@@ -170,14 +187,20 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-LOOP-12` | `break` or `continue` outside a loop. | Documented |
 | `E-LOOP-14` | `break` followed by a name that is not a value, a function nor a name of the prelude: a label. | Documented |
 | `E-NAR-1` | An operation, field or index needs one alternative. The message names the union and suggests testing with `is`. A single type with `None` keeps `E-OPT-1`, a condition keeps `E-BOOL-1`. | Documented |
-| `E-NUM-7` | An integer literal outside −2^63 to 2^63 − 1. | Documented |
+| `E-NUM-6` | An integer literal that does not fit the type expected. | Documented |
+| `E-NUM-7` | An integer literal exceeds the supported range in its context. | Documented |
 | `E-NUM-8` | A float literal that rounds to infinity, or an integer literal that the expected float type cannot represent exactly. | Documented |
-| `E-NUM-10` | An operation whose result is always outside −2^63 to 2^63 − 1. | Documented |
+| `E-NUM-9` | A percentage literal lacks its percent sign. | Level 1 |
+| `E-NUM-10` | The arithmetic result is always outside the destination range. | Documented |
 | `E-NUM-11` | Arithmetic or a comparison between an integer and a float after literals adapt. | Documented |
 | `E-NUM-12` | A divisor that is always zero or an exponent that is always negative. | Documented |
+| `E-NUM-13` | An invalid ranged type. | Documented |
+| `E-NUM-14` | A name or call whose interval can exceed the expected range. | Documented |
+| `E-NUM-15` | Arithmetic without an expected type on two integer types of which neither contains the other. | Documented |
 | `E-NUM-16` | A possible enumeration member or flag set falls outside the requested integer type. The message proposes a wider type. | Documented |
 | `E-NUM-18` | Arithmetic on a value that is not a number, except `+` with a string. | Documented |
-| `E-NUM-19` | On JavaScript, a literal or a result always outside ±(2^53 − 1) but inside the range of its type on native code. | Documented |
+| `E-NUM-19` | A literal, result or type bound of `Integer` fits the native range but exceeds ±(2^53 − 1) on JavaScript. | Documented |
+| `E-NUM-20` | A shift count is known to be negative or at least the width of the receiver. | Level 1 |
 | `E-OBJ-1` | A field of an object literal that its type does not have, written or given by a spread, or a field of an update (`.=`) that its target does not have. | Documented |
 | `E-OBJ-2` | An object literal omits a required field with no default. | Documented |
 | `E-OBJ-3` | A field given twice in an object literal or an update. | Documented |
@@ -185,6 +208,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-OBJ-6` | An object type called like a function: `Point(3, 4)`, or a tuple type: `Pair(3, 4)`. | Documented |
 | `E-OBJ-8` | A field written before a spread that gives it again: `{ port = 2, ...defaults }`. | Documented |
 | `E-OBJ-10` | An assignment to a `readonly` field or through one, an update (`.=`) included. | Documented |
+| `E-OBJ-11` | An assignment targets a computed property such as `length`. | Level 1 |
 | `E-OBJ-13` | A right side of `.=` that is not an object literal written in place (the parser), or that holds a spread (the checker). | Documented |
 | `E-OBJ-14` | A block that holds fields separated by commas, as braces after `=>`: `=> { x = 0, y = 0 }`. The message asks for the type before the braces. | Documented |
 | `E-OPT-1` | A value that may be `none` where `none` is not accepted, or an operand that may be `none` of an arithmetic operation, an ordering, `not`, a prefix `-`, `+` on strings, a compound assignment, or a step that `.` or `[…]` reads, after `?.` too: the message of `.` proposes `?.`. | Documented |
@@ -197,6 +221,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-STR-7` | `+` between a string and a value that is not a string. | Documented |
 | `E-STR-11` | An interpolated expression without a value. | Documented |
 | `E-STR-12` | A printed expression without a value. | Documented |
+| `E-TEST-1` | An export or an executable top-level statement occurs in a test file. | Level 1 |
 | `E-TUP-1` | `()` used as a value, or a tuple type of fewer than two items: `Tuple<Integer>`. | Documented |
 | `E-TUP-2` | An index of a tuple that is not an integer literal. | Documented |
 | `E-TUP-3` | An index of a tuple that is negative or past its last item. | Documented |
@@ -210,6 +235,9 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-WHEN-6` | A binding on `else`. | Parser |
 | `E-WHEN-7` | A `when` without a subject. | Parser |
 | `E-WHEN-8` | An `else` before another branch. | Documented |
+| `EF020` | A type after `throws` that is not errors only. | Documented |
+| `EFF001` | Overlapping accesses would invalidate a place during an operation. | Level 1 |
+| `EFF007` | A mutating method needs a writable receiver. | Level 1 |
 | `EFF020` | A function with an inferred result (expression body, no written result), or with inferred errors that are not none (expression body, no `throws`), that calls itself, directly or through other functions, at its name. | Documented |
 | `FN011` | A function with a result type whose end, or a `return`, gives no value. | Documented |
 | `FN012` | A function of type `Never` whose end can be reached, or that holds a `return`. | Documented |
@@ -222,8 +250,13 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `FN025` | A call with more arguments than parameters, a method of a float included. | Documented |
 | `FN061` | A parameter without a type. | Documented |
 | `FN064` | A call of a value that is not a function, or of a built-in property or constant: `items.length()`, `Float.nan()`. | New |
+| `MOD014` | A test occurs outside the top level or namespace of a test file. | Level 1 |
+| `TEST001` | A test name must be a string literal. | Level 1 |
+| `TEST002` | A namespace contains two tests with the same name. | Level 1 |
 | `TY007` | A type name that does not exist, or a name of the prelude of level 0 that is not a type (`console`). | Documented |
 | `TY040` | Two remaining alternatives of a written or inferred union cannot be distinguished. The message explains why and suggests a named union. | Documented |
+| `TY041` | A store into an object union matches more than one alternative. | Level 1 |
+| `TY051` | Two members of a named union declare the same literal value. | Level 1 |
 | `TY052` | An object-bearing member needs braces. | Legacy |
 | `TY053` | A member carrying other data needs parentheses. | Legacy |
 | `TY054` | A member without data takes neither braces nor parentheses. | Legacy |
@@ -235,18 +268,20 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `TY090` | A repeated or malformed flag, or an empty group in a declaration. | Legacy |
 | `TY091` | A Fields declaration with more than 128 leaves. | Legacy |
 | `TY092` | A flag or group absent from the Fields type. | Legacy |
-| `W-CMP-1` | An `is` test that the type of its subject decides as always true: `is not none` on a value that is never `none`, `is none` on a `None`, `count is not "yes"` on an integer, `flag is true \| false`. | Documented |
 | `W-BOOL-1` | A condition of `if`, `while`, `assert`, `where` or `ensures` that the facts decide, a literal `true` or `false` included ([section 5.2](#52-facts-in-branches)). | Documented |
-| `W-OBJ-1` | A declaration or a field that writes its type, then a literal that writes it again: `let origin: Point = Point { … }`. | Documented |
+| `W-CMP-1` | An `is` test that the type of its subject decides as always true: `is not none` on a value that is never `none`, `is none` on a `None`, `count is not "yes"` on an integer, `flag is true \| false`. | Documented |
 | `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_` or it is the error of a handler. A top-level value is a module value, never reported. | Documented |
 | `W-DO-1` | A value computed without effect, then dropped: an expression statement, or the end of a block whose value is dropped. | Documented |
 | `W-DO-2` | The first statement of a block after one that never completes by its kind: it never runs. | Documented |
 | `W-ERR-1` | `try` on code that cannot fail. | Documented |
 | `W-ERR-2` | `catch` on code that cannot fail. | Documented |
+| `W-ERR-4` | The type of the subject already guarantees `is Error`. | Level 1 |
 | `W-LOOP-1` | `break` with a value in a `loop` used as a statement: the value is computed, then dropped. | Documented |
+| `W-OBJ-1` | A declaration or a field that writes its type, then a literal that writes it again: `let origin: Point = Point { … }`. | Documented |
 | `W-RNG-1` | `is in` or `is not in` on a literal range. Remove `in`. | Documented |
 | `W-WHEN-1` | Earlier branches cover every alternative of this branch. | Documented |
 | `W-WHEN-2` | Earlier branches cover the whole type before `else`. | Documented, extended to integers |
+| `WCL001` | A list literal already gets its array type from the destination and needs no `.from` wrapper. | Level 1 |
 
 "Documented" means the code of the previous implementation's registry, for a condition the documentation states. The parser reports the lexical codes (`E-LEX-*`, `E-NUM-1` to `E-NUM-5`, `E-STR-1` to `E-STR-6`, `E-DECL-8`) itself.
 
@@ -260,8 +295,7 @@ The [level plan](tasks/Implement%20language%20level%201.md) groups the tests by 
 - **Membership** uses the right operand. Ranges, `Fields` and arrays belong to level 1. `score is in passing` reads a range. `score is 0..60` matches a pattern. [Writing `in` before a literal range](../packages/checker/tests/cases/ranges/membership.fa) gives `W-RNG-1`. Sets and map keys follow their collections at level 2. Pools and columnars follow at level 7. A string search uses `includes`.
 - **Numbers** include both arbitrary precision integers and percentages. `12n + BigInt(5)` must stay exact and `Integer(big)` checks the destination bounds. The percentage in `40.0 * 50%` represents a fraction and gives the float `20.0`. Adding `20% + 30%` gives a percentage. `Float(50%)` explicitly reads the fraction.
 
-
-Level 1 arrives in [slices](tasks/Implement%20language%20level%201.md). Each slice lifts refusals of section 2.2 and says here what it accepts, what the checked program gains and what the documentation left open.
+The [level record](tasks/Implement%20language%20level%201.md) links each group to the programs that exercise it.
 
 ### 5.1 Sized and ranged integers
 
@@ -302,23 +336,15 @@ The [interval model](../packages/checker/src/big_integers.rs) tracks each litera
 
 - **An ordinary intermediate result is checked against the `Integer` of the target.** The documentation says that an intermediate result only has to fit in an `Int64`. On JavaScript a number is exact up to 2^53 − 1 only, so the product of two `Int32` is checked against that bound and stops with the name `Integer`.
 - **An invalid range is an error** (`E-NUM-13`): a minimum above the maximum, or a bound outside the type refined. The documentation makes an empty range the type `Never` where a bound is computed from a generic parameter, which level 2 brings.
-- **The rules of flow come with the next slice**, [section 5.2](#52-facts-in-branches): a guard proves a range (`if a >= 0 and a <= 255 { let positive: UInt8 = a }`).
+- **A guard proves a range.** The [facts of the true branch](#52-facts-in-branches) justify a store such as `if a >= 0 and a <= 255 { let positive: UInt8 = a }`.
 - **A value that goes to no place of its own uses the exact result.** The documentation says it of a comparison. A printed value, a part of a template and a dropped value are the same case: `console.log(a + b)` with two `Int8` writes 200 and does not stop, because no `Int8` receives the sum. Only a value that gets a name, a parameter or a result has a type to fit.
 - **The base type comes from every value of the expression.** `a + b + c` with an `Int8`, a `UInt8` and an `Int16` is an `Int16`: the intermediate results are exact, so only the type of the whole expression is chosen. Folding from the left would refuse it at `a + b`.
 - **Only a literal branch adapts in an `if`**, as the documentation says: `if ready { 1 + 1 } else { level }` with `level: Int8` gives `Integer` since [section 5.20](#520-unions).
 - **A bound equal to the bound of the type refined is not part of the type.** `Int16<min = -32768>` is `Int16`, and a stop prints it so.
 - **A bound outside ±(2^53 − 1) on `Integer` is `E-NUM-19`** on JavaScript, and accepted for native code.
-- **The messages leave out the advice that does not work yet.** “`c` may not fit in an `Int8`” gains “narrow it with a test first” with the flow rules (section 5.2), and “convert it with `Int8(c)`” with the conversions.
+- **The message for an uncertain store** suggests a narrowing test. An explicit conversion such as `Int8(c)` checks the value and can fail with `ArithmeticError`.
 
-| Code | Condition | Origin |
-| --- | --- | --- |
-| `E-NUM-6` | An integer literal that does not fit the type expected. | Documented |
-| `E-NUM-13` | An invalid ranged type. | Documented |
-| `E-NUM-14` | A value that is not arithmetic (a name, a call) whose interval is not inside the type expected. | Documented |
-| `E-NUM-15` | Arithmetic without an expected type on two integer types of which neither contains the other. | Documented |
-| `E-NUM-10` | Also an arithmetic result always outside the range of the type it is checked against: “200 doesn't fit in an `Int8`”. | Documented |
-| `E-NUM-19` | Also a bound of `Integer<…>` outside ±(2^53 − 1) on JavaScript but inside the native bounds. | Documented |
-| `E-IF-2` | Formerly reported for overlapping integer branches. Since [section 5.20](#520-unions) the join takes the containing type or reports `TY040`. | Superseded |
+The [diagnostic table](#4-diagnostics) lists the numeric codes. A join of overlapping integer branches now takes the containing type or reports `TY040`. This replaces the earlier `E-IF-2`.
 
 ### 5.2 Facts in branches
 
@@ -440,7 +466,7 @@ With `length: Integer<min = 0>`, the test `i < length - 1` proves `where i + 1 <
 
 **Decided for this slice.** The signature keeps the body with its parameters declared and its clauses learned. Checking the function starts from a copy. At a call the offset of an argument adds to the offset in the clause. An argument without a value in the facts contributes its interval alone. A Boolean comparison is a remembered test ([section 5.9](#59-a-test-that-the-facts-remember)). A later argument that writes a place leaves the earlier read intact.
 
-**Still missing.** A clause kept as written proves only an equal clause: `where a > 0 or b > 0` proves the same clause and not `where b > 0 or a > 0` ([section 5.9](#59-a-test-that-the-facts-remember)). Clauses on lambdas and function types, fields, lengths other than those of [array](#524-arrays) and string parameters, type and member patterns of `is` and named constants stay at their later levels.
+**Proof limits.** A recorded disjunction proves a repeated clause in the same order. Reordering its terms can lose the proof ([section 5.9](#59-a-test-that-the-facts-remember)). Clauses on function values, user fields, named constants and additional patterns extend the [condition language](contracts.md) at later levels.
 
 ### 5.7 `ensures`
 
@@ -468,7 +494,7 @@ With `maximum` of the documentation, `let count: Integer<min = 0> = maximum(0, i
 - **The messages mirror `E-CONTRACT-1`.** “This return does not prove `ensures result >= 0`, which `natural` guarantees: test it first or `assert` it”, and “This return breaks …: it is always false here”. The end of a body without value points at its closing brace.
 - **A call that guarantees nothing makes no value**, and a call of a function whose result is inferred learns its guarantees about the arguments only: it has no `result`.
 
-**Still missing.** `ensures result == a or result == b` is forwarded only by a function that guarantees the same alternative in the same order ([section 5.9](#59-a-test-that-the-facts-remember)). `old`, `new`, `mutates`, fields and clauses on lambdas and function types stay at their later levels.
+**Proof limits.** Forwarding `ensures result == a or result == b` uses the recorded order of the alternatives. Clauses on function values follow at level 2. `old`, `new` and `mutates` follow at level 3.
 
 ### 5.8 `predicate`
 
@@ -491,7 +517,7 @@ With `length: Integer<min = 0>`, the body `i >= 0 and i < length - 1` of `hasNex
 
 **Decided for this slice.** Reserve the function numbers in file order and read the predicate signatures first. Check each body once, as early as the first call that needs its condition or inferred result. A loop rehearsal can be that first caller. A call of a predicate nests its condition in the caller, one level for each of its tests and combinations, whether its predicate was checked earlier or not: a chain of predicates stays within the depth that the facts walk, and a predicate that calls another twice cannot double its condition at each step. The call that passes the limit gets `E-LIMIT-1` (Decided by Fable on 2026-12-20: 18 predicates that each call the one before twice took all the memory of the checker).
 
-**Still missing.** A Boolean argument of a call inside a clause or a predicate body contributes its interval alone: `predicate small = (x: Integer) => holds(x < 10)` says nothing of `x` ([section 5.9](#59-a-test-that-the-facts-remember)). Generic and exported predicates and predicates in blocks or namespaces stay at later levels.
+**Predicate arguments.** A Boolean expression passed within a clause or predicate contributes only its interval. A Boolean passed in ordinary code can name a [remembered test](#59-a-test-that-the-facts-remember). Generic and exported predicates need level 2.
 
 ### 5.9 A test that the facts remember
 
@@ -549,7 +575,7 @@ The design is [section 6.5](#65-loops). The documentation is [`for`](../document
 
 **Membership.** `i is in span` and `i is not in span` accept an integer and a stored range. A missing endpoint imposes no constraint. The checked program holds both operands of `InRange` and negates the result of the latter test. A range written in place is a pattern. A redundant `in` warns and follows the same pattern and narrowing rules as `is`. [Array membership](#524-arrays) compares the value with each element. Strings do not support membership.
 
-**Still missing.** Iteration over collections other than [arrays](#524-arrays), strings and iterators, destructuring patterns and slicing.
+[Section 5.24](#524-arrays) covers arrays, strings, byte sequences and slices. Destructuring and additional collections follow at [level 2](tasks/Implement%20language%20level%202.md).
 
 ### 5.11 `do` blocks and `loop` as a value
 
@@ -563,8 +589,7 @@ The documentation is [`do`](../documentation/control-flow/do.md), [`loop` as an 
 | `let x = do { let a = 1 }`, `let y = do { }` | `E-DO-1`: a value is wanted where the block gives none. |
 | `loop { … }` used as a value | Its type joins the values of its `break`s as an `if` joins its branches. Each value is checked against the expected type when there is one. Otherwise a literal adapts to the others and the union must be valid ([section 5.20](#520-unions)). Its interval is the join of their intervals. |
 | `break value` | Gives the value of the innermost `loop`. Without a value in a `loop` used as a value: `E-LOOP-11`. With a value in a `for` or a `while`: `E-LOOP-7`. In a `loop` used as a statement: `W-LOOP-1`, the value is computed, then dropped. |
-| `for` or `while` used as a value | `E-LOOP-4` | A write can change the structure of the array being iterated. | Documented |
-| `E-LOOP-6`: they may run zero times. |
+| `for` or `while` used as a value | `E-LOOP-6` because either loop may run zero times. |
 | A `loop` used as a value without any `break` | It has type `Never`. It can appear wherever a value is expected ([section 5.13](#513-never)). |
 | The first statement after one that never completes by its kind | `W-DO-2`, once per block, “This code never runs”. Nothing when the statement before it has an error, and nothing in a rehearsal. Code that only the facts never reach (after `if false`, after an `assert` that always fails) gets `W-BOOL-1` on its cause instead. |
 
@@ -588,7 +613,7 @@ The documentation is [`do`](../documentation/control-flow/do.md), [`loop` as an 
 - **Every `break` checked counts in the type of the loop**, one that is never reached included, as every branch of an `if` does. A join that fails reports at the first `break` value of the join and keeps the type joined before.
 - **A `loop` used as a statement keeps its nesting**: it is checked as a statement, one level for its block, as before this slice. A loop value nests one level more, as any expression.
 
-**Still missing.** `start do` and `provide` stay at their respective levels.
+**Later levels.** `provide` belongs to level 3 and `start do` to level 5.
 
 ### 5.12 Integer division, remainder and power
 
@@ -667,7 +692,7 @@ With `fail` of type `Never`, `if i < 0 { fail() }` leaves `i >= 0` to the code a
 - **Short circuits** split the facts before checking the right operand. If it leaves, the other path survives alone. An [`and` or `or`](../conformance/level-1/never/short-circuit.fa) with a terminating right operand becomes an `if` with one constant arm. A comparison chain can similarly reach a third operand only after a true first comparison. For `??`, the result comes from the present alternative. A possible `break` counts on either path.
 - **Guarantees** are proved where the source gives its result. Written branches, blocks and loop exits pass that obligation to their results. An operation implemented internally as an `if` or a `do` block still owes a proof at the operation itself ([cases](../packages/checker/tests/cases/never/jump-errors.fa)).
 
-**Still missing.** Explicit `Never` in a union or as the type of a parameter or a local, and an empty range as `Never`, remain separate type-system questions. The three operand forms of 5b are accepted at level 1.
+**Stored types.** `Never` describes a path that cannot complete, including a call in operand position. Explicit `Never` in a storage position waits for the type rules of [level 2](tasks/Implement%20language%20level%202.md).
 
 ### 5.14 Floats
 
@@ -789,7 +814,7 @@ The documentation is [optionals](../documentation/values/optionals.md) down to "
 - **`not` refuses an optional with `E-OPT-1`** and `and`, `or` with `E-BOOL-1`, as the decision says, though both read a Boolean: `not` is an operation, `and` and `or` are conditions.
 - **A join with an expected optional type takes that type.** Each way has already gone where it is expected, and an `Integer` literal joined with `none` would otherwise give an `Integer?` that a `UInt8?` refuses by types alone.
 
-**Still missing.** Nothing: `?.` is [section 5.21](#521-safe-access).
+See [section 5.21](#521-safe-access) for safe field access.
 
 ### 5.16 Narrowing and `??`
 
@@ -805,8 +830,8 @@ The documentation is [optionals](../documentation/values/optionals.md), [narrowi
 | An assignment | The position of the assigned value. After `sum = 0`, `sum` holds a value. After `sum = find()`, either position is possible. |
 | `value is none`, `value == none`, `none == value` | The condition “the position is 0”. `is not none` and `!=` negate it. A saved test, early exit, `assert` or `while` uses that same condition. |
 | `while let item = source { … }` | Recheck the optional source at the start of each round. The body sees its present outcome and binds an immutable copy without `None`. The absent outcome joins the exits from `break`. |
-| `maybe == 42` | True implies position 1. False leaves both positions possible. |
-| A read at a known position | At 1, a value of type `T` known by its type only. At 0, a value of type `None`. |
+| `maybe == 42` | True selects the integer alternative and fixes its payload at 42. False leaves both positions possible. |
+| A read at a known position | At 1, the inner type with any known bounds or literal facts. At 0, a value of type `None`. |
 | `left ?? right` | The left side when it is not `none`, else the right side, which runs only then: it is checked with the left side absent, and the facts after join the way that skips it, as for `or`. The type is the type of two ways, the inner type of the left side and the type of the right side: optional only when the right side is, a literal adapts (to a float too), and an expected type goes to the right side and its optional to the left side. A chain is read from the left. |
 | `??` on a value that is not an optional by its type, narrowing included | `E-OPT-6`: `5 ?? 0`, `none ?? 0`, a narrowed read, the second `??` of `a ?? 1 ?? 2`. |
 | `?? return` | The absent path returns from the enclosing function. Only the present path contributes a value ([section 5.13](#513-never)). |
@@ -815,10 +840,10 @@ The documentation is [optionals](../documentation/values/optionals.md), [narrowi
 
 **Decided by Fable on 2026-12-20.**
 
-- **A read narrows by position.** The facts say nothing about the value inside the alternative. Equality of two optionals gives no condition.
+- **A read narrows by position.** Equality between two optionals gives no condition. A literal comparison can also restrict the payload.
 - **`??`** gives the left side unless it is `none`, evaluates the right side only then, and refuses a left side that is not an optional with `E-OPT-6`. It is a node of its own.
 - **The lowering** copies a narrowed read into a local of its type and writes `??` as an `if`.
-- **`maybe == 42` true says that `maybe` holds a value.**
+- **`maybe == 42`** proves both presence and the value on the true path.
 
 **Decided while building it.**
 
@@ -833,9 +858,9 @@ The documentation is [optionals](../documentation/values/optionals.md), [narrowi
 - **Only the position is known.** Reading the contents in a clause or predicate gets `E-CONTRACT-2`, even in the second part of `value is not none and value > 0` or through a predicate taking an integer.
 - **An argument contributes its position in the parameter type.** A plain value, even `0` or `false`, proves `where value is not none`. Passing `none` refutes it (`E-CONTRACT-1`). The rule holds inside a clause and a predicate too.
 
-**Still missing.** Only a read of a place narrows. Even with `ensures result is not none`, `filled(x) + 1` gets `E-OPT-1`. The checker accepts `let n = filled(x)` followed by `n + 1`. A call can pass its result directly to an optional parameter that requires position 1.
+**Call results.** A read of a place can narrow. Even with `ensures result is not none`, `filled(x) + 1` gets `E-OPT-1`. The checker accepts `let n = filled(x)` followed by `n + 1`. A call can pass its result directly to an optional parameter that requires position 1.
 
-Facts about what an optional holds (`if maybe == 42` or `if maybe is 0..5`, then `maybe` is 42 or below 5) remain for later slices; `?.` is [section 5.21](#521-safe-access); `when` and the other patterns of `is` are [section 5.17](#517-when), where a value pattern proves the optional present. A call that may replace the place ends a narrowing in the documentation; at this level an argument is a copy, so no call ends one.
+An integer or enumeration alternative also carries its payload bounds. A literal or range pattern can narrow both the position and the payload. [String tests](#520-unions) remember exact contents. An operand first read after a short circuit contributes its full range on the skipped path, so the resulting Boolean only narrows it on the appropriate outcome. Assigning a new value changes the source identity and ends that proof.
 
 ### 5.17 `when`
 
@@ -941,7 +966,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 
 A range bound may contain a block that writes a mutable subject. In that case the checker saves the original value once before the first test, for both `when` and `is`. Later tests and the branch binding read that value even after a write. The ordinary rules for a branch save the bound value before a later write in the body.
 
-**Still missing.** Static values as patterns. A redundant alternative of `is` (`maybe is none | none`) is not reported: `W-WHEN-1` speaks of a branch. A subject that is not a local loses the condition of the test outside its `Do` block, so `if f() is 0..5` decided by what `f` ensures does not warn `W-BOOL-1`; facts about what an optional holds wait with section 5.16.
+**Limits.** Compile-time patterns wait for level 7. A redundant alternative of `is` has no branch to warn about. `W-WHEN-1` applies to a whole branch. A subject evaluated into a temporary has no source local to narrow after the test.
 
 ### 5.18 Types and objects
 
@@ -971,9 +996,9 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 | `{ ...defaults, port = 8080 }` | The spread gives every field of its source by name, a copy as any store makes. The source is any expression of an object type, evaluated once at its place in the written order; an optional is `E-OPT-1` until the facts prove it present, any other value, a tuple included, `E-TYPE-1`. A field written after it, or a later spread, replaces what it gives; a field written before a spread that gives it again is `E-OBJ-8`. With an expected type, each field it gives must be a field of that type (`E-OBJ-1`) and goes there as any value does (`E-TYPE-1`); the others take their default, `none`, or `E-OBJ-2`. Without one, the literal has the fields in the order each first appears, and a value or a spread that replaces a field goes where its type is expected and keeps it. |
 | `settings .= { port = 8080, secure = true }` | On the place that `settings.port = …` accepts: a `mutable` local or a path below one, of an object type that is not a tuple (`E-TYPE-1`), never through a `readonly` field (`E-OBJ-10`), present by the facts (`E-OPT-1`); a `let` or a parameter is `E-DECL-4`. The right side is a literal written in place, the shorthand included: each field of the target (`E-OBJ-1`), once (`E-OBJ-3`), not `readonly` (`E-OBJ-10`), with a value that goes into it; another right side is `E-OBJ-13` from the parser, a spread `E-OBJ-13`. Every value is evaluated first, then the fields are assigned in the written order, so `point .= { x = point.y, y = point.x }` swaps. `{}` does nothing. An update is a statement. |
 
-**Refused with `E-LEVEL-1`.** A type that holds itself, directly or through other types or names (“a recursive type”, level 3), once, where the cycle closes. A generic type and a `type` inside a block (level 2). A `readonly` modifier in a value literal, a method, a `#private` field and the spread of a type (`...Parent` in a `type`, level 2). A type used as a value, a conversion to an alias of an integer type. A field in a clause is `E-CONTRACT-2`.
+**Later levels.** A generic type, a block-local type, user methods, private fields, type spreads and a type used as a value belong to level 2. A recursive declaration waits for the ownership rules of level 3. A field in a clause gives `E-CONTRACT-2`.
 
-**Refused.** A missing or incompatible field in an existing value gives `E-TYPE-1`. A literal with an extra field gives `E-OBJ-1`. Two objects where neither type accepts the other give `E-CMP-1` for equality and still need a union (`E-LEVEL-1`) for an inferred join. An object that is never `none` beside `none` gives `E-CMP-1`. Ordering objects gives `E-CMP-2`.
+**Refused.** A missing or incompatible field in an existing value gives `E-TYPE-1`. A literal with an extra field gives `E-OBJ-1`, and `readonly` in a value literal gives `E-OBJ-10`. Equality requires one type to accept the other. An incompatible comparison gives `E-CMP-1`. Ordering objects gives `E-CMP-2`. A join can keep distinguishable [object alternatives](#520-unions).
 
 **The checked program.** `Type::Object(ObjectId)` names the fields of the type, in `Types`. Each field keeps its name, type, `readonly` flag and the syntax index of any default. The checker alone uses that index. `Types::accepts` checks a type against another recursively. `goes_into` asks it for a value. Comparisons and joins check acceptance in both directions. A declared name leaves no trace: it is resolved to its type. `ExpressionKind::Object` holds its parts in the written order: each value with the position of its field in the type, each spread with its source and each field’s path in the source and position in the type, followed by defaults and implicit `none` values as ordinary values. `ExpressionKind::Field` reads a field of an expression by its position. `Statement::Assign` names a local and a path of record types and field positions, empty for the local itself. The [lowering](lowering.md#3-expressions) writes `record(…)` in the order of the type and reads or assigns a field as a place of its local.
 
@@ -1003,7 +1028,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 - **A default sees the file's functions and types.** An enclosing local, parameter or another field is unknown (`E-DECL-1`). Check the default once where written, against its annotation if present, and silently again at each use.
 - **Refuse a cycle of defaults** where the literal closes it.
 - **A readonly field protects its entire value.** Only a method of its type may change it. Every store here copies, so writability does not affect what goes where.
-- **Spreads and `.=` (until 10b, below), `?.`, methods, private fields and block-local type declarations** keep their later-level diagnostics.
+- **Value spreads and `.=`** use the field rules below. Safe field access follows [section 5.21](#521-safe-access).
 
 **Decided while building it.**
 
@@ -1013,7 +1038,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 - **A name of the source is not kept for messages**: a type is named by its fields, and an alias of an integer by the integer type.
 - **A literal after a type that is not an object type** (`UserId { … }`, with `type UserId = Integer`) is `E-TYPE-1`.
 - **A type declared inside a block is level 2**, as a function declared there.
-- **A call of a declared type** is the conversion of the type it names (`Float` today), `E-OBJ-6` for an object type, and a later level for an alias of an integer type, as `Int8(value)`.
+- **A call of a numeric alias** uses the conversion of its declared type, including its bounds. Calling an object type gives `E-OBJ-6`.
 - **A chain of names nests like code.** Resolving a declared type that names another goes one level deeper, so a chain of aliases longer than `MAXIMUM_DEPTH` ends with `E-LIMIT-1`, as a chain of inferred results does.
 - **A field assigned marks its local read**: its target is checked as a read, which keeps one path for the narrowing of the root.
 - **`{ x }` in an object type is the default `x = x`**. The name on the right follows the usual scope rule for a default.
@@ -1054,7 +1079,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 - **Unnamed locals never clash**: `Body::declare` checks a name already declared in the scope only for a named local, so that an update holds several values in one scope.
 - **A source that a later value of the literal assigns is copied once**, whole, into a temporary, by the rule that copies any operand that a later operand assigns.
 
-**Still missing.** Only a local has a place in the facts. An optional field stays optional after a test (`if line.start is not none { line.start.x }` gives `E-OPT-1`). Private fields, the spread of a type, fields in clauses and writes through a narrower parameter also wait for later slices.
+**Places.** A field read gets its declared type. A [literal discriminant](#520-unions) can narrow the owning union. An optional field still needs a local binding to keep a proof across reads. General field facts, mutation by a call and lifetime checks belong with [references and effects](tasks/Implement%20language%20level%203.md).
 
 ### 5.19 Tuples
 
@@ -1106,7 +1131,7 @@ The documentation is [tuples](../documentation/values/tuples.md) (the top, "Acce
 - **[Tuple positions](../conformance/level-1/tuples/constant-positions.fa)** use the [closed integer expressions](#51-sized-and-ranged-integers) of type bounds. A read and a write select the same field at check time. The receiver still runs once. A call in the index is refused even when its declared result range contains a single integer.
 - **`E-DECL-4` keeps its message**, which speaks of fields, for an item of a `let` too.
 
-**Still missing.** Destructuring (level 2), a tuple pattern in `when`, `for (a, b) in`.
+**Patterns.** A tuple pattern in `when` or `is` gives `E-WHEN-5`. Destructuring in a binding or a loop belongs to level 2.
 
 ### 5.20 Unions
 
@@ -1116,22 +1141,22 @@ The documentation is [anonymous unions](../documentation/types/unions.md#anonymo
 
 - **The type.** `Type::Union(UnionId)` names a list held once in `Types`. `Types::union` flattens unions, drops `Never` and duplicates, and orders the alternatives with `None` first. One alternative gives itself. Each stored list has at least two alternatives, each with values.
 - **The facts.** A union place names the position of its alternative, counting from zero. For the union of `None` and `T`, 0 means `none` and 1 means a `T` ([section 5.16](#516-narrowing-and-)).
-- **A read.** For each position `p` in the interval, `Checker::local_value` calls `prove_condition` on “the position is `p`”. The read gives the union of the alternatives that survive this test (`Always` or `Unknown`). A [remembered test](#59-a-test-that-the-facts-remember) can exclude a middle position. A narrowed value is known by its type only.
+- **A read.** For each position `p` in the interval, `Checker::local_value` calls `prove_condition` on “the position is `p`”. The read gives the union of the alternatives that survive this test (`Always` or `Unknown`). A [remembered test](#59-a-test-that-the-facts-remember) can exclude a middle position. Numeric payloads and literal tests carry additional facts for the current value.
 - **A write or test.** `Value::saved` gives one alternative its exact position, the same union its own side, another union the interval spanning its alternatives in the destination. `Types::has_one_value` recognizes `None`, string literals and [members without data](#523-named-unions). Equality with any such alternative tests its position alone. The alternative that holds the compared value decides this. When `String` holds the literal, a failed comparison leaves other strings possible.
 - **What goes where.** `Types::accepts` checks every alternative of a given union against the expected type. An expected union accepts a value when one of its alternatives accepts it.
 
 **Unions by kind (13d). Decided by Fable on 2026-12-20.**
 
-1. **Written alternatives.** The kinds are number (one integer type, `Float`, an enumeration or a Fields type), Boolean, string, tuple or array (one kind), object, `None` and a distinct kind for each [named union member](#523-named-unions). After flattening, an integer type absorbs any range of its own storage kind it contains, so `Int8 | Integer` gives `Integer`. Repeated types count once, including `Point | Point` and `{ x: Integer } | { x: Integer }`. A written union never absorbs a distinct object or tuple. Two distinct objects or two distinct tuples give `TY040` and a proposal to use a named union, even if one accepts the other. This includes `{ name: String } | { name: String, age: Integer }`. Distinguishing objects by fields waits for a later slice. Overlapping integer ranges of the same kind that both remain give `TY040`. Disjoint ranges remain separate alternatives.
+1. **Written alternatives.** The checker groups alternatives by kind. Numbers can occupy two [runtime kinds](../conformance/ir/level-1/numeric-kinds.ir). The others are Boolean, string, bytes, tuple or array, object, `None` and a distinct tag for each [named union member](#523-named-unions). The checker removes duplicate alternatives and integer ranges contained in a range of the same kind. Disjoint ranges retain their positions. Partially overlapping ranges of the same kind, distinct tuple types or indistinguishable records give `TY040`.
 2. **Names.** Diagnostics put `None` last, as in `Integer | String | None`, and write a pair with `None` as `T?`.
 3. **Positions.** A write, a test and a read follow the rules above for any number of alternatives. A literal or arithmetic operation gets the expected alternative of its kind. This also supplies the fields of an object literal and the item types of a tuple.
 4. **Type patterns.** `value is T` matches the alternatives that `T` accepts. The two outcomes narrow the local, including through `is not`, saved tests, early exits and loops. A test decided by the type gives `W-CMP-1` or `E-CMP-7`, including on a plain value. A type testing part of an integer alternative, such as `Int8` on `Integer | String`, tests the payload bounds after selecting the integer kind.
 5. **The checked test.** `ExpressionKind::Is` holds the local and its exact alternative. An alias that accepts several alternatives gives the same short-circuit `or` as a list of patterns. Testing `None` and string literals uses equality with the constant. A member pattern uses its own tag, including for a member without data.
 6. **Coverage.** [`when`](#517-when) and `is` share `pattern_test`. Each alternative starts with all its values. A type pattern covers it at once. Integer ranges and literals remove intervals, including 0 and 1 for Booleans. An enumeration starts with only its declared member values in the same integer set. String and float literals compare by value for repeated branches. A literal uses equality directly. A range tests the integer alternative before evaluating its bounds. A missing alternative gives `E-WHEN-1`, and a repeated branch warns `W-WHEN-1`. An `else` handles what remains.
-7. **Operations.** Printing, stores, arguments and results take unions. For equality one type must accept the other, with the usual exception for integer ranges. Arithmetic, ordering, concatenation, field access, indexing and Boolean operations need narrowing first (`E-NAR-1`, `E-OPT-1` or `E-BOOL-1`).
-8. **Two ways.** Without an expected type, `if`, `when`, `loop` and `??` keep the [accepting type](#518-types-and-objects) for two objects or two tuples, preferring the first in a tie. The two objects in point 1 therefore join to `{ name: String }`. Different kinds form a union. A way that never completes contributes nothing. Integer literals still adapt to the other integer alternative. `Int8` with `Int16` gives `Int16`, and `Int8` with `UInt8` gives `TY040`. An annotation can give both ways a common type. The left way of `??` contributes every alternative except `None`.
+7. **Operations.** Printing, stores, arguments and results take unions. Equality requires one type to accept the other, with the usual exception for integer ranges. A field available on every surviving record can be read directly. Other operations require a suitable alternative or a proof that excludes `none`.
+8. **Two ways.** Without an expected type, `if`, `when`, `loop` and `??` keep the [accepting type](#518-types-and-objects) for two objects or two tuples, preferring the first in a tie. For instance, `{ name: String }` accepts `{ name: String, age: Integer }` and is their join. Distinguishable objects with no accepting type keep both alternatives. Different kinds form a union. A way that never completes contributes nothing. Integer literals still adapt to the other integer alternative. `Int8` with `Int16` gives `Int16`, and `Int8` with `UInt8` gives `TY040`. An annotation can give both ways a common type. The left way of `??` contributes every alternative except `None`.
 9. **[Lowering](lowering.md#3-expressions).** A scalar operand narrowed to one alternative goes through a store. A narrowed object, tuple or tagged member keeps its place for field and item reads and writes.
-10. **Still missing.** Several surviving object alternatives, common fields and further tests in contracts. A type pattern in a clause or predicate gives `E-CONTRACT-2`. Only locals and parameters keep a narrowing across reads.
+10. **Contracts.** A type pattern in a clause or predicate gives `E-CONTRACT-2`. The [condition language](contracts.md) supports presence tests and numeric constraints.
 
 **Decided while building it.** A read narrowed to a smaller union keeps the original side and positions for subsequent tests. A join remembers an excluded interior position when both paths exclude it. Otherwise `value is Integer or value is String` on `Integer | Boolean | String` would put `Boolean` back between the two positions. When literals or ranges finish an alternative, the condition also records that its remaining values match. A write to a different union keeps the origin when all positions stay the same, and otherwise keeps the interval spanning the destination positions.
 
@@ -1141,7 +1166,15 @@ The checker tracks two independent facts for a local holding an integer union. I
 
 The [lowering example](../packages/lowering/tests/programs/integer_unions.ir) shows one integer representation spanning several disjoint intervals. Bound comparisons follow a kind test when the subject may hold another kind. The IR needs no set of intervals. A wide hull may span the signed minimum and the unsigned maximum at 128 bits.
 
-An explicit `Integer | Int64` or `Int32 | Int64` keeps the two [storage kinds](../documentation/types/unions.md#members-must-be-distinguishable), even for matching bounds on the [native target](../packages/lowering/tests/programs/integer_representations.native.ir). A scalar store prefers the representation of the operand if that part of the union covers its interval. Otherwise the other representation must cover the interval. An untyped literal starts as an ordinary integer. Arithmetic applies the same choice to the result interval. When a check is still necessary, the result uses the wide alternative if any operand has a wide base. A typed store preserves the distinction when a conversion would otherwise leave a bare constant. In such a union a type pattern selects the storage kind, then checks the bounds. A literal pattern, a range pattern or equality checks the numeric value across both kinds. The checker still rejects a second numeric alternative outside fixed integer ranges, including a mixture with a float, a `Fields` type or a `BigInt`.
+An explicit `Integer | Int64` or `Int32 | Int64` keeps the two [storage kinds](../documentation/types/unions.md#members-must-be-distinguishable), even for matching bounds on the [native target](../packages/lowering/tests/programs/integer_representations.native.ir). A scalar store prefers the representation of the operand if that part of the union covers its interval. Otherwise the other representation must cover the interval. An untyped literal starts as an ordinary integer. Arithmetic applies the same choice to the result interval. When a check is still necessary, the result uses the wide alternative if any operand has a wide base. A typed store preserves the distinction when a conversion would otherwise leave a bare constant. In such a union a type pattern selects the storage kind, then checks the bounds. A literal pattern, a range pattern or equality checks the numeric value across both kinds.
+
+An ordinary number and a wide number can also differ in domain, as in [`Float | UInt64` or `Integer | BigInt`](../conformance/level-1/integer-unions/numeric-kinds.fa). A [large flag set and an enumeration](../conformance/level-1/integer-unions/named-numbers.fa) can coexist when their runtime kinds differ. Only fixed integer alternatives use numeric equality across the two kinds. Other domains keep separate identities.
+
+**[Anonymous objects](../packages/checker/src/object_unions.rs).** Two alternatives can be distinguished if each requires a field absent from the other, or if a common field holds disjoint sets of string or integer literals. Optional fields alone cannot discriminate. A literal gets its context from field names and written discriminants before the checker evaluates its values. A value satisfying two alternatives gives `TY041`. An explicit choice selects the alternative.
+
+A [store into a wider union](../packages/checker/src/record_stores.rs) records the selected object with `ObjectAlternative`. A required representation change inside another record or an array rebuilds that value once. [Inferred joins](../conformance/level-1/unions/joined-objects.fa), including loop exits, follow the same rule.
+
+A [common field](../conformance/level-1/unions/common-fields.fa) can be read from anonymous objects or from record-bearing members of a named union. Compatible paths use one shared field step. Otherwise the checker holds the receiver once and joins the results of reading each alternative. A write requires the same field type and permission to write on every alternative. An equality or pattern test on a [saved discriminant](../conformance/level-1/unions/saved-discriminants.fa) narrows the owner while it holds the same value.
 
 **Written unions and joins. Decided by Fable on 2026-12-20.** `Types::normalized_union` shares flattening, ordering and duplicate removal. `UnionSource::Written` compares records for identity. `UnionSource::Join` uses structural acceptance in both directions, as decided in 9c3b.
 
@@ -1150,12 +1183,12 @@ An explicit `Integer | Int64` or `Int32 | Int64` keeps the two [storage kinds](.
 1. **A string literal written where a type is written is a type with one value**: `type Greeting = "hello"`, `direction: "north" | "south"`, a field `kind: "circle"`, a tuple item, `Direction?`. `Type::Literal(LiteralId)` names the string, held once in `Types` as the lists of unions are, so `Type` stays `Copy`. Its kind is the string. An integer, float or Boolean literal type (`type Answer = 42`) keeps `E-LEVEL-1`.
 2. **In a union**, alternatives of one value are told apart by their values, so a union holds as many literals as are written. `String` absorbs them (`"north" | String` is `String`), the same literal twice is one alternative, and literals with other kinds are a union like any other (`"auto" | Integer`, `"none" | None`). `Types::normalized_union` needs nothing new: `String` accepts a literal. `Checker::union` lets two alternatives of one kind stand when both have one value.
 3. **What goes where.** A literal type goes where `String` is expected and where a union that holds it is; `String` does not go where a literal type is (`E-TYPE-1`). A string literal where a type that holds literals is expected takes its literal type, as an integer literal takes the expected integer type: another literal there is `E-TYPE-1`, ``"goodbye" doesn't satisfy `"hello"` ``. A template, a concatenation and every computed string are `String`.
-4. **Without an expected type a literal keeps its base type**: `let status = "ready"` is a `String`, and so is `if flag { "yes" } else { "no" }`. A declaration that writes a literal union has that type, whatever its value: as for `let sum: Integer? = 0`, only an assignment or a test gives the facts its position.
+4. **Without an expected type a literal keeps its base type**: `let status = "ready"` is a `String`, and so is `if flag { "yes" } else { "no" }`. An immutable binding also remembers the exact text of its literal or immutable alias for a later store. A declaration that writes a literal union has that type, whatever its value: as for `let sum: Integer? = 0`, only an assignment or a test gives the facts its position.
 5. **Operations.** `Checker::present`, which every operation calls on its operands, is the one place where a value of a literal type, or of a union of literals alone, becomes a `String` operand: concatenation, orders, `-` and `not` (which then refuse a `String`). Templates, printing and equality take any value. A union with another kind still needs narrowing (`E-NAR-1`).
 6. **Narrowing and tests.** A literal alternative has a position like any other. A string literal beside an operand whose type holds literals takes its literal type (`Checker::adapted`, the rule that makes an integer literal a float beside a float, now applied to every operand of a comparison), and equality with an alternative of one value tests its position alone, as `== none` did: `direction == "north"`, `!=`, `is`, `is not`, alternatives and branches of `when` narrow both ways, through saved tests and early exits. `alternative_test` tests a literal alternative by equality with its string, so `is Vertical` on `Direction` is the `or` of two equalities. A literal pattern that the type cannot hold keeps `E-CMP-7`, `E-WHEN-3`, `W-CMP-1`.
 7. **Coverage.** A literal alternative starts with its one value and its literal covers it, so `when` needs no `else` once every literal has its branch. A missing one is named: `` `"west"` is not handled ``. A repeated literal warns `W-WHEN-1`, an `else` after all of them `W-WHEN-2`.
 8. **[Lowering](lowering.md#3-expressions).** A literal type is `String`, and the literals of a union are its one `String` alternative. A literal alternative is tested by `equal` with its string, never `is`.
-9. **Not in this task**: narrowing a plain `String` to a literal (`text is Greeting` keeps the verdict of `n is Int8` on an `Integer`, `E-CMP-7`), integer, float and Boolean literal types, `is in [ … ]`, `static` values, objects told apart by a literal field, and literals in clauses and predicates beyond what a union does.
+9. **[Narrowing an open string](../conformance/level-1/literal-types/open-string-tests.fa).** Equality, a literal pattern, an alias of literal types and membership in a literal array share the same position test. One extra position represents any other string. Excluding that position gives the finite set of literals, including their UTF-16 lengths. A failed comparison still permits other strings. A saved Boolean keeps this proof until the source is assigned again. Boolean and float literal types wait for level 2, and `static` for level 7.
 
 **Decided while building it.**
 
@@ -1211,7 +1244,7 @@ The documentation is [optionals](../documentation/values/optionals.md) ("Safe ac
 - **The message of `E-OPT-1` on `.` proposes `?.`** wherever `.` reads a value that may be `none`, not only after a `?.`: the advice holds for `user.name` too.
 - **A call through `?.`** (`user?.greet()`) is refused as a method, level 2, rather than as a call of a function value.
 
-**Still missing.** `if user?.name is not none { … }` does not narrow `user`: the facts know no fields. Methods through `?.`, `start` and `await` of an optional call, and `?.` written by the JavaScript back end as its own operator (today a conditional expression for each `?.`).
+**Limits.** A test of `user?.name` does not establish a fact about a later field read. Method calls through `?.` require level 2. The [JavaScript presentation](javascript-output.md#4-presentation) can fold a guarded read back into optional access when its operands permit it.
 
 ### 5.22 Enumerations
 
@@ -1237,7 +1270,7 @@ The documentation covers [enumerations](../documentation/types/enumerations.md),
 
 `Color.parse(text)` holds its argument once and searches the member names by exact string equality. The declaration position returned by `indexOf` selects the corresponding item of `Color.members`. The two arrays share their order, so the index is in bounds even for sparse pinned values. A miss takes the same [typed failure path](../packages/checker/src/parsing.rs) as a number parser and throws `ParseError` with the original input. A nonreturning argument leaves before either step.
 
-**Still missing.** A clause or predicate can test an optional enumeration against `none` and pass parameters through. A direct test of a member remains outside the condition language (`E-CONTRACT-2`).
+**Contracts.** A clause or predicate can test an optional enumeration against `none` and pass parameters through. A direct test of a member remains outside the [condition language](contracts.md) (`E-CONTRACT-2`).
 
 ### 5.23 Named unions
 
@@ -1257,7 +1290,7 @@ The documentation covers [named unions](../documentation/types/unions.md#named-u
 10. **Equality requires one type to accept the other.** Projection to an object is a store, so a member cannot compare with its data. A member without data or with a literal definition has one value, so equality tests its position exactly by the rule of [section 5.20](#520-unions). A pattern tests the tag directly. This avoids constructing a value for the comparison. Members have no order.
 11. **A field of a narrowed mutable member is writable** under the same rules as an object field, including `readonly`.
 12. **The [lowering](lowering.md#3-expressions)** writes the qualified tag, tests the tagged alternative and selects its data in place. Printing keeps the full tag except for literal members.
-13. **Later constructs** include generic unions, recursive types, methods, destructuring and common fields without narrowing. A member test in a clause or predicate gives `E-CONTRACT-2`.
+13. **Common fields** follow [section 5.20](#520-unions). Generics, user methods and destructuring wait for level 2, recursive types for level 3. Testing a member in a clause or predicate gives `E-CONTRACT-2`.
 
 **Decided while building it.** An empty or anonymous definition gives `E-TYPE-1`. Except for a literal, construction needs the qualified member name even for a single alternative. Object aliases take braces like inline objects. Tuples take parentheses. An exact tagged alternative wins over a possible object projection. A spread keeps a path per supplied field so that the field can itself supply its data. A branch binding uses the matched place directly unless the branch can write the subject. In that case the usual declaration saves its initial value. A failed store to a union local leaves every position possible. Otherwise the first pass of `shape = when shape is { … }` in a loop could reject the later rounds' members and keep the starting position forever. Every pass uses the same rule.
 
@@ -1273,7 +1306,7 @@ The language specifies [arrays](../documentation/collections/arrays.md) and [ran
 
 **Decided by Fable on 2026-12-20.**
 
-1. **Type and stores.** `Type::Array(ArrayId)` names an item type held once in `Types`. Arrays share the tuple kind. Two distinct arrays or an array and a tuple in a written union give `TY040`. An array accepts another when its item type accepts the other's item type by the field rule. This includes widening `Int8` to `Integer` and selecting fewer fields of each object. Every store copies the value. The engines may share storage while no change can be observed. Level 3 will require `copy` for a second owner.
+1. **Type and stores.** `ArrayId` pairs an item type in `Types` with its storage. Dynamic, growing and inline arrays share the tuple kind. Two distinct arrays or an array and a tuple in a written union give `TY040`. Bytes have their own kind. A typed store checks storage and applies the field rule to each item, including structural conversions of records. A context can supply the missing item type and storage of an empty array. The active engines preserve copies. Ownership checks follow at level 3.
 2. **Literals.** A list literal takes the expected array type, including the array alternative of a union. Each item takes its expected type like a function argument, recursively. Otherwise `Checker::join` joins the items in order as it joins branches. Thus `[1, "a"]` has type `Array<Integer | String>`, `[1, 2.5]` gives `TY040` and `[]` contributes no item to a join.
 3. **Length.** The value of a plain array local in the [facts](#61-one-form-of-fact) is its length. `items.length` reads that side as an `Integer`. The range is 0 through 2⁴⁸, exact for a literal. A copy names the same value and a whole assignment writes a new side. Parameters and call results start with the range, subject to their contracts. A change in length writes the same place. Guards, saved tests, early exits, range loops, clauses and predicates all use the usual integer relations.
 4. **Read.** Evaluate the array, then its signed index, each once. Check the original index against the length before converting a negative index to a position. A successful read gives the item type. See the bounds below.
@@ -1287,6 +1320,8 @@ The language specifies [arrays](../documentation/collections/arrays.md) and [ran
 [String indexing](../documentation/values/strings.md#indexing) uses the same bounds and negative offsets as array reads. `text[i]` reads a string of length one, even at either half of a surrogate pair. `text.codeUnitAt(i)` reads the corresponding integer from 0 through 65535. Both need a proof or a handler for `IndexError`. A miss through `text.get(i)` gives `none`. String items cannot be assigned, including through a mutable field or array.
 
 A string loop holds the original text once, even when the body assigns another string to its source. Each round reads an immutable code point of width one or two and adds that width to the index. The resulting position cannot pass the original length. A lone surrogate occupies one unit.
+
+**[String operations](../documentation/operations/string.md).** The checker resolves each method and its argument types. [Case changes, trimming, graphemes, code points and well-formedness](../conformance/level-1/strings/unicode-operations.fa) preserve the distinction between code units and characters. [Splitting, joining and replacement](../conformance/level-1/strings/split-and-replace.fa) use literal text. [Padding and repetition](../conformance/level-1/strings/padding-and-repetition.fa) take integer arguments. Repetition requires a nonnegative count. Padding leaves a string unchanged when the requested length is smaller. The IR records the operation and evaluates each argument once.
 
 **[Array membership](../documentation/operations/logical.md#membership).** The item and the array element must be comparable by `==`. A literal list of integers or Booleans gives a disjunction of ordinary equality tests. For a finite union of string literals, the tests use the positions of the matching alternatives so the other branch keeps the remaining alternatives.
 
@@ -1308,7 +1343,7 @@ The two endpoints use the index checks below. A start or exclusive end may also 
 
 **Counting from the end.** On a successful read or write, a negative index becomes `length + index`. A mixed interval needs a sign test. The opposite signs make overflow impossible. The checker holds an expression used by more than one test. For [nested assignments](../conformance/level-1/arrays/checked-writes.fa) each length and index is fixed on the way down, before evaluating the right operand or changing the destination.
 
-**[Inline arrays](../documentation/collections/inline-arrays.md).** An array type includes its optional fixed capacity. A literal takes that capacity from its destination. Changing the capacity, or converting to or from a resizable array, requires constructing a new value. The capacity is a closed integer expression checked in the target range, then restricted to 0 through 4,294,967,295. An invalid bound gives `CL061`. Generic capacity parameters enter with level 2. A plain inline array has a length between zero and the declared capacity. Its `capacity` read evaluates the receiver even when only the constant is needed.
+**[Inline arrays](../documentation/collections/inline-arrays.md).** An inline array type includes its fixed capacity. A literal takes that capacity from its destination. Changing the capacity, or converting to or from a resizable array, requires constructing a new value. The capacity is a closed integer expression checked in the target range, then restricted to 0 through 4,294,967,295. An invalid bound gives `CL061`. Generic capacity parameters enter with level 2. A plain inline array has a length between zero and the declared capacity. Its `capacity` read evaluates the receiver even when only the constant is needed.
 
 An oversized literal or a push to a certainly full array gives `CL062`. A successful push establishes that the old length was below capacity. If the checker cannot prove room, it holds the [constructed item](../conformance/level-1/inline-arrays/construct-before-push.fa) before comparing the length with the capacity. The failure path throws `CapacityError.InlineFull` before changing the initialized prefix. `reserve` and `insert` are unavailable. All other item operations use the initialized prefix.
 
@@ -1322,7 +1357,13 @@ The [language](../documentation/collections/arrays.md#common-methods) requires a
 
 On success, `push` and `insert` add one to the length, `delete` and `take` subtract one, and `clear` resets it to zero. A `pop` of a possibly empty array returns an optional and keeps zero as a possible length. A failing check leaves the array untouched. The active engines read `capacity` as `length`, but a capacity gives no proof of an initialized item. On arrays and strings, `reserve` checks and evaluates a nonnegative argument once and preserves the length.
 
-**[Construction](../packages/checker/src/construction.rs).** `Array.from` copies an ordinary array or the initialized prefix of an inline array into a resizable array. An explicit item type in `Array<T>.from` checks the items like a typed store. `Wants::ArraySource` carries it through branches and blocks to list literals while letting an existing inline array keep its capacity until the copy. A list literal also accepts its item type from the destination. With no explicit type or capacity the wrapper around such a contextual literal earns `WCL001`. `String.from` copies a string. Both constructors bind the source before evaluating the optional named `capacity`. This preserves the source's length facts and value even when computing the nonnegative hint modifies the original. The hint has no effect on length and its errors propagate normally.
+**[Construction](../packages/checker/src/construction.rs).** `Array.from` and `GrowingArray.from` take a copy of the active items of an array, including an inline or growing array, into the requested storage. An explicit item type in `Array<T>.from` checks the items like a typed store. `Wants::ArraySource` carries it through branches and blocks to list literals while letting an existing inline array keep its capacity until the copy. A list literal also accepts its item type from the destination. With no explicit type or capacity the wrapper around such a contextual literal earns `WCL001`. `String.from` copies a string. Both constructors bind the source before evaluating the optional named `capacity`. This preserves the source's length facts and value even when computing the nonnegative hint modifies the original. The hint has no effect on length and its errors propagate normally.
+
+**[Growing arrays](../conformance/level-1/growing-arrays/).** A growing array supports indexed writes and append. Removing, shifting or reordering existing items in place gives `CL040`. A copy may be ordered independently. The engines use ordinary array operations on initialized items. The lifetime of a reference to an item belongs to [level 3](tasks/Implement%20language%20level%203.md).
+
+**[Byte sequences](../documentation/values/bytes.md).** `Byte` is an alias of `UInt8`. `Bytes` is fixed in length. It shares bounds, writable indices, iteration and slices with arrays, and keeps its own kind in a [union](../conformance/level-1/bytes/union.fa). `Bytes.from`, `Bytes.filled` and `toArray` produce independent values. The empty list can supply the items of `Bytes.from([])`. A list never becomes bytes by an implicit store.
+
+**[UTF-8](../conformance/level-1/bytes/utf8.fa).** `toUtf8` replaces each unpaired surrogate. `String.fromUtf8` checks the result of decoding and throws `Utf8Error` at the first invalid byte position. `String.fromUtf8Lossy` substitutes replacement characters. Both preserve an initial byte order mark.
 
 **Empty arrays. Decided by Fable on 2026-12-20.** Without context, `[]` has type `Array<Never>`. Every item type accepts `Never`, so the usual join gives `[[1, 2], []]` the type `Array<Array<Integer>>` and `if flag { [1] } else { [] }` the type `Array<Integer>`. Equality works in either order. An argument, a written result and a typed field default supply their expected type as before.
 
@@ -1380,7 +1421,7 @@ The documentation is [errors](../documentation/values/errors.md) (“Declaring e
 - **A default that calls a function of one expression with a written result** now needs its body for its errors, so a type whose default reaches that type again through such a body is a recursive type (`E-LEVEL-1`), as [section 5.18](#518-types-and-objects) decided for cycles of defaults.
 - **Clauses and predicates.** The condition language already refuses `try`, `catch` and `throw` (`E-CONTRACT-2`) and calls only predicates, so nothing in a clause can fail; the parser refuses `throws` on a predicate (“A predicate cannot declare effects”).
 
-**Still missing.** `E-ERR-7` (an error in a result type or a value union) is not reported: errors are ordinary values of a named union here.
+**Errors as values.** An [error member](../documentation/values/errors.md#the-error-type) can be stored, returned and included in a value union. Only a failure path contributes to the errors a function must declare.
 
 ### 5.26 Built-in members
 

@@ -27,13 +27,17 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | `Percentage` | `Percentage` on both targets |
 | `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32` | The range of the same name |
 | `Int64`, `UInt64`, `Int128`, `UInt128` | The wide range of the same name, or `WideInteger<a, b>` for a refinement |
+| `BigInt` | `BigInt` on both targets. A literal keeps its `n` suffix. |
 | `Integer<min = a, max = b>`, `Int8<…>`, … | `Integer<a, b>`; a bound not written is the bound of the type refined, so `Integer<min = 0>` is `Integer<0, 9007199254740991>` for JavaScript |
 | `Boolean`, `String`, no result, `Never` | `Boolean`, `String`, `Void`, `Never` |
 | `String \| Integer` and other unions | `fa_ir::Type::union` orders the alternatives by kind. For example, `Int53 \| String` on JavaScript. |
 | `"north"`, `"north" \| "south"`, `"auto" \| Integer` | `String`, `String`, `Int53 \| String`: a literal type is `String`, and the literals of a union are its one `String` alternative. |
 | `T?`, `Optional<T>`, `None` | `T?` with the IR type of `T`, read from the store of the checked program, and `None`: `Int8?`, `Int53?`, `Float64?` |
 | `type Color = Enum { red, green, blue }` | `Enum { red, green, blue }` with the names and integer values in declaration order. |
-| `Array<T>` | `Array` of the IR type of `T`, including nested arrays. |
+| `Array<T>`, `GrowingArray<T>`, `InlineArray<T, …>` | `Array` of the item type, containing the initialized items. |
+| `Byte`, `Bytes` | `UInt8`, `Bytes` |
+| Named union members | A tag for each member. A literal member uses a transparent tag unless it is an error. |
+| Multiple object alternatives | One transparent tag per alternative, with the corresponding record as its data. |
 | An object type, and a name given by `type` | The record of its fields, in their order, read from the store: `{ x: Int53, y: Int53 }`. A name is the type it names. A tuple type is an object type whose fields are named by their positions, so the same code writes the tuple of the IR: `Tuple<Integer, String>` is `(Int53, String)`. |
 
 A local enters the IR when its declaration is lowered. A declaration that the checker removed because it can never run gives none.
@@ -122,6 +126,10 @@ The [proof of the divisor or exponent](checker.md#512-integer-division-remainder
 
 **[Unions by kind](checker.md#520-unions). Decided by Fable on 2026-12-20.** An alternative goes straight into a [store, argument or result](../packages/lowering/tests/programs/union_values.ir). Integer arithmetic first writes an integer destination for its range check. A [kind test](../packages/lowering/tests/programs/union_tests.ir) uses the exact alternative of the local, so `value is Integer` on `Int8 | String` lowers to `is(value, Int8)`. Testing `None` stays `equal(value, none)`. Several alternatives use the ordinary `or`. A [`when` value](../packages/lowering/tests/programs/union_branches.ir) uses the same conditional blocks as an `if`, with the last exhaustive branch as the final `else`.
 
+**[Numeric alternatives](../packages/lowering/tests/programs/integer_representations.ir).** The lowering keeps the ordinary and wide representations separate, even when their bounds coincide on the [native target](../packages/lowering/tests/programs/integer_representations.native.ir). Within each kind, [disjoint intervals](../packages/lowering/tests/programs/integer_unions.ir) share one range spanning the alternatives. The checker supplies the comparisons that select an interval. A typed temporary keeps the intended representation of a constant when a bare constant could select a different alternative.
+
+**[Object alternatives](../packages/lowering/tests/programs/record_choice.ir).** A checked `ObjectAlternative` constructs a transparent tag such as `Fa.Object.Case0`. The chosen object remains identifiable when two literal fields both lower to `String`. A narrowed path selects the data by tag. A [shared field](../conformance/ir/level-1/shared-fields.ir) selects a named field on any of the listed record payloads. A checked conditional handles alternatives whose field types require separate conversions. The checker also supplies any reconstruction needed on a [store into a larger union](../packages/checker/src/record_stores.rs).
+
 **[String literal types](checker.md#520-unions). Decided by Fable on 2026-12-20.** A literal alternative is tested by `equal` with its string, never `is`: a [`when` over a `Direction`](../packages/lowering/tests/programs/literal_when.ir) is a chain of `equal(direction, "north")`, and over [`"auto" | Integer` or `"low" | "high" | None`](../packages/lowering/tests/programs/literal_unions.ir) the IR compares the union with the string. The lowering compares the IR types where it compared the checked types: a read narrowed from `Direction` to `"north"` is a `String` read as a `String`, with no store, and a template takes a part of a literal type as a string, with no `to_text`.
 
 A narrowed scalar operand goes through a local of its type. A narrowed object, tuple or tagged member stays in place. Each checked assignment step keeps the record type and field position, so reads and writes both use the [IR record offset](intermediate-representation.md#24-operands-and-constants). Tuple items precede object fields when both are possible. A constructor with two possible record layouts first writes its own local.
@@ -138,6 +146,10 @@ A narrowed scalar operand goes through a local of its type. A narrowed object, t
 
 **[Inline arrays](../packages/lowering/tests/programs/inline_array.ir).** The two active engines need only the initialized items. An ordinary IR array stores this prefix. The checked program supplies each dynamic capacity test, the failure before publication and the constant obtained after evaluating a capacity receiver. Native inline storage belongs to the layout work at level 4.
 
+**Growing arrays** keep the same representation as dynamic arrays. A store copies the initialized items according to the same rules. The checker has already ruled out changes that would move or remove an item.
+
+**[Bytes](../packages/lowering/tests/programs/bytes.ir).** `filled_bytes`, `to_bytes` and `bytes_to_array` give the result its own type. Length, slicing, iteration and checked item operations use the ordinary bounds. A path through a union can [select bytes explicitly](../packages/ir/tests/programs/bytes.ir) when an array or tuple is also present.
+
 **[Array methods](../packages/lowering/tests/programs/array_methods.ir).** A mutating call keeps its receiver as a place. A previous argument observing that place or its parent is saved before the call. The checked program expresses `clear` as an empty array store and `reserve` as evaluation of its argument. Both preserve evaluation of the receiver's indices. There is no storage hint in the IR.
 
 **Empty arrays.** The IR requires an item type with values. A store supplies its destination type, including a temporary for an operand whose item type the join supplied. For example, both rows of `[[1], []]` use `Array<Int53>` on JavaScript. An empty array without a destination, as in `[].length` or an equality, uses `Array<None>` in the IR. No element can be observed there.
@@ -147,6 +159,8 @@ A narrowed scalar operand goes through a local of its type. A narrowed object, t
 **[String indexing](../packages/lowering/tests/programs/string_units.ir).** A successful read uses `unit_at` for `[]` and `get`, or `code_unit_at` for the integer value of a unit. The ordinary conditional and error paths supplied by the checker keep the read out of a failed access.
 
 **[String iteration](../packages/lowering/tests/programs/for_string.ir).** A `for` reads `length` from the saved text before the loop. Each round reads `code_point_at(text, index)` once. Both a `continue` and the end of the body add the length of that code point to the index. An unnamed binding still holds the point for the increment.
+
+**[Text operations](../packages/lowering/tests/programs/text_operations.ir).** A checked transformation evaluates the receiver and arguments once in written order and emits one `Value::Transform`. A default fill or separator is already an operand. [UTF-8 conversion](../packages/lowering/tests/programs/utf8.ir) uses the unary operations `encode_utf8`, `decode_utf8` and `decode_utf8_lossy`. Strict decoding stores the result once. An integer result takes the checked error path with the position of the malformed subsequence.
 
 **[Structural records](intermediate-representation.md#structural-records).** An existing object goes directly to a [store, argument or comparison](../packages/lowering/tests/programs/structural_objects.ir). A `record` constructor takes its field positions from its destination. When a literal has different fields or a different order, the lowering builds it in a temporary of its own type first. The ordinary store then selects the fields by name. This happens when [two branches](../packages/lowering/tests/programs/record_branches.ir) give different literals and the checker infers the type that accepts both.
 
@@ -166,7 +180,7 @@ if %1 {
 }
 ```
 
-**[Safe access](checker.md#520-safe-access).** Nothing of its own: the checked program of `user?.name` is an `if` value on `user == none` whose first block gives `none` and whose second reads the path on `user`, proved present, so the IR declares the result without a value and assigns `none` or the place `user.name` ([example](../packages/lowering/tests/programs/safe_access.ir)). A left side that is not a local is held in an unnamed local first, as the subject of `when`. A second `?.` is the same `if` inside the second block, on the step it reads ([example](../packages/lowering/tests/programs/safe_access_twice.ir)). JavaScript writes each `if` as a conditional expression: `user === undefined ? undefined : user.name`.
+**[Safe access](checker.md#521-safe-access).** Nothing of its own: the checked program of `user?.name` is an `if` value on `user == none` whose first block gives `none` and whose second reads the path on `user`, proved present, so the IR declares the result without a value and assigns `none` or the place `user.name` ([example](../packages/lowering/tests/programs/safe_access.ir)). A left side that is not a local is held in an unnamed local first, as the subject of `when`. A second `?.` is the same `if` inside the second block, on the step it reads ([example](../packages/lowering/tests/programs/safe_access_twice.ir)). JavaScript writes each `if` as a conditional expression: `user === undefined ? undefined : user.name`.
 
 **An operand that a later operand assigns** is read into a temporary first. Only an `if`, a `catch`, a `do` or a `loop` used as a value can hold an assignment ([example](../packages/lowering/tests/programs/do_order.ir)), so the case is rare.
 

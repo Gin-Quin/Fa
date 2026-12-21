@@ -78,11 +78,16 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `call array.delete(items, index)` | `items.splice(index, 1);` |
 | `call array.take(items, index)` | `items.splice(index, 1)[0]` |
 | `call array.pop(items)` | `items.pop()` |
+| `call array.reverse(items)`, `call array.sort(items)` | `items.reverse()`, `items.sort(comparator)` for [numeric values](../packages/codegen-js/tests/programs/array-reordering.js) |
+| `to_bytes(items)`, `bytes_to_array(data)` | `Uint8Array.from(items)`, `Array.from(data)` |
+| `filled_bytes(length, value)` | `$filledBytes(length, value)` |
+| `encode_utf8(text)`, `decode_utf8(data)`, `decode_utf8_lossy(data)` | `$encodeUtf8(text)`, `$decodeUtf8(data)`, `$decodeUtf8Lossy(data)` |
 | `slice(items, start, end)` | `items.slice(start, end)`, followed by the item copy when needed |
 | A store of an array read from a place | `items` when shared, `[...items]` for a flat copy or `items.map(item => ({...item}))` for flat object items |
 | `tag(Shape.Circle, %0)` with object data | `{$t: 0, radius: 1.5}` for a folded literal, `{$t: 0, ...data}` for a shared object named `data` |
 | `tag(Shape.Labelled, "north")`, `tag(Shape.Point)` | `{$t: 1, value: "north"}`, `{$t: 2}` |
 | `shape[Shape.Circle].radius`, `shape[Shape.Labelled]` | `shape.radius`, `shape.value` |
+| `item[A.Left\|B.Right].count` | `item.count` on the inline record payload |
 | A store of `shape[Shape.Circle]` | `{radius: shape.radius}` |
 | `line.start.x`, `point.x = 2` | `line.start.x`, `point.x = 2;` |
 | `pair[0]`, `line.ends[1].x = 2` | `pair[0]`, `line.ends[1].x = 2;` |
@@ -114,6 +119,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `is(value, Enum { red, green })` | `typeof value === "number"` |
 | `none`, a union value | `undefined`, the value itself |
 | `is(value, String)`, `is(value, Int53)`, `is(value, Boolean)` | `typeof value === "string"`, `typeof value === "number"`, `typeof value === "boolean"` |
+| `is(value, BigInt)`, `is(value, UInt64)` | `typeof value === "bigint"` |
 | `is(value, None)` | `value === undefined` |
 | `is` on an array, tuple or object | `typeof value === "object"` when no other alternative has object representation. See [unions](#unions) and [tagged types](#tagged-types) |
 | `is(shape, Shape.Point)` | `shape.$t === 2` or `shape?.$t === 2` when `none` is possible |
@@ -135,6 +141,9 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `unit_at(text, index)` | `text[index]` |
 | `code_unit_at(text, index)` | `text.charCodeAt(index)` |
 | `code_point_at(text, index)` | `String.fromCodePoint(text.codePointAt(index))` |
+| `includes(text, search)`, `starts_with(text, prefix)`, `ends_with(text, suffix)` | `text.includes(search)`, `text.startsWith(prefix)`, `text.endsWith(suffix)` |
+| `index_of(text, search)`, `last_index_of(text, search)` | [Search for the UTF-16 position](../packages/codegen-js/tests/programs/string-search.js) and map a missing result to `undefined` |
+| `upper_case(text)`, `trim_start(text)`, `repeat(text, n)` | `text.toUpperCase()`, `text.trimStart()`, `text.repeat(n)` |
 | `to_text` or a console argument on an enumeration | `["red", "green"][color]` or `{0: "pending", 1: "active", 9: "archived"}[status]` |
 | `to_text` on other scalars and scalar unions | `String(a)`, or `a` for a string. A possible `none` first gives `a ?? "none"` |
 | `to_text` or a console argument on an array | `` `[${items.join(", ")}]` `` for integers, `` `[${names.map(item => $quote(item)).join(", ")}]` `` for strings |
@@ -550,7 +559,8 @@ Decided by Fable on 2026-12-20.
 
 Decided by Fable on 2026-12-20.
 
-- **Use JavaScript values directly.** A number, Boolean or string uses `typeof`. The value `undefined` identifies `None`. A tuple and an object both have type `"object"`, so when both occur, `Array.isArray(value)` selects the tuple. Its negation selects the object if those are the only alternatives. With scalars too the object test is `typeof value === "object" && !Array.isArray(value)`.
+- **Use JavaScript values directly.** The `typeof` tests distinguish numbers, bigints, Booleans and strings. The value `undefined` identifies `None`. Where object representations compete, the generator distinguishes typed byte arrays, ordinary arrays or tuples, and objects with or without a tag.
+- **Compare by domain.** Two [fixed integer kinds](../conformance/ir/level-1/integer-representations.ir) can denote the same mathematical value. Equality across their representations accounts for that case. In a [mixed numeric union](../conformance/ir/level-1/numeric-kinds.ir) containing distinct domains, strict equality distinguishes `3` from `3n`.
 - **Guard record operations by kind.** The [sharing rule](#record-sharing) still decides when to copy. Equality reads the accepting record's fields for each shared kind. A scalar uses strict equality, preserving the rules for NaN and both zeros.
 - **Use the selected value's text.** A scalar union without an enumeration gives `String(value)` in `to_text` or `${value}` in a template. A possible `none` gives `value ?? "none"`. Records use their usual templates. Inside a record, a string beside a number gives `typeof item === "string" ? $quote(item) : item`. Both consoles and `to_text` use the same branches.
 
@@ -573,7 +583,7 @@ Decided by Fable on 2026-12-20.
 
 - **Number full tags in lexical order across the program.** Function order has no effect. Every named union uses the [same layouts and tests](#33-statements-and-values), including inside a larger union.
 - **Keep the tag with the member.** A data step reads inline object fields or `.value`. A whole inline object leaves the member through a fresh literal that lists the fields. Copies and equality use the record rules for each shared tag.
-- **Print the tag and the held data** by the [IR rules](intermediate-representation.md#tagged-types). The generated text uses the name even though the stored tag is a number.
+- **Print according to the [IR tag](intermediate-representation.md#tagged-types).** A named member normally prints its name and any data. A transparent tag retains the same tests and equality but prints only its data. The rule applies to literal members and anonymous object alternatives. A shared path reads or writes the common field directly on an inline record.
 
 ### Errors
 
@@ -593,6 +603,7 @@ Decided by Fable on 2026-12-20.
 - **Use a JavaScript array.** The tuple literal and kind tests already give the right representation. Length and proven indices use the corresponding JavaScript operations directly.
 - **Share by the [record rule](#record-sharing).** An item assignment marks the root as changed. A copy spreads scalar items or maps the item copy over the array.
 - **Compare and print by item type.** The [translation](#33-statements-and-values) applies field equality after a length test and field printing before joining the items. In a callback, an item and its counterpart are places, so both operations can descend through further fields and indices.
+- **Only the active items are represented.** Dynamic, growing and inline arrays all use this layout. A bound on the initialized prefix or a constant capacity comes from the checked program.
 
 ### Array operations
 
@@ -600,6 +611,7 @@ Decided by Fable on 2026-12-20.
 
 - **Use the host methods directly.** The [translation table](#33-statements-and-values) needs no bounds checks or helpers. An empty array gives `undefined` on `pop`, the representation of `none`.
 - **The [sharing rule](#record-sharing) applies to every written place.** It covers the array itself, an inserted value and the items of a slice, including when a temporary folds into a copy.
+- **[Stable sorting](../packages/codegen-js/tests/programs/array-reordering.js)** compares values by order. The numeric comparator avoids subtraction of mixed integer representations. Equal signed zeros retain their order. NaNs follow all ordered values.
 
 An assignment in the IR evaluates its right side first. JavaScript resolves the destination first. When a removal and a nested destination share a root, a block holds the result until the removal has run. For example, `items[0].x = call array.take(items, 0)` writes to the item that just shifted into position zero.
 
@@ -611,3 +623,10 @@ Decided by Fable on 2026-12-20.
 - **The index is proven**, so a read writes no test, as an index into an array writes none.
 - **A read takes any expression**, and `.length` too: one node of the tree, `Expression::At`, holds the text and the index as operands, so the order of evaluation and the folds are those of every other operation, and a temporary folds into the text, `(first + second)[1]`.
 - **No helper for the output.** Bun and Node write U+FFFD for a lone surrogate on both consoles and in the `error:` line, as the [IR](intermediate-representation.md#32-output) asks.
+- **[Text methods](../packages/codegen-js/tests/programs/text-operations.js)** use the host string operations. A replacement keeps dollar signs literal, including a computed replacement evaluated once. An empty separator splits by code unit. `Intl.Segmenter("und")` gives extended grapheme clusters. Code point iteration and the length of the UTF-8 encoding use separate operations.
+
+### Byte sequences
+
+[Byte values](../packages/codegen-js/tests/programs/bytes.js) use `Uint8Array`. A slice owns its bytes. The ordinary sharing analysis permits sharing a read until a copy is needed to preserve independence. The equality helper compares length and content. Output lists decimal byte values in brackets.
+
+[UTF-8 helpers](../packages/codegen-js/tests/programs/utf8.js) reuse `TextEncoder` and `TextDecoder`. Both decoding modes set `ignoreBOM` to retain an initial U+FEFF. A failed strict decode locates the start of the first invalid subsequence for the checked error branch. Lossy decoding returns a string directly.

@@ -1,0 +1,15 @@
+let item = "  text  "
+let good: Boolean = item.isWellFormed()
+let size: Integer<min = 0> = item.utf8Length()
+let units: Array<String> = item.split("")
+let letters: Array<String> = item.characters()
+let points: Array<UInt32> = item.codePoints()
+let badRepeat = item.repeat(-1) -- error: E-NUM-6
+let missingPad = item.padEnd() -- error: FN024
+let filler = item.padStart(1, 2) -- error: E-TYPE-1
+let extra = item.trim(true) -- error: FN025
+let search = item.replace(0, "") -- error: E-TYPE-1
+let missing = item.replaceAll("") -- error: FN024
+let wrong = [1, 2].join(",") -- error: E-TYPE-1
+let invalid = item.split(false) -- error: E-TYPE-1
+let another = item.characters("fr") -- error: FN025

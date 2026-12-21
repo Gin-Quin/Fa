@@ -1,0 +1,5 @@
+console.log("begin")
+console.log("Fa".repeat(Integer.jsMaxSafeInteger))
+-- prints: begin
+-- exit: 101
+-- stderr: stop: out of memory

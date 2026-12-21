@@ -845,6 +845,10 @@ impl Builder<'_> {
 				self.in_array(array, receiver, item, expression.value_type)
 			}
 			Slice(operands) => self.slice(operands),
+			Transform(operation, operands) => Value::Transform(
+				string_operation(*operation),
+				self.operands(operands, false, Option::None),
+			),
 			ReadString {
 				text,
 				index,
@@ -1664,5 +1668,27 @@ fn binary(operator: BinaryOperator, left: Operand, right: Operand) -> Value {
 		left,
 		right,
 		overflow: Overflow::Impossible,
+	}
+}
+
+fn string_operation(operation: checked::StringOperation) -> fa_ir::StringOperation {
+	use checked::StringOperation::*;
+	match operation {
+		UpperCase => fa_ir::StringOperation::UpperCase,
+		LowerCase => fa_ir::StringOperation::LowerCase,
+		Trim => fa_ir::StringOperation::Trim,
+		TrimStart => fa_ir::StringOperation::TrimStart,
+		TrimEnd => fa_ir::StringOperation::TrimEnd,
+		Utf8Length => fa_ir::StringOperation::Utf8Length,
+		WellFormed => fa_ir::StringOperation::WellFormed,
+		CodePoints => fa_ir::StringOperation::CodePoints,
+		Characters => fa_ir::StringOperation::Characters,
+		Split => fa_ir::StringOperation::Split,
+		Join => fa_ir::StringOperation::Join,
+		Replace => fa_ir::StringOperation::Replace,
+		ReplaceAll => fa_ir::StringOperation::ReplaceAll,
+		Repeat => fa_ir::StringOperation::Repeat,
+		PadStart => fa_ir::StringOperation::PadStart,
+		PadEnd => fa_ir::StringOperation::PadEnd,
 	}
 }

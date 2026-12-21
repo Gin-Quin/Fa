@@ -956,6 +956,26 @@ pub enum StringRead {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StringOperation {
+	UpperCase,
+	LowerCase,
+	Trim,
+	TrimStart,
+	TrimEnd,
+	Utf8Length,
+	WellFormed,
+	CodePoints,
+	Characters,
+	Split,
+	Join,
+	Replace,
+	ReplaceAll,
+	Repeat,
+	PadStart,
+	PadEnd,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StringSearch {
 	Includes,
 	StartsWith,
@@ -1049,6 +1069,7 @@ pub enum ExpressionKind {
 	Capacity(Box<Expression>, u32),
 	/// The sequence and two ordered, half-open bounds in 0..=length.
 	Slice(Box<[Expression; 3]>),
+	Transform(StringOperation, Vec<Expression>),
 	/// A UTF-16 read at an index proven in bounds.
 	ReadString {
 		text: Box<Expression>,

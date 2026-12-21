@@ -1,0 +1,40 @@
+let pair = "😀"
+let high = pair[0]
+let low = pair[1]
+let separated = pair.replaceAll("", "-")
+console.log(separated == "-" + high + "-" + low + "-", separated.length, separated.isWellFormed())
+console.log(pair.replaceAll("", "") == pair, (pair + pair).replaceAll(low + high, "") == pair)
+console.log(pair.replace(high, "H") == "H" + low, pair.replace(low, "L") == high + "L")
+console.log("a-b-a".replace("-", "$&"), "aaa".replaceAll("aa", "x"), "".replaceAll("", "x"))
+-- prints: true 5 false
+-- prints: true true
+-- prints: true true
+-- prints: a$&b-a xa x
+
+function show = (part: String): String => {
+	console.log("read {part}")
+	part
+}
+console.log(show("abab").replaceAll(show("ab"), show("$&")))
+console.log("no".replace("match", show("$$")))
+-- prints: read abab
+-- prints: read ab
+-- prints: read $&
+-- prints: $&$&
+-- prints: read $$
+-- prints: no
+
+let units = ("a" + pair + "é").split("")
+for unit in units {
+	console.log(unit.length, unit.isWellFormed(), try unit.codeUnitAt(0))
+}
+-- prints: 1 true 97
+-- prints: 1 false 55357
+-- prints: 1 false 56832
+-- prints: 1 true 233
+console.log(units.join(""), (pair + pair).split(low).join(low) == pair + pair)
+console.log(",a,,".split(","), "".split(""), "".split(","), "a".split("abc"))
+console.log("abc::def::".split("::").join("/"))
+-- prints: a😀é true
+-- prints: ["", "a", "", ""] [] [""] ["a"]
+-- prints: abc/def/

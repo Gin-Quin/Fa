@@ -1,0 +1,7 @@
+function text = (value: String): String => value
+mutable original = "a"
+let result = original.replaceAll(do {
+	original = "ab"
+	"a"
+}, text("$&"))
+console.log(result, original.trim().padStart(5).split("b").join("/"))

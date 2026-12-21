@@ -1,0 +1,19 @@
+file "text_operations.fa"
+entry %entry
+
+function text(value: String): String {
+	return value
+}
+
+function %entry(): Void {
+	local original: String = "a"
+	local %0: String = original
+	original = "ab"
+	local %1: String = call text("$&")
+	local result: String = replace_all(%0, "a", %1)
+	local %2: String = trim(original)
+	local %3: String = pad_start(%2, 5, " ")
+	local %4: Array<String> = split(%3, "b")
+	local %5: String = join(%4, "/")
+	call console.log(result, %5)
+}

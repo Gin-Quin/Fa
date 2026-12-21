@@ -1,0 +1,32 @@
+console.log("łódź čeština".toUpperCase(), "ΣΑΣ".toLowerCase(), "ǅ".toUpperCase(), "ＡＢ".toLowerCase())
+console.log("straße ﬁx ŉ".toUpperCase())
+console.log("İstanbul".toLowerCase().length, "ΟΔΥΣΣΕΥΣ, Σ.".toLowerCase())
+console.log("𐐀𐐁".toLowerCase(), "ꞵ ǉ ա".toUpperCase())
+-- prints: ŁÓDŹ ČEŠTINA σας Ǆ ａｂ
+-- prints: STRASSE FIX ʼN
+-- prints: 9 οδυσσευς, σ.
+-- prints: 𐐨𐐩 Ꞵ Ǉ Ա
+
+let pair = "😀"
+let high = pair[0]
+let low = pair[1]
+let sample = "a" + high + "ß" + low
+console.log(sample.isWellFormed(), sample.utf8Length(), pair.utf8Length(), low.utf8Length())
+console.log(sample.toUpperCase() == "A" + high + "SS" + low)
+console.log(sample.codePoints(), sample.characters().join("") == sample)
+-- prints: false 9 4 3
+-- prints: true
+-- prints: [97, 55357, 223, 56832] true
+let text = "a\u{301}👨‍👩‍👧🇫🇷"
+let clusters: Array<String> = text.characters()
+let points: Array<UInt32> = text.codePoints()
+console.log(clusters, clusters.length, points.length)
+console.log("".characters(), "".codePoints(), "".isWellFormed())
+-- prints: ["á", "👨‍👩‍👧", "🇫🇷"] 3 9
+-- prints: [] [] true
+
+let padded = "\u{feff} \t\r\nα\u{2028}\u{a0}"
+console.log(padded.trim(), padded.trimStart().length, padded.trimEnd().length)
+console.log("\u{85}ok\u{200b}".trim().length, high.trim() == high)
+-- prints: α 3 6
+-- prints: 4 true

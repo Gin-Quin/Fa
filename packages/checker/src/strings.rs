@@ -3,10 +3,36 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, StringRead, StringSearch, Type};
+use crate::checked::{
+	ExpressionKind, Integer, IntegerBase, StringOperation, StringRead, StringSearch, Type,
+};
 use crate::intervals::Interval;
 use crate::scopes::Body;
 use crate::values::{Value, Wants};
+
+impl StringOperation {
+	pub fn named(receiver: Type, name: &str) -> Option<Self> {
+		Some(match (receiver, name) {
+			(Type::String, "toUpperCase") => Self::UpperCase,
+			(Type::String, "toLowerCase") => Self::LowerCase,
+			(Type::String, "trim") => Self::Trim,
+			(Type::String, "trimStart") => Self::TrimStart,
+			(Type::String, "trimEnd") => Self::TrimEnd,
+			(Type::String, "utf8Length") => Self::Utf8Length,
+			(Type::String, "isWellFormed") => Self::WellFormed,
+			(Type::String, "codePoints") => Self::CodePoints,
+			(Type::String, "characters") => Self::Characters,
+			(Type::String, "split") => Self::Split,
+			(Type::Array(_), "join") => Self::Join,
+			(Type::String, "replace") => Self::Replace,
+			(Type::String, "replaceAll") => Self::ReplaceAll,
+			(Type::String, "repeat") => Self::Repeat,
+			(Type::String, "padStart") => Self::PadStart,
+			(Type::String, "padEnd") => Self::PadEnd,
+			_ => return None,
+		})
+	}
+}
 
 impl StringSearch {
 	pub fn named(name: &str) -> Option<Self> {
@@ -36,6 +62,68 @@ impl Interval {
 }
 
 impl<'tree> Checker<'tree> {
+	pub fn transform_string(
+		&mut self,
+		body: &mut Body<'tree>,
+		mut receiver: Value,
+		operation: StringOperation,
+		name: &str,
+		arguments: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		use StringOperation::*;
+		let mut size = self.integer();
+		size.minimum = Integer::ZERO;
+		let pad = matches!(operation, PadStart | PadEnd);
+		let parameters: &[(&str, Type)] = match operation {
+			Replace | ReplaceAll => &[("search", Type::String), ("replacement", Type::String)],
+			Join | Split => &[("separator", Type::String)],
+			Repeat => &[("count", Type::Integer(size))],
+			PadStart | PadEnd if arguments.len() == 1 => {
+				&[("length", Type::Integer(self.integer()))]
+			}
+			PadStart | PadEnd => &[
+				("length", Type::Integer(self.integer())),
+				("filler", Type::String),
+			],
+			_ => &[],
+		};
+		if operation == Join
+			&& let Type::Array(id) = receiver.value_type()
+		{
+			let expected = self.types.array_with_capacity(Type::String, id.capacity);
+			receiver = self.typed(body, receiver, Wants::Type(expected), false)?;
+		}
+		let (values, effects) = self.arguments(body, arguments, parameters, None);
+		self.argument_count(
+			name,
+			span,
+			arguments,
+			parameters.iter().map(|(name, _)| *name),
+		)?;
+		let effects = receiver.effects.then(effects);
+		let mut operands = vec![receiver.expression];
+		operands.extend(values?.into_iter().map(|value| value.expression));
+		if !effects.completes {
+			return Some(Value::stopped_operands(operands, effects, span));
+		}
+		if pad && arguments.len() == 1 {
+			let space = Value::new(ExpressionKind::String(" ".to_string()), Type::String, span);
+			operands.push(space.expression);
+		}
+		let result = match operation {
+			Utf8Length => Type::Integer(size),
+			WellFormed => Type::Boolean,
+			Characters | Split => self.types.array(Type::String),
+			CodePoints => self
+				.types
+				.array(Type::Integer(IntegerBase::UInt32.whole(self.target))),
+			_ => Type::String,
+		};
+		let kind = ExpressionKind::Transform(operation, operands);
+		Some(Value::new(kind, result, span).with(None, effects))
+	}
+
 	pub fn search_string(
 		&mut self,
 		body: &mut Body<'tree>,

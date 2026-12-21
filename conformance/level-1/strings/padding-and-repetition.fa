@@ -1,0 +1,13 @@
+function repeated = (text: String, count: Integer<min = 0>): String => text.repeat(count)
+console.log(repeated("", 9007199254740991).length, repeated("😀", 0).length)
+console.log(repeated("é😀", 1), repeated("é😀", 2))
+-- prints: 0 0
+-- prints: é😀 é😀é😀
+console.log(42.toString().padStart(6, "0"), "42:84".padEnd(8, "."), "42".padStart(5, "é"))
+console.log("x".padStart(3) == "  x", "x".padEnd(3) == "x  ")
+console.log("x".padStart(-1), "x".padEnd(5, ""), "abc".padEnd(2, "z"))
+console.log("x".padEnd(2, "😀").isWellFormed(), "abc".padStart(6, "xy"))
+-- prints: 000042 42:84... ééé42
+-- prints: true true
+-- prints: x x abc
+-- prints: false xyxabc

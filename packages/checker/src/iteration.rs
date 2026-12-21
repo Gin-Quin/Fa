@@ -173,7 +173,7 @@ impl<'tree> Checker<'tree> {
 			end: end.as_ref().map(Value::side),
 			range: Box::new(Range::Direct {
 				start: start.expression,
-				end: end.map(|end| end.expression),
+				end: end.map(|end| Box::new(end.expression)),
 				inclusive,
 				span,
 			}),

@@ -808,7 +808,7 @@ pub enum Statement {
 pub enum Range {
 	Direct {
 		start: Expression,
-		end: Option<Expression>,
+		end: Option<Box<Expression>>,
 		inclusive: bool,
 		span: SourceSpan,
 	},

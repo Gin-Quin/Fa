@@ -1,0 +1,21 @@
+function first = (text: String): String where text.length > 0 => text[0]
+function end = (text: String): Integer where text.length >= 2 => text.codeUnitAt(-2)
+let pair = "😀"
+let half = pair[-1]
+console.log(first(pair), end(pair), half[0])
+console.log(pair[2]) -- error: CL060
+console.log(pair.codeUnitAt(-3)) -- error: CL060
+console.log(half[1]) -- error: CL060
+console.log(""[0]) -- error: CL060
+mutable text = "ab"
+text = ""
+console.log(text[0]) -- error: CL060
+console.log(pair[true]) -- error: E-TYPE-1
+console.log(pair.codeUnitAt("a")) -- error: E-TYPE-1
+console.log(pair.get(false)) -- error: E-TYPE-1
+console.log(pair.get()) -- error: FN024
+console.log(pair.codeUnitAt(0, 1)) -- error: FN025
+function inspect = (line: String, index: Integer) => {
+	console.log(line[index]) -- error: E-ERR-3
+	console.log(line.codeUnitAt(index)) -- error: E-ERR-3
+}

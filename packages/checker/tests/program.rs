@@ -804,3 +804,14 @@ let b: Array<Int64> = a",
 		}
 	}
 }
+
+#[test]
+fn an_unproven_string_index_names_the_method_and_points_to_the_index() {
+	let (text, message) =
+		pointed_text("function unit = (line: String, index: Integer) => line.codeUnitAt(index)");
+	assert_eq!(text, "index");
+	assert!(
+		message.contains("`codeUnitAt`") && message.contains("`IndexError`"),
+		"{message}"
+	);
+}

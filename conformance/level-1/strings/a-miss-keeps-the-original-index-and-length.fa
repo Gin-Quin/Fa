@@ -1,0 +1,27 @@
+function read = (text: String, index: Integer): String throws IndexError => try text[index]
+function code = (text: String, index: Integer): Integer throws IndexError => try text.codeUnitAt(index)
+function show = (text: String, index: Integer) => {
+	let value = read(text, index) catch bad => {
+		console.log(bad)
+		"missing"
+	}
+	let unit = code(text, index) catch bad => {
+		console.log(bad)
+		-1
+	}
+	console.log(value, unit, text.get(index))
+}
+show("é😀", -3)
+show("é😀", -4)
+show("é😀", 3)
+show("", 0)
+-- prints: é 233 é
+-- prints: IndexError { index = -4, length = 3 }
+-- prints: IndexError { index = -4, length = 3 }
+-- prints: missing -1 none
+-- prints: IndexError { index = 3, length = 3 }
+-- prints: IndexError { index = 3, length = 3 }
+-- prints: missing -1 none
+-- prints: IndexError { index = 0, length = 0 }
+-- prints: IndexError { index = 0, length = 0 }
+-- prints: missing -1 none

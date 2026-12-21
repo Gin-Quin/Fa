@@ -950,6 +950,33 @@ fn arithmetic_operator(operator: CompoundOperator) -> ArithmeticOperator {
 	}
 }
 
+const IMMUTABLE_TEXT: &str = "A string is immutable: assign a new string instead";
+
+/// A string field or array item can be replaced, but its code units cannot.
+/// Reject the write before checking the bounds of a read that cannot happen.
+fn assignment_read<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	target: usize,
+) -> Option<Value> {
+	let span = checker.span(target);
+	let View::Index {
+		target: sequence,
+		index,
+	} = syntax::view(checker.tree, target)
+	else {
+		return checker.operand(body, target, Wants::Operand);
+	};
+	checker.nested(span, 1, |checker| {
+		let value = checker.operand(body, sequence, Wants::Operand)?;
+		if checker.types.accepts(Type::String, value.value_type()) {
+			checker.error(codes::NOT_MUTABLE, IMMUTABLE_TEXT, span);
+			return None;
+		}
+		checker.item_of(body, value, index, span)
+	})
+}
+
 /// The place that an assignment changes: a `mutable` local, or a field or item below one, since
 /// immutability is deep. An update assigns fields of its target. A local without type is
 /// silent.
@@ -1001,6 +1028,11 @@ fn assigned_place<'tree>(
 	};
 	let state = body.local(local)?;
 	let value_type = state.value_type?;
+	let indexed = matches!(syntax::view(checker.tree, target), View::Index { .. });
+	if indexed && checker.types.accepts(Type::String, value_type) {
+		checker.error(codes::NOT_MUTABLE, IMMUTABLE_TEXT, span);
+		return None;
+	}
 	let (code, message) = match (state.kind, is_field) {
 		(LocalKind::Mutable, false) => {
 			return Some(AssignedPlace {
@@ -1016,7 +1048,7 @@ fn assigned_place<'tree>(
 				Type::Array(_) => body.facts.read(local)?.origin,
 				_ => None,
 			};
-			let mut read = checker.operand(body, target, Wants::Operand)?;
+			let mut read = assignment_read(checker, body, target)?;
 			if is_update {
 				read = checker.object_of(read, ".=")?.0;
 			}

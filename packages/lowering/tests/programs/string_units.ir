@@ -1,0 +1,15 @@
+file "string_units.fa"
+entry %entry
+
+function %entry(): Void {
+	local face: String = "😀"
+	local %0: Int53 = length(face)
+	local %1: Int53 = add(%0, -1)
+	local half: String = unit_at(face, %1)
+	local %2: Int53 = code_unit_at(half, 0)
+	local %3: Int53 = 0
+	local %4: String = unit_at(face, %3)
+	local %5: String = unit_at(face, 0)
+	local %6: Boolean = equal(%4, %5)
+	call console.log(%2, %6)
+}

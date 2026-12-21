@@ -107,11 +107,24 @@ impl<'tree> Checker<'tree> {
 		}
 		let receiver = self.receiver(body, receiver, span);
 		let member = syntax::view(self.tree, member);
-		if let (Some(Some(Receiver::Value(value))), View::Name(name)) = (&receiver, &member)
-			&& let Type::Array(id) = value.value_type()
-			&& self.text(*name) == "get"
-		{
-			return self.array_get(body, value.as_ref().clone(), id, arguments, span);
+		if let (Some(Some(Receiver::Value(value))), View::Name(name)) = (&receiver, &member) {
+			match (value.value_type(), self.text(*name)) {
+				(Type::Array(id), "get") => {
+					return self.array_get(body, value.as_ref().clone(), id, arguments, span);
+				}
+				(Type::String, name @ ("get" | "codeUnitAt")) => {
+					self.argument_count(name, span, arguments, ["index"].into_iter())?;
+					let operation = (name != "get").then_some(name);
+					return self.string_item(
+						body,
+						value.as_ref().clone(),
+						arguments[0],
+						operation,
+						span,
+					);
+				}
+				_ => {}
+			}
 		}
 		// The arguments are checked for their own errors, even when the method is refused.
 		self.arguments(body, arguments, &[], None);

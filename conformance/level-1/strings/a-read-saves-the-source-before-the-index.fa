@@ -1,0 +1,33 @@
+mutable text = "Fa"
+console.log(text[do {
+	text = ""
+	-1
+}])
+text = "Fa"
+console.log(text.codeUnitAt(do {
+	text = "Go"
+	0
+}))
+console.log(text.get(do {
+	text = "Hello"
+	-2
+}), text)
+function source = (): String => {
+	console.log("text")
+	"test"
+}
+function offset = (): Integer => {
+	console.log("index")
+	-2
+}
+console.log(source().get(offset()))
+console.log(source()[offset()] catch bad => "missing")
+-- prints: a
+-- prints: 70
+-- prints: G Hello
+-- prints: text
+-- prints: index
+-- prints: s
+-- prints: text
+-- prints: index
+-- prints: s

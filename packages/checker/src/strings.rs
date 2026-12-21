@@ -5,7 +5,8 @@ use fa_parser::SourceSpan;
 use crate::check::Checker;
 use crate::checked::{ExpressionKind, StringRead, Type};
 use crate::intervals::Interval;
-use crate::values::Value;
+use crate::scopes::Body;
+use crate::values::{Value, Wants};
 
 impl Interval {
 	pub fn units(text: &str) -> Self {
@@ -21,7 +22,31 @@ impl Interval {
 	}
 }
 
-impl Checker<'_> {
+impl<'tree> Checker<'tree> {
+	/// The brackets and both methods use the same normalized position.
+	pub fn string_item(
+		&mut self,
+		body: &mut Body<'tree>,
+		text: Value,
+		index: usize,
+		operation: Option<&str>,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let index = self.operand(body, index, Wants::Type(Type::Integer(self.integer())))?;
+		let read = match operation {
+			Some("codeUnitAt") => StringRead::CodeUnit,
+			_ => StringRead::Unit,
+		};
+		self.read_at(
+			body,
+			text,
+			index,
+			operation,
+			span,
+			|checker, text, position, span| checker.read_string(text, position, read, span),
+		)
+	}
+
 	/// The printed length of a string is its own length. Leave other
 	/// conversions to the engines.
 	pub fn printed_length(&self, value: &Value) -> Interval {

@@ -1,0 +1,11 @@
+mutable text = "Fa"
+text[0] = "x" -- error: E-DECL-3
+text[-1] += "x" -- error: E-DECL-3
+mutable names = ["Ana"]
+names[0][0] = "B" -- error: E-DECL-3
+text.length = 5 -- error: E-OBJ-11
+let fixed = "Fa"
+fixed[0] = "x" -- error: E-DECL-3
+function write = (value: String, index: Integer) => {
+	value[index] = "x" -- error: E-DECL-3
+}

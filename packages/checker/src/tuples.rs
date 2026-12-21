@@ -124,7 +124,7 @@ impl<'tree> Checker<'tree> {
 		self.item_of(body, value, index, span)
 	}
 
-	/// A tuple position or a proven array index.
+	/// A tuple position, an array item or a UTF-16 code unit.
 	pub fn item_of(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -135,10 +135,20 @@ impl<'tree> Checker<'tree> {
 		let value = self.present(value, "[…]")?;
 		let id = match value.value_type() {
 			Type::Array(id) => return self.array_item(body, value, id, index, span),
+			Type::String => {
+				if syntax::range(self.tree, index).is_some() {
+					self.later(later("a string slice", 1), span);
+					return None;
+				}
+				return self.string_item(body, value, index, Some("[]"), span);
+			}
 			Type::Object(id) if self.types.is_tuple(id) => id,
 			_ => {
 				self.later(
-					later("an index of a value that is not a tuple or array", 1),
+					later(
+						"an index of a value that is not a tuple, array or string",
+						1,
+					),
 					span,
 				);
 				return None;

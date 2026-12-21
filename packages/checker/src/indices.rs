@@ -192,18 +192,19 @@ impl<'tree> Checker<'tree> {
 
 	/// `get` and the string operations give values. Keep the receiver even when
 	/// evaluating the index reassigns it, and do not read an item on a miss.
+	/// A named operation throws on a miss. An optional read returns none.
 	pub fn read_at(
 		&mut self,
 		body: &mut Body<'tree>,
 		sequence: Value,
 		index: Value,
-		optional: bool,
+		operation: Option<&str>,
 		span: SourceSpan,
 		read: impl FnOnce(&Self, Value, Value, SourceSpan) -> Value,
 	) -> Option<Value> {
 		let length = self.length(sequence.clone(), sequence.span());
 		let bounds = Bounds::new(body, length.side(), index.side(), false);
-		if !optional && !bounds.needs_length(&index) {
+		if operation.is_some() && !bounds.needs_length(&index) {
 			return Some(read(self, sequence, index, span));
 		}
 		let source_span = sequence.span();
@@ -215,8 +216,9 @@ impl<'tree> Checker<'tree> {
 			|checker, body, local| {
 				let sequence = checker.local_value(body, local, source_span)?;
 				let length = checker.length(sequence.clone(), source_span);
-				if !optional {
-					let position = checker.checked_position(body, length, index, bounds, "[]")?;
+				if let Some(operation) = operation {
+					let position =
+						checker.checked_position(body, length, index, bounds, operation)?;
 					return Some(read(checker, sequence, position, span));
 				}
 				let index_span = index.span();

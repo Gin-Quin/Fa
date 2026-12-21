@@ -131,7 +131,7 @@ impl<'tree> Checker<'tree> {
 			body,
 			array,
 			index,
-			true,
+			None,
 			span,
 			|checker, array, position, span| {
 				Value::array_read(array, None, position, checker.types.item_type(id), span)

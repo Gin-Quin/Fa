@@ -1,0 +1,27 @@
+function inspect = (text: String, index: Integer) => {
+	if 0 <= index and index < text.length {
+		console.log(text[index], text.codeUnitAt(index))
+	}
+	for point, position in text {
+		assert text[position] == point[0]
+		console.log(position, text.codeUnitAt(position))
+	}
+}
+function maybe = (text: String?) => {
+	if text is not none {
+		console.log(text.get(-1))
+	}
+}
+function icon = (value: "😀" | "✳") => {
+	console.log(value.get(-1) == value[-1])
+}
+inspect("😀é", 2)
+maybe("yes")
+icon("😀")
+icon("✳")
+-- prints: é 233
+-- prints: 0 55357
+-- prints: 2 233
+-- prints: s
+-- prints: true
+-- prints: true

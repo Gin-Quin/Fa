@@ -1,0 +1,18 @@
+let text = "A😀B"
+let upper = text[1]
+let lower = text[-2]
+let code: UInt16 = lower.codeUnitAt(0)
+console.log(text[0], text[-1], text.codeUnitAt(-3), code)
+console.log(upper.length, lower.length, upper + lower == "😀")
+console.log(upper, lower, upper != lower)
+console.log(text.get(-1), text.get(4), text.get(-5), "".get(0))
+for point, index in lower + upper + lower + upper {
+	console.log(index, point.length, point, point.codeUnitAt(0))
+}
+-- prints: A B 55357 56832
+-- prints: 1 1 true
+-- prints: � � true
+-- prints: B none none none
+-- prints: 0 1 � 56832
+-- prints: 1 2 😀 55357
+-- prints: 3 1 � 55357

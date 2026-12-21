@@ -270,7 +270,7 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 | Construct | Rule |
 | --- | --- |
 | `Int8`, `Int16`, `Int32`, `Int64`, `Int128`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UInt128` | As the type of a value, a parameter or a result. |
-| `Integer<min = a, max = b>`, and the same on a sized type | `min` and `max` are integer literals, with or without a minus sign, each optional. The range is inside the range of the type it refines, and its minimum is not above its maximum. |
+| `Integer<min = a, max = b>`, and the same on a sized type | `min` and `max` are optional integer constants. The range is inside the range of the type it refines, and its minimum is not above its maximum. |
 | A value where an integer type is expected | Accepted when its interval (section 2.3) is inside the range of the type. A literal is accepted when its value is. |
 | Arithmetic where an integer type is expected | Its exact result is checked against that type: an interval inside the range has no check, one entirely outside is an error, any other is checked at run time. |
 | Arithmetic without an expected type | The result has the base type of its operands: the one whose range contains the others. The operands are the values of the whole expression, so `a + b + c` takes the base type of `a`, `b` and `c`. A literal operand adapts to the other operands and contributes its exact value; an expression made of literals only gives an `Integer`. |
@@ -278,7 +278,9 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 | Comparisons | Between any two integers, on their exact values. |
 | An `if` used as a value without an expected type | A literal branch adapts to the other branches. Overlapping ranges require one to contain the other ([section 5.20](#520-unions)). |
 
-**Still refused with `E-LEVEL-1`.** A computed bound and several integer methods. `type` aliases arrived with [section 5.18](#518-types-and-objects).
+**[Integer constants](../packages/checker/src/constants.rs).** Type bounds and inline array capacities accept integer literals, the integer properties `minValue`, `maxValue` and `Integer.jsMaxSafeInteger`, parentheses, unary minus and the operators `+`, `-`, `*`, `//`, `%%` and `**`. The checker reads only these forms. A local, call, branch or block remains a runtime expression even if its interval has just one value. A zero divisor, negative exponent or overflowing intermediate invalidates the constant.
+
+The calculation uses the same [arithmetic](../packages/checker/src/intervals.rs) and intermediate widths as a value expression. The final result must fit the declared base or the capacity limit. This gives [`JsInteger`](../conformance/level-1/integers/constant-bounds.fa) identical bounds on both targets while `Integer.minValue` and `Integer.maxValue` follow the target.
 
 **Conversions.** `Int8(value)` and the other integer types accept an integer with a proof that it fits. A partial overlap with the destination interval requires handling `ArithmeticError`. A disjoint interval produces `E-NUM-10`.
 

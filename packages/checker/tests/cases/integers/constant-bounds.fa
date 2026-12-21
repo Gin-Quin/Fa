@@ -1,0 +1,26 @@
+type JsInteger = Integer<min = -Integer.jsMaxSafeInteger, max = Integer.jsMaxSafeInteger>
+let js: JsInteger = Integer.jsMaxSafeInteger
+let small: Int8<min = Int8.minValue + 1, max = 2 ** 7 - 1> = -127
+let rounded: Integer<min = -7 // 3, max = -7 %% 3> = -3
+let wide: UInt128<max = UInt128.maxValue - 1> = 340282366920938463463374607431768211454
+let maximum: UInt128<max = 340282366920938463463374607431768211455> = UInt128.maxValue
+let low: Int128<min = Int128.minValue> = Int128.minValue
+let fixed: InlineArray<Integer, UInt8.maxValue %% 4> = [1, 2, 3]
+let wrong: Int8<max = UInt8.maxValue> = 0 -- error: E-NUM-13
+let reversed: Integer<min = 3 + 1, max = 6 // 2> = 0 -- error: E-NUM-13
+let outside: Integer<max = Integer.jsMaxSafeInteger + 1> = 0 -- error: E-NUM-19
+let float: Integer<max = Float.maxValue> = 0 -- error: E-NUM-13
+let division: Integer<max = 6 / 2> = 0 -- error: E-NUM-13
+let zero: Integer<max = 2 %% 0> = 0 -- error: E-NUM-13
+let negative: Integer<max = 2 ** -1> = 0 -- error: E-NUM-13
+let overflow: UInt128<max = 2 ** 128 - 1> = 0 -- error: E-NUM-13
+let narrow: Integer<max = 3 * 2> = 7 -- error: E-NUM-6
+let size = 2
+let dynamic: Integer<max = size> = 0 -- error: E-NUM-13
+function effect = (): Integer => {
+	console.log("effect")
+	1
+}
+let called: Integer<min = effect()> = 1 -- error: E-NUM-13
+let hidden: Integer<min = effect() * 0> = 1 -- error: E-NUM-13
+let fake: Integer<max = do { 2 }> = 0 -- error: E-NUM-13

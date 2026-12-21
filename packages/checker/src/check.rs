@@ -552,8 +552,8 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// `Base<min = a, max = b>`: each bound is an optional literal inside the range of the base,
-	/// and the minimum is not above the maximum.
+	/// `Base<min = a, max = b>`: each bound is an optional integer constant
+	/// inside the base range. The minimum cannot exceed the maximum.
 	fn ranged(
 		&mut self,
 		base: IntegerBase,
@@ -563,7 +563,7 @@ impl<'tree> Checker<'tree> {
 		let whole = base.whole(self.target);
 		let (mut minimum, mut maximum) = (None, None);
 		for &index in arguments {
-			let argument = syntax::named_argument(self.tree, index);
+			let argument = syntax::supplied_argument(self.tree, index);
 			let argument_span = self.span(index);
 			let bound = match argument.map(|(name, _)| self.text(name)) {
 				Some("min") if minimum.is_none() => &mut minimum,
@@ -577,22 +577,28 @@ impl<'tree> Checker<'tree> {
 					return None;
 				}
 			};
-			let Some((_, Some(literal))) = argument else {
-				self.later(later("a bound that is not a literal", 2), argument_span);
+			let (_, expression) = argument?;
+			let Some(value) = self.constant_integer(expression, base) else {
+				self.error(
+					codes::INVALID_RANGE,
+					"An integer bound must be a constant integer",
+					self.span(expression),
+				);
 				return None;
 			};
-			let value = Some(crate::expressions::signed(literal));
-			*bound = value.filter(|value| (whole.minimum..=whole.maximum).contains(value));
+			*bound = (whole.minimum..=whole.maximum)
+				.contains(&value)
+				.then_some(value);
 			if bound.is_none() {
 				// only `Integer` has other bounds on JavaScript
-				let (code, host) = match (base, literal.to_i64()) {
-					(IntegerBase::Integer, Some(_)) => {
+				let (code, host) = match (base, i64::try_from(value)) {
+					(IntegerBase::Integer, Ok(_)) => {
 						(codes::OUTSIDE_JAVASCRIPT_BOUNDS, " on JavaScript")
 					}
 					_ => (codes::INVALID_RANGE, ""),
 				};
 				let message = format!(
-					"{literal} is outside the range of `{}`, which holds {} to {}{host}",
+					"{value} is outside the range of `{}`, which holds {} to {}{host}",
 					base.name(),
 					whole.minimum,
 					whole.maximum

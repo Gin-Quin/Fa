@@ -41,6 +41,23 @@ fn bases(expression: &Expression, found: &mut Vec<IntegerBase>) {
 	}
 }
 
+impl IntegerBase {
+	/// The computation type of an intermediate result. A wide destination
+	/// contributes its width even when every operand is a literal.
+	pub(crate) fn intermediate(operands: &[Self], hint: Option<Self>) -> Self {
+		let has = |base| operands.contains(&base) || hint == Some(base);
+		if has(Self::UInt128) {
+			Self::UInt128
+		} else if has(Self::Int128) || has(Self::UInt64) {
+			Self::Int128
+		} else if has(Self::Int64) {
+			Self::Int64
+		} else {
+			Self::Integer
+		}
+	}
+}
+
 impl ArithmeticOperator {
 	fn symbol(self) -> &'static str {
 		match self {
@@ -241,16 +258,7 @@ impl<'tree> Checker<'tree> {
 			wants,
 			Wants::Operand | Wants::NumericOperand(_) | Wants::Discard
 		) {
-			let has = |base| found.contains(&base) || self.wide_hint(wants) == Some(base);
-			let base = if has(IntegerBase::UInt128) {
-				IntegerBase::UInt128
-			} else if has(IntegerBase::Int128) || has(IntegerBase::UInt64) {
-				IntegerBase::Int128
-			} else if has(IntegerBase::Int64) {
-				IntegerBase::Int64
-			} else {
-				IntegerBase::Integer
-			};
+			let base = IntegerBase::intermediate(&found, self.wide_hint(wants));
 			return Some(base.whole(self.target));
 		}
 		// On native targets `Int64` and `Integer` have equal ranges. An explicit

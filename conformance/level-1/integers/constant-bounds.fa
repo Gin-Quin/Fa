@@ -1,0 +1,10 @@
+type JsInteger = Integer<min = -Integer.jsMaxSafeInteger, max = Integer.jsMaxSafeInteger>
+function js = (value: JsInteger): JsInteger => value
+console.log(js(-Integer.jsMaxSafeInteger), js(Integer.jsMaxSafeInteger))
+-- prints: -9007199254740991 9007199254740991
+type ByteRange = UInt8<max = 2 ** 8 - 1>
+let byte: ByteRange = 255
+let wide: UInt128<min = UInt128.maxValue - 1> = UInt128.maxValue
+let bounded: InlineArray<String, UInt8.maxValue %% 4> = ["one"]
+console.log(byte, wide, bounded.capacity)
+-- prints: 255 340282366920938463463374607431768211455 3

@@ -1,4 +1,3 @@
-let computed: Integer<min = -Integer.jsMaxSafeInteger> = 1 -- error: E-LEVEL-1
 let converted = Int8(300) -- error: E-NUM-10
 let small: Int8 = 5
 let wrapped: Int8 = small.wrappingAdd(1)

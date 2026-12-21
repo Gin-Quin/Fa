@@ -873,3 +873,22 @@ let checked: Int16 = try x.checkedSub(255)",
 	assert!(left.value_type.may_be_none());
 	assert!(matches!(&right.kind, ExpressionKind::Throw(_)));
 }
+
+#[test]
+fn constant_integer_bounds_follow_the_target() {
+	let source = "let x: Integer<min = Integer.minValue + 1, max = Integer.maxValue - 1> = 0";
+	for target in [Target::JavaScript, Target::Native] {
+		let checked = program_for(source, target);
+		let Type::Integer(actual) = checked.entry.locals[0].value_type else {
+			panic!()
+		};
+		let (minimum, maximum) = target.integer_bounds();
+		assert_eq!(actual.range(), ((minimum + 1).into(), (maximum - 1).into()));
+	}
+	let narrow = "let x: Integer<max = Integer.jsMaxSafeInteger + 1> = 0";
+	program_for(narrow, Target::Native);
+	assert_eq!(
+		check(&fa_parser::parse(narrow), Target::JavaScript).diagnostics[0].code,
+		Some("E-NUM-19")
+	);
+}

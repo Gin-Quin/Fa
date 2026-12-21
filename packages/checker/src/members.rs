@@ -74,6 +74,29 @@ impl<'tree> Checker<'tree> {
 		conversion_type(text, self.target)
 	}
 
+	/// A constant expression can read only a named property of a prelude type.
+	/// A local cannot shadow one of these names at this language level.
+	pub fn integer_property(
+		&self,
+		receiver: usize,
+		field: usize,
+	) -> Option<(IntegerBase, Integer)> {
+		let View::Name(name) = syntax::view(self.tree, receiver) else {
+			return None;
+		};
+		let View::Name(field) = syntax::view(self.tree, field) else {
+			return None;
+		};
+		let ty = conversion_type(self.text(name), self.target)?;
+		let Type::Integer(integer) = ty else {
+			return None;
+		};
+		let BuiltinMember::Integer(value) = member_of(ty, true, self.text(field))? else {
+			return None;
+		};
+		Some((integer.base, value))
+	}
+
 	/// A contract can use the same integer constants as executable code.
 	pub fn integer_constant(&self, body: &Body, index: usize, name: &str) -> bool {
 		self.builtin_type(body, index).is_some_and(|receiver| {

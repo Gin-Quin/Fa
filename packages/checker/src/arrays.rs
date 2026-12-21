@@ -3,12 +3,11 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ArithmeticOperator, ArrayId, ExpressionKind, Integer, LocalId, Type};
+use crate::checked::{ArrayId, ExpressionKind, IntegerBase, LocalId, Type};
 use crate::codes;
 use crate::indices::Bounds;
-use crate::intervals::{self, Interval};
+use crate::intervals::Interval;
 use crate::scopes::Body;
-use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants, Way};
 
 impl<'tree> Checker<'tree> {
@@ -23,7 +22,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let item = self.written_type(*item, false)?;
 		let Some(capacity) = self
-			.constant_integer(*bound)
+			.constant_integer(*bound, IntegerBase::Integer)
 			.and_then(|value| u32::try_from(value).ok())
 		else {
 			self.error(
@@ -34,39 +33,6 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		Some(self.types.array_with_capacity(item, Some(capacity)))
-	}
-
-	/// Closed integer expressions use the same arithmetic and target bounds
-	/// as ordinary expressions. No call or local is evaluated while forming a type.
-	fn constant_integer(&mut self, index: usize) -> Option<Integer> {
-		self.nested(self.span(index), 1, |checker| {
-			let range = Interval::of(checker.integer());
-			let value = match syntax::view(checker.tree, index) {
-				View::Integer(literal) => crate::expressions::signed(literal),
-				View::Negate(inner) => -checker.constant_integer(inner)?,
-				View::Arithmetic { operator, operands } => {
-					use ArithmeticOperator::*;
-					let (first, rest) = operands.split_first()?;
-					let mut result = Interval::exact(checker.constant_integer(*first)?);
-					for &operand in rest {
-						let right = checker.constant_integer(operand)?;
-						match operator {
-							Divide => return None,
-							FloorDivide | FloorRemainder if right == 0 => return None,
-							Power if right < 0 => return None,
-							_ => {}
-						}
-						result = intervals::arithmetic(operator, result, Interval::exact(right));
-						if !range.contains(result) || result.minimum != result.maximum {
-							return None;
-						}
-					}
-					result.minimum
-				}
-				_ => return None,
-			};
-			range.contains(Interval::exact(value)).then_some(value)
-		})
 	}
 
 	/// Each item goes into the expected item type. Without one the items join like branches.

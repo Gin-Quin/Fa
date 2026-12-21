@@ -1280,7 +1280,7 @@ A string loop holds the original text once, even when the body assigns another s
 
 For a plain string, `role is in ["admin", "owner"]` gives a position with an extra alternative for every other string. The condition places the position below that last alternative. A later read sees the literal union when the facts exclude that alternative and the local still names the tested value. This follows the ordinary rules for a saved condition, `not`, a join and a write. A variable array gives no set of literals.
 
-**Search.** Both arrays and strings use `length == 0` for `isEmpty()`, so a branch that rules out emptiness can read the first item. The methods `array.includes(item)` and `array.indexOf(item)` evaluate the receiver before the item. The [same loop](../packages/lowering/src/ranges.rs) as `is in` compares each element by ordinary equality, including nested values and NaN. The first match gives `true` or its index. Exhausting the array gives `false` or `none`.
+**Search.** Both arrays and strings use `length == 0` for `isEmpty()`, so a branch that rules out emptiness can read the first item. The methods `array.includes(item)` and `array.indexOf(item)` evaluate the receiver before the item. An implicit enumeration member or key set takes the element type as context. The [same loop](../packages/lowering/src/ranges.rs) as `is in` compares each element by ordinary equality, including nested values and NaN. The first match gives `true` or its index. Exhausting the array gives `false` or `none`.
 
 String search methods take a single string argument. `includes`, `startsWith` and `endsWith` give a Boolean. `indexOf` and `lastIndexOf` give an optional integer in the target representation. The [IR operations](intermediate-representation.md#25-values) search UTF-16 code units, including lone surrogates. The lowering saves the receiver before a search expression that may write it.
 
@@ -1388,6 +1388,11 @@ The documentation is [numbers](../documentation/values/numbers.md#constants) and
 | A fixed integer type | `round`, `floor`, `ceil`, `truncate` | An integer after a checked conversion |
 | An array or string | `length` | `Integer`, the length in the facts ([section 5.24](#524-arrays)) |
 | An array or string | `capacity`, `reserve(n)` | A nonnegative integer, or `Void` |
+| `Array`, `Array<T>`, `String` | `from(source)`, `from(source, capacity = n)` | A new array or string |
+| An array or string | `isEmpty()`, `includes(item)` | `Boolean` |
+| An array or string | `indexOf(item)` | `Integer?` |
+| A string | `startsWith(search)`, `endsWith(search)` | `Boolean` |
+| A string | `lastIndexOf(search)` | `Integer?` |
 | An array or string | `get(i)` | Optional item or optional string |
 | A string | `codeUnitAt(i)` | Integer from 0 to 65535 |
 | An array | `push`, `insert`, `delete`, `take`, `pop`, `clear` | `take` returns the item and `pop` an optional, the others return `Void` |

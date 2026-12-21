@@ -115,7 +115,14 @@ impl<'tree> Checker<'tree> {
 		name: &str,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let item = self.value(body, argument, Wants::Value)?;
+		// An implicit member or key set needs the element type. A computed
+		// operand keeps its own type for the ordinary comparison rule.
+		let expected = Wants::Type(self.types.item_type(id));
+		let wants = match syntax::view(self.tree, argument) {
+			syntax::View::ImplicitMember(_) => expected,
+			_ => self.key_set_wants(argument, expected, Wants::Value),
+		};
+		let item = self.value(body, argument, wants)?;
 		if !item.effects.completes {
 			return Some(item.after(array).at(span));
 		}

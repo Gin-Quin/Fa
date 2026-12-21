@@ -15,3 +15,11 @@ let fixed: InlineArray<Integer, 4> = [2, 8]
 console.log(fixed.isEmpty(), fixed.includes(0), fixed.indexOf(8))
 -- prints: true 2 0
 -- prints: false false 1
+type Color = Enum { red, blue }
+let colors = [Color.red, Color.blue]
+type Permissions = Fields { read, write }
+let allowed = [Permissions.read]
+console.log(colors.includes(.blue), colors.indexOf(.red))
+console.log(allowed.indexOf({ read }), allowed.includes({ write }))
+-- prints: true 0
+-- prints: 0 false

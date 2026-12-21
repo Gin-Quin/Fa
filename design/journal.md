@@ -6,6 +6,20 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-21
 
+### Collections, direct calls and overflow policies
+
+**Checkpoint** `ccb66e231` · Rust formatting and Clippy passed · 802 tests passed · one parser stress test ignored
+
+| Commits | Integrated behavior |
+| --- | --- |
+| `744935e39`, `c41c04eca`, `a02516efb` | [String operations](checker.md#524-arrays) use UTF-16 indices, visit code points and preserve cut surrogate pairs. Array slices copy their initialized items. |
+| `4897af287`, `bcba59a0a` | Array methods update bounds on success. A write cannot invalidate an earlier selection. [A change inside an optional](../conformance/level-1/arrays/optional-changes.fa) preserves the union alternative. |
+| `cd636fbad`, `ccb66e231` | `is in` tests subsets of flags and looks for equal array elements. A literal list can narrow a string. |
+| `4b409662f`, `ec379aba7` | The [driver](driver.md) selects the overflow policy. Explicit float conversions check the destination after rounding. |
+| `81767b5ef` | [Direct calls](../conformance/level-1/calls/order.fa) evaluate named arguments in source order, then defaults and preconditions. |
+
+The full run exposed a nonterminating check of a legacy program that changes an optional array. The checker had recorded a length as a union position. The run above includes the correction and regression case.
+
 ### Signed indices and optional reads
 
 `ee4e0f1f4` adds [checked indices](checker.md#524-arrays) to reads and assignments. A failed write of `grid[i][j]` stops before its right operand. The original signed index and the length reach the handler. A [receiver changed by the index](../conformance/level-1/arrays/receiver-before-index.fa) retains its old contents for the read. A known miss through `get` revealed a constant `none` entering the present branch of `??`. Lowering now emits the fallback directly in that case.

@@ -1,0 +1,12 @@
+let source = [42]
+let mixed = Array<Integer | String>.from(source)
+let optional = Array<Integer?>.from(source)
+console.log(mixed, optional, mixed[0], optional[0])
+-- prints: [42] [42] 42 42
+let single: Array<Float32> = [0.1]
+let double = Array<Float>.from(single)
+console.log(single, double)
+-- prints: [0.1] [0.10000000149011612]
+let narrow: Array<{ name: String }> = Array.from([{ name = "Ada" }]) -- warning: WCL001
+console.log(narrow)
+-- prints: [{ name = "Ada" }]

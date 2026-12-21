@@ -548,8 +548,12 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		callee: usize,
 		arguments: &'tree [usize],
+		wants: Wants,
 	) -> Option<Value> {
 		let span = self.span(index);
+		if let Some(constructor) = self.collection_constructor(body, callee) {
+			return self.construct_collection(body, constructor, arguments, span, wants);
+		}
 		if let View::Access([first, _]) = syntax::view(self.tree, callee)
 			&& self.type_qualifier(body, *first).is_some()
 		{

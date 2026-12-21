@@ -1,0 +1,15 @@
+let actual: Array<Integer> = Array.from([1, 2]) -- warning: WCL001
+let empty: Array<Float> = Array.from([]) -- warning: WCL001
+let explicit: Array<Integer> = Array<Integer>.from([])
+let hinted: Array<Float> = Array.from([1, 2], capacity = 10)
+let original = [1]
+let copied: Array<Integer> = Array.from(original)
+let wide = Array<Integer | String>.from(original)
+let unknown = Array<Float>.from(original) -- error: E-TYPE-1
+function first = (source: Array<Integer>): Integer => {
+	if source.length > 0 {
+		let fresh = Array.from(source, capacity = 0)
+		return fresh[0]
+	}
+	0
+}

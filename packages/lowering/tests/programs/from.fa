@@ -1,0 +1,8 @@
+mutable source = [1, 2]
+let copied = Array.from(source, capacity = do {
+	source.clear()
+	3
+})
+let typed = Array<Float>.from([1])
+let text = String.from("abc", capacity = 12)
+console.log(source, copied, typed, text)

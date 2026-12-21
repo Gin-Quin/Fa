@@ -1,0 +1,4 @@
+let wrong = Array.from(3) -- error: E-TYPE-1
+let wrongText = String.from(3) -- error: E-TYPE-1
+let wrongHint = Array<Integer>.from([], capacity = -1) -- error: E-NUM-6
+let extra = Array.from([1], size = 10) -- error: FN023

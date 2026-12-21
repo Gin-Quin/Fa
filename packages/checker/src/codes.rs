@@ -7,6 +7,8 @@ pub const DEPTH_LIMIT: &str = "E-LIMIT-1";
 
 /// An empty list literal without an expected array type.
 pub const EMPTY_ARRAY: &str = "CL001";
+/// A list literal already has the type of the array expected here.
+pub const NEEDLESS_FROM: &str = "WCL001";
 /// An index proven outside its array.
 pub const ARRAY_INDEX_OUTSIDE: &str = "CL060";
 /// An inline array needs a constant capacity in the range of UInt32.

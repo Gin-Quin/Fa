@@ -412,7 +412,7 @@ impl<'tree> Checker<'tree> {
 			} => self.membership(body, value, collection, negated, span),
 			View::Logic { operator, operands } => self.logic(body, operator, operands, span),
 			View::Fallback(operands) => self.fallback(body, operands, span, wants),
-			View::Call { callee, arguments } => self.call(body, index, callee, arguments),
+			View::Call { callee, arguments } => self.call(body, index, callee, arguments, wants),
 			View::Access(operands) => self.access(body, operands, span),
 			View::Object(members) => self.object_literal(body, None, members, span, wants),
 			View::TypedObject { type_name, members } => {

@@ -240,7 +240,7 @@ impl<'tree> Checker<'tree> {
 		Some(call)
 	}
 
-	fn bind_argument(
+	pub(crate) fn bind_argument(
 		&self,
 		body: &mut Body<'tree>,
 		expected: Type,

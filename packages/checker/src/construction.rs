@@ -1,0 +1,193 @@
+//! Copying an array or string evaluates the source before the storage hint.
+//! The active engines ignore the hint but still run its effects and propagate errors.
+
+use fa_parser::SourceSpan;
+
+use crate::check::Checker;
+use crate::checked::{Block, ExpressionKind, Integer, Statement, Type};
+use crate::codes;
+use crate::scopes::Body;
+use crate::syntax::{self, View};
+use crate::values::{Value, Wants};
+
+pub enum Constructor {
+	Array(Option<usize>),
+	String,
+}
+
+impl<'tree> Checker<'tree> {
+	pub fn collection_constructor(&self, body: &Body, callee: usize) -> Option<Constructor> {
+		let View::Access([receiver, member]) = syntax::view(self.tree, callee) else {
+			return None;
+		};
+		let View::Name(method) = syntax::view(self.tree, *member) else {
+			return None;
+		};
+		if self.text(method) != "from" {
+			return None;
+		}
+		let (name, written) = match syntax::generic_type(self.tree, *receiver) {
+			Some((name, _)) => (name, Some(*receiver)),
+			None => {
+				let View::Name(name) = syntax::view(self.tree, *receiver) else {
+					return None;
+				};
+				(name, None)
+			}
+		};
+		let name = self.text(name);
+		if body.lookup(name).is_some() {
+			return None;
+		}
+		match name {
+			"Array" => Some(Constructor::Array(written)),
+			"String" if written.is_none() => Some(Constructor::String),
+			_ => None,
+		}
+	}
+
+	/// A positional source and the single named option `capacity`.
+	fn construction_arguments(
+		&mut self,
+		arguments: &[usize],
+		span: SourceSpan,
+	) -> Option<(usize, Option<usize>)> {
+		let mut source = None;
+		let mut capacity = None;
+		for &index in arguments {
+			if let Some((name, value)) = syntax::supplied_argument(self.tree, index) {
+				if self.text(name) != "capacity" {
+					self.error(
+						codes::UNKNOWN_ARGUMENT,
+						"The only option of `from` is `capacity`",
+						name.span(),
+					);
+					return None;
+				}
+				if capacity.replace(value).is_some() {
+					self.error(
+						codes::ARGUMENT_GIVEN_TWICE,
+						"The capacity is already given",
+						name.span(),
+					);
+					return None;
+				}
+			} else if source.is_some() || capacity.is_some() {
+				self.error(
+					codes::TOO_MANY_ARGUMENTS,
+					"`from` takes one source and an optional `capacity = n`",
+					self.span(index),
+				);
+				return None;
+			} else {
+				source = Some(index);
+			}
+		}
+		let Some(source) = source else {
+			self.error(
+				codes::MISSING_ARGUMENT,
+				"Give `from` a source to copy",
+				span,
+			);
+			return None;
+		};
+		Some((source, capacity))
+	}
+
+	pub fn construct_collection(
+		&mut self,
+		body: &mut Body<'tree>,
+		constructor: Constructor,
+		arguments: &[usize],
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
+		let (index, capacity) = self.construction_arguments(arguments, span)?;
+		let (source, result) = match constructor {
+			Constructor::String => (
+				self.value(body, index, Wants::Type(Type::String))?,
+				Type::String,
+			),
+			Constructor::Array(written) => {
+				let literal = matches!(syntax::view(self.tree, index), View::List(_));
+				let expected = match (written, wants.value()) {
+					(Some(ty), _) => Some(self.written_type(ty, false)?),
+					(None, Wants::Type(ty))
+						if literal
+							&& let Some(id) = self.types.array_id(ty)
+							&& id.capacity.is_none() =>
+					{
+						if capacity.is_none() {
+							self.warning(
+								codes::NEEDLESS_FROM,
+								"The array type is already known here. Write the list literal without `Array.from`",
+								span,
+							);
+						}
+						Some(Type::Array(id))
+					}
+					_ => None,
+				};
+				self.array_source(body, index, expected, literal)?
+			}
+		};
+		if !source.effects.completes {
+			return Some(source.at(span));
+		}
+		let mut statements = Vec::new();
+		let mut effects = source.effects;
+		let saved = self.bind_argument(body, result, source, &mut statements)?;
+		if let Some(index) = capacity {
+			let mut size = self.integer();
+			size.minimum = Integer::ZERO;
+			let hint = self.value(body, index, Wants::Type(Type::Integer(size)))?;
+			effects = effects.then(hint.effects);
+			statements.push(Statement::Expression(hint.expression));
+			if !effects.completes {
+				return Some(Value::stopped(statements, effects, span));
+			}
+		}
+		let mut copy = self.local_value(body, saved, span)?;
+		copy.expression.kind = ExpressionKind::Do(Block {
+			statements,
+			result: Some(Box::new(copy.expression.clone())),
+		});
+		copy.effects = effects;
+		Some(copy)
+	}
+
+	fn array_source(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		expected: Option<Type>,
+		literal: bool,
+	) -> Option<(Value, Type)> {
+		let wants = expected
+			.filter(|_| literal)
+			.map_or(Wants::Value, Wants::Type);
+		let source = self.value(body, index, wants)?;
+		if !source.effects.completes {
+			return Some((source, Type::Never));
+		}
+		let Type::Array(id) = source.value_type() else {
+			self.error(
+				codes::TYPE_MISMATCH,
+				format!(
+					"Expected an array to copy, found {}",
+					self.describe(source.value_type())
+				),
+				source.span(),
+			);
+			return None;
+		};
+		let result = expected.unwrap_or_else(|| self.types.array(self.types.item_type(id)));
+		self.inferred_type(result, source.span())?;
+		// An inline array contributes only its initialized prefix, without the limit.
+		let target = self
+			.types
+			.array_with_capacity(self.types.array_item(result)?, id.capacity);
+		let source = self.typed(body, source, Wants::Type(target), false)?;
+		Some((source, result))
+	}
+}

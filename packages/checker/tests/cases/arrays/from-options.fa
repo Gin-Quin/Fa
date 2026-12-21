@@ -1,0 +1,14 @@
+let unknown = Array<Integer>.from([], size = 1) -- error: FN023
+let duplicated = Array.from([1], capacity = 1, capacity = 2) -- error: FN022
+let missing = Array.from() -- error: FN024
+let noSource = Array.from(capacity = 0) -- error: FN024
+let positional = Array.from([1], 10) -- error: FN025
+let wrongSource = Array.from("abc") -- error: E-TYPE-1
+let wrongItems = Array<String>.from([1]) -- error: E-TYPE-1
+let negative = Array.from([1], capacity = -1) -- error: E-NUM-6
+let empty = Array.from([]) -- error: CL001
+let wrongText = String.from(1) -- error: E-TYPE-1
+let unknownText = String.from("", size = 3) -- error: FN023
+let duplicateText = String.from("a", capacity = 1, capacity = 2) -- error: FN022
+let invalid = String.from("a", capacity = true) -- error: E-TYPE-1
+function dynamic = (n: Integer) => Array.from([3], capacity = n) -- error: E-NUM-14

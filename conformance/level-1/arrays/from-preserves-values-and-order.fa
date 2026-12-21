@@ -1,0 +1,21 @@
+mutable original = [{ name = "Ada" }, { name = "Bao" }]
+mutable users = Array.from(original, capacity = do {
+	original[0].name = "Dan"
+	original.push({ name = "Eva" })
+	1
+})
+console.log(users, users.length, users.capacity)
+-- prints: [{ name = "Ada" }, { name = "Bao" }] 2 2
+users[1].name = "Fox"
+console.log(original, users)
+-- prints: [{ name = "Dan" }, { name = "Bao" }, { name = "Eva" }] [{ name = "Ada" }, { name = "Fox" }]
+mutable numbers = Array<Float>.from([], capacity = 20)
+numbers.push(1.5)
+let more = Array<Float>.from([1, 2, 3])
+console.log(numbers, numbers.capacity, more[1], more)
+-- prints: [1.5] 1 2 [1, 2, 3]
+let fixed: InlineArray<Integer, 3> = [2, 4]
+mutable growing = Array.from(fixed)
+growing.push(6)
+console.log(fixed, growing)
+-- prints: [2, 4] [2, 4, 6]

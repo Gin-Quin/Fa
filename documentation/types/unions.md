@@ -294,88 +294,19 @@ function load = (): String throws ApiError => ...
 See [errors](/values/errors).
 
 :::implementation
-## Error identity in anonymous unions
+## Implementation details
 
-An `Errors` member keeps its tag beside an ordinary object. The analyzer uses
-`TypeStore::object_and_error` when normalizing unions, checking whether members
-are distinguishable, narrowing values and checking `when` coverage. The payload
-can still satisfy an object parameter. Passing or storing an error as that
-ordinary object projects its fields (`Analysis::coercion`). If the projected
-value later enters the union, it enters as the object. JavaScript forwards
-field access through a borrowed view and compile-time evaluation reads the
-member data.
+### Level 1
 
-## Common anonymous-union fields
+The [checker](../../design/checker.md#520-unions) flattens alternatives and records their positions. A local can narrow to one or more positions after a test. Disjoint integer intervals share a representation where possible. Literal strings use equality. Members of an enumeration retain the identity of their declaration.
 
-LLVM dispatches a common field access on the actual alternative's tag and uses
-that alternative's payload layout and field offset. Equal field representations
-merge their addresses, so reads and writable places keep the existing storage.
-Different field representations convert the selected value to the field's joined
-type. A borrowed unique field can use a stack box with its concrete tag.
-Chained fields continue from the merged result.
-When a unique common field moves out of a fresh union, the active branch
-takes the field, drops the other fields and releases the box. If an alternative
-has its own `destroy`, the checker requires the owner to stay whole.
-This also covers directory-entry fields produced by `@readDirectory`, whose
-literal names and paths distinguish their anonymous object types.
+[Object alternatives](../../packages/checker/src/object_unions.rs) can differ by required fields or by disjoint literal fields. Construction selects the matching shape before evaluating the fields. A shared field with the same type has one checked path through the eligible tags. When its types differ, a read selects the matching projection and joins the results. Writes must be valid for every possible destination.
 
-Anonymous alternatives use concrete types interned in the shared type store for
-their runtime tags. A local analyzed type and its substituted generic instance
-must retain the same identity; separately compiled units use the stable hash of
-that concrete identity.
+The [IR](../../design/intermediate-representation.md#tagged-types) gives nominal members stable tags. Object alternatives use transparent tags where the representation needs to distinguish multiple shapes. An internal tag is never part of the printed object. Literal members also print their data while retaining nominal identity for comparison. An error keeps its qualified name.
 
-A value enters an anonymous union as the item the analyzer sank it into
-(`Analysis::union_member`, recorded by `sink`: the item the value is, else the
-only item it fits): natively it is converted to that item's representation and
-boxed with that item's tag, or refused when no conversion leads there
-(`box_value`). For an adapter or a built-in callback, the signature supplies
-the member. An optional gives its member only on the present branch.
-When one anonymous union enters another, an object that fits a narrower
-member is projected by field name and given that member's tag. An optional
-union checks presence before reading the tag and passes through `none`.
-When all retained field types agree, a borrowing call can use a stack box.
-A moved data record transfers those fields, destroys omitted fields in drop
-order and releases only the old box. After a guard selects one object,
-`stored_projection` uses the analyzer's `CONSUMED` flag to distinguish a
-move into storage from a borrowed view of the same member. A borrowed
-optional union uses the same temporary box as a nonoptional union,
-including when the callee is a function value.
-A resource itself stays whole for `destroy`. The analyzer marks a
-`RESOURCE_PROJECTION` when storage takes only copyable data from it.
-The original owner keeps its lifetime. When another alternative must
-move whole, narrow the source first to separate the two operations.
-Both engines project retained fields in shape order before
-dropping omitted fields. Apply the same selection to union fields of
-projected objects. A borrowed field keeps its original owner through the
-call, including when a sibling field changes. Native task records hold a
-projected argument box but lack storage for a projected box nested inside
-a record. Store the converted record first when lending it across suspension
-or to a call that may return a borrowing task.
-Otherwise a tag names a representation class and survives the conversion: a literal, a ranged integer and a `Fields` are
-tagged as their base, an enumeration's member or subset as the enumeration
-(`tag_type`). `is` compares the tag, then, for an item narrower than its class
-(`Color.blue`, `Integer<min = 0, max = 10>`), tests the payload under that tag.
+The interpreter stores the tag and payload together. JavaScript uses a numeric tag and can put record fields directly beside it. Both engines test the selected alternative before using its payload. The [anonymous](../../conformance/level-1/unions/) and [named](../../conformance/level-1/named-unions/) programs cover nested stores, comparison, branch bindings and mutation.
 
-## Compact payloads of recursive unions
+### Later work
 
-A recursive union whose nodes live in a [root region](/advanced/memory-management#implementation-details) can store some member payloads inside the node, beside the member's identifier, instead of in a separate object (`src/lower/tree_payloads.rs`, `tree_strings.rs`, `tree_headers.rs`, `tree_edges.rs`). These members are immutable: the region proof refuses every mutation of a node, a capture, a reference and an escaping projection, so a missing proof keeps the ordinary representation. The shapes are:
-
-- **One `String` field** (`compact_string_payload`): the bytes follow the header, with their length and the ASCII flag.
-- **One `Array` field whose items are the same root** (`compact_array_payload`): the length, the capacity, then the child links. When the payload is stored in the node, its capacity is the array's length if the program never reads the capacity of that array type (the `capacity-unobserved` fact of the region proof, which a `capacity` read in any file removes) or if the payload is a copy; otherwise the original capacity is kept.
-- **One scalar field of at most 4 bytes and alignment** (`compact_scalar_payload`), with compact headers only.
-- **Direct fields of the same root**, possibly with scalar fields (`compact_edge_payload`), with compact headers only: see [links between nodes](#links-between-nodes).
-
-A payload that doesn't fit in the node's chunk stays outside the node. A long string keeps its ordinary `String` value (a heap block, or the permanent storage of a literal), with one cleanup record of the region that drops it (`register_external_text`). A long array becomes an ordinary region array (`fa_array_into_region`), keeping its capacity: its buffer is in a chunk of the region when it fits there, otherwise on the heap, released by a cleanup record registered once (`ARRAY_REGION_CLEANUP`). Constructing a member moves the source into the node; copying a node copies the payload into the destination's region, at its exact length.
-
-Reading a payload never exposes the node's layout. A `String` is rebuilt as a borrowed view of the node's bytes (`string_payload_value`, `fa_string_read_arena_view`): a view, never a static literal, so keeping it copies the bytes before the region can die. An `Array` stored in the node is rebuilt as an ordinary header in the reader's frame (`compact_payload_value`), never registered as an owner; an array outside the node is read through its region array header. Patterns, equality, formatting and JSON read the payload through the same functions (`member_payload_value`, `unbox_compact_data`).
-
-**Compact headers.** In a whole-module build with compressed links (64-bit Linux and the freestanding target), when the type store has fewer than 32,752 member identifiers and fewer than 32,768 types and at least one member has a compact payload, a compact payload starts with a 16-bit identifier whose bit 15 marks it (`store_compact_id`); every other identifier skips that bit (`unmarked_id` in `src/lower/objects.rs`), so the two forms are told apart. Without compact headers, the String and Array payloads keep a 64-bit identifier. A type test may load a single byte of the identifier when every member of that root has a distinct low byte (`byte_root_tags`). Per-unit builds and wasm keep 64-bit identifiers and pointer links, with compact String and Array payloads behind those identifiers; programs with tasks and C libraries have no root regions; every union outside a root region keeps its 64-bit identifier.
-
-### Links between nodes
-
-With compressed links, a link from a node to another node of the same region is 32 bits: the node's address divided by 8, the address being in the range reserved for every region of the process; 0 is an absent link, and a member without payload is coded by its index plus one, decoded to a constant node (`encode_union_link` and `decode_union_link` in `src/lower/tree_links.rs`). An array whose items are such a root stores these links as its items (`compressed_union_item`).
-
-A member whose fields are direct links to the same root, possibly with scalar fields (integers, Booleans, floating-point numbers, enumerations, percentages), stores them in the node after its header (`compact_edge_payload`, `edge_layout` in `src/lower/tree_edges.rs`); scalar fields keep their natural alignment. Reading the member rebuilds the ordinary payload object (`edge_payload_value`), and patterns, equality, formatting and JSON go through it. Copying such a node copies each child into the destination's region and links the copies (`freeze_edge_payload`).
-
-**16-bit links.** When every field is a link to the root, and the type store has fewer than 16,368 member identifiers and fewer than 16,384 types (`near_links`), a node may store 16-bit links instead: the signed difference between the child's address and the node's own, divided by 8 (`encode_near_link` and `decode_near_link` in `src/lower/tree_near.rs`), computed on integer addresses rather than by pointer arithmetic between separate nodes. The node uses this layout only when it is smaller after rounding to 8 bytes, and when every child is within 32,768 × 8 bytes before or 32,767 × 8 bytes after the node, and no child address could be read as the code of a member without payload (`arena_links_near` in the runtime). Otherwise the node uses the 32-bit layout, and bit 14 of its identifier records it, so both layouts coexist in one region; reading the node tests that bit. The allocation (`fa_arena_alloc_near`) reserves the 32-bit size first, so that the node's real address is known even after a new chunk, then gives the unused tail back to the same bump before any other allocation or code runs. Members with scalar fields keep the 32-bit layout: their relative links would save bytes but slow down the scalar reads.
+Recursive ownership needs explicit boundaries for copying, moving and dropping the active payload. A compact native layout can place selected payloads inline when the representation preserves identity, alignment and the cleanup state of every field. Links to other nodes must keep the owner's lifetime.
 :::

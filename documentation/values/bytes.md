@@ -112,22 +112,15 @@ The current `TcpStream` buffers still use `Array<Byte>`; their migration to `Byt
 :::implementation
 ## Implementation details
 
-The shared slice proof requires an inclusive end to name an existing byte and checks unproven bounds at runtime. The analyzer rejects whole-slice assignment before lowering, including through aliases and after `reuse`; assigning items and reseating references are separate operations. A contiguous copy loop over flat items can be lowered to one block copy. No replacement of a view's header may silently leave its owner unchanged.
+### Level 1
 
-### Native
+`Byte` names `UInt8`. [Byte sequences](../../packages/checker/src/bytes.rs) use array bounds proofs, signed indices, slices and iteration. Their fixed length and distinct IR type keep them separate from ordinary arrays, including in unions. `Bytes.from` and `toArray` copy the active contents. The [programs](../../conformance/level-1/bytes/) exercise both directions and mutation of a copy.
 
-- A `Bytes` has the layout of an `Array<Byte>` (see [arrays](/collections/arrays)), without spare capacity. A slice is a pointer and a length.
-- The native lowering keeps `Bytes` distinct from arrays, including in constants, optionals and unions. An owning value points to its block header; a borrowed value tags the address of a two-word descriptor (payload pointer and pointer-sized byte length) with its low bit. The descriptor is 16 bytes on 64-bit targets and 8 on wasm32. Borrowed calls preserve this tag; `use` and `reuse` snapshot the descriptor, while whole-place aliases retain the owner's place. Owning copies detach borrowed or read-only storage. Byte comparison and hashing always read raw bytes, even when they resemble a string's cut-surrogate edge form. Array traversal mechanics use a temporary stack header that borrows the same payload.
-- `Bytes.from(array)` and `toArray()` copy, or move the block when the source is not used afterwards.
-- `toUtf8()` and `String.fromUtf8` copy, or move the block of a heap string or of the `Bytes` when the source is not used afterwards. `String.fromUtf8` validates the bytes in one vectorized pass, which also computes the ASCII flag of the string. See [strings](/values/strings).
-- Large byte payloads reserve the existing String metadata prefix (32 bytes on 64-bit targets, 20 on wasm32); it is unread while the payload is Bytes. A dead heap String transfers this block to Bytes after releasing breadcrumbs and replacing any lone surrogate in place. Decoding a dead prefixed block validates first, then initializes the Unicode metadata before exposing the String. Small combined blocks keep their array layout and an even allocation extent; this padding never extends the logical byte range. They can become a String prefix in place (on wasm32, at most 96 bytes shift within the same allocation). Live inputs and incompatible array storage are copied. Conversion to an array moves an ordinary compatible block, otherwise builds an ordinary array allocation. Source evaluation and cleanup remain ordered, and an invalid consuming decode releases its input before raising `Utf8Error`.
-- Reading text (`File.readText`) reads the bytes into the block that becomes the string, then validates it: there is no second copy and no transcoding.
+The interpreter currently accounts for each byte as a cell in a copy-on-write aggregate. This can consume its memory budget sooner than packed storage. JavaScript uses a `Uint8Array`, copies with `slice()`, compares contents and prints the Fa list syntax.
 
-### JavaScript
+[Strict UTF-8 decoding](../../packages/lowering/tests/programs/utf8.ir) returns text or the index of the first invalid sequence. The checked failure path builds `Utf8Error` with that byte position. Lossy decoding replaces malformed subsequences with U+FFFD. Both paths preserve an initial byte order mark. JavaScript uses a shared encoder and separate strict and lossy decoders.
 
-- A `Bytes` is a `Uint8Array`. A copy is `slice()`, a slice declared with `use` is `subarray()` (a view of the same buffer).
-- `Bytes.from(array)` is `Uint8Array.from(array)`, `Bytes.filled(length)` is `new Uint8Array(length)`, followed by `fill(value)` when the value is not zero.
-- `==` is a helper that compares the lengths, then the bytes.
-- `toString()` is the helper that prints arrays, not `Uint8Array.prototype.toString` (which gives `104,105`).
-- `toUtf8()`, `String.fromUtf8` and `String.fromUtf8Lossy` use a shared `TextEncoder` and two shared `TextDecoder`s (see [strings](/values/strings)).
+### Later work
+
+A borrowed slice needs a live view of its owner. A native byte buffer needs only the live bytes. A conversion can reuse an allocation when ownership permits it and the destination has the required metadata and alignment.
 :::

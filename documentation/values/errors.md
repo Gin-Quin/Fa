@@ -281,18 +281,11 @@ function loadUser = (id: Integer): User throws ApiError => ... -- may fail, with
 :::implementation
 ## Implementation details
 
-### Native
+The [checker](../../design/checker.md#525-errors) computes the error members that can leave a body. `Error` covers the built-in errors and the error declarations in the checked file. A handler begins with the facts from all paths that can reach it. A rethrow after a partial match carries the remaining alternatives.
 
-- A function that `throws` returns its error through a separate return slot (a tagged result: the error tag and payload next to the return value), never by unwinding. `try` is a branch on the tag; `catch` is a branch to the handler.
-- A stop calls a runtime routine that prints the message and the source location to stderr, then exits with code 101, without unwinding or running destructors.
+The [IR](../../design/intermediate-representation.md#34-failures) distinguishes a failed call or a `throw` from a stop. Uncaught errors print their Fa representation on standard error and exit with status 1. A stop exits with status 101. A handler cannot recover a stop.
 
-- Every task promise has an error slot, null for a task that cannot fail, so widening its error type keeps its frame. A function value widened to a throwing type, or to a function type whose parameters or result have another representation (`String` returned as `String?`), uses an adapter holding a copy of the function: it converts the arguments and the result as any call and any return do. Given as an `async` function type, the adapter has an async entry too, which awaits the function.
+The interpreter propagates a tagged error to the nearest handler. JavaScript wraps each thrown Fa value in the same [failure constructor](../../design/javascript-output.md#36-failures). A generated handler rethrows anything outside that constructor. See the [failure programs](../../conformance/level-1/errors/).
 
-### JavaScript
-
-- A Fa error is thrown as a JavaScript exception: each member is a class extending a runtime `FaError` class, not `Error`, so a failure doesn't capture a stack (a debug build may). `try` is the default propagation of exceptions, and `catch` compiles to a JavaScript `try`/`catch` around the covered calls, which rethrows everything that is not a `FaError`: a `FaStop`, or a JavaScript exception thrown by foreign code.
-- An asynchronous program waits for detached tasks before reporting an uncaught Fa error. A stop skips that wait and the entry point’s module cleanup. The scheduler records a stop before queued tasks can run or resume. Test runners keep their own stop handling.
-- An error escaping the top level of a program prints `error: ` and its `toString()`, and exits with code 1.
-- A JavaScript `RangeError` for a call-stack overflow is converted into a stop by the entry point.
-- A stop throws a `FaStop` instance, which no compiled `catch` intercepts. The entry point catches it at the top, prints the message and the location, and exits with code 101 (`process.exit(101)` on server runtimes; on the web, the error is reported in the console and the program stops running).
+Level 3 adds cleanup on failure. Native code will need a separate result path for the error tag and payload. Task failures and cancellation come at level 5.
 :::

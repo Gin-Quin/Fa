@@ -181,5 +181,5 @@ Comparison is by UTF-16 code unit, as in JavaScript, not by locale. It is the or
 :::implementation
 ## Implementation details
 
-`replace` and `replaceAll` insert the replacement literally on every target, including compile-time evaluation. On JavaScript, emit a replacement literal without `$` as it is; double each `$` in a replacement literal that contains it. For a dynamic replacement, evaluate it once and pass a replacement function returning that value, so JavaScript never interprets replacement patterns. Preserve the evaluation order of the receiver, search and replacement.
+The [string checker](../../packages/checker/src/strings.rs) selects each operation and the types of its operands. The interpreter works on UTF-16 units. JavaScript uses string primitives and escapes dollar signs in replacement text to keep `replace` and `replaceAll` literal. Search positions count code units on both engines. See the [string programs](../../conformance/level-1/strings/).
 :::

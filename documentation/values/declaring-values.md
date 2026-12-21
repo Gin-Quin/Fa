@@ -416,27 +416,9 @@ do {
 :::implementation
 ## Implementation details
 
-The analyzer follows projections and the declared owner of a returned reference to check the source of a write or a `use`. It rejects a conditional source before lowering the assignment.
+The [checker](../../design/checker.md) resolves each name to its declaration and records which places are writable. Facts about a local can eliminate a check until a write invalidates them. A declaration whose initializer never completes does not introduce a live value.
 
-### Native
+[Lowering](../../design/lowering.md) evaluates each step of an assignment target before the right side. It saves the earlier value of an operand when a later expression could change it. An indexed write checks its index before evaluating the value. The interpreter uses copy-on-write aggregates and JavaScript uses the [sharing rule](../../design/javascript-output.md#record-sharing) to preserve independent values.
 
-- Stores obey the [ownership categories](/advanced/memory-management#copies-moves-unique-values-and-shared-handles). A move transfers inline fields or collection headers and ownership flags without deep copying. Explicit `copy` calls the existing specialized copy operation. Runtime collections with owning or uncertain uses start in suitable storage; fresh returns construct directly in their destination. The compiler never inserts a deep copy to rescue an escape from frame storage.
-- Borrowed parameters are pointers to caller storage (register scalars pass by value with the same semantics). Storing a borrowed collection requires explicit `copy`; resource parameters never become callee-owned. The Task-consuming ABI transfers its owner instead.
-
-- **Module-level `let` values with a known value are constants**: folded into the code that reads them, or stored once in read-only data, never reloaded in a loop (the analyzer gives their values, `Analysis::module_constants`). Other immutable module-level values are invariant loads.
-- A `use` alias is a pointer to its place. A slice is a pointer and a length.
-- A `mutable use` is a pointer variable; `reuse` stores a new pointer.
-
-### JavaScript
-
-- Moves are JavaScript assignments. Explicit `copy` uses the type's generated copy function or the structural helper, never `structuredClone`. Ordinary object stores preserve value semantics; primitives and strings use JavaScript value semantics. The ownership checker, rather than JavaScript object identity, decides which collection stores are legal.
-- A `use` alias of an owned field reads the field through its owner, including after a replacement. A relation field binds its current target. Other object and collection references use the JavaScript object itself.
-- A `use` alias of a primitive place has no JavaScript equivalent: the compiler evaluates the container and the key or index once, into locals, and rewrites each use of the alias into the place (`use score = player.score` then `score += 1` compiles to `player.score += 1`).
-- A `mutable use` of a primitive place is a pair of locals (container, key or index), which `reuse` reassigns.
-- Facts and inferred types don't exist at runtime: they only remove checks.
-- An assignment to an unproven index is `faIndexSet(items, index, value)` when the value has no effect (checking at the write can't be told apart then: `items[index] = index` in a loop stays one call); otherwise the index goes through `faNormalizeIndex` into a local before the value is computed.
-
-### Compile time
-
-- The steps of the target are evaluated into temporaries, then the place (without the last step of a map target) is read once, which checks every step, then the value is computed and written (`target_first` in `comptime/lower.rs`).
+Level 2 adds module initialization and lookup across files. Level 3 needs owner paths for moves, explicit copies, `use` and `reuse`. See [the target evaluation decision](../../design/decisions.md#evaluate-the-target-before-the-value).
 :::

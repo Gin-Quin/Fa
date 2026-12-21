@@ -476,13 +476,7 @@ let grade = when score is {
 :::implementation
 ## Implementation details
 
-A literal or `static` pattern is checked to a literal type (a `Float32` literal rounded to `Float32`). `fa_analyzer::lower::when::type_literal` gives the literal of such a type: the shared decision list of a `when` turns the pattern into an `Equals` test, and every engine's type test (`is`, alternatives) starts with it; each engine lowers the comparison with its own `==` (compile time: `value::equals`; JavaScript: `===`, both constants for a union of `Number` and `BigInt` integers; native: the comparison of `==`).
+The [pattern checker](../../packages/checker/src/when.rs) checks coverage and narrows a saved subject for each branch. It tracks integer intervals, literal alternatives and members of an enumeration or a named union. A binding can select the matched value or its data. It survives later writes to the subject.
 
-### JavaScript
-
-Dense numeric matches with at least sixteen arms and signed-32-bit integer constants use a `switch` when no arm breaks out of a surrounding loop. The constants occupy at least half their numeric span. The subject is evaluated once, and the exhaustive last arm becomes the default. Smaller or sparse matches retain readable `if` chains; very long decisions use the existing flat form to bound JavaScript parser nesting.
-
-### Native
-
-A `when` selecting equal-length string literals for `0` through `n - 1` and an `else` indexes one constant containing them all, at `start + length × index`. Other integers select the `else` literal. This uses neither branches nor a pointer table.
+The [lowering](../../design/lowering.md#3-expressions) evaluates the subject once, tests alternatives in order and writes the result only on a path that completes. The interpreter and both JavaScript styles consume the same branches. See the [match programs](../../conformance/level-1/when/). Compile-time patterns wait for level 7.
 :::

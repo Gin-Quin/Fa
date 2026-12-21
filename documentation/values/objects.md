@@ -345,7 +345,7 @@ See [structural typing](/advanced/structural-typing) for how object types relate
 :::implementation
 ## Implementation details
 
-### Native
+The [checker](../../design/checker.md#518-types-and-objects) records the declared field order, types, defaults and writability. A literal evaluates explicit values and spreads in source order, then supplies missing defaults. The IR builds a record in the destination order. A copy to a narrower type keeps only the destination fields.
 
-- In synchronous compilation mode, functions write object results into a caller-provided return slot. Fresh object literals and forwarded calls can initialize a fresh local, an enclosing object's field, a tuple item, a mapped array element, or an eligible preallocated recursive box directly. `if` and `when` branches share that destination. An immutable local returned on every successful path can use the caller’s slot from its declaration when references, captures and other owning uses are absent. Throwing functions return an error pointer separately; completed fields are cleaned up if a later field fails. Existing-place assignments and structural conversions keep their staging and value semantics. Coroutine compilation retains its promise representation.
+The [object programs](../../conformance/level-1/objects/) exercise construction, defaults, nested writes, value spreads and updates. Private members and type inheritance follow user-defined methods and type operations at level 2. Native code can construct a result in the caller's slot when this preserves evaluation order.
 :::

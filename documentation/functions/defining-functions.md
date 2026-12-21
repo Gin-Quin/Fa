@@ -763,43 +763,15 @@ function readPoint = (point: Point) => {
 :::implementation
 ## Implementation details
 
-`Walker::refuse_unique_copies` checks each possible result of a conditional used as a value, including the subject of a `when`. A direct subject borrows its place. A fresh result has its own owner.
+### Level 1
 
-### Default and callable ownership
+A [direct call](../../design/checker.md#528-named-arguments-and-parameter-defaults) resolves each written argument to a parameter. The checker verifies the names, types and omissions before the call. Lowering saves written values in source order. It then calls the omitted defaults in parameter order, using the earlier parameters they need. Each default has a checked body of its own.
 
-A callable carries visible names, written parameter origins, method and finalizer capabilities, and the declaration that supplies each default with its generic bindings. Equal structural function types can have different defaults. An anonymous nested annotation without a known owner requires explicit arguments. A started call binds defaults synchronously at creation and releases earlier owned arguments if binding fails.
+The caller proves the preconditions on the resulting arguments. The callee proves its guarantees on every normal return. A function that never completes has no returned value. The [contracts design](../../design/contracts.md) traces the facts from a parameter through the call and back to the caller. [Call sites](../../conformance/level-1/calls/) exercise side effects, skipped defaults and failures.
 
-A default argument that owns a returned reference lives in a caller slot on native and WebAssembly. A provider holds this slot until its block ends. JavaScript destroys a default resource on return, so the checker requires an explicit argument for a unique owner.
+### Later work
 
-The native and WebAssembly entries of a lambda take every parameter in its inferred signature. Unnamed trailing arguments still follow the signature’s ownership rules. The suspending entry takes its mode after those arguments.
+Function values need parameter names, the origin of each default and the declared effects in their interfaces. The ownership pass must record which parameters escape and which captures can borrow. A reference result must name its owner through calls, methods, imports and specialization. When a default supplies that owner, its caller storage has to live for the reference's lifetime.
 
-### Native and WebAssembly recursion
-
-Evaluate recursive arguments once in order. A scalar guard and result can handle a small base case at the call site. This includes an empty arena node with absent optional fields. In a `when` over a union, a scalar member can use this shortcut if earlier arms test only other members and the selected arm uses scalar arithmetic without calls or `try`.
-
-In speed builds, exposing both paths of `prefix + (child?.walk() ?? 0)` lets LLVM turn the final recursive edge into an accumulator loop. Preserve the order of effects.
-
-### Stored parameters
-
-The analyzer proves when a callback can borrow its captures. All engines read `Analysis::escapes`.
-
-- A lambda, local function name or parameter is in a direct position as a callee or argument, including through parentheses, `try`, named arguments and the result of a `do` block. A function declaration introduces a function. Aliasing its name uses it as a value.
-- At a direct call, a parameter proven to be used only during the call permits borrowing. Passing a value to a stored parameter, an indirect call, a union constructor or a conversion makes it escape. Other value uses also escape. Only a built-in parameter marked `ParamSig::callback` permits callback borrowing. A method such as `handlers.push(handler)` can store a function.
-- Carry borrowed iterator callbacks in the evaluated origins of each adapter result. Check lazy callbacks with entry facts that remain valid if a writable capture changes, including the collection in an index bound. A consumer or a `for` loop checks captured references and applies the callbacks’ effects while it reads the source. When checking the consumer’s own callback, discard entry facts that earlier callbacks can change.
-- Started calls retain callable inputs. A parameter captured by an escaping closure or stored where it outlives the call is stored too. A local function that escapes copies its captures at declaration. Direct calls borrow that environment and started calls receive a copy.
-
-Store this fact per declaration and publish it with the parameters in the interface. In recursive groups, begin with no stored parameters. Revisit pending arguments as their parameters become stored until the facts stabilize. Check escaping captures at the point of escape.
-
-### Captured references
-
-`captures_reference` applies the same test to escaping closures and detached tasks. A loaded scalar can be copied at capture. Otherwise check the lifetime of the containing record or collection (`MEM004`, `CONC017`). An owner rooted in a module-level `let` or `static` can outlive a closure.
-
-A capture reached through an outer local function that borrows its environment can still designate the original storage, even for a scalar. Reject that escape even when a nested callback makes the call. Diagnose writes that would affect only a private copy (`REF021`), including writes through aliases, fields and mutating calls.
-
-### Reference interfaces on every target
-
-Keep symbolic owner paths across methods, imports, generic specialization and function values. Resolve the caller's path after applying call effects. Only a direct call can use the proof that every reachable result is fresh.
-
-The [reference ABI](/advanced/owned-references#reference-function-abi) uses native addresses, JavaScript object references or container/key pairs, and evaluated frame, slot and key paths in the interpreter. Ordinary storage copies the designated value. Link traversal restarts effect checking at the target collection.
-
+Native calls must preserve argument order and the full result type through recursive groups. See [who owns an argument](../../design/decisions.md#who-owns-an-argument) and [the owner contract](../../design/decisions.md#reference-results-carry-their-owner-contract).
 :::

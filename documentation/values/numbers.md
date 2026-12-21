@@ -456,24 +456,15 @@ See [arithmetic](/operations/arithmetic) for the available operations and [type 
 :::implementation
 ## Implementation details
 
-### Native
+### Level 1
 
-- Each integer type is stored in its width. An arithmetic expression is computed in its compute type (`i64`, or `i128` when an operand is a `UInt64` or an `Int128`): an intermediate node that may exceed it is checked with the overflow intrinsics (`llvm.sadd.with.overflow` and friends), and the root is range-checked against its destination type if needed; a check is one compare and a cold branch to the stop routine. `Integer.minValue // -1` is an overflow, and `%% -1` returns `0` without executing `srem` (undefined in LLVM for the minimum value).
-- A ranged `Integer<min, max>` is stored in 64 bits; a ranged sized type (`Int8<min = 0>`) in the width of its type.
-- `BigInt` is an arbitrary-precision integer: inline (tagged) when it fits in 63 bits, heap-allocated limbs otherwise.
-- A `Percentage` is an `f64` holding the fraction (`0.5` for `50%`).
-- Floats are `f32` and `f64`, with IEEE semantics: no fast-math flags that would change the results.
-- Float-to-integer conversion checks the rounded value with ordered bounds before the LLVM cast. Those bounds also reject NaN and infinities; the cold failure path distinguishes non-finite inputs from finite values outside the integer range to preserve the error message.
+[Integer bounds](../../design/checker.md#51-sized-and-ranged-integers) depend on the target. An ordinary JavaScript `Integer` has the safe signed range through 2^53 − 1. The native target uses signed 64-bit bounds in the checker and interpreter. An explicit fixed-width type always retains its width. The checker carries bounds and constants in a signed 256-bit representation so both extremes of `UInt128` can participate in a proof.
 
-- With overflow checks disabled, an operation that can overflow has its type's full interval; no bounds proof assumes a trap. Even a 64-bit counter growing by `+= 1` needs proof that the increment fits to retain an exact offset. Collection lengths, capacities, positions and the results of count/index operations are bounded by 2^48; methods returning arbitrary user data, such as `sum`, `reduce` or `getOrInsert`, have no such bound. A guard `i <= n // i` with `i >= 1` bounds `i` by the square root of `n`, before an expression such as `i * i`. JavaScript numbers outside their safe-integer range lose precision while retaining their sign.
+The [IR](../../design/intermediate-representation.md) records the selected arithmetic policy. The interpreter keeps exact wide operands and uses arbitrary precision for `BigInt`. JavaScript uses numbers for ordinary integers and fixed-width types through 32 bits, and `BigInt` for explicitly wide integers and arbitrary precision. Guarded conversions still check their range in a release build.
 
-### JavaScript
+Both engines round `Float32` results to binary32. A percentage stores a binary64 fraction and has its own display rule. See the [integer](../../conformance/level-1/integers/), [floating-point](../../conformance/level-1/floats/), [percentage](../../conformance/level-1/percentages/) and [parsing](../../conformance/level-1/parsing/) programs.
 
-- `Integer`, the sized types up to 32 bits and the ranged integers are JavaScript numbers. A possibly overflowing `Integer` operation is followed by a check against ±(2^53 − 1) (`Number.isSafeInteger`-style compare). Sized types check against their own bounds.
-- `Int64`, `UInt64`, `Int128`, `UInt128` written explicitly, and `BigInt`, are JavaScript `BigInt` values; the sized ones check their bounds after each operation (or use `BigInt.asIntN`/`BigInt.asUintN` for the `wrapping` variants). Passing an `Integer` where an `Int64` is expected is a `BigInt(value)` call, and the reverse a `Number(value)` call with the safe-integer check. Equality between the two representations compiles to `BigInt(n) === b`. The `wrapping` and `saturating` variants on an `Integer` go through `BigInt.asIntN(64, …)`, then back to a number with the safe-integer check.
-- Integers are never observed as `-0`: `Float(i)` and `Float32(i)` compile to `(i + 0)`.
-- Floats print with `String(x)` (ECMAScript `Number::toString`); only `Float32` and `Percentage` need a formatting helper.
-- `Float32` operations are rounded with `Math.fround`.
-- A `Percentage` is a number holding the fraction.
-- A stop is a thrown `FaStop` error (see [errors](/values/errors#stops)).
+### Native target at level 4
+
+Use the declared widths for storage and preserve intermediate precision through the checked operation. Reject non-finite and out-of-range values before an integer cast. Floating-point transformations must preserve signed zero, NaN and rounding.
 :::

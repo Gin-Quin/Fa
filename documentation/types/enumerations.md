@@ -93,17 +93,9 @@ type Direction = "north" | "south" | "east" | "west"
 :::implementation
 ## Implementation details
 
-### Native and WebAssembly
+The [checker](../../design/checker.md#522-enumerations) records each declaration, its members in source order and their integer values. A member type or a subset retains the declaration's identity. Narrowing changes the permitted values. The [IR type](../../design/intermediate-representation.md#enumerations) retains the full enumeration.
 
-- LLVM values carry a declaration index as an `i32`. Names and iteration use
-  that index, independently of any pinned integer values.
-- An explicit integer conversion reads a private constant table of pinned
-  values. For an unpinned enumeration, it widens the unsigned declaration index
-  to the destination integer representation. Each compiled unit can emit its
-  own private table from the shared nominal type metadata.
+The engines represent a member by its number. Printing uses the corresponding name. `members` enumerates in declaration order even when values are pinned out of order. `parse` matches names exactly and throws `ParseError` on a miss. See the [enumeration programs](../../conformance/level-1/enumerations/).
 
-### JavaScript
-
-- A member is a JavaScript number, its underlying value. `toString` and `parse` use a table of the member names generated per enumeration, and `members` is a constant array of the values in declaration order.
-- Equality compares these primitives directly with `===` (or `!==`), including optional enumerations, where `none` is `undefined`; no structural equality helper is needed.
+Native code may choose a dense declaration index internally. Conversion to an integer must still return the declared value.
 :::

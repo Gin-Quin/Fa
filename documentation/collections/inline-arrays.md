@@ -103,27 +103,13 @@ Equality compares the length and corresponding initialized items in order. Unuse
 :::implementation
 ## Implementation details
 
-### Native and WebAssembly
+### Level 1
 
-An inline array is an aggregate containing `capacity` slots of the item's stride and the smallest unsigned length that can represent `capacity`, with normal alignment and padding. Capacities 0 through 255 use UInt8; 256 through 65,535 use UInt16, then UInt32. Capacity zero has no item storage. Fields, locals, parameters, results and collection elements use this same layout; the list has no separately allocated header or item buffer.
+The [checker](../../packages/checker/src/arrays.rs) evaluates a constant capacity from 0 through 4294967295. The type retains that capacity. The IR needs only the initialized items and the integer constant where the program observes capacity. The interpreter and JavaScript use their ordinary array storage.
 
-A recursive item keeps the owning indirection needed to break a cycle through inline lists; the fixed slot array never expands an infinite inline type.
+An oversized literal or a push to a known full array gives `CL062`. An uncertain push checks the length and fails with `CapacityError.InlineFull` before changing the array. A proven push needs no branch. The [programs](../../conformance/level-1/inline-arrays/) cover failure, copying, indexing and the empty prefix.
 
-Aggregate parameters borrow their caller's place through direct calls, function values, generic thunks and awaited calls. A detached task snapshots its arguments into its frame before suspension. Resource items do not change this borrowing convention. Aggregate helpers take addresses and copies receive a destination slot, so a wide capacity does not expand a WebAssembly function's parameters or results. Copy, destruction, hashing and nested equality traverse initialized places without loading the entire capacity into SSA values. Promoting an item type into a shared interface preserves its nominal identity and representation. After a resource's destructor mutates its fields, field cleanup reads the resulting initialized prefix from that same place.
+### Native target at level 4
 
-A fresh inline-array argument still belongs to its caller while a parameter borrows it. Normal statement cleanup destroys it after the call; an error destroys the initialized caller temporaries before entering the enclosing handler. Only Task-consuming parameters transfer an argument's ownership. A generic literal that needs a new resource item constructs it or receives a factory; it cannot duplicate a borrowed resource parameter.
-
-Only `[0, length)` is initialized. Construction, copying, moves, replacement, destruction and error cleanup must preserve that invariant. Unused slots are neither zero-filled nor interpreted as items. Copies construct a new initialized prefix; moves transfer its ownership; destruction drops only that prefix. Hashing visits that same prefix in order and includes its length, consistently with equality. An append constructs its item before increasing length. Removing an item moves the suffix without copying or destroying its transferred owners a second time.
-
-A wide evaluated value can retain a private shallow stack snapshot until its consumers finish. The snapshot is made at the original read, before later expressions can mutate the source. Helpers borrow its address and stores remain memory copies before LLVM scalar replacement. Transferring opaque representation bytes, including padding, does not create another owner or interpret spare slots; an owning `copy` still constructs only the initialized prefix.
-
-An unproven push compares the length to the constant capacity and returns `CapacityError.InlineFull` before publishing an item. A proven push omits that branch. References point directly at item slots, which do not move during append.
-
-### JavaScript
-
-An inline array is one ordinary dense JavaScript array, without a wrapper or separate count. Its `length` is the initialized prefix. Checked pushes compare that length against the capacity constant; proven pushes use ordinary `push`. Copy and cleanup use the item type's existing operations. Erased generic calls carry an item destructor capability (a shared no-op for ordinary data), including through imported interfaces and function values. Cleanup functions that use this capability stay inside its scope, including recursive generic owners. The engine manages the array's own backing storage.
-
-### Compile-time evaluation
-
-The interpreter uses the same initialized-prefix operations, capacity errors and ownership rules. Capacity is part of the analyzed type rather than a second runtime container. Generic calls and function values carry their instantiated value parameters, so capacity reads and pushes use the actual bound. An explicitly supplied `none` remains an argument. Native constant emission independently rejects a prefix longer than the declared capacity before writing any storage.
+Reserve the slots inside the aggregate and use the smallest unsigned length that can represent the capacity. Only the prefix below that length holds live items. Copying, moving and error cleanup must respect this boundary. A recursive item needs indirection to keep its layout finite.
 :::

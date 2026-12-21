@@ -300,18 +300,9 @@ let bounded = value.clamp(0, 100)
 :::implementation
 ## Implementation details
 
-### Native
+The [checker](../../design/checker.md#512-integer-division-remainder-and-power) selects the numeric kind and proves which tests can be omitted. An unknown zero divisor or negative integer exponent can give a typed error. An arithmetic overflow has its own policy in the [IR](../../design/intermediate-representation.md). A division rounds down and its nonzero remainder has the sign of the divisor.
 
-- `//` and `%%` on signed integers compute the truncated quotient and remainder, then adjust by one when the remainder is non-zero and its sign differs from the divisor's. `sdiv` and `srem` are undefined for the minimum value divided by `-1`: `//` checks it first (an overflow, so a stop), and `%% -1` returns `0` without executing `srem`.
-- On native targets, a 64-bit signed remainder in a loop may use an unsigned reciprocal when an immutable divisor declared outside the loop is a positive constant. A guard selects this path only for a nonnegative dividend; negative dividends retain the signed floor remainder. The existing invariant-divisor path handles runtime divisors, with both sign guards. Division-by-zero and minimum/-1 checks precede either path. Wasm retains its ordinary division lowering.
-- Narrow arithmetic is permitted only when the storage ranges of every operand and every intermediate fit the selected compute width. The result range is tracked separately: a small remainder never justifies truncating its dividend or divisor, and a later multiplication by zero never justifies overflowing an earlier step. Each nested expression proves its own compute width before its result is converted for its parent; this also applies with overflow checks disabled.
-- Overflow checks use the overflow intrinsics (`llvm.sadd.with.overflow`, ...) or a compare against the bounds of the expected type, with a cold branch to the stop routine.
-- Shifts by an unproven amount compare the amount with the width first; `shiftLeft` and `shiftRight` are `shl`, `lshr` and `ashr`.
+Both engines implement the [explicit overflow policies](../../conformance/level-1/integer-policies/) independently of the build profile. Bit operations use the width and signedness of the receiver. A shift with an uncertain count checks it before shifting. JavaScript uses `BigInt` where ordinary bitwise operations would discard high bits.
 
-### JavaScript
-
-- `//` and `%%` on numbers are computed together, exactly for every safe integer: `let r = a % b; let q = (a - r) / b; if (r !== 0 && (r < 0) !== (b < 0)) { q -= 1; r += b }`. `q` is `a // b` and `r` is `a %% b`. (`Math.floor(a / b)` and `((a % b) + b) % b` are wrong near 2^53.) On `BigInt` values, `//` is `a / b` adjusted by one when the signs differ and the remainder is non-zero, and `%%` uses the same adjustment.
-- `**` on integers is `**` followed by the overflow check; on floats, it is `Math.pow`.
-- JavaScript bitwise operators work on 32 bits: on a type of up to 32 bits, the methods compile to `&`, `|`, `^`, `~`, `<<`, `>>` and `>>>`, then wrap the result to the type (`& 0xFF`, `<< 24 >> 24`, ...). On an `Integer`, they go through `BigInt` and `BigInt.asIntN(64, ...)`, then back to a number with an overflow check against ±(2^53 − 1).
-- `Math.max`, `Math.min`, `sqrt`, `floor` and `ceil` are the JavaScript functions; `round` rounds halfway cases away from zero (`Math.sign(x) * Math.round(Math.abs(x))`), not like `Math.round`.
+The native engine will need the same quotient and remainder adjustment for signed operands, checks before a narrowing cast and a compute width that preserves intermediate results.
 :::

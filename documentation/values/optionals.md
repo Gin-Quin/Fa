@@ -178,18 +178,9 @@ Many collection operations come in both forms: `items[index]` throws `IndexError
 :::implementation
 ## Implementation details
 
-When a unique field of a fresh optional record moves into storage, the analyzer marks the final access with `CONSUMED`. A read through that field keeps the whole temporary alive. A record with its own `destroy` must stay whole, even when it is temporary.
+The [checker](../../design/checker.md#515-optionals) normalizes `T?` to a union containing `None` once. A test can narrow a local to its present value. A safe access evaluates the receiver once and guards the remaining reads. The fallback of `??` runs only on the absent path, including when it leaves the current function or loop.
 
-### Native and WebAssembly
+The [IR](../../design/intermediate-representation.md#optionals) makes this control flow explicit. JavaScript represents absence by `undefined`. The presentation pass can recover `?.` and `??` when the required evaluation order is unchanged. The [programs](../../conformance/level-1/optionals/) run both generated forms and the interpreter.
 
-An optional method call evaluates the target once. The present branch borrows the same place that supplied the guard, including the slot of an indexed item. Collection lookups use the same nullable address as a `use` binding. Consecutive array and map lookups pass that address to the next guard. A miss skips the remaining arguments and exits the chain. A mutable temporary receiver gets a slot whose final value is destroyed at statement end.
-
-Each present payload in a move passes ownership to the ordinary field access. Only the selected field reaches the result slot.
-
-### JavaScript
-
-- A fresh collection used by a lookup stays alive through the rest of the chain and is destroyed even if the lookup misses.
-- A move leaves `undefined` in the selected field so the temporary record's cleanup skips it.
-- `none` is `undefined`. Since `T??` is `T?`, there is a single absence and no optional is ever boxed. `??` uses the JavaScript operator. An absent optional field is written explicitly as `undefined` to keep the shape of the object stable. No other Fa value is `null` or `undefined`.
-- `?.` guards the complete remaining chain, including statements lifted from arguments, builtin helpers and awaited calls. The receiver is evaluated once; the present branch uses the ordinary member and call lowering, including generic method dictionaries, reactive reads and worker messages. The analyzer retains the present receiver and result types separately from the chain's added absence, so an actually nullable method result still needs its own guard. For an awaited call, the present function signature determines whether the result borrows its owner. Pure continuations use a conditional expression; continuations with statements use an `if` and a result variable, without an added runtime closure.
+Optional method calls need the method rules of level 2. A future ownership check must keep a temporary receiver alive through its final access and handle cleanup on both paths.
 :::

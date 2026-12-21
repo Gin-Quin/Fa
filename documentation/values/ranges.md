@@ -172,10 +172,9 @@ let middle = data[middleThird(data.length)] catch error => [] -- [4, 5, 6]
 ```
 
 :::implementation
-LLVM stores a range by value as `{ i64 start, i64 end, i8 flags }`. The flags
-record whether each bound is present and whether the end is inclusive. Writing
-a field updates its bound and presence bit, or the inclusive bit, in the owning
-place. An absent bound stores zero so equal range keys have equal hashes.
-Equality compares the flags and the present bounds. Range copies are independent,
-including when stored in an object or an array, or passed through generic code.
+## Implementation details
+
+A [stored range](../../packages/lowering/tests/programs/range_values.ir) is a record with optional start and end values and the Boolean `includesEnd`. Equality compares the fields and a copy has independent bounds. Membership and slicing read the saved bounds once. A loop over a range requires a start. An inclusive loop exits at its final value before trying to increment it.
+
+The [range programs](../../conformance/level-1/ranges/) cover open endpoints, bounds, conversion to a stored value and iteration. A future native layout may use two integers and presence flags. An absent endpoint must contribute consistently to equality and hashing.
 :::

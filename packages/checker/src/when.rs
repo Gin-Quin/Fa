@@ -393,9 +393,13 @@ impl<'tree> Checker<'tree> {
 			let local = body.temporary(subject.span(), subject.value_type())?;
 			let (declaration, effects) =
 				statements::initialize(checker, body, local, subject, None);
-			let mut block = test(checker, body, local)?.into_block();
+			let mut result = test(checker, body, local)?;
+			let condition = result.condition.take();
+			let mut block = result.into_block();
 			block.prepend(declaration, effects);
-			Some(block.into_value(span))
+			let mut result = block.into_value(span);
+			result.condition = condition;
+			Some(result)
 		});
 		body.close_scope();
 		result

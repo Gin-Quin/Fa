@@ -1,0 +1,10 @@
+type Counter = { value: Integer? }
+function next = (counter: Counter): Integer => {
+	if counter.value is none { return 0 }
+	counter.value + 1
+}
+mutable grid: { rows: Array<Array<Integer>>? } = { rows = [[1]] }
+if grid.rows is not none {
+	try grid.rows[0].push(2)
+}
+console.log(next({ value = 2 }), grid)

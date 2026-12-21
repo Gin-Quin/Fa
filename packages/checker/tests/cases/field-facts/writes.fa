@@ -1,0 +1,61 @@
+type Point = { x: Integer }
+type Line = { start: Point?, end: Point? }
+function check = (line: Line, other: Line, choice: Boolean) => {
+	mutable path = line
+	if path.start is not none {
+		path.end = none
+		path.start.x += 1
+		path = other
+		console.log(path.start.x) -- error: E-OPT-1
+	}
+	if path.start is not none {
+		path.start = none
+		console.log(path.start.x) -- error: E-OPT-1
+	}
+	path.start = Point { x = 4 }
+	if choice {
+		path.start = none
+	}
+	console.log(path.start.x) -- error: E-OPT-1
+}
+function change = (input: Array<Line>) => {
+	mutable lines = input
+	for line in lines {
+		if line.start is not none {
+			lines[0].start = none
+			console.log(line.start.x) -- error: E-OPT-1
+		}
+	}
+}
+function invalidated = (line: Line) => {
+	mutable path = line
+	if path.start is not none {
+		path.start.x = do { -- error: EFF001
+			path.start = none
+			7
+		}
+	}
+	if path.end is not none {
+		path.end.x = do { -- error: EFF001
+			path = line
+			9
+		}
+	}
+}
+function changePrefix = (line: Line, next: Line) => {
+	mutable drawing = { line, count = 0 }
+	if drawing.line.start is not none {
+		drawing.count += 1
+		console.log(drawing.line.start.x)
+		drawing.line = next
+		console.log(drawing.line.start.x) -- error: E-OPT-1
+	}
+}
+function remembered = (line: Line, other: Line) => {
+	mutable path = line
+	let present = path.start is not none
+	path = other
+	if present {
+		console.log(path.start.x) -- error: E-OPT-1
+	}
+}

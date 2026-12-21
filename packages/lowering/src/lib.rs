@@ -492,7 +492,7 @@ impl Builder<'_> {
 			let ExpressionKind::Index { array, index, .. } = &value.kind else {
 				unreachable!("an array loop binding names an item")
 			};
-			let mut place = self.place(array);
+			let mut place = self.project(array, true);
 			self.index(&mut place, array.value_type, index);
 			return Some(place);
 		}
@@ -845,7 +845,9 @@ impl Builder<'_> {
 			Boolean(boolean) => Value::Use(Operand::Constant(Constant::Boolean(*boolean))),
 			String(text) => string(text),
 			None => Value::Use(Operand::Constant(Constant::None)),
-			Local(local) => return self.read(*local, expression.value_type, destination),
+			Local(local) => {
+				return self.read(self.binding(*local), expression.value_type, destination);
+			}
 			InRange { item, range } => self.in_range(item, range),
 			InArray { item, array } => {
 				let ty = item.value_type;
@@ -977,7 +979,8 @@ impl Builder<'_> {
 				unary(unary_operator(&expression.kind), self.operand(operand))
 			}
 			Field { .. } | SharedField { .. } | Index { .. } => {
-				Value::Use(Operand::Place(self.place(expression)))
+				let place = self.place(expression);
+				return self.read(place, expression.value_type, destination);
 			}
 			Call { callee, arguments } => Value::Call(self.call(*callee, arguments)),
 			Template(parts) => return self.template(parts, destination),
@@ -1127,20 +1130,15 @@ impl Builder<'_> {
 		}
 	}
 
-	/// A read of a local. A narrowed read that an operation reads goes into a local of its type:
+	/// A narrowed read used by an operation goes into a local of its type:
 	/// the store that the interpreter verifies. An object is only compared or printed, which
 	/// accept a union containing a record: it goes where it is expected as the place it is.
-	fn read(
-		&mut self,
-		local: checked::LocalId,
-		value_type: Type,
-		destination: Destination,
-	) -> Operand {
-		let mut place = self.binding(local);
+	fn read(&mut self, mut place: Place, value_type: Type, destination: Destination) -> Operand {
 		self.object_data(&mut place, value_type);
+		// An empty array gets its item type from the enclosing destination.
+		let is_narrowed = !self.context.types.needs_item_type(value_type)
+			&& self.place_type(&place) != &self.value_type(value_type);
 		let read = Value::Use(Operand::Place(place));
-		let declared = self.source[local.0 as usize].value_type;
-		let is_narrowed = self.value_type(declared) != self.value_type(value_type);
 		let destination = match destination {
 			Destination::Operand
 				if is_narrowed && !matches!(value_type, Type::Object(_) | Type::Tagged(_)) =>
@@ -1260,15 +1258,21 @@ impl Builder<'_> {
 	/// The place that a read selects: a field or item of a local, read where it is, even
 	/// through a union narrowed to a record, or else a field of a temporary.
 	fn place(&mut self, expression: &Expression) -> Place {
+		self.project(expression, false)
+	}
+
+	/// A receiver or loop binding already has stable indices. Select its
+	/// original storage even when an intermediate array has been narrowed.
+	fn project(&mut self, expression: &Expression, held: bool) -> Place {
 		match &expression.kind {
 			ExpressionKind::Local(local) => self.binding(*local),
 			ExpressionKind::SharedField { object, field } => {
-				let mut place = self.place(object);
+				let mut place = self.project(object, held);
 				place.path.push(self.shared_field(field));
 				place
 			}
 			ExpressionKind::Field { object, field } => {
-				let mut place = self.place(object);
+				let mut place = self.project(object, held);
 				self.select(&mut place, object.value_type, *field);
 				place
 			}
@@ -1277,8 +1281,14 @@ impl Builder<'_> {
 				length,
 				index,
 			} => {
-				let Operand::Place(mut place) = self.before(array, [index.as_ref()]) else {
-					unreachable!("an array is never a constant")
+				let mut place = if held {
+					debug_assert!(length.is_none());
+					self.project(array, true)
+				} else {
+					let Operand::Place(place) = self.before(array, [index.as_ref()]) else {
+						unreachable!("an array is never a constant")
+					};
+					place
 				};
 				if let Some(local) = length {
 					let destination = self.named(*local);
@@ -1349,7 +1359,7 @@ impl Builder<'_> {
 				});
 				if builtin.changes_array() {
 					let (receiver, rest) = arguments.split_first().expect("array receiver");
-					let place = self.place(receiver);
+					let place = self.project(receiver, true);
 					let item = self.context.types.array_item(receiver.value_type);
 					let mut arguments = vec![Operand::Place(place)];
 					arguments.extend(self.operands(rest, false, item));

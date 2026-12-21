@@ -6,7 +6,7 @@ mutable counts = (0, 0)
 while counts[0] < 10 {
 	counts = (counts[0] + 1, counts[1] + 2)
 }
-let chosen = if counts[0] > 5 { divide(17, 5) } else { swapped(counts) }
+let chosen = if counts[0] > 5 { divide(17, 5) } else { swapped(counts) } -- warning: W-BOOL-1
 let doubled = do {
 	mutable twice = chosen
 	twice[1] *= 2

@@ -1,0 +1,35 @@
+type Counter = { count: Integer }
+type Holder = { items: Array<Integer>?, counter: Counter?, total: Integer? }
+mutable holder = Holder { items = [1], counter = none, total = 1 }
+if holder.items is not none {
+	holder.items.push(2)
+	holder.items.push(3)
+}
+holder.counter = Counter { count = 1 }
+holder.counter.count += 1
+if holder.total is not none {
+	holder.total += 4
+}
+console.log(holder)
+-- prints: { items = [1, 2, 3], counter = { count = 2 }, total = 5 }
+function size = (h: Holder): Integer => {
+	if h.items is none or h.items.length == 0 { return -1 }
+	h.items.length
+}
+console.log(size(holder))
+-- prints: 3
+mutable box: Holder? = holder
+if box is not none and box.counter is not none {
+	box.counter.count = 9
+}
+console.log(box?.counter, holder.counter)
+-- prints: { count = 9 } { count = 2 }
+if holder.items is not none {
+	holder.items = none
+}
+while holder.total is not none {
+	holder.total -= 1
+	if holder.total < 3 { holder.total = none }
+}
+console.log(holder, size(holder))
+-- prints: { items = none, counter = { count = 2 }, total = none } -1

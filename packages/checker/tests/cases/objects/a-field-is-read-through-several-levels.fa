@@ -1,6 +1,6 @@
 -- `.` reads a field of any expression of an object type, through several levels. A name that
 -- is not a field is an error, and so is a read through a value that may be `none`, until a
--- test proves the local present. A field is not narrowed: only a local is.
+-- test proves the local or field present.
 type Point = { x: Integer, y: Integer }
 type Line = { start: Point, end: Point }
 type Path = { first: Point? }
@@ -15,7 +15,7 @@ if maybe is not none {
 	console.log(maybe.start.x, maybe.end.y)
 }
 if path.first is not none {
-	console.log(path.first.x) -- error: E-OPT-1
+	console.log(path.first.x)
 }
 console.log(segment.start.x.size) -- error: E-OBJ-5
 segment.start.move() -- error: E-LEVEL-1

@@ -1,0 +1,7 @@
+mutable input: { point: { x: Integer }? } = { point = { x = 1 } }
+if input.point is not none {
+	input.point.x = do { -- error: EFF001
+		input.point = none
+		4
+	}
+}

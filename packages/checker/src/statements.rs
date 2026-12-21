@@ -910,11 +910,15 @@ fn assignment<'tree>(
 		} else {
 			assign_value(checker, body, place, target, operator, value, needs_failure)?
 		};
-		// An index proof belongs to the array read before the index and the value.
+		// A proof belongs to the place read before the rest of the assignment.
 		if let Some((local, path)) = selected
 			&& body.invalidated(mark, local, &path, false)
 		{
-			checker.later(later("replacing an array while assigning an item", 3), span);
+			checker.error(
+				codes::CONFLICTING_CHANGE,
+				"This assignment replaces part of the target before the store. Evaluate the changing expression first",
+				span,
+			);
 			return None;
 		}
 		let effects = effects.then(assigned);
@@ -984,7 +988,7 @@ fn assign_value<'tree>(
 		return Some(value?.into_statement());
 	}
 	checker.check_write(body, local, &path, checker.span(target))?;
-	// A field or item write leaves the root facts intact.
+	// A root assignment updates the local itself. Below it, update only the affected fields.
 	if path.is_empty() {
 		// A union position determines which patterns are possible. A failed store
 		// must leave every position possible on the next round of a loop.
@@ -997,6 +1001,7 @@ fn assign_value<'tree>(
 		};
 		body.facts.assign(local, side);
 	}
+	checker.change_fields(body, local, &path, value.as_ref(), checker.span(target));
 	let value = value?;
 	checker.write_start(body, local, &path, value.value_type());
 	let effects = value.effects.then(AN_EFFECT);
@@ -1046,6 +1051,7 @@ fn update<'tree>(
 				let mut path = place.path.clone();
 				path.push(step);
 				checker.check_write(body, place.local, &path, value.span())?;
+				checker.change_fields(body, place.local, &path, Some(value), value.span());
 				checker.write_start(body, place.local, &path, value.value_type());
 				Some(path)
 			})
@@ -1201,10 +1207,15 @@ fn assigned_place<'tree>(
 			} else {
 				Vec::new()
 			};
+			let value_type = if is_update {
+				read.value_type()
+			} else {
+				checker.field_type(&path).unwrap_or(read.value_type())
+			};
 			return Some(AssignedPlace {
 				local,
 				path,
-				value_type: read.value_type(),
+				value_type,
 				read: Some(read),
 			});
 		}

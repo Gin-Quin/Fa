@@ -1,7 +1,7 @@
 mutable box = { items = [1] }
 box.items[0] = 2 -- error: E-ERR-3
 if box.items.length > 0 {
-	box.items[0] = 2 -- error: E-ERR-3
+	box.items[0] = 2
 }
 let index = 0
 mutable pair = ([1], true)

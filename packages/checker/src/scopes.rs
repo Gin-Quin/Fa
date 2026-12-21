@@ -7,6 +7,7 @@ use fa_parser::SourceSpan;
 
 use crate::checked::{FieldPath, LocalId, Type};
 use crate::facts::{Condition, Facts, LoopFacts, Side};
+use crate::field_facts::Observation;
 use crate::intervals::Interval;
 use crate::iteration::Iteration;
 use crate::membership::LiteralTest;
@@ -142,6 +143,7 @@ pub struct Body<'tree> {
 	pub pending_parameters: &'tree [usize],
 	/// What is known of the integer and Boolean locals at the point reached.
 	pub facts: Facts,
+	pub observations: Vec<Observation>,
 	pub offsets: OffsetRule,
 	pub return_rule: ReturnRule,
 	/// The jumps of the innermost loop body.
@@ -181,6 +183,7 @@ impl<'tree> Body<'tree> {
 			expanded_defaults: 0,
 			pending_parameters: &[],
 			facts: Facts::new(),
+			observations: Vec::new(),
 			offsets: OffsetRule::Checked,
 			return_rule,
 			jumps: None,
@@ -301,6 +304,9 @@ impl<'tree> Body<'tree> {
 	/// observed in the skipped part of the expression.
 	pub fn rejoin_tests(&mut self, ways: Option<Facts>) {
 		if let Some(mut ways) = ways {
+			for field in &self.observations {
+				field.include(&self.facts, &mut ways);
+			}
 			for state in &self.locals {
 				if let Some(&(source, payload)) = state.integer_payload.as_deref() {
 					ways.include_payload(source, payload);

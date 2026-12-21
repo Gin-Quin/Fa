@@ -932,11 +932,12 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// The field `name` of an object, known by its type only.
+	/// The field `name` of an object, with the facts of its place when it has one.
 	fn field(&mut self, body: &mut Body<'tree>, object: Value, name: Name) -> Option<Value> {
 		if let Some(field) = self.shared_field(object.value_type(), self.text(name)) {
 			let span = SourceSpan::new(object.span().start, name.span().end);
-			return self.read_shared_field(body, object, field, span);
+			let value = self.read_shared_field(body, object, field, span)?;
+			return self.observed_field(body, value);
 		}
 		let object = self.present(object, ".")?;
 		let object = self.object_data(object);
@@ -945,7 +946,7 @@ impl<'tree> Checker<'tree> {
 		match object.value_type() {
 			Type::Object(id) => {
 				if let Some((position, _)) = Field::find(self.types.fields(id), text) {
-					return Some(self.field_at(object, id, position, span));
+					return self.observed_field(body, self.field_at(object, id, position, span));
 				}
 			}
 			Type::Enumeration(_) | Type::Tagged(_) => {}

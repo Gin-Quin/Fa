@@ -371,6 +371,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		self.check_write(body, local, &path, span)?;
+		self.change_fields(body, local, &path, None, span);
 		// On a narrowed union the local records the alternative, never its payload length.
 		if path.is_empty() && matches!(body.local(local)?.value_type, Some(Type::Array(_))) {
 			method.update_length(body, local, length);

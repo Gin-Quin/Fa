@@ -15,7 +15,7 @@ function read = (items: Array<Integer>, other: Array<Integer>, index: UInt8) => 
 }
 function nested = (box: { items: Array<Integer> }, maybe: Array<Integer>?) => {
 	if box.items.length > 0 {
-		console.log(box.items[0]) -- error: E-ERR-3
+		console.log(box.items[0])
 	}
 	if maybe is not none and maybe.length > 0 {
 		console.log(maybe[0]) -- error: E-ERR-3

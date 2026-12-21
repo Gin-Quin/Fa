@@ -21,12 +21,12 @@ scores[0] = "one" -- error: E-TYPE-1
 scores[1] = 0 -- error: CL060
 scores[-2] = 1 -- error: CL060
 console.log([][-1]) -- error: CL060
-scores[0] = do { -- error: E-LEVEL-1
+scores[0] = do { -- error: EFF001
 	scores = []
 	2
 }
 mutable again = [1]
-again[do { -- error: E-LEVEL-1
+again[do { -- error: EFF001
 	again = []
 	0
 }] += 1

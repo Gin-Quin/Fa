@@ -416,6 +416,18 @@ impl Facts {
 			.unwrap_or_else(|| self.fresh(side.interval))
 	}
 
+	/// A field can be read for the first time on one side of a short circuit.
+	pub fn include_field(&mut self, place: LocalId, initial: Side, positions: bool) {
+		if self.place(place).is_none()
+			&& let Some(origin) = initial.origin
+		{
+			self.intervals
+				.entry(origin.value)
+				.or_insert(initial.interval);
+			self.declare(place, initial.interval, initial, positions);
+		}
+	}
+
 	pub fn declare(&mut self, place: LocalId, range: Interval, initial: Side, positions: bool) {
 		let origin = self.origin(initial);
 		self.name(

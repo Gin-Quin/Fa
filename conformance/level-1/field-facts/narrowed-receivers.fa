@@ -1,0 +1,16 @@
+mutable grid: { rows: Array<Array<Integer>>? } = { rows = [[1]] }
+let saved = grid
+if grid.rows is not none {
+	try grid.rows[0].push(2)
+	for row in grid.rows {
+		row.push(3)
+	}
+}
+console.log(grid, saved)
+-- prints: { rows = [[1, 2, 3]] } { rows = [[1]] }
+mutable table: Array<{ values: Array<Integer> }>? = [{ values = [5] }]
+if table is not none {
+	try table[0].values.push(6)
+}
+console.log(table)
+-- prints: [{ values = [5, 6] }]

@@ -1,5 +1,5 @@
 mutable matrix = [[1], [2]]
-try matrix[0][0] = do { -- error: E-LEVEL-1
+try matrix[0][0] = do { -- error: EFF001
 	matrix[0].clear()
 	3
 }

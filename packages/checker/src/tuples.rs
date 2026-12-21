@@ -159,7 +159,7 @@ impl<'tree> Checker<'tree> {
 		let (code, problem) = match self.constant_integer(index, IntegerBase::Integer) {
 			Ok(number) => match usize::try_from(number) {
 				Ok(position) if position < count => {
-					return Some(self.field_at(value, id, position, span));
+					return self.observed_field(body, self.field_at(value, id, position, span));
 				}
 				_ => (
 					codes::INDEX_OUTSIDE,

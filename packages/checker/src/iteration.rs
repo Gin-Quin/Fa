@@ -409,8 +409,8 @@ impl Body<'_> {
 		result
 	}
 
-	/// A write to an ancestor may invalidate an index. A change to a sibling,
-	/// or a write below the selected item, preserves the bounds of the path.
+	/// Replacing an ancestor can invalidate a narrowing or an index.
+	/// A write to a sibling or below the selection leaves the path intact.
 	pub fn invalidated(
 		&self,
 		mark: usize,
@@ -424,10 +424,7 @@ impl Body<'_> {
 				*changed == root
 					&& prefix.len() <= path.len()
 					&& overlaps(prefix, &path)
-					&& (receiver
-						|| path[prefix.len()..]
-							.iter()
-							.any(|step| matches!(step, PathStep::Index(..))))
+					&& (receiver || prefix.len() < path.len())
 			})
 		})
 	}
@@ -439,7 +436,7 @@ impl Body<'_> {
 	}
 
 	/// Paths of nested loop bindings are relative to the original array.
-	fn expand_path(&self, local: LocalId, path: &[PathStep]) -> (LocalId, FieldPath) {
+	pub(super) fn expand_path(&self, local: LocalId, path: &[PathStep]) -> (LocalId, FieldPath) {
 		let Some(iteration) = self.iterations.iter().find(|it| it.item == Some(local)) else {
 			return (local, path.to_vec());
 		};
@@ -470,7 +467,7 @@ pub fn place_root(value: &Expression) -> Option<LocalId> {
 }
 
 /// Inspect a place without binding or re-evaluating its indices.
-fn place(mut value: &Expression, mut path: Option<&mut FieldPath>) -> Option<LocalId> {
+pub(super) fn place(mut value: &Expression, mut path: Option<&mut FieldPath>) -> Option<LocalId> {
 	loop {
 		value = match &value.kind {
 			ExpressionKind::Local(local) => {
@@ -521,7 +518,7 @@ fn same_place(value: &Expression, root: LocalId, path: &[PathStep]) -> bool {
 }
 
 /// Two indices may select the same element unless they are distinct constants.
-fn overlaps(left: &[PathStep], right: &[PathStep]) -> bool {
+pub(super) fn overlaps(left: &[PathStep], right: &[PathStep]) -> bool {
 	left.iter().zip(right).all(|(left, right)| match (left, right) {
 		(PathStep::Field(_, a), PathStep::Field(_, b)) => a == b,
 		(PathStep::Shared(a), PathStep::Shared(b)) => a.name == b.name,

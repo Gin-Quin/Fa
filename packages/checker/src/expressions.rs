@@ -876,6 +876,16 @@ impl<'tree> Checker<'tree> {
 		if value_type == Type::Never {
 			value.effects = Effects::effect(false, false);
 		}
+		self.read_facts(body, local, value)
+	}
+
+	pub fn read_facts(
+		&mut self,
+		body: &mut Body<'tree>,
+		local: LocalId,
+		mut value: Value,
+	) -> Option<Value> {
+		let value_type = value.value_type();
 		let Some(side) = body.facts.read(local) else {
 			return Some(value);
 		};

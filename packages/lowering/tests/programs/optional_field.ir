@@ -1,0 +1,39 @@
+file "optional_field.fa"
+entry %entry
+
+function next(counter: { value: Int53? }): Int53 {
+	local %0: Int53? = counter.value
+	local %1: Boolean = equal(%0, none)
+	if %1 {
+		return 0
+	}
+	local %2: Int53 = counter.value
+	local %3: Int53 = add(%2, 1) or stop "Integer" at 4:2
+	return %3
+}
+
+function %entry(): Void throws .IndexError({ index: Int53, length: Int53 }) {
+	local %0: Array<Int53> = array(1)
+	local %1: Array<Array<Int53>> = array(%0)
+	local grid: { rows: Array<Array<Int53>>? } = record(%1)
+	local %2: Array<Array<Int53>>? = grid.rows
+	local %3: Boolean = not_equal(%2, none)
+	if %3 {
+		local %5: Array<Array<Int53>> = grid.rows
+		local %4: Int53 = length(%5)
+		local %7: Int53 = 0
+		local %8: Boolean = less(%7, %4)
+		local %6: Int53
+		if %8 {
+			%6 = %7
+		} else {
+			local %9: { index: Int53, length: Int53 } = record(%7, %4)
+			local %10: .IndexError({ index: Int53, length: Int53 }) = tag(.IndexError, %9)
+			throw %10
+		}
+		call array.push(grid.rows[%6], 2)
+	}
+	local %11: { value: Int53? } = record(2)
+	local %12: Int53 = call next(%11)
+	call console.log(%12, grid)
+}

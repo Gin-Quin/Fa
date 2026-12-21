@@ -1,0 +1,29 @@
+type Point = { x: Integer, y: Integer? }
+type Segment = { start: Point?, finish: Point? }
+function distance = (path: Segment): Integer => {
+	if path.start is none or path.finish is none { return -1 }
+	if path.start.y is none or path.finish.y is none { return -2 }
+	path.finish.y - path.start.y
+}
+let a = Point { x = 1, y = 2 }
+let b = Point { x = 5, y = 6 }
+console.log(distance({ start = a, finish = b }), distance({ start = none, finish = b }))
+-- prints: 4 -1
+function total = (points: Array<Point>): Integer => {
+	mutable sum = 0
+	for point in points {
+		if point.x < 0 { break }
+		let key: Integer<min = 0> = point.x
+		sum += key
+	}
+	sum
+}
+console.log(total([a, b, { x = -1, y = none }, a]))
+-- prints: 6
+mutable pair: Tuple<Point?, Integer> = (a, 0)
+if pair[0] is not none {
+	pair[1] += 1
+	pair[0].x += 3
+}
+console.log(pair)
+-- prints: ({ x = 4, y = 2 }, 1)

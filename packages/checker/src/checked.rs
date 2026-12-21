@@ -36,7 +36,7 @@ pub struct Program {
 	pub target: Target,
 	/// The definitions of compound and nominal types.
 	pub types: Types,
-	/// The functions, in the order of the source.
+	/// Functions in source order, followed by argument defaults.
 	pub functions: Vec<Function>,
 	/// The top-level statements, in the order of the source.
 	pub entry: Body,

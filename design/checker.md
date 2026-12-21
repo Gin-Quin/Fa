@@ -35,7 +35,7 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 
 Everything else the parser accepts gets one `E-LEVEL-1` error that names the construct and its level. The checker gives the refused expression no type and reports nothing more about it.
 
-The main ones: floats, `/`, the integers that [section 5.1](#51-sized-and-ranged-integers) still refuses (conversions and methods of integers), objects, arrays, tuples, type declarations, unions, optionals, `when`, `for` other than [over a range](#510-for-over-a-range), tests (level 1); generics, methods, destructuring, default and named arguments, function values and lambdas, functions declared inside a block, a function that reads a top-level value, `import`, `export` (level 2); `use`, `copy`, references (level 3); `async`, `await`, `start` (level 5); a name that starts with `@` (level 7).
+The main ones: floats, `/`, the integers that [section 5.1](#51-sized-and-ranged-integers) still refuses (conversions and methods of integers), objects, arrays, tuples, type declarations, unions, optionals, `when`, `for` other than [over a range](#510-for-over-a-range), tests (level 1); generics, methods, destructuring, function values and lambdas, functions declared inside a block, a function that reads a top-level value, `import`, `export` (level 2); `use`, `copy`, references (level 3); `async`, `await`, `start` (level 5); a name that starts with `@` (level 7).
 
 A name with a meaning of its own is refused as an ordinary name: `self` as a parameter (methods, level 2), a name that starts with `#` (private members, level 1).
 
@@ -94,6 +94,7 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `errors.rs` | The type after `throws`, `throw`, the code that `try` or `catch` covers, a call that can fail, the errors that leave a body and their comparison with the declared ones. |
 | `members.rs` | The members of the built-in types, in one table: a property (`items.length`), a method (`ratio.round()`) and a constant of a type (`Float.nan`), with the refusal of each wrong form. |
 | `tuples.rs` | The written forms of tuples: the type `Tuple<…>`, the literal `(a, b)`, commas without parentheses, and the read of an item `pair[0]`. |
+| `functions/arguments.rs` | Direct calls with named or omitted arguments, including the internal functions that evaluate defaults. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
 | `statements.rs` | Blocks, declarations, the type that a value gives to a name or a field, assignments of a local, of a field or of an item, updates (`.=`), loops (a `loop` as a statement or as a value), `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked, warned about and left out. |
@@ -209,7 +210,11 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `FN011` | A function with a result type whose end, or a `return`, gives no value. | Documented |
 | `FN012` | A function of type `Never` whose end can be reached, or that holds a `return`. | Documented |
 | `FN013` | `return` with a value in a function without a written result type. | Documented |
-| `FN024` | A call without an argument for a parameter. | Documented |
+| `FN020` | A parameter default reads that parameter or a later one. | Legacy |
+| `FN021` | A positional argument follows a named one. | Legacy |
+| `FN022` | A parameter receives two arguments in the same call. | Legacy |
+| `FN023` | A named argument refers to an unknown parameter. | Legacy |
+| `FN024` | A required parameter has no argument. | Documented |
 | `FN025` | A call with more arguments than parameters, a method of a float included. | Documented |
 | `FN061` | A parameter without a type. | Documented |
 | `FN064` | A call of a value that is not a function, or of a built-in property or constant: `items.length()`, `Float.nan()`. | New |
@@ -1345,6 +1350,20 @@ The [Fields rules](../documentation/types/fields.md) give each leaf one bit, sta
 - Integer conversion requires room for every mask of the declared width. `toStringArray()` returns the selected paths in declaration order.
 
 See the [source programs](../conformance/level-1/fields) and their [lowering](lowering.md#3-expressions).
+
+### 5.28 Named arguments and parameter defaults
+
+Level 1 supports the [parameter rules](../documentation/functions/defining-functions.md#parameters) for direct calls to declared functions. The declaration supplies the names and defaults. A later function type carries neither.
+
+The checker checks each default once, before introducing its parameter or assuming any precondition. The only parameter names in scope are those declared earlier. The default becomes an internal function of those parameters, appended after the source functions. Reads in a default count as uses. Errors from a default contribute to the declared or inferred signature, including when a particular call overrides that default. Predicate defaults must satisfy the same restrictions as the predicate body.
+
+The caller binds arguments in three steps.
+
+1. Match positional arguments to the first parameters and each named argument to its parameter. Check and save the supplied expressions exactly once in written order.
+2. Walk parameters in declaration order. For each omission, call its default function with the earlier saved values and save its result. A failure leaves the binding immediately. The next default and the body cannot run.
+3. Prove the preconditions on the bound values, call the function with the saved arguments in parameter order and learn the guarantees. A default contributes its interval and any proven offset from an earlier parameter. Temporaries created by a predicate call in a clause are separate from the parameters of the declaration.
+
+The [conformance cases](../conformance/level-1/calls) cover [missing arguments](../conformance/level-1/calls/errors.fa), [explicit overrides and order](../conformance/level-1/calls/order.fa), [a failing default](../conformance/level-1/calls/failures.fa) and [contracts](../conformance/level-1/calls/contracts.fa).
 
 ## 6. Facts and contracts
 

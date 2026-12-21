@@ -1,0 +1,9 @@
+function trace = (value: Integer): Integer => {
+	console.log(value)
+	value
+}
+function line = (x: Integer, y: Integer = trace(x + 1), z: Integer = y) => {
+	console.log(x, y, z)
+}
+line(z = trace(5), x = trace(3))
+line(7, y = 9)

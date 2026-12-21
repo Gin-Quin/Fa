@@ -1,0 +1,32 @@
+function trace = (label: String, n: Integer): Integer => {
+	console.log(label)
+	n
+}
+function show = (
+	a: Integer
+	b: Integer = trace("default b", a + a)
+	c: Integer = trace("default c", b + 1)
+	d: Integer = trace("default d", b + c)
+) => {
+	console.log(a, b, c, d)
+}
+show(c = trace("written c", 9), a = trace("written a", 3))
+-- prints: written c
+-- prints: written a
+-- prints: default b
+-- prints: default d
+-- prints: 3 6 9 15
+show(1, d = trace("written d", 0))
+-- prints: written d
+-- prints: default b
+-- prints: default c
+-- prints: 1 2 3 0
+show(2, 4, 6, 8)
+-- prints: 2 4 6 8
+
+mutable x = 1
+show(c = x, a = do {
+	x = 5
+	x
+}, b = 6, d = x)
+-- prints: 5 6 1 5

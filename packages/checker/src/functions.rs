@@ -14,6 +14,10 @@ use crate::statements;
 use crate::syntax::{self, Parameter, View, later};
 use crate::values::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
 
+mod arguments;
+
+use arguments::DefaultArgument;
+
 pub struct FunctionEntry<'tree> {
 	pub name: &'tree str,
 	declaration: Name,
@@ -35,9 +39,7 @@ pub struct FunctionEntry<'tree> {
 
 impl<'tree> FunctionEntry<'tree> {
 	pub fn parameters(&self) -> &[LocalState<'tree>] {
-		self.signature
-			.as_ref()
-			.map_or(&[], |signature| &signature.start.locals)
+		self.signature.as_ref().map_or(&[], Signature::parameters)
 	}
 
 	/// Whether the errors are given by the body: an expression without `throws`.
@@ -50,6 +52,7 @@ impl<'tree> FunctionEntry<'tree> {
 
 struct Signature<'tree> {
 	start: Body<'tree>,
+	defaults: Vec<Option<DefaultArgument>>,
 	preconditions: Vec<Clause>,
 	guarantees: Vec<Clause>,
 	/// The range of `result` when the guarantees can name it: a call makes a value for it.
@@ -59,6 +62,13 @@ struct Signature<'tree> {
 	/// The type written after `throws`.
 	errors: Option<usize>,
 	body: usize,
+}
+
+impl<'tree> Signature<'tree> {
+	/// A predicate in a clause can also bind temporaries after the parameters.
+	fn parameters(&self) -> &[LocalState<'tree>] {
+		&self.start.locals[..self.defaults.len()]
+	}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,7 +186,7 @@ impl<'tree> Checker<'tree> {
 			self.later(later, span);
 		}
 		if let Some((signature, result)) = self.nested(span, 1, |checker| {
-			checker.signature(statement, is_predicate)
+			checker.signature(function, statement, is_predicate)
 		}) && refused.is_none()
 		{
 			let entry = &mut self.functions[function];
@@ -196,6 +206,7 @@ impl<'tree> Checker<'tree> {
 	/// reporting what it refuses.
 	fn signature(
 		&mut self,
+		function: usize,
 		index: usize,
 		is_predicate: bool,
 	) -> Option<(Signature<'tree>, ResultState)> {
@@ -207,13 +218,21 @@ impl<'tree> Checker<'tree> {
 			}
 		};
 		let mut start = Body::new(ReturnRule::NotWritten);
+		let is_block = matches!(syntax::view(self.tree, signature.body), View::Block(_));
+		start.declared_errors = match signature.errors {
+			Some(written) => Some(self.declared_errors(written)?),
+			None if is_block => Some(Type::Never),
+			None => None,
+		};
+		let mut defaults = Vec::new();
 		let mut is_refused = false;
-		for &parameter in signature.parameters {
-			if self.parameter(parameter, &mut start).is_none() {
-				is_refused = true;
+		for position in 0..signature.parameters.len() {
+			let remaining = &signature.parameters[position..];
+			match self.parameter(function, remaining, &mut start) {
+				Some(default) => defaults.push(default),
+				None => is_refused = true,
 			}
 		}
-		let is_block = matches!(syntax::view(self.tree, signature.body), View::Block(_));
 		let result_type = match signature.result_type {
 			Some(written) => Some(self.written_type(written, true)?),
 			None if is_predicate => Some(Type::Boolean),
@@ -226,11 +245,6 @@ impl<'tree> Checker<'tree> {
 			}
 			None if is_block => ResultState::Known(Type::Void),
 			None => ResultState::Pending,
-		};
-		start.declared_errors = match signature.errors {
-			Some(written) => Some(self.declared_errors(written)?),
-			None if is_block => Some(Type::Never),
-			None => None,
 		};
 		if is_refused {
 			return None;
@@ -263,6 +277,7 @@ impl<'tree> Checker<'tree> {
 		Some((
 			Signature {
 				start,
+				defaults,
 				preconditions,
 				guarantees,
 				result_range,
@@ -316,18 +331,25 @@ impl<'tree> Checker<'tree> {
 		let signature = entry.signature.as_ref()?;
 		Some((
 			entry.name,
-			signature.start.locals.len(),
+			signature.parameters().len(),
 			&signature.guarantees,
 		))
 	}
 
-	/// A parameter of level 0, or `None` after reporting why it is refused.
-	fn parameter(&mut self, index: usize, body: &mut Body<'tree>) -> Option<()> {
-		let (name, type_expression) = match syntax::parameter(self.tree, index) {
+	/// Check the default before putting this parameter in scope.
+	fn parameter(
+		&mut self,
+		function: usize,
+		remaining: &'tree [usize],
+		body: &mut Body<'tree>,
+	) -> Option<Option<DefaultArgument>> {
+		let index = remaining[0];
+		let (name, type_expression, default) = match syntax::parameter(self.tree, index) {
 			Parameter::Typed {
 				name,
 				type_expression,
-			} => (name, Some(type_expression)),
+				default,
+			} => (name, Some(type_expression), default),
 			Parameter::Untyped(name) if self.refused_name(name, true).is_none() => {
 				let text = self.text(name);
 				self.error(
@@ -337,7 +359,7 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			Parameter::Untyped(name) => (name, None),
+			Parameter::Untyped(name) => (name, None, None),
 			Parameter::Later(later) => {
 				let span = self.span(index);
 				self.later(later, span);
@@ -351,8 +373,15 @@ impl<'tree> Checker<'tree> {
 			self.later(later, name.span());
 			return None;
 		}
+		let value_type = value_type?;
+		let default = match default {
+			Some(index) => {
+				Some(self.default_argument(function, body, remaining, index, value_type)?)
+			}
+			None => None,
+		};
 		if body
-			.declare(text, name.span(), LocalKind::Parameter, Some(value_type?))
+			.declare(text, name.span(), LocalKind::Parameter, Some(value_type))
 			.is_err()
 		{
 			self.error(
@@ -362,7 +391,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		Some(())
+		Some(default)
 	}
 
 	pub fn function_named(&self, name: &str) -> Option<FunctionId> {
@@ -392,7 +421,7 @@ impl<'tree> Checker<'tree> {
 		let (name, result, body_index) = (entry.name, entry.result, signature.body);
 		let written_errors = signature.errors;
 		let mut body = signature.start.clone();
-		let parameter_count = body.locals.len();
+		let parameter_count = signature.parameters().len();
 		let is_predicate = entry.is_predicate;
 		let wants = match result {
 			ResultState::Known(Type::Void) => Wants::Discard,
@@ -549,6 +578,19 @@ impl<'tree> Checker<'tree> {
 			.flat_map(FunctionEntry::parameters)
 			.filter_map(|parameter| Some((parameter.name, parameter.value_type?)))
 			.collect();
+		if let Some(Callee::Function(function)) = callee
+			&& let Some(signature) = entry.and_then(|entry| entry.signature.as_ref())
+			&& (arguments
+				.iter()
+				.any(|&index| syntax::supplied_argument(self.tree, index).is_some())
+				|| (arguments.len() < parameters.len()
+					&& signature.defaults.iter().any(Option::is_some)))
+		{
+			let defaults = signature.defaults.clone();
+			return self.nested(span, 1, |checker| {
+				checker.bound_call(body, function, span, arguments, &parameters, &defaults)
+			});
+		}
 		let (values, effects) = self.arguments(body, arguments, &parameters, callee);
 		let called = match callee? {
 			Callee::Builtin(_) => Some((Type::Void, CallFact::Result(None))),
@@ -849,7 +891,7 @@ impl<'tree> Checker<'tree> {
 		let is_code = matches!(body.offsets, OffsetRule::Checked);
 		let facts = &mut body.facts;
 		// Only parameters with an interval receive values in the signature's facts.
-		let parameters = signature.start.locals.iter();
+		let parameters = signature.parameters().iter();
 		let mut sides: Vec<_> = values
 			.iter()
 			.zip(parameters)

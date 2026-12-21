@@ -1,0 +1,31 @@
+type Failure = Errors { Missing }
+
+function read = (ok: Boolean): Integer throws Failure => {
+	console.log("read")
+	if not ok { throw Failure.Missing }
+	3
+}
+function note = (n: Integer): Integer => {
+	console.log("note {n}")
+	n
+}
+function bind = (ok: Boolean, x: Integer = try read(ok), y: Integer = note(x), z: Integer = 9): Integer throws Failure => {
+	console.log("body")
+	x + y + z
+}
+console.log(bind(false, z = note(7)) catch _error => -1)
+-- prints: note 7
+-- prints: read
+-- prints: -1
+console.log(try bind(true))
+-- prints: read
+-- prints: note 3
+-- prints: body
+-- prints: 15
+console.log(try bind(false, x = 4, y = 8))
+-- prints: body
+-- prints: 21
+function inferred = (x: Integer = try read(false)) => x + 1
+console.log(inferred() catch _error => 42)
+-- prints: read
+-- prints: 42

@@ -1,0 +1,17 @@
+function successor = (x: UInt8 = 3, y: Integer = x + 1): Integer where x < y ensures result == y => y
+function take = (n: Integer) where n > 0 => console.log(n)
+take(successor())
+take(successor(y = 9, x = 7))
+-- prints: 4
+-- prints: 9
+
+function same = (left: Integer, right: Integer = left): Boolean where left == right => left == right
+function known = (value: Integer) => same(value)
+console.log(known(42))
+-- prints: true
+
+predicate below = (x: Integer, bound: Integer = 5) => x < bound
+function limited = (a: Integer): Integer where below(a) ensures result == a => a
+function byName = (n: Integer) where below(bound = 5, x = n) => limited(n)
+console.log(limited(2), byName(4), below(x = 6))
+-- prints: 2 4 false

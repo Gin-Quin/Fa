@@ -1,7 +1,5 @@
 let x = missing -- error: E-DECL-1
 x()
-function f = (y: Integer = 1) => y -- error: E-LEVEL-1
-f()
 function g = ({z: Integer}) => z -- error: E-LEVEL-1
 g(1)
 function h = (): Percentage => { -- error: E-LEVEL-1

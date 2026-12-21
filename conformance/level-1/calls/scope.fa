@@ -1,0 +1,13 @@
+function source = () => 4
+function increase = (x: Integer, y: Integer = do {
+	let offset = source()
+	x + offset
+}) => y
+function nested = (x: Integer, amount: Integer = increase(x)) => amount
+function testScope = (source: Integer, x: Integer) => nested(source) + x
+console.log(testScope(10, 5), nested(1), nested(1, amount = 0))
+-- prints: 19 5 0
+
+function latest = (values: Array<Integer>, count: Integer = values.length) => count
+console.log(latest([1, 2, 3]), latest([], count = 8))
+-- prints: 3 8

@@ -124,6 +124,8 @@ pub struct Body<'tree> {
 	scopes: Vec<Vec<LocalId>>,
 	/// Number of defaults expanded inside one omitted field, including nested literals.
 	pub expanded_defaults: usize,
+	/// While checking a parameter default, its own parameter and those after it.
+	pub pending_parameters: &'tree [usize],
 	/// What is known of the integer and Boolean locals at the point reached.
 	pub facts: Facts,
 	pub offsets: OffsetRule,
@@ -163,6 +165,7 @@ impl<'tree> Body<'tree> {
 			locals: Vec::new(),
 			scopes: vec![Vec::new()],
 			expanded_defaults: 0,
+			pending_parameters: &[],
 			facts: Facts::new(),
 			offsets: OffsetRule::Checked,
 			return_rule,

@@ -633,12 +633,8 @@ pub fn generic_type(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, &[usi
 	}
 }
 
-/// An argument `name = value` of a generic type: the name, and the value when it is an integer
-/// literal.
-pub fn named_argument(
-	tree: &TypedSyntaxTree,
-	index: usize,
-) -> Option<(Name, Option<IntegerLiteral>)> {
+/// An argument written as `name = value`. Keep the value's own source position.
+pub fn supplied_argument(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, usize)> {
 	let Node::Assignment {
 		name,
 		type_expression: None,
@@ -650,9 +646,18 @@ pub fn named_argument(
 	let Node::Identifier { name } = node(tree, ungrouped(tree, *name)) else {
 		return None;
 	};
-	match node(tree, ungrouped(tree, *value)) {
-		Node::Integer(literal) => Some((*name, Some(*literal))),
-		_ => Some((*name, None)),
+	Some((*name, *value))
+}
+
+/// A named argument of a generic type, including its value when it is an integer literal.
+pub fn named_argument(
+	tree: &TypedSyntaxTree,
+	index: usize,
+) -> Option<(Name, Option<IntegerLiteral>)> {
+	let (name, value) = supplied_argument(tree, index)?;
+	match node(tree, ungrouped(tree, value)) {
+		Node::Integer(literal) => Some((name, Some(*literal))),
+		_ => Some((name, None)),
 	}
 }
 
@@ -818,7 +823,16 @@ pub fn refused_in_contract<'signature>(
 				// Pass a parameter through unchanged. A union passes only its position.
 				// Leave extra arguments to the argument count diagnostic.
 				for (position, &argument) in parameters.iter().enumerate().rev() {
-					let target = expected.get(position).and_then(|local| local.value_type);
+					let (target, argument) = match supplied_argument(tree, argument) {
+						Some((name, value)) => (
+							expected
+								.iter()
+								.find(|parameter| parameter.name == tree.name(name)),
+							value,
+						),
+						None => (expected.get(position), argument),
+					};
+					let target = target.and_then(|local| local.value_type);
 					match expression(argument) {
 						Node::Identifier { name } if !optional(*name) => {}
 						Node::Identifier { .. } | Node::None
@@ -919,7 +933,11 @@ fn field(
 
 /// A parameter: `name: Type`, or a refusal.
 pub enum Parameter {
-	Typed { name: Name, type_expression: usize },
+	Typed {
+		name: Name,
+		type_expression: usize,
+		default: Option<usize>,
+	},
 	Untyped(Name),
 	Later(Later),
 	Invalid,
@@ -932,11 +950,12 @@ pub fn parameter(tree: &TypedSyntaxTree, index: usize) -> Parameter {
 			type_expression,
 			expression,
 		} => match (node(tree, *name), type_expression, expression) {
-			(_, _, Some(_)) => Parameter::Later(later("a default value of a parameter", 2)),
-			(Node::Identifier { name }, Some(type_expression), None) => Parameter::Typed {
+			(Node::Identifier { name }, Some(type_expression), _) => Parameter::Typed {
 				name: *name,
 				type_expression: *type_expression,
+				default: *expression,
 			},
+			(Node::Identifier { name }, None, _) => Parameter::Untyped(*name),
 			(Node::Spread { .. }, _, _) => Parameter::Later(later("a variadic parameter", 2)),
 			_ => Parameter::Later(later("a destructured parameter", 2)),
 		},

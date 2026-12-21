@@ -168,6 +168,14 @@ pub const MISSING_RESULT: &str = "FN011";
 pub const NEVER_COMPLETES: &str = "FN012";
 /// `return` with a value in a function without a result type.
 pub const RETURN_WITHOUT_TYPE: &str = "FN013";
+/// A default reads its own parameter or a later one.
+pub const LATER_PARAMETER: &str = "FN020";
+/// A positional argument follows a named one.
+pub const POSITIONAL_AFTER_NAMED: &str = "FN021";
+/// A call supplies the same parameter twice.
+pub const ARGUMENT_GIVEN_TWICE: &str = "FN022";
+/// A named argument has no corresponding parameter.
+pub const UNKNOWN_ARGUMENT: &str = "FN023";
 /// A call that leaves out an argument.
 pub const MISSING_ARGUMENT: &str = "FN024";
 /// A call with more arguments than parameters.

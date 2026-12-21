@@ -1,0 +1,25 @@
+function move = (x: Integer, y: Integer, speed: Integer = 1) => x + y + speed
+move(x = 1, 2) -- error: FN021
+move(1, 2, x = 3) -- error: FN022
+move(1, y = 3, y = 5) -- error: FN022
+move(1, 2, z = 3) -- error: FN023
+move(y = 1) -- error: FN024
+move(1, 2, 3, 4) -- error: FN025
+move(1, y = false) -- error: E-TYPE-1
+function later = (start: Integer = end, end: Integer = 0) => start + end -- error: FN020
+function stillMissing = (x: Integer = missing) => x -- error: E-DECL-1
+function wrong = (x: Integer = "no") => x -- error: E-TYPE-1
+function positive = (n: Integer = 0) where n > 0 => n
+positive() -- error: E-CONTRACT-1
+positive(n = -1) -- error: E-CONTRACT-1
+
+type Problem = Errors { Bad }
+function fail = (): Integer throws Problem => { throw Problem.Bad }
+function broken = (x: Integer = try fail()): Integer => { x } -- error: E-ERR-4
+function depends = (x: Integer = try fail()) => x
+console.log(depends()) -- error: E-ERR-3
+console.log(depends(x = 5)) -- error: E-ERR-3
+
+predicate below = (x: Integer, bound: Integer = 5) => x < bound
+function limited = (a: Integer): Integer where below(a) => a
+limited(5) -- error: E-CONTRACT-1

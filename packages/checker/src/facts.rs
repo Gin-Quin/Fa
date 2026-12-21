@@ -47,11 +47,15 @@ pub struct Side {
 impl Side {
 	/// The side of the argument in place of the parameter that this side names, plus the
 	/// constant that this side adds to it.
-	fn substitute(self, arguments: &[Side]) -> Self {
+	pub fn substitute(self, arguments: &[Side]) -> Self {
 		let Some(parameter) = self.origin else {
 			return self;
 		};
-		let argument = arguments[parameter.value];
+		let Some(argument) = arguments.get(parameter.value) else {
+			// A default can compute a new value locally. Only the interval
+			// of such a result outlives the invocation that computed it.
+			return Side::within(self.interval);
+		};
 		Side {
 			interval: argument.interval.plus(parameter.offset),
 			origin: argument.origin.map(|origin| origin.plus(parameter.offset)),

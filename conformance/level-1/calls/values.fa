@@ -1,0 +1,22 @@
+console.log(box(), box(3), box(height = 1), box(width = 5, height = 1))
+-- prints: 8 18 2 5
+function box = (width: Integer = 2, height: Integer = width * 2): Integer => width * height
+
+function label = (text: String, prefix: String = "<", suffix: String = ">") => "{prefix}{text}{suffix}"
+console.log(label("a"), label("b", suffix = "]"), label(suffix = "!", text = "c"))
+-- prints: <a> <b] <c!
+
+type Options = { tags: Array<String> = ["tag"], limit: Int8 = 8 }
+function choose = (options: Options = {}, limit: Int8 = options.limit, item: String? = none) => {
+	console.log(options.tags, limit, item)
+}
+choose()
+choose(item = "first", options = { limit = 3 })
+choose({ tags = [] }, 1)
+-- prints: ["tag"] 8 none
+-- prints: ["tag"] 3 first
+-- prints: [] 1 none
+
+function convert = (small: UInt8 = 7, wide: UInt128 = UInt128(small)) => wide
+console.log(convert(), convert(wide = UInt128.maxValue))
+-- prints: 7 340282366920938463463374607431768211455

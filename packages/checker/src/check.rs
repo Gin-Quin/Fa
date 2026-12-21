@@ -24,6 +24,8 @@ pub struct Checker<'tree> {
 	pub declared_types: Vec<DeclaredType>,
 	pub diagnostics: Vec<Diagnostic>,
 	pub functions: Vec<FunctionEntry<'tree>>,
+	/// Internal functions that evaluate omitted arguments, after the source functions.
+	pub defaults: Vec<crate::checked::Function>,
 	/// The names of the values declared at the top level, which a function can't read yet.
 	pub top_level_values: Vec<Name>,
 	/// How deep the code being checked nests: see [`Checker::nested`].
@@ -101,6 +103,7 @@ pub fn check_file(tree: &TypedSyntaxTree, target: Target, file: &str) -> Checked
 		declared_types: Vec::new(),
 		diagnostics: Vec::new(),
 		functions: Vec::new(),
+		defaults: Vec::new(),
 		top_level_values: Vec::new(),
 		depth: 0,
 		limit_reported: false,
@@ -275,6 +278,12 @@ impl<'tree> Checker<'tree> {
 
 	/// Reports a name that is neither a local nor a function.
 	pub fn unknown_name(&mut self, body: &Body<'tree>, name: &str, span: SourceSpan) {
+		if body.pending_parameters.iter().any(|&item| {
+            matches!(syntax::parameter(self.tree, item), syntax::Parameter::Typed { name: later, .. } if self.text(later) == name)
+        }) {
+            self.error(codes::LATER_PARAMETER, format!("A default can only use earlier parameters. Move `{name}` before this parameter or pass the argument explicitly."), span);
+            return;
+        }
 		let declaration = self
 			.top_level_value(name)
 			.filter(|_| body.return_rule != ReturnRule::FieldDefault)
@@ -296,7 +305,9 @@ impl<'tree> Checker<'tree> {
 				self.later(later("reading a top-level value in a function", 2), span);
 			}
 			_ => {
-				let advice = if body.return_rule == ReturnRule::FieldDefault {
+				let advice = if !body.pending_parameters.is_empty() {
+					"a default can read only parameters declared before it"
+				} else if body.return_rule == ReturnRule::FieldDefault {
 					"a default value reads no local and no other field"
 				} else {
 					"declare it with `let` or `mutable` first"
@@ -613,6 +624,7 @@ impl<'tree> Checker<'tree> {
 			.functions
 			.iter_mut()
 			.map(|function| function.checked.take())
+			.chain(self.defaults.into_iter().map(Some))
 			.collect();
 		let program = match (has_errors, functions, entry) {
 			(false, Some(functions), Some(entry)) => Some(Program {

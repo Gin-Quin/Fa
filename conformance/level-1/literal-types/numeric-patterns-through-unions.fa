@@ -1,0 +1,24 @@
+function next = (value: Integer?): Integer => {
+	if value is 42 {
+		let known: 42 = value
+		return known + 1
+	}
+	0
+}
+function equal = (value: Float?): Boolean => value == 3
+function single = (value: Float32 | String): Boolean => when value is {
+	2 => true
+	else => false
+}
+function large = (value: BigInt?): Boolean => when value is {
+	2 => true
+	else => false
+}
+console.log(next(42), next(41), next(none))
+-- prints: 43 0 0
+console.log(equal(3.0), equal(3.1), equal(none))
+-- prints: true false false
+console.log(single(2.0), single(2.5), single("2"))
+-- prints: true false false
+console.log(large(2n), large(none), large(5n))
+-- prints: true false false

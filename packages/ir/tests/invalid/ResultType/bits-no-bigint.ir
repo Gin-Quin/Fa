@@ -1,0 +1,6 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local result: BigInt = bit_not(1)
+}

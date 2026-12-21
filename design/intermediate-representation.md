@@ -178,6 +178,8 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Floating-point extrema | `minimum(a, b)`, `maximum(a, b)` | Two floats of one type or two percentages | Their type. NaN propagates and −0 precedes +0. |
 | Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers with `b != 0`, or two floats of one type | As for `add` |
 | Power | `power(a, b)` | Two integers with `b >= 0`, or two floats of one type | As for `add` |
+| Bits | `bit_and(a, b)`, `bit_or(a, b)`, `bit_xor(a, b)`, `bit_not(a)` | Fixed-width integers | The full integer type of the destination |
+| Shift | `shift_left(a, b)`, `shift_right(a, b)` | Two fixed-width integers with `0 <= b < width` | The full integer type of the destination |
 | Negate | `negate(a)` | An integer, a float or a percentage | The type of a float or percentage, the kind of an integer |
 | Flag union and difference | `flag_union(a, b)`, `flag_difference(a, b)` | Two sets of the same Fields type | The same type, with the bits of `b` set or cleared in `a` |
 | Flag membership | `flag_subset(a, b)` | Two sets of the same Fields type | Boolean, true when every bit in `a` is set in `b` |
@@ -247,6 +249,8 @@ The [checker](checker.md#512-integer-division-remainder-and-power) promises the 
 **[Big integers](../conformance/ir/level-1/arbitrary-integers.ir).** A constant is a signed decimal integer followed by `n`. The same arithmetic operations and comparisons apply to two `BigInt` operands, with the same nonzero divisor and nonnegative exponent requirements. `negate` and every integer arithmetic operation on them yield a `BigInt` and take no overflow suffix. A bounded integer must first go through `to_bigint`. `to_float` rounds the exact value and `to_text` writes decimal digits without the suffix. The interpreter shares immutable values and accounts for their size against its memory limit. It reserves the result before exponentiating and handles the bases zero and ±1 directly for arbitrary exponents.
 
 `to_integer` requires a plain integer destination. The source must have a proven finite whole value in its range. Rounding and the `ArithmeticError` path occur before this operation. The interpreter verifies the proof, like a checked index. An overflow suffix here violates `OverflowOnArithmeticOnly`.
+
+**[Bit operations](../conformance/ir/level-1/bits.ir)** use the width and signedness of the destination, which must be a whole integer type. They keep the low bits of the word. A right shift extends its sign for a signed word and fills with zeros otherwise. The validator checks constant shift amounts and trusts the proof of every other amount. The interpreter verifies the proof. Only `Int53` admits `or stop`, to check the JavaScript bound after a signed 64-bit operation.
 
 **Float arithmetic** rounds each operation separately to the nearest binary64 value, with ties to even. A multiply followed by an add has two roundings. Overflow gives an infinity. Division by zero gives a signed infinity or NaN, including `1.0 / -0.0` giving `-Infinity` and `0.0 / 0.0` giving `NaN`. No float operation takes `or stop`. For `/` on integers the lowering applies `to_float` to each operand before `divide`. The conversion rounds to nearest with ties to even and is exact throughout `Int53`.
 

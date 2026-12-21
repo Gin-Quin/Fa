@@ -102,6 +102,8 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Integer `multiply` without check | `a * b + 0` |
 | Integer `negate` without check | `0 - a` |
 | Float `multiply`, `divide`, `negate` | `a * b`, `a / b`, `-a` |
+| [Bits and shifts](../packages/codegen-js/tests/programs/bits.js) through 32 bits | `&`, `\|`, `^`, `~`, `<<`, `>>` or `>>>`. A mask selects the low unsigned bits and paired shifts extend the sign of a small signed word. |
+| Bits and shifts from 64 bits | The same operations on BigInts. The unsigned right shift uses `>>` on a nonnegative value. `BigInt.asIntN` or `BigInt.asUintN` keeps the receiver's width. An `Int53` result uses a signed 64-bit word and checks the JavaScript bound before conversion to a number. |
 | Float `floor_divide`, `floor_remainder`, `power` | `$floorDivide(a, b)`, `$floorRemainder(a, b)`, `Math.pow(a, b)` |
 | `parse_integer(text)`, `parse_float(text)` | [The helpers](../packages/codegen-js/tests/programs/parse-numbers.js) check the entire [decimal grammar](intermediate-representation.md#25-values) before calling `BigInt` or `Number`. Invalid text gives `undefined`. |
 | `to_float` | `Number(a)` for a wide integer or a `BigInt`, otherwise `a` |

@@ -27,6 +27,8 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"narrow-branches",
 		"wide-integers",
 		"wide-overflow",
+		"bits",
+		"bit-overflow",
 		"release-arithmetic",
 		"to-integer",
 		"arbitrary-integers",

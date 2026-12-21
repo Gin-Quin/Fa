@@ -134,6 +134,7 @@ pub enum Expression {
 	Undefined,
 	Not(Box<Expression>),
 	Negate(Box<Expression>),
+	BitNot(Box<Expression>),
 	TypeOf(Box<Expression>),
 	MemberName(Vec<Member>, Box<Expression>),
 	Binary {
@@ -159,6 +160,12 @@ pub enum Operator {
 	Subtract,
 	Multiply,
 	Divide,
+	BitAnd,
+	BitOr,
+	BitXor,
+	ShiftLeft,
+	ShiftRight,
+	UnsignedShiftRight,
 	/// `+` on two strings, kept apart from `Add` so that templates never take in a number sum.
 	Concatenate,
 	Equal,
@@ -188,6 +195,8 @@ pub enum Callee {
 	String,
 	Number,
 	BigInt,
+	AsIntN,
+	AsUintN,
 	IsArray,
 	/// `Math.floor`, `Number.isNaN`, … or the helper `$round`.
 	FloatFunction(FloatFunction),
@@ -480,6 +489,7 @@ impl Expression {
 			| Expression::Optional { base: operand, .. }
 			| Expression::Not(operand)
 			| Expression::Negate(operand)
+			| Expression::BitNot(operand)
 			| Expression::MemberName(_, operand)
 			| Expression::TypeOf(operand)
 			| Expression::Length(operand) => vec![operand],
@@ -522,6 +532,7 @@ impl Expression {
 			| Expression::Optional { base: operand, .. }
 			| Expression::Not(operand)
 			| Expression::Negate(operand)
+			| Expression::BitNot(operand)
 			| Expression::MemberName(_, operand)
 			| Expression::TypeOf(operand)
 			| Expression::Length(operand) => vec![operand],
@@ -600,6 +611,8 @@ impl Expression {
 				Callee::String
 				| Callee::Number
 				| Callee::BigInt
+				| Callee::AsIntN
+				| Callee::AsUintN
 				| Callee::IsArray
 				| Callee::FloatFunction(_)
 				| Callee::Minimum

@@ -1,0 +1,6 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local result: Integer<1, 3> = bit_or(1, 2)
+}

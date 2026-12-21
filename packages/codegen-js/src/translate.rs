@@ -477,13 +477,23 @@ impl<'program> Translator<'program> {
 	) -> Expression {
 		let mut value = self.operand(operand);
 		if self.rounds_integers
-			&& operator == UnaryOperator::Negate
+			&& matches!(operator, UnaryOperator::Negate | UnaryOperator::BitNot)
 			&& *overflow != Overflow::Round
 			&& target.integer_range().is_some()
 		{
 			value = bounded_integer(value, &self.value_type(operand), Range::INT53);
 		}
 		match operator {
+			UnaryOperator::BitNot => {
+				let big = wide(target) || *target == Type::Integer(Range::INT53);
+				let value = represent(value, &self.value_type(operand), big);
+				let result = word(target, Expression::BitNot(Box::new(value)));
+				if big {
+					self.wide_result(target, result, overflow)
+				} else {
+					result
+				}
+			}
 			UnaryOperator::Negate if floating_result(target) => Expression::Negate(Box::new(value)),
 			UnaryOperator::Negate
 				if matches!(
@@ -619,6 +629,22 @@ impl<'program> Translator<'program> {
 			};
 			left = bounded_integer(left, &types.0, range);
 			right = bounded_integer(right, &types.1, range);
+		}
+		if let Some(op) = bit_operator(operator, target) {
+			let big = wide(target) || *target == Type::Integer(Range::INT53);
+			let left = represent(left, &types.0, big);
+			let right = represent(right, &types.1, big);
+			// A right shift extends the sign of the receiver's word.
+			let result = if operator == BinaryOperator::ShiftRight {
+				Expression::binary(op, word(target, left), right)
+			} else {
+				word(target, Expression::binary(op, left, right))
+			};
+			return if big {
+				self.wide_result(target, result, overflow)
+			} else {
+				result
+			};
 		}
 		if matches!(
 			overflow,
@@ -839,6 +865,11 @@ impl<'program> Translator<'program> {
 				self.concatenates = true;
 				Operator::Concatenate
 			}
+			BinaryOperator::BitAnd
+			| BinaryOperator::BitOr
+			| BinaryOperator::BitXor
+			| BinaryOperator::ShiftLeft
+			| BinaryOperator::ShiftRight => unreachable!("handled with the bit width"),
 			BinaryOperator::UnitAt => return string_at(Read::Unit, left, right),
 			BinaryOperator::CodeUnitAt => return string_at(Read::CodeUnit, left, right),
 			BinaryOperator::CodePointAt => {
@@ -1168,6 +1199,58 @@ impl<'program> Translator<'program> {
 			Operand::Place(place) => Expression::Place(place.clone()),
 		}
 	}
+}
+
+/// Number operations give a signed 32-bit word. Keep the low bits and restore
+/// the receiver's sign. BigInt operations use the full width before an Int53 check.
+fn word(target: &Type, result: Expression) -> Expression {
+	let Type::Integer(range) = target else {
+		unreachable!("validated bit operation")
+	};
+	let width = range.bit_width().expect("whole integer type");
+	let signed = range.minimum < 0;
+	if width > 32 {
+		return Expression::Call {
+			callee: if signed {
+				tree::Callee::AsIntN
+			} else {
+				tree::Callee::AsUintN
+			},
+			arguments: vec![Expression::Integer(width.into()), result],
+		};
+	}
+	if width == 32 {
+		return if signed {
+			result
+		} else {
+			Expression::binary(Operator::UnsignedShiftRight, result, Expression::Integer(0))
+		};
+	}
+	if !signed {
+		return Expression::binary(
+			Operator::BitAnd,
+			result,
+			Expression::Integer(range.maximum.as_i128()),
+		);
+	}
+	let shift = i128::from(32 - width);
+	let extended = Expression::binary(Operator::ShiftLeft, result, Expression::Integer(shift));
+	Expression::binary(Operator::ShiftRight, extended, Expression::Integer(shift))
+}
+
+/// Unsigned BigInts use the arithmetic shift on an already nonnegative value.
+fn bit_operator(operator: BinaryOperator, target: &Type) -> Option<Operator> {
+	Some(match operator {
+		BinaryOperator::BitAnd => Operator::BitAnd,
+		BinaryOperator::BitOr => Operator::BitOr,
+		BinaryOperator::BitXor => Operator::BitXor,
+		BinaryOperator::ShiftLeft => Operator::ShiftLeft,
+		BinaryOperator::ShiftRight if matches!(target, Type::Integer(range) if range.minimum == 0 && !range.wide) => {
+			Operator::UnsignedShiftRight
+		}
+		BinaryOperator::ShiftRight => Operator::ShiftRight,
+		_ => return None,
+	})
 }
 
 fn bounded_integer(value: Expression, source: &Type, range: Range) -> Expression {

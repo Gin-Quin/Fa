@@ -567,6 +567,19 @@ impl Range {
 		}
 	}
 
+	/// Bit operations use the full machine word of the destination. The JavaScript
+	/// bound on Integer applies after the signed 64-bit operation.
+	pub fn bit_width(self) -> Option<u32> {
+		match self {
+			Self::INT8 | Self::UINT8 => Some(8),
+			Self::INT16 | Self::UINT16 => Some(16),
+			Self::INT32 | Self::UINT32 => Some(32),
+			Self::INT53 | Self::NATIVE_INTEGER | Self::INT64 | Self::UINT64 => Some(64),
+			Self::INT128 | Self::UINT128 => Some(128),
+			_ => None,
+		}
+	}
+
 	pub fn contains(self, value: Integer) -> bool {
 		self.minimum <= value && value <= self.maximum
 	}
@@ -757,6 +770,7 @@ impl Value {
 pub enum UnaryOperator {
 	Length,
 	Negate,
+	BitNot,
 	Not,
 	ToFloat,
 	ToPercentage,
@@ -815,6 +829,11 @@ pub enum BinaryOperator {
 	Greater,
 	GreaterOrEqual,
 	Concatenate,
+	BitAnd,
+	BitOr,
+	BitXor,
+	ShiftLeft,
+	ShiftRight,
 	FlagUnion,
 	FlagDifference,
 	FlagSubset,

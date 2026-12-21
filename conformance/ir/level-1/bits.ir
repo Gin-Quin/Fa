@@ -1,0 +1,49 @@
+-- prints: 8 14 6 243 48 3
+-- prints: -4 7 -128 0
+-- prints: 2147483648 2147483647 4294967295 65535 -32768
+-- prints: 1048576000000 -1000001 1000127
+-- prints: 7 0 9223372036854775808 1
+-- prints: 170141183460469231731687303715884105728 -1 340282366920938463463374607431768211455
+file "bits.fa"
+entry main
+
+function main(): Void {
+	local a: UInt8 = 12
+	local b: UInt8 = 10
+	local both: UInt8 = bit_and(a, b)
+	local either: UInt8 = bit_or(a, b)
+	local one: UInt8 = bit_xor(a, b)
+	local opposite: UInt8 = bit_not(a)
+	local up: UInt8 = shift_left(a, 2)
+	local down: UInt8 = shift_right(a, 2)
+	call console.log(both, either, one, opposite, up, down)
+	local signed: Int8 = -8
+	local right: Int8 = shift_right(signed, 1)
+	local inverted: Int8 = bit_not(signed)
+	local left: Int8 = shift_left(signed, 4)
+	local dropped: UInt8 = shift_left(128, 1)
+	call console.log(right, inverted, left, dropped)
+	local top: UInt32 = shift_left(1, 31)
+	local positive: UInt32 = shift_right(4294967295, 1)
+	local full: UInt32 = bit_or(top, positive)
+	local unsigned: UInt16 = bit_not(0)
+	local negative: Int16 = shift_left(1, 15)
+	call console.log(top, positive, full, unsigned, negative)
+	local n: Int53 = 1000000
+	local large: Int53 = shift_left(n, 20) or stop "Integer" at 11:2
+	local complement: Int53 = bit_not(n) or stop "Integer" at 12:2
+	local bits: Int53 = bit_xor(n, 255) or stop "Integer" at 13:2
+	call console.log(large, complement, bits)
+	local big: Int64 = 9000000000000000000
+	local amount: UInt8 = 60
+	local high: Int64 = shift_right(big, amount)
+	local low: Int64 = bit_and(big, 255)
+	local highBit: UInt64 = shift_left(1, 63)
+	local count: Int64 = 63
+	local first: UInt64 = shift_right(highBit, count)
+	call console.log(high, low, highBit, first)
+	local largest: UInt128 = shift_left(1, 127)
+	local sign: Int128 = shift_right(-170141183460469231731687303715884105728, 127)
+	local all: UInt128 = bit_not(0)
+	call console.log(largest, sign, all)
+}

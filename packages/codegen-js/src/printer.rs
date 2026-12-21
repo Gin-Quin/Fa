@@ -22,12 +22,16 @@ const CONDITIONAL: u8 = 1;
 const COALESCE: u8 = 2;
 const OR: u8 = 3;
 const AND: u8 = 4;
-const EQUALITY: u8 = 5;
-const RELATIONAL: u8 = 6;
-const ADDITIVE: u8 = 7;
-const MULTIPLICATIVE: u8 = 8;
-const UNARY: u8 = 9;
-const PRIMARY: u8 = 10;
+const BIT_OR: u8 = 5;
+const BIT_XOR: u8 = 6;
+const BIT_AND: u8 = 7;
+const EQUALITY: u8 = 8;
+const RELATIONAL: u8 = 9;
+const SHIFT: u8 = 10;
+const ADDITIVE: u8 = 11;
+const MULTIPLICATIVE: u8 = 12;
+const UNARY: u8 = 13;
+const PRIMARY: u8 = 14;
 
 pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	let mut printer = Printer {
@@ -536,6 +540,7 @@ impl<'program> Printer<'program> {
 			Expression::Negate(operand) => {
 				(format!("-{}", self.expression(operand, PRIMARY)), UNARY)
 			}
+			Expression::BitNot(operand) => (format!("~{}", self.expression(operand, UNARY)), UNARY),
 			Expression::Not(operand) => (format!("!{}", self.expression(operand, UNARY)), UNARY),
 			Expression::Binary {
 				operator,
@@ -617,6 +622,8 @@ impl<'program> Printer<'program> {
 			Callee::String => "String",
 			Callee::Number => "Number",
 			Callee::BigInt => "BigInt",
+			Callee::AsIntN => "BigInt.asIntN",
+			Callee::AsUintN => "BigInt.asUintN",
 			Callee::IsArray => "Array.isArray",
 			Callee::FloatFunction(function) => match function {
 				FloatFunction::Floor => "Math.floor",
@@ -835,6 +842,12 @@ fn binary_operator(operator: Operator) -> (&'static str, u8) {
 		Operator::Subtract => ("-", ADDITIVE),
 		Operator::Multiply => ("*", MULTIPLICATIVE),
 		Operator::Divide => ("/", MULTIPLICATIVE),
+		Operator::BitAnd => ("&", BIT_AND),
+		Operator::BitOr => ("|", BIT_OR),
+		Operator::BitXor => ("^", BIT_XOR),
+		Operator::ShiftLeft => ("<<", SHIFT),
+		Operator::ShiftRight => (">>", SHIFT),
+		Operator::UnsignedShiftRight => (">>>", SHIFT),
 		Operator::Equal => ("===", EQUALITY),
 		Operator::NotEqual => ("!==", EQUALITY),
 		Operator::Less => ("<", RELATIONAL),

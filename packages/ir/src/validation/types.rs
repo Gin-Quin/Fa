@@ -327,6 +327,7 @@ impl Validator<'_, '_> {
 				(true, Output::Exact(Type::Percentage))
 			}
 			UnaryOperator::Negate => (given.is_none_or(integer), Output::IntegerArithmetic),
+			UnaryOperator::BitNot => (given.is_none_or(integer), Output::Bits),
 			UnaryOperator::Length => (
 				given.is_none_or(|given| matches!(given, Type::Array(_) | Type::String)),
 				Output::Exact(Type::Integer(Range::new(0, 1_i64 << 48))),
@@ -421,6 +422,14 @@ impl Validator<'_, '_> {
 		{
 			self.report(Rule::OperandTypes, format!("{reason} for {operator}"));
 		}
+		if matches!(operator, ShiftLeft | ShiftRight)
+			&& let Some(Type::Integer(range)) = target
+			&& let Some(width) = range.bit_width()
+			&& let Operand::Constant(Constant::Integer(amount)) = right
+			&& (*amount < 0 || *amount >= i128::from(width))
+		{
+			self.report(Rule::OperandTypes, format!("shift outside 0..{width}"));
+		}
 		let [left, right] = self.float_operands([left, right], target);
 		let (left, right) = (left.as_ref(), right.as_ref());
 		let float = [left, right]
@@ -460,6 +469,9 @@ impl Validator<'_, '_> {
 				floats,
 				Output::Float(float.unwrap_or(&Type::Float64).clone()),
 			),
+			BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight => {
+				(integers(left, right), Output::Bits)
+			}
 			FlagUnion | FlagDifference | FlagSubset => {
 				let set = left.or(right).cloned().unwrap_or(Type::None);
 				let valid = matches!(set, Type::Fields(_)) && both(left, right, &set);
@@ -510,7 +522,13 @@ impl Validator<'_, '_> {
 		overflow: &Overflow,
 		target: Option<&Type>,
 	) -> Option<Type> {
-		if !matches!(output, Output::IntegerArithmetic) && *overflow != Overflow::Impossible {
+		let may_stop = matches!(output, Output::Bits)
+			&& target == Some(&Type::Integer(Range::INT53))
+			&& matches!(overflow, Overflow::Stop { .. });
+		if !matches!(output, Output::IntegerArithmetic)
+			&& !may_stop
+			&& *overflow != Overflow::Impossible
+		{
 			self.report(
 				Rule::OverflowOnArithmeticOnly,
 				"only integer arithmetic can overflow",
@@ -524,6 +542,17 @@ impl Validator<'_, '_> {
 					self.report(
 						Rule::ResultType,
 						format!("parsing requires a {optional} destination"),
+					);
+				}
+				None
+			}
+			Output::Bits => {
+				if let Some(target) = target
+					&& !matches!(target, Type::Integer(range) if range.bit_width().is_some())
+				{
+					self.report(
+						Rule::ResultType,
+						"a bit operation requires a whole integer type",
 					);
 				}
 				None
@@ -590,6 +619,7 @@ enum Output {
 	/// The operation itself can fail, so its destination must include none.
 	Parsed(Type),
 	IntegerArithmetic,
+	Bits,
 	FlagBits(usize),
 	IntegerConversion,
 	/// A float operation, which computes in this type.

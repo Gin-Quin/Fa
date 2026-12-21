@@ -1072,6 +1072,13 @@ impl<'run> Frame<'run, '_> {
 				(Negate, value) if *overflow == Overflow::Round => self.rounded(-value.number())?,
 				(Negate, Rounded(_)) => return Err(self.run.stop(OUTSIDE_PROOF)),
 				(Negate, Integer(value, _)) => self.integer_result(target, -value, overflow)?,
+				(BitNot, value) => {
+					let Type::Integer(range) = target else {
+						unreachable!("validated bit operation")
+					};
+					let value = self.exact_operand(value, overflow)?;
+					self.integer_result(target, word(!value, *range), overflow)?
+				}
 				(Negate, Float(value, _)) => self.float_result(target, -value)?,
 				(Negate, Big(value)) => self.big_value(value.value.bits(), || -&value.value)?,
 				(Length, Record(_, items)) => {
@@ -1349,6 +1356,20 @@ impl<'run> Frame<'run, '_> {
 		Ok(match operator {
 			Add => left + right,
 			Subtract => left - right,
+			BitAnd => word(left & right, range),
+			BitOr => word(left | right, range),
+			BitXor => word(left ^ right, range),
+			ShiftLeft | ShiftRight => {
+				let width = range.bit_width().expect("validated bit operation");
+				if right < 0 || right >= i128::from(width) {
+					return Err(self.internal_error(format_args!("shift outside 0..{width}")));
+				}
+				if operator == ShiftLeft {
+					word(left << right.as_u32(), range)
+				} else {
+					word(left, range) >> right.as_u32()
+				}
+			}
 			Multiply | Power if *overflow == Overflow::Wrap => {
 				modular_product(operator, left, right, range.maximum - range.minimum + 1)
 			}
@@ -1489,6 +1510,17 @@ fn modular_product(
 		base = base * base % modulus;
 	}
 	result.as_i256()
+}
+
+/// Interpret the low bits using the signedness and width of the receiver.
+fn word(value: Integer, range: Range) -> Integer {
+	let modulus = Integer::ONE << range.bit_width().expect("validated bit operation");
+	let bits = value & (modulus - 1);
+	if range.minimum < 0 && bits >= modulus / 2 {
+		bits - modulus
+	} else {
+		bits
+	}
 }
 
 /// The binary64 operations of unchecked JavaScript integers. Use the same

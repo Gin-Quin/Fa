@@ -26,6 +26,8 @@ source ──parse──▶ syntax tree ──check──▶ checked program ─
 
 A stage is a function from its input to its output. It keeps no state between two calls, and it never changes its input.
 
+The [contracts design](contracts.md) traces a single proof through the checker and lowering, and describes how modules and effects will extend it.
+
 ## Crates
 
 | Crate | Path | Role | State |

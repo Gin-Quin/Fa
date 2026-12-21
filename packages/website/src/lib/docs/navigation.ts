@@ -62,7 +62,11 @@ export const books: Array<{ label: string; sections: NavigationGroup[] }> = [
 			},
 			{
 				title: "Functions",
-				pages: ["functions/defining-functions", "functions/function-composition"],
+				pages: [
+					"functions/defining-functions",
+					"functions/contracts",
+					"functions/function-composition",
+				],
 			},
 			{
 				title: "Types",

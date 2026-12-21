@@ -1411,7 +1411,7 @@ The [conformance cases](../conformance/level-1/calls) cover [missing arguments](
 
 ## 6. Facts and contracts
 
-The documentation gives the rules: [range analysis](../documentation/values/numbers.md#range-analysis), [narrowing](../documentation/control-flow/conditionals.md#narrowing) and [what the compiler proves](../documentation/functions/contracts.md#what-the-compiler-proves) for a contract. The [contracts proposal](contracts.md) asks for one flow of facts that a branch, a call and a return share, and leaves its representation to decide. This section is that decision. Decided by Fable on 2026-12-20.
+The documentation gives the rules: [range analysis](../documentation/values/numbers.md#range-analysis), [narrowing](../documentation/control-flow/conditionals.md#narrowing) and [what the compiler proves](../documentation/functions/contracts.md#what-the-compiler-proves) for a contract. The [contracts design](contracts.md) shows how a branch, a call and a return share one flow of facts. This section records the representation chosen on 2026-12-20.
 
 ### 6.1 One form of fact
 
@@ -1448,7 +1448,7 @@ A test already uses the bounds alone. A **remembered test** is a Boolean value a
 | **Write** | A place names the value written: the same value plus a constant for a copy or an exact offset, a new value with the interval of the expression otherwise. Nothing is removed. | A declaration, an assignment. Later, a call that `mutates`: a new value known by its type. |
 | **Join** | Two paths meet: a bound that one path states is kept when the other proves it, at the larger of their two tightest bounds ([section 6.9](#69-storage-and-cost)). The tests remembered before the paths split are kept. A path never reached does not count. | The end of an `if`, the start of a loop, the code after a `break`. |
 
-A question that the facts leave unknown has the answer its rule gives, and the facts do not choose it: a compile error for a `where` or an `ensures`, a check at run time for an overflow, and later the `IndexError` path for an index.
+A question that the facts leave unknown has the answer its rule gives, and the facts do not choose it: a compile error for a `where` or an `ensures`, a check at run time for an overflow, and the `IndexError` path for an index.
 
 ### 6.3 What an expression gives
 
@@ -1496,7 +1496,7 @@ The bounds dropped by a loop stay dropped for the whole walk of its outermost lo
 
 ### 6.6 Overflow
 
-A result that can overflow is known **by its type only**. Development builds stop on an overflow and release builds will wrap, so a fact must hold in both: the part of the range that survives a stop proves nothing. This replaces the rule of section 2.3 that kept that part. An offset is a fact (`j − i <= 1`) only when its operation has no check.
+A result that can overflow is known **by its type only**. Development builds stop on overflow. Where the type supports wrapping, release builds wrap. A fact must hold in both modes, so the part of the range that survives a stop proves nothing. This replaces the rule of section 2.3 that kept that part. An offset is a fact (`j − i <= 1`) only when its operation has no check.
 
 ### 6.7 Contracts
 
@@ -1517,6 +1517,8 @@ A clause is never run, so reading it makes no value: the values of a signature a
 `call_clauses` takes the side of each argument by the declared parameter type, so an integer given to a union contributes its position and the next argument still reaches its own parameter. Only a Boolean argument in a clause or predicate skips saving its test ([section 5.9](#59-a-test-that-the-facts-remember)). A return uses the same `Value::saved` with the written result type.
 
 A clause can name a predicate declared anywhere in the file: the signatures of the predicates are read before the others, and the body of one is checked at the first call that needs its condition. A predicate is a condition written once and copied at each call, so it has a size: a call counts in the nesting of its caller one level for each part of the condition, and the limit of the nesting is also the limit of what a call can copy.
+
+For a conjunction, [the diagnostic at the call](../packages/checker/tests/program.rs) can name a missing bound in the caller's terms. It uses the same parameter ordering and exact offsets as the proof. It never presents an arm of a disjunction as a requirement. An [offset on a length](../conformance/level-1/contracts/a-predicate-proves-an-index-past-an-offset.fa) and a [type bound](../conformance/level-1/contracts/a-type-bound-proves-an-exact-increment.fa) use the ordinary rules for an exact comparison.
 
 ### 6.8 What the later stages receive
 

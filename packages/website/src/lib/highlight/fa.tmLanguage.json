@@ -54,7 +54,7 @@
 			"patterns": [
 				{ "name": "storage.modifier.fa", "match": "\\blink(?=\\s+#?[A-Za-z_][A-Za-z0-9_]*\\s*:)" },
 				{
-					"match": "\\b(function)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+					"match": "\\b(function|predicate)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
 					"captures": {
 						"1": { "name": "storage.type.fa" },
 						"2": { "name": "entity.name.function.fa" }
@@ -78,6 +78,7 @@
 					"name": "storage.type.fa",
 					"match": "\\b(property|state)(?=\\s+#?[A-Za-z_][A-Za-z0-9_]*\\s*[:=])"
 				},
+				{ "name": "storage.type.fa", "match": "(?<=export\\s)predicate(?=\\s*=)" },
 				{ "name": "keyword.control.fa", "match": "\\brender(?=\\s*\\{)" },
 				{
 					"match": "\\b(test)(?=\\s+(?:skip\\s+|only\\s+)?\")",
@@ -89,7 +90,7 @@
 			"patterns": [
 				{
 					"name": "keyword.other.effect.fa",
-					"match": "\\b(throws|requires|mutates|invalidates)\\b"
+					"match": "\\b(throws|requires|mutates|invalidates|where|ensures)\\b"
 				},
 				{
 					"name": "storage.type.fa",

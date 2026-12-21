@@ -88,7 +88,7 @@ let items = [10, 20, 30]
 let last = items[2] -- no error possible: `items` is known to have 3 items
 ```
 
-Facts are used to check assignments, exhaustiveness, indices, divisors and [reference invalidation](/advanced/owned-references). They last while the place isn't mutated: an assignment replaces them with the facts of the new value, and any other mutation drops them. See [range analysis](/values/numbers#range-analysis) and [narrowing](/control-flow/conditionals#narrowing).
+Facts are used to check assignments, exhaustiveness, indices, divisors and [reference invalidation](/advanced/owned-references). They last while the observations they depend on stay unchanged. An assignment supplies the facts of the new value. A [contract](/functions/contracts) can supply new facts after a successful call. See [range analysis](/values/numbers#range-analysis) and [narrowing](/control-flow/conditionals#narrowing).
 
 When an `if` or a `when` has no expected type, its type is the union of the widened types of its branches. A literal branch first adapts to the type of the other branches when it fits: `if valid { level } else { 0 }` with `level: Int8` is an `Int8`. A branch that never finishes, like `return` or `throw`, adds nothing to the type. The union must be a valid type: mixing integer and float literals in the branches without an expected type is an error (`if fast { 1 } else { 2.5 }` needs an annotation, or `1.0`), and so is mixing two integer types whose ranges overlap.
 

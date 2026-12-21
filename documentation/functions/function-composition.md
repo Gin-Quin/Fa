@@ -34,6 +34,8 @@ Function composition is type-safe: the return type of each function must be acce
 - Each following function receives one argument: it has exactly one parameter without a default value.
 - The composition returns what the last function returns.
 
+With [contracts](/functions/contracts#adapting-a-function), each step must also establish the next step's preconditions. The caller supplies the first step's preconditions.
+
 ```fa
 function stringLength = (text: String): Integer => text.length
 function toText = (n: Integer): String => n.toString()

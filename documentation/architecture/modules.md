@@ -343,6 +343,7 @@ These are all the forms of `export`:
 | `export = value`, `export: Type = value` | a deeply immutable value |
 | `export mutable = value`, `export mutable: Type = value` | a value that every file can modify |
 | `export function = ...`, `export function = <Item>(...) => ...` | a function, generic or not |
+| `export predicate = (x: Integer) => x > 0` | a [predicate](/functions/contracts#predicates), possibly generic (planned) |
 | `export async function = ...` | an asynchronous function |
 | `export type = ...`, `export type<First, Second> = ...` | a type, generic or not |
 | `export namespace = { ... }` | a namespace |
@@ -353,7 +354,7 @@ These are all the forms of `export`:
 
 A module-level value is a value declared at the top of a file, or as a member of a namespace, exported or not. It lives as long as the program (see [module-level values](/values/declaring-values#module-level-values)).
 
-The files of `library/` and `application/` contain only declarations: `let`, `mutable`, `use`, `static`, `function`, `type`, `namespace`, `state`, `derived`, `watch`, `export`, `@if` around declarations, and `@for` around declarations without a name (`watch` blocks, and tests in a test file). A `watch` at the top of a file lives as long as the program, like a module-level value. Any other statement at the top of these files, like a call or an assignment, is a compile error. Top-level statements are only allowed in [standalone files](/architecture/overview#standalone-files) and [scripts](/architecture/packages#what-each-part-is-for).
+The files of `library/` and `application/` contain only declarations: `let`, `mutable`, `use`, `static`, `function`, `predicate`, `type`, `namespace`, `state`, `derived`, `watch`, `export`, `@if` around declarations, and `@for` around declarations without a name (`watch` blocks, and tests in a test file). A `watch` at the top of a file lives as long as the program, like a module-level value. Any other statement at the top of these files, like a call or an assignment, is a compile error. Top-level statements are only allowed in [standalone files](/architecture/overview#standalone-files) and [scripts](/architecture/packages#what-each-part-is-for).
 
 Module-level values are initialized before the program starts, once:
 

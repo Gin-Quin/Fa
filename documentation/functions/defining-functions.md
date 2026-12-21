@@ -2,7 +2,7 @@
 
 ## Defining functions
 
-In Fa, there is one way to declare a named function: the `function` keyword.
+Declare a named function with `function`. A [predicate](/functions/contracts#predicates) gives a name to a condition.
 
 ```fa
 function add = (a: Integer, b: Integer): Integer => a + b
@@ -18,7 +18,7 @@ const add = (a: number, b: number): number => a + b
 The complete form of a function declaration is:
 
 ```
-[async] function name = <GenericParameters>(parameters): ReturnType throws Errors requires name: Type mutates path invalidates path => body
+[async] function name = <GenericParameters>(parameters): ReturnType throws Errors requires name: Type mutates path invalidates path [where condition]… [ensures condition]… => body
 ```
 
 - `<GenericParameters>` are the [generic parameters](#generic-functions) of the function, between angle brackets. They are part of its signature, so a lambda can have them too.
@@ -29,14 +29,16 @@ The complete form of a function declaration is:
 - `requires name: Type` lists the values the function needs from its caller's environment. See [requirements](/advanced/requirements).
 - `mutates path` lists what the function modifies. See [mutating parameters](#mutating-parameters).
 - `invalidates path` lists the places the function can remove, or make designate another element. See [invalidating references](#invalidating-references).
+- `where condition` gives a fact the caller must prove before the body runs.
+- `ensures condition` gives a fact the function must prove whenever it returns successfully.
 
 Every part except the name, the parameters and the body is optional, following the rules below. When several parts are present, they are always written in this order. [Generic parameters](#generic-functions) start the signature, before the parameters: `function first = <Item>(items: Array<Item>) => ...`.
 
-The return type, `throws`, `requires`, `mutates` and `invalidates` are the **effects** of the function: together, they tell everything a call can do, without reading the body.
+The parameter and result types, effects (`throws`, `requires`, `mutates`, `invalidates`) and any `where` and `ensures` clauses form the [contract](/functions/contracts) of a function. Callers use this contract without reading the body. The compiler checks these clauses on direct calls in a single file.
 
 ### Return type and effects
 
-If the body is a **single expression** (any body that doesn't start with `{`), the return type and the effects are inferred:
+For a **single expression** (any body that doesn't start with `{`), the return type and the effects are inferred. With an explicit [`ensures`](/functions/contracts#writing-a-contract), declare the effects and the type of any result used in the guarantee.
 
 ```fa
 -- valid: the return type is inferred
@@ -65,9 +67,9 @@ function greet = (name: String) => {
 
 This way, the signature of a function with a non-trivial body always documents everything the function can do. Dropping the last value is a warning only when computing it has no effect, like `x + 1`: a block that ends with a call like `people.add(...)` drops its result silently.
 
-A body made of an `if`, a `when` or a `do` is a single expression, even with blocks inside: the return type and the effects of the function are inferred too.
+A body made of an `if`, a `when` or a `do` is a single expression, even with blocks inside: the return type and the effects of the function follow the same inference rules.
 
-A function that calls itself, directly or through other functions, must declare its return type; its effects are still inferred when its body is a single expression.
+A function that calls itself, directly or through other functions, must declare its return type; the same rule for inferring effects applies.
 
 A function's declared `throws` and `mutates` must describe the effects of its body. Declaring `throws ParseError` when no `ParseError` can escape, or declaring a mutation that the body never performs, is an error. A declared mutation path can cover a more precise path in the body, as described in [reference checking](/advanced/reference-checking#what-a-body-may-do).
 
@@ -629,6 +631,8 @@ A function `f` fits a function type `T` when:
 - the return type of `f` is accepted by the return type of `T`; a `T` returning `Void` accepts any return type, and the value is dropped,
 - every effect of `f` is declared by `T`. Effect paths are matched by position: `mutates player` in `T` covers `mutates p` in `f` when `p` is its first parameter. A declared path covers the paths below it: `mutates player` covers `mutates player.score`,
 - `f` is `async` only if `T` is: an `async` function can't be stored in a function type without `async`, while a function that isn't `async` can be stored in an `async` function type. A lambda is `async` when its expected function type is (see [async function types](/advanced/concurrency#async-function-types)).
+
+For a [contract](/functions/contracts#passing-functions), the type must preserve all preconditions of the function and can expose only guarantees the function provides.
 
 A function type may declare effects that the stored function doesn't have: callers handle them anyway. Inside a function type, a parameter that is itself a function counts as stored: its argument must declare every effect. The last parameter of a function type can be variadic, like `(...values: Integer) => Integer`, which only a function with a variadic parameter of the same type fits. Calling a value of a function type passes the arguments by position only: named arguments and default values don't go through function values.
 

@@ -84,11 +84,11 @@ The type that decides the owning edges is the type of the path as the callee dec
 
 `invalidates P` means that the place `P` may disappear, or designate another element. It invalidates a reference `R` if and only if `R` may designate `P`, or a place below `P` (see [may designate](#may-designate)). `invalidates self[index..]` covers every index from `index` on.
 
-`invalidates P` implies `mutates P`. When `P` is a parameter typed `T in c` (`invalidates element` in `Pool.delete`), it also implies `mutates c.size`: the collection loses an element.
+`invalidates P` implies `mutates P`. When `P` is a parameter typed `T in c` (`invalidates element` in `Pool.delete`), it also implies `mutates c.size`: the collection loses an element. For [facts about the count](/functions/contracts#changes-to-mutable-values), every effect that permits removing an element may change the owner's `length` or `size`, including an array invalidation such as `pop`. This does not invalidate references to other elements.
 
 ### What a body may do
 
-With a block body, the declared effects must cover every effect of the body; with a single-expression body, they are inferred. A declared path covers the paths below it; `[..]` covers every index and key; a declared effect covers its implied effects (see [relations](#relations)). Effects on the function's own local values are not effects of the function.
+A function with a block body or an explicit [`ensures`](/functions/contracts#writing-a-contract) must declare effects covering every effect of the body. Other expression bodies infer them. A declared path covers the paths below it; `[..]` covers every index and key; a declared effect covers its implied effects (see [relations](#relations)). Effects on the function's own local values are not effects of the function.
 
 Every declared `mutates` path must also cover an effect that the body actually performs. Declaring an unused mutation is an error, including on a single-expression body or a function with an explicit function type. The covering rules still allow `mutates player` for a body that writes `player.score`.
 
@@ -111,7 +111,7 @@ Two places **may designate** the same place unless the checker proves them disti
 3. One of them is fresh, and the other existed before the call that created it: a fresh reference is distinct from every reference live before its call, and from every later fresh reference.
 4. Their owners are distinct by rules 1 to 3 (`towns[0].people` and `towns[1].people`).
 
-Nothing else is proven: no relation between two different symbols is kept (a guard `if j < i` only narrows the ranges of `i` and `j`), and there is no other reasoning about arithmetic.
+These are the only rules for proving distinct identities. [Contracts](/functions/contracts) supply ranges and exact values to them. An ordering between two different symbols alone does not establish distinct identities here. A guarantee about a value never restores an invalidated reference.
 
 **Fresh references** are returned by the built-in `add` of `Pool`, `GrowingPool`, `Columnar` and `GrowingColumnar`, and by a function whose every returned reference provably comes from such an `add` in its body, or from another function that returns fresh references. Freshness is inferred, and is part of the function's interface, like its inferred effects. A call through a function value never returns a fresh reference.
 
@@ -409,7 +409,7 @@ function example = (i: Integer<min = 1, max = 2>, j: Integer<min = 0, max = 3>) 
 		people.delete(i) -- `invalidates people[i..]`
 		console.log(a.name) -- valid: 0 is below every value of `i`
 		console.log(b.name) -- error: `b` is `people[i]`
-		console.log(c.name) -- error: `j` (0 to 1 here) may reach `i` (1 to 2): the relation `j < i` is not kept
+		console.log(c.name) -- error: `j` (0 to 1 here) may reach `i` (1 to 2): ordering alone does not distinguish reference identities
 	}
 }
 ```

@@ -130,6 +130,8 @@ An integer keeps a range and a set of excluded values. When the false branch of 
 
 `is Type` narrows a union. On a value whose type is not a union, the compiler already knows the answer: a test that is always true is a warning, a test that is never true is an error. Testing the members of an anonymous union at runtime requires that they can be told apart: see [unions](/types/unions).
 
+A [predicate](/functions/contracts#predicates) exposes the tests it names on both branches. A call can also establish a narrowing on successful return through an [`ensures` clause](/functions/contracts#after-a-call).
+
 ### Combining tests
 
 - `a and b`: `b` is checked with `a` narrowed as true, and so is the body of the `if`.
@@ -199,7 +201,7 @@ function addLine = (order: Order, line: String) mutates order => {
 }
 ```
 
-A closure sees the narrowings of the places it captures, as they are when it is created. Inside the closure, a write to the place drops its narrowing, as does a write by another callback given to the same call.
+An [escaping closure](/functions/defining-functions#closures) keeps facts about its own immutable snapshots. A closure borrowing a capture can use only facts that hold at **every possible invocation**. Drop any fact that a write between creation and use might change. Include writes by earlier invocations, other callbacks and the caller before a lazy iterator is consumed. Check repeated invocations like loop iterations. A check inside the closure can always establish a fresh narrowing.
 
 ```fa
 mutable user: User? = findUser(id)

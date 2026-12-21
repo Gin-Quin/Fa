@@ -352,7 +352,7 @@ See [conditionals](/control-flow/conditionals), [loops](/control-flow/loops), [d
 There is one form:
 
 ```
-[async] function name = [<GenericParameters>](parameters): ReturnType throws Errors requires name: Type mutates path invalidates path => body
+[async] function name = [<GenericParameters>](parameters): ReturnType throws Errors requires name: Type mutates path invalidates path [where condition]… [ensures condition]… => body
 ```
 
 ```fa
@@ -371,7 +371,7 @@ numbers.map((x) => x + 1)               -- lambda
 
 - The right side of `=` can be any function known at compile time: a lambda, an alias, a `then` composition, a `with` partial application (it binds parameters by name only), the result of a pure factory called with compile-time arguments.
 - In a `then` composition, only the first step may take several parameters, and only it may mutate them.
-- In a `function` declaration with a block body, the return type and every effect (`throws`, `requires`, `mutates`, `invalidates`) must be declared; a block body without a return type returns nothing, and its last value is dropped. With a single-expression body, they are inferred. The last expression of a block is its value; `return` exits early.
+- In a `function` declaration with a block body, the return type and every effect (`throws`, `requires`, `mutates`, `invalidates`) must be declared; a block body without a return type returns nothing, and its last value is dropped. A single-expression body infers them unless an `ensures` requires explicit effects and a written type for `result`. The last expression of a block is its value; `return` exits early.
 - Lambda parameters are always parenthesized. A lambda is accepted wherever a value is expected, except as the value of a declaration: `let f = (x) => x + 1` is an error, use `function` (`function f: Comparator = (a, b) => a - b` gives it a declared type). `let f = add` copies a plain function value. `Human.describe` is a function value taking the receiver first; `human.describe` without a call is an error: write a lambda. A lambda takes its parameter types, return type and effects from the expected function type, and infers the rest from its body. It may have fewer parameters than the expected type.
 - One variadic parameter at most, in last position. Through `mutates`, only its items change, not the array itself (`EFF016`).
 - Parameters are immutable references. A parameter declared with `mutates` is only modified from the inside: it can't be replaced, and a parameter of a primitive type cannot be mutated.
@@ -381,6 +381,19 @@ numbers.map((x) => x + 1)               -- lambda
 - A place passed to a `mutates` or `invalidates` parameter must not overlap another argument of the call, a requirement the callee uses, a module-level value it uses, or a reference captured by a callback argument.
 - A function is **pure** when it has no `throws`, no `requires`, no `mutates` or `invalidates` outside its own locals, is not `async`, reads no module-level `mutable` or reactive value, and calls no impure platform primitive (I/O, clock, randomness, `console`). The compiler infers it. See [pure functions](/functions/defining-functions).
 - Functions are hoisted at the top level and in types; inside a block, a function is visible after its declaration.
+
+### Contracts
+
+Types, effects and the following clauses form one [contract](/functions/contracts).
+
+| Form | Rule |
+| --- | --- |
+| `where condition` | The caller proves the condition after binding arguments. The body assumes it. |
+| `ensures condition` | The body proves the condition on every successful exit. The caller learns it there. `result` names a returned value. |
+| `old(path)`, `new(path)` | Planned with mutation effects. These observe the entry and successful exit values of a mutable path in `ensures`. |
+| `predicate name = (parameters) => condition` | A Boolean function whose condition narrows both branches of a direct test. |
+
+Clauses repeat in order after the effects and generate no code. With modules, a predicate can be exported with `export predicate = (parameters) => condition`. Predicate calls in executable code run normally. [Function values](/functions/contracts#passing-functions) must preserve obligations.
 
 ### Effects
 
@@ -815,13 +828,13 @@ Commands exit with `0` on success and `1` on failure; `fa run` and `fa preview` 
 ```
 and          as           assert       async        await        break
 catch        continue     copy         derived      do           else
-export       false        for          function     if           in
-invalidates  is           let          loop         mutable      mutates
-namespace    none         not          or           parallel     provide
-readonly     requires     return       reuse        start        state
-static       test         then         throw        throws       true
-try          type         use          watch        when         while
-with
+ensures      export       false        for          function     if
+in           invalidates  is           let          loop         mutable
+mutates      namespace    none         not          or           parallel
+provide      readonly     requires     return       reuse        start
+state        static       test         then         throw        throws
+true         try          type         use          watch        when
+where        while        with
 ```
 
-`copy` is a reserved prefix, like `await`: `copy items` copies a value. Contextual keywords include `skip` and `only` (after `test`), `start`, and `state` (a keyword only before a name: `let state = …` and `pool.state` stay valid). Special names: `self` (the receiver of a method) and `Self` (the type being declared). [Components](/advanced/components), not implemented yet, add the contextual keywords `component`, `property`, `mount` and `render`.
+`copy` is a reserved prefix, like `await`: `copy items` copies a value. [Contracts](/functions/contracts) reserve `where` and `ensures`. They add contextual `predicate` and the special names `result`, `old` and `new` in postconditions. Contextual keywords include `skip` and `only` (after `test`), `start`, and `state` (a keyword only before a name: `let state = …` and `pool.state` stay valid). Special names: `self` (the receiver of a method) and `Self` (the type being declared). [Components](/advanced/components), not implemented yet, add the contextual keywords `component`, `property`, `mount` and `render`.

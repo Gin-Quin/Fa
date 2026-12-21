@@ -305,6 +305,8 @@ Reserve the capacity with `from` or `reserve` when you know it, to skip the inte
 
 Fa's compiler tracks how large a collection is and what range an index can take, so most bounds checks disappear at compile time. The rules it follows, and so the indices it proves, are fixed by the [range analysis](/values/numbers#range-analysis): every compiler accepts the same programs.
 
+A [contract](/functions/contracts#extracting-a-check) can carry an index bound across a function call. Writing one element preserves facts about the length. A call that can change the length loses those facts and may supply new ones on success.
+
 Consider this Rust code:
 
 ```rs

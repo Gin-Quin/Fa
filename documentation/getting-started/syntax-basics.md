@@ -172,6 +172,7 @@ The declaration keywords are:
 | `mutable use` | an alias that can later designate another value, with `reuse` |
 | `static` | a compile-time value |
 | `function` | a function (`async function` for an asynchronous one) |
+| `predicate` | a named [condition](/functions/contracts#predicates) |
 | `type` | a type |
 | `namespace` | a namespace |
 | `state` | a mutable value that can be observed |
@@ -256,18 +257,21 @@ See [angle brackets and comparisons](/types/generics#angle-brackets-and-comparis
 
 ```
 and          as           assert       async        await
-break        catch        continue     derived      do
-else         export       false        for          function
-if           in           invalidates  is           let
-loop         mutable      mutates      namespace    none
-not          or           parallel     provide      readonly
-requires     return       reuse        start        state
-static       test         then         throw        throws
-true         try          type         use          watch
-when         while        with
+break        catch        continue     copy         derived
+do           else         ensures      export       false
+for          function     if           in           invalidates
+is           let          loop         mutable      mutates
+namespace    none         not          or           parallel
+provide      readonly     requires     return       reuse
+start        state        static       test         then
+throw        throws       true         try          type
+use          watch        when         where        while
+with
 ```
 
 `skip` and `only` are keywords only after `test`. `state` is a keyword only before a name (`state count = 0`), so it stays an ordinary name everywhere else (`let state = …`, `pool.state`). `self` (the receiver of a method) and `Self` (the type being declared) are special names, not keywords.
+
+[Contracts](/functions/contracts) reserve `where` and `ensures` for signature clauses. `predicate` is contextual before a declaration name or after `export`. The names `result`, `old(…)` and `new(…)` have special meanings inside `ensures`. Ordinary uses such as `let result = …` remain valid.
 
 ## What the compiler enforces
 

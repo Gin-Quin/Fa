@@ -207,14 +207,14 @@ To decide whether an index is in bounds, a divisor is non-zero or an operation c
 2. **Conditions refine the interval** in the branches of `if`, `while` and `when`: a comparison with a constant or with a place whose interval is known, an `is` with a range, and `==` or `!=` with a literal. An excluded value (`if divisor != 0`) is kept as such.
 3. **Lengths.** The length of a collection is known from its literal (`[1, 2, 3]` has 3 items), and the length of a string from its literal (`"Fa"` has 2 characters), until the collection or the string is mutated. The rule holds for nested literals: `[[1, 2], [3, 4]]` has 2 items of 2 items each, as long as the value keeps the type of its literal. These relational facts are kept:
 	- `index < collection.length` inside `for index in 0..collection.length` and `for item, index in collection`,
-	- `index < collection.length` after a guard `if index < collection.length` (or in the `else` of its negation); the guarded expression may be a place or a place plus or minus a constant (`index + 1 < items.length`),
+	- `index < collection.length` after a guard `if index < collection.length` (or in the `else` of its negation); the guarded expression may be a place or a place plus or minus a constant (`index + 1 < items.length`). Relating the computed value back to `index` requires proof that the offset is exact,
 	- equal lengths for the collections created from the same length: a copy, or `map` over a collection.
-4. **Loops** are analysed until the facts stop changing. A bound that keeps growing from one iteration to the next becomes unknown: after `mutable count = 0` and a loop that runs `count += 1`, `count` is only known to be at least 0.
+4. **Loops** are analysed until the facts stop changing. A bound that keeps growing from one iteration to the next becomes unknown. A counter starting at zero and increasing by one stays non-negative only if the increments cannot wrap.
 5. **Mutations drop facts.** An assignment replaces the facts of a place with those of the new value; any other mutation of a place drops its facts. A mutation that may change the length of a collection drops the facts about its length.
 
-Nothing else is used: no reasoning on the body of a called function (only its signature, including the ranges of its return type), and no other relation between places.
+The [contract rules](/functions/contracts#what-the-compiler-proves) extend these facts with integer comparisons, exact offsets and facts transferred through signatures. A call uses the ranges, effects and guarantees in the signature. Only a declared [predicate](/functions/contracts#predicates) exposes its defining condition. The caller never analyzes an ordinary function body.
 
-What the rules prove impossible is a compile error: an index proven out of bounds, a divisor proven to be zero, a conversion proven to fail, a certain overflow. The only difference between targets is the [JavaScript bound](#compatibility-with-javascript) of `Integer`.
+What the rules prove impossible is a compile error: an index proven out of bounds, a divisor proven to be zero, a conversion proven to fail, a certain overflow. The [JavaScript bound](#compatibility-with-javascript) of `Integer` also applies to the proof of exact arithmetic.
 
 ```fa
 let scores = [10, 20, 30]
@@ -263,7 +263,7 @@ In development (`fa run`, `fa test`, `fa develop`), possible overflows are check
 
 ### Compatibility with JavaScript
 
-On JavaScript targets, an `Integer` is a JavaScript number, which is exact up to 2^53 − 1. Its overflow checks use these bounds instead of the bounds of an `Int64`: a program [stops](/values/errors#stops) instead of losing precision, so a result is never silently wrong. A certain overflow of these bounds (`let big: Integer = 2 ** 60`) is a compile error, only when compiling for JavaScript: it is the one case where a program accepted on one target is rejected on another.
+On JavaScript targets, an `Integer` is a JavaScript number, which is exact up to 2^53 − 1. When enabled, its overflow checks use these bounds and [stop](/values/errors#stops) the program before precision is lost. A certain overflow of these bounds (`let big: Integer = 2 ** 60`) is a compile error on JavaScript. An [exactness proof](/functions/contracts#integer-offsets) must also use the target bounds.
 
 The `wrapping` and `saturating` variants on an `Integer` compute with 64 bits on JavaScript too, then check the result against 2^53 − 1, so they may stop. For hashing code that runs on JavaScript, use `UInt32`, `Int32` or an explicit `Int64`.
 
@@ -465,7 +465,7 @@ See [arithmetic](/operations/arithmetic) for the available operations and [type 
 - Floats are `f32` and `f64`, with IEEE semantics: no fast-math flags that would change the results.
 - Float-to-integer conversion checks the rounded value with ordered bounds before the LLVM cast. Those bounds also reject NaN and infinities; the cold failure path distinguishes non-finite inputs from finite values outside the integer range to preserve the error message.
 
-- With overflow checks disabled, an operation that can overflow has its type's full interval; no bounds proof assumes a trap. A nonnegative 64-bit counter growing only by `+= 1` keeps its interval because wrap is impractical. Collection lengths, capacities, positions and the results of count/index operations are bounded by 2^48; methods returning arbitrary user data, such as `sum`, `reduce` or `getOrInsert`, have no such bound. A guard `i <= n // i` with `i >= 1` bounds `i` by the square root of `n`, before an expression such as `i * i`. JavaScript numbers outside their safe-integer range lose precision while retaining their sign.
+- With overflow checks disabled, an operation that can overflow has its type's full interval; no bounds proof assumes a trap. Even a 64-bit counter growing by `+= 1` needs proof that the increment fits to retain an exact offset. Collection lengths, capacities, positions and the results of count/index operations are bounded by 2^48; methods returning arbitrary user data, such as `sum`, `reduce` or `getOrInsert`, have no such bound. A guard `i <= n // i` with `i >= 1` bounds `i` by the square root of `n`, before an expression such as `i * i`. JavaScript numbers outside their safe-integer range lose precision while retaining their sign.
 
 ### JavaScript
 

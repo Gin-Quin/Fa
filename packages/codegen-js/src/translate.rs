@@ -484,9 +484,7 @@ impl<'program> Translator<'program> {
 			value = bounded_integer(value, &self.value_type(operand), Range::INT53);
 		}
 		match operator {
-			UnaryOperator::Negate if target.float().is_some() => {
-				Expression::Negate(Box::new(value))
-			}
+			UnaryOperator::Negate if floating_result(target) => Expression::Negate(Box::new(value)),
 			UnaryOperator::Negate
 				if matches!(overflow, Overflow::Wrap)
 					|| wide(target)
@@ -538,6 +536,11 @@ impl<'program> Translator<'program> {
 			UnaryOperator::ToInteger if *self.value_type(operand) == Type::BigInt => {
 				from_big(value, target)
 			}
+			UnaryOperator::ToPercentage => Expression::binary(
+				Operator::Divide,
+				represent(value, &self.value_type(operand), false),
+				Expression::Integer(100),
+			),
 			UnaryOperator::ToInteger if wide(target) => Expression::Call {
 				callee: tree::Callee::BigInt,
 				arguments: vec![value],
@@ -745,7 +748,7 @@ impl<'program> Translator<'program> {
 		left: Expression,
 		right: Expression,
 	) -> Expression {
-		let float = target.float().is_some();
+		let float = floating_result(target);
 		let operator = match operator {
 			BinaryOperator::Add => Operator::Add,
 			BinaryOperator::Subtract => Operator::Subtract,
@@ -1153,6 +1156,11 @@ fn bounded_integer(value: Expression, source: &Type, range: Range) -> Expression
 	)
 }
 
+/// These products and negations preserve the sign of a zero.
+fn floating_result(target: &Type) -> bool {
+	target.float().is_some() || target.alternative(Kind::Number) == Some(&Type::Percentage)
+}
+
 fn wide(value_type: &Type) -> bool {
 	match value_type.alternative(Kind::Number) {
 		Some(Type::Integer(range)) => range.wide,
@@ -1433,7 +1441,11 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 	};
 	let plain = *value_type == Type::None
 		|| value_type.alternatives().iter().any(|member| match member {
-			Type::Fields(_) | Type::Enumeration(_) | Type::Float32 | Type::None => false,
+			Type::Fields(_)
+			| Type::Enumeration(_)
+			| Type::Float32
+			| Type::Percentage
+			| Type::None => false,
 			_ if member.fields().is_some() => false,
 			Type::String => !inside_record,
 			_ => true,
@@ -1464,14 +1476,17 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 			Kind::Number,
 			Expression::MemberName(members.clone(), Box::new(Expression::Place(place.clone()))),
 		),
-		Some(Type::Float32) => branch(
-			Kind::Number,
-			helper_call(
-				Helper::Float32Text,
-				vec![Expression::Place(place.clone())],
-				false,
-			),
-		),
+		Some(number @ (Type::Float32 | Type::Percentage)) => {
+			let helper = if *number == Type::Percentage {
+				Helper::PercentageText
+			} else {
+				Helper::Float32Text
+			};
+			branch(
+				Kind::Number,
+				helper_call(helper, vec![Expression::Place(place.clone())], false),
+			);
+		}
 		_ => {}
 	}
 	if inside_record && value_type.alternatives().contains(&Type::String) {

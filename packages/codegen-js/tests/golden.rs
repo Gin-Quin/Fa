@@ -45,6 +45,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"float-square-root",
 		"float32-arithmetic",
 		"float32-printing",
+		"percentages",
 		"optional-equality",
 		"optional-loop",
 		"optional-printing",

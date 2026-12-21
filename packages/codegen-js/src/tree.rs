@@ -215,6 +215,7 @@ pub enum Helper {
 	CheckedPower,
 	Quote,
 	Float32Text,
+	PercentageText,
 	FlagUnion,
 	FlagDifference,
 	FlagSubset,
@@ -242,6 +243,7 @@ impl Helper {
 				| Self::Power
 				| Self::Quote
 				| Self::Float32Text
+				| Self::PercentageText
 				| Self::FlagUnion
 				| Self::FlagDifference
 				| Self::FlagSubset

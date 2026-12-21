@@ -191,6 +191,8 @@ pub enum Type {
 	/// The binary32 values, each held by engines as the binary64 value it is.
 	Float32,
 	Float64,
+	/// A fraction held as a binary64 value, printed out of 100.
+	Percentage,
 	Boolean,
 	String,
 	/// An object, or a tuple when the fields are named by their positions: see [`is_tuple`].
@@ -284,7 +286,8 @@ impl Type {
 			| Type::Enumeration(_)
 			| Type::Fields(_)
 			| Type::Float32
-			| Type::Float64 => Kind::Number,
+			| Type::Float64
+			| Type::Percentage => Kind::Number,
 			Type::Boolean => Kind::Boolean,
 			Type::String => Kind::String,
 			Type::Array(_) => Kind::Tuple,
@@ -747,6 +750,7 @@ pub enum UnaryOperator {
 	Negate,
 	Not,
 	ToFloat,
+	ToPercentage,
 	/// Convert a fixed integer to an arbitrary precision integer.
 	ToBigInt,
 	/// Its operand is a finite whole float or a big integer in the destination range.

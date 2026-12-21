@@ -321,6 +321,11 @@ impl Validator<'_, '_> {
 			UnaryOperator::Negate if given == Some(&Type::BigInt) => {
 				(true, Output::Exact(Type::BigInt))
 			}
+			UnaryOperator::Negate | UnaryOperator::FloatFunction(FloatFunction::Absolute)
+				if given == Some(&Type::Percentage) =>
+			{
+				(true, Output::Exact(Type::Percentage))
+			}
 			UnaryOperator::Negate => (given.is_none_or(integer), Output::IntegerArithmetic),
 			UnaryOperator::Length => (
 				given.is_none_or(|given| matches!(given, Type::Array(_) | Type::String)),
@@ -330,6 +335,10 @@ impl Validator<'_, '_> {
 				given.is_none_or(|given| *given == Type::Boolean),
 				Output::Exact(Type::Boolean),
 			),
+			UnaryOperator::ToPercentage => (
+				given.is_none_or(|given| integer(given) || given.is_float()),
+				Output::Exact(Type::Percentage),
+			),
 			UnaryOperator::ToBigInt => (given.is_none_or(integer), Output::Exact(Type::BigInt)),
 			UnaryOperator::ToInteger => (
 				given.is_none_or(|given| given.is_float() || *given == Type::BigInt),
@@ -337,7 +346,9 @@ impl Validator<'_, '_> {
 			),
 			UnaryOperator::ToFloat => (
 				given.is_none_or(|given| {
-					integer(given) || given.is_float() || *given == Type::BigInt
+					integer(given)
+						|| given.is_float()
+						|| matches!(given, Type::BigInt | Type::Percentage)
 				}),
 				Output::Float(
 					target
@@ -406,7 +417,16 @@ impl Validator<'_, '_> {
 			.flatten()
 			.find(|given| given.is_float());
 		let floats = float.is_some_and(|float| both(left, right, float));
+		let percentages = both(left, right, &Type::Percentage);
 		let (valid, output) = match operator {
+			Add | Subtract | Multiply if percentages => (true, Output::Exact(Type::Percentage)),
+			Divide if percentages => (true, Output::Float(Type::Float64)),
+			Multiply
+				if let Some(float) = float
+					&& [left, right].contains(&Some(&Type::Percentage)) =>
+			{
+				(true, Output::Float(float.clone()))
+			}
 			Add | Subtract | Multiply | FloorDivide | FloorRemainder | Power
 				if let Some(float) = float =>
 			{
@@ -447,10 +467,11 @@ impl Validator<'_, '_> {
 				text_index(left, right),
 				Output::Exact(Type::Integer(Range::UINT16)),
 			),
-			// Two integers, two floats of one type or two strings.
+			// Two integers, two floats of one type, two percentages or two strings.
 			Less | LessOrEqual | Greater | GreaterOrEqual => (
 				integers(left, right)
 					|| floats
+					|| percentages
 					|| both(left, right, &Type::String)
 					|| both(left, right, &Type::BigInt),
 				Output::Exact(Type::Boolean),

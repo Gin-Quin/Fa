@@ -205,6 +205,14 @@ impl<T> Drop for Metered<'_, T> {
 	}
 }
 
+/// The last place a binary64 value entered determines its printed form.
+#[derive(Clone, Copy)]
+enum FloatFormat {
+	Double,
+	Single,
+	Percentage,
+}
+
 /// A value while the program runs. A string is shared by its holders, never copied.
 #[derive(Clone)]
 enum Datum<'run> {
@@ -214,8 +222,7 @@ enum Datum<'run> {
 	Big(Rc<Metered<'run, BigInt>>),
 	/// An unchecked JavaScript Integer outside the exactly representable interval.
 	Rounded(f64),
-	/// A float, and whether it prints as a `Float32`: it holds the type of the last place it entered.
-	Float(f64, bool),
+	Float(f64, FloatFormat),
 	Boolean(bool),
 	/// The UTF-16 code units of a string, which may hold a lone surrogate.
 	Text(Rc<Metered<'run, Vec<u16>>>),
@@ -341,13 +348,18 @@ fn float32_text(value: f64) -> String {
 }
 
 /// `Number(value.toPrecision(digits))` of JavaScript: the value rounded to `digits` significant
-/// digits, ties away from zero. `{:.112e}` writes every digit of a binary32 value, so a tie is
-/// seen as one.
+/// digits, ties away from zero. `{:.112e}` writes every digit of a binary32 value. A binary64
+/// value has at most as many significant decimal digits as (2^53 - 1) * 5^1074.
 fn to_precision(value: f64, digits: usize) -> f64 {
 	if !value.is_finite() || value == 0.0 {
 		return value;
 	}
-	let exact = format!("{:.112e}", value.abs());
+	let places = if value as f32 as f64 == value {
+		112
+	} else {
+		767
+	};
+	let exact = format!("{:.places$e}", value.abs());
 	let (mantissa, exponent) = exact.split_once('e').expect("an exponent");
 	let mantissa = mantissa.replace('.', "");
 	let kept: u64 = mantissa[..digits].parse().expect("digits");
@@ -429,8 +441,8 @@ impl Datum<'_> {
 	fn number(&self) -> f64 {
 		match self {
 			Self::Integer(number, _) => number.as_f64(),
-			Self::Rounded(number) => *number,
-			_ => unreachable!("validated integer"),
+			Self::Rounded(number) | Self::Float(number, _) => *number,
+			_ => unreachable!("validated number"),
 		}
 	}
 
@@ -462,10 +474,13 @@ impl Datum<'_> {
 			Self::Integer(_, Some(member)) => output.write_str(&member.name),
 			Self::Integer(number, None) => write!(output, "{number}"),
 			Self::Big(number) => write!(output, "{}", number.value),
-			Self::Float(number, false) | Self::Rounded(number) => {
+			Self::Float(number, FloatFormat::Double) | Self::Rounded(number) => {
 				output.write_str(&float_text(*number))
 			}
-			Self::Float(number, true) => output.write_str(&float32_text(*number)),
+			Self::Float(number, FloatFormat::Percentage) => {
+				write!(output, "{}%", float_text(to_precision(*number * 100.0, 15)))
+			}
+			Self::Float(number, FloatFormat::Single) => output.write_str(&float32_text(*number)),
 			Self::Boolean(boolean) => write!(output, "{boolean}"),
 			Self::Text(text) => output.write_units(&text.value),
 			Self::Record(..) => self.show(output),
@@ -661,10 +676,13 @@ impl<'run> Frame<'run, '_> {
 			(Datum::Float(number, _), Some(Type::Float32))
 				if fa_ir::Float64::new(*number).is_binary32() =>
 			{
-				return Ok(Datum::Float(*number, true));
+				return Ok(Datum::Float(*number, FloatFormat::Single));
+			}
+			(Datum::Float(number, _), Some(Type::Percentage)) => {
+				return Ok(Datum::Float(*number, FloatFormat::Percentage));
 			}
 			(Datum::Float(number, _), Some(Type::Float64)) => {
-				return Ok(Datum::Float(*number, false));
+				return Ok(Datum::Float(*number, FloatFormat::Double));
 			}
 			(Datum::Big(_), Some(Type::BigInt))
 			| (Datum::Boolean(_), Some(Type::Boolean))
@@ -865,7 +883,9 @@ impl<'run> Frame<'run, '_> {
 			Operand::Constant(Constant::BigInt(number)) => {
 				self.big_value(number.bits(), || number.clone())?
 			}
-			Operand::Constant(Constant::Float64(number)) => Datum::Float(number.value(), false),
+			Operand::Constant(Constant::Float64(number)) => {
+				Datum::Float(number.value(), FloatFormat::Double)
+			}
 			Operand::Constant(Constant::Boolean(boolean)) => Datum::Boolean(*boolean),
 			Operand::Constant(Constant::None) => Datum::None,
 			Operand::Constant(Constant::String(string)) => {
@@ -1061,10 +1081,11 @@ impl<'run> Frame<'run, '_> {
 					self.integer_result(target, (text.value.len() as i128).into(), overflow)?
 				}
 				(Not, Boolean(value)) => Boolean(!value),
-				(ToFloat, value @ (Integer(..) | Rounded(_))) => {
-					self.float_result(target, value.number())?
+				(ToFloat, Big(number)) => {
+					self.float_result(target, number.value.to_f64().expect("rounded number"))?
 				}
-				(ToFloat, Float(value, _)) => self.float_result(target, value)?,
+				(ToFloat, value) => self.float_result(target, value.number())?,
+				(ToPercentage, value) => self.float_result(target, value.number() / 100.0)?,
 				(FlagBits, Flags(bits, _)) => self.integer_result(target, bits.into(), overflow)?,
 				(FlagNames, Flags(bits, paths)) => {
 					let names = selected_flags(bits, paths).collect::<Vec<_>>();
@@ -1075,9 +1096,6 @@ impl<'run> Frame<'run, '_> {
 							.into_iter()
 							.map(|name| self.text(name.len(), || name.encode_utf16().collect())),
 					)?
-				}
-				(ToFloat, Big(number)) => {
-					self.float_result(target, number.value.to_f64().expect("rounded number"))?
 				}
 				(ToBigInt, Integer(value, _)) => self.big_value(128, || {
 					if value < 0 {
@@ -1322,7 +1340,7 @@ impl<'run> Frame<'run, '_> {
 			Some(Type::Float32) => result as f32 as f64,
 			_ => result,
 		};
-		self.project(Datum::Float(result, false), target)
+		self.project(Datum::Float(result, FloatFormat::Double), target)
 	}
 
 	/// Without `or stop`, verify the result like any other value.
@@ -1519,7 +1537,7 @@ fn float_function(function: fa_ir::FloatFunction, value: f64) -> Datum<'static> 
 			IsNan => return Datum::Boolean(value.is_nan()),
 			IsFinite => return Datum::Boolean(value.is_finite()),
 		},
-		false,
+		FloatFormat::Double,
 	)
 }
 

@@ -297,6 +297,7 @@ impl<'text> Parser<'text> {
 			"Float32" => Ok(Type::Float32),
 			"Float64" => Ok(Type::Float64),
 			"BigInt" => Ok(Type::BigInt),
+			"Percentage" => Ok(Type::Percentage),
 			"Boolean" => Ok(Type::Boolean),
 			"String" => Ok(Type::String),
 			"None" => Ok(Type::None),

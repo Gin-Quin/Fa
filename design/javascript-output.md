@@ -104,6 +104,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Float `multiply`, `divide`, `negate` | `a * b`, `a / b`, `-a` |
 | Float `floor_divide`, `floor_remainder`, `power` | `$floorDivide(a, b)`, `$floorRemainder(a, b)`, `Math.pow(a, b)` |
 | `to_float` | `Number(a)` for a wide integer or a `BigInt`, otherwise `a` |
+| `to_percentage` | `a / 100`, converting a wide integer to a number before division |
 | `floor`, `ceiling`, `truncate`, `round`, `square_root`, `absolute`, `is_nan`, `is_finite` | `Math.floor(a)`, `Math.ceil(a)`, `Math.trunc(a)`, `$round(a)`, `Math.sqrt(a)`, `Math.abs(a)`, `Number.isNaN(a)`, `Number.isFinite(a)` |
 | An operation other than `negate` and the exact float functions whose destination is a `Float32` | The same expression inside `Math.fround(…)`: `Math.fround(single * 2.0)`, `Math.fround(count)` for `to_float` |
 | `local color: Enum { red, green } = 1` | `const color = 1;` |
@@ -242,6 +243,8 @@ Only the square root of a `Float32` takes `Math.fround(…)`: every other result
 **A console call writes its texts as they are.** JavaScript reads the directives `%s`, `%d` and the others in a string argument that other arguments follow: Node in the first argument, Bun in any of them. A record containing a string at any depth can also hold a `%`. So when a text that may hold a `%` is followed by another argument, the call takes one argument instead, a template that joins the arguments with one space: `` console.log(`${text} ${count}`) ``. A single argument is never read so, and the other calls keep their arguments. A call with more than 255 arguments takes one template too: Bun drops the arguments after the 255th without a word.
 
 **A float console argument uses `String(value)`.** This gives [the printed form of the IR](intermediate-representation.md#25-values), including `0` for `-0.0`. A joined template already makes this conversion.
+
+**A percentage prints with [`$percentageText(value)`](../packages/codegen-js/tests/programs/percentages.js)** in the same places as a `Float32`. The helper appends `%` to `String(Number((value * 100).toPrecision(15)))`. The conversion to a number removes trailing zeros.
 
 **A `Float32` prints with `$float32Text(value)`**, everywhere a value prints: `to_text`, a console argument, a field, an item. It is chosen like the lookup of an enumeration: `typeof value === "number" ? $float32Text(value) : value` beside a string, `value === undefined ? "none" : $float32Text(value)` for an optional. `toPrecision` rounds the exact value, ties away from zero, and 9 digits always read back, so the loop ends with the shortest rounding that gives the same `Float32`, and `NaN` at 9.
 

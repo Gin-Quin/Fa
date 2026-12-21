@@ -82,6 +82,7 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | Fields | `Fields { read, nested.write, nested.execute }` | One unsigned bit per leaf in the given order |
 | Big integer | `BigInt` | All integers, with arbitrary precision |
 | Enumeration | `Enum { red, green, blue }`, `Enum { pending = 0, active = 1, archived = 9 }` | The integers named by its members |
+| Percentage | `Percentage` | A fraction held in binary64 |
 | Float | `Float64`, `Float32` | IEEE 754 binary64, binary32, on every target |
 | Boolean | `Boolean` | `true`, `false` |
 | String | `String` | A sequence of UTF-16 code units, which may hold a lone surrogate, compared by code unit: see [strings](#strings) |
@@ -120,7 +121,7 @@ A **tagged type** has a fully qualified member name and optionally one data type
 
 A **union** has at least two alternatives, one per kind in the following order. Each distinct tag counts separately.
 
-1. A number (one integer range, one enumeration, one Fields type, `Float32` or `Float64`)
+1. A number (one integer range, one enumeration, one Fields type, `Float32`, `Float64` or `Percentage`)
 2. `Boolean`
 3. `String`
 4. An array or a tuple
@@ -171,16 +172,20 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Slice | `slice(items, start, end)`, `slice(text, start, end)` | One plain array or string and two integers with `0 <= start <= end <= length` | A value of the same type with the items or UTF-16 units from `start` up to but excluding `end` |
 | Tag | `tag(Shape.Circle, %0)`, `tag(Shape.Labelled, "north")`, `tag(Shape.Point)` | One operand for a member with data, zero otherwise | The destination alternative with this tag |
 | Add, subtract, multiply | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two integers or two floats of one type | The type of the operands for floats, the kind for integers |
-| Divide | `divide(a, b)` | Two floats of one type | Their type |
+| Percentage arithmetic | `add(a, b)`, `subtract(a, b)`, `multiply(a, b)` | Two percentages | Percentage |
+| Scale | `multiply(a, b)` | A float and a percentage in either order | The float type |
+| Divide | `divide(a, b)` | Two floats of one type or two percentages | Their float type or `Float64` for two percentages |
 | Floating-point extrema | `minimum(a, b)`, `maximum(a, b)` | Two floats of one type | Their type. NaN propagates and −0 precedes +0. |
 | Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers with `b != 0`, or two floats of one type | As for `add` |
 | Power | `power(a, b)` | Two integers with `b >= 0`, or two floats of one type | As for `add` |
-| Negate | `negate(a)` | An integer or a float | The type of a float, the kind of an integer |
+| Negate | `negate(a)` | An integer, a float or a percentage | The type of a float or percentage, the kind of an integer |
 | Flag union and difference | `flag_union(a, b)`, `flag_difference(a, b)` | Two sets of the same Fields type | The same type, with the bits of `b` set or cleared in `a` |
 | Flag membership | `flag_subset(a, b)` | Two sets of the same Fields type | Boolean, true when every bit in `a` is set in `b` |
 | Flag bits | `flag_bits(a)` | A Fields value | An integer with room for every mask of that type |
 | Flag names | `flag_names(a)` | A Fields value | `Array<String>` of selected dotted paths in bit order |
-| To float | `to_float(a)` | An integer or a float | The float type of the destination, rounded to nearest |
+| To percentage | `to_percentage(a)` | An integer or a float | Percentage |
+| Absolute percentage | `absolute(a)` | A percentage | Percentage |
+| To float | `to_float(a)` | An integer, a `BigInt`, a float or a percentage | The float type of the destination, rounded to nearest |
 | To big integer | `to_bigint(a)` | A bounded integer | Its exact value as `BigInt` |
 | To integer | `to_integer(a)` | A `BigInt` or a finite float already rounded to a whole value | The exact integer within the destination range, with one zero |
 | Float function | `floor(a)`, `ceiling(a)`, `truncate(a)`, `round(a)`, `square_root(a)`, `absolute(a)` | A float | Its type |
@@ -188,7 +193,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Not | `not(a)` | A Boolean | Boolean |
 | Is | `is(value, String)` | A union operand and exactly one of its alternative types | Boolean |
 | Equal, not equal | `equal(a, b)`, `not_equal(a, b)` | Comparable alternatives as described below, or either operand of type `None` | Boolean |
-| Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers, two floats of one type or two strings | Boolean |
+| Order | `less(a, b)`, `less_or_equal(a, b)`, `greater(a, b)`, `greater_or_equal(a, b)` | Two integers, two floats of one type, two percentages or two strings | Boolean |
 | Concatenate | `concatenate(a, b)` | Two strings | String |
 | Unit at | `unit_at(text, index)` | A plain string and an integer with `0 <= index < length` | String: the code unit at the index, as a string of one unit |
 | Code unit at | `code_unit_at(text, index)` | The same | `UInt16`: the code unit as a number, stored by the integer rule |
@@ -234,6 +239,8 @@ The [checker](checker.md#512-integer-division-remainder-and-power) promises the 
 **Float arithmetic** rounds each operation separately to the nearest binary64 value, with ties to even. A multiply followed by an add has two roundings. Overflow gives an infinity. Division by zero gives a signed infinity or NaN, including `1.0 / -0.0` giving `-Infinity` and `0.0 / 0.0` giving `NaN`. No float operation takes `or stop`. For `/` on integers the lowering applies `to_float` to each operand before `divide`. The conversion rounds to nearest with ties to even and is exact throughout `Int53`.
 
 **A `Float32` operation is the `Float64` operation on the same values, rounded to the nearest binary32 value**, ties to even, where its destination is a `Float32`. For `add`, `subtract`, `multiply` and `divide` this is exactly the binary32 operation, since binary64 has more than twice the digits of binary32 and the double rounding is harmless, so a native engine may use its 32-bit instructions. For `floor_divide`, `floor_remainder` and `power` it is the definition. `to_float` rounds the same way: an integer goes through `Float64` first, exact for `Int53`, then to the `Float32` of its destination. `negate` is exact. So `multiply(single, 2.0)` stored in a `Float32` is `3.4028234663852886e38 * 2` rounded: `Infinity`. Decided by Fable on 2026-12-20.
+
+**Percentages** use binary64 operations on their fractions. `to_percentage` takes the nearest binary64 value and divides it by 100. `to_float` reads the fraction, rounded once for a `Float32` destination. Comparisons follow the same rules as for floats. A [percentage](../conformance/ir/level-1/percentages.ir) prints as the fraction multiplied by 100, rounded to 15 significant decimal digits with ties away from zero, read back and printed as a `Float64`, then followed by `%`.
 
 **Float floor division and remainder** follow the rule of the integers and are computed together, by this exact sequence of binary64 operations, `%` being the exact remainder of the truncated division (C's `fmod`, Rust's and JavaScript's `%`):
 
@@ -368,7 +375,7 @@ array_type = "Array" "<" type ">"
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
 field      = identifier ":" type
-named_type = "Float32" | "Float64" | "Boolean" | "String" | "None" | "Void" | "Never" | "Integer" "<" integer "," integer ">" | range name
+named_type = "Float32" | "Float64" | "Percentage" | "Boolean" | "String" | "None" | "Void" | "Never" | "Integer" "<" integer "," integer ">" | range name
 name       = identifier [ "." number ] | "%" ( identifier | number )
 function_name = identifier | "%" ( identifier | number )
 label      = "@" number

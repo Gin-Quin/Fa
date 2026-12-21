@@ -10,6 +10,7 @@ impl Display for Type {
 			Type::BigInt => output.write_str("BigInt"),
 			Type::Float32 => output.write_str("Float32"),
 			Type::Float64 => output.write_str("Float64"),
+			Type::Percentage => output.write_str("Percentage"),
 			Type::Boolean => output.write_str("Boolean"),
 			Type::String => output.write_str("String"),
 			Type::Void => output.write_str("Void"),

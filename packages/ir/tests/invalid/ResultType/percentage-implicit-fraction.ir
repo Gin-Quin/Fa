@@ -1,0 +1,7 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local half: Percentage = to_percentage(50)
+	local result: Float64 = half
+}

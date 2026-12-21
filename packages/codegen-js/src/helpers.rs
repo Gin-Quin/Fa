@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 32] = [
+pub const NAMES: [&str; 33] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -20,6 +20,7 @@ pub const NAMES: [&str; 32] = [
 	"$checkedPower",
 	"$quote",
 	"$float32Text",
+	"$percentageText",
 	"$flagUnion",
 	"$flagDifference",
 	"$flagSubset",
@@ -169,6 +170,11 @@ const FLOAT32_TEXT: &str = "function $float32Text(value) {
 }
 ";
 
+const PERCENTAGE_TEXT: &str = r#"function $percentageText(value) {
+	return String(Number((value * 100).toPrecision(15))) + "%";
+}
+"#;
+
 // To the nearest integer, a half away from zero. `Math.round` rounds a half up, so a negative value
 // is rounded as its opposite; the sign of zero and NaN go through.
 const ROUND: &str = "function $round(value) {
@@ -283,6 +289,7 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::Power => return POWER.to_string(),
 		Helper::Quote => return QUOTE.to_string(),
 		Helper::Float32Text => return FLOAT32_TEXT.to_string(),
+		Helper::PercentageText => return PERCENTAGE_TEXT.to_string(),
 		Helper::FlagUnion => return FLAG_UNION.to_string(),
 		Helper::FlagDifference => return FLAG_DIFFERENCE.to_string(),
 		Helper::FlagSubset => return FLAG_SUBSET.to_string(),

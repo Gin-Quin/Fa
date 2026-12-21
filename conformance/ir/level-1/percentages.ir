@@ -1,0 +1,54 @@
+-- prints: 50% 12.5% 0.5 0.5
+-- prints: 62.5% 37.5% 25% 4 -50% 50%
+-- prints: 20 20 0.1
+-- prints: true true true false
+-- prints: { half = 50%, label = "title" } [50%, 12.5%] 50% none
+-- prints: 0.3% 1.23456789012346% 12345678901234.3% -12345678901234.3%
+-- prints: 0% -Infinity NaN% Infinity%
+file "percentages.fa"
+entry main
+
+function main(): Void {
+	local half: Percentage = to_percentage(50)
+	local part: Percentage = to_percentage(12.5)
+	local fraction: Float64 = to_float(half)
+	local small: Float32 = to_float(half)
+	call console.log(half, part, fraction, small)
+	local sum: Percentage = add(half, part)
+	local difference: Percentage = subtract(half, part)
+	local square: Percentage = multiply(half, half)
+	local quotient: Float64 = divide(half, part)
+	local negative: Percentage = negate(half)
+	local magnitude: Percentage = absolute(negative)
+	call console.log(sum, difference, square, quotient, negative, magnitude)
+	local left: Float64 = multiply(half, 40.0)
+	local right: Float64 = multiply(40.0, half)
+	local single: Float32 = 0.20000000298023224
+	local result: Float32 = multiply(single, half)
+	call console.log(left, right, result)
+	local greater: Boolean = greater(half, part)
+	local less: Boolean = less_or_equal(negative, part)
+	local equal: Boolean = equal(half, half)
+	local unequal: Boolean = not_equal(half, half)
+	call console.log(greater, less, equal, unequal)
+	local label: Percentage | String = "title"
+	local either: Percentage | String = half
+	local data: { half: Percentage | String, label: Percentage | String } = record(either, label)
+	local items: Array<Percentage> = array(half, part)
+	local present: Percentage? = half
+	local absent: Percentage? = none
+	local text: String = to_text(present)
+	call console.log(data, items, text, absent)
+	local decimal: Percentage = to_percentage(0.30000000000000004)
+	local rounded: Percentage = to_percentage(1.2345678901234567)
+	local tie: Percentage = to_percentage(12345678901234.25)
+	local opposite: Percentage = negate(tie)
+	call console.log(decimal, rounded, tie, opposite)
+	local zero: Percentage = to_percentage(0)
+	local minus: Percentage = negate(zero)
+	local product: Percentage = multiply(half, minus)
+	local infinite: Float64 = divide(half, product)
+	local nan: Percentage = to_percentage(NaN)
+	local infinity: Percentage = to_percentage(Infinity)
+	call console.log(product, infinite, nan, infinity)
+}

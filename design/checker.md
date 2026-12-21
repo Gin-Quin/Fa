@@ -1253,7 +1253,7 @@ The documentation covers [named unions](../documentation/types/unions.md#named-u
 
 - `Hello = "hello"` supplies the data when writing `Greeting.Hello`. Extra arguments give `TY054`. In a store or comparison the literal can select the same member when the surrounding type expects it. A plain alternative accepting the literal wins. When two different unions accept the literal, qualify the member. A computed `String` cannot supply a literal member.
 - A literal pattern selects the same alternative as its qualified name. Both share the tag test, coverage, narrowing and the data available to `as`. An explicit string literal type keeps its exact text. An integer payload keeps its exact range.
-- A [transparent tag](intermediate-representation.md#tagged-types) preserves nominal identity. Two different named unions can thus put the same literal in a wider union, and a member can live alongside its plain value. Strings still take quotes inside arrays and records.
+- A [transparent tag](intermediate-representation.md#tagged-types) preserves nominal identity. Two different named unions can thus put the same literal in a wider union, and a member can live alongside its plain value. Strings still take quotes inside arrays and records. An [error](../documentation/values/errors.md#the-error-type) instead keeps the qualified name before the literal data so that `Error.toString()` identifies the failure.
 
 ### 5.24 Arrays
 

@@ -209,11 +209,15 @@ impl Builder<'_> {
 			Type::Tagged(id) => {
 				let member = self.context.types.tagged(id);
 				let tag = member.ir_tag();
-				fa_ir::Type::Tagged(if let Some(literal) = member.literal() {
-					fa_ir::Tagged::transparent(tag, self.value_type(literal.value_type))
-				} else {
-					fa_ir::Tagged::new(tag, member.data().map(|data| self.value_type(data)))
-				})
+				fa_ir::Type::Tagged(
+					if let Some(literal) = member.literal()
+						&& !member.is_error
+					{
+						fa_ir::Tagged::transparent(tag, self.value_type(literal.value_type))
+					} else {
+						fa_ir::Tagged::new(tag, member.data().map(|data| self.value_type(data)))
+					},
+				)
 			}
 			Type::Float => fa_ir::Type::Float64,
 			Type::BigInt => fa_ir::Type::BigInt,

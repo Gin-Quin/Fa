@@ -1,0 +1,10 @@
+type Network = Errors { Lost = "offline", Status = 404 }
+function describe = (error: Error): String => error.toString()
+function message = (error: Network): String => when error is {
+	Network.Lost as reason => reason
+	Network.Status as status => "HTTP {status}"
+}
+console.log(describe(Network.Lost), describe(Network.Status))
+console.log(message(Network.Lost), message(Network.Status))
+-- prints: Network.Lost("offline") Network.Status(404)
+-- prints: offline HTTP 404

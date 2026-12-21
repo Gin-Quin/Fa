@@ -55,7 +55,8 @@ impl Display for Type {
 			Type::Tagged(member) => {
 				output.write_str(&member.tag)?;
 				if let Some(data) = member.data() {
-					write!(output, "({data})")?;
+					let prefix = if member.is_transparent() { "= " } else { "" };
+					write!(output, "({prefix}{data})")?;
 				}
 				Ok(())
 			}

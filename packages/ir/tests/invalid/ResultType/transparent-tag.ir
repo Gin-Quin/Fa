@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local word: Entry.Word(= String) = tag(Entry.Word, "hello")
+	local changed: Entry.Word(String) = word
+}

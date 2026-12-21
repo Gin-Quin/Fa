@@ -1611,7 +1611,7 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 	// parentheses can surround the whole choice of the other alternatives.
 	let mut object = None;
 	for record in value_type.records() {
-		let text = record_text(place, record);
+		let text = record_text(place, record, inside_record);
 		if matches!(context, TextContext::Data(_)) && record.kind() == Kind::Object {
 			object = Some(text);
 		} else {
@@ -1640,7 +1640,7 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 	}
 }
 
-fn record_text(place: &Place, record: fa_ir::Record) -> Expression {
+fn record_text(place: &Place, record: fa_ir::Record, inside_record: bool) -> Expression {
 	if let Type::Array(item) = record.value_type {
 		let body = shown(
 			Expression::Place(tree::ITEM.into()),
@@ -1658,8 +1658,20 @@ fn record_text(place: &Place, record: fa_ir::Record) -> Expression {
 		);
 	}
 	let fields = record.fields;
-	if let Kind::Tagged(tag) = record.kind() {
-		let tag = fa_ir::tag_label(tag);
+	if let Type::Tagged(member) = record.value_type {
+		if member.is_transparent() {
+			let context = if inside_record {
+				TextContext::Field
+			} else {
+				TextContext::Top
+			};
+			return to_text(shown(
+				field(place, record.offset),
+				&fields[0].value_type,
+				context,
+			));
+		}
+		let tag = fa_ir::tag_label(&member.tag);
 		return match fields.first() {
 			Some(data) => shown(
 				field(place, record.offset),

@@ -468,8 +468,21 @@ impl Datum<'_> {
 		}
 	}
 
+	/// A transparent tag keeps the enclosing context, including quotes for
+	/// strings inside a record.
+	fn displayed(&self) -> &Self {
+		let mut value = self;
+		while let Self::Record(Type::Tagged(member), record) = value
+			&& member.is_transparent()
+		{
+			value = &record.value[0];
+		}
+		value
+	}
+
 	fn print(&self, output: &mut dyn Printer) -> fmt::Result {
-		match self {
+		let value = self.displayed();
+		match value {
 			Self::Flags(bits, paths) => print_flags(*bits, paths, output),
 			Self::Integer(_, Some(member)) => output.write_str(&member.name),
 			Self::Integer(number, None) => write!(output, "{number}"),
@@ -483,7 +496,7 @@ impl Datum<'_> {
 			Self::Float(number, FloatFormat::Single) => output.write_str(&float32_text(*number)),
 			Self::Boolean(boolean) => write!(output, "{boolean}"),
 			Self::Text(text) => output.write_units(&text.value),
-			Self::Record(..) => self.show(output),
+			Self::Record(..) => value.show(output),
 			Self::None => output.write_str("none"),
 		}
 	}
@@ -495,7 +508,7 @@ impl Datum<'_> {
 
 	/// The escaped characters are ASCII, so the units between them keep every surrogate pair.
 	fn print_quoted(&self, output: &mut dyn Printer) -> fmt::Result {
-		let Self::Text(text) = self else {
+		let Self::Text(text) = self.displayed() else {
 			return self.print(output);
 		};
 		output.write_char('"')?;

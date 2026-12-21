@@ -316,14 +316,17 @@ impl<'text> Parser<'text> {
 				}))
 			}
 			tag if is_tag(tag) => {
-				let data = if self.consume("(") {
-					let data = self.value_type()?;
-					self.require(")")?;
-					Some(data)
+				if !self.consume("(") {
+					return Ok(Type::Tagged(Tagged::new(tag.into(), None)));
+				}
+				let transparent = self.consume("=");
+				let data = self.value_type()?;
+				self.require(")")?;
+				Ok(Type::Tagged(if transparent {
+					Tagged::transparent(tag.into(), data)
 				} else {
-					None
-				};
-				Ok(Type::Tagged(Tagged::new(tag.into(), data)))
+					Tagged::new(tag.into(), Some(data))
+				}))
 			}
 			name => Range::NAMED
 				.into_iter()

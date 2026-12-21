@@ -1,0 +1,37 @@
+-- prints: hello hello { x = 1 }
+-- prints: ("hello", { x = 1 }) Box.Word("hello")
+-- prints: true false hello
+-- prints: false true { x = 1 }
+-- prints: false false none
+-- prints: false
+-- prints: true 42
+file "main.fa"
+entry main
+
+function inspect(input: Entry.Dot(= { x: Int53 }) | Entry.Word(= String) | None): Void {
+	local word: Boolean = is(input, Entry.Word(= String))
+	local dot: Boolean = is(input, Entry.Dot(= { x: Int53 }))
+	call console.log(word, dot, input)
+}
+
+function main(): Void {
+	local word: Entry.Word(= String) = tag(Entry.Word, "hello")
+	local text: String = to_text(word)
+	local data: { x: Int53 } = record(1)
+	local dot: Entry.Dot(= { x: Int53 }) = tag(Entry.Dot, data)
+	call console.log(word, text, dot)
+	local pair: (Entry.Word(= String), Entry.Dot(= { x: Int53 })) = record(word, dot)
+	local box: Box.Word(Entry.Word(= String)) = tag(Box.Word, word)
+	call console.log(pair, box)
+	call inspect(word)
+	call inspect(dot)
+	call inspect(none)
+	local left: Entry.Word(= String) | Other.Word(= String) = word
+	local right: Entry.Word(= String) | Other.Word(= String) = tag(Other.Word, "hello")
+	local same: Boolean = equal(left, right)
+	call console.log(same)
+	local number: Entry.Number(= Int53) = tag(Entry.Number, 42)
+	local digits: String = to_text(number)
+	local converted: Boolean = equal(digits, "42")
+	call console.log(converted, number)
+}

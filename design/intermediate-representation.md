@@ -303,7 +303,9 @@ An ordinary record prints the fields of the operand type in their declared order
 
 An array prints its items as fields between brackets, separated by `, `, as in `[]`, `[1, 2, 3]` or `["Ada", "Grace"]`. This form also applies inside another value.
 
-A tagged value prints its full tag everywhere, omitting the leading dot of a root member. Object data follows a space, as in `Shape.Circle { radius = 1.5 }`. Other data prints as a field in parentheses, as in `Shape.Labelled("north")`, `Id.User(12)` and `Shape.Pair((1, "one"))`. A member without data prints just `Shape.Point`.
+An ordinary tagged value prints its full tag everywhere, omitting the leading dot of a root member. Object data follows a space, as in `Shape.Circle { radius = 1.5 }`. Other data prints as a field in parentheses, as in `Shape.Labelled("north")`, `Id.User(12)` and `Shape.Pair((1, "one"))`. A member without data prints just `Shape.Point`.
+
+A **transparent tag**, written `Entry.Word(= String)` or `Entry.Dot(= { x: Int53 })`, prints only its data, keeping the surrounding context. A string therefore takes quotes inside a record or array. Construction, tests, equality and data paths still use the full tag. Stores require matching transparency for each shared tag.
 
 For a float, `to_text` and both console calls give JavaScript's `String(value)`. Both zeros print as `0`. Other finite values use the shortest digits that read back as the same value, choosing the closest decimal and breaking ties toward the even last digit. A magnitude from 10⁻⁶ inclusive to 10²¹ exclusive prints in decimal without a trailing `.0` (`2`, `0.30000000000000004`). Other magnitudes use a signed exponent (`1.5e-7`, `1e+21`). The remaining values print as `NaN`, `Infinity` and `-Infinity`.
 
@@ -381,7 +383,7 @@ float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infin
 exponent   = "e" [ "+" | "-" ] number
 type       = alternative { "|" alternative }
 alternative = ( named_type | enumeration | flags | array_type | record_type | tuple_type | tagged ) { "?" }
-tagged     = tag [ "(" type ")" ]
+tagged     = tag [ "(" [ "=" ] type ")" ]
 tag        = "." identifier | identifier "." identifier { "." identifier }
 enumeration = "Enum" "{" [ identifier { "," identifier } | pinned { "," pinned } ] "}"
 pinned     = identifier "=" integer

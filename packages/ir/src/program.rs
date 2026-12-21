@@ -159,12 +159,14 @@ pub fn values_are_positions(members: &[Member]) -> bool {
 pub struct Tagged {
 	pub tag: String,
 	data: Option<Box<Field>>,
+	transparent: bool,
 }
 
 impl Tagged {
 	pub fn new(tag: String, data: Option<Type>) -> Self {
 		Self {
 			tag,
+			transparent: false,
 			data: data.map(|value_type| {
 				Box::new(Field {
 					name: "value".into(),
@@ -172,6 +174,19 @@ impl Tagged {
 				})
 			}),
 		}
+	}
+
+	/// The tag still distinguishes this value in tests and equality. Printing
+	/// the value shows only its data, in the surrounding text context.
+	pub fn transparent(tag: String, data: Type) -> Self {
+		Self {
+			transparent: true,
+			..Self::new(tag, Some(data))
+		}
+	}
+
+	pub fn is_transparent(&self) -> bool {
+		self.transparent
 	}
 
 	pub fn data(&self) -> Option<&Type> {
@@ -480,6 +495,11 @@ impl Type {
 	/// Compare two alternatives of the same kind.
 	fn compatible(&self, other: &Type, accepts: fn(&Type, &Type) -> bool) -> bool {
 		match (self, other) {
+			(Type::Tagged(left), Type::Tagged(right))
+				if left.is_transparent() != right.is_transparent() =>
+			{
+				false
+			}
 			(Type::Array(left), Type::Array(right)) => accepts(left, right),
 			(Type::Array(_), _) | (_, Type::Array(_)) => false,
 			(Type::Integer(_), Type::Integer(_) | Type::Enumeration(_))

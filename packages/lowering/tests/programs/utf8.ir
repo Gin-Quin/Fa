@@ -1,0 +1,25 @@
+file "utf8.fa"
+entry %entry
+
+function %entry(): Void {
+	local encoded: Bytes = encode_utf8("hello")
+	local decoded: String
+	do {
+		local %0: Int53 | String = decode_utf8(encoded)
+		local %1: Boolean = is(%0, String)
+		local %2: String
+		if %1 {
+			%2 = %0
+		} else {
+			local %3: Int53 = %0
+			local %4: { position: Int53 } = record(%3)
+			local %5: .Utf8Error({ position: Int53 }) = tag(.Utf8Error, %4)
+			throw %5
+		}
+		decoded = %2
+	} catch error: .Utf8Error({ position: Int53 }) {
+		decoded = to_text(error[.Utf8Error].position)
+	}
+	local %6: String = decode_utf8_lossy(encoded)
+	call console.log(decoded, %6)
+}

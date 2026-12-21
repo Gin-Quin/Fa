@@ -1,0 +1,3 @@
+let encoded = "hello".toUtf8()
+let decoded = String.fromUtf8(encoded) catch error => "{error.position}"
+console.log(decoded, String.fromUtf8Lossy(encoded))

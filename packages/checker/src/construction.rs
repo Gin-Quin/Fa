@@ -14,6 +14,7 @@ pub enum Constructor {
 	Array(ArrayStorage, Option<usize>),
 	Bytes,
 	FilledBytes,
+	FromUtf8 { lossy: bool },
 	String,
 }
 
@@ -44,6 +45,11 @@ impl<'tree> Checker<'tree> {
 				Some(Constructor::Array(storage, written))
 			}
 			("String", "from") if written.is_none() => Some(Constructor::String),
+			("String", "fromUtf8" | "fromUtf8Lossy") if written.is_none() => {
+				Some(Constructor::FromUtf8 {
+					lossy: method == "fromUtf8Lossy",
+				})
+			}
 			("Bytes", "from") if written.is_none() => Some(Constructor::Bytes),
 			("Bytes", "filled") if written.is_none() => Some(Constructor::FilledBytes),
 			_ => None,
@@ -107,6 +113,9 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		let ((source, result), capacity) = match constructor {
+			Constructor::FromUtf8 { lossy } => {
+				return self.decode_utf8(body, arguments, lossy, span);
+			}
 			Constructor::Bytes => return self.bytes_from(body, arguments, span),
 			Constructor::FilledBytes => return self.filled_bytes(body, arguments, span),
 			Constructor::String => {

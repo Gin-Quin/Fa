@@ -1,0 +1,36 @@
+function strict = (bytes: Bytes): String throws Utf8Error => try String.fromUtf8(bytes)
+let text = "hé日😀"
+let encoded = text.toUtf8()
+console.log(encoded, encoded.length == text.utf8Length(), try strict(encoded))
+-- prints: [104, 195, 169, 230, 151, 165, 240, 159, 152, 128] true hé日😀
+let bom = Bytes.from([239, 187, 191, 65])
+console.log((try strict(bom)).codePoints(), String.fromUtf8Lossy(bom).codePoints())
+-- prints: [65279, 65] [65279, 65]
+let high = "😀"[0]
+let low = "😀"[1]
+console.log(high.toUtf8(), low.toUtf8(), (high + low).toUtf8())
+-- prints: [239, 191, 189] [239, 191, 189] [240, 159, 152, 128]
+function show = (bytes: Bytes) => {
+	let result = strict(bytes) catch error => "at {error.position}"
+	console.log(result, String.fromUtf8Lossy(bytes).codePoints())
+}
+show(Bytes.from([240, 159]))
+show(Bytes.from([237, 160, 128]))
+show(Bytes.from([244, 144, 128, 128]))
+show(Bytes.from([64, 225, 128, 65]))
+show(Bytes.from([195, 169, 226, 130]))
+show(Bytes.from([240, 159, 152, 128, 255]))
+show(Bytes.from([192, 128]))
+show(Bytes.from([239, 187, 191, 128]))
+show(Bytes.from([97]))
+-- prints: at 0 [65533]
+-- prints: at 0 [65533, 65533, 65533]
+-- prints: at 0 [65533, 65533, 65533, 65533]
+-- prints: at 1 [64, 65533, 65]
+-- prints: at 2 [233, 65533]
+-- prints: at 4 [128512, 65533]
+-- prints: at 0 [65533, 65533]
+-- prints: at 3 [65279, 65533]
+-- prints: a [97]
+console.log("".toUtf8(), (try strict(Bytes.from([]))).length)
+-- prints: [] 0

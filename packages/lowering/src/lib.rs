@@ -948,7 +948,10 @@ impl Builder<'_> {
 					self.operand(byte),
 				)
 			}
-			ToBytes(operand)
+			EncodeUtf8(operand)
+			| DecodeUtf8(operand)
+			| DecodeUtf8Lossy(operand)
+			| ToBytes(operand)
 			| BytesToArray(operand)
 			| FlagNames(operand)
 			| ToFloat(operand)
@@ -1656,6 +1659,9 @@ fn unary_operator(kind: &ExpressionKind) -> UnaryOperator {
 		ExpressionKind::ToFloat(_) => return UnaryOperator::ToFloat,
 		ExpressionKind::ToPercentage(_) => return UnaryOperator::ToPercentage,
 		ExpressionKind::Not(_) => return UnaryOperator::Not,
+		ExpressionKind::EncodeUtf8(_) => return UnaryOperator::EncodeUtf8,
+		ExpressionKind::DecodeUtf8(_) => return UnaryOperator::DecodeUtf8,
+		ExpressionKind::DecodeUtf8Lossy(_) => return UnaryOperator::DecodeUtf8Lossy,
 		ExpressionKind::ToBytes(_) => return UnaryOperator::ToBytes,
 		ExpressionKind::BytesToArray(_) => return UnaryOperator::BytesToArray,
 		ExpressionKind::Length(_) => return UnaryOperator::Length,

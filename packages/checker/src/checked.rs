@@ -1209,6 +1209,9 @@ pub enum ExpressionKind {
 	/// An object literal: its parts, in the written order.
 	Object(Vec<ObjectPart>),
 	Array(Vec<Expression>),
+	EncodeUtf8(Box<Expression>),
+	DecodeUtf8(Box<Expression>),
+	DecodeUtf8Lossy(Box<Expression>),
 	ToBytes(Box<Expression>),
 	BytesToArray(Box<Expression>),
 	FilledBytes(Box<[Expression; 2]>),

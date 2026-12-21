@@ -226,6 +226,10 @@ impl<'tree> Checker<'tree> {
 							span,
 						);
 					}
+					(Type::String, "toUtf8") => {
+						self.argument_count("toUtf8", span, arguments, std::iter::empty())?;
+						return Some(self.encode_utf8(value.as_ref().clone(), span));
+					}
 					(Type::Array(id), "toArray") if id.is_bytes() => {
 						self.argument_count("toArray", span, arguments, std::iter::empty())?;
 						return Some(self.bytes_to_array(value.as_ref().clone(), span));

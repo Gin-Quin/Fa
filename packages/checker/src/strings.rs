@@ -102,6 +102,7 @@ impl<'tree> Checker<'tree> {
 			parameters.iter().map(|(name, _)| *name),
 		)?;
 		let effects = receiver.effects.then(effects);
+		let interval = (operation == Utf8Length).then(|| receiver.utf8_length());
 		let mut operands = vec![receiver.expression];
 		operands.extend(values?.into_iter().map(|value| value.expression));
 		if !effects.completes {
@@ -121,7 +122,7 @@ impl<'tree> Checker<'tree> {
 			_ => Type::String,
 		};
 		let kind = ExpressionKind::Transform(operation, operands);
-		Some(Value::new(kind, result, span).with(None, effects))
+		Some(Value::new(kind, result, span).with(interval, effects))
 	}
 
 	pub fn search_string(

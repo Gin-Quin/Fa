@@ -1,0 +1,14 @@
+let source: Bytes = "text" -- error: E-TYPE-1
+let unchecked = String.fromUtf8(Bytes.from([255])) -- error: E-ERR-3
+let plain = String.fromUtf8Lossy([65]) -- error: E-TYPE-1
+let invalid = try String.fromUtf8("hello") -- error: E-TYPE-1
+let unexpected = "".toUtf8(1) -- error: FN025
+let missing = String.fromUtf8Lossy() -- error: FN024
+let extra = String.fromUtf8Lossy(Bytes.filled(1), true) -- error: FN025
+let encoded = "é中😀".toUtf8()
+console.log(encoded[8], encoded[-9])
+let outside = encoded[9] -- error: CL060
+for byte, index in "😀".toUtf8() {
+	console.log(byte)
+	let unit = "😀"[index] -- error: E-ERR-3
+}

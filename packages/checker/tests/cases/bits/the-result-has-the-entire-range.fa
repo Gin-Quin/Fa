@@ -1,0 +1,10 @@
+function refine = (value: Integer<min = 0, max = 10>) => {
+	let wide: Integer = value.bitXor(15)
+	let narrow: Integer<min = 0, max = 10> = value.bitAnd(1) -- error: E-NUM-14
+	console.log(wide)
+}
+function byte = (value: UInt8) => {
+	let signed: Int8 = value.shiftRight(1) -- error: E-NUM-14
+	let short: UInt16 = value.bitNot()
+	console.log(short)
+}

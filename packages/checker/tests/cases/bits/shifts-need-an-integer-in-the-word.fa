@@ -1,0 +1,17 @@
+let byte: UInt8 = 1
+let high = byte.shiftLeft(8) -- error: E-NUM-20
+let negative = byte.shiftRight(-1) -- error: E-NUM-20
+let far = 0.shiftLeft(64) -- error: E-NUM-20
+let empty = byte.shiftLeft() -- error: FN024
+let invalid = byte.shiftLeft(1.0) -- error: E-TYPE-1
+let extra = byte.bitNot(2) -- error: FN025
+let wrong = byte.bitXor("x") -- error: E-TYPE-1
+let tooLarge = byte.bitAnd(256) -- error: E-NUM-6
+
+function outside = (byte: UInt8, count: Integer<min = 8>) => byte.shiftLeft(count) -- error: E-NUM-20
+function dynamic = (value: Int32, count: Integer) => value.shiftRight(count) -- error: E-ERR-3
+function known = (value: Int32, count: Integer) => {
+	if 0 <= count < 32 {
+		console.log(value.shiftRight(count))
+	}
+}

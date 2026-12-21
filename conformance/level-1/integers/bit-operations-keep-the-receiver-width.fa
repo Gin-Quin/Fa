@@ -1,0 +1,19 @@
+let a: UInt8 = 0b1100
+let b: UInt8 = 0b1010
+console.log(a.bitAnd(b), a.bitOr(b), a.bitXor(b), a.bitNot(), a.shiftLeft(2), a.shiftRight(2))
+-- prints: 8 14 6 243 48 3
+let signed: Int8 = -8
+let widened: Int16 = signed.shiftLeft(4)
+let unsigned: UInt64 = a.bitNot()
+console.log(signed.shiftRight(1), signed.bitNot(), widened, unsigned)
+-- prints: -4 7 -128 243
+let top: UInt32 = 2147483648
+console.log(top.shiftLeft(1), top.shiftRight(31), top.bitOr(1), top.bitNot())
+-- prints: 0 1 2147483649 2147483647
+let big: Int64 = 9000000000000000000
+let high: UInt128 = 1
+console.log(big.bitAnd(255), big.shiftRight(60), high.shiftLeft(127), Int128.minValue.shiftRight(127))
+-- prints: 0 7 170141183460469231731687303715884105728 -1
+let n = 1000000
+console.log(n.bitXor(255), n.shiftLeft(20), n.bitNot())
+-- prints: 1000127 1048576000000 -1000001

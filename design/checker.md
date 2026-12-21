@@ -1378,6 +1378,12 @@ The documentation is [numbers](../documentation/values/numbers.md#constants) and
 
 **Extrema.** The checker [selects the result interval](../packages/checker/src/math.rs) by applying the same minimum or maximum to the two lower bounds and to the two upper bounds. A clamp selects the larger of the receiver and lower bound, then the smaller of that result and the upper bound. A potentially negative integer magnitude uses the ordinary negation verdict, including the minimum signed integer.
 
+#### Integer bit methods
+
+The [six bit methods](../packages/checker/src/bits.rs) return the full integer type of the receiver. The argument to `bitAnd`, `bitOr` or `bitXor` must fit that type. `bitNot` has no argument. A shift takes an `Integer` amount. The width of `Integer` is 64 on both targets.
+
+The facts decide `0 <= amount < width`. A proof removes the check and a disproof gives `E-NUM-20`. Otherwise the checker captures the amount once and inserts an ordinary comparison and a throw of `ArithmeticError` on the failing path. The usual rules for `try` and `catch` apply.
+
 ### 5.27 Fields
 
 The [Fields rules](../documentation/types/fields.md) give each leaf one bit, starting at zero. The checker interns the ordered list of dotted leaf paths. Every declared group has a leaf, so this list identifies the groups as well as their order. A second declaration with the same list has the same type.

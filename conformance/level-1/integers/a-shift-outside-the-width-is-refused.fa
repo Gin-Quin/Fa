@@ -1,0 +1,4 @@
+let byte: UInt8 = 1
+let a = byte.shiftLeft(8) -- error: E-NUM-20
+let b = byte.shiftRight(-1) -- error: E-NUM-20
+function unsafe = (amount: Integer) => 1.shiftLeft(amount) -- error: E-ERR-3

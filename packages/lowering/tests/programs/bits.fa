@@ -1,0 +1,7 @@
+function safe = (value: UInt8, amount: Integer<min = 0, max = 7>): UInt16 => value.shiftRight(amount)
+function dynamic = (value: Int32, amount: Integer): Int32 throws ArithmeticError => try value.shiftLeft(amount)
+
+let small: UInt8 = 12
+let wide: UInt64 = small.bitNot()
+let signed = 1.shiftLeft(32)
+console.log(safe(small, 2), dynamic(1, 3) catch error => -1, wide, signed)

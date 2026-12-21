@@ -6,7 +6,9 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::array_methods::Change;
 use crate::check::{Checker, conversion_type};
-use crate::checked::{ExpressionKind, FloatFunction, Integer, IntegerBase, TemplatePart, Type};
+use crate::checked::{
+	BitOperator, ExpressionKind, FloatFunction, Integer, IntegerBase, TemplatePart, Type,
+};
 use crate::codes;
 use crate::integer_methods::IntegerMethod;
 use crate::scopes::Body;
@@ -161,6 +163,16 @@ impl<'tree> Checker<'tree> {
 							body,
 							value.as_ref().clone(),
 							method,
+							arguments,
+							span,
+						);
+					}
+					(Type::Integer(_), name) if let Some(operator) = BitOperator::named(name) => {
+						return self.bits(
+							body,
+							value.as_ref().clone(),
+							operator,
+							name,
 							arguments,
 							span,
 						);

@@ -30,6 +30,9 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		| ToBigInt(operand)
 		| ToPercentage(operand)
 		| ToInteger(operand) => changes(operand),
+		Bits {
+			receiver, argument, ..
+		} => changes(receiver) || argument.as_deref().is_some_and(changes),
 		Tag(_, data) => data.as_deref().is_some_and(changes),
 		Throw(error) => changes(error),
 		Field { object, .. } => changes(object),

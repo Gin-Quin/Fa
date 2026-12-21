@@ -897,11 +897,27 @@ pub enum FlagOperator {
 	Subset,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BitOperator {
+	And,
+	Or,
+	Xor,
+	Not,
+	ShiftLeft,
+	ShiftRight,
+}
+
 /// The operands of every kind are evaluated in the order of their fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExpressionKind {
 	Flags(u128),
 	FlagNames(Box<Expression>),
+	Bits {
+		operator: BitOperator,
+		receiver: Box<Expression>,
+		/// Absent for the unary complement. A shift amount is proven in range.
+		argument: Option<Box<Expression>>,
+	},
 	FlagsOperation {
 		operator: FlagOperator,
 		left: Box<Expression>,

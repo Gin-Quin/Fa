@@ -135,6 +135,8 @@ pub const MIXED_INTEGER_TYPES: &str = "E-NUM-15";
 pub const NOT_NUMBER: &str = "E-NUM-18";
 /// On JavaScript, an integer that is always outside ±(2^53 − 1).
 pub const OUTSIDE_JAVASCRIPT_BOUNDS: &str = "E-NUM-19";
+/// A shift amount proven outside the width of the receiver.
+pub const INVALID_SHIFT: &str = "E-NUM-20";
 
 /// `+` between a string and a value that is not a string.
 pub const CONCATENATE_NOT_STRING: &str = "E-STR-7";

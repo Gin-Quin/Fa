@@ -1,0 +1,23 @@
+function shift = (value: Int32, amount: Integer): Int32 throws ArithmeticError => try value.shiftLeft(amount)
+function show = (amount: Integer): String => "{shift(1, amount)}" catch error => error.message
+
+console.log(show(0), show(4), show(31), show(32), show(-1))
+-- prints: 1 16 -2147483648 shift amount 32 is outside 0..32 shift amount -1 is outside 0..32
+function amount = (): Integer => {
+	console.log("amount")
+	8
+}
+mutable byte: UInt8 = 128
+console.log(byte.shiftRight(amount()) catch error => 0)
+-- prints: amount
+-- prints: 0
+console.log(byte.shiftRight(do {
+	byte = 64
+	1
+}), byte)
+-- prints: 64 64
+console.log(byte.bitXor(do {
+	byte = 1
+	byte
+}), byte)
+-- prints: 65 1

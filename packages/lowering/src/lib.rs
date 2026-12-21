@@ -355,6 +355,22 @@ impl Builder<'_> {
 		};
 		if value_type.is_float() {
 			target.float() != Some(&self.value_type(value_type))
+		} else if matches!(
+			value,
+			Value::Unary {
+				operator: UnaryOperator::BitNot,
+				..
+			} | Value::Binary {
+				operator: BinaryOperator::BitAnd
+					| BinaryOperator::BitOr
+					| BinaryOperator::BitXor
+					| BinaryOperator::ShiftLeft
+					| BinaryOperator::ShiftRight,
+				..
+			}
+		) {
+			// Widening the store cannot change the width of the operation.
+			target != &self.value_type(value_type)
 		} else if arithmetic {
 			// A method computes against its receiver's bounds, even if a
 			// later assignment stores its result in a wider destination.
@@ -785,6 +801,11 @@ impl Builder<'_> {
 				Operand::Place(self.binding(*local)),
 				self.value_type(*alternative),
 			),
+			Bits {
+				receiver,
+				operator,
+				argument,
+			} => self.bits(expression, receiver, *operator, argument.as_deref()),
 			Negate { operand, overflow } => Value::Unary {
 				operator: UnaryOperator::Negate,
 				operand: self.operand(operand),
@@ -912,6 +933,50 @@ impl Builder<'_> {
 			self.before(start, [end]),
 			self.operand(end),
 		]))
+	}
+
+	/// These methods explicitly select a machine word. The JavaScript Integer
+	/// bound still applies after the 64-bit operation in an unchecked build.
+	fn bits(
+		&mut self,
+		expression: &Expression,
+		receiver: &Expression,
+		operator: checked::BitOperator,
+		argument: Option<&Expression>,
+	) -> Value {
+		use checked::BitOperator::*;
+		let overflow = if self.context.target == Target::JavaScript
+			&& expression.value_type
+				== Type::Integer(checked::IntegerBase::Integer.whole(Target::JavaScript))
+		{
+			Overflow::Stop {
+				type_name: "Integer".to_owned(),
+				location: self.context.location(expression.span),
+			}
+		} else {
+			Overflow::Impossible
+		};
+		let operator = match operator {
+			Not => {
+				return Value::Unary {
+					operator: UnaryOperator::BitNot,
+					operand: self.operand(receiver),
+					overflow,
+				};
+			}
+			And => BinaryOperator::BitAnd,
+			Or => BinaryOperator::BitOr,
+			Xor => BinaryOperator::BitXor,
+			ShiftLeft => BinaryOperator::ShiftLeft,
+			ShiftRight => BinaryOperator::ShiftRight,
+		};
+		let right = argument.expect("binary bit operation");
+		Value::Binary {
+			operator,
+			left: self.before(receiver, [right]),
+			right: self.operand(right),
+			overflow,
+		}
 	}
 
 	fn arithmetic(

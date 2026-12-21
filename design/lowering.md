@@ -53,6 +53,8 @@ Each expression becomes statements, then an operand that holds its value.
 | A value | None | The local |
 | `-a` | `local %0: Int53 = negate(a)` | `%0` |
 | `a + b`, `a - b`, `a * b` | `local %0: Int53 = add(a, b)` | `%0` |
+| [`small.bitNot()`](../packages/lowering/tests/programs/bits.ir) on a `UInt8` | `local %0: UInt8 = bit_not(small)` even when stored into a wider integer | `%0` |
+| `one.shiftLeft(32)` on an `Integer` on JavaScript | `local %0: Int53 = shift_left(one, 32) or stop "Integer" at 6:14` even with overflow checks disabled | `%0` |
 | `Integer(color)` | `local %0: Int53 = color` | `%0` |
 | [`Int8.parse(text)`](../packages/lowering/tests/programs/parse_numbers.ir) | `parse_integer(text)` into a `BigInt?`, failure on `none`, then two range comparisons and `to_integer` | An `Int8` or a thrown `ParseError` |
 | [`Float32.parse(text)`](../packages/lowering/tests/programs/parse_numbers.ir) | `parse_float(text)` into a `Float64?`, failure on `none`, then `to_float` | A `Float32` or a thrown `ParseError` |

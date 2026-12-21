@@ -15,8 +15,8 @@ pub struct Unsupported {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
 	Local { name: String, value_type: Box<Type> },
-	Result(Type),
-	Errors(Type),
+	Result(Box<Type>),
+	Errors(Box<Type>),
 }
 
 impl Display for Unsupported {
@@ -53,12 +53,12 @@ pub fn check(program: &Program) -> Result<(), Unsupported> {
 
 fn refused(function: &Function) -> Option<Refused> {
 	if outside_int53(&function.result) {
-		return Some(Refused::Result(function.result.clone()));
+		return Some(Refused::Result(Box::new(function.result.clone())));
 	}
 	if let Some(errors) = &function.errors
 		&& outside_int53(errors)
 	{
-		return Some(Refused::Errors(errors.clone()));
+		return Some(Refused::Errors(Box::new(errors.clone())));
 	}
 	if let Some(local) = function
 		.locals

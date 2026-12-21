@@ -291,6 +291,16 @@ impl<'tree> Checker<'tree> {
 			Proof::Unknown => {}
 		}
 		let power = operator == ArithmeticOperator::Power;
+		if body.cover.is_none() {
+			let test = if power { ">= 0" } else { "!= 0" };
+			let name = match right.expression.kind {
+				ExpressionKind::Local(local) => body.local(local)?.name,
+				_ => role,
+			};
+			self.error(codes::UNHANDLED_ERROR,
+				format!("{} can be {invalid}. Test it first with `if {name} {test}`, or handle `{error}` with `try` or `catch`.", self.subject(span)), span);
+			return None;
+		}
 		let mut interval = right.side().interval;
 		let fields = if power {
 			interval.minimum = 0.into();

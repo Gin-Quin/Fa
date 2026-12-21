@@ -60,7 +60,7 @@ fn a_returned_constant_outside_int53_is_refused() {
 	let text = "file \"main.fa\"\nentry %entry\n\nfunction big(): Integer<0, 9007199254740993> {\n\treturn 9007199254740993\n}\n\nfunction %entry(): Void {\n}\n";
 	assert_eq!(
 		refusal(text).refused,
-		Refused::Result(Type::Integer(Range::new(0, 9007199254740993_i64)))
+		Refused::Result(Box::new(Type::Integer(Range::new(0, 9007199254740993_i64))))
 	);
 }
 

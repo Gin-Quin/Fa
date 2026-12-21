@@ -1,0 +1,29 @@
+type Color = Enum { red, green, blue }
+type Light = Enum { red, green, blue }
+type Pair = Color.red | Color.blue
+type Impossible = Color.red | Light.red -- error: TY040
+type Raw = Color.red | Integer -- error: TY040
+type Missing = Color.purple -- error: TY084
+let wrong: Color.red = Color.green -- error: E-TYPE-1
+let implicit: Color.red = .green -- error: E-TYPE-1
+let unrelated: Color.red = Light.red -- error: E-TYPE-1
+let untyped: Color.red = 0 -- error: E-TYPE-1
+let gap: Pair = Color.green -- error: E-TYPE-1
+let claimed: Color.red = try Color.parse("red") -- error: E-TYPE-1
+let list: Array<Color.red> = [Color.red, .blue] -- error: E-TYPE-1
+function unchecked = (value: Color): Color.red => value -- error: E-TYPE-1
+function incomplete = (value: Pair) => when value is { Color.red => 0 } -- error: E-WHEN-1
+function impossible = (value: Pair) => value is Color.green -- error: E-CMP-7
+function impossibleBranch = (value: Pair) => when value is {
+	Color.green => 0 -- error: E-WHEN-3
+	Pair => 1
+}
+function cross = (color: Color.red): Light.red => color -- error: E-TYPE-1
+function exact = (color: Color.red) => color.toString()
+function replace = (value: Color) => {
+	mutable current = value
+	if current is Color.red {
+		current = .green
+		console.log(exact(current)) -- error: E-TYPE-1
+	}
+}

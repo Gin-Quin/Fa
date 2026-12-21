@@ -119,7 +119,7 @@ impl<'tree> Checker<'tree> {
 
 	fn parse_message(&mut self, input: &Value, target: Type, span: SourceSpan) -> Option<Value> {
 		let suffix = match target {
-			Type::Enumeration(id) => format!("a member of {}", self.types.enumeration(id).name),
+			Type::Enumeration(id) => format!("a member of {}", self.types.enumeration_name(id)),
 			Type::Integer(_) | Type::BigInt => "an integer".to_owned(),
 			_ => "a number".to_owned(),
 		};

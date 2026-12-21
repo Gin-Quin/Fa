@@ -55,7 +55,10 @@ impl Alternative {
 				Remaining::Integers(IntegerSet::new(Interval::of_type(value_type).unwrap()))
 			}
 			Type::Enumeration(id) => Remaining::Integers(IntegerSet::from_values(
-				checker.types.enumeration(id).values(),
+				checker
+					.types
+					.enumeration_members(id)
+					.map(|member| member.value),
 			)),
 			Type::Fields(id) => Remaining::Flags {
 				values: Vec::new(),
@@ -428,6 +431,25 @@ impl<'tree> Checker<'tree> {
 		}
 		let subject = self.local_value(body, local, span)?;
 		let mut patterns = Patterns::new(self, local, subject.value_type());
+		// Exhaustiveness sees the exclusions proved on entry. The warnings
+		// about earlier branches still compare patterns on the whole type.
+		let excluded = match subject.value_type() {
+			Type::Enumeration(id) => self
+				.types
+				.enumeration_members(id)
+				.map(|member| member.value)
+				.filter(|&number| !subject.side().may_equal(&body.facts, number))
+				.collect::<Vec<_>>(),
+			Type::Union(union)
+				if let Some(ty @ Type::Enumeration(_)) =
+					self.types.alternative(subject.value_type(), Kind::Number)
+					&& let Some(payload) = &subject.integer_payload =>
+			{
+				body.facts
+					.excluded_members(subject.holds(self, union, ty), **payload)
+			}
+			_ => Vec::new(),
+		};
 		let value = self.nested(span, links.len().saturating_sub(1), |checker| {
 			checker.if_chain(
 				body,
@@ -451,9 +473,20 @@ impl<'tree> Checker<'tree> {
 					self.span(index),
 				);
 			}
-		} else if let Some(message) = patterns.missing(self, &subject) {
-			self.error(codes::INCOMPLETE_WHEN, message, span);
-			return None;
+		} else {
+			if let Some(item) = patterns
+				.alternatives
+				.iter_mut()
+				.find(|item| matches!(item.value_type, Type::Enumeration(_)))
+			{
+				for number in excluded {
+					item.cover(Some(Interval::exact(number)));
+				}
+			}
+			if let Some(message) = patterns.missing(self, &subject) {
+				self.error(codes::INCOMPLETE_WHEN, message, span);
+				return None;
+			}
 		}
 		value.map(|value| value.at(span))
 	}
@@ -687,6 +720,25 @@ impl<'tree> Checker<'tree> {
 				patterns.matched.push((actual, Interval::of_type(actual)));
 				adds |= !item.is_empty();
 				item.remaining = Remaining::Empty;
+			} else if let Type::Enumeration(id) = actual {
+				if let Some(Type::Enumeration(wanted)) =
+					self.types.alternative(expected, Kind::Number)
+					&& wanted.same_declaration(id)
+				{
+					let numbers: Vec<_> = self
+						.types
+						.enumeration_members(wanted)
+						.map(|member| member.value)
+						.filter(|&number| self.types.includes_member(id, number))
+						.collect();
+					for number in numbers {
+						let ty = Type::Enumeration(self.types.enumeration_subset(id, vec![number]));
+						let bounds = Some(Interval::exact(number));
+						matching.push(ty);
+						patterns.matched.push((ty, bounds));
+						adds |= item.cover(bounds)?;
+					}
+				}
 			} else if matches!(patterns.subject_type, Type::Union(_))
 				&& self
 					.types
@@ -730,6 +782,15 @@ impl<'tree> Checker<'tree> {
 		let subject = self.local_value(body, local, span)?;
 		if let Type::Integer(expected) = alternative {
 			return self.integer_test(body, local, subject, expected, span);
+		}
+		if let Type::Enumeration(id) = alternative
+			&& id.minimum == id.maximum
+		{
+			if !self.types.accepts(subject.value_type(), alternative) {
+				return Some(Value::boolean(false, span));
+			}
+			let member = Value::integer(id.minimum.into(), alternative, span);
+			return self.compared(vec![subject, member], &[ComparisonOperator::Equal], span);
 		}
 		let Type::Union(union) = subject.value_type() else {
 			return Some(Value::boolean(subject.value_type() == alternative, span));
@@ -861,6 +922,9 @@ impl<'tree> Checker<'tree> {
 				(Type::Integer(integer), Type::Integer(_)) => {
 					Interval::of(integer).contains(literal.side().interval)
 				}
+				(Type::Enumeration(_), Type::Enumeration(_)) => {
+					self.types.accepts(item.value_type, literal.value_type())
+				}
 				_ => self.types.holds(item.value_type, literal.value_type()),
 			};
 			if accepts
@@ -869,6 +933,9 @@ impl<'tree> Checker<'tree> {
 			{
 				let matched = match &literal.expression.kind {
 					ExpressionKind::String(text) => self.types.add_literal(text),
+					_ if matches!(literal.value_type(), Type::Enumeration(_)) => {
+						literal.value_type()
+					}
 					_ => item.value_type,
 				};
 				patterns.matched.push((matched, literal.interval));

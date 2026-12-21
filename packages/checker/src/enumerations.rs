@@ -117,7 +117,7 @@ impl<'tree> Checker<'tree> {
 	/// `.red`: the member of the enumeration expected here.
 	pub fn implicit_member(&mut self, name: Name, span: SourceSpan, wants: Wants) -> Option<Value> {
 		if let Wants::Type(Type::Enumeration(id)) = self.wanted(wants, Kind::Number) {
-			return self.enumeration_member(id, name, span);
+			return self.enumeration_member(self.types.whole_enumeration(id), name, span);
 		}
 		let message = format!(
 			"`.{}` needs an expected enumeration: write the type before the dot",
@@ -138,9 +138,7 @@ impl<'tree> Checker<'tree> {
 		let text = self.text(name);
 		if !self
 			.types
-			.enumeration(id)
-			.members
-			.iter()
+			.enumeration_members(id)
 			.any(|member| member.name == text)
 		{
 			match text {
@@ -159,9 +157,8 @@ impl<'tree> Checker<'tree> {
 		let item = Type::Enumeration(id);
 		let members: Vec<_> = self
 			.types
-			.enumeration(id)
-			.values()
-			.map(|number| Value::integer(number, item, span).expression)
+			.enumeration_members(id)
+			.map(|member| Value::integer(member.value, item, span).expression)
 			.collect();
 		let length = Interval::exact(members.len() as i128);
 		Value::new(ExpressionKind::Array(members), self.types.array(item), span)
@@ -178,9 +175,7 @@ impl<'tree> Checker<'tree> {
 	) -> ExpressionKind {
 		let names = self
 			.types
-			.enumeration(id)
-			.members
-			.iter()
+			.enumeration_members(id)
 			.map(|member| {
 				Value::new(
 					ExpressionKind::String(member.name.clone()),
@@ -208,24 +203,25 @@ impl<'tree> Checker<'tree> {
 		name: Name,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let enumeration = self.types.enumeration(id);
 		let text = self.text(name);
-		if let Some(member) = enumeration
-			.members
-			.iter()
+		let number = self
+			.types
+			.enumeration_members(id)
 			.find(|member| member.name == text)
-		{
-			return Some(Value::integer(member.value, Type::Enumeration(id), span));
+			.map(|member| member.value);
+		if let Some(number) = number {
+			let exact = self.types.enumeration_subset(id, vec![number]);
+			return Some(Value::integer(number, Type::Enumeration(exact), span));
 		}
-		let names = enumeration
-			.members
-			.iter()
+		let names = self
+			.types
+			.enumeration_members(id)
 			.map(|member| member.name.as_str())
 			.collect::<Vec<_>>()
 			.join(", ");
 		let message = format!(
 			"`{}` has no member `{text}`: choose one of {names}",
-			enumeration.name
+			self.types.enumeration_name(id)
 		);
 		self.error(codes::INVALID_MEMBER, message, span);
 		None
@@ -245,16 +241,17 @@ impl<'tree> Checker<'tree> {
 		let range = Interval::of(integer);
 		let mut interval = side.interval;
 		if !range.contains(interval) {
-			let enumeration = self.types.enumeration(id);
-			let possible = enumeration
-				.values()
+			let possible = self
+				.types
+				.enumeration_members(id)
+				.map(|member| member.value)
 				.filter(|&number| side.may_equal(facts, number))
 				.map(Interval::exact);
 			interval = possible.reduce(Interval::hull).unwrap_or(range);
 			if !range.contains(interval) {
 				let message = format!(
 					"A member of `{}` may not fit in `{}`: convert to a wider type like `Integer`",
-					enumeration.name,
+					self.types.enumeration_name(id),
 					integer.name(self.target)
 				);
 				self.error(codes::CONVERSION_TOO_NARROW, message, span);

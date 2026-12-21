@@ -39,7 +39,7 @@ impl<'tree> Checker<'tree> {
 			Type::Integer(integer) => integer.name(self.target),
 			Type::Fields(id) => format!("Fields {{ {} }}", self.types.flags(id).join(", ")),
 			Type::BigInt => "BigInt".to_owned(),
-			Type::Enumeration(id) => self.types.enumeration(id).name.clone(),
+			Type::Enumeration(id) => self.types.enumeration_name(id),
 			Type::Float => "Float".to_string(),
 			Type::Float32 => "Float32".to_string(),
 			Type::Percentage => "Percentage".to_string(),
@@ -187,6 +187,14 @@ impl<'tree> Checker<'tree> {
 			return Some(value);
 		}
 		let mut value = value;
+		// In an unannotated place a member literal infers its enumeration.
+		// The exact value stays in the facts. A copied subset keeps its type.
+		if wants == Wants::Value
+			&& let Type::Enumeration(id) = value.value_type()
+			&& matches!(value.expression.kind, ExpressionKind::Integer(_))
+		{
+			value.expression.value_type = Type::Enumeration(self.types.whole_enumeration(id));
+		}
 		if let Wants::Type(expected) = wants.value() {
 			value = self.tagged_literal(value, expected);
 			if self.types.alternative(expected, Kind::Object).is_some()
@@ -208,7 +216,7 @@ impl<'tree> Checker<'tree> {
 		let is_void = value.value_type() == Type::Void;
 		if let Wants::Type(expected) = wants.value()
 			&& !(accepts_void && is_void)
-			&& !self.goes_into(body, &value, expected)
+			&& !self.goes_into(body, &mut value, expected)
 		{
 			return None;
 		}
@@ -256,7 +264,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// An integer has its own interval, which even its type can fail to contain in a clause.
-	fn goes_into(&mut self, body: &Body<'tree>, value: &Value, expected: Type) -> bool {
+	fn goes_into(&mut self, body: &Body<'tree>, value: &mut Value, expected: Type) -> bool {
 		let actual = value.value_type();
 		if !self.check_object_choice(expected, actual, value.span()) {
 			return false;
@@ -270,6 +278,19 @@ impl<'tree> Checker<'tree> {
 			.alternative_for(expected, actual)
 			.unwrap_or(expected);
 		let (code, message) = match (target, actual) {
+			(Type::Enumeration(target), Type::Enumeration(id))
+				if target.same_declaration(id)
+					&& (self.types.accepts(Type::Enumeration(target), actual)
+						|| self.types.enumeration_members(id).all(|member| {
+							self.types.includes_member(target, member.value)
+								|| !value.side().may_equal(&body.facts, member.value)
+						})) =>
+			{
+				// Each arm proves the destination separately. Their interval
+				// alone at the join could include an excluded member.
+				value.expression.value_type = Type::Enumeration(target);
+				return true;
+			}
 			(Type::Integer(target), Type::Integer(_)) => {
 				let is_literal = matches!(value.expression.kind, ExpressionKind::Integer(_));
 				let interval = known(value.interval, actual);
@@ -829,12 +850,24 @@ impl<'tree> Checker<'tree> {
 			.literal_members(local, side)
 			.unwrap_or((value_type, side));
 		value.expression.value_type = value_type;
+		if let Type::Enumeration(id) = value_type {
+			body.facts
+				.track_members(side, self.types.enumeration(id).values());
+		}
 		if let Type::Union(union) = value_type {
 			value.discriminant = body.local(local)?.discriminant.clone();
-			value.integer_payload = self
-				.types
-				.integer_hull(value_type)
-				.map(|integer| Box::new(body.integer_side(local, side, Interval::of(integer))));
+			value.integer_payload = if let Some(ty @ Type::Enumeration(id)) =
+				self.types.alternative(value_type, Kind::Number)
+			{
+				let payload = body.integer_side(local, side, Interval::of_type(ty)?);
+				body.facts
+					.track_members(payload, self.types.enumeration(id).values());
+				Some(Box::new(payload))
+			} else {
+				self.types
+					.integer_hull(value_type)
+					.map(|integer| Box::new(body.integer_side(local, side, Interval::of(integer))))
+			};
 			let alternatives = self.types.alternatives(union);
 			let possible: Vec<_> = side
 				.possible_positions(&body.facts)
@@ -846,6 +879,13 @@ impl<'tree> Checker<'tree> {
 					value.narrowed_from = Some(Box::new((union, side)));
 				} else if matches!(value.value_type(), Type::Integer(_)) {
 					return Some(value.into_integer_value(&self.types));
+				} else if matches!(value.value_type(), Type::Enumeration(_))
+					&& let Some(payload) = value.integer_payload.take()
+				{
+					let position = side.at_position(self.position(union, value.value_type()));
+					body.facts.recover_members(position, *payload);
+					value.interval = Some(payload.interval);
+					value.origin = payload.origin;
 				}
 				return Some(value);
 			}

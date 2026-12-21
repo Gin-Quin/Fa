@@ -1,0 +1,86 @@
+type Color = Enum { red, green, blue }
+type Pair = Color.red | Color.blue
+function red = (color: Color.red) => color.toString()
+function pair = (color: Pair) => when color is {
+	Color.red as warm => red(warm)
+	Color.blue => "blue"
+}
+function choose = (color: Color): String => {
+	if color is Color.green { return "green" }
+	pair(color)
+}
+function describe = (color: Color?): String => {
+	if color is Color.red { return red(color) }
+	if color == .blue { return pair(color) }
+	"other"
+}
+function narrow = (color: Color): String => {
+	if color is Pair { return pair(color) }
+	let green: Color.green = color
+	green.toString()
+}
+function rest = (color: Color): String => {
+	if color == .green { return "green" }
+	when color is {
+		Color.blue => "blue"
+		Color.red => red(color)
+	}
+}
+for color in Color.members {
+	console.log(choose(color), describe(color), narrow(color), rest(color))
+}
+console.log(describe(none))
+-- prints: red red red red
+-- prints: green other green green
+-- prints: blue blue blue blue
+-- prints: other
+type Light = Enum { red = 9007199254740991, amber = 200, green = 0 }
+type Ends = Light.red | Light.green
+function signal = (light: Ends) => light.toString()
+function sparse = (light: Light): String => {
+	if light == .red or light == .green { return signal(light) }
+	let middle: Light.amber = light
+	middle.toString()
+}
+function either = (light: Light?): String => {
+	if light is Light.red | Light.green { return signal(light) }
+	"other"
+}
+for light in Light.members {
+	console.log(sparse(light), either(light))
+}
+console.log(either(none))
+-- prints: red red
+-- prints: amber other
+-- prints: green green
+-- prints: other
+function saved = (value: Pair): Pair => {
+	let alias = value
+	alias
+}
+function forward = (value: Pair): Pair => {
+	if value == Color.red { return Color.blue }
+	value
+}
+console.log(saved(.blue), forward(.red))
+-- prints: blue blue
+function branches = (color: Color): Pair => {
+	if color == .green { return .red }
+	if color != .red { color } else { color }
+}
+function remaining = (color: Color?): Pair => {
+	if color is Color.green { return .blue }
+	if color == none { return .red }
+	color
+}
+function afterGreen = (color: Color?): String => {
+	if color == .green { return "green" }
+	when color is {
+		none => "other"
+		Pair as value => pair(value)
+	}
+}
+console.log(branches(.blue), remaining(.red), remaining(.green), remaining(none))
+console.log(afterGreen(.green), afterGreen(.red), afterGreen(none))
+-- prints: blue red blue red
+-- prints: green red other

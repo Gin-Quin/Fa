@@ -1,0 +1,15 @@
+type Color = Enum { red, green, blue }
+type Pair = Color.red | Color.blue
+function narrow = (flag: Boolean): Pair | String => if flag { .red } else { "text" }
+function wide = (value: Color | String | Boolean) => when value is {
+	Pair as pair => pair.toString()
+	Color.green => "green"
+	String => "text"
+	Boolean => "flag"
+}
+let one: Pair | String = .blue
+let two: Color | String | Boolean = one
+console.log(wide(two), wide(narrow(true)), wide(narrow(false)), wide(false), wide(.green))
+console.log(two is Pair, two is Color, two is Color.blue, two is Color.green | String)
+-- prints: blue red text flag green
+-- prints: true true true false

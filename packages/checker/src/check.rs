@@ -365,6 +365,11 @@ impl<'tree> Checker<'tree> {
 			View::NamedUnion { .. } => return self.anonymous_union(span),
 			View::Access([first, member]) => {
 				let union = self.written_type(*first, false)?;
+				if let Type::Enumeration(id) = union
+					&& let View::Name(name) = syntax::view(self.tree, *member)
+				{
+					return Some(self.enumeration_member(id, name, span)?.value_type());
+				}
 				return self.union_member(union, *member, span).map(Type::Tagged);
 			}
 			View::Optional(inner) => return self.written_optional(inner, span),

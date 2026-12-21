@@ -182,12 +182,20 @@ pub struct LiteralId(u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FieldsId(u32);
 
-/// The position of an enumeration, with its bounds available without the store.
+/// The declaration gives an enumeration its identity. A member type or a
+/// union of members selects values without changing that identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EnumerationId {
 	index: u32,
+	subset: Option<u32>,
 	pub(crate) minimum: i64,
 	pub(crate) maximum: i64,
+}
+
+impl EnumerationId {
+	pub(crate) fn same_declaration(self, other: Self) -> bool {
+		self.index == other.index
+	}
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -335,6 +343,7 @@ impl Field {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Types {
 	enumerations: Vec<Enumeration>,
+	enumeration_subsets: Vec<Vec<Integer>>,
 	flags: Vec<Vec<String>>,
 	tagged: Vec<Tagged>,
 	pub(crate) all_errors: Option<Type>,
@@ -470,6 +479,14 @@ impl Types {
 				.alternatives(union)
 				.iter()
 				.any(|&item| self.accepts_with(item, given, numbers)),
+			(Type::Enumeration(wanted), Type::Enumeration(actual)) => {
+				wanted.same_declaration(actual)
+					&& (wanted.subset.is_none()
+						|| numbers(expected, given)
+						|| self
+							.enumeration_members(actual)
+							.all(|member| self.includes_member(wanted, member.value)))
+			}
 			_ if expected.is_number() && given.is_number() => numbers(expected, given),
 			(Type::String, Type::Literal(_)) => true,
 			(Type::Array(expected), Type::Array(given)) => {
@@ -575,6 +592,7 @@ impl Types {
 	pub(crate) fn add_enumeration(&mut self, enumeration: Enumeration) -> Type {
 		let id = EnumerationId {
 			index: self.enumerations.len() as u32,
+			subset: None,
 			minimum: enumeration.values().min().unwrap().as_i64(),
 			maximum: enumeration.values().max().unwrap().as_i64(),
 		};
@@ -582,8 +600,92 @@ impl Types {
 		Type::Enumeration(id)
 	}
 
+	/// The complete declaration, also the runtime representation of any subset.
 	pub fn enumeration(&self, id: EnumerationId) -> &Enumeration {
 		&self.enumerations[id.index as usize]
+	}
+
+	/// The members of the type, in declaration order even for pinned values.
+	pub(crate) fn enumeration_members(&self, id: EnumerationId) -> impl Iterator<Item = &Member> {
+		self.enumeration(id)
+			.members
+			.iter()
+			.filter(move |member| self.includes_member(id, member.value))
+	}
+
+	pub(crate) fn includes_member(&self, id: EnumerationId, number: Integer) -> bool {
+		id.subset.is_none_or(|subset| {
+			self.enumeration_subsets[subset as usize]
+				.binary_search(&number)
+				.is_ok()
+		})
+	}
+
+	pub(crate) fn enumeration_name(&self, id: EnumerationId) -> String {
+		let name = &self.enumeration(id).name;
+		if id.subset.is_none() {
+			return name.clone();
+		}
+		self.enumeration_members(id)
+			.map(|member| format!("{name}.{}", member.name))
+			.collect::<Vec<_>>()
+			.join(" | ")
+	}
+
+	pub(crate) fn whole_enumeration(&self, id: EnumerationId) -> EnumerationId {
+		if id.subset.is_none() {
+			return id;
+		}
+		let declaration = self.enumeration(id);
+		EnumerationId {
+			index: id.index,
+			subset: None,
+			minimum: declaration.values().min().unwrap().as_i64(),
+			maximum: declaration.values().max().unwrap().as_i64(),
+		}
+	}
+
+	/// Intern a nonempty selection by value so order and repeated members
+	/// do not affect the type. All members together give the parent type.
+	pub(crate) fn enumeration_subset(
+		&mut self,
+		id: EnumerationId,
+		mut values: Vec<Integer>,
+	) -> EnumerationId {
+		values.sort_unstable();
+		values.dedup();
+		if values.len() == self.enumeration(id).members.len() {
+			return self.whole_enumeration(id);
+		}
+		EnumerationId {
+			index: id.index,
+			minimum: values.first().unwrap().as_i64(),
+			maximum: values.last().unwrap().as_i64(),
+			subset: Some(position_of(&mut self.enumeration_subsets, values)),
+		}
+	}
+
+	/// Several members of a declaration occupy one alternative, including
+	/// when the surrounding union also contains `none`.
+	fn combine_enumerations(&mut self, alternatives: &mut Vec<Type>) {
+		for index in (0..alternatives.len()).rev() {
+			let Type::Enumeration(id) = alternatives[index] else {
+				continue;
+			};
+			let Some(Type::Enumeration(other)) = alternatives[..index]
+				.iter_mut()
+				.find(|ty| matches!(ty, Type::Enumeration(other) if other.same_declaration(id)))
+			else {
+				continue;
+			};
+			let values = self
+				.enumeration_members(*other)
+				.chain(self.enumeration_members(id))
+				.map(|member| member.value)
+				.collect();
+			*other = self.enumeration_subset(id, values);
+			alternatives.remove(index);
+		}
 	}
 
 	/// The literal type of this string, held once.
@@ -634,6 +736,7 @@ impl Types {
 				}
 			}
 		}
+		self.combine_enumerations(&mut alternatives);
 		alternatives.sort_unstable();
 		match alternatives.as_slice() {
 			[] => Type::Never,

@@ -1,4 +1,4 @@
 type Color = Enum { red, blue }
-let exact: Color.red = Color.red -- error: E-LEVEL-1
+let exact: Color.red = Color.red
 console.log(Color.blue.toString())
 let parsed = Color.parse("red") catch error => Color.blue

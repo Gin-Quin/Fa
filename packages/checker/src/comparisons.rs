@@ -101,7 +101,18 @@ fn equality_condition(checker: &Checker, left: &Value, right: &Value) -> Option<
 	if checker.types.has_one_value(alternative) {
 		return Some(position);
 	}
-	let test = Condition::holds(Side::within(Interval::of_type(Type::Boolean)?));
+	let test = if matches!(alternative, Type::Enumeration(_))
+		&& let Some(payload) = &value.integer_payload
+	{
+		let member = if matches!(left.value_type(), Type::Enumeration(_)) {
+			left
+		} else {
+			right
+		};
+		Condition::equal(**payload, member.side())
+	} else {
+		Condition::holds(Side::within(Interval::of_type(Type::Boolean)?))
+	};
 	Some(Condition::And(Box::new(position), Box::new(test)))
 }
 
@@ -118,12 +129,17 @@ fn known_boolean(known: &Value, other: &Value) -> Option<Condition> {
 }
 
 impl<'tree> Checker<'tree> {
-	/// One type must accept the other, except that integers of any ranges compare.
+	/// One type must accept the other. Integers of any ranges and
+	/// members of the same enumeration also compare.
 	pub fn comparable(&self, first: Type, second: Type) -> bool {
-		let integers: fn(Type, Type) -> bool =
-			|first, second| matches!((first, second), (Type::Integer(_), Type::Integer(_)));
-		self.types.accepts_with(first, second, integers)
-			|| self.types.accepts_with(second, first, integers)
+		let numbers: fn(Type, Type) -> bool = |first, second| {
+			matches!(
+				(first, second),
+				(Type::Integer(_), Type::Integer(_)) | (Type::Enumeration(_), Type::Enumeration(_))
+			)
+		};
+		self.types.accepts_with(first, second, numbers)
+			|| self.types.accepts_with(second, first, numbers)
 	}
 
 	/// A chain of comparisons; `a == b` is a chain of one.
@@ -316,12 +332,17 @@ impl<'tree> Checker<'tree> {
 				return Some(vec![literal, value]);
 			}
 			for (member, other) in [(first, second), (second, first)] {
-				if matches!(syntax::view(self.tree, member), View::ImplicitMember(_)) {
+				if let View::ImplicitMember(name) = syntax::view(self.tree, member) {
 					let value = self.value(body, other, Wants::Operand)?;
 					if !value.effects.completes {
 						return Some(vec![value]);
 					}
-					let literal = self.value(body, member, Wants::Type(value.value_type()))?;
+					// The operand supplies a declaration, not a destination.
+					let literal = self.implicit_member(
+						name,
+						self.span(member),
+						Wants::Type(value.value_type()),
+					)?;
 					return Some(if member == first {
 						vec![literal, value]
 					} else {

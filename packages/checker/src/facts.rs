@@ -272,6 +272,8 @@ pub struct Facts {
 	backward: Edges,
 	/// Shared by the copies of the facts until one of them remembers a test.
 	tests: Rc<Tests>,
+	/// Finite sets of pinned values for which a join can preserve holes.
+	member_values: Rc<HashMap<Origin, Rc<[Integer]>>>,
 	is_reached: bool,
 }
 
@@ -288,6 +290,7 @@ impl Facts {
 			forward: Edges::default(),
 			backward: Edges::default(),
 			tests: Rc::default(),
+			member_values: Rc::default(),
 			is_reached: true,
 		}
 	}
@@ -629,8 +632,48 @@ impl Facts {
 			.collect()
 	}
 
-	fn excludes(&self, place: LocalId, position: i128) -> bool {
-		let side = self.read(place).unwrap();
+	/// The value can be the payload of an optional, without a place of its own.
+	pub fn track_members(&mut self, side: Side, values: impl Iterator<Item = Integer>) {
+		if let Some(origin) = side.origin
+			&& !self.member_values.contains_key(&origin)
+		{
+			Rc::make_mut(&mut self.member_values).insert(origin, values.collect());
+		}
+	}
+
+	/// An earlier negative comparison excludes a member if this
+	/// alternative is selected, even if it could also have been `none`.
+	pub fn excluded_members(&self, position: Condition, payload: Side) -> Vec<Integer> {
+		let Some(numbers) = payload
+			.origin
+			.and_then(|origin| self.member_values.get(&origin))
+		else {
+			return Vec::new();
+		};
+		numbers
+			.iter()
+			.copied()
+			.filter(|&number| {
+				let test = Condition::And(
+					Box::new(position.clone()),
+					Box::new(payload.at_position(number)),
+				);
+				self.decision(&test) == Some(false)
+			})
+			.collect()
+	}
+
+	pub fn recover_members(&mut self, position: Condition, payload: Side) {
+		for number in self.excluded_members(position, payload) {
+			self.keep(&payload.at_position(number), 0);
+		}
+	}
+
+	fn excludes(&self, origin: Origin, position: Integer) -> bool {
+		let side = Side {
+			interval: self.interval_of(origin),
+			origin: Some(origin),
+		};
 		!side.interval.contains(Interval::exact(position))
 			|| self.decision(&side.at_position(position)) == Some(false)
 	}
@@ -664,6 +707,28 @@ impl Facts {
 				.by_condition
 				.retain(|_, value| intervals.contains_key(value));
 		}
+		// Enumeration values can be arbitrarily far apart. Consult only
+		// actual members between the ends, never every integer in the hull.
+		joined.member_values = self.member_values.clone();
+		for (&origin, numbers) in self.member_values.iter() {
+			if !joined.intervals.contains_key(&origin.value) {
+				continue;
+			}
+			let interval = joined.interval_of(origin);
+			let side = Side {
+				interval,
+				origin: Some(origin),
+			};
+			for &number in numbers.iter() {
+				if interval.minimum < number
+					&& number < interval.maximum
+					&& self.excludes(origin, number)
+					&& other.excludes(origin, number)
+				{
+					joined.keep(&side.at_position(number), 0);
+				}
+			}
+		}
 		let mut rewritten = Vec::new();
 		for (place, first, second) in self.common_places(&other) {
 			let origin = if first.origin == second.origin {
@@ -682,7 +747,9 @@ impl Facts {
 				// the middle of three alternatives after testing the two ends.
 				for position in side.interval.minimum.as_i128() + 1..side.interval.maximum.as_i128()
 				{
-					if self.excludes(place, position) && other.excludes(place, position) {
+					if self.excludes(first.origin, position.into())
+						&& other.excludes(second.origin, position.into())
+					{
 						joined.keep(&side.at_position(position), 0);
 					}
 				}

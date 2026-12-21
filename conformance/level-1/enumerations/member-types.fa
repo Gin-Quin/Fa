@@ -1,0 +1,44 @@
+type Status = Enum { archived = 70000, pending = 0, active = 200 }
+type Small = Status.active | Status.pending
+type Alias = Status
+type Open = Alias.active
+function byte = (value: Small): UInt8 => UInt8(value)
+function exact = (): Open => .active
+function name = (status: Small) => when status is {
+	Status.pending => "pending"
+	Alias.active => "active"
+}
+function select = (status: Status) => when status is {
+	Small as small => byte(small)
+	Status.archived => 255
+}
+function optional = (value: Status.active?) => when value is {
+	Open => "open"
+	none => "empty"
+}
+let exactMember: Status.active = exact()
+let other: Status.pending = .pending
+let values: Array<Small> = [exactMember, other]
+console.log(byte(exactMember), byte(.pending), name(.active), name(.pending))
+console.log(select(.archived), select(.active), select(.pending))
+console.log(optional(none), optional(.active), values)
+console.log(Small.members, try Small.parse("pending"), Small.parse("archived") catch error => Status.active)
+-- prints: 200 0 active pending
+-- prints: 255 200 0
+-- prints: empty open [active, pending]
+-- prints: [pending, active] pending active
+function saved = (value: Small) => {
+	let alias = value
+	console.log(name(alias))
+}
+saved(.active)
+mutable changing = [Status.pending]
+changing[0] = .active
+let current = when Status.active is {
+	Status.archived => "archived"
+	Status.pending | Status.active => "small"
+}
+console.log(changing, current)
+-- prints: active
+-- prints: [active] small
+console.log(Status.active != .pending, .active == Status.archived) -- prints: true false

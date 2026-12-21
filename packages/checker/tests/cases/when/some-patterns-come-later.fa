@@ -1,3 +1,3 @@
-let named = when 3 is { 3 as value => value } -- error: E-LEVEL-1
+let named = when 3 is { 3 as value => value }
 function clause = (flag: Boolean) where when flag is { true => true, false => false } => 1 -- error: E-CONTRACT-2
 let bound = when 1 is { else as value => 2 } -- error: E-WHEN-6

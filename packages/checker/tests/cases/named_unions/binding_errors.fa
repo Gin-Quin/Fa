@@ -8,11 +8,11 @@ function destructure = (shape: Shape) => when shape is {
 	else => 0.0
 }
 function alternatives = (shape: Shape) => when shape is {
-	Shape.Circle | Shape.Labelled as value => value -- error: E-LEVEL-1
+	Shape.Circle | Shape.Labelled as value => value
 	else => shape
 }
 function other = (shape: Shape | String) => when shape is {
-	String as text => text -- error: E-LEVEL-1
+	String as text => text
 	else => "shape"
 }
 function invalid = (shape: Shape) => shape is Shape.Labelled as text -- error: E-CMP-10

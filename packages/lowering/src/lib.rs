@@ -468,7 +468,14 @@ impl Builder<'_> {
 			&& !order::depends_on(value, &|subject| {
 				order::block_writes(block, &self.same_root(subject))
 			}) {
-			return Some(self.place(value));
+			let place = self.place(value);
+			// A scalar operation needs its narrowed operand type. Keep a union
+			// place for record access, as for an ordinary narrowed read.
+			if matches!(value.value_type, Type::Object(_) | Type::Tagged(_))
+				|| self.place_type(&place) == &self.value_type(value.value_type)
+			{
+				return Some(place);
+			}
 		}
 		None
 	}

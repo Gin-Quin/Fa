@@ -1,0 +1,27 @@
+function immutable = (item: Integer?) => when item is {
+	Integer as number => { number = 4 } -- error: E-DECL-3
+	none => {}
+}
+function scope = (item: Integer?) => when item is {
+	Integer as number => number
+	none => number -- error: E-DECL-1
+}
+function wrong = (item: Integer | String) => when item is {
+	Integer as number => {
+		let invalid: String = number -- error: E-TYPE-1
+		invalid.length
+	}
+	else => 1
+}
+function unused = (item: String?) => when item is {
+	String as text => 1 -- warning: W-DECL-2
+	none => 2
+}
+function impossible = (item: Integer) => when item is {
+	String as text => text.length -- error: E-WHEN-3
+	else => 0
+}
+function destructure = (item: { x: Integer }?) => when item is {
+	{ x: Integer } as { x } => x -- error: E-LEVEL-1
+	else => 0
+}

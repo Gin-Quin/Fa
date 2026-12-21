@@ -1,0 +1,23 @@
+type Entry = Integer | Boolean | String | None
+function read = (item: Entry): Entry => {
+	console.log("read {item}")
+	item
+}
+function describe = (item: Entry): String => when read(item) is {
+	Integer as number => "number {number + 1}"
+	String as item => "string {item.length}"
+	Boolean as flag => if flag { "true" } else { "false" }
+	none as absent => "missing {absent}"
+}
+function shadow = (value: Integer | String): Integer => when value is {
+	Integer as value => value + 1
+	String as value => value.length
+}
+console.log(describe(7), describe("abc"), describe(true), describe(none))
+console.log(shadow(4), shadow("two"))
+-- prints: read 7
+-- prints: read abc
+-- prints: read true
+-- prints: read none
+-- prints: number 8 string 3 true missing none
+-- prints: 5 3

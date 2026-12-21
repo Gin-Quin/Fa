@@ -1,0 +1,28 @@
+function check = (number: Integer) => {
+	mutable subject = number
+	when subject is {
+		0..(do {
+			subject = 20
+			10
+		}) as n => console.log(n, subject)
+		Integer as n => console.log("other", n, subject)
+	}
+}
+check(3)
+check(11)
+check(-1)
+-- prints: 3 20
+-- prints: other 11 20
+-- prints: other -1 -1
+function testRange = (number: Integer) => {
+	mutable subject = number
+	let matches = subject is (do {
+		subject += 20
+		1
+	})..10
+	console.log(matches, subject)
+}
+testRange(2)
+testRange(12)
+-- prints: true 22
+-- prints: false 32

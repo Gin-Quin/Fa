@@ -846,6 +846,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 | `"y" \| "yes"` | Alternatives in source order. The first match skips the rest. |
 | `none` | Matches the single value of `None`, including in an alternative such as `none \| 0`. |
 | A subject of type `T?` | A literal other than `none` or a range tests the value of type `T` only if present. A local narrows as in an `if`. |
+| `pattern as name` | An immutable branch-local name for the matched value. A single qualified [union member](#523-named-unions) can expose its data. A list of alternatives binds the whole matched value. |
 | `else` | Last. Required for a string or a float unless a type pattern covers it. For integers and Booleans the patterns alone can cover all possible values. |
 
 **Refused.**
@@ -858,7 +859,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 | A tuple pattern, an `else` before another branch | `E-WHEN-5`, `E-WHEN-8` |
 | A guard, `else as`, a missing subject | The parser reports `E-WHEN-4`, `E-WHEN-6`, `E-WHEN-7` |
 | `none` on a subject whose type on entry excludes it, or a value pattern on `None` | `E-WHEN-3` |
-| A binding outside [named unions](#523-named-unions) | `E-LEVEL-1` |
+| Destructuring after `as` | `E-LEVEL-1` (level 2) |
 | A `when` in a clause or predicate | `E-CONTRACT-2` |
 
 **The checked program.** [A statement on a local](../packages/lowering/tests/programs/when_statement.ir) is an `If` chain. [A value on a call](../packages/lowering/tests/programs/when_value.ir) is a `Do` block with a declaration and the chain as its result. A branch without braces goes through the same block checker as a block of one item. Nothing changes in the lowering, the IR or the engines.
@@ -931,7 +932,11 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 - **`E-WHEN-5` says "A pattern is never a tuple"**, for both constructs.
 - **The diagnostics of a branch of `when` run after its test**, in `branch_outcomes`, off the path of the recursion through a bound such as `(when … ).. =>`: this keeps each recursive frame small. `pattern_test` leaves in `Patterns` whether the pattern added values, so that it returns a plain value.
 
-**Still missing.** Bindings outside [named unions](#523-named-unions) and static values as patterns. A redundant alternative of `is` (`maybe is none | none`) is not reported: `W-WHEN-1` speaks of a branch. A subject that is not a local loses the condition of the test outside its `Do` block, so `if f() is 0..5` decided by what `f` ensures does not warn `W-BOOL-1`; facts about what an optional holds wait with section 5.16.
+**[Binding a pattern](../documentation/control-flow/conditionals.md#binding-the-value-of-a-branch-with-as).** Each pattern records the alternatives it matches while it computes its test and coverage. A branch receives its own scope, so a binding can shadow an outer name. The binder reads the held subject with the facts of the successful branch. A string literal contributes its exact type, so `"y" | "yes" as reply` can satisfy a parameter of type `"y" | "yes"`. Integer literals and ranges contribute their bounds even when the subject’s own facts track an optional or a union position. A qualified member on its own follows [section 5.23](#523-named-unions). In `A.First | A.Second as item`, the name instead keeps the matching member and its tag.
+
+A range bound may contain a block that writes a mutable subject. In that case the checker saves the original value once before the first test, for both `when` and `is`. Later tests and the branch binding read that value even after a write. The ordinary rules for a branch save the bound value before a later write in the body.
+
+**Still missing.** Static values as patterns. A redundant alternative of `is` (`maybe is none | none`) is not reported: `W-WHEN-1` speaks of a branch. A subject that is not a local loses the condition of the test outside its `Do` block, so `if f() is 0..5` decided by what `f` ensures does not warn `W-BOOL-1`; facts about what an optional holds wait with section 5.16.
 
 ### 5.18 Types and objects
 
@@ -1121,7 +1126,7 @@ The documentation is [anonymous unions](../documentation/types/unions.md#anonymo
 7. **Operations.** Printing, stores, arguments and results take unions. For equality one type must accept the other, with the usual exception for integer ranges. Arithmetic, ordering, concatenation, field access, indexing and Boolean operations need narrowing first (`E-NAR-1`, `E-OPT-1` or `E-BOOL-1`).
 8. **Two ways.** Without an expected type, `if`, `when`, `loop` and `??` keep the [accepting type](#518-types-and-objects) for two objects or two tuples, preferring the first in a tie. The two objects in point 1 therefore join to `{ name: String }`. Different kinds form a union. A way that never completes contributes nothing. Integer literals still adapt to the other integer alternative. `Int8` with `Int16` gives `Int16`, and `Int8` with `UInt8` gives `TY040`. An annotation can give both ways a common type. The left way of `??` contributes every alternative except `None`.
 9. **[Lowering](lowering.md#3-expressions).** A scalar operand narrowed to one alternative goes through a store. A narrowed object, tuple or tagged member keeps its place for field and item reads and writes.
-10. **Still missing.** Several surviving object alternatives, common fields, bindings outside [named unions](#523-named-unions) and further tests in contracts. A type pattern in a clause or predicate gives `E-CONTRACT-2`. Only locals and parameters keep a narrowing across reads.
+10. **Still missing.** Several surviving object alternatives, common fields and further tests in contracts. A type pattern in a clause or predicate gives `E-CONTRACT-2`. Only locals and parameters keep a narrowing across reads.
 
 **Decided while building it.** A read narrowed to a smaller union keeps the original side and positions for subsequent tests. A join remembers an excluded interior position when both paths exclude it. Otherwise `value is Integer or value is String` on `Integer | Boolean | String` would put `Boolean` back between the two positions. When literals or ranges finish an alternative, the condition also records that its remaining values match. A write to a different union keeps the origin when all positions stay the same, and otherwise keeps the interval spanning the destination positions.
 
@@ -1229,7 +1234,7 @@ The documentation covers [named unions](../documentation/types/unions.md#named-u
 6. **An inferred declaration takes the union.** The initializer supplies the exact position, so a read still sees the member until a write or join changes the facts. An explicit union annotation starts with the whole range as in section 5.20.
 7. **A member goes into every union containing it.** When an object is expected instead, an object-bearing member supplies its data for the usual structural check. The same selection precedes field access. Neither a plain object nor other data supplies a member. A member carrying other data cannot supply that type directly.
 8. **A member pattern tests its alternative.** The type pattern of section 5.20 gives both outcomes of `is`, alternatives with `|`, coverage and the first missing member of a `when`. A foreign member or an unqualified member name that names no type cannot match.
-9. **A binding is a branch-local `let`.** After one qualified member pattern, `Shape.Circle as circle` gives `circle` the member type when its data is an object. For all other data, `Shape.Labelled as text` gives the data itself, here a `String`. Only a binding can read such data. A member without data gives `E-TYPE-1`. Destructuring and bindings after other patterns give `E-LEVEL-1`. `as` after `is`: `E-CMP-10`, from the parser. The parser also refuses a guard (`E-WHEN-4`) and `else as` (`E-WHEN-6`).
+9. **A binding is a branch-local `let`.** After one qualified member pattern, `Shape.Circle as circle` gives `circle` the member type when its data is an object. For all other data, `Shape.Labelled as text` gives the data itself, here a `String`. Only a binding can read such data. A member without data gives `E-TYPE-1`. Bindings after other patterns follow [section 5.17](#517-when). Destructuring gives `E-LEVEL-1` until level 2. `as` after `is`: `E-CMP-10`, from the parser. The parser also refuses a guard (`E-WHEN-4`) and `else as` (`E-WHEN-6`).
 10. **Equality requires one type to accept the other.** Projection to an object is a store, so a member cannot compare with its data. A member without data or with a literal definition has one value, so equality tests its position exactly by the rule of [section 5.20](#520-unions). A pattern tests the tag directly. This avoids constructing a value for the comparison. Members have no order.
 11. **A field of a narrowed mutable member is writable** under the same rules as an object field, including `readonly`.
 12. **The [lowering](lowering.md#3-expressions)** writes the qualified tag, tests the tagged alternative and selects its data in place. Printing keeps the full tag except for literal members.

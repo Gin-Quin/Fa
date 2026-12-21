@@ -93,7 +93,47 @@ pub fn block<'tree>(
 pub struct Binding {
 	pub name: Name,
 	pub subject: LocalId,
-	pub member: TaggedId,
+	pub member: Option<TaggedId>,
+	pub matched: Vec<(Type, Option<Interval>)>,
+}
+
+impl Binding {
+	/// A single named member can expose its data. Every other binding reads
+	/// the held subject after the branch has established its facts.
+	fn value<'tree>(&self, checker: &mut Checker<'tree>, body: &mut Body<'tree>) -> Option<Value> {
+		let span = self.name.span();
+		if let Some(id) = self.member {
+			return checker.bound_member(self.subject, id, span);
+		}
+		let matched = checker
+			.types
+			.union(self.matched.iter().map(|(item, _)| *item));
+		let mut value = checker.local_value(body, self.subject, span)?;
+		if !checker.types.accepts(matched, value.value_type()) {
+			value = Value::new(ExpressionKind::Local(self.subject), matched, span);
+		}
+		// A union local tracks its position. Its numeric payload can still
+		// use the bounds proved by a literal or a range in this branch.
+		if matches!(
+			value.value_type(),
+			Type::Integer(_) | Type::Boolean | Type::BigInt | Type::Enumeration(_)
+		) && let Some(bounds) = self
+			.matched
+			.iter()
+			.filter(|(item, _)| *item == value.value_type())
+			.filter_map(|(_, bounds)| *bounds)
+			.reduce(Interval::hull)
+		{
+			let known = value.side().interval;
+			if !bounds.is_disjoint(known) {
+				value.interval = Some(Interval {
+					minimum: known.minimum.max(bounds.minimum),
+					maximum: known.maximum.min(bounds.maximum),
+				});
+			}
+		}
+		Some(value)
+	}
 }
 
 pub fn branch<'tree>(
@@ -142,7 +182,7 @@ fn bind<'tree>(
 	body: &mut Body<'tree>,
 	binding: Binding,
 ) -> Option<Box<(Statement, Effects)>> {
-	let value = checker.bound_member(binding.subject, binding.member, binding.name.span())?;
+	let value = binding.value(checker, body)?;
 	let local = checker.declare(
 		body,
 		binding.name,

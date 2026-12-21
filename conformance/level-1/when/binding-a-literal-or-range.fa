@@ -1,0 +1,38 @@
+type Color = Enum { red, green, blue }
+function color = (value: Color): String => when value is {
+	Color.red as shade => "warm {shade}"
+	Color.green | Color.blue as shade => "cool {shade}"
+}
+function choose = (word: String): String => when word is {
+	"y" | "yes" as reply => {
+		let accepted: "y" | "yes" = reply
+		accepted + "!"
+	}
+	"no" as reply => {
+		let refused: "no" = reply
+		refused
+	}
+	else => "unknown"
+}
+function byte = (value: Integer?): Int8 => when value is {
+	0..20 as small => small
+	30 | 40 as round => round
+	else => -1
+}
+function limit = (): Integer => {
+	console.log("limit")
+	10
+}
+function dynamic = (value: Integer): Integer => when value is {
+	0..limit() as n => n * 2
+	else => -1
+}
+console.log(color(Color.red), color(Color.green), color(Color.blue))
+console.log(choose("yes"), choose("no"), choose("maybe"))
+console.log(byte(10), byte(40), byte(50), byte(none))
+console.log(dynamic(7))
+-- prints: warm red cool green cool blue
+-- prints: yes! no unknown
+-- prints: 10 40 -1 -1
+-- prints: limit
+-- prints: 14

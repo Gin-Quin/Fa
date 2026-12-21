@@ -1,0 +1,17 @@
+function change = (original: Integer | String) => {
+	mutable item = original
+	when item is {
+		Integer as number => {
+			item = "changed"
+			console.log(number + 1, item.length)
+		}
+		String as text => {
+			item = 5
+			console.log(text.length, item + 1)
+		}
+	}
+}
+change(1)
+change("abc")
+-- prints: 2 7
+-- prints: 3 6

@@ -1067,6 +1067,23 @@ fn pattern_item(tree: &TypedSyntaxTree, index: usize) -> usize {
 	index
 }
 
+/// A range bound can contain a block that changes a mutable subject.
+/// A conservative check here allows the subject to be saved before any test.
+pub fn pattern_may_write(tree: &TypedSyntaxTree, index: usize) -> bool {
+	let mut pending = vec![index];
+	while let Some(index) = pending.pop() {
+		let item = node(tree, index);
+		if matches!(
+			item,
+			Node::Assignment { .. } | Node::CompoundAssignment { .. }
+		) {
+			return true;
+		}
+		item.for_each_child(|child| pending.push(child));
+	}
+	false
+}
+
 pub fn alternatives(tree: &TypedSyntaxTree, index: usize) -> Vec<usize> {
 	let index = pattern_item(tree, index);
 	match node(tree, index) {

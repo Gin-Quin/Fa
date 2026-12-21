@@ -11,7 +11,7 @@ use crate::codes;
 use crate::facts::Condition;
 use crate::integer_set::IntegerSet;
 use crate::intervals::Interval;
-use crate::scopes::Body;
+use crate::scopes::{Body, LocalKind};
 use crate::statements;
 use crate::syntax::{self, Bound, LogicOperator, Pattern, later};
 use crate::values::{ConditionOf, Value, Wants};
@@ -26,6 +26,8 @@ struct Patterns {
 	adds_values: bool,
 	/// The member named by a single qualified pattern, for an optional binding.
 	member: Option<TaggedId>,
+	/// Each pattern contributes its matched type and any known numeric bounds.
+	matched: Vec<(Type, Option<Interval>)>,
 	/// The alternatives that the subject type excludes: each caller words its own diagnostic.
 	impossible: Vec<SourceSpan>,
 }
@@ -195,6 +197,7 @@ impl Patterns {
 				.collect(),
 			adds_values: false,
 			member: None,
+			matched: Vec::new(),
 			impossible: Vec::new(),
 		}
 	}
@@ -213,6 +216,11 @@ impl Patterns {
 			.iter()
 			.find_map(|item| item.missing(checker, subject))
 	}
+}
+
+fn mutable_subject(body: &Body, subject: &Value) -> bool {
+	matches!(subject.expression.kind, ExpressionKind::Local(local)
+		if body.local(local).is_some_and(|state| state.kind == LocalKind::Mutable))
 }
 
 fn unhandled(missing: &str) -> String {
@@ -240,7 +248,10 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let subject = self.subject_value(body, subject, "a `when`")?;
-		self.held(body, subject, span, |checker, body, local| {
+		let save = mutable_subject(body, &subject) && branches.iter().any(|branch| {
+			matches!(branch.pattern, WhenBranchPattern::Expression(index) if syntax::pattern_may_write(self.tree, index))
+		});
+		self.capture(body, subject, span, save, |checker, body, local| {
 			checker.when_chain(body, local, branches, span, wants)
 		})
 	}
@@ -258,7 +269,8 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let value_span = self.span(value);
 		let subject = self.subject_value(body, value, "`is`")?;
-		self.held(body, subject, span, |checker, body, local| {
+		let save = mutable_subject(body, &subject) && syntax::pattern_may_write(self.tree, pattern);
+		self.capture(body, subject, span, save, |checker, body, local| {
 			let subject = checker.local_value(body, local, span)?;
 			let mut patterns = Patterns::new(checker, local, subject.value_type());
 			let test = checker.pattern_test(body, &mut patterns, pattern);
@@ -461,16 +473,15 @@ impl<'tree> Checker<'tree> {
 		let binding = match binding {
 			Some(index) => {
 				test.as_ref()?;
-				let (Some(id), syntax::View::Name(name)) =
-					(patterns.member, syntax::view(self.tree, index))
-				else {
-					self.later(later("a binding with `as`", 1), self.span(index));
+				let syntax::View::Name(name) = syntax::view(self.tree, index) else {
+					self.later(later("destructuring after `as`", 2), self.span(index));
 					return None;
 				};
 				Some(statements::Binding {
 					name,
 					subject: patterns.local,
-					member: id,
+					member: patterns.member,
+					matched: std::mem::take(&mut patterns.matched),
 				})
 			}
 			None => None,
@@ -503,6 +514,7 @@ impl<'tree> Checker<'tree> {
 		let span = self.span(index);
 		patterns.adds_values = false;
 		patterns.member = None;
+		patterns.matched.clear();
 		// One comparison under a chain of n - 1 alternatives.
 		let mut test = self.nested(span, alternatives.len(), |checker| {
 			checker.logic_chain(
@@ -652,6 +664,7 @@ impl<'tree> Checker<'tree> {
 			let actual = item.value_type;
 			if self.types.accepts(expected, actual) {
 				matching.push(actual);
+				patterns.matched.push((actual, Interval::of_type(actual)));
 				adds |= !item.is_empty();
 				item.remaining = Remaining::Empty;
 			} else if matches!(patterns.subject_type, Type::Union(_))
@@ -762,6 +775,11 @@ impl<'tree> Checker<'tree> {
 		let Some(adds) = item.literal(&literal) else {
 			return patterns.exclude(span);
 		};
+		let matched = match &literal.expression.kind {
+			ExpressionKind::String(text) => self.types.add_literal(text),
+			_ => item.value_type,
+		};
+		patterns.matched.push((matched, literal.interval));
 		let subject = self.local_value(body, patterns.local, span)?;
 		if !self
 			.types
@@ -817,6 +835,9 @@ impl<'tree> Checker<'tree> {
 		let Some(adds) = item.cover(range) else {
 			return patterns.exclude(span);
 		};
+		patterns
+			.matched
+			.push((value_type, range.or_else(|| Interval::of_type(value_type))));
 		test.effects.has_effect |= range.is_none();
 		Some((test, adds))
 	}

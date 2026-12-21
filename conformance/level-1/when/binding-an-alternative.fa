@@ -1,0 +1,22 @@
+type Leaf = Integer | String
+function describe = (leaf: Leaf): String => when leaf is {
+	Integer as number => "n {number * 2}"
+	String as text => text + "!"
+}
+function narrow = (value: Integer | Boolean | String): String => when value is {
+	Integer | String as leaf => describe(leaf)
+	Boolean as flag => if flag { "yes" } else { "no" }
+}
+type Shape = Union { Circle = { radius: Float }, Label = String, Point }
+function surface = (shape: Shape.Circle | Shape.Label): String => when shape is {
+	Shape.Circle as circle => "radius {circle.radius}"
+	Shape.Label as label => "name {label}"
+}
+function show = (shape: Shape): String => when shape is {
+	Shape.Circle | Shape.Label as piece => surface(piece)
+	Shape.Point => "point"
+}
+console.log(narrow(3), narrow("test"), narrow(false))
+console.log(show(Shape.Circle { radius = 4 }), show(Shape.Label("abc")), show(Shape.Point))
+-- prints: n 6 test! no
+-- prints: radius 4 name abc point

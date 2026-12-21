@@ -1,2 +1,0 @@
-let maximum = Float.maxValue -- error: E-LEVEL-1
-let test = 1.0.isNaN() -- error: E-LEVEL-1

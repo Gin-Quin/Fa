@@ -1,0 +1,20 @@
+file "float_members.fa"
+entry %entry
+
+function measure(left: Float64, right: Float64, single: Float32): Boolean {
+	local %0: Float64 = divide(left, right)
+	local undefined: Boolean = is_nan(%0)
+	local rounded: Float32 = round(single)
+	local %1: Float32 = square_root(single)
+	local root: Float64 = %1
+	local doubled: Float64 = multiply(1.7976931348623157e308, 2.0)
+	local bounded: Boolean = less(rounded, 3.4028234663852886e38)
+	local %2: Float32 = 1.1920928955078125e-7
+	call console.log(rounded, root, doubled, bounded, -128, %2)
+	return undefined
+}
+
+function %entry(): Void {
+	local %0: Boolean = call measure(0.0, 0.0, 2.5)
+	call console.log(%0)
+}

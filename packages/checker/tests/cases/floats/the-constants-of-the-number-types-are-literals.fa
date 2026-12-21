@@ -1,0 +1,19 @@
+type Limits = { high: Float = Float.maxValue, low: Int8 = Int8.minValue }
+function show = (value: Float): Float => value
+let ratio = 2.5
+let largest = Float.maxValue
+let huge = Float.maxValue * 2.0
+let small: Float32 = Float32.epsilon
+console.log(largest, huge, small, Float.infinity, Float.nan, Float.epsilon, Float64.maxValue)
+console.log(Float32.maxValue, Float32.infinity, Float32.nan, show(Float.nan), Limits {})
+console.log(ratio < Float.infinity, Float.nan != Float.nan, Float.epsilon + 1.0 > 1.0)
+console.log(Float.nan.isNaN(), Float.infinity.isFinite(), Float.maxValue.sqrt())
+let lowest: Int8 = Int8.minValue
+let highest = Int8.maxValue
+let bytes: UInt8 = UInt8.maxValue
+console.log(lowest, highest, bytes, Int16.minValue, Int16.maxValue, Int32.minValue)
+console.log(Int32.maxValue, UInt8.minValue, UInt16.maxValue, UInt32.maxValue)
+console.log(Integer.minValue, Integer.maxValue, Integer.jsMaxSafeInteger)
+let big: Integer = Int32.maxValue + 1
+let below: Int8 = Int8.maxValue - 1
+console.log(big, below)

@@ -1,0 +1,9 @@
+-- NaN is tested with `isNaN()`, the infinities with `isFinite()`: NaN is unequal to itself.
+let undefined = 0.0 / 0.0
+let infinite = 1.0 / 0.0
+console.log(undefined == undefined, undefined.isNaN(), undefined.isFinite())
+-- prints: false true false
+console.log(infinite.isNaN(), infinite.isFinite(), (-infinite).isFinite(), 1.5.isFinite())
+-- prints: false false false true
+console.log((infinite - infinite).isNaN(), (infinite * 0.0).isNaN(), (-1.0).sqrt().isNaN())
+-- prints: true true true

@@ -1,6 +1,6 @@
 use std::fmt::{self, Display, Formatter};
 
-use crate::{BinaryOperator, UnaryOperator};
+use crate::{BinaryOperator, FloatFunction, UnaryOperator};
 
 mod parser;
 mod printer;
@@ -23,11 +23,11 @@ impl Display for ParseError {
 }
 
 macro_rules! OperationNames {
-	($operator:ty, $($variant:ident => $name:literal),*) => {
+	($operator:ty, $($variant:ident $(($function:path))? => $name:literal),*) => {
 		impl $operator {
 			fn named(name: &str) -> Option<Self> {
 				match name {
-					$($name => Some(Self::$variant),)*
+					$($name => Some(Self::$variant $(($function))?),)*
 					_ => None,
 				}
 			}
@@ -36,7 +36,7 @@ macro_rules! OperationNames {
 		impl Display for $operator {
 			fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 				output.write_str(match self {
-					$(Self::$variant => $name,)*
+					$(Self::$variant $(($function))? => $name,)*
 				})
 			}
 		}
@@ -44,11 +44,19 @@ macro_rules! OperationNames {
 }
 
 OperationNames!(UnaryOperator,
- Length => "length",
+	Length => "length",
 	Negate => "negate",
 	Not => "not",
 	ToFloat => "to_float",
-	ToText => "to_text"
+	ToText => "to_text",
+	FloatFunction(FloatFunction::Floor) => "floor",
+	FloatFunction(FloatFunction::Ceiling) => "ceiling",
+	FloatFunction(FloatFunction::Truncate) => "truncate",
+	FloatFunction(FloatFunction::Round) => "round",
+	FloatFunction(FloatFunction::SquareRoot) => "square_root",
+	FloatFunction(FloatFunction::Absolute) => "absolute",
+	FloatFunction(FloatFunction::IsNan) => "is_nan",
+	FloatFunction(FloatFunction::IsFinite) => "is_finite"
 );
 
 OperationNames!(BinaryOperator,

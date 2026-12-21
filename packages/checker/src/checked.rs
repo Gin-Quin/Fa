@@ -768,6 +768,11 @@ pub enum ExpressionKind {
 	Object(Vec<ObjectPart>),
 	Array(Vec<Expression>),
 	Length(Box<Expression>),
+	/// A method of a float, which takes no argument: `ratio.round()`.
+	FloatFunction {
+		function: FloatFunction,
+		operand: Box<Expression>,
+	},
 	/// An item whose index is proven in bounds.
 	Index {
 		array: Box<Expression>,
@@ -899,6 +904,20 @@ pub enum Overflow {
 	Impossible,
 	/// The result is checked at run time, and the program stops when it does not fit.
 	Possible,
+}
+
+/// The functions of one float, which the methods of a float call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FloatFunction {
+	Floor,
+	Ceiling,
+	Truncate,
+	/// To the nearest integer, a half away from zero.
+	Round,
+	SquareRoot,
+	Absolute,
+	IsNan,
+	IsFinite,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

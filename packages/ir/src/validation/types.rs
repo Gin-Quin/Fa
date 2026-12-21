@@ -277,6 +277,19 @@ impl Validator<'_, '_> {
 				given.is_none_or(Type::has_values),
 				Output::Exact(Type::String),
 			),
+			UnaryOperator::FloatFunction(function) => (
+				given.is_none_or(Type::is_float),
+				if function.is_test() {
+					Output::Exact(Type::Boolean)
+				} else {
+					Output::Float(
+						given
+							.filter(|given| given.is_float())
+							.unwrap_or(&Type::Float64)
+							.clone(),
+					)
+				},
+			),
 		};
 		if !valid {
 			self.report(

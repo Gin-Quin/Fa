@@ -1,0 +1,7 @@
+-- The minimum divided by -1 does not fit its signed type, a narrow one included.
+function quotient = (value: Int16): Int16 => value // -1
+console.log("before overflow") -- prints: before overflow
+console.log(quotient(Int16.minValue))
+-- exit: 101
+-- stderr: stop: integer overflow: 32768 doesn't fit in Int16
+-- stderr:   at the-int16-minimum-divided-by-minus-one-stops.fa:2:46

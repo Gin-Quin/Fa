@@ -717,6 +717,12 @@ impl<'run> Frame<'run, '_> {
 				(ToFloat, Float(value, _)) => self.float_result(target, value)?,
 				(ToText, text @ Text(_)) => text,
 				(ToText, value) => self.to_text(&value)?,
+				(FloatFunction(function), Float(value, _)) => {
+					match float_function(*function, value) {
+						Float(result, _) => self.float_result(target, result)?,
+						test => test,
+					}
+				}
 				_ => unreachable!("validated unary operation"),
 			},
 			Value::Binary {
@@ -848,6 +854,25 @@ fn float_operation(operator: BinaryOperator, left: f64, right: f64) -> f64 {
 		Power => float_power(left, right),
 		_ => unreachable!("validated float arithmetic"),
 	}
+}
+
+/// The functions of one float. Each result is exact, or correctly rounded for the square root, as
+/// in JavaScript; `f64::round` rounds a half away from zero, as `$round` does.
+fn float_function(function: fa_ir::FloatFunction, value: f64) -> Datum<'static> {
+	use fa_ir::FloatFunction::*;
+	Datum::Float(
+		match function {
+			Floor => value.floor(),
+			Ceiling => value.ceil(),
+			Truncate => value.trunc(),
+			Round => value.round(),
+			SquareRoot => value.sqrt(),
+			Absolute => value.abs(),
+			IsNan => return Datum::Boolean(value.is_nan()),
+			IsFinite => return Datum::Boolean(value.is_finite()),
+		},
+		false,
+	)
 }
 
 /// The floor quotient and the floor remainder of two floats, by the same binary64 operations as

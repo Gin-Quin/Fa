@@ -1,0 +1,6 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local result: Float64 = round(2.5) or stop "Float" at 1:1
+}

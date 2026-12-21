@@ -1,0 +1,240 @@
+//! The members of the built-in types, found in one table by the type of the receiver and the
+//! name: a property read without parentheses, a method called with its arguments, a constant read
+//! from the name of a type (design/checker.md, section 5.26).
+
+use fa_parser::{Name, SourceSpan};
+
+use crate::check::{Checker, conversion_type};
+use crate::checked::{ExpressionKind, FloatFunction, IntegerBase, Type};
+use crate::codes;
+use crate::scopes::Body;
+use crate::syntax::{self, Later, View, later};
+use crate::values::Value;
+
+/// What a member reads: a value, or the type that a name of the prelude writes.
+pub enum Receiver {
+	Value(Box<Value>),
+	Type(Type),
+}
+
+/// A member that a built-in type has.
+enum BuiltinMember {
+	/// `items.length`
+	Length,
+	/// `ratio.round()`: a method without argument.
+	Method(FloatFunction),
+	/// `Int8.maxValue`, `Float.nan`: a constant of the receiver's type.
+	Integer(i128),
+	Float(f64),
+	/// A member that a later task brings, or `None` for the members of a type that all come
+	/// later, which keep the refusal of their form.
+	Later(Option<Later>),
+}
+
+const FLOAT_METHODS: [(&str, FloatFunction); 8] = [
+	("floor", FloatFunction::Floor),
+	("ceil", FloatFunction::Ceiling),
+	("truncate", FloatFunction::Truncate),
+	("round", FloatFunction::Round),
+	("sqrt", FloatFunction::SquareRoot),
+	("abs", FloatFunction::Absolute),
+	("isNaN", FloatFunction::IsNan),
+	("isFinite", FloatFunction::IsFinite),
+];
+
+/// The constants of the float types: their name, then their value in `Float` and in `Float32`.
+/// `epsilon` is the gap between 1 and the next value.
+const FLOAT_CONSTANTS: [(&str, f64, f32); 4] = [
+	("maxValue", f64::MAX, f32::MAX),
+	("infinity", f64::INFINITY, f32::INFINITY),
+	("nan", f64::NAN, f32::NAN),
+	("epsilon", f64::EPSILON, f32::EPSILON),
+];
+
+impl<'tree> Checker<'tree> {
+	/// The number type that a name of the prelude writes, as in `Float.nan`, unless a local hides
+	/// it.
+	pub fn builtin_type(&self, body: &Body, index: usize) -> Option<Type> {
+		let View::Name(name) = syntax::view(self.tree, index) else {
+			return None;
+		};
+		let text = self.text(name);
+		if body.lookup(text).is_some() {
+			return None;
+		}
+		conversion_type(text, self.target)
+	}
+
+	/// The receiver and the name of a callee `receiver.name` other than `console.log`.
+	pub fn method(&self, callee: usize) -> Option<&'tree [usize]> {
+		let View::Access(operands) = syntax::view(self.tree, callee) else {
+			return None;
+		};
+		match syntax::view(self.tree, operands[0]) {
+			View::Name(name) if self.text(name) == "console" => None,
+			_ => Some(operands),
+		}
+	}
+
+	/// `receiver.name(arguments)`: the method of a built-in type. A method of an object or of an
+	/// enumeration comes with the methods of level 2.
+	pub fn method_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		operands: &[usize],
+		arguments: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		let (&member, receiver) = operands.split_last()?;
+		let receiver = self.receiver(body, receiver, span);
+		// The arguments are checked for their own errors, even when the method is refused.
+		self.arguments(body, arguments, &[], None);
+		match (receiver?, syntax::view(self.tree, member)) {
+			(Some(receiver), View::Name(name)) => {
+				self.builtin_member(receiver, name, Some(arguments), span)
+			}
+			_ => {
+				self.later(later("a method", 2), span);
+				None
+			}
+		}
+	}
+
+	/// The receiver of a method: the name of a number type, or a value. `Some(None)` for a value
+	/// whose methods come with level 2, an object or a member of an enumeration.
+	fn receiver(
+		&mut self,
+		body: &mut Body<'tree>,
+		operands: &[usize],
+		span: SourceSpan,
+	) -> Option<Option<Receiver>> {
+		if let &[first] = operands
+			&& let Some(value_type) = self.builtin_type(body, first)
+		{
+			return Some(Some(Receiver::Type(value_type)));
+		}
+		let end = self.span(*operands.last()?).end;
+		let value = self.access(body, operands, SourceSpan::new(span.start, end))?;
+		let value = self.present(value, ".")?;
+		let value = self.object_data(value);
+		let has_own_methods = matches!(
+			value.value_type(),
+			Type::Object(_) | Type::Enumeration(_) | Type::Tagged(_)
+		);
+		Some((!has_own_methods).then_some(Receiver::Value(Box::new(value))))
+	}
+
+	/// The member `name` of the receiver, read without parentheses when `arguments` is `None`.
+	pub fn builtin_member(
+		&mut self,
+		receiver: Receiver,
+		name: Name,
+		arguments: Option<&[usize]>,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let text = self.text(name);
+		let (receiver_type, of_type) = match &receiver {
+			Receiver::Value(value) => (value.value_type(), false),
+			Receiver::Type(value_type) => (*value_type, true),
+		};
+		let Some(member) = member_of(receiver_type, of_type, text) else {
+			let owner = match of_type {
+				true => format!("`{}`", self.type_name(receiver_type)),
+				false => self.describe(receiver_type),
+			};
+			let message = format!("{owner} has no member `{text}`");
+			self.error(codes::UNKNOWN_MEMBER, message, name.span());
+			return None;
+		};
+		let value = match (member, receiver, arguments) {
+			(BuiltinMember::Later(Some(refusal)), ..) => {
+				self.later(refusal, span);
+				return None;
+			}
+			(BuiltinMember::Later(None), _, None) => {
+				let refusal = later("a member of a value that is not an object", 1);
+				self.later(refusal, span);
+				return None;
+			}
+			(BuiltinMember::Later(None), _, Some(_)) => {
+				self.later(later("a method", 2), span);
+				return None;
+			}
+			(BuiltinMember::Method(_), _, None) => {
+				let message = format!(
+					"`{text}` is a method: call it, like `{text}()` (a method used as a value comes at language level 2)"
+				);
+				self.error(codes::LATER_LEVEL, message, span);
+				return None;
+			}
+			(
+				BuiltinMember::Length | BuiltinMember::Integer(_) | BuiltinMember::Float(_),
+				_,
+				Some(_),
+			) => {
+				let message = format!("`{text}` is not a method: write it without parentheses");
+				self.error(codes::NOT_CALLABLE, message, span);
+				return None;
+			}
+			(BuiltinMember::Method(function), Receiver::Value(operand), Some(arguments)) => {
+				self.argument_count(text, span, arguments, std::iter::empty())?;
+				let result = match function {
+					FloatFunction::IsNan | FloatFunction::IsFinite => Type::Boolean,
+					_ => receiver_type,
+				};
+				let kind = ExpressionKind::FloatFunction {
+					function,
+					operand: Box::new(operand.expression),
+				};
+				Value::new(kind, result, span).with(None, operand.effects)
+			}
+			(BuiltinMember::Length, Receiver::Value(array), None) => self.length(*array, span),
+			(BuiltinMember::Integer(value), ..) => Value::integer(value, receiver_type, span),
+			(BuiltinMember::Float(value), ..) => Value::float(value, receiver_type, span),
+			_ => unreachable!("a method and a property have a value as receiver"),
+		};
+		Some(value)
+	}
+}
+
+/// The table of the built-in members: the member `name` of a value of the type `receiver`, or of
+/// that type itself when `of_type`; `None` when the type does not have it.
+fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember> {
+	Some(match (receiver, of_type) {
+		(Type::Array(_), false) if name == "length" => BuiltinMember::Length,
+		(float, false) if float.is_float() => match name {
+			"clamp" | "toString" => {
+				BuiltinMember::Later(Some(later("`clamp()` or `toString()` on a float", 1)))
+			}
+			_ => {
+				let (_, function) = FLOAT_METHODS.iter().find(|(method, _)| *method == name)?;
+				BuiltinMember::Method(*function)
+			}
+		},
+		(Type::Integer(_), false) if matches!(name, "abs" | "clamp") => {
+			BuiltinMember::Later(Some(later("`abs()` or `clamp()` on an integer", 1)))
+		}
+		(_, false) => BuiltinMember::Later(None),
+		(float, true) if float.is_float() => {
+			let &(_, double, single) = FLOAT_CONSTANTS
+				.iter()
+				.find(|(constant, ..)| *constant == name)?;
+			BuiltinMember::Float(match float {
+				Type::Float32 => single.into(),
+				_ => double,
+			})
+		}
+		(Type::Integer(integer), true) => match name {
+			"minValue" => BuiltinMember::Integer(integer.minimum.into()),
+			"maxValue" => BuiltinMember::Integer(integer.maximum.into()),
+			"jsMaxSafeInteger" if integer.base == IntegerBase::Integer => {
+				BuiltinMember::Integer((1 << 53) - 1)
+			}
+			"round" | "floor" | "ceil" | "truncate" | "parse" => {
+				BuiltinMember::Later(Some(later("a conversion to an integer that can fail", 1)))
+			}
+			_ => return None,
+		},
+		_ => return None,
+	})
+}

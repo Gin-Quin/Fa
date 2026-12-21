@@ -533,6 +533,9 @@ impl<'tree> Checker<'tree> {
 				destination => self.conversion(body, destination, arguments, span),
 			};
 		}
+		if let Some(operands) = self.method(callee) {
+			return self.method_call(body, operands, arguments, span);
+		}
 		let callee = self.callee(body, callee);
 		let entry = match callee {
 			Some(Callee::Function(function)) => self.functions.get(function.0 as usize),
@@ -567,7 +570,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Keep the argument values off the recursive path through predicate bodies.
-	fn arguments(
+	pub fn arguments(
 		&mut self,
 		body: &mut Body<'tree>,
 		arguments: &[usize],
@@ -754,7 +757,7 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	fn argument_count<'name>(
+	pub fn argument_count<'name>(
 		&mut self,
 		name: &str,
 		span: SourceSpan,

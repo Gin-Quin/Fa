@@ -1,0 +1,16 @@
+function half = (value: Float): Float => (value / 2.0).floor()
+function test = (left: Float, right: Float): Boolean => (left / right).isNaN()
+function single = (value: Float32): Float32 => value.sqrt()
+let ratio = 2.5
+let small: Float32 = 0.5
+console.log(ratio.floor(), ratio.ceil(), ratio.truncate(), ratio.round())
+console.log(ratio.sqrt(), ratio.abs(), ratio.isNaN(), ratio.isFinite())
+console.log(2.5.round(), (-2.5).round(), -2.5.round(), 2.7.floor())
+console.log(half(ratio), test(0.0, 0.0), single(small), half(ratio).round())
+let root: Float32 = small.sqrt()
+let rounded: Float32 = small.round()
+let wide: Float = small.abs()
+let finite: Boolean = small.isFinite()
+console.log(root, rounded, wide, finite, small.isNaN(), (ratio * 2).ceil() + 1)
+let items = [1, 2, 3]
+console.log(items.length, items.length * 2)

@@ -1,0 +1,92 @@
+-- prints: 2.5 2 3 2 3 2.5
+-- prints: -2.5 -3 -2 -2 -3 2.5
+-- prints: 1.5 1 2 1 2 1.5
+-- prints: -1.5 -2 -1 -1 -2 1.5
+-- prints: 0.5 0 1 0 1 0.5
+-- prints: -0.5 -1 0 0 -1 0.5
+-- prints: 2.7 2 3 2 3 2.7
+-- prints: -2.7 -3 -2 -2 -3 2.7
+-- prints: 0.49999999999999994 0 1 0 0 0.49999999999999994
+-- prints: 4503599627370497 4503599627370497 4503599627370497 4503599627370497 4503599627370497 4503599627370497
+-- prints: -4503599627370497 -4503599627370497 -4503599627370497 -4503599627370497 -4503599627370497 4503599627370497
+-- prints: 1.7976931348623157e+308 1.7976931348623157e+308 1.7976931348623157e+308 1.7976931348623157e+308 1.7976931348623157e+308 1.7976931348623157e+308
+-- prints: -1.7976931348623157e+308 -1.7976931348623157e+308 -1.7976931348623157e+308 -1.7976931348623157e+308 -1.7976931348623157e+308 1.7976931348623157e+308
+-- prints: NaN NaN NaN NaN NaN NaN
+-- prints: Infinity Infinity Infinity Infinity Infinity Infinity
+-- prints: -Infinity -Infinity -Infinity -Infinity -Infinity Infinity
+-- prints: 0 Infinity Infinity Infinity Infinity Infinity
+-- prints: 0 -Infinity -Infinity -Infinity -Infinity Infinity
+-- prints: 0.2 Infinity 1 Infinity Infinity 5
+-- prints: -0.2 -1 -Infinity -Infinity -Infinity 5
+-- prints: 0.49999999999999994 Infinity 1 Infinity Infinity 2.0000000000000004
+-- prints: -0.49999999999999994 -1 -Infinity -Infinity -Infinity 2.0000000000000004
+-- prints: -0.5 -1 -Infinity -Infinity -1 2
+-- prints: 0 false true
+-- prints: -1.5 false true
+-- prints: 1.7976931348623157e+308 false true
+-- prints: NaN true false
+-- prints: Infinity false false
+-- prints: -Infinity false false
+file "floats.fa"
+entry main
+
+function show(value: Float64): Void {
+	local floor: Float64 = floor(value)
+	local ceiling: Float64 = ceiling(value)
+	local truncate: Float64 = truncate(value)
+	local round: Float64 = round(value)
+	local absolute: Float64 = absolute(value)
+	call console.log(value, floor, ceiling, truncate, round, absolute)
+}
+
+function signs(value: Float64): Void {
+	local floor: Float64 = floor(value)
+	local ceiling: Float64 = ceiling(value)
+	local truncate: Float64 = truncate(value)
+	local round: Float64 = round(value)
+	local absolute: Float64 = absolute(value)
+	local floor_sign: Float64 = divide(1.0, floor)
+	local ceiling_sign: Float64 = divide(1.0, ceiling)
+	local truncate_sign: Float64 = divide(1.0, truncate)
+	local round_sign: Float64 = divide(1.0, round)
+	local absolute_sign: Float64 = divide(1.0, absolute)
+	call console.log(value, floor_sign, ceiling_sign, truncate_sign, round_sign, absolute_sign)
+}
+
+function test(value: Float64): Void {
+	local nan: Boolean = is_nan(value)
+	local finite: Boolean = is_finite(value)
+	call console.log(value, nan, finite)
+}
+
+function main(): Void {
+	call show(2.5)
+	call show(-2.5)
+	call show(1.5)
+	call show(-1.5)
+	call show(0.5)
+	call show(-0.5)
+	call show(2.7)
+	call show(-2.7)
+	call show(0.49999999999999994)
+	call show(4503599627370497.0)
+	call show(-4503599627370497.0)
+	call show(1.7976931348623157e308)
+	call show(-1.7976931348623157e308)
+	call show(NaN)
+	call show(Infinity)
+	call show(-Infinity)
+	call signs(0.0)
+	call signs(-0.0)
+	call signs(0.2)
+	call signs(-0.2)
+	call signs(0.49999999999999994)
+	call signs(-0.49999999999999994)
+	call signs(-0.5)
+	call test(0.0)
+	call test(-1.5)
+	call test(1.7976931348623157e308)
+	call test(NaN)
+	call test(Infinity)
+	call test(-Infinity)
+}

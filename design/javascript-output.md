@@ -96,7 +96,8 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Float `multiply`, `divide`, `negate` | `a * b`, `a / b`, `-a` |
 | Float `floor_divide`, `floor_remainder`, `power` | `$floorDivide(a, b)`, `$floorRemainder(a, b)`, `Math.pow(a, b)` |
 | `to_float` | `a` (every supported integer is already an exact number, and a `Float32` is a `Float64`) |
-| An operation other than `negate` whose destination is a `Float32` | The same expression inside `Math.fround(…)`: `Math.fround(single * 2.0)`, `Math.fround(count)` for `to_float` |
+| `floor`, `ceiling`, `truncate`, `round`, `square_root`, `absolute`, `is_nan`, `is_finite` | `Math.floor(a)`, `Math.ceil(a)`, `Math.trunc(a)`, `$round(a)`, `Math.sqrt(a)`, `Math.abs(a)`, `Number.isNaN(a)`, `Number.isFinite(a)` |
+| An operation other than `negate` and the exact float functions whose destination is a `Float32` | The same expression inside `Math.fround(…)`: `Math.fround(single * 2.0)`, `Math.fround(count)` for `to_float` |
 | `local color: Enum { red, green } = 1` | `const color = 1;` |
 | `is(value, Enum { red, green })` | `typeof value === "number"` |
 | `none`, a union value | `undefined`, the value itself |
@@ -206,6 +207,16 @@ function $floorDivide(left, right) {
 ```
 
 **A float power is `Math.pow(a, b)`**, chosen over the operator `**`, which JavaScript refuses after a unary minus. Its rounding is the engine's: see [float arithmetic](intermediate-representation.md#25-values).
+
+**A function of one float is the function of JavaScript**, one table in the printer: `Math.floor`, `Math.ceil`, `Math.trunc`, `Math.sqrt`, `Math.abs`, `Number.isNaN` and `Number.isFinite`, each exact or correctly rounded as the IR asks. Only `round` needs a helper, since `Math.round` rounds a half up (`Math.round(-2.5)` is `-2`) where the IR rounds it away from zero. A negative value is rounded as its opposite, which keeps the sign of a zero (`-0.2` and `-0.0` give `-0`) and lets NaN through:
+
+```js
+function $round(value) {
+	return value < 0 ? -Math.round(-value) : Math.round(value);
+}
+```
+
+Only the square root of a `Float32` takes `Math.fround(…)`: every other result is already a value of its operand's type.
 
 **Strings compare like in the IR.** `<` on two JavaScript strings compares UTF-16 code units.
 
@@ -414,6 +425,8 @@ Decided by Fable on 2026-12-20.
 JavaScript numbers implement `Float64` directly. Only integer operations normalize zero. For floats, `1.0 / -0.0` must give `-Infinity`, so the console converts the value to text at the point of printing.
 
 Decided by Fable on 2026-12-20: the float floor quotient is one helper, `$floorDivide`, with the operations of the interpreter; the remainder is the existing `$floorRemainder`; the power is `Math.pow`.
+
+Decided by Fable on 2026-12-20: the functions of one float are those of `Math` and `Number`, and `round` is the one helper `$round`, because `Math.round` rounds a half up and the IR rounds it away from zero.
 
 Decided by Fable on 2026-12-20: a `Float32` is a number holding a binary32 value. Its operations are the `Float64` expressions inside `Math.fround(…)`, and nothing more: no second set of helpers. A store of a `Float32` into a `Float64` writes nothing. A `Float32` constant is written as the IR writes it, every digit, since the short form would need the type of each constant. Printing needs the type, so it is the one helper, `$float32Text`, chosen by the printed form as an enumeration chooses its lookup.
 

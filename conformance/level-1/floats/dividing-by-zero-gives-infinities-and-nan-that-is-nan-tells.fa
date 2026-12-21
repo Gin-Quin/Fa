@@ -1,3 +1,3 @@
--- brief: → `Infinity -Infinity true`
+-- Dividing by zero gives an infinity, or NaN, which `isNaN()` tells.
 console.log(1 / 0, -1 / 0, (0.0 / 0.0).isNaN())
 -- prints: Infinity -Infinity true

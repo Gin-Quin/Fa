@@ -596,9 +596,11 @@ impl<'tree> Checker<'tree> {
 			{
 				self.float_literal(number.unsigned_abs(), *number < 0, float, value.span())
 			}
+			// An infinity or NaN is a constant (`Float.nan`), not a literal: it keeps its type.
 			ExpressionKind::Float(bits)
 				if let Some(float) = float
-					&& value.value_type() == Type::Float =>
+					&& value.value_type() == Type::Float
+					&& f64::from_bits(*bits).is_finite() =>
 			{
 				self.rounded_literal(f64::from_bits(*bits), float, value.span())
 			}

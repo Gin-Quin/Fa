@@ -1,0 +1,16 @@
+-- The float constants print, compare and compute like the values they stand for.
+console.log(Float.maxValue, Float.infinity, Float.nan, Float.epsilon)
+-- prints: 1.7976931348623157e+308 Infinity NaN 2.220446049250313e-16
+console.log(Float32.maxValue, Float32.infinity, Float32.nan, Float32.epsilon)
+-- prints: 3.4028235e+38 Infinity NaN 1.1920929e-7
+console.log(Float64.maxValue == Float.maxValue, Float.maxValue * 2.0, -Float.infinity)
+-- prints: true Infinity -Infinity
+console.log(Float.epsilon + 1.0 > 1.0, Float.epsilon / 2.0 + 1.0 > 1.0, Float.epsilon == 2.0 ** -52.0)
+-- prints: true false true
+console.log(Float.nan != Float.nan, Float.nan.isNaN(), Float.infinity.isFinite(), Float.maxValue.isFinite())
+-- prints: true true false true
+let single: Float32 = 1.0
+console.log(single + Float32.epsilon > single, single < Float32.maxValue, Float(Float32.maxValue))
+-- prints: true true 3.4028234663852886e+38
+console.log(Float32.maxValue * 2.0, Float(Float32.epsilon) == 2.0 ** -23.0)
+-- prints: Infinity true

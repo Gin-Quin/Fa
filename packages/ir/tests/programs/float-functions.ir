@@ -1,0 +1,26 @@
+file "floats.fa"
+entry main
+
+function main(): Void {
+	local single: Float32 = 2.5
+	local double: Float64 = -2.5
+	local floor: Float64 = floor(double)
+	local ceiling: Float64 = ceiling(double)
+	local truncate: Float64 = truncate(double)
+	local round: Float64 = round(double)
+	local root: Float64 = square_root(double)
+	local absolute: Float64 = absolute(double)
+	local nan: Boolean = is_nan(double)
+	local finite: Boolean = is_finite(double)
+	local single_floor: Float32 = floor(single)
+	local single_ceiling: Float32 = ceiling(single)
+	local single_truncate: Float32 = truncate(single)
+	local single_round: Float32 = round(single)
+	local single_root: Float32 = square_root(single)
+	local single_absolute: Float32 = absolute(single)
+	local single_nan: Boolean = is_nan(single)
+	local single_finite: Boolean = is_finite(single)
+	local constant: Float32 = square_root(2.0)
+	local widened: Float64 = single_root
+	call console.log(floor, ceiling, truncate, round, root, absolute, nan, finite, constant, widened)
+}

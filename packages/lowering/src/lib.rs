@@ -10,8 +10,8 @@ use fa_checker::checked::{
 };
 use fa_checker::{SourceMap, SourceSpan};
 use fa_ir::{
-	BinaryOperator, Block, Call, Callee, Constant, Field, Function, FunctionId, Label, Local,
-	LocalId, Location, Operand, Overflow, PathStep, Place, Program, Range, Statement,
+	BinaryOperator, Block, Call, Callee, Constant, Field, FloatFunction, Function, FunctionId,
+	Label, Local, LocalId, Location, Operand, Overflow, PathStep, Place, Program, Range, Statement,
 	UnaryOperator, Value,
 };
 
@@ -709,7 +709,6 @@ impl Builder<'_> {
 			ToInteger(operand) => {
 				return self.integer_conversion(operand, destination, expression.value_type);
 			}
-			ToFloat(operand) => unary(UnaryOperator::ToFloat, self.operand(operand)),
 			Boolean(boolean) => Value::Use(Operand::Constant(Constant::Boolean(*boolean))),
 			String(text) => string(text),
 			None => Value::Use(Operand::Constant(Constant::None)),
@@ -734,7 +733,6 @@ impl Builder<'_> {
 				self.before(left, [right.as_ref()]),
 				self.operand(right),
 			),
-			Not(operand) => unary(UnaryOperator::Not, self.operand(operand)),
 			Tag(id, data) => Value::Tag(
 				self.context.types.tagged(*id).tag(),
 				data.as_ref().map(|value| self.operand(value)),
@@ -745,7 +743,9 @@ impl Builder<'_> {
 				false,
 				self.context.types.array_item(expression.value_type),
 			)),
-			Length(array) => unary(UnaryOperator::Length, self.operand(array)),
+			ToFloat(operand) | Not(operand) | Length(operand) | FloatFunction { operand, .. } => {
+				unary(unary_operator(&expression.kind), self.operand(operand))
+			}
 			Field { .. } | Index { .. } => Value::Use(Operand::Place(self.place(expression))),
 			Call { callee, arguments } => Value::Call(self.call(*callee, arguments)),
 			Template(parts) => return self.template(parts, destination),
@@ -1147,9 +1147,12 @@ impl Builder<'_> {
 		self.write(destination, Type::String, value)
 	}
 
-	/// A constant has no type in the IR. Printing a member needs its enumeration.
+	/// A constant has no type in the IR. Printing a member needs its enumeration, and a `Float32`
+	/// constant (`Float32.maxValue`) its type, which chooses its printed form.
 	fn printed(&mut self, value_type: Type, operand: Operand) -> Operand {
-		if matches!(value_type, Type::Enumeration(_)) && matches!(operand, Operand::Constant(_)) {
+		if matches!(value_type, Type::Enumeration(_) | Type::Float32)
+			&& matches!(operand, Operand::Constant(_))
+		{
 			self.write(Destination::Temporary, value_type, Value::Use(operand))
 		} else {
 			operand
@@ -1183,6 +1186,28 @@ fn multiple_writes(kind: &ExpressionKind) -> bool {
 		Comparison { rest, .. } => rest.len() > 1,
 		_ => false,
 	}
+}
+
+/// The operation of an expression of one operand. One arm of `Builder::expression` serves them
+/// all, which keeps its frame small on the recursive path.
+fn unary_operator(kind: &ExpressionKind) -> UnaryOperator {
+	let function = match kind {
+		ExpressionKind::ToFloat(_) => return UnaryOperator::ToFloat,
+		ExpressionKind::Not(_) => return UnaryOperator::Not,
+		ExpressionKind::Length(_) => return UnaryOperator::Length,
+		ExpressionKind::FloatFunction { function, .. } => function,
+		_ => unreachable!("an expression of one operand"),
+	};
+	UnaryOperator::FloatFunction(match function {
+		checked::FloatFunction::Floor => FloatFunction::Floor,
+		checked::FloatFunction::Ceiling => FloatFunction::Ceiling,
+		checked::FloatFunction::Truncate => FloatFunction::Truncate,
+		checked::FloatFunction::Round => FloatFunction::Round,
+		checked::FloatFunction::SquareRoot => FloatFunction::SquareRoot,
+		checked::FloatFunction::Absolute => FloatFunction::Absolute,
+		checked::FloatFunction::IsNan => FloatFunction::IsNan,
+		checked::FloatFunction::IsFinite => FloatFunction::IsFinite,
+	})
 }
 
 fn comparison_operator(operator: ComparisonOperator) -> BinaryOperator {

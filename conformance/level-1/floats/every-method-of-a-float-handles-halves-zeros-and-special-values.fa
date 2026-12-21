@@ -1,0 +1,58 @@
+-- Every method of a float, on halves, both zeros, a value beyond 2^52, the largest value, NaN and the infinities.
+function show = (value: Float) => console.log(value, value.floor(), value.ceil(), value.truncate(), value.round(), value.abs(), value.sqrt(), value.isNaN(), value.isFinite())
+function signs = (value: Float) => console.log(1.0 / value.floor(), 1.0 / value.ceil(), 1.0 / value.truncate(), 1.0 / value.round(), 1.0 / value.abs(), 1.0 / value.sqrt())
+show(0.5)
+-- prints: 0.5 0 1 0 1 0.5 0.7071067811865476 false true
+show(1.5)
+-- prints: 1.5 1 2 1 2 1.5 1.224744871391589 false true
+show(2.5)
+-- prints: 2.5 2 3 2 3 2.5 1.5811388300841898 false true
+show(-0.5)
+-- prints: -0.5 -1 0 0 -1 0.5 NaN false true
+show(-1.5)
+-- prints: -1.5 -2 -1 -1 -2 1.5 NaN false true
+show(-2.5)
+-- prints: -2.5 -3 -2 -2 -3 2.5 NaN false true
+show(2.7)
+-- prints: 2.7 2 3 2 3 2.7 1.6431676725154984 false true
+show(-2.7)
+-- prints: -2.7 -3 -2 -2 -3 2.7 NaN false true
+show(0.49999999999999994)
+-- prints: 0.49999999999999994 0 1 0 0 0.49999999999999994 0.7071067811865475 false true
+show(4503599627370497.0)
+-- prints: 4503599627370497 4503599627370497 4503599627370497 4503599627370497 4503599627370497 4503599627370497 67108864 false true
+show(-4503599627370497.0)
+-- prints: -4503599627370497 -4503599627370497 -4503599627370497 -4503599627370497 -4503599627370497 4503599627370497 NaN false true
+show(Float.maxValue)
+-- prints: 1.7976931348623157e+308 1.7976931348623157e+308 1.7976931348623157e+308 1.7976931348623157e+308 1.7976931348623157e+308 1.7976931348623157e+308 1.3407807929942596e+154 false true
+show(-Float.maxValue)
+-- prints: -1.7976931348623157e+308 -1.7976931348623157e+308 -1.7976931348623157e+308 -1.7976931348623157e+308 -1.7976931348623157e+308 1.7976931348623157e+308 NaN false true
+show(Float.nan)
+-- prints: NaN NaN NaN NaN NaN NaN NaN true false
+show(Float.infinity)
+-- prints: Infinity Infinity Infinity Infinity Infinity Infinity Infinity false false
+show(-Float.infinity)
+-- prints: -Infinity -Infinity -Infinity -Infinity -Infinity Infinity NaN false false
+show(16.0)
+-- prints: 16 16 16 16 16 16 4 false true
+show(2.0)
+-- prints: 2 2 2 2 2 2 1.4142135623730951 false true
+show(-1.0)
+-- prints: -1 -1 -1 -1 -1 1 NaN false true
+signs(0.0)
+-- prints: Infinity Infinity Infinity Infinity Infinity Infinity
+signs(-0.0)
+-- prints: -Infinity -Infinity -Infinity -Infinity Infinity -Infinity
+signs(0.2)
+-- prints: Infinity 1 Infinity Infinity 5 2.23606797749979
+signs(-0.2)
+-- prints: -1 -Infinity -Infinity -Infinity 5 NaN
+signs(-0.5)
+-- prints: -1 -Infinity -Infinity -1 2 NaN
+signs(0.49999999999999994)
+-- prints: Infinity 1 Infinity Infinity 2.0000000000000004 1.4142135623730951
+signs(-0.49999999999999994)
+-- prints: -1 -Infinity -Infinity -Infinity 2.0000000000000004 NaN
+let single: Float32 = 2.0
+console.log(single.sqrt(), single.round(), (single / 3.0).floor(), Float(single).sqrt())
+-- prints: 1.4142135 2 0 1.4142135623730951

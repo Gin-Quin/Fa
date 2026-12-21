@@ -166,7 +166,8 @@ pub const UNKNOWN_FIELD_GIVEN: &str = "E-OBJ-1";
 pub const MISSING_FIELD: &str = "E-OBJ-2";
 /// A field given twice in an object literal.
 pub const FIELD_GIVEN_TWICE: &str = "E-OBJ-3";
-/// A field that an object does not have, or a member that `console` does not have.
+/// A field that an object does not have, a member that `console` does not have, or a member that
+/// a built-in type does not have.
 pub const UNKNOWN_MEMBER: &str = "E-OBJ-5";
 /// An object type called like a function: `Point(3, 4)`.
 pub const CONSTRUCTOR_CALL: &str = "E-OBJ-6";

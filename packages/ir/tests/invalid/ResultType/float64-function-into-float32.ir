@@ -1,0 +1,7 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local double: Float64 = 2.0
+	local result: Float32 = square_root(double)
+}

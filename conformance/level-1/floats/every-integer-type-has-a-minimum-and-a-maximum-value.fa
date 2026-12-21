@@ -1,0 +1,14 @@
+-- Every integer type has a `minValue` and a `maxValue`, which are its bounds.
+console.log(Int8.minValue, Int8.maxValue, Int16.minValue, Int16.maxValue)
+-- prints: -128 127 -32768 32767
+console.log(Int32.minValue, Int32.maxValue, UInt8.minValue, UInt8.maxValue)
+-- prints: -2147483648 2147483647 0 255
+console.log(UInt16.minValue, UInt16.maxValue, UInt32.minValue, UInt32.maxValue)
+-- prints: 0 65535 0 4294967295
+console.log(Integer.jsMaxSafeInteger, Integer.jsMaxSafeInteger == 9_007_199_254_740_991)
+-- prints: 9007199254740991 true
+let big: Integer = Int32.maxValue + 1
+let low: Int8 = Int8.minValue
+let byte: UInt8 = UInt8.maxValue
+console.log(big, low, byte, Int8.maxValue == 127)
+-- prints: 2147483648 -128 255 true

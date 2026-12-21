@@ -75,7 +75,7 @@ fn integer_base(name: &str) -> Option<IntegerBase> {
 }
 
 /// Prelude types that can also be called as conversions.
-fn conversion_type(name: &str, target: Target) -> Option<Type> {
+pub fn conversion_type(name: &str, target: Target) -> Option<Type> {
 	match name {
 		"Float" | "Float64" => Some(Type::Float),
 		"Float32" => Some(Type::Float32),

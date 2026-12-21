@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 16] = [
+pub const NAMES: [&str; 17] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -20,6 +20,7 @@ pub const NAMES: [&str; 16] = [
 	"$checkedPower",
 	"$quote",
 	"$float32Text",
+	"$round",
 	"$overflow",
 	"$stop",
 	"$limit",
@@ -147,6 +148,13 @@ const FLOAT32_TEXT: &str = "function $float32Text(value) {
 }
 ";
 
+// To the nearest integer, a half away from zero. `Math.round` rounds a half up, so a negative value
+// is rounded as its opposite; the sign of zero and NaN go through.
+const ROUND: &str = "function $round(value) {
+	return value < 0 ? -Math.round(-value) : Math.round(value);
+}
+";
+
 /// Rounding cannot bring an unsafe result back inside any supported range.
 /// Only a stop needs the exact computation with `BigInt`.
 pub fn text(helper: Helper, bounded: bool) -> String {
@@ -173,6 +181,7 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::Power => return POWER.to_string(),
 		Helper::Quote => return QUOTE.to_string(),
 		Helper::Float32Text => return FLOAT32_TEXT.to_string(),
+		Helper::Round => return ROUND.to_string(),
 		Helper::Check => ("result", "", "result"),
 		Helper::CheckedPower => ("left, right", "$power(left, right)", "exact"),
 	};

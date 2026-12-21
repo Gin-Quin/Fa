@@ -1,6 +1,8 @@
 //! The JavaScript the generator writes, as a tree: only what the output uses.
 
-use fa_ir::{Builtin, Float64, FunctionId, Label, LocalId, Member, Place, Record, Type};
+use fa_ir::{
+	Builtin, Float64, FloatFunction, FunctionId, Label, LocalId, Member, Place, Record, Type,
+};
 
 /// A function of the program, or the statements of the entry written at the top level.
 pub struct Function {
@@ -149,7 +151,8 @@ pub enum Callee {
 	/// The global `String`, which converts without any effect.
 	String,
 	IsArray,
-	Floor,
+	/// `Math.floor`, `Number.isNaN`, … or the helper `$round`.
+	FloatFunction(FloatFunction),
 	/// `Math.pow`, the power of two floats.
 	Power,
 	/// `Math.fround`, the nearest binary32 value.
@@ -170,6 +173,7 @@ pub enum Helper {
 	CheckedPower,
 	Quote,
 	Float32Text,
+	Round,
 }
 
 impl Helper {
@@ -181,6 +185,7 @@ impl Helper {
 				| Self::Power
 				| Self::Quote
 				| Self::Float32Text
+				| Self::Round
 		)
 	}
 }
@@ -482,7 +487,7 @@ impl Expression {
 			Expression::Call { callee, .. } => match callee {
 				Callee::String
 				| Callee::IsArray
-				| Callee::Floor
+				| Callee::FloatFunction(_)
 				| Callee::Power
 				| Callee::RoundToFloat32 => false,
 				Callee::Helper { helper, .. } => helper.checks_result(),

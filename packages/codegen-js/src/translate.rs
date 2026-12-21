@@ -4,8 +4,8 @@
 use std::borrow::Cow;
 
 use fa_ir::{
-	BinaryOperator, Block, Call, Callee, Constant, FunctionId, Kind, LocalId, Location, Operand,
-	Overflow, Place, Program, Range, Statement, Type, UnaryOperator, Value,
+	BinaryOperator, Block, Call, Callee, Constant, FloatFunction, FunctionId, Kind, LocalId,
+	Location, Operand, Overflow, Place, Program, Range, Statement, Type, UnaryOperator, Value,
 };
 
 use crate::tree::{self, Expression, Helper, Iteration, Operator};
@@ -290,7 +290,8 @@ impl<'program> Translator<'program> {
 					.collect();
 				Expression::Object(record.value_type.clone(), fields)
 			}
-			// A negation is exact in both float types.
+			// A negation and every float function but the square root give a value of their operand's
+			// type, so a `Float32` needs no rounding.
 			Value::Unary {
 				operator,
 				operand,
@@ -298,7 +299,10 @@ impl<'program> Translator<'program> {
 			} => {
 				let result = self.unary(target, *operator, operand, overflow);
 				match operator {
-					UnaryOperator::Negate => result,
+					UnaryOperator::FloatFunction(FloatFunction::SquareRoot) => {
+						rounded(target, result)
+					}
+					UnaryOperator::Negate | UnaryOperator::FloatFunction(_) => result,
 					_ => rounded(target, result),
 				}
 			}
@@ -345,6 +349,10 @@ impl<'program> Translator<'program> {
 			}
 			UnaryOperator::Not => value.negated(),
 			UnaryOperator::ToFloat => value,
+			UnaryOperator::FloatFunction(function) => Expression::Call {
+				callee: tree::Callee::FloatFunction(function),
+				arguments: vec![value],
+			},
 			UnaryOperator::ToText => {
 				let value_type = self.value_type(operand);
 				let shown = shown(value, &value_type, TextContext::Top);
@@ -425,7 +433,7 @@ impl<'program> Translator<'program> {
 			// errs by at most |a/b| / 2^53, strictly less. Add 0 to remove -0.
 			BinaryOperator::FloorDivide => {
 				let quotient = Expression::Call {
-					callee: tree::Callee::Floor,
+					callee: tree::Callee::FloatFunction(FloatFunction::Floor),
 					arguments: vec![Expression::binary(Operator::Divide, left, right)],
 				};
 				return Expression::binary(Operator::Add, quotient, Expression::Integer(0));

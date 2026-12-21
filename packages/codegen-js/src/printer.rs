@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use fa_ir::{
-	Builtin, FunctionId, Kind, Label, LocalId, Place, Program, Type, field_names, is_tuple,
+	Builtin, FloatFunction, FunctionId, Kind, Label, LocalId, Place, Program, Type, field_names,
+	is_tuple,
 };
 
 use crate::helpers::{self, CAUGHT, FAILURE};
@@ -497,7 +498,19 @@ impl<'program> Printer<'program> {
 			Callee::Exit => "process.exit",
 			Callee::String => "String",
 			Callee::IsArray => "Array.isArray",
-			Callee::Floor => "Math.floor",
+			Callee::FloatFunction(function) => match function {
+				FloatFunction::Floor => "Math.floor",
+				FloatFunction::Ceiling => "Math.ceil",
+				FloatFunction::Truncate => "Math.trunc",
+				FloatFunction::Round => {
+					self.helpers.entry(Helper::Round).or_default();
+					helpers::name(Helper::Round)
+				}
+				FloatFunction::SquareRoot => "Math.sqrt",
+				FloatFunction::Absolute => "Math.abs",
+				FloatFunction::IsNan => "Number.isNaN",
+				FloatFunction::IsFinite => "Number.isFinite",
+			},
 			Callee::Power => "Math.pow",
 			Callee::RoundToFloat32 => "Math.fround",
 		};

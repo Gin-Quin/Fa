@@ -9,6 +9,7 @@ use crate::checked::{
 	PathStep, Statement, Type,
 };
 use crate::codes;
+use crate::members::Receiver;
 use crate::scopes::{Body, LocalKind, Rehearsal, ReturnRule};
 use crate::syntax::{self, Member, Step, View, later};
 use crate::values::{Effects, Value, Wants};
@@ -680,6 +681,16 @@ impl<'tree> Checker<'tree> {
 					}
 				};
 				(value, rest)
+			} else if let Some((&member, rest)) = names.split_first()
+				&& let Some(value_type) = checker.builtin_type(body, first)
+				&& let View::Name(name) = syntax::view(checker.tree, member)
+			{
+				let member_span = SourceSpan::new(span.start, name.span().end);
+				let receiver = Receiver::Type(value_type);
+				(
+					checker.builtin_member(receiver, name, None, member_span)?,
+					rest,
+				)
 			} else {
 				(checker.operand(body, first, Wants::Operand)?, names)
 			};
@@ -779,17 +790,13 @@ impl<'tree> Checker<'tree> {
 		let span = SourceSpan::new(object.span().start, name.span().end);
 		let text = self.text(name);
 		match object.value_type() {
-			Type::Array(_) if text == "length" => return Some(self.length(object, span)),
 			Type::Object(id) => {
 				if let Some((position, _)) = Field::find(self.types.fields(id), text) {
 					return Some(self.field_at(object, id, position, span));
 				}
 			}
 			Type::Enumeration(_) | Type::Tagged(_) => {}
-			_ => {
-				self.later(later("a member of a value that is not an object", 1), span);
-				return None;
-			}
+			_ => return self.builtin_member(Receiver::Value(Box::new(object)), name, None, span),
 		}
 		let message = format!(
 			"{} has no field `{text}`",

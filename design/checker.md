@@ -83,11 +83,12 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `syntax.rs` | The shape of each node, after removing its groups, a chain of fields and items that a `?.` starts as one safe access, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
 | `checked.rs` | The checked program and its store of literals, unions, objects, arrays, enumerations and named union members. |
 | `check.rs` | The entry point, the state shared by all bodies (functions, declared types, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers, unions, object, tuple and array types and declared names included), the optional of a type, and the checked program at the end. |
-| `objects.rs` | The types declared with `type` and their resolution, object types, object literals and their spreads, the fields an update assigns, the read of a field, the safe access `?.`, the call of an object type, defaults and writable paths. |
+| `objects.rs` | The types declared with `type` and their resolution, object types, object literals and their spreads, the fields an update assigns, the read of a field (a member of another type goes to `members.rs`), the safe access `?.`, the call of an object type, defaults and writable paths. |
 | `enumerations.rs` | Enumeration declarations, member lookup and the range proof for an explicit integer conversion. |
 | `named_unions.rs` | Named union declarations, member lookup, construction forms, the value a pattern binds and selection of object data. |
 | `arrays.rs` | List literals, the length of an array and the two bounds of an index. |
 | `errors.rs` | The type after `throws`, `throw`, the code that `try` or `catch` covers, a call that can fail, the errors that leave a body and their comparison with the declared ones. |
+| `members.rs` | The members of the built-in types, in one table: a property (`items.length`), a method (`ratio.round()`) and a constant of a type (`Float.nan`), with the refusal of each wrong form. |
 | `tuples.rs` | The written forms of tuples: the type `Tuple<…>`, the literal `(a, b)`, commas without parentheses, and the read of an item `pair[0]`. |
 | `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
 | `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
@@ -166,7 +167,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-OBJ-1` | A field of an object literal that its type does not have, written or given by a spread, or a field of an update (`.=`) that its target does not have. | Documented |
 | `E-OBJ-2` | An object literal omits a required field with no default. | Documented |
 | `E-OBJ-3` | A field given twice in an object literal or an update. | Documented |
-| `E-OBJ-5` | A missing object field, a field read on an enumeration value or a union member without object data, or a member of `console` other than `log` and `error`. | Documented |
+| `E-OBJ-5` | A missing object field, a field read on an enumeration value or a union member without object data, a member of `console` other than `log` and `error`, or a member that a built-in type does not have ([section 5.26](#526-built-in-members)). | Documented |
 | `E-OBJ-6` | An object type called like a function: `Point(3, 4)`, or a tuple type: `Pair(3, 4)`. | Documented |
 | `E-OBJ-8` | A field written before a spread that gives it again: `{ port = 2, ...defaults }`. | Documented |
 | `E-OBJ-10` | An assignment to a `readonly` field or through one, an update (`.=`) included. | Documented |
@@ -199,9 +200,9 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `FN012` | A function of type `Never` whose end can be reached, or that holds a `return`. | Documented |
 | `FN013` | `return` with a value in a function without a written result type. | Documented |
 | `FN024` | A call without an argument for a parameter. | Documented |
-| `FN025` | A call with more arguments than parameters. | Documented |
+| `FN025` | A call with more arguments than parameters, a method of a float included. | Documented |
 | `FN061` | A parameter without a type. | Documented |
-| `FN064` | A call of a value that is not a function. | New |
+| `FN064` | A call of a value that is not a function, or of a built-in property or constant: `items.length()`, `Float.nan()`. | New |
 | `TY007` | A type name that does not exist, or a name of the prelude of level 0 that is not a type (`console`). | Documented |
 | `TY040` | Two remaining alternatives of a written or inferred union cannot be distinguished. The message explains why and suggests a named union. | Documented |
 | `TY052` | An object-bearing member needs braces. | Legacy |
@@ -632,7 +633,7 @@ The documentation is [numbers](../documentation/values/numbers.md#floats) and [a
 - **Comparisons.** All six follow IEEE 754. A chain is the `and` of its links. No branch, loop, `assert` or saved test learns a float bound or decides a float comparison. Comparing floats in a clause or predicate gets `E-CONTRACT-2`.
 - **Conversion.** A type of the prelude can name a conversion with one argument. Only `Float` is callable so far. It rounds an integer and leaves a float unchanged.
 - **Printing.** Both console calls and templates give the [text of the IR](intermediate-representation.md#25-values), including `0` for both zeros. A string plus a float gets `E-STR-7`.
-- **Other uses.** Ranges and `for` still take integers. A float has no range, constant member or method at this slice.
+- **Other uses.** Ranges and `for` still take integers. A float has no range. Its methods and the constants of the float types came with slice 6c3: see [section 5.26](#526-built-in-members).
 
 **Decided by Fable on 2026-12-20, for floor division, remainder and power.**
 
@@ -662,7 +663,7 @@ The documentation is [numbers](../documentation/values/numbers.md#floats) and [a
 - **A store widens, a comparison does not.** `Types::accepts_with` leaves two different number types to its caller: a store accepts an integer inside the range and a `Float32` as a `Float`, a comparison accepts any two integers and never two float types. A written union `Float32 | Float` is a `Float`.
 - **Literals.** A float literal takes the float the place wants, and beside a `Float32` operand it becomes a `Float32`, through `Checker::adapted` as an integer literal does. `Type::nearest` rounds it, ties to even. An integer literal adapts when the float holds it exactly. Both refusals are `E-NUM-8`.
 
-**Still missing.** Constants like `Float.maxValue` and `Float32.maxValue`, methods like `isNaN()` (slice 6c3).
+**Slice 6c3.** The constants (`Float.maxValue`, `Float32.epsilon`) and the methods of a float (`isNaN()`, `round()`, `sqrt()`) are [built-in members](#526-built-in-members).
 
 ### 5.15 Optionals
 
@@ -1191,6 +1192,8 @@ The language specifies [arrays](../documentation/collections/arrays.md) and [ran
 
 **Limits. Decided by Fable on 2026-12-20.** A field or item read has only its type's range. An optional or union local names its alternative position, even when narrowed. Each length read there starts afresh. Neither a nested literal nor a guard on `box.items.length` proves `box.items[0] = 2`, `pair[0][index] = 1` or `grid[row][column] = value`. These writes and the same reads keep `E-LEVEL-1` until operations can throw (row 16, then 18b3), when `try box.items[0] = 2` can handle the missing proof. For a read, bind the array once with `let items = box.items` or `let row = grid[0]`, then test its length before indexing. `get`, slices, methods, direct iteration, destructuring, `from` and other collections keep their later-level refusals.
 
+`length` is a [built-in member](#526-built-in-members) of an array, found in the same table as the methods of a float.
+
 **Legacy diagnostics.** The array case `ar-3` and the number cases `T-NUM-82-a` and `T-NUM-82-b` describe the same error. All use the array code `CL060` in place of the older `E-NUM-17`.
 
 ### 5.25 Errors
@@ -1237,6 +1240,30 @@ The documentation is [errors](../documentation/values/errors.md) (“Declaring e
 - **Clauses and predicates.** The condition language already refuses `try`, `catch` and `throw` (`E-CONTRACT-2`) and calls only predicates, so nothing in a clause can fail; the parser refuses `throws` on a predicate (“A predicate cannot declare effects”).
 
 **Still missing.** `E-ERR-7` (an error in a result type or a value union) is not reported: errors are ordinary values of a named union here.
+
+### 5.26 Built-in members
+
+The documentation is [numbers](../documentation/values/numbers.md#constants) and [math functions](../documentation/operations/arithmetic.md#math-functions). The IR gives the [functions of one float](intermediate-representation.md#25-values).
+
+**Decided by Fable on 2026-12-20.**
+
+1. **Calling a member of a built-in type is level 1, with the type that has it; defining a method stays level 2.** A method of an object, of an enumeration or of a named union member keeps `E-LEVEL-1` for level 2, as every member of a type whose members come with a later task does: `text.toUpperCase()`, `items.push(3)`, `byte.wrappingAdd(1)`.
+2. **One place finds a member**, `Checker::builtin_member` in `members.rs`, by the type of the receiver and the name, in one table (`member_of`). Three forms reach it: a property read without parentheses (`items.length`, from the read of a field), a method called with its arguments (`ratio.isNaN()`, from a call whose callee is `receiver.name`), and a constant read from the name of a type (`Float.infinity`, from a path whose first name is a number type of the prelude that no local hides). `items.length` moved there: the read of a field no longer tests the name `length`.
+3. **The members.**
+
+| Receiver | Members | Result |
+| --- | --- | --- |
+| A value of a float type | `floor()`, `ceil()`, `truncate()`, `round()`, `sqrt()`, `abs()` | The receiver's float type: `ExpressionKind::FloatFunction` |
+| A value of a float type | `isNaN()`, `isFinite()` | `Boolean` |
+| An array | `length` | `Integer`, the length in the facts ([section 5.24](#524-arrays)) |
+| `Float`, `Float64`, `Float32` | `maxValue`, `infinity`, `nan`, `epsilon` (2^-52, and 2^-23 for `Float32`) | A float constant of that type |
+| `Int8` to `Int32`, `UInt8` to `UInt32`, `Integer` | `minValue`, `maxValue`; `Integer.jsMaxSafeInteger`, 2^53 − 1 on every target | An integer constant of that type, with its exact interval |
+
+4. **A receiver is any expression**, evaluated once: a local, a parameter, a literal (`2.5.round()`, `-2.5.round()`, which the parser reads as `(-2.5).round()`), a parenthesized expression (`(left / right).isNaN()`), a call. It must be present by the facts, as for `.`.
+5. **A constant is the literal it stands for.** The checked program holds `ExpressionKind::Float` or `ExpressionKind::Integer`, so `Int8.maxValue + 1` is the certain overflow `E-NUM-10`, `let big: Integer = Int32.maxValue + 1` is accepted, and a finite float constant adapts beside a `Float32` as a literal does. An infinity or NaN keeps its type: `single < Float.infinity` is `E-NUM-11` (write `Float32.infinity`).
+6. **Refusals.** A name that the type does not have is `E-OBJ-5`, which names the type and the member: “a `Float` has no member `size`”, “`Int8` has no member `nan`”. Parentheses on a property or a constant are `FN064`: “`length` is not a method: write it without parentheses”. A method read without parentheses is `E-LEVEL-1`: “`round` is a method: call it, like `round()` (a method used as a value comes at language level 2)”. An argument given to a method is `FN025`. `clamp()` and `toString()` on a float, `abs()` and `clamp()` on an integer, and `Integer.round`, `Integer.floor`, `Integer.ceil`, `Integer.truncate`, `Integer.parse` (a conversion that can fail, row 16 of the level) keep `E-LEVEL-1` with their own message. The arguments of a refused method are still checked.
+
+**Decided while building it.** The receiver of a method is checked before its arguments, and an object, an enumeration or a tagged receiver is refused after it is checked. A `Float32` constant printed by the console or a template goes into a local of its type in the [lowering](lowering.md#3-expressions), since its type chooses its printed form. A constant in the bound of a written type (`Integer<min = -Integer.jsMaxSafeInteger>`) stays refused with the generic types.
 
 ## 6. Facts and contracts
 

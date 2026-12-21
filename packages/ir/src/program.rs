@@ -659,6 +659,30 @@ pub enum UnaryOperator {
 	Not,
 	ToFloat,
 	ToText,
+	FloatFunction(FloatFunction),
+}
+
+/// A function of one float. Each result is exact or correctly rounded, so every engine gives the
+/// same bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FloatFunction {
+	Floor,
+	Ceiling,
+	Truncate,
+	/// To the nearest integer, a half away from zero.
+	Round,
+	SquareRoot,
+	Absolute,
+	IsNan,
+	IsFinite,
+}
+
+impl FloatFunction {
+	/// Whether the function tests its operand and gives a Boolean, rather than a float of the
+	/// operand's type.
+	pub fn is_test(self) -> bool {
+		matches!(self, Self::IsNan | Self::IsFinite)
+	}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -1,0 +1,7 @@
+file "test.fa"
+entry main
+
+function main(): Void {
+	local count: Int53 = 2
+	local result: Float64 = floor(count)
+}

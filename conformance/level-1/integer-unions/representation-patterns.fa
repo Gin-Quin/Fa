@@ -39,3 +39,6 @@ function named = (n: Many): String => when n is {
 }
 console.log(named(0), named(3), named(4), named(Int64(0)), named(Int64(4)))
 -- prints: small wide large wide wide
+function bounded = (n: Many): Int32<max = 7> => if n is Int32<max = 7> { n } else { 0 }
+console.log(bounded(0), bounded(7), bounded(8), bounded(Int64(7)))
+-- prints: 0 7 0 0

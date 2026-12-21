@@ -92,6 +92,9 @@ pub enum Condition {
 	Not(Box<Condition>),
 	And(Box<Condition>, Box<Condition>),
 	Or(Box<Condition>, Box<Condition>),
+	/// The test covers every remaining value at these positions. A
+	/// negative answer excludes them. A positive one retains the test.
+	Covers(Box<Condition>, Box<Condition>),
 }
 
 /// Whether a bound or a condition holds.
@@ -114,13 +117,39 @@ impl Bound {
 }
 
 impl Condition {
+	/// A balanced test of alternative positions keeps the recursion
+	/// depth logarithmic in the number of members of a union.
+	pub fn any(tests: &[Condition]) -> Self {
+		match tests {
+			[] => Self::holds(Side::within(Interval::exact(0))),
+			[only] => only.clone(),
+			_ => {
+				let (first, last) = tests.split_at(tests.len() / 2);
+				Self::Or(Box::new(Self::any(first)), Box::new(Self::any(last)))
+			}
+		}
+	}
+
+	pub fn covers(self, positions: &[Condition]) -> Self {
+		if positions.is_empty() {
+			return self;
+		}
+		let covered = Self::any(positions);
+		if self == covered {
+			return self;
+		}
+		Self::Covers(Box::new(self), Box::new(covered))
+	}
+
 	/// How many tests and combinations the condition holds, those of the predicates that it
 	/// calls included: never less than the depth that the facts walk.
 	pub fn size(&self) -> usize {
 		match self {
 			Self::Bound(_) => 1,
 			Self::Not(condition) => 1 + condition.size(),
-			Self::And(left, right) | Self::Or(left, right) => 1 + left.size() + right.size(),
+			Self::And(left, right) | Self::Or(left, right) | Self::Covers(left, right) => {
+				1 + left.size() + right.size()
+			}
 		}
 	}
 
@@ -139,6 +168,7 @@ impl Condition {
 			Self::Not(condition) => Self::Not(replace(condition)),
 			Self::And(left, right) => Self::And(replace(left), replace(right)),
 			Self::Or(left, right) => Self::Or(replace(left), replace(right)),
+			Self::Covers(test, positions) => Self::Covers(replace(test), replace(positions)),
 		}
 	}
 
@@ -341,6 +371,7 @@ impl Facts {
 			Condition::Not(condition) => Condition::Not(key(condition)?),
 			Condition::And(left, right) => Condition::And(key(left)?, key(right)?),
 			Condition::Or(left, right) => Condition::Or(key(left)?, key(right)?),
+			Condition::Covers(test, positions) => Condition::Covers(key(test)?, key(positions)?),
 		})
 	}
 
@@ -739,6 +770,10 @@ impl Facts {
 			Condition::Not(condition) => {
 				let (when_true, when_false) = self.outcomes(condition);
 				(when_false, when_true)
+			}
+			Condition::Covers(test, positions) => {
+				let (when_true, when_false) = self.outcomes(test);
+				(when_true, when_false.outcomes(positions).1)
 			}
 			// the right side runs when the left side is true; either side may make it false, and
 			// that join remembers the test

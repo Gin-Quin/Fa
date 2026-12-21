@@ -10,7 +10,6 @@ use crate::checked::{
 	ComparisonOperator, ExpressionKind, IntegerType, Kind, LocalId, TaggedId, Type,
 };
 use crate::codes;
-use crate::facts::Condition;
 use crate::integer_set::IntegerSet;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind};
@@ -546,15 +545,17 @@ impl<'tree> Checker<'tree> {
 			.and_then(|local| local.value_type)
 			&& let Some(side) = body.facts.read(patterns.local)
 		{
+			let mut covered = Vec::new();
 			for item in &mut patterns.alternatives {
 				if let Remaining::Integers(values) = &item.remaining
 					&& values.is_empty()
 				{
 					item.remaining = Remaining::Empty;
-					let holds = side.at_position(self.position(union, item.value_type));
-					test.condition =
-						Some(Condition::Or(Box::new(holds), Box::new(test.condition())));
+					covered.push(side.at_position(self.position(union, item.value_type)));
 				}
+			}
+			if !covered.is_empty() {
+				test.condition = Some(test.condition().covers(&covered));
 			}
 		}
 	}

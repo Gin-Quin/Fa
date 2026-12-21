@@ -33,3 +33,12 @@ function selection = (value: Level): Integer => {
 function narrow = (value: Level | String): Integer<min = 2, max = 24> => if value is 2..25 { value } else { 10 }
 console.log(selection(4), selection(21), narrow(0), narrow(9), narrow(20), narrow(25), narrow("x"))
 -- prints: 4 21 10 9 20 10 10
+type FirstPart = Integer<max = 23>
+function firstPart = (n: Level): FirstPart => {
+	let fits = n is FirstPart
+	if fits { n } else { 23 }
+}
+function remainder = (n: Level): Integer<min = 24, max = 29> => if n is FirstPart { 24 } else { n }
+function portion = (n: Level | String): FirstPart => if n is 0..=23 { n } else { 23 }
+console.log(firstPart(8), firstPart(21), firstPart(28), remainder(28), portion(22), portion("a"))
+-- prints: 8 21 23 28 22 23

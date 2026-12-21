@@ -182,12 +182,14 @@ impl Value {
 		let Type::Union(union) = self.value_type() else {
 			return Condition::holds(Side::within(Interval::exact(1)));
 		};
-		any(&checker
-			.types
-			.integers(self.value_type())
-			.filter(|n| wide.is_none_or(|wide| n.base.is_wide() == wide))
-			.map(|n| self.holds(checker, union, Type::Integer(n)))
-			.collect::<Vec<_>>())
+		Condition::any(
+			&checker
+				.types
+				.integers(self.value_type())
+				.filter(|n| wide.is_none_or(|wide| n.base.is_wide() == wide))
+				.map(|n| self.holds(checker, union, Type::Integer(n)))
+				.collect::<Vec<_>>(),
+		)
 	}
 
 	/// A range may cover every value of one alternative, some of another,
@@ -202,35 +204,24 @@ impl Value {
 		let Type::Union(union) = self.value_type() else {
 			return bounds;
 		};
-		let tests = checker
-			.types
-			.integers(self.value_type())
-			.filter(|n| wide.is_none_or(|wide| n.base.is_wide() == wide))
-			.filter_map(|integer| {
-				let whole = Interval::of(integer);
-				if range.is_disjoint(whole) {
-					return None;
-				}
-				let member = self.holds(checker, union, Type::Integer(integer));
-				Some(if range.contains(whole) {
-					member
-				} else {
-					Condition::And(Box::new(member), Box::new(bounds.clone()))
-				})
-			})
-			.collect::<Vec<_>>();
-		any(&tests)
-	}
-}
-
-fn any(tests: &[Condition]) -> Condition {
-	match tests {
-		[] => Condition::holds(Side::within(Interval::exact(0))),
-		[only] => only.clone(),
-		_ => {
-			let (first, last) = tests.split_at(tests.len() / 2);
-			Condition::Or(Box::new(any(first)), Box::new(any(last)))
+		let mut possible = Vec::new();
+		let mut covered = Vec::new();
+		for integer in checker.types.integers(self.value_type()) {
+			let whole = Interval::of(integer);
+			if wide.is_some_and(|wide| integer.base.is_wide() != wide) || range.is_disjoint(whole) {
+				continue;
+			}
+			let member = self.holds(checker, union, Type::Integer(integer));
+			if range.contains(whole) {
+				covered.push(member.clone());
+			}
+			possible.push(member);
 		}
+		let positions = Condition::any(&possible);
+		if possible.len() == covered.len() {
+			return positions;
+		}
+		Condition::And(Box::new(positions), Box::new(bounds)).covers(&covered)
 	}
 }
 

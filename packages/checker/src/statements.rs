@@ -517,6 +517,7 @@ fn repeat<'tree>(
 			"the last walk of a loop reads what its last rehearsal read"
 		);
 		checker.loops.found.clear();
+		checker.loops.results.clear();
 	}
 	result
 }
@@ -701,7 +702,14 @@ fn loop_pass<'tree>(
 		return Some((condition, empty, None));
 	}
 	// A jump in the condition belongs to the enclosing loop.
-	let enclosing = body.jumps.replace(Jumps::new(repetition.break_value()));
+	let destination = checker
+		.loops
+		.results
+		.remove(&loop_body)
+		.filter(|_| checker.loops.rehearsing != Some(Rehearsal::Loop));
+	let enclosing = body
+		.jumps
+		.replace(Jumps::new(repetition.break_value(), destination));
 	let block = block(checker, body, loop_body, Wants::Discard);
 	let jumps = std::mem::replace(&mut body.jumps, enclosing)?;
 	body.rejoin(jumps.continues);
@@ -710,6 +718,12 @@ fn loop_pass<'tree>(
 	body.rejoin(jumps.breaks);
 	let found = checker.loops.found.get_mut(&loop_body)?;
 	checker.loops.changed |= found.update(&start, &back);
+	if checker.loops.rehearsing == Some(Rehearsal::Loop)
+		&& let Some(value) = jumps.value
+		&& checker.types.has_object_choice(value.value_type())
+	{
+		checker.loops.results.insert(loop_body, value.value_type());
+	}
 	Some((condition, block?, jumps.value))
 }
 
@@ -1239,7 +1253,11 @@ fn break_statement<'tree>(
 				Some(joined) => checker.join(joined, way, wants)?,
 				None => way,
 			});
-			Some(value)
+			Some(if let Some(dest) = jumps.destination {
+				checker.record_store(body, value, dest)?
+			} else {
+				value
+			})
 		}
 		(None, BreakValue::Given(_)) => {
 			checker.error(

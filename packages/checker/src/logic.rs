@@ -218,9 +218,15 @@ impl<'tree> Checker<'tree> {
 		let joined = self.join(left_way, Way::of_value(&right), wants)?;
 		let span = SourceSpan::new(left.span().start, right.span().end);
 		let effects = left.effects.then(right.effects.optional());
+		let result = joined.value_type();
+		let left_type = if self.types.changes_records(inner, result) {
+			self.optional(result)
+		} else {
+			left.value_type()
+		};
 		let kind = ExpressionKind::Fallback {
-			left: Box::new(left.expression),
-			right: Box::new(right.expression),
+			left: Box::new(self.joined_record(body, left.expression, left_type)?),
+			right: Box::new(self.joined_record(body, right.expression, result)?),
 		};
 		Some(Value::new(kind, joined.value_type(), span).with(joined.interval, effects))
 	}

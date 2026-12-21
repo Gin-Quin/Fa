@@ -294,7 +294,7 @@ impl<'tree> Checker<'tree> {
 					let subject = Value::new(ExpressionKind::Local(local), choice.member, span);
 					let data = checker.object_data(subject);
 					let value = checker.field_at(data, choice.object, choice.field, span);
-					let value = checker.object_alternative(value, result);
+					let value = checker.record_store(body, value, result)?;
 					result_value = Some(if let Some(other) = result_value {
 						let test = checker.alternative_test(body, local, choice.member, span)?;
 						Value::choice(test, value, other, result, span)

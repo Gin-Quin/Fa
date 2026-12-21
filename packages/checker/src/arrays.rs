@@ -131,6 +131,12 @@ impl<'tree> Checker<'tree> {
 		let item = expected
 			.or_else(|| joined?.value_type)
 			.unwrap_or(Type::Never);
+		if expected.is_none() {
+			values = values
+				.into_iter()
+				.map(|value| self.joined_record(body, value, item))
+				.collect::<Option<_>>()?;
+		}
 		let kind = ExpressionKind::Array(values);
 		let length = Interval::exact(items.len() as i128);
 		Some(

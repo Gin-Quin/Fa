@@ -141,6 +141,7 @@ impl<'tree> Checker<'tree> {
 				body.rejoin(ends);
 				let terminal = condition?.into_block();
 				return self.build_if(
+					body,
 					&links[..branches.len()],
 					branches,
 					Some(terminal),
@@ -171,13 +172,14 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		self.build_if(links, branches, else_branch, end, wants)
+		self.build_if(body, links, branches, else_branch, end, wants)
 	}
 
 	/// The `if` of a checked chain, built from its last link: the `if` of each link is the
 	/// `else` block of the link before.
 	fn build_if<Test>(
 		&mut self,
+		body: &mut Body<'tree>,
 		links: &[(usize, Test, usize)],
 		mut branches: Vec<Option<(Value, BlockValue)>>,
 		else_branch: Option<BlockValue>,
@@ -205,7 +207,7 @@ impl<'tree> Checker<'tree> {
 			if let Some(inner) = value.take() {
 				else_branch = Some(inner.into_block());
 			}
-			let (condition, then_branch) = branch?;
+			let (condition, mut then_branch) = branch?;
 			let (value_type, interval) = match (&else_branch, else_body) {
 				(Some(else_branch), Some(else_body)) => {
 					let then_way = Way::of_branch(&then_branch, self.span(then_body));
@@ -215,6 +217,10 @@ impl<'tree> Checker<'tree> {
 				}
 				_ => (Type::Void, None),
 			};
+			self.joined_block(body, &mut then_branch.block, value_type)?;
+			if let Some(other) = &mut else_branch {
+				self.joined_block(body, &mut other.block, value_type)?;
+			}
 			let else_effects = else_branch
 				.as_ref()
 				.map_or(Effects::NONE, |branch| branch.effects);

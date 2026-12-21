@@ -196,7 +196,7 @@ impl<'tree> Checker<'tree> {
 			errors: Type::Never,
 			failures: Box::default(),
 		};
-		let (first, errors, failures) = self.covered(body, cover, |checker, body| {
+		let (mut first, errors, failures) = self.covered(body, cover, |checker, body| {
 			statements::expression_block(checker, body, left, wants)
 		})?;
 		let Some(failures) = failures else {
@@ -214,12 +214,14 @@ impl<'tree> Checker<'tree> {
 		let success = std::mem::replace(&mut body.facts, failures);
 		let handled = self.handler(body, name, Some(errors), handler, wants);
 		body.facts.join(success);
-		let (error, second) = handled?;
+		let (error, mut second) = handled?;
 		let joined = self.join(
 			Way::of_branch(&first, self.span(left)),
 			Way::of_branch(&second, self.span(handler)),
 			wants,
 		)?;
+		self.joined_block(body, &mut first.block, joined.value_type())?;
+		self.joined_block(body, &mut second.block, joined.value_type())?;
 		let effects = first.effects.either(second.effects);
 		let kind = ExpressionKind::Catch {
 			body: first.block,

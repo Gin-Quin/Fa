@@ -1,0 +1,35 @@
+type Point = { x: Integer }
+type Label = { text: String }
+type Row = Point | Label
+
+function equal = (left: Row | String, right: Point | String) => left == right
+function different = (left: Point | String, right: Row | String) => left != right
+let point = Point { x = 1 }
+let label = Label { text = "one" }
+let rows: Array<Row> = [point]
+let points = [point]
+console.log(rows == points, points == rows, [label] != rows)
+console.log(equal(point, point), equal("s", "s"), equal(label, "s"))
+console.log(different(point, point), different("s", point), different("s", "s"))
+-- prints: true true true
+-- prints: true true false
+-- prints: false true false
+
+function includes = (data: Array<Row | String>, item: Point | String) => {
+	console.log(item is in data, data.includes(item), data.indexOf(item))
+}
+function search = (data: Array<Point | String>, item: Row | String) => {
+	console.log(item is in data, data.includes(item), data.indexOf(item))
+}
+includes([point, label, "s"], point)
+includes([point, label, "s"], "s")
+search([point, "s"], point)
+search([point, "s"], label)
+-- prints: true true 0
+-- prints: true true 2
+-- prints: true true 0
+-- prints: false false none
+
+let matrix: Array<Array<Row>> = [rows]
+console.log(points is in matrix, matrix.includes(points), matrix.indexOf(points))
+-- prints: true true 0

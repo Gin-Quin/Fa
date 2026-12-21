@@ -74,14 +74,17 @@ pub struct Jumps {
 	pub continues: Option<Facts>,
 	pub break_value: BreakValue,
 	pub value: Option<Way>,
+	/// The final rehearsal already established the result of the loop.
+	pub destination: Option<Type>,
 }
 
 impl Jumps {
-	pub fn new(break_value: BreakValue) -> Self {
+	pub fn new(break_value: BreakValue, destination: Option<Type>) -> Self {
 		Jumps {
 			breaks: None,
 			continues: None,
 			break_value,
+			destination,
 			value: None,
 		}
 	}
@@ -101,6 +104,8 @@ pub enum Rehearsal {
 pub struct LoopPass {
 	/// Indexed by the syntax node of the loop body.
 	pub found: HashMap<usize, LoopFacts>,
+	/// Record alternatives need a tag only if another break introduces a second shape.
+	pub results: HashMap<usize, Type>,
 	/// Whether the pass changed what the next one reads: loop facts changed or a result was inferred.
 	pub changed: bool,
 	pub rehearsing: Option<Rehearsal>,

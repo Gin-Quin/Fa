@@ -340,19 +340,6 @@ impl Builder<'_> {
 	}
 
 	fn write(&mut self, destination: Destination, value_type: Type, value: Value) -> Operand {
-		// Inferred joins have no expected type while each arm is checked.
-		// Wrap their object result only when the join actually needs a tag.
-		if let Type::Object(id) = value_type
-			&& let Destination::Assign(place) = &destination
-			&& self.object_tag(place, value_type).is_some()
-		{
-			let data = self.write(Destination::Operand, value_type, value);
-			self.emit(Statement::Assign {
-				place: place.clone(),
-				value: Value::Tag(id.ir_tag(), Some(data)),
-			});
-			return Operand::Place(place.clone());
-		}
 		if self.needs_temporary(&destination, value_type, &value) {
 			let result = self.write(Destination::Temporary, value_type, value);
 			return self.write(destination, value_type, Value::Use(result));

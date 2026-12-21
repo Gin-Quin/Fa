@@ -1,0 +1,39 @@
+type A = { x: Integer }
+type B = { y: Integer }
+
+function choose = (item: A | String, first: Boolean) =>
+	if first { item } else { B { y = 0 } }
+function together = (a: A, b: B) => [a, b]
+function either = (a: A?, b: B) => a ?? b
+function leave = (item: A | String, first: Boolean) => loop {
+	if first { break item }
+	break B { y = 2 }
+}
+type Failure = Errors { Missing }
+function fetch = (item: A | String, missing: Boolean): A | String throws Failure => {
+	if missing { throw Failure.Missing }
+	item
+}
+function read = (item: A | String, missing: Boolean) =>
+	fetch(item, missing) catch error => B { y = 3 }
+
+let a = A { x = 1 }
+let b = B { y = 2 }
+console.log(choose(a, true), choose("s", true), choose(a, false))
+console.log(together(a, b), either(a, b), either(none, b))
+console.log(leave(a, true), leave("s", true), leave(a, false))
+console.log(read(a, false), read("s", false), read(a, true))
+-- prints: { x = 1 } s { y = 0 }
+-- prints: [{ x = 1 }, { y = 2 }] { x = 1 } { y = 2 }
+-- prints: { x = 1 } s { y = 2 }
+-- prints: { x = 1 } s { y = 3 }
+
+function project = (v: A | B | String): A | String => {
+	if v is B { return "" }
+	v
+}
+function replace = (v: A | B | String, other: B) => if v is B { other } else { v }
+console.log(project(a), project("x"), project(b) == "")
+console.log(replace(a, b), replace("s", b), replace(B { y = 0 }, b))
+-- prints: { x = 1 } x true
+-- prints: { x = 1 } s { y = 2 }

@@ -159,6 +159,19 @@ impl<'tree> Checker<'tree> {
 				}
 			});
 		}
+		// Record alternatives and arrays of records compare in the same
+		// representation, just as on a store into the wider operand.
+		if operators.iter().all(|op| op.opposite_equality().is_some())
+			&& let Some(target) = values.iter().map(Value::value_type).find(|&target| {
+				values
+					.iter()
+					.all(|value| self.types.accepts(target, value.value_type()))
+			}) {
+			values = values
+				.into_iter()
+				.map(|value| self.record_store(body, value, target))
+				.collect::<Option<_>>()?;
+		}
 		self.compared(values, operators, span)
 	}
 

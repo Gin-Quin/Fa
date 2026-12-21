@@ -732,7 +732,7 @@ impl<'tree> Checker<'tree> {
 		if !self.check_object_choice(other, value.value_type(), value.span()) {
 			return None;
 		}
-		Some(self.object_alternative(value, other))
+		Some(value)
 	}
 
 	fn template(

@@ -5,7 +5,8 @@
 use crate::array_methods::Change;
 use crate::check::Checker;
 use crate::checked::{
-	ArrayId, Block, ExpressionKind, Field, ObjectId, ObjectPart, Range, Statement, Type, Types,
+	ArrayId, Block, Expression, ExpressionKind, Field, ObjectId, ObjectPart, Range, Statement,
+	Type, Types,
 };
 use crate::scopes::Body;
 use crate::values::{Effects, Value};
@@ -13,7 +14,7 @@ use crate::values::{Effects, Value};
 impl Types {
 	/// The common case is a plain structural store. Only a change of object
 	/// alternative requires rebuilding the containing value.
-	fn changes_records(&self, source: Type, target: Type) -> bool {
+	pub(crate) fn changes_records(&self, source: Type, target: Type) -> bool {
 		if source == target {
 			return false;
 		}
@@ -46,6 +47,33 @@ impl Types {
 }
 
 impl<'tree> Checker<'tree> {
+	/// In an inferred join the destination was unknown while the arm was
+	/// checked. Its effects and facts have already been collected.
+	pub fn joined_record(
+		&mut self,
+		body: &mut Body<'tree>,
+		expression: Expression,
+		target: Type,
+	) -> Option<Expression> {
+		if !self.types.changes_records(expression.value_type, target) {
+			return Some(expression);
+		}
+		let source = Value::new(expression.kind, expression.value_type, expression.span);
+		Some(self.record_store(body, source, target)?.expression)
+	}
+
+	pub fn joined_block(
+		&mut self,
+		body: &mut Body<'tree>,
+		block: &mut Block,
+		target: Type,
+	) -> Option<()> {
+		if let Some(result) = block.result.take() {
+			block.result = Some(Box::new(self.joined_record(body, *result, target)?));
+		}
+		Some(())
+	}
+
 	pub fn record_store(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -64,24 +92,36 @@ impl<'tree> Checker<'tree> {
 			return Some(value);
 		}
 		let span = value.span();
+		if !self.check_object_choice(target, source, span) {
+			return None;
+		}
 		self.nested(span, 1, |checker| match source {
 			Type::Union(union) => {
 				let members = checker.types.alternatives(union).to_vec();
 				checker.nested(span, members.len(), |checker| {
-					checker.held(body, value, span, |checker, body, local| {
-						let mut result = None;
-						for &member in members.iter().rev() {
-							let read = Value::new(ExpressionKind::Local(local), member, span);
-							let item = checker.record_store(body, read, target)?;
-							result = Some(if let Some(other) = result {
-								let test = checker.alternative_test(body, local, member, span)?;
-								Value::choice(test, item, other, target, span)
-							} else {
-								item
-							});
-						}
-						result
-					})
+					// Use the original local to unpack a narrowed record. Otherwise,
+					// read the source as it was in its arm before the facts joined.
+					checker.capture(
+						body,
+						value,
+						span,
+						!narrowed_object,
+						|checker, body, local| {
+							let mut result = None;
+							for &member in members.iter().rev() {
+								let read = Value::new(ExpressionKind::Local(local), member, span);
+								let item = checker.record_store(body, read, target)?;
+								result = Some(if let Some(other) = result {
+									let test =
+										checker.alternative_test(body, local, member, span)?;
+									Value::choice(test, item, other, target, span)
+								} else {
+									item
+								});
+							}
+							result
+						},
+					)
 				})
 			}
 			Type::Object(from) => {

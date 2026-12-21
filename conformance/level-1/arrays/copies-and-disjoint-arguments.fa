@@ -1,0 +1,9 @@
+mutable names = ["Ana", "Bao"]
+let first = names[0]
+names.push(first)
+console.log(names)
+-- prints: ["Ana", "Bao", "Ana"]
+mutable grid = [[1], [2]]
+try grid[0].push(grid[1][0])
+console.log(grid)
+-- prints: [[1, 2], [2]]

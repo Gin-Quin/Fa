@@ -1,0 +1,28 @@
+mutable numbers = [1, 2, 3]
+numbers.push(numbers[0]) -- error: EF030
+numbers.insert(0, numbers[-1]) -- error: EF030
+numbers.delete(numbers[0]) -- error: EF030
+numbers.take(numbers[0]) -- error: EF030
+let first = numbers[0]
+numbers.push(first)
+numbers.push(numbers[0] + 1)
+numbers.insert(numbers.length, 7)
+mutable users = { names = ["Ana"], other = ["Bao"] }
+try users.names.push(users.names[0]) -- error: EF030
+try users.names.push(users.other[0])
+mutable matrix = [[1], [2]]
+try matrix[0].push(matrix[0][0]) -- error: EF030
+try matrix[0].push(matrix[1][0])
+for row in matrix {
+	try row.push(row[0]) -- error: EF030
+}
+mutable bounded: InlineArray<Integer, 3> = [2]
+bounded.push(bounded[0]) -- error: EF030
+mutable growing: GrowingArray<Integer> = [5]
+growing.push(growing[0]) -- error: EF030
+for row in matrix {
+	try matrix[0].push(row[0]) -- error: EF030
+}
+mutable counts: Array<Integer<min = 0>> = [1]
+counts.reserve(counts[0]) -- error: EF030
+counts.reserve(counts.length)

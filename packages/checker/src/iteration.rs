@@ -317,6 +317,54 @@ impl<'tree> Checker<'tree> {
 			})
 	}
 
+	/// A computed argument is a value. A direct argument can still designate a
+	/// place in the receiver, including through a loop binding.
+	pub fn check_alias(
+		&mut self,
+		body: &Body,
+		receiver: &Expression,
+		argument: &Expression,
+		method: &str,
+	) -> Option<()> {
+		if let Some((other, path)) = body.read_place(argument)
+			&& let Some((root, changed)) = body.read_place(receiver)
+			&& other == root
+			&& overlaps(&changed, &path)
+		{
+			// A copy would not help if the loop itself forbids this call.
+			self.can_change(body, root, &changed, receiver.span)?;
+			self.error(
+				codes::ALIASED_ARGUMENT,
+				format!("`{method}` changes the collection containing this argument. Copy the argument to a local first"),
+				argument.span,
+			);
+			return None;
+		}
+		Some(())
+	}
+
+	fn can_change(
+		&mut self,
+		body: &Body,
+		root: LocalId,
+		path: &[PathStep],
+		span: SourceSpan,
+	) -> Option<()> {
+		if body.iterations.iter().any(|iteration| {
+			root == iteration.root
+				&& path.len() <= iteration.path.len()
+				&& overlaps(path, &iteration.path)
+		}) {
+			self.error(
+				codes::ITERATION_WRITE,
+				"Cannot change the structure of an array while iterating over it",
+				span,
+			);
+			return None;
+		}
+		Some(())
+	}
+
 	/// A structural write cannot replace the array or an ancestor. Replacing
 	/// an item by index can change a loop binding that names the same item.
 	pub fn check_write(
@@ -327,19 +375,11 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<()> {
 		let (root, path) = body.expand_path(local, path);
+		self.can_change(body, root, &path, span)?;
 		for iteration in &body.iterations {
-			if root != iteration.root || !overlaps(&path, &iteration.path) {
-				continue;
-			}
-			if path.len() <= iteration.path.len() {
-				self.error(
-					codes::ITERATION_WRITE,
-					"Cannot change the structure of an array while iterating over it",
-					span,
-				);
-				return None;
-			}
-			if path.len() == iteration.path.len() + 1
+			if root == iteration.root
+				&& path.len() == iteration.path.len() + 1
+				&& overlaps(&path, &iteration.path)
 				&& let Some(item) = iteration.item
 				&& item != local
 				&& let Some(range) = body
@@ -392,6 +432,12 @@ impl Body<'_> {
 		})
 	}
 
+	fn read_place(&self, expression: &Expression) -> Option<(LocalId, FieldPath)> {
+		let mut path = Vec::new();
+		let root = place(expression, Some(&mut path))?;
+		Some(self.expand_path(root, &path))
+	}
+
 	/// Paths of nested loop bindings are relative to the original array.
 	fn expand_path(&self, local: LocalId, path: &[PathStep]) -> (LocalId, FieldPath) {
 		let Some(iteration) = self.iterations.iter().find(|it| it.item == Some(local)) else {
@@ -420,13 +466,39 @@ impl Body<'_> {
 }
 
 pub fn place_root(value: &Expression) -> Option<LocalId> {
-	match &value.kind {
-		ExpressionKind::Local(local) => Some(*local),
-		ExpressionKind::Index { array, .. } => place_root(array),
-		ExpressionKind::Field { object, .. } | ExpressionKind::SharedField { object, .. } => {
-			place_root(object)
-		}
-		_ => None,
+	place(value, None)
+}
+
+/// Inspect a place without binding or re-evaluating its indices.
+fn place(mut value: &Expression, mut path: Option<&mut FieldPath>) -> Option<LocalId> {
+	loop {
+		value = match &value.kind {
+			ExpressionKind::Local(local) => {
+				if let Some(path) = path {
+					path.reverse();
+				}
+				return Some(*local);
+			}
+			ExpressionKind::Index { array, index, .. } => {
+				if let Some(path) = &mut path {
+					path.push(PathStep::Index(array.value_type, index.clone()));
+				}
+				array
+			}
+			ExpressionKind::Field { object, field } => {
+				if let Some(path) = &mut path {
+					path.push(PathStep::Field(object.value_type, *field));
+				}
+				object
+			}
+			ExpressionKind::SharedField { object, field } => {
+				if let Some(path) = &mut path {
+					path.push(PathStep::Shared(field.clone()));
+				}
+				object
+			}
+			_ => return None,
+		};
 	}
 }
 

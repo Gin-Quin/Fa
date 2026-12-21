@@ -1,0 +1,3 @@
+mutable names = ["Ana", "Bao"]
+names.push(names[0]) -- error: EF030
+names.insert(1, names[-1]) -- error: EF030

@@ -223,6 +223,8 @@ pub const READONLY_FIELD: &str = "E-OBJ-10";
 pub const COMPUTED_PROPERTY: &str = "E-OBJ-11";
 /// A mutating method needs a mutable receiver.
 pub const MUTABLE_RECEIVER: &str = "EFF007";
+/// An argument is a place inside the collection that the call changes.
+pub const ALIASED_ARGUMENT: &str = "EF030";
 /// A later argument invalidates the receiver during a call.
 pub const CONFLICTING_CHANGE: &str = "EFF001";
 /// A right side of `.=` that is not an object literal written in place: a spread.

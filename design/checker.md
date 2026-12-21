@@ -238,6 +238,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-WHEN-7` | A `when` without a subject. | Parser |
 | `E-WHEN-8` | An `else` before another branch. | Documented |
 | `EF020` | A type after `throws` that is not errors only. | Documented |
+| `EF030` | A place passed as an argument overlaps the collection a method changes. | Documented |
 | `EFF001` | Overlapping accesses would invalidate a place during an operation. | Level 1 |
 | `EFF007` | A mutating method needs a writable receiver. | Level 1 |
 | `EFF020` | A function with an inferred result (expression body, no written result), or with inferred errors that are not none (expression body, no `throws`), that calls itself, directly or through other functions, at its name. | Documented |
@@ -1355,7 +1356,7 @@ An oversized literal or a push to a certainly full array gives `CL062`. A succes
 
 The [language](../documentation/collections/arrays.md#common-methods) requires a stable sort. Integers compare exactly across the two storage kinds. Strings follow UTF-16 code unit order. Signed zeros are equivalent. The language leaves the position of NaN unspecified. The two engines place all NaNs last and keep their input order, so the remaining items are ordered regardless of where a NaN appeared.
 
-**[Structural changes](../packages/checker/src/array_methods.rs).** A mutating method takes a writable place. The checker holds its indices before the arguments, including each successful bounds check. An insertion accepts the end position. Other indexed methods require an existing item. An argument that changes the receiving collection or an ancestor gives `EFF001`. The same path comparison protects each indexed write during evaluation of its value. Disjoint fields and distinct constant indices can still change.
+**[Structural changes](../packages/checker/src/array_methods.rs).** A mutating method takes a writable place. The checker holds its indices before the arguments, including each successful bounds check. An insertion accepts the end position. Other indexed methods require an existing item. A [direct argument](../conformance/level-1/arrays/argument-inside-receiver.fa) inside the receiver gives `EF030`. Copy the item into a local first. An argument that changes the receiving collection or an ancestor gives `EFF001`. The same path comparison protects each indexed write during evaluation of its value. Disjoint fields and distinct constant indices can still change.
 
 On success, `push` and `insert` add one to the length, `delete` and `take` subtract one, and `clear` resets it to zero. A `pop` of a possibly empty array returns an optional and keeps zero as a possible length. A failing check leaves the array untouched. The active engines read `capacity` as `length`, but a capacity gives no proof of an initialized item. On arrays and strings, `reserve` checks and evaluates a nonnegative argument once and preserves the length.
 

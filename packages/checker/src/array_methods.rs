@@ -334,7 +334,8 @@ impl<'tree> Checker<'tree> {
 		let result = if method == Change::Reserve {
 			let mut size = self.integer();
 			size.minimum = Integer::ZERO;
-			let hint = self.value(body, arguments[0], Wants::Type(Type::Integer(size)))?;
+			let hint =
+				self.array_argument(body, &array, name, arguments[0], Type::Integer(size))?;
 			// The active engines ignore a storage hint but always evaluate its argument.
 			effects = effects.then(hint.effects);
 			statements.push(Statement::Expression(hint.expression));
@@ -386,6 +387,20 @@ impl<'tree> Checker<'tree> {
 		Some(block.into_value(span))
 	}
 
+	/// Check the place before converting an index or checking the receiving capacity.
+	fn array_argument(
+		&mut self,
+		body: &mut Body<'tree>,
+		array: &Value,
+		name: &str,
+		index: usize,
+		expected: Type,
+	) -> Option<Value> {
+		let argument = self.value(body, index, Wants::Type(expected))?;
+		self.check_alias(body, &array.expression, &argument.expression, name)?;
+		Some(argument)
+	}
+
 	fn array_call(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -399,10 +414,12 @@ impl<'tree> Checker<'tree> {
 		let item = self.types.item_type(id);
 		let mut args = Vec::new();
 		if matches!(method, Change::Insert | Change::Delete | Change::Take) {
-			let index = self.value(
+			let index = self.array_argument(
 				body,
+				&array,
+				name,
 				arguments[0],
-				Wants::Type(Type::Integer(self.integer())),
+				Type::Integer(self.integer()),
 			)?;
 			if !index.effects.completes {
 				return Some(index.after(array).at(span));
@@ -413,7 +430,7 @@ impl<'tree> Checker<'tree> {
 			args.push(position);
 		}
 		if matches!(method, Change::Push | Change::Insert) {
-			let value = self.value(body, *arguments.last()?, Wants::Type(item))?;
+			let value = self.array_argument(body, &array, name, *arguments.last()?, item)?;
 			if value.effects.completes
 				&& let Some(capacity) = id.capacity()
 			{

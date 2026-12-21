@@ -1,0 +1,30 @@
+type A = { x: Integer }
+type B = { y: Integer }
+type Row = A | B
+type Input = A | String
+type Output = Row | String
+let a = A { x = 1 }
+let b = B { y = 2 }
+
+function widen = (r: Input): Output => r
+function narrow = (r: Output): Input => {
+	if r is B { return "other" }
+	r
+}
+function maybe = (r: A?): Row? => r
+console.log(widen(a), widen("input"), narrow(a), narrow(b), narrow("output"))
+-- prints: { x = 1 } input { x = 1 } other output
+console.log(maybe(a), maybe(none))
+-- prints: { x = 1 } none
+
+function equal = (r: Row, other: A) => r == other
+console.log(equal(a, a), equal(b, a))
+-- prints: true false
+
+let list: Array<A> = [a]
+let rows: Array<Row> = list
+type Holder = { row: Row }
+let plain = { row = a }
+let holder: Holder = plain
+console.log(rows, holder.row)
+-- prints: [{ x = 1 }] { x = 1 }

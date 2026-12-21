@@ -34,6 +34,7 @@ mod number_parsing;
 mod object_unions;
 mod objects;
 mod ranges;
+mod record_stores;
 mod scopes;
 mod slices;
 mod statements;

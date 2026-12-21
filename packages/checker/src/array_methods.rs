@@ -62,7 +62,7 @@ impl Change {
 		}
 	}
 
-	fn call(self, arguments: Vec<Value>, result: Type, span: SourceSpan) -> Value {
+	pub fn call(self, arguments: Vec<Value>, result: Type, span: SourceSpan) -> Value {
 		let mut effects = Effects::NONE;
 		let arguments = arguments
 			.into_iter()

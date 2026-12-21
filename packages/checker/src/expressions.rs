@@ -225,10 +225,11 @@ impl<'tree> Checker<'tree> {
 			value = Value::new(ExpressionKind::Do(block.block), target, span)
 				.with(block.interval, effects);
 		}
-		if let Wants::Type(expected) = wants.value() {
-			value = self.object_alternative(value, expected);
-		}
-		Some(value)
+		let target = match wants.value() {
+			Wants::Type(expected) if !is_void => expected,
+			_ => value.value_type(),
+		};
+		self.record_store(body, value, target)
 	}
 
 	/// An already checked value. An integer can fit by its interval or compare
@@ -709,7 +710,11 @@ impl<'tree> Checker<'tree> {
 			}
 			_ => Some(value),
 		}?;
-		Some(self.tagged_literal(adapted, other))
+		let value = self.tagged_literal(adapted, other);
+		if !self.check_object_choice(other, value.value_type(), value.span()) {
+			return None;
+		}
+		Some(self.object_alternative(value, other))
 	}
 
 	fn template(

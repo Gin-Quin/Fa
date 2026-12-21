@@ -15,6 +15,14 @@ use crate::scopes::Body;
 use crate::syntax::{self, Member, View};
 use crate::values::{Value, Wants};
 
+fn literal_type(item: Type) -> bool {
+	match item {
+		Type::Integer(integer) => integer.minimum == integer.maximum,
+		Type::Literal(_) => true,
+		_ => false,
+	}
+}
+
 impl Types {
 	pub fn object_alternatives(&self, value_type: Type) -> impl Iterator<Item = ObjectId> + '_ {
 		let items = match value_type {
@@ -47,10 +55,10 @@ impl Types {
 			};
 			let left = self.members(&field.value_type);
 			let right = self.members(&other.value_type);
-			left.iter()
-				.chain(right)
-				.all(|item| matches!(item, Type::Literal(_)))
-				&& left.iter().all(|item| !right.contains(item))
+			left.iter().chain(right).all(|&item| literal_type(item))
+				&& left
+					.iter()
+					.all(|&item| !self.accepts(other.value_type, item))
 		})
 	}
 }
@@ -77,20 +85,22 @@ impl<'tree> Checker<'tree> {
 				let Some((_, field)) = Field::find(fields, self.text(name)) else {
 					return false;
 				};
-				if let Some(index) = value
-					&& let View::String(text) = syntax::view(self.tree, index)
-				{
-					return self
-						.types
-						.members(&field.value_type)
-						.iter()
-						.any(|&item| match item {
-							Type::Literal(literal) => self.types.literal(literal) == text,
-							Type::String => true,
-							_ => false,
-						});
+				let Some(index) = value else { return true };
+				let items = self.types.members(&field.value_type);
+				match syntax::view(self.tree, index) {
+					View::String(text) => items.iter().any(|&item| match item {
+						Type::Literal(literal) => self.types.literal(literal) == text,
+						Type::String => true,
+						_ => false,
+					}),
+					View::Integer(literal) if items.iter().copied().all(literal_type) => {
+						let number = crate::expressions::signed(literal);
+						items.iter().any(
+							|item| matches!(item, Type::Integer(integer) if integer.minimum == number),
+						)
+					}
+					_ => true,
 				}
-				true
 			})
 		});
 		let only = possible.next()?;
@@ -248,34 +258,31 @@ impl<'tree> Checker<'tree> {
 			.iter()
 			.map(|choice| choice.value_type(&self.types))
 			.collect();
-		let literals = field_types.iter().all(|value_type| {
-			self.types
-				.members(value_type)
-				.iter()
-				.all(|item| matches!(item, Type::Literal(_)))
-		});
+
 		let result = self.union(field_types, UnionSource::Join, span)?;
 		let untagged = field
 			.choices
 			.iter()
 			.filter(|choice| matches!(choice.member, Type::Object(_)))
 			.count();
-		if untagged != 1 && (field.has_one_type(&self.types) || literals) {
-			let source = object
-				.narrowed_from
-				.as_deref()
-				.copied()
-				.unwrap_or((union, object.side()));
-			let discriminant = (literals
-				&& matches!(result, Type::Union(_))
-				&& source.1.origin.is_some())
-			.then(|| {
-				Box::new(Discriminant {
-					field: field.clone(),
-					union: source.0,
-					side: source.1,
-				})
-			});
+		let members = self.types.members(&result);
+		let strings = members.iter().all(|item| matches!(item, Type::Literal(_)));
+		let source = object
+			.narrowed_from
+			.as_deref()
+			.copied()
+			.unwrap_or((union, object.side()));
+		let discriminant = (members.iter().copied().all(literal_type)
+			&& matches!(result, Type::Union(_))
+			&& source.1.origin.is_some())
+		.then(|| {
+			Box::new(Discriminant {
+				field: field.clone(),
+				union: source.0,
+				side: source.1,
+			})
+		});
+		if untagged != 1 && (field.has_one_type(&self.types) || strings) {
 			let kind = ExpressionKind::SharedField {
 				object: Box::new(object.expression),
 				field,
@@ -287,7 +294,7 @@ impl<'tree> Checker<'tree> {
 
 		// Different field types require a store into the join on each path.
 		// Evaluate the receiver once, even when it came from a call.
-		self.nested(span, field.choices.len(), |checker| {
+		let mut value = self.nested(span, field.choices.len(), |checker| {
 			checker.held(body, object, span, |checker, body, local| {
 				let mut result_value = None;
 				for choice in field.choices.iter().rev() {
@@ -304,6 +311,8 @@ impl<'tree> Checker<'tree> {
 				}
 				result_value
 			})
-		})
+		})?;
+		value.discriminant = discriminant;
+		Some(value)
 	}
 }

@@ -1,0 +1,31 @@
+type Debit = { kind: -1, value: Integer }
+type Credit = { kind: 1, value: String }
+type Entry = Debit | Credit
+
+function describe = (entry: Entry): String => {
+	if entry.kind == -1 { return "debit {entry.value + 1}" }
+	"credit " + entry.value
+}
+function size = (entry: Entry): Integer => when entry.kind is {
+	-1 => entry.value
+	1 => entry.value.length
+}
+function saved = (entry: Entry): Integer => {
+	let key = entry.kind
+	if key != 1 { return entry.value }
+	entry.value.length
+}
+let debit: Entry = { kind = -1, value = 5 }
+let credit: Entry = { kind = 1, value = "paid" }
+console.log(describe(debit), describe(credit))
+console.log(size(debit), size(credit), saved(debit), saved(credit))
+-- prints: debit 6 credit paid
+-- prints: 5 4 5 4
+
+type Item = { kind: 0, name: String } | { kind: "none", name: String }
+function label = (item: Item) => when item.kind is {
+	0 => item.name
+	"none" => "no {item.name}"
+}
+console.log(label({ kind = 0, name = "alias" }), label({ kind = "none", name = "match" }))
+-- prints: alias no match

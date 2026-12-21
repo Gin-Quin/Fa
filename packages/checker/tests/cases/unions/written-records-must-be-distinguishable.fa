@@ -10,3 +10,8 @@ let point: Point | Point = { x = 1 }
 let same: { x: Integer } | { x: Integer } = point
 let pair: Tuple<Integer, String> | Tuple<Integer, String> = (1, "one")
 console.log(same.x, pair[0])
+
+type Reading = { kind: 1 | 2, value: Integer }
+type Flag = { kind: 2 | 3, value: Boolean }
+type Overlap = Reading | Flag -- error: TY040
+type Distinct = Reading | { kind: 3, value: Boolean }

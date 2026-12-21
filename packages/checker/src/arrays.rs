@@ -85,6 +85,10 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		span: SourceSpan,
 	) -> Option<Value> {
+		if crate::syntax::range(self.tree, index).is_some() {
+			self.later(crate::syntax::later("an array slice", 1), span);
+			return None;
+		}
 		body.iterated_length(&mut array);
 		let wants = Wants::Type(Type::Integer(self.integer()));
 		let index = self.operand(body, index, wants)?;

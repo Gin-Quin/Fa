@@ -523,6 +523,21 @@ impl<'tree> Checker<'tree> {
 			{
 				patterns.exclude(span)
 			}
+			Pattern::Type
+				if let syntax::View::Name(name) = syntax::view(self.tree, index)
+					&& let Some(local) = body.lookup(self.text(name))
+					&& body
+						.local(local)?
+						.value_type
+						.is_some_and(|value_type| self.is_range(value_type)) =>
+			{
+				self.error(
+					codes::STORED_PATTERN,
+					"A stored range is a value: test it with `is in`",
+					span,
+				);
+				None
+			}
 			Pattern::Type => {
 				let expected = self.written_type(index, false)?;
 				if let Type::Tagged(id) = expected

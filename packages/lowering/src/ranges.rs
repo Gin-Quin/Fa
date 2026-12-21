@@ -1,0 +1,226 @@
+//! Stored ranges have optional endpoints. A loop and a membership test
+//! share the comparison with the end, including the case of equality.
+
+use fa_checker::checked::{self, Expression, IntegerBase, Type};
+use fa_ir::{BinaryOperator, Constant, Label, Operand, Overflow, Place, Statement, Value};
+
+use super::{Builder, Counter, Destination, Enclosing, binary, order};
+
+#[derive(Clone)]
+pub(super) enum Limit {
+	Open,
+	Bound { end: Operand, inclusive: bool },
+	Stored(Place),
+}
+
+fn field(range: &Place, index: usize) -> Operand {
+	let mut place = range.clone();
+	place.push_field(index);
+	Operand::Place(place)
+}
+
+impl Builder<'_> {
+	fn integer(&self) -> Type {
+		Type::Integer(IntegerBase::Integer.whole(self.context.target))
+	}
+
+	fn range_place(&mut self, range: &Expression) -> Place {
+		let Operand::Place(place) = self.expression(range, Destination::Temporary) else {
+			unreachable!("a stored range is a record")
+		};
+		place
+	}
+
+	fn compare(&mut self, operator: BinaryOperator, left: Operand, right: Operand) -> Operand {
+		self.write(
+			Destination::Temporary,
+			Type::Boolean,
+			binary(operator, left, right),
+		)
+	}
+
+	/// A range with no bounds contains every integer.
+	fn starts_true(&mut self) -> Place {
+		let value = Value::Use(Operand::Constant(Constant::Boolean(true)));
+		let Operand::Place(result) = self.write(Destination::Temporary, Type::Boolean, value)
+		else {
+			unreachable!("a temporary is a place")
+		};
+		result
+	}
+
+	pub(super) fn in_range(&mut self, item: &Expression, range: &Expression) -> Value {
+		let item = self.before(item, [range]);
+		let range = self.range_place(range);
+		let start = field(&range, 0);
+		let present = self.compare(
+			BinaryOperator::NotEqual,
+			start.clone(),
+			Operand::Constant(Constant::None),
+		);
+		let result = self.starts_true();
+		self.when(present, |builder| {
+			let start = builder.write(Destination::Temporary, builder.integer(), Value::Use(start));
+			builder.emit(Statement::Assign {
+				place: result.clone(),
+				value: binary(BinaryOperator::GreaterOrEqual, item.clone(), start),
+			});
+		});
+		self.when(Operand::Place(result.clone()), |builder| {
+			builder.test_end(&range, item, result.clone());
+		});
+		Value::Use(Operand::Place(result))
+	}
+
+	/// The result starts true. An absent end leaves it unchanged.
+	fn test_end(&mut self, range: &Place, item: Operand, result: Place) {
+		let end = field(range, 1);
+		let present = self.compare(
+			BinaryOperator::NotEqual,
+			end.clone(),
+			Operand::Constant(Constant::None),
+		);
+		self.when(present, |builder| {
+			let end = builder.write(Destination::Temporary, builder.integer(), Value::Use(end));
+			builder.emit(Statement::Assign {
+				place: result.clone(),
+				value: binary(BinaryOperator::Less, item.clone(), end.clone()),
+			});
+			let equal = builder.compare(BinaryOperator::Equal, item, end);
+			builder.when(equal, |builder| {
+				builder.emit(Statement::Assign {
+					place: result,
+					value: Value::Use(field(range, 2)),
+				});
+			});
+		});
+	}
+
+	/// Read the source before entering the loop. A write to the original
+	/// range in the body cannot change the bounds or the end convention.
+	fn start_count(
+		&mut self,
+		local: checked::LocalId,
+		range: &checked::Range,
+		body: &checked::Block,
+	) -> Counter {
+		let destination = self.named(local);
+		let limit = match range {
+			checked::Range::Direct {
+				start,
+				end,
+				inclusive,
+				..
+			} => {
+				self.expression(start, destination);
+				match end {
+					Some(end) => Limit::Bound {
+						end: self.preserve(end, |local| order::block_writes(body, local)),
+						inclusive: *inclusive,
+					},
+					None => Limit::Open,
+				}
+			}
+			checked::Range::Stored(source) => {
+				let place = self.range_place(source);
+				let start = field(&place, 0);
+				let absent = self.compare(
+					BinaryOperator::Equal,
+					start.clone(),
+					Operand::Constant(Constant::None),
+				);
+				self.when(absent, |builder| {
+					builder.emit(Statement::Stop {
+						reason: "range has no start".to_string(),
+						location: builder.context.location(source.span),
+					})
+				});
+				self.write(destination, self.integer(), Value::Use(start));
+				Limit::Stored(place)
+			}
+		};
+		Counter {
+			local: self.binding(local).local,
+			limit,
+			span: range.span(),
+		}
+	}
+
+	/// A `while` on the counter, which the end of the body and each `continue` advance.
+	pub(super) fn for_range(
+		&mut self,
+		local: checked::LocalId,
+		range: &checked::Range,
+		body: &checked::Block,
+		body_completes: bool,
+	) {
+		let counter = self.start_count(local, range, body);
+		self.labeled_loop(|builder, label| {
+			builder.loop_test(label, &counter);
+			let enclosing = Enclosing {
+				label,
+				counter: Some(counter.clone()),
+				result: None,
+			};
+			builder.loop_body(enclosing, body);
+			if body_completes {
+				builder.advance(label, &counter);
+			}
+		});
+	}
+
+	fn loop_test(&mut self, label: Label, counter: &Counter) {
+		let current = Operand::Place(counter.local.into());
+		let test = match &counter.limit {
+			Limit::Open => return,
+			Limit::Bound { end, inclusive } => {
+				let within = if *inclusive {
+					BinaryOperator::LessOrEqual
+				} else {
+					BinaryOperator::Less
+				};
+				self.compare(within, current, end.clone())
+			}
+			Limit::Stored(range) => {
+				let result = self.starts_true();
+				self.test_end(range, current, result.clone());
+				Operand::Place(result)
+			}
+		};
+		self.leave_unless(label, test);
+	}
+
+	/// An end equal to the current value can only be an included end.
+	/// Leave before adding one, even at Integer.maxValue.
+	pub(super) fn advance(&mut self, label: Label, counter: &Counter) {
+		let current = Operand::Place(counter.local.into());
+		let end = match &counter.limit {
+			Limit::Bound {
+				end,
+				inclusive: true,
+			} => Some(end.clone()),
+			Limit::Stored(range) => Some(field(range, 1)),
+			_ => None,
+		};
+		if let Some(end) = end {
+			let last = self.compare(BinaryOperator::Equal, current.clone(), end);
+			self.when(last, |builder| builder.emit(Statement::Break(label)));
+		}
+		let overflow = match &counter.limit {
+			Limit::Bound { .. } => Overflow::Impossible,
+			Limit::Open | Limit::Stored(_) => Overflow::Stop {
+				type_name: "Integer".to_owned(),
+				location: self.context.location(counter.span),
+			},
+		};
+		self.emit(Statement::Assign {
+			place: counter.local.into(),
+			value: Value::Binary {
+				operator: BinaryOperator::Add,
+				left: current,
+				right: Operand::Constant(Constant::Integer(1.into())),
+				overflow,
+			},
+		});
+	}
+}

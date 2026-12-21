@@ -1,0 +1,57 @@
+file "range_values.fa"
+entry %entry
+
+function print(span: { start: Int53?, end: Int53?, includesEnd: Boolean }): Void {
+	local %0: { start: Int53?, end: Int53?, includesEnd: Boolean } = span
+	local %1: Boolean = equal(%0.start, none)
+	if %1 {
+		stop "range has no start" at 2:11
+	}
+	local i: Int53 = %0.start
+	loop @0 {
+		local %2: Boolean = true
+		local %3: Boolean = not_equal(%0.end, none)
+		if %3 {
+			local %4: Int53 = %0.end
+			%2 = less(i, %4)
+			local %5: Boolean = equal(i, %4)
+			if %5 {
+				%2 = %0.includesEnd
+			}
+		}
+		local %6: Boolean = not(%2)
+		if %6 {
+			break @0
+		}
+		call console.log(i)
+		local %7: Boolean = equal(i, %0.end)
+		if %7 {
+			break @0
+		}
+		i = add(i, 1) or stop "Integer" at 2:11
+	}
+}
+
+function %entry(): Void {
+	local interval: { start: Int53?, end: Int53?, includesEnd: Boolean } = record(1, 3, true)
+	call print(interval)
+	local %0: { start: Int53?, end: Int53?, includesEnd: Boolean } = interval
+	local %1: Boolean = not_equal(%0.start, none)
+	local %2: Boolean = true
+	if %1 {
+		local %3: Int53 = %0.start
+		%2 = greater_or_equal(3, %3)
+	}
+	if %2 {
+		local %4: Boolean = not_equal(%0.end, none)
+		if %4 {
+			local %5: Int53 = %0.end
+			%2 = less(3, %5)
+			local %6: Boolean = equal(3, %5)
+			if %6 {
+				%2 = %0.includesEnd
+			}
+		}
+	}
+	call console.log(%2)
+}

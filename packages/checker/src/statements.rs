@@ -390,8 +390,11 @@ fn finish_count(
 		block.block.statements.insert(0, binding);
 	}
 	// Like a `loop`, a range without an end completes only through a `break`.
-	let completes = counter.range.end.is_some() || block.effects.breaks;
-	let span = counter.range.span;
+	let completes = !matches!(
+		*counter.range,
+		crate::checked::Range::Direct { end: None, .. }
+	) || block.effects.breaks;
+	let span = counter.range.span();
 	let statement = Statement::For {
 		local: counter.local,
 		range: counter.range,
@@ -542,13 +545,16 @@ impl Repetition<'_> {
 					exit,
 				)
 			}
+			Self::For(counter) if matches!(*counter.range, crate::checked::Range::Stored(_)) => {
+				return Some((None, body.facts.clone()));
+			}
 			Self::For(Counter {
 				local,
 				range,
 				end: Some(end),
 				..
 			}) => {
-				let maximum = if range.inclusive { 0 } else { -1 };
+				let maximum = if range.inclusive() { 0 } else { -1 };
 				let test = Condition::at_most(body.facts.read(*local)?, *end, maximum);
 				let (enter, exit) = body.facts.outcomes(&test);
 				(None, enter, exit)
@@ -572,14 +578,18 @@ impl Repetition<'_> {
 		else {
 			return Some(());
 		};
-		if range.inclusive || end.is_none() {
+		if matches!(**range, crate::checked::Range::Stored(_)) {
+			// A stored range may finish after any round, including the first.
+			exit.join(facts.clone());
+		}
+		if range.inclusive() || end.is_none() {
 			let limit = end.unwrap_or_else(|| {
 				Side::within(Interval::exact(checker.target.integer_bounds().1))
 			});
 			let more = Condition::at_most(facts.read(*local)?, limit, -1);
 			let (back, last) = facts.outcomes(&more);
 			*facts = back;
-			if range.inclusive {
+			if range.inclusive() {
 				exit.join(last);
 			}
 		}
@@ -673,7 +683,7 @@ pub fn initialize(
 	// the interval comes from the value, with its own type, until a write replaces it; a written
 	// union type starts with an unknown position, as the declared value has that type
 	if let Some(place) = body.local(local).and_then(|state| state.value_type)
-		&& let Some(range) = Interval::of_type(place)
+		&& let Some(range) = checker.fact_range(place)
 	{
 		let side = match written {
 			Some(Type::Union(_)) => Side::within(range),
@@ -827,6 +837,7 @@ fn assign_value<'tree>(
 		body.facts.assign(local, side);
 	}
 	let value = value?;
+	checker.write_start(body, local, &path, value.value_type());
 	let effects = value.effects.then(AN_EFFECT);
 	Some((
 		Statement::Assign {
@@ -864,6 +875,7 @@ fn update<'tree>(
 				let mut path = place.path.clone();
 				path.push(step);
 				checker.check_write(body, place.local, &path, value.span())?;
+				checker.write_start(body, place.local, &path, value.value_type());
 				Some(path)
 			})
 			.collect();

@@ -1,0 +1,23 @@
+function contains = (span: Range, n: Integer): Boolean => n is in span
+let passing = 60..=100
+console.log(60 is in passing, 100 is in passing, 101 is not in passing)
+console.log(contains(.., 0), contains(..10, 10), contains(..=10, 10))
+console.log(contains(5.., 4), contains(5.., 5), contains(8..4, 5))
+console.log(3 is in 1..3) -- warning: W-RNG-1
+
+mutable number = 4
+console.log(number is in do {
+	number = 9
+	0..5
+})
+console.log(number)
+-- prints: true true true
+-- prints: true false true
+-- prints: false true false
+-- prints: false
+-- prints: true
+-- prints: 9
+
+let optional: Boolean? = 80 is in passing
+console.log(optional)
+-- prints: true

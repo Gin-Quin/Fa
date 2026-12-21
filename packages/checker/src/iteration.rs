@@ -45,6 +45,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let value = self.operand(body, source.iterable, Wants::Value)?;
 		match value.value_type() {
+			other if self.is_range(other) => self.stored_count(body, source, value),
 			Type::Array(id) => self.array_count(body, source, value, id),
 			Type::String | Type::Literal(_) => {
 				self.later(later("iteration over a string", 1), value.span());
@@ -61,20 +62,20 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	fn range_count(
+	fn range_binding(
 		&mut self,
-		body: &mut Body<'tree>,
 		source: &syntax::For,
-		range: syntax::Range,
-	) -> Option<Box<Count>> {
-		let Some(start) = range.start else {
+		has_start: bool,
+		span: SourceSpan,
+	) -> Option<()> {
+		if !has_start {
 			self.error(
 				codes::MISSING_START,
 				"This range has no start: a `for` counts up from its start",
-				range.span,
+				span,
 			);
 			return None;
-		};
+		}
 		if let Some(index) = source.index {
 			self.error(
 				codes::RANGE_INDEX,
@@ -83,6 +84,45 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
+		Some(())
+	}
+
+	fn stored_count(
+		&mut self,
+		body: &mut Body<'tree>,
+		source: &syntax::For,
+		value: Value,
+	) -> Option<Box<Count>> {
+		let has_start = self.start_presence(&value).interval.maximum != 0;
+		self.range_binding(source, has_start, value.span())?;
+		let local = self.counter_local(
+			body,
+			source.name,
+			Side::within(Interval::bounds(self.target)),
+			value.span(),
+		)?;
+		let counter = Counter {
+			local,
+			effects: value.effects,
+			end: None,
+			range: Box::new(Range::Stored(value.expression)),
+		};
+		Some(Box::new(Count {
+			counter,
+			prefix: Vec::new(),
+			binding: None,
+			iteration: None,
+		}))
+	}
+
+	fn range_count(
+		&mut self,
+		body: &mut Body<'tree>,
+		source: &syntax::For,
+		range: syntax::Range,
+	) -> Option<Box<Count>> {
+		self.range_binding(source, range.start.is_some(), range.span)?;
+		let start = range.start?;
 		let wants = Wants::Type(Type::Integer(self.integer()));
 		let start = self.operand(body, start, wants);
 		let end = match range.end {
@@ -98,6 +138,23 @@ impl<'tree> Checker<'tree> {
 		}))
 	}
 
+	fn counter_local(
+		&mut self,
+		body: &mut Body<'tree>,
+		name: Option<Name>,
+		start: Side,
+		span: SourceSpan,
+	) -> Option<LocalId> {
+		let integer = Type::Integer(self.integer());
+		let local = match name {
+			Some(name) => self.declare(body, name, LocalKind::Let, Some(integer))?,
+			None => body.temporary(span, integer)?,
+		};
+		body.facts
+			.declare(local, Interval::bounds(self.target), start, false);
+		Some(local)
+	}
+
 	fn counter(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -107,20 +164,14 @@ impl<'tree> Checker<'tree> {
 		inclusive: bool,
 		span: SourceSpan,
 	) -> Option<Counter> {
-		let integer = Type::Integer(self.integer());
-		let local = match name {
-			Some(name) => self.declare(body, name, LocalKind::Let, Some(integer))?,
-			None => body.temporary(span, integer)?,
-		};
-		body.facts
-			.declare(local, Interval::bounds(self.target), start.side(), false);
+		let local = self.counter_local(body, name, start.side(), span)?;
 		Some(Counter {
 			local,
 			effects: start
 				.effects
 				.then(end.as_ref().map_or(Effects::NONE, |end| end.effects)),
 			end: end.as_ref().map(Value::side),
-			range: Box::new(Range {
+			range: Box::new(Range::Direct {
 				start: start.expression,
 				end: end.map(|end| end.expression),
 				inclusive,
@@ -230,7 +281,10 @@ impl<'tree> Checker<'tree> {
 			if path.len() == iteration.path.len() + 1
 				&& let Some(item) = iteration.item
 				&& item != local
-				&& let Some(range) = body.local(item)?.value_type.and_then(Interval::of_type)
+				&& let Some(range) = body
+					.local(item)?
+					.value_type
+					.and_then(|value_type| self.fact_range(value_type))
 			{
 				body.facts.assign(item, Side::within(range));
 			}

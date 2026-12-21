@@ -238,7 +238,10 @@ impl<'a> Record<'a> {
 			&& start.value_type == end.value_type
 			&& matches!(
 				start.value_type.alternatives(),
-				[Type::Integer(Range::INT53 | Range::NATIVE_INTEGER), Type::None]
+				[
+					Type::Integer(Range::INT53 | Range::NATIVE_INTEGER),
+					Type::None
+				]
 			)
 	}
 

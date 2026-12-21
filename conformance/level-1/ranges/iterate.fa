@@ -1,0 +1,55 @@
+function visit = (span: Range) => {
+	for value in span {
+		if value == 4 { break }
+		if value == 2 { continue }
+		console.log(value)
+	}
+}
+function build = (): Range => {
+	console.log("build")
+	1..=3
+}
+
+let end: UInt8 = 3
+let exclusive = 1..end
+visit(exclusive)
+visit(1..=end)
+visit(3..1)
+visit(3..3)
+visit(3..=3)
+visit(3..)
+for i in build() {
+	console.log(i)
+}
+mutable inclusive = 9007199254740990..=9007199254740991
+for value in inclusive {
+	inclusive = 0..0
+	console.log(value)
+	continue
+}
+let twice = 0..2
+for twice {
+	console.log("hello")
+}
+-- prints: 1
+-- prints: 1
+-- prints: 3
+-- prints: 3
+-- prints: 3
+-- prints: build
+-- prints: 1
+-- prints: 2
+-- prints: 3
+-- prints: 9007199254740990
+-- prints: 9007199254740991
+-- prints: hello
+-- prints: hello
+
+mutable changing = ..3
+changing.start = 2
+changing.includesEnd = true
+for value in changing {
+	console.log(value)
+}
+-- prints: 2
+-- prints: 3

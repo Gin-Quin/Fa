@@ -61,6 +61,7 @@ impl<'tree> Checker<'tree> {
 						.join(" | ")
 				}
 			},
+			Type::Object(_) if self.is_range(value_type) => "Range".to_string(),
 			Type::Object(object) => self.object_name(object),
 			Type::Array(id) => format!("Array<{}>", self.type_name(self.types.item_type(id))),
 			Type::Void => "Void".to_string(),
@@ -390,6 +391,12 @@ impl<'tree> Checker<'tree> {
 				pattern,
 				negated,
 			} => self.is_expression(body, value, pattern, negated, span),
+			View::Range(range) => self.range_value(body, range),
+			View::IsIn {
+				value,
+				collection,
+				negated,
+			} => self.membership(body, value, collection, negated, span),
 			View::Logic { operator, operands } => self.logic(body, operator, operands, span),
 			View::Fallback(operands) => self.fallback(body, operands, span, wants),
 			View::Call { callee, arguments } => self.call(body, index, callee, arguments),

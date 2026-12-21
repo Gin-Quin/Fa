@@ -440,14 +440,14 @@ impl Datum<'_> {
 			&& let [start, end, Self::Boolean(inclusive)] = record.value.as_slice()
 		{
 			if !matches!(start, Self::None) {
-				start.fmt(output)?;
+				start.print(output)?;
 			}
 			output.write_str("..")?;
 			if !matches!(end, Self::None) {
 				if *inclusive {
 					output.write_str("=")?;
 				}
-				end.fmt(output)?;
+				end.print(output)?;
 			}
 			return Ok(());
 		}

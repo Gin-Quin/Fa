@@ -104,6 +104,12 @@ pub enum View<'tree> {
 		pattern: usize,
 		negated: bool,
 	},
+	IsIn {
+		value: usize,
+		collection: usize,
+		negated: bool,
+	},
+	Range(Range),
 	Negate(usize),
 	Not(usize),
 	/// `a + b + c`, folded from the left.
@@ -314,6 +320,16 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			pattern: *right,
 			negated: *negated,
 		},
+		Node::IsIn {
+			left,
+			right,
+			negated,
+		} => View::IsIn {
+			value: *left,
+			collection: *right,
+			negated: *negated,
+		},
+		Node::Range { .. } => View::Range(range(tree, index).unwrap()),
 		Node::StringTemplate { parts } => View::Template(parts),
 		Node::Identifier { name } => match marked_name(tree.name(*name)) {
 			Some(later) => View::Later(later, None),
@@ -932,8 +948,6 @@ fn later_construct(node: &Node) -> Later {
 		Node::Throws { .. } => later("`throws`", 1),
 		Node::Union { .. } => later("a union", 1),
 		Node::Is { .. } => later("`is`", 1),
-		Node::IsIn { .. } => later("`is in`", 1),
-		Node::Range { .. } => later("a range", 1),
 		Node::Readonly { .. } => later("`readonly`", 1),
 		Node::Assignment { .. } => later("a member declaration", 1),
 		Node::GenericApplication { .. } => later("a generic application `<…>`", 2),

@@ -1,0 +1,10 @@
+let words = "a".."b" -- error: E-RNG-2
+let bad = 1..=1.5 -- error: E-RNG-2
+let upper = ..4
+for value in upper { } -- error: E-RNG-3
+mutable changing = 0..4
+changing.start = none
+for changing { } -- error: E-RNG-3
+changing.start = 2
+for item, index in changing { } -- error: E-LOOP-3
+for item in changing { console.log(item) }

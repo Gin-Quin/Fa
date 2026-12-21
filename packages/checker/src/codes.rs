@@ -18,6 +18,10 @@ pub const INCOMPATIBLE_COMPARISON: &str = "E-CMP-1";
 pub const NOT_ORDERED: &str = "E-CMP-2";
 /// A chain of comparisons that mixes directions.
 pub const MIXED_CHAIN: &str = "E-CMP-3";
+/// A stored range used as a pattern.
+pub const STORED_PATTERN: &str = "E-CMP-5";
+/// The right operand of `is in` cannot be searched.
+pub const NOT_A_COLLECTION: &str = "E-CMP-6";
 /// A test that is never true, like `is none` on a value that is never `none`.
 pub const NEVER_MATCHES: &str = "E-CMP-7";
 
@@ -84,6 +88,10 @@ pub const NOT_ITERABLE: &str = "E-LOOP-1";
 pub const RANGE_INDEX: &str = "E-LOOP-3";
 /// A write that can invalidate iteration.
 pub const ITERATION_WRITE: &str = "E-LOOP-4";
+/// A noninteger bound on a range value.
+pub const RANGE_BOUND: &str = "E-RNG-2";
+/// A range written in place is a pattern.
+pub const LITERAL_MEMBERSHIP: &str = "W-RNG-1";
 /// A range without a starting value in a `for`.
 pub const MISSING_START: &str = "E-RNG-3";
 /// A `for` or a `while` used as a value.

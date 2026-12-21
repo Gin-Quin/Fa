@@ -1,0 +1,10 @@
+function visit = (span: Range) => {
+	for i in span {
+		console.log(i)
+	}
+}
+
+visit(..3)
+-- exit: 101
+-- stderr: stop: range has no start
+-- stderr:   at missing-start.fa:2:11

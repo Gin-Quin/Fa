@@ -1,7 +1,9 @@
 //! A local operand is read when its instruction runs. Preserve its earlier value if
 //! evaluating another operand can assign it before then.
 
-use fa_checker::checked::{Block, Expression, ExpressionKind, LocalId, Statement, TemplatePart};
+use fa_checker::checked::{
+	Block, Expression, ExpressionKind, LocalId, Range, Statement, TemplatePart,
+};
 
 pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -> bool {
 	use ExpressionKind::*;
@@ -18,6 +20,7 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		Throw(error) => changes(error),
 		Field { object, .. } => changes(object),
 		Index { array, index } => changes(array) || changes(index),
+		InRange { item, range } => changes(item) || changes(range),
 		Object(parts) => parts.iter().any(|part| changes(part.evaluated())),
 		Arithmetic { left, right, .. }
 		| Concatenate { left, right }
@@ -79,9 +82,13 @@ pub(super) fn block_writes(block: &Block, local: &dyn Fn(LocalId) -> bool) -> bo
 			condition: value, ..
 		} => writes(value, local),
 		For { range, body, .. } => {
-			writes(&range.start, local)
-				|| range.end.as_ref().is_some_and(|end| writes(end, local))
-				|| block_writes(body, local)
+			block_writes(body, local)
+				|| match range.as_ref() {
+					Range::Direct { start, end, .. } => {
+						writes(start, local) || end.as_ref().is_some_and(|end| writes(end, local))
+					}
+					Range::Stored(value) => writes(value, local),
+				}
 		}
 		While {
 			condition, body, ..

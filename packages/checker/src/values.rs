@@ -141,6 +141,7 @@ impl Value {
 	pub fn saved(&self, checker: &Checker, facts: &mut Facts, place: Type) -> Side {
 		match (place, &self.condition) {
 			(Type::Union(union), _) => self.position_in(checker, union),
+			_ if checker.is_range(place) => checker.start_presence(self),
 			(_, Some(condition)) => facts.test(condition),
 			_ => self.side(),
 		}

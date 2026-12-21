@@ -805,11 +805,33 @@ pub enum Statement {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Range {
-	pub start: Expression,
-	pub end: Option<Expression>,
-	pub inclusive: bool,
-	pub span: SourceSpan,
+pub enum Range {
+	Direct {
+		start: Expression,
+		end: Option<Expression>,
+		inclusive: bool,
+		span: SourceSpan,
+	},
+	Stored(Expression),
+}
+
+impl Range {
+	pub fn inclusive(&self) -> bool {
+		matches!(
+			self,
+			Self::Direct {
+				inclusive: true,
+				..
+			}
+		)
+	}
+
+	pub fn span(&self) -> SourceSpan {
+		match self {
+			Self::Direct { span, .. } => *span,
+			Self::Stored(value) => value.span,
+		}
+	}
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -840,6 +862,11 @@ pub enum ExpressionKind {
 	Is {
 		local: LocalId,
 		alternative: Type,
+	},
+	/// An integer tested against the bounds of a stored range.
+	InRange {
+		item: Box<Expression>,
+		range: Box<Expression>,
 	},
 	/// A named union member and its data, if any.
 	Tag(TaggedId, Option<Box<Expression>>),

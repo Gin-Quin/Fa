@@ -1,0 +1,34 @@
+function make = (left: Integer, right: Integer): Range => left..right
+function show = (span: Range) => console.log(span, span.start, span.end, span.includesEnd)
+
+mutable span: Range = make(1, 3)
+let initial = span
+show(span)
+span.start = 2
+span.end = 4
+span.includesEnd = true
+show(span)
+console.log(initial, initial == 1..3, span == 2..=4)
+span.start = none
+show(span)
+span.end = none
+show(span)
+console.log(span == ..)
+span.includesEnd = false
+console.log(span == ..)
+span .= { start = -3, end = 0 }
+show(span)
+
+let open = Range { start = 2, end = none, includesEnd = false }
+console.log([open, .., ..10, ..=10, 5..])
+console.log("range {initial}")
+-- prints: 1..3 1 3 false
+-- prints: 2..=4 2 4 true
+-- prints: 1..3 true true
+-- prints: ..=4 none 4 true
+-- prints: .. none none true
+-- prints: false
+-- prints: true
+-- prints: -3..0 -3 0 false
+-- prints: [2.., .., ..10, ..=10, 5..]
+-- prints: range 1..3

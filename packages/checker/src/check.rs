@@ -372,6 +372,7 @@ impl<'tree> Checker<'tree> {
 		match name {
 			"Boolean" => Some(Type::Boolean),
 			"String" => Some(Type::String),
+			"Range" => Some(self.range_type()),
 			"None" => Some(Type::None),
 			"Void" if is_result => Some(Type::Void),
 			"Never" if is_result => Some(Type::Never),

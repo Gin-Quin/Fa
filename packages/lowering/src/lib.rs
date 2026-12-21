@@ -16,6 +16,7 @@ use fa_ir::{
 };
 
 mod order;
+mod ranges;
 
 /// Lowers a checked program. `file` is the name written in the IR and in the messages of the
 /// runtime checks; `source_map` gives the line and the column of a span.
@@ -146,8 +147,7 @@ struct Enclosing {
 #[derive(Clone)]
 struct Counter {
 	local: LocalId,
-	end: Option<Operand>,
-	inclusive: bool,
+	limit: ranges::Limit,
 	span: SourceSpan,
 }
 
@@ -527,78 +527,6 @@ impl Builder<'_> {
 		});
 	}
 
-	/// A `while` on the counter, which the end of the body and each `continue` advance.
-	fn for_range(
-		&mut self,
-		local: checked::LocalId,
-		range: &checked::Range,
-		body: &checked::Block,
-		body_completes: bool,
-	) {
-		let destination = self.named(local);
-		self.expression(&range.start, destination);
-		let counter = Counter {
-			local: self.binding(local).local,
-			end: range
-				.end
-				.as_ref()
-				.map(|end| self.preserve(end, |local| order::block_writes(body, local))),
-			inclusive: range.inclusive,
-			span: range.span,
-		};
-		self.labeled_loop(|builder, label| {
-			if let Some(end) = &counter.end {
-				let within = if counter.inclusive {
-					BinaryOperator::LessOrEqual
-				} else {
-					BinaryOperator::Less
-				};
-				let test = binary(within, Operand::Place(counter.local.into()), end.clone());
-				let test = builder.write(Destination::Temporary, Type::Boolean, test);
-				builder.leave_unless(label, test);
-			}
-			let enclosing = Enclosing {
-				label,
-				counter: Some(counter.clone()),
-				result: None,
-			};
-			builder.loop_body(enclosing, body);
-			if body_completes {
-				builder.advance(label, &counter);
-			}
-		});
-	}
-
-	/// Add one to the counter for the next round. With an end, the addition cannot overflow:
-	/// the test of the loop keeps the counter below an excluded end, and the round of an
-	/// included end leaves the loop here.
-	fn advance(&mut self, label: Label, counter: &Counter) {
-		let current = Operand::Place(counter.local.into());
-		let overflow = match &counter.end {
-			Some(end) => {
-				if counter.inclusive {
-					let last = binary(BinaryOperator::Equal, current.clone(), end.clone());
-					let last = self.write(Destination::Temporary, Type::Boolean, last);
-					self.when(last, |builder| builder.emit(Statement::Break(label)));
-				}
-				Overflow::Impossible
-			}
-			None => Overflow::Stop {
-				type_name: "Integer".to_owned(),
-				location: self.context.location(counter.span),
-			},
-		};
-		self.emit(Statement::Assign {
-			place: counter.local.into(),
-			value: Value::Binary {
-				operator: BinaryOperator::Add,
-				left: current,
-				right: Operand::Constant(Constant::Integer(1.into())),
-				overflow,
-			},
-		});
-	}
-
 	fn when(&mut self, condition: Operand, build: impl FnOnce(&mut Self)) {
 		let then_block = self.nested(build);
 		self.emit(Statement::If {
@@ -791,6 +719,7 @@ impl Builder<'_> {
 			String(text) => string(text),
 			None => Value::Use(Operand::Constant(Constant::None)),
 			Local(local) => return self.read(*local, expression.value_type, destination),
+			InRange { item, range } => self.in_range(item, range),
 			Is { local, alternative } => Value::Is(
 				Operand::Place(self.binding(*local)),
 				self.value_type(*alternative),

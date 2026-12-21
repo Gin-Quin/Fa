@@ -1,0 +1,12 @@
+let interval = 3..6
+console.log(4 is interval) -- error: E-CMP-5
+console.log("abc" is in interval) -- error: E-TYPE-1
+console.log(2 is in 3) -- error: E-CMP-6
+console.log("a" is in "abc") -- error: E-CMP-6
+
+function choose = (number: Integer) => {
+	if number is in 0..10 { -- warning: W-RNG-1
+		let digit: Integer<min = 0, max = 9> = number
+		console.log(digit)
+	}
+}

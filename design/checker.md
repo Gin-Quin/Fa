@@ -125,6 +125,8 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-CMP-1` | `==`, `!=` or a comparison between two types. | Documented |
 | `E-CMP-2` | An ordering on a Boolean, object, tuple, array or union member (checked before `E-CMP-1`). | Documented |
 | `E-CMP-3` | A chain that mixes directions. The parser reports chained `==` and `!=` with the same code. | Documented |
+| `E-CMP-5` | A stored range used as a pattern. Test it with `is in`. | Legacy |
+| `E-CMP-6` | A membership test on a receiver such as a string or integer that does not support membership. | Legacy |
 | `E-CMP-7` | An `is` test that the type of its subject decides as never true: `is none` on a value that is never `none`, `name is 0..5` on a `String`, `is not none` on a `None`, `flag is not true \| false`; and an alternative of `is` that the type excludes. | Documented |
 | `E-CMP-10` | A binding with `as` after `is`. | Parser |
 | `E-CONTRACT-1` | A call where a precondition is false or the facts do not prove it. | Decided |
@@ -182,6 +184,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-OPT-3` | `?.` after a value that is not an optional by its type, narrowing included: never `none`, or always (`None`), the step of a chain before a second `?.` included. | Documented |
 | `E-OPT-6` | `??` after a value that is not an optional by its type, narrowing included: never `none`, or always (`None`). | Documented |
 | `E-OPT-9` | `Void?` or `Never?`. | Documented |
+| `E-RNG-2` | A noninteger bound in a range value. | Legacy |
 | `E-RNG-3` | A range without a start as the iterable of a `for`. | Decided |
 | `E-STR-7` | `+` between a string and a value that is not a string. | Documented |
 | `E-STR-11` | An interpolated expression without a value. | Documented |
@@ -226,6 +229,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `W-ERR-1` | `try` on code that cannot fail. | Documented |
 | `W-ERR-2` | `catch` on code that cannot fail. | Documented |
 | `W-LOOP-1` | `break` with a value in a `loop` used as a statement: the value is computed, then dropped. | Documented |
+| `W-RNG-1` | `is in` or `is not in` on a literal range. Remove `in`. | Documented |
 | `W-WHEN-1` | Earlier branches cover every alternative of this branch. | Documented |
 | `W-WHEN-2` | Earlier branches cover the whole type before `else`. | Documented, extended to integers |
 
@@ -501,11 +505,15 @@ The design is [section 6.5](#65-loops). The documentation is [`for`](../document
 - **The passes.** The variable is the counter. Join the end of the body and every `continue` before advancing it. The usual loop facts keep `low <= i` and the test gives `i < high`, enough to prove a callee's `where`. A write to `high` leaves the counter below the value read on entry. The new value needs its own proof.
 - **The statement.** Keep the `for` intact until lowering. It gives no value. A range without an end completes only through a `break`, as for `loop`.
 - **The increment.** Lower to one loop, the one of a `while` on the counter. The counter advances at the end of the body and before each `continue`. A bounded increment needs no check. Leave after the last included value, even at the maximum. An open range uses the ordinary integer overflow stop at the range.
-- **Refusals.** A missing start gets `E-RNG-3`, a second name `E-LOOP-3`. Iterables other than ranges and arrays, destructuring, parallel and compile-time loops and ranges as values get `E-LEVEL-1`.
+- **Refusals.** A missing start gets `E-RNG-3`, a second name `E-LOOP-3`. Iterables other than ranges and arrays, destructuring, parallel and compile-time loops get `E-LEVEL-1`.
 - **An empty range.** Check the body as code never reached. There is no written condition to warn about.
 - **Rehearsals.** Walk the same code as on the last pass, silently.
 
-**Still missing.** Iteration over collections other than [arrays](#524-arrays), strings and iterators, patterns, range values, slicing and `is in`.
+**[Stored ranges](../documentation/values/ranges.md#ranges-as-values).** The type `Range` is the record `{ start: Integer?, end: Integer?, includesEnd: Boolean }`. Its fields have the usual rules for reads, copies, equality, stores and updates. Read the bounds in source order. Each must fit in `Integer`. An absent bound contributes `none`. A local of this exact type records a Boolean fact for the presence of its start. Initializers, copies, assignments and writes to the start update this fact. A known missing start gives `E-RNG-3`. If a start may be absent, the [lowering](lowering.md#4-statements) checks before the first round and stops at the range expression when the start is absent. A stored range can end after any round, so the loop joins those exits and the one that skips the body.
+
+**Membership.** `i is in span` and `i is not in span` accept an integer and a stored range. A missing endpoint imposes no constraint. The checked program holds both operands of `InRange` and negates the result of the latter test. A range written in place is a pattern. A redundant `in` warns and follows the same pattern and narrowing rules as `is`. Array membership stays behind `E-LEVEL-1` for level 2. Strings do not support membership.
+
+**Still missing.** Iteration over collections other than [arrays](#524-arrays), strings and iterators, destructuring patterns and slicing.
 
 ### 5.11 `do` blocks and `loop` as a value
 
@@ -856,7 +864,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 | A tuple pattern | `E-WHEN-5` |
 | A subject without a value | `E-DECL-9` |
 | In a clause: a string or float literal, `none` in an alternative, a subject that is not a name, an optional subject with a value pattern | `E-CONTRACT-2` |
-| `is in` | `E-LEVEL-1` |
+| `is in` | [Membership in a range](#510-for-over-a-range), with `W-RNG-1` on a literal range. |
 
 **The checked program.** Nothing new: `score is 0..60` is `0 <= score and score < 60`, and JavaScript writes `0 <= score && score < 60`. A subject that is not a local is a `Do` block that declares it and gives the test, as for `when`.
 
@@ -879,7 +887,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 - **`E-WHEN-5` says "A pattern is never a tuple"**, for both constructs.
 - **The diagnostics of a branch of `when` run after its test**, in `branch_outcomes`, off the path of the recursion through a bound such as `(when … ).. =>`: this keeps each recursive frame small. `pattern_test` leaves in `Patterns` whether the pattern added values, so that it returns a plain value.
 
-**Still missing.** Bindings outside [named unions](#523-named-unions) and static values as patterns. A stored range is `is in`. A redundant alternative of `is` (`maybe is none | none`) is not reported: `W-WHEN-1` speaks of a branch. A subject that is not a local loses the condition of the test outside its `Do` block, so `if f() is 0..5` decided by what `f` ensures does not warn `W-BOOL-1`; facts about what an optional holds wait with section 5.16.
+**Still missing.** Bindings outside [named unions](#523-named-unions) and static values as patterns. A redundant alternative of `is` (`maybe is none | none`) is not reported: `W-WHEN-1` speaks of a branch. A subject that is not a local loses the condition of the test outside its `Do` block, so `if f() is 0..5` decided by what `f` ensures does not warn `W-BOOL-1`; facts about what an optional holds wait with section 5.16.
 
 ### 5.18 Types and objects
 

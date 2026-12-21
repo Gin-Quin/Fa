@@ -1,0 +1,2 @@
+function integer = (text: String): Int8 throws ParseError => try Int8.parse(text)
+function value = (text: String): Float32 throws ParseError => try Float32.parse(text)

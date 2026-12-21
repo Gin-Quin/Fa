@@ -1,0 +1,64 @@
+file "parse_numbers.fa"
+entry %entry
+
+function integer(text: String): Int8 throws .ParseError({ input: String, message: String }) {
+	local %1: BigInt? = parse_integer(text)
+	local %2: Boolean = equal(%1, none)
+	local %0: BigInt
+	if %2 {
+		local %3: Boolean = equal(text, "")
+		local %4: String
+		if %3 {
+			%4 = "the text is empty"
+		} else {
+			local %5: String = concatenate("\"", text)
+			%4 = concatenate(%5, "\" is not an integer")
+		}
+		local %6: { input: String, message: String } = record(text, %4)
+		local %7: .ParseError({ input: String, message: String }) = tag(.ParseError, %6)
+		throw %7
+	} else {
+		%0 = %1
+	}
+	local %8: Boolean = less_or_equal(-128n, %0)
+	if %8 {
+		%8 = less_or_equal(%0, 127n)
+	}
+	local %9: BigInt
+	if %8 {
+		%9 = %0
+	} else {
+		local %10: String = concatenate(text, " doesn't fit in Int8")
+		local %11: { input: String, message: String } = record(text, %10)
+		local %12: .ParseError({ input: String, message: String }) = tag(.ParseError, %11)
+		throw %12
+	}
+	local %13: Int8 = to_integer(%9)
+	return %13
+}
+
+function value(text: String): Float32 throws .ParseError({ input: String, message: String }) {
+	local %0: Float64? = parse_float(text)
+	local %1: Boolean = equal(%0, none)
+	local %2: Float64
+	if %1 {
+		local %3: Boolean = equal(text, "")
+		local %4: String
+		if %3 {
+			%4 = "the text is empty"
+		} else {
+			local %5: String = concatenate("\"", text)
+			%4 = concatenate(%5, "\" is not a number")
+		}
+		local %6: { input: String, message: String } = record(text, %4)
+		local %7: .ParseError({ input: String, message: String }) = tag(.ParseError, %6)
+		throw %7
+	} else {
+		%2 = %0
+	}
+	local %8: Float32 = to_float(%2)
+	return %8
+}
+
+function %entry(): Void {
+}

@@ -1,0 +1,18 @@
+-- prints: -340282366920938463463374607431768211456 42 none none
+-- prints: 0.125 Infinity NaN none none
+file "main.fa"
+entry main
+
+function main(): Void {
+	local signed: BigInt? = parse_integer("-340282366920938463463374607431768211456")
+	local padded: BigInt? = parse_integer("+00042")
+	local space: BigInt? = parse_integer(" 42")
+	local suffix: BigInt? = parse_integer("42n")
+	call console.log(signed, padded, space, suffix)
+	local decimal: Float64? = parse_float(".125")
+	local infinity: Float64? = parse_float("1e400")
+	local nan: Float64? = parse_float("NaN")
+	local hexadecimal: Float64? = parse_float("0x10")
+	local invalid: Float64? = parse_float("1e")
+	call console.log(decimal, infinity, nan, hexadecimal, invalid)
+}

@@ -1342,6 +1342,10 @@ The documentation is [errors](../documentation/values/errors.md) (“Declaring e
 
 ### 5.26 Built-in members
 
+**Parsing numbers.** The [fallible conversion](../documentation/types/type-conversion.md#fallible-conversions) `Integer.parse(text)` takes one string and can throw `ParseError`, including for a literal argument. The same rule applies to the signed and unsigned fixed integer types, `BigInt`, `Float`, `Float64` and `Float32`. The receiver gives the result type. A method call that can fail needs `try` or `catch` as usual.
+
+[`Checker::parse_number`](../packages/checker/src/number_parsing.rs) holds the argument once. An input that never completes leaves before the parse and its failure path. The [IR operations](intermediate-representation.md#25-values) produce optionals. On `none` the checker supplies a throw with the [original input and a message](../conformance/level-1/parsing/errors.fa). An [integer](../conformance/level-1/parsing/integers.fa) first parses exactly as a `BigInt`. A bounded result must pass the two inclusive comparisons before `to_integer`. Out-of-range text follows a second `ParseError` path. The target's `Integer` limits apply in every build mode. [Floating-point parsing](../conformance/level-1/parsing/floats.fa) produces a binary64 value and uses the ordinary float conversion for a `Float32` result.
+
 The documentation is [numbers](../documentation/values/numbers.md#constants) and [math functions](../documentation/operations/arithmetic.md#math-functions). The IR gives the [functions of one float](intermediate-representation.md#25-values).
 
 **Decided by Fable on 2026-12-20.**

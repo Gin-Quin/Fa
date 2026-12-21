@@ -21,6 +21,7 @@ impl<'tree> Checker<'tree> {
 		let input = self.value(body, arguments[0], Wants::Type(Type::String))?;
 		self.held(body, input, span, |checker, body, local| {
 			let input = checker.local_value(body, local, span)?;
+			let input = checker.present(input, &operation)?;
 			let (kind, number) = if target.is_float() {
 				(
 					ExpressionKind::ParseFloat(Box::new(input.expression.clone())),

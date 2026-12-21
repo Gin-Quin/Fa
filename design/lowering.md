@@ -54,6 +54,8 @@ Each expression becomes statements, then an operand that holds its value.
 | `-a` | `local %0: Int53 = negate(a)` | `%0` |
 | `a + b`, `a - b`, `a * b` | `local %0: Int53 = add(a, b)` | `%0` |
 | `Integer(color)` | `local %0: Int53 = color` | `%0` |
+| [`Int8.parse(text)`](../packages/lowering/tests/programs/parse_numbers.ir) | `parse_integer(text)` into a `BigInt?`, failure on `none`, then two range comparisons and `to_integer` | An `Int8` or a thrown `ParseError` |
+| [`Float32.parse(text)`](../packages/lowering/tests/programs/parse_numbers.ir) | `parse_float(text)` into a `Float64?`, failure on `none`, then `to_float` | A `Float32` or a thrown `ParseError` |
 | [`UInt64.truncate(value)`](../packages/lowering/tests/programs/float_integer.ir) | The rounded float and its range test, then `local %10: UInt64 = to_integer(%3)` | `%10` |
 | `BigInt(a)` on a bounded integer | `local %0: BigInt = to_bigint(a)` | `%0` |
 | [`UInt8(value)`](../packages/lowering/tests/programs/arbitrary_integers.ir) on a big integer | The range guard when needed, then `local %6: UInt8 = to_integer(%1)` | `%6` |

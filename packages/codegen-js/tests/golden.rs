@@ -31,6 +31,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"to-integer",
 		"arbitrary-integers",
 		"integer-policies",
+		"parse-numbers",
 		"wide-fields",
 		"narrow-result",
 		"narrow-product",

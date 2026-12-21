@@ -1,0 +1,14 @@
+function maybe = (text: "1" | "2"): Integer throws ParseError => try Integer.parse(text)
+function fromLiteral = (text: "42"): Float throws ParseError => try Float.parse(text)
+console.log(try maybe("2"), try fromLiteral("42"))
+-- prints: 2 42
+function leave = (): Integer => Integer.parse(return 5)
+console.log(leave())
+-- prints: 5
+let original = "🦀"[0]
+let parsed = Integer.parse(original) catch error => {
+	assert error.input == original
+	-1
+}
+console.log(parsed)
+-- prints: -1

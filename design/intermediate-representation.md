@@ -186,6 +186,8 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | To percentage | `to_percentage(a)` | An integer or a float | Percentage |
 | Absolute percentage | `absolute(a)` | A percentage | Percentage |
 | To float | `to_float(a)` | An integer, a `BigInt`, a float or a percentage | The float type of the destination, rounded to nearest |
+| Parse integer | `parse_integer(text)` | `String` | `BigInt?` |
+| Parse float | `parse_float(text)` | `String` | `Float64?` |
 | To big integer | `to_bigint(a)` | A bounded integer | Its exact value as `BigInt` |
 | To integer | `to_integer(a)` | A `BigInt` or a finite float already rounded to a whole value | The exact integer within the destination range, with one zero |
 | Float function | `floor(a)`, `ceiling(a)`, `truncate(a)`, `round(a)`, `square_root(a)`, `absolute(a)` | A float | Its type |
@@ -235,6 +237,12 @@ A rounded JavaScript `Integer` can leave the safe interval. Its finite value pas
 **Integer floor division, remainder and power.** The quotient rounds towards negative infinity. The remainder is zero or has the sign of the divisor, and the quotient times the divisor plus the remainder gives the dividend. `power(0, 0)` gives 1.
 
 The [checker](checker.md#512-integer-division-remainder-and-power) promises the right operand meets the condition in the table, with or without `or stop`. The validator rejects a constant that breaks it under `OperandTypes`. The interpreter verifies the value and reports a broken promise as an internal error (`zero divisor` or `negative exponent`, status 70).
+
+**[Parsing numbers](../conformance/ir/level-1/parse-numbers.ir).** Both operations consume the whole UTF-16 input. They accept only ASCII text, with no whitespace, radix prefix or digit separators. The destination must be the exact optional type shown above. A malformed input gives `none`. Neither operation accepts an overflow suffix.
+
+- `parse_integer` accepts an optional sign followed by one or more decimal digits. Leading zeros are allowed. The result is exact and the text `-0` gives the integer zero.
+- `parse_float` accepts an optional sign and a decimal mantissa with at least one digit and at most one decimal point. Either side of the point may be empty. An optional exponent has `e` or `E`, an optional sign and one or more decimal digits. The special spellings are `NaN`, `Infinity`, `+Infinity` and `-Infinity`. The result rounds to binary64, preserving the sign of zero and overflowing to signed infinity.
+- The interpreter charges the temporary ASCII text and the limbs of a parsed integer against the live memory budget. [The checker](checker.md#526-built-in-members) supplies the error data and the bounds of narrower integer conversions.
 
 **[Big integers](../conformance/ir/level-1/arbitrary-integers.ir).** A constant is a signed decimal integer followed by `n`. The same arithmetic operations and comparisons apply to two `BigInt` operands, with the same nonzero divisor and nonnegative exponent requirements. `negate` and every integer arithmetic operation on them yield a `BigInt` and take no overflow suffix. A bounded integer must first go through `to_bigint`. `to_float` rounds the exact value and `to_text` writes decimal digits without the suffix. The interpreter shares immutable values and accounts for their size against its memory limit. It reserves the result before exponentiating and handles the bases zero and ±1 directly for arbitrary exponents.
 

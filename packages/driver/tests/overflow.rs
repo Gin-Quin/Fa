@@ -296,3 +296,23 @@ fn an_explicit_integer_policy_observes_the_javascript_bound_after_64_bit_arithme
 		run(source, Target::JavaScript, checks, 0, "37\n", "");
 	}
 }
+
+#[test]
+fn integer_parsing_checks_the_target_range_with_both_overflow_policies() {
+	let source = r#"
+function parse = (text: String): Integer => Integer.parse(text) catch _error => 0
+console.log(parse("9007199254740992"), parse("-9223372036854775808"))
+console.log(parse("9223372036854775807"), parse("9223372036854775808"))
+"#;
+	for checks in [true, false] {
+		run(source, Target::JavaScript, checks, 0, "0 0\n0 0\n", "");
+		run(
+			source,
+			Target::Native,
+			checks,
+			0,
+			"9007199254740992 -9223372036854775808\n9223372036854775807 0\n",
+			"",
+		);
+	}
+}

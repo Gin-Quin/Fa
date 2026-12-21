@@ -103,6 +103,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Integer `negate` without check | `0 - a` |
 | Float `multiply`, `divide`, `negate` | `a * b`, `a / b`, `-a` |
 | Float `floor_divide`, `floor_remainder`, `power` | `$floorDivide(a, b)`, `$floorRemainder(a, b)`, `Math.pow(a, b)` |
+| `parse_integer(text)`, `parse_float(text)` | [The helpers](../packages/codegen-js/tests/programs/parse-numbers.js) check the entire [decimal grammar](intermediate-representation.md#25-values) before calling `BigInt` or `Number`. Invalid text gives `undefined`. |
 | `to_float` | `Number(a)` for a wide integer or a `BigInt`, otherwise `a` |
 | `to_percentage` | `a / 100`, converting a wide integer to a number before division |
 | `floor`, `ceiling`, `truncate`, `round`, `square_root`, `absolute`, `is_nan`, `is_finite` | `Math.floor(a)`, `Math.ceil(a)`, `Math.trunc(a)`, `$round(a)`, `Math.sqrt(a)`, `Math.abs(a)`, `Number.isNaN(a)`, `Number.isFinite(a)` |

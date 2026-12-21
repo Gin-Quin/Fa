@@ -631,7 +631,7 @@ impl<'tree> Checker<'tree> {
 				);
 				None
 			}
-			ExpressionKind::Length(_) => {
+			ExpressionKind::Length(_) | ExpressionKind::Capacity(..) => {
 				self.error(
 					codes::COMPUTED_PROPERTY,
 					"A computed property cannot be assigned",

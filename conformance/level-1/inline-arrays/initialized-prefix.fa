@@ -1,0 +1,32 @@
+mutable values: InlineArray<Integer, 4> = [3, 3]
+values.push(8)
+values[0] += 1
+console.log(values, values.length, values.capacity)
+console.log(values[-1], values.get(3), values.get(9))
+-- prints: [4, 3, 8] 3 4
+-- prints: 8 none none
+for value, index in values {
+	value += index
+}
+let snapshot = values
+console.log(values, values.pop(), values.take(0))
+-- prints: [4, 4, 10] 10 4
+values.delete(0)
+console.log(values.pop())
+-- prints: none
+values.push(9)
+values.clear()
+console.log(values, values.capacity, snapshot, snapshot.capacity)
+-- prints: [] 4 [4, 4, 10] 4
+let zero: InlineArray<Integer, 0> = []
+console.log(zero, zero.length, zero.capacity, zero.get(-1), zero == zero)
+-- prints: [] 0 0 none true
+mutable bounded: InlineArray<Integer, 2 * (1 + 1)> = []
+while bounded.length < bounded.capacity {
+	bounded.push(bounded.length)
+}
+console.log(bounded, bounded[3])
+-- prints: [0, 1, 2, 3] 3
+let largest: InlineArray<String, 4294967295> = []
+console.log(largest.capacity, largest.length)
+-- prints: 4294967295 0

@@ -47,7 +47,7 @@ const PRELUDE: &[(u8, &str)] = &[
 	(
 		1,
 		"Array BigInt Byte Bytes Capitalize DeepKeys Enum Error Errors Fields \
-		 Float Float32 Float64 GrowingArray Int8 Int16 Int32 Int64 Int128 Keys \
+		 Float Float32 Float64 GrowingArray InlineArray Int8 Int16 Int32 Int64 Int128 Keys \
 		 Lowercase Math Never None Omit Optional Parameters Partial Percentage \
 		 Pick Range Record Required Return Tuple Type UInt8 UInt16 UInt32 UInt64 \
 		 UInt128 Union Uppercase Values ArithmeticError CapacityError DivisionByZero IndexError \
@@ -343,6 +343,9 @@ impl<'tree> Checker<'tree> {
 			}
 			if let ("Optional", [inner]) = (name, arguments) {
 				return self.written_optional(*inner, span);
+			}
+			if name == "InlineArray" {
+				return self.nested(span, 1, |checker| checker.inline_array(arguments, span));
 			}
 			if let ("Array", [item]) = (name, arguments) {
 				let item = self.written_type(*item, false)?;

@@ -1,0 +1,15 @@
+mutable bytes: InlineArray<UInt8, 255> = []
+mutable words: InlineArray<UInt16, 2 ** 8> = []
+for i in 0..255 { try bytes.push(UInt8(i)) }
+for i in 0..256 { try words.push(UInt16(i)) }
+console.log(bytes.length, bytes.capacity, words.length, words.capacity)
+console.log(try bytes[254], try words[255])
+-- prints: 255 255 256 256
+-- prints: 254 255
+function last = (source: InlineArray<Integer, 1>): Integer throws CapacityError => {
+	mutable items = source
+	try items.push(23)
+	items[0]
+}
+console.log(try last([]))
+-- prints: 23

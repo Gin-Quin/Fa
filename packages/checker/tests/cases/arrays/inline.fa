@@ -1,0 +1,38 @@
+let oversized: InlineArray<Integer, 1> = [1, 2] -- error: CL062
+let negative: InlineArray<String, -1> = [] -- error: CL061
+let excess: InlineArray<String, 4294967296> = [] -- error: CL061
+let fraction: InlineArray<String, 1.5> = [] -- error: CL061
+let division: InlineArray<String, 2 // 0> = [] -- error: CL061
+mutable zero: InlineArray<Integer, 0> = []
+zero.push(1) -- error: CL062
+zero.reserve(3) -- error: E-OBJ-5
+zero.insert(0, 1) -- error: E-OBJ-5
+console.log(zero[0]) -- error: CL060
+mutable one: InlineArray<Integer, 1> = [4]
+one.push(9) -- error: CL062
+one.capacity = 2 -- error: E-OBJ-11
+one.clear()
+console.log(one[0]) -- error: CL060
+one.push(8)
+one.push(3) -- error: CL062
+let two: InlineArray<Integer, 2> = one -- error: E-TYPE-1
+let other: Array<Integer> = one -- error: E-TYPE-1
+let regular = [1]
+one = regular -- error: E-TYPE-1
+function append = (source: InlineArray<Integer, 3>) => {
+	mutable items = source
+	items.push(0) -- error: E-ERR-3
+}
+function last = (source: InlineArray<Integer, 1>) throws CapacityError => {
+	mutable items = source
+	try items.push(1)
+	console.log(items[0])
+	items.push(2) -- error: CL062
+}
+let base: InlineArray<Integer, 1> = [2]
+base.push(1) -- error: EFF007
+mutable loopItems: InlineArray<Integer, 2> = [1]
+for entry in loopItems {
+	console.log(entry)
+	loopItems.clear() -- error: E-LOOP-4
+}

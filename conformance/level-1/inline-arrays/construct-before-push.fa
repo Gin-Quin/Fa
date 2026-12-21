@@ -1,0 +1,21 @@
+type Rejected = Errors { Item }
+function make = (ready: Boolean): Integer throws Rejected => {
+	if not ready { throw Rejected.Item }
+	42
+}
+function append = (source: InlineArray<Integer, 1>, ready: Boolean) => {
+	mutable items = source
+	items.push(make(ready)) catch error => console.log(error)
+	console.log(items)
+}
+append([], false)
+-- prints: Rejected.Item
+-- prints: []
+append([1], false)
+-- prints: Rejected.Item
+-- prints: [1]
+append([1], true)
+-- prints: CapacityError.InlineFull
+-- prints: [1]
+append([], true)
+-- prints: [42]

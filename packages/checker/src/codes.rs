@@ -9,6 +9,10 @@ pub const DEPTH_LIMIT: &str = "E-LIMIT-1";
 pub const EMPTY_ARRAY: &str = "CL001";
 /// An index proven outside its array.
 pub const ARRAY_INDEX_OUTSIDE: &str = "CL060";
+/// An inline array needs a constant capacity in the range of UInt32.
+pub const INLINE_CAPACITY: &str = "CL061";
+/// A literal or a push certainly exceeds its inline array's capacity.
+pub const INLINE_FULL: &str = "CL062";
 
 /// A condition, or an operand of `not`, `and` or `or`, that is not a `Boolean`.
 pub const NOT_BOOLEAN: &str = "E-BOOL-1";

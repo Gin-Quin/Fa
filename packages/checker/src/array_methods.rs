@@ -5,10 +5,11 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	ArrayId, Block, Builtin, Callee, ExpressionKind, Integer, LocalId, Statement, Type,
+	ArrayId, Block, Builtin, Callee, ComparisonOperator, ExpressionKind, Integer, LocalId,
+	Statement, Type,
 };
 use crate::codes;
-use crate::facts::{Bound, Side};
+use crate::facts::{Bound, Proof, Side};
 use crate::indices::Bounds;
 use crate::intervals::Interval;
 use crate::iteration::place_root;
@@ -61,6 +62,22 @@ impl Change {
 		}
 	}
 
+	fn call(self, arguments: Vec<Value>, result: Type, span: SourceSpan) -> Value {
+		let mut effects = Effects::NONE;
+		let arguments = arguments
+			.into_iter()
+			.map(|value| {
+				effects = effects.then(value.effects);
+				value.expression
+			})
+			.collect();
+		let kind = ExpressionKind::Call {
+			callee: Callee::Builtin(self.builtin()),
+			arguments,
+		};
+		Value::new(kind, result, span).with(None, effects.then(Effects::effect(false, true)))
+	}
+
 	/// Relate the new length to the old one whenever the change is exact.
 	/// A pop of a possibly empty array changes the length by either zero or one.
 	fn update_length(self, body: &mut Body, local: LocalId, length: Side) {
@@ -106,6 +123,17 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
+		if matches!(method, Change::Reserve | Change::Insert)
+			&& let Type::Array(id) = array.value_type()
+			&& id.capacity.is_some()
+		{
+			self.error(
+				codes::UNKNOWN_MEMBER,
+				format!("An inline array has no member `{name}`"),
+				span,
+			);
+			return None;
+		}
 		self.argument_count(name, span, arguments, method.parameters().iter().copied())?;
 		let Some(local) = place_root(&array.expression).filter(|&local| {
 			body.local(local)
@@ -180,7 +208,6 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		let mut effects = array.effects;
 		let item = self.types.item_type(id);
 		let mut args = Vec::new();
 		if matches!(method, Change::Insert | Change::Delete | Change::Take) {
@@ -192,25 +219,65 @@ impl<'tree> Checker<'tree> {
 			let length = self.length(array.clone(), array.span());
 			let bounds = Bounds::new(body, length.side(), index.side(), method == Change::Insert);
 			let position = self.checked_position(body, length, index, bounds, name)?;
-			effects = effects.then(position.effects);
-			args.push(position.expression);
+			args.push(position);
 		}
 		if matches!(method, Change::Push | Change::Insert) {
 			let value = self.operand(body, *arguments.last()?, Wants::Type(item))?;
-			effects = effects.then(value.effects);
-			args.push(value.expression);
+			if let Some(capacity) = id.capacity {
+				return self.inline_push(body, array, capacity, value, span);
+			}
+			args.push(value);
 		}
-		args.insert(0, array.expression);
+		args.insert(0, array);
 		let result = match method {
 			Change::Take => item,
 			Change::Pop => self.optional(item),
 			_ => Type::Void,
 		};
-		let kind = ExpressionKind::Call {
-			callee: Callee::Builtin(method.builtin()),
-			arguments: args,
+		Some(method.call(args, result, span))
+	}
+
+	fn inline_push(
+		&mut self,
+		body: &mut Body<'tree>,
+		array: Value,
+		capacity: u32,
+		item: Value,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let room = Bound {
+			left: array.side(),
+			right: Side::within(Interval::exact(capacity)),
+			maximum: -Integer::ONE,
 		};
-		Some(Value::new(kind, result, span).with(None, effects.then(Effects::effect(false, true))))
+		match body.facts.prove(room) {
+			Proof::Always => return Some(Change::Push.call(vec![array, item], Type::Void, span)),
+			Proof::Never => {
+				self.error(
+					codes::INLINE_FULL,
+					format!(
+						"This inline array is full ({capacity} items). Remove an item or increase its capacity"
+					),
+					span,
+				);
+				return None;
+			}
+			Proof::Unknown => {}
+		}
+		// Construct the argument before entering the method, even on failure.
+		// The handler sees the previous length. Only the successful path learns room.
+		let source = item.span();
+		self.capture(body, item, span, true, |checker, body, local| {
+			let item = checker.local_value(body, local, source)?;
+			let limit = Value::integer(capacity.into(), Type::Integer(checker.integer()), span);
+			let length = checker.length(array.clone(), array.span());
+			let fits = checker.compared(vec![length, limit], &[ComparisonOperator::Less], span)?;
+			let failure =
+				checker.operation_failure(body, "push", "CapacityError", Vec::new(), span)?;
+			body.facts.learn(room);
+			let push = Change::Push.call(vec![array, item], Type::Void, span);
+			Some(Value::choice(fits, push, failure, Type::Void, span))
+		})
 	}
 }
 

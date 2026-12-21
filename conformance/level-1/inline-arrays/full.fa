@@ -1,0 +1,41 @@
+type Buffer = InlineArray<Integer, 1>
+function item = (): Integer => {
+	console.log("item")
+	7
+}
+function fill = (source: Buffer) => {
+	mutable items = source
+	items.push(item()) catch error => console.log(error)
+	console.log(items)
+}
+fill([])
+-- prints: item
+-- prints: [7]
+fill([5])
+-- prints: item
+-- prints: CapacityError.InlineFull
+-- prints: [5]
+function append = (source: Buffer): Buffer throws CapacityError => {
+	mutable items = source
+	try items.push(12)
+	items
+}
+console.log(try append([]))
+-- prints: [12]
+let failed: Buffer = append([2]) catch error => {
+	console.log(error)
+	[]
+}
+console.log(failed)
+-- prints: CapacityError.InlineFull
+-- prints: []
+function checked = (source: Buffer) => {
+	mutable values = source
+	if values.length < values.capacity {
+		values.push(8)
+		console.log(values[0])
+	}
+}
+checked([])
+checked([1])
+-- prints: 8

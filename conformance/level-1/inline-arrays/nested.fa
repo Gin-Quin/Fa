@@ -1,0 +1,21 @@
+type Row = InlineArray<Integer, 2>
+function row = (): Row => {
+	console.log("receiver")
+	[1]
+}
+console.log(row().capacity)
+-- prints: receiver
+-- prints: 2
+mutable grid: Array<Row> = [[], [5], [1, 2]]
+for current in grid {
+	current.push(9) catch _error => console.log("full")
+}
+try grid[1].delete(-1)
+console.log(grid)
+-- prints: full
+-- prints: [[9], [5], [1, 2]]
+let values: Row? = [1]
+if values is not none {
+	console.log(values.capacity, values.get(0))
+}
+-- prints: 2 1

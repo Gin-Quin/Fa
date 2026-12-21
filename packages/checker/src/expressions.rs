@@ -64,7 +64,13 @@ impl<'tree> Checker<'tree> {
 			},
 			Type::Object(_) if self.is_range(value_type) => "Range".to_string(),
 			Type::Object(object) => self.object_name(object),
-			Type::Array(id) => format!("Array<{}>", self.type_name(self.types.item_type(id))),
+			Type::Array(id) => {
+				let item = self.type_name(self.types.item_type(id));
+				match id.capacity {
+					Some(limit) => format!("InlineArray<{item}, {limit}>"),
+					None => format!("Array<{item}>"),
+				}
+			}
 			Type::Void => "Void".to_string(),
 			Type::Never => "Never".to_string(),
 		}

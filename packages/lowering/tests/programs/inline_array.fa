@@ -1,0 +1,9 @@
+type Buffer = InlineArray<Integer, 2>
+function filled = (source: Buffer): Buffer throws CapacityError => {
+	mutable items = source
+	try items.push(3)
+	items
+}
+mutable items: Buffer = []
+items.push(1)
+console.log(try filled(items), items.capacity)

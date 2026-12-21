@@ -724,6 +724,10 @@ impl Builder<'_> {
 		use ExpressionKind::*;
 		let value = match &expression.kind {
 			Integer(number) => Value::Use(Operand::Constant(Constant::Integer(*number))),
+			Capacity(receiver, capacity) => {
+				self.evaluate(receiver);
+				Value::Use(Operand::Constant(Constant::Integer((*capacity).into())))
+			}
 			Flags(bits) => {
 				// A flag literal is an integer constant. Its destination gives it the
 				// flag paths and the representation, even when used as an operand.

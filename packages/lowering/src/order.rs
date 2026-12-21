@@ -16,6 +16,7 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		| FlagNames(operand)
 		| Not(operand)
 		| Length(operand)
+		| Capacity(operand, _)
 		| FloatFunction { operand, .. }
 		| ToFloat(operand)
 		| ToInteger(operand) => changes(operand),

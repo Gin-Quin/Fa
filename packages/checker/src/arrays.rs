@@ -3,14 +3,72 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ArrayId, ExpressionKind, LocalId, Type};
+use crate::checked::{ArithmeticOperator, ArrayId, ExpressionKind, Integer, LocalId, Type};
 use crate::codes;
 use crate::indices::Bounds;
-use crate::intervals::Interval;
+use crate::intervals::{self, Interval};
 use crate::scopes::Body;
+use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants, Way};
 
 impl<'tree> Checker<'tree> {
+	pub fn inline_array(&mut self, arguments: &[usize], span: SourceSpan) -> Option<Type> {
+		let [item, bound] = arguments else {
+			self.error(
+				codes::INLINE_CAPACITY,
+				"Write an item type and a capacity, as in `InlineArray<Integer, 4>`",
+				span,
+			);
+			return None;
+		};
+		let item = self.written_type(*item, false)?;
+		let Some(capacity) = self
+			.constant_integer(*bound)
+			.and_then(|value| u32::try_from(value).ok())
+		else {
+			self.error(
+				codes::INLINE_CAPACITY,
+				"An inline capacity must be a constant integer from 0 to 4294967295",
+				self.span(*bound),
+			);
+			return None;
+		};
+		Some(self.types.array_with_capacity(item, Some(capacity)))
+	}
+
+	/// Closed integer expressions use the same arithmetic and target bounds
+	/// as ordinary expressions. No call or local is evaluated while forming a type.
+	fn constant_integer(&mut self, index: usize) -> Option<Integer> {
+		self.nested(self.span(index), 1, |checker| {
+			let range = Interval::of(checker.integer());
+			let value = match syntax::view(checker.tree, index) {
+				View::Integer(literal) => crate::expressions::signed(literal),
+				View::Negate(inner) => -checker.constant_integer(inner)?,
+				View::Arithmetic { operator, operands } => {
+					use ArithmeticOperator::*;
+					let (first, rest) = operands.split_first()?;
+					let mut result = Interval::exact(checker.constant_integer(*first)?);
+					for &operand in rest {
+						let right = checker.constant_integer(operand)?;
+						match operator {
+							Divide => return None,
+							FloorDivide | FloorRemainder if right == 0 => return None,
+							Power if right < 0 => return None,
+							_ => {}
+						}
+						result = intervals::arithmetic(operator, result, Interval::exact(right));
+						if !range.contains(result) || result.minimum != result.maximum {
+							return None;
+						}
+					}
+					result.minimum
+				}
+				_ => return None,
+			};
+			range.contains(Interval::exact(value)).then_some(value)
+		})
+	}
+
 	/// Each item goes into the expected item type. Without one the items join like branches.
 	pub fn array_literal(
 		&mut self,
@@ -19,10 +77,25 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
-		let expected = match wants.value() {
-			Wants::Type(expected) => self.types.array_item(expected),
+		let target = match wants.value() {
+			Wants::Type(expected) => self.types.array_id(expected),
 			_ => None,
 		};
+		let capacity = target.and_then(|id| id.capacity);
+		if let Some(limit) = capacity
+			&& items.len() > limit as usize
+		{
+			self.error(
+				codes::INLINE_FULL,
+				format!(
+					"This literal has {} items but its inline array holds at most {limit}",
+					items.len()
+				),
+				span,
+			);
+			return None;
+		}
+		let expected = target.map(|id| self.types.item_type(id));
 		let wants = expected.map_or(Wants::Value, Wants::Type);
 		let mut joined = None;
 		let mut values = Vec::with_capacity(items.len());
@@ -52,7 +125,10 @@ impl<'tree> Checker<'tree> {
 			.unwrap_or(Type::Never);
 		let kind = ExpressionKind::Array(values);
 		let length = Interval::exact(items.len() as i128);
-		Some(Value::new(kind, self.types.array(item), span).with(Some(length), effects))
+		Some(
+			Value::new(kind, self.types.array_with_capacity(item, capacity), span)
+				.with(Some(length), effects),
+		)
 	}
 
 	/// A declaration must give every array a known item type after joining its ways.

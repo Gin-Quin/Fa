@@ -1,0 +1,23 @@
+file "inline_array.fa"
+entry %entry
+
+function filled(source: Array<Int53>): Array<Int53> throws CapacityError.InlineFull {
+	local items: Array<Int53> = source
+	local %0: Int53 = 3
+	local %1: Int53 = length(items)
+	local %2: Boolean = less(%1, 2)
+	if %2 {
+		call array.push(items, %0)
+	} else {
+		local %3: CapacityError.InlineFull = tag(CapacityError.InlineFull)
+		throw %3
+	}
+	return items
+}
+
+function %entry(): Void throws CapacityError.InlineFull {
+	local items: Array<Int53> = array()
+	call array.push(items, 1)
+	local %0: Array<Int53> = call filled(items)
+	call console.log(%0, 2)
+}

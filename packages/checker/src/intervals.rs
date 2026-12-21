@@ -69,6 +69,10 @@ impl Interval {
 				minimum: id.minimum.into(),
 				maximum: id.maximum.into(),
 			}),
+			Type::Array(id) if let Some(capacity) = id.capacity => Some(Interval {
+				minimum: Integer::ZERO,
+				maximum: capacity.into(),
+			}),
 			Type::Array(_) | Type::String => Some(Interval {
 				minimum: Integer::ZERO,
 				maximum: Integer::ONE << 48,

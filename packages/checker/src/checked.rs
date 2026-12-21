@@ -233,9 +233,12 @@ impl Tagged {
 	}
 }
 
-/// The position of an array's item type in [`Types`].
+/// An interned item type and, for an inline array, its fixed capacity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ArrayId(u32);
+pub struct ArrayId {
+	item: u32,
+	pub capacity: Option<u32>,
+}
 
 /// The position of an object type in [`Types`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -393,6 +396,9 @@ impl Types {
 			_ if expected.is_number() && given.is_number() => numbers(expected, given),
 			(Type::String, Type::Literal(_)) => true,
 			(Type::Array(expected), Type::Array(given)) => {
+				if expected.capacity != given.capacity {
+					return false;
+				}
 				let (expected, given) = (self.item_type(expected), self.item_type(given));
 				if let (Type::Integer(left), Type::Integer(right)) = (expected, given)
 					&& left.base.is_wide() != right.base.is_wide()
@@ -558,18 +564,29 @@ impl Types {
 	}
 
 	pub fn array(&mut self, item: Type) -> Type {
-		Type::Array(ArrayId(position_of(&mut self.arrays, item)))
+		self.array_with_capacity(item, None)
+	}
+
+	pub fn array_with_capacity(&mut self, item: Type, capacity: Option<u32>) -> Type {
+		Type::Array(ArrayId {
+			item: position_of(&mut self.arrays, item),
+			capacity,
+		})
 	}
 
 	pub fn item_type(&self, array: ArrayId) -> Type {
-		self.arrays[array.0 as usize]
+		self.arrays[array.item as usize]
 	}
 
 	pub fn array_item(&self, value_type: Type) -> Option<Type> {
+		Some(self.item_type(self.array_id(value_type)?))
+	}
+
+	pub fn array_id(&self, value_type: Type) -> Option<ArrayId> {
 		let Type::Array(id) = self.alternative(value_type, Kind::Tuple)? else {
 			return None;
 		};
-		Some(self.item_type(id))
+		Some(id)
 	}
 
 	pub fn needs_item_type(&self, value_type: Type) -> bool {
@@ -920,6 +937,8 @@ pub enum ExpressionKind {
 	Object(Vec<ObjectPart>),
 	Array(Vec<Expression>),
 	Length(Box<Expression>),
+	/// A compile-time bound. Evaluating the receiver may still have effects.
+	Capacity(Box<Expression>, u32),
 	/// The sequence and two ordered, half-open bounds in 0..=length.
 	Slice(Box<[Expression; 3]>),
 	/// A UTF-16 read at an index proven in bounds.

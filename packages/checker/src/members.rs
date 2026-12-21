@@ -266,6 +266,15 @@ impl<'tree> Checker<'tree> {
 				operand.float_method(function, span)
 			}
 			(BuiltinMember::Length, Receiver::Value(array), None) if text == "capacity" => {
+				if let Type::Array(id) = receiver_type
+					&& let Some(capacity) = id.capacity
+				{
+					let kind = ExpressionKind::Capacity(Box::new(array.expression), capacity);
+					return Some(Value::new(kind, Type::Integer(self.integer()), span).with(
+						Some(crate::intervals::Interval::exact(capacity)),
+						array.effects,
+					));
+				}
 				// Both engines observe the length. Portable facts only guarantee
 				// nonnegative capacity and room for the initialized items.
 				let mut size = self.integer();

@@ -3,9 +3,9 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ArithmeticOperator, ArrayId, ExpressionKind, Type};
+use crate::checked::{ArrayId, ExpressionKind, LocalId, Type};
 use crate::codes;
-use crate::facts::{Bound, Proof, Side};
+use crate::indices::Bounds;
 use crate::intervals::Interval;
 use crate::scopes::Body;
 use crate::values::{Effects, Value, Wants, Way};
@@ -92,103 +92,68 @@ impl<'tree> Checker<'tree> {
 		body.iterated_length(&mut array);
 		let wants = Wants::Type(Type::Integer(self.integer()));
 		let index = self.operand(body, index, wants)?;
-		if index.side().interval.maximum >= 0 {
-			return self.indexed(body, array, id, index, span);
-		}
-		let from_end = |checker: &mut Self, body: &mut Body<'tree>, array: Value| {
-			let index = checker.index_from_end(body, &array, index)?;
-			checker.indexed(body, array, id, index, span)
+		let bounds = Bounds::new(body, array.side(), index.side(), false);
+		let local = if bounds.needs_length(&index) {
+			Some(body.temporary(span, Type::Integer(self.integer()))?)
+		} else {
+			None
 		};
-		// Keep the original read even if the index expression replaced the local.
-		if matches!(array.expression.kind, ExpressionKind::Local(_)) {
-			return from_end(self, body, array);
+		let mut length = self.length(array.clone(), array.span());
+		if let Some(local) = local {
+			length.expression.kind = ExpressionKind::Local(local);
+			length.effects = Effects::NONE;
 		}
-		let array_span = array.span();
-		self.held(body, array, span, |checker, body, local| {
-			let held = checker.local_value(body, local, array_span)?;
-			from_end(checker, body, held)
-		})
+		let position = self.checked_position(body, length, index, bounds, "[]")?;
+		Some(Value::array_read(
+			array,
+			local,
+			position,
+			self.types.item_type(id),
+			span,
+		))
 	}
 
-	fn index_from_end(
+	pub fn array_get(
 		&mut self,
 		body: &mut Body<'tree>,
-		array: &Value,
-		index: Value,
-	) -> Option<Value> {
-		let maximum = index.side().interval.maximum;
-		let span = index.span();
-		let length = self.length(array.clone(), array.span());
-		let mut sum = self.binary(body, ArithmeticOperator::Add, length, index, Wants::Operand)?;
-		// A varying offset has no exact origin. Its greatest value still bounds
-		// the difference between the sum and the length.
-		if sum.origin.is_none() {
-			let side = body.facts.new_value(sum.side().interval);
-			body.facts.learn(Bound {
-				left: side,
-				right: array.side(),
-				maximum,
-			});
-			sum.origin = side.origin;
-		}
-		Some(sum.at(span))
-	}
-
-	fn indexed(
-		&mut self,
-		body: &Body,
 		array: Value,
 		id: ArrayId,
-		index: Value,
+		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		self.prove_index(body, &array, &index)?;
+		self.argument_count("get", span, arguments, ["index"].into_iter())?;
+		let index = self.operand(
+			body,
+			arguments[0],
+			Wants::Type(Type::Integer(self.integer())),
+		)?;
+		self.read_at(
+			body,
+			array,
+			index,
+			true,
+			span,
+			|checker, array, position, span| {
+				Value::array_read(array, None, position, checker.types.item_type(id), span)
+			},
+		)
+	}
+}
+
+impl Value {
+	fn array_read(
+		array: Value,
+		length: Option<LocalId>,
+		index: Value,
+		item: Type,
+		span: SourceSpan,
+	) -> Self {
 		let effects = array.effects.then(index.effects);
 		let kind = ExpressionKind::Index {
 			array: Box::new(array.expression),
+			length,
 			index: Box::new(index.expression),
 		};
-		Some(Value::new(kind, self.types.item_type(id), span).with(None, effects))
-	}
-
-	fn prove_index(&mut self, body: &Body, array: &Value, index: &Value) -> Option<()> {
-		let lower = body.facts.prove(Bound {
-			left: Side::within(Interval::exact(0)),
-			right: index.side(),
-			maximum: 0.into(),
-		});
-		let upper = body.facts.prove(Bound {
-			left: index.side(),
-			right: array.side(),
-			maximum: (-1).into(),
-		});
-		match (lower, upper) {
-			(Proof::Always, Proof::Always) => return Some(()),
-			(Proof::Never, _) | (_, Proof::Never) => {
-				let mut message = "The index is out of bounds".to_string();
-				if let Some(length) = array.constant() {
-					message.push_str(&format!(
-						": {} has {length} items",
-						self.subject(array.span())
-					));
-				}
-				self.error(codes::ARRAY_INDEX_OUTSIDE, message, index.span());
-			}
-			_ => {
-				let guard = match (lower, upper) {
-					(Proof::Always, _) => "index < items.length",
-					(_, Proof::Always) => "index >= 0",
-					_ => "index >= 0 and index < items.length",
-				};
-				self.error(
-					codes::LATER_LEVEL,
-					format!(
-						"An unproven index can throw `IndexError`: test it first, like `if {guard}`"
-					),
-					index.span(),
-				);
-			}
-		}
-		None
+		Value::new(kind, item, span).with(None, effects)
 	}
 }

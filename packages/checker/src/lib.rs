@@ -14,6 +14,7 @@ mod errors;
 mod expressions;
 mod facts;
 mod functions;
+mod indices;
 mod integer_set;
 mod intervals;
 mod iteration;

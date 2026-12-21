@@ -397,7 +397,7 @@ impl Builder<'_> {
 	) -> Option<Place> {
 		let binding = &self.source[local.0 as usize];
 		if binding.item_of.is_some() {
-			let ExpressionKind::Index { array, index } = &value.kind else {
+			let ExpressionKind::Index { array, index, .. } = &value.kind else {
 				unreachable!("an array loop binding names an item")
 			};
 			let mut place = self.place(array);
@@ -936,10 +936,22 @@ impl Builder<'_> {
 				self.select(&mut place, object.value_type, *field);
 				place
 			}
-			ExpressionKind::Index { array, index } => {
+			ExpressionKind::Index {
+				array,
+				length,
+				index,
+			} => {
 				let Operand::Place(mut place) = self.before(array, [index.as_ref()]) else {
 					unreachable!("an array is never a constant")
 				};
+				if let Some(local) = length {
+					let destination = self.named(*local);
+					self.write(
+						destination,
+						self.source[local.0 as usize].value_type,
+						unary(UnaryOperator::Length, Operand::Place(place.clone())),
+					);
+				}
 				self.index(&mut place, index);
 				place
 			}
@@ -1043,6 +1055,10 @@ impl Builder<'_> {
 		let left = self.with_item_type(left.value_type, &self.value_type(value_type), |builder| {
 			builder.operand(left)
 		});
+		// A statically missing `get` has already evaluated its receiver and index.
+		if left == Operand::Constant(Constant::None) {
+			return self.expression(right, destination);
+		}
 		let absent = binary(
 			BinaryOperator::Equal,
 			left.clone(),

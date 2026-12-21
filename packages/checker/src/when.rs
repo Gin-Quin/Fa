@@ -330,7 +330,19 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		test: impl FnOnce(&mut Self, &mut Body<'tree>, LocalId) -> Option<Value>,
 	) -> Option<Value> {
-		if let ExpressionKind::Local(local) = subject.expression.kind {
+		self.capture(body, subject, span, false, test)
+	}
+
+	/// Capture a value before a later operand that could reassign its place.
+	pub fn capture(
+		&mut self,
+		body: &mut Body<'tree>,
+		subject: Value,
+		span: SourceSpan,
+		force: bool,
+		test: impl FnOnce(&mut Self, &mut Body<'tree>, LocalId) -> Option<Value>,
+	) -> Option<Value> {
+		if !force && let ExpressionKind::Local(local) = subject.expression.kind {
 			return test(self, body, local);
 		}
 		body.open_scope();

@@ -191,6 +191,8 @@ pub const CONSTRUCTOR_CALL: &str = "E-OBJ-6";
 pub const WRITTEN_BEFORE_SPREAD: &str = "E-OBJ-8";
 /// An assignment to or through a readonly field.
 pub const READONLY_FIELD: &str = "E-OBJ-10";
+/// The length or capacity of a collection is computed by its operations.
+pub const COMPUTED_PROPERTY: &str = "E-OBJ-11";
 /// A right side of `.=` that is not an object literal written in place: a spread.
 pub const UPDATE_NOT_IN_PLACE: &str = "E-OBJ-13";
 /// A block that holds fields, as braces after `=>`: `=> { x = 0, y = 0 }`.

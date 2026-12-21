@@ -14,7 +14,7 @@ do {
 console.log(inside) -- error: E-DECL-1
 console.log(error) -- error: E-DECL-1
 function handled = (): Integer throws Failure => load() catch error => 0 -- error: E-ERR-10
-function item = (items: Array<Integer>) => items[0] catch error => 0 -- error: E-LEVEL-1
+function item = (items: Array<Integer>) => items[0] catch error => 0
 let dead = 1 catch error => { -- warning: W-ERR-2
 	console.log(unknown) -- error: E-DECL-1
 	2

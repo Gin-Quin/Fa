@@ -1,6 +1,6 @@
 mutable scores = [100, 90, 80]
-scores.length = 2 -- error: E-LEVEL-1
-console.log(scores.get(1)) -- error: E-LEVEL-1
+scores.length = 2 -- error: E-OBJ-11
+console.log(scores.get(1))
 console.log(scores[1..2]) -- error: E-LEVEL-1
 scores.push(3) -- error: E-LEVEL-1
 scores.map( -- error: E-LEVEL-1

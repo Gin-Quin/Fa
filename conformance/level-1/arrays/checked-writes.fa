@@ -1,0 +1,35 @@
+function next = (value: Integer): Integer => {
+	console.log("index", value)
+	value
+}
+function replacement = (): Integer => {
+	console.log("replacement")
+	7
+}
+function change = (index: Integer) => {
+	mutable grid = [[1, 2], [3, 4]]
+	do {
+		grid[next(0)][next(index)] += replacement()
+	} catch error => console.log(error)
+	console.log(grid)
+}
+change(-1)
+-- prints: index 0
+-- prints: index -1
+-- prints: replacement
+-- prints: [[1, 9], [3, 4]]
+change(2)
+-- prints: index 0
+-- prints: index 2
+-- prints: IndexError { index = 2, length = 2 }
+-- prints: [[1, 2], [3, 4]]
+function set = (index: Integer) throws IndexError => {
+	mutable items = [0, 0, 0]
+	try items[index] = replacement()
+	console.log(items)
+}
+try set(-3)
+-- prints: replacement
+-- prints: [7, 0, 0]
+set(3) catch error => console.log(error.index, error.length)
+-- prints: 3 3

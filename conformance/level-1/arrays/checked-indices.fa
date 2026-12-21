@@ -1,0 +1,24 @@
+function read = (items: Array<Integer>, index: Integer): Integer throws IndexError => try items[index]
+function show = (items: Array<Integer>, index: Integer): String =>
+	"{read(items, index)}" catch error => "{error}"
+let values = [10, 20]
+console.log(show(values, -2), show(values, -1), show(values, 0), show(values, 1))
+-- prints: 10 20 10 20
+console.log(show(values, -3), show(values, 2), show([], 0))
+-- prints: IndexError { index = -3, length = 2 } IndexError { index = 2, length = 2 } IndexError { index = 0, length = 0 }
+console.log(values.get(-1), values.get(2), values.get(-3), values.get(0))
+-- prints: 20 none none 10
+function get = (items: Array<Integer>, index: Integer): Integer? => items.get(index)
+console.log(get(values, -2), get(values, 1), get(values, 2), get([], -1))
+-- prints: 10 20 none none
+let empty: Array<Integer> = []
+console.log(empty.get(0), empty.get(-1), empty.get(1) ?? 33)
+-- prints: none none 33
+function inside = (index: Integer<min = -2, max = 1>): Integer => [10, 20][index]
+console.log(inside(-1), inside(0))
+-- prints: 20 10
+let optional: Array<Integer?> = [none, 3]
+console.log(optional.get(0), optional.get(-1), optional.get(3))
+-- prints: none 3 none
+console.log(values.get(0) ?? 33, values.get(4) ?? 33)
+-- prints: 10 33

@@ -1,0 +1,54 @@
+file "guarded_index.fa"
+entry %entry
+
+function read(items: Array<Int53>, index: Int53): Int53 throws .IndexError({ index: Int53, length: Int53 }) {
+	local %0: Int53 = length(items)
+	local %1: Int53 = negate(%0)
+	local %2: Boolean = less_or_equal(%1, index)
+	if %2 {
+		%2 = less(index, %0)
+	}
+	local %3: Int53
+	if %2 {
+		local %4: Boolean = less(index, 0)
+		local %5: Int53
+		if %4 {
+			%5 = add(%0, index)
+		} else {
+			%5 = index
+		}
+		%3 = %5
+	} else {
+		local %6: { index: Int53, length: Int53 } = record(index, %0)
+		local %7: .IndexError({ index: Int53, length: Int53 }) = tag(.IndexError, %6)
+		throw %7
+	}
+	return items[%3]
+}
+
+function first(items: Array<Int53>): Int53? {
+	local %0: Int53 = 0
+	local %1: Int53 = length(items)
+	local %2: Boolean = less(%0, %1)
+	local %3: Int53?
+	if %2 {
+		%3 = items[%0]
+	} else {
+		%3 = none
+	}
+	return %3
+}
+
+function proven(items: Array<Int53>): Int53 {
+	return items[0]
+}
+
+function %entry(): Void throws .IndexError({ index: Int53, length: Int53 }) {
+	local %0: Array<Int53> = array(9)
+	local %1: Int53 = call read(%0, -1)
+	local %2: Array<Int53> = array()
+	local %3: Int53? = call first(%2)
+	local %4: Array<Int53> = array(2)
+	local %5: Int53 = call proven(%4)
+	call console.log(%1, %3, %5)
+}

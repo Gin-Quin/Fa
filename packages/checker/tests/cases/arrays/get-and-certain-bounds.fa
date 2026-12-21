@@ -1,0 +1,13 @@
+function empty = (index: Integer): Integer => {
+	let items: Array<Integer> = []
+	items[index] -- error: CL060
+}
+function get = (index: Integer): Integer? => {
+	let items: Array<Integer> = []
+	items.get(index)
+}
+let items = [1, 2]
+console.log(items.get(-3), items.get(2))
+console.log(items.get()) -- error: FN024
+console.log(items.get("0")) -- error: E-TYPE-1
+console.log(items.get(1, 2)) -- error: FN025

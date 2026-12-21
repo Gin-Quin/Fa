@@ -1,0 +1,4 @@
+function read = (items: Array<Integer>, index: Integer): Integer throws IndexError => try items[index]
+function first = (items: Array<Integer>): Integer? => items.get(0)
+function proven = (items: Array<Integer>): Integer where items.length > 0 => items[0]
+console.log(try read([9], -1), first([]), proven([2]))

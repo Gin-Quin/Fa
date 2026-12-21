@@ -2,12 +2,12 @@ let items = [1, 2, 3]
 console.log(items[3]) -- error: CL060
 console.log(items["1"]) -- error: E-TYPE-1
 function read = (items: Array<Integer>, other: Array<Integer>, index: UInt8) => {
-	console.log(items[index]) -- error: E-LEVEL-1
+	console.log(items[index]) -- error: E-ERR-3
 	mutable changed = items
 	if index < changed.length {
-		console.log(other[index]) -- error: E-LEVEL-1
+		console.log(other[index]) -- error: E-ERR-3
 		changed = other
-		console.log(changed[index]) -- error: E-LEVEL-1
+		console.log(changed[index]) -- error: E-ERR-3
 	}
 	if index >= items.length {
 		console.log(items[index]) -- error: CL060
@@ -15,10 +15,10 @@ function read = (items: Array<Integer>, other: Array<Integer>, index: UInt8) => 
 }
 function nested = (box: { items: Array<Integer> }, maybe: Array<Integer>?) => {
 	if box.items.length > 0 {
-		console.log(box.items[0]) -- error: E-LEVEL-1
+		console.log(box.items[0]) -- error: E-ERR-3
 	}
 	if maybe is not none and maybe.length > 0 {
-		console.log(maybe[0]) -- error: E-LEVEL-1
+		console.log(maybe[0]) -- error: E-ERR-3
 	}
 }
 
@@ -28,7 +28,7 @@ console.log(first([])) -- error: E-CONTRACT-1
 function replace = (other: Array<Integer>) => {
 	mutable values = [1, 2]
 	for index in 0..values.length {
-		console.log(values[index]) -- error: E-LEVEL-1
+		console.log(values[index]) -- error: E-ERR-3
 		values = other
 	}
 }

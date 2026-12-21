@@ -105,9 +105,16 @@ impl<'tree> Checker<'tree> {
 			return Some(Value::new(kind, Type::String, span).with(None, value.effects));
 		}
 		let receiver = self.receiver(body, receiver, span);
+		let member = syntax::view(self.tree, member);
+		if let (Some(Some(Receiver::Value(value))), View::Name(name)) = (&receiver, &member)
+			&& let Type::Array(id) = value.value_type()
+			&& self.text(*name) == "get"
+		{
+			return self.array_get(body, value.as_ref().clone(), id, arguments, span);
+		}
 		// The arguments are checked for their own errors, even when the method is refused.
 		self.arguments(body, arguments, &[], None);
-		match (receiver?, syntax::view(self.tree, member)) {
+		match (receiver?, member) {
 			(Some(receiver), View::Name(name)) => {
 				self.builtin_member(receiver, name, Some(arguments), span)
 			}

@@ -231,6 +231,7 @@ impl<'tree> Checker<'tree> {
 			body.locals[local.0 as usize].item_of = Some(root);
 			iteration.item = Some(local);
 			let read = ExpressionKind::Index {
+				length: None,
 				array: Box::new(array.expression),
 				index: Box::new(iteration.index.clone()),
 			};
@@ -333,7 +334,7 @@ fn same_place(value: &Expression, root: LocalId, path: &[PathStep]) -> bool {
 		(ExpressionKind::Field { object, field }, Some((PathStep::Field(_, expected), prefix))) => {
 			field == expected && same_place(object, root, prefix)
 		}
-		(ExpressionKind::Index { array, index }, Some((PathStep::Index(expected), prefix))) => {
+		(ExpressionKind::Index { array, index, .. }, Some((PathStep::Index(expected), prefix))) => {
 			index.kind == expected.kind && same_place(array, root, prefix)
 		}
 		_ => false,

@@ -612,11 +612,31 @@ impl<'tree> Checker<'tree> {
 		match &mut expression.kind {
 			ExpressionKind::Local(_) => Some(Vec::new()),
 			ExpressionKind::Length(_) => {
-				self.later(later("assignment to an array length", 1), expression.span);
+				self.error(
+					codes::COMPUTED_PROPERTY,
+					"The length is computed and cannot be assigned",
+					expression.span,
+				);
 				None
 			}
-			ExpressionKind::Index { array, index } => {
+			ExpressionKind::Index {
+				array,
+				length,
+				index,
+			} => {
 				let mut path = self.place_path(body, array, declarations, writing)?;
+				// Every earlier index is stable now. Check this step before the next
+				// index or the value of the assignment has a chance to run.
+				if let Some(local) = length.take() {
+					declarations.push(Statement::Declare {
+						local,
+						value: Expression {
+							kind: ExpressionKind::Length(array.clone()),
+							value_type: Type::Integer(self.integer()),
+							span: array.span,
+						},
+					});
+				}
 				// The read of a compound assignment and every write of an update share this index.
 				let stable = match index.kind {
 					ExpressionKind::Integer(_) => true,

@@ -4,12 +4,12 @@ function change = (items: Array<Integer>, other: Array<Integer>, index: Integer)
 	items[0] = 2 -- error: E-DECL-4
 	mutable values = items
 	mutable different = other
-	values[index] = 1 -- error: E-LEVEL-1
-	values[-1] = 1 -- error: E-LEVEL-1
+	values[index] = 1 -- error: E-ERR-3
+	values[-1] = 1 -- error: E-ERR-3
 	if 0 <= index and index < values.length {
-		different[index] = 2 -- error: E-LEVEL-1
+		different[index] = 2 -- error: E-ERR-3
 		values = other
-		values[index] = 2 -- error: E-LEVEL-1
+		values[index] = 2 -- error: E-ERR-3
 	}
 }
 type Point = { readonly x: Integer }

@@ -882,6 +882,8 @@ pub enum ExpressionKind {
 	/// An item whose index is proven in bounds.
 	Index {
 		array: Box<Expression>,
+		/// When needed, bind the length of the evaluated array before evaluating the index.
+		length: Option<LocalId>,
 		index: Box<Expression>,
 	},
 	/// A field, tuple item or member data (position zero).

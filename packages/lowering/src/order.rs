@@ -19,7 +19,7 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		Tag(_, data) => data.as_deref().is_some_and(changes),
 		Throw(error) => changes(error),
 		Field { object, .. } => changes(object),
-		Index { array, index } => changes(array) || changes(index),
+		Index { array, index, .. } => changes(array) || changes(index),
 		InRange { item, range } => changes(item) || changes(range),
 		Object(parts) => parts.iter().any(|part| changes(part.evaluated())),
 		Arithmetic { left, right, .. }
@@ -55,7 +55,7 @@ pub(super) fn depends_on(expression: &Expression, written: &impl Fn(LocalId) -> 
 	match &expression.kind {
 		ExpressionKind::Local(local) => written(*local),
 		ExpressionKind::Field { object, .. } => depends_on(object, written),
-		ExpressionKind::Index { array, index } => {
+		ExpressionKind::Index { array, index, .. } => {
 			depends_on(array, written) || depends_on(index, written)
 		}
 		ExpressionKind::Do(block) => block

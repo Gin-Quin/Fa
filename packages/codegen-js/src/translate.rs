@@ -633,7 +633,12 @@ impl<'program> Translator<'program> {
 					represent(right, &types.1, true),
 				);
 			}
-			if matches!(target, Type::Integer(_)) || wide(target) {
+			// Wide flag sets also use JavaScript bigint. Their operations
+			// keep the declared flag paths and use the flag helpers below.
+			if matches!(
+				target.alternative(Kind::Number),
+				Some(Type::Integer(_) | Type::BigInt)
+			) {
 				return self.wide_binary(
 					target,
 					operator,

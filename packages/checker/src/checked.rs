@@ -777,6 +777,8 @@ pub enum Statement {
 	/// completes, at its end.
 	For {
 		local: LocalId,
+		/// When present, advance by the UTF-16 length of this round's code point.
+		code_point: Option<LocalId>,
 		range: Box<Range>,
 		body: Block,
 		body_completes: bool,
@@ -841,6 +843,13 @@ pub struct Expression {
 	pub span: SourceSpan,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StringRead {
+	Unit,
+	CodeUnit,
+	CodePoint,
+}
+
 /// The operands of every kind are evaluated in the order of their fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExpressionKind {
@@ -874,6 +883,12 @@ pub enum ExpressionKind {
 	Object(Vec<ObjectPart>),
 	Array(Vec<Expression>),
 	Length(Box<Expression>),
+	/// A UTF-16 read at an index proven in bounds.
+	ReadString {
+		text: Box<Expression>,
+		index: Box<Expression>,
+		operation: StringRead,
+	},
 	/// A method of a float, which takes no argument: `ratio.round()`.
 	FloatFunction {
 		function: FloatFunction,

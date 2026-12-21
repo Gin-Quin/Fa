@@ -465,11 +465,12 @@ impl<'tree> Checker<'tree> {
 		let (left_type, right_type) = (left.value_type(), right.value_type());
 		let (value_type, overflow, interval, origin) = match (left_type, right_type, operator) {
 			(Type::String, Type::String, Add) => {
+				let length = left.side().interval.concatenated(right.side().interval);
 				let kind = ExpressionKind::Concatenate {
 					left: Box::new(left.expression),
 					right: Box::new(right.expression),
 				};
-				return Some(Value::new(kind, Type::String, span).with(None, effects));
+				return Some(Value::new(kind, Type::String, span).with(Some(length), effects));
 			}
 			(Type::String, _, Add) | (_, Type::String, Add) => {
 				let other = if left_type == Type::String {

@@ -20,6 +20,7 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		Throw(error) => changes(error),
 		Field { object, .. } => changes(object),
 		Index { array, index, .. } => changes(array) || changes(index),
+		ReadString { text, index, .. } => changes(text) || changes(index),
 		InRange { item, range } => changes(item) || changes(range),
 		Object(parts) => parts.iter().any(|part| changes(part.evaluated())),
 		Arithmetic { left, right, .. }

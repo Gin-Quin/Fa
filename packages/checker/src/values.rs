@@ -66,7 +66,7 @@ pub struct Value {
 	pub expression: Expression,
 	/// When a read leaves a smaller union, tests still address the original positions.
 	pub narrowed_from: Option<Box<(UnionId, Side)>>,
-	/// The interval of an integer, Boolean, array length or union position. `None` means the range of its type.
+	/// The interval of an integer, Boolean, collection length or union position. `None` means the range of its type.
 	pub interval: Option<Interval>,
 	/// The immutable value and exact offset, when known.
 	pub origin: Option<Origin>,
@@ -141,6 +141,9 @@ impl Value {
 	pub fn saved(&self, checker: &Checker, facts: &mut Facts, place: Type) -> Side {
 		match (place, &self.condition) {
 			(Type::Union(union), _) => self.position_in(checker, union),
+			(Type::String, _) if self.value_type() != Type::String => {
+				Side::within(checker.printed_length(self))
+			}
 			_ if checker.is_range(place) => checker.start_presence(self),
 			(_, Some(condition)) => facts.test(condition),
 			_ => self.side(),

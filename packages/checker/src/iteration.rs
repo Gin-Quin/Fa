@@ -1,22 +1,24 @@
-//! A `for` reads its source once, then counts by one. Array loops count positions
-//! and bind the item as a place for the duration of a round.
+//! A `for` reads its source once. Array loops bind the item as a place.
+//! String loops copy a code point and count by its width in UTF-16.
 
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	ArrayId, Expression, ExpressionKind, FieldPath, LocalId, PathStep, Range, Statement, Type,
+	ArrayId, Expression, ExpressionKind, FieldPath, LocalId, PathStep, Range, Statement,
+	StringRead, Type,
 };
 use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind};
 use crate::statements::initialize;
-use crate::syntax::{self, later};
+use crate::syntax;
 use crate::values::{Effects, Value, Wants};
 
 pub struct Counter {
 	pub local: LocalId,
+	pub code_point: Option<LocalId>,
 	pub range: Box<Range>,
 	pub end: Option<Side>,
 	pub effects: Effects,
@@ -47,9 +49,9 @@ impl<'tree> Checker<'tree> {
 		match value.value_type() {
 			other if self.is_range(other) => self.stored_count(body, source, value),
 			Type::Array(id) => self.array_count(body, source, value, id),
-			Type::String | Type::Literal(_) => {
-				self.later(later("iteration over a string", 1), value.span());
-				None
+			other if self.types.accepts(Type::String, other) => {
+				let text = self.present(value, "for")?;
+				self.string_count(body, source, text)
 			}
 			other => {
 				self.error(
@@ -103,6 +105,7 @@ impl<'tree> Checker<'tree> {
 		)?;
 		let counter = Counter {
 			local,
+			code_point: None,
 			effects: value.effects,
 			end: None,
 			range: Box::new(Range::Stored(value.expression)),
@@ -167,6 +170,7 @@ impl<'tree> Checker<'tree> {
 		let local = self.counter_local(body, name, start.side(), span)?;
 		Some(Counter {
 			local,
+			code_point: None,
 			effects: start
 				.effects
 				.then(end.as_ref().map_or(Effects::NONE, |end| end.effects)),
@@ -178,6 +182,39 @@ impl<'tree> Checker<'tree> {
 				span,
 			}),
 		})
+	}
+
+	fn string_count(
+		&mut self,
+		body: &mut Body<'tree>,
+		source: &syntax::For,
+		text: Value,
+	) -> Option<Box<Count>> {
+		let span = text.span();
+		let effects = text.effects;
+		// The body may replace the original string.
+		let held = body.temporary(span, Type::String)?;
+		let prefix = vec![initialize(self, body, held, text, None).0];
+		let text = self.local_value(body, held, span)?;
+		let integer = Type::Integer(self.integer());
+		let start = Value::integer(0.into(), integer, span);
+		let end = self.length(text.clone(), span);
+		let mut counter = self.counter(body, source.index, start, Some(end), false, span)?;
+		counter.effects = effects;
+		let point = match source.name {
+			Some(name) => self.declare(body, name, LocalKind::Let, Some(Type::String))?,
+			None => body.temporary(span, Type::String)?,
+		};
+		counter.code_point = Some(point);
+		let index = Value::new(ExpressionKind::Local(counter.local), integer, span);
+		let read = self.read_string(text, index, StringRead::CodePoint, span);
+		let binding = Some(initialize(self, body, point, read, None).0);
+		Some(Box::new(Count {
+			counter,
+			prefix,
+			binding,
+			iteration: None,
+		}))
 	}
 
 	fn array_count(

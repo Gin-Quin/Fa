@@ -148,6 +148,7 @@ struct Enclosing {
 struct Counter {
 	local: LocalId,
 	limit: ranges::Limit,
+	code_point: Option<checked::LocalId>,
 	span: SourceSpan,
 }
 
@@ -434,10 +435,11 @@ impl Builder<'_> {
 			} => self.repetition(Some((condition, *binding)), body, None),
 			For {
 				local,
+				code_point,
 				range,
 				body,
 				body_completes,
-			} => self.for_range(*local, range, body, *body_completes),
+			} => self.for_range(*local, *code_point, range, body, *body_completes),
 			Break(value) => {
 				match (value, self.enclosing.result) {
 					(Some(value), Some(result)) => {
@@ -720,6 +722,19 @@ impl Builder<'_> {
 			None => Value::Use(Operand::Constant(Constant::None)),
 			Local(local) => return self.read(*local, expression.value_type, destination),
 			InRange { item, range } => self.in_range(item, range),
+			ReadString {
+				text,
+				index,
+				operation,
+			} => binary(
+				match operation {
+					checked::StringRead::Unit => BinaryOperator::UnitAt,
+					checked::StringRead::CodeUnit => BinaryOperator::CodeUnitAt,
+					checked::StringRead::CodePoint => BinaryOperator::CodePointAt,
+				},
+				self.before(text, [index.as_ref()]),
+				self.operand(index),
+			),
 			Is { local, alternative } => Value::Is(
 				Operand::Place(self.binding(*local)),
 				self.value_type(*alternative),

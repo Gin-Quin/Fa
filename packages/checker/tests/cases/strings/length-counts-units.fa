@@ -1,0 +1,28 @@
+let pair = "😀"
+let size: Integer<min = 2, max = 2> = pair.length
+let joined: Integer<min = 4, max = 4> = ("a" + pair + "é").length
+console.log(size, joined)
+
+function show = (text: String) => {
+	for point, index in text {
+		let width: Integer<min = 1, max = 2> = point.length
+		console.log(width, index)
+	}
+}
+
+function length = (text: String): Integer
+	ensures result == text.length
+=> text.length
+
+function icon = (value: "😀" | "✨") => {
+	let text: String = value
+	let width: Integer<min = 1, max = 2> = text.length
+	console.log(width)
+}
+show("Fa")
+icon("✨")
+console.log(length("Fa"))
+let interpolated: Integer<min = 4, max = 4> = "a{pair}é".length
+let suffix: Integer<min = 1> = "{size}!".length
+console.log(interpolated, suffix)
+if "a" != "b" { console.log("different") }

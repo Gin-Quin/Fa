@@ -1,3 +1,2 @@
 let text = "Fa"
 console.log(text.toUpperCase()) -- error: E-LEVEL-1
-console.log(text.length) -- error: E-LEVEL-1

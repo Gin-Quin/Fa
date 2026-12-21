@@ -1,0 +1,25 @@
+file "for_string.fa"
+entry %entry
+
+function %entry(): Void {
+	local %0: String = "A😀B"
+	local index: Int53 = 0
+	local %1: Int53 = length(%0)
+	loop @0 {
+		local %2: Boolean = less(index, %1)
+		local %3: Boolean = not(%2)
+		if %3 {
+			break @0
+		}
+		local point: String = code_point_at(%0, index)
+		local %4: Boolean = equal(point, "😀")
+		if %4 {
+			local %5: Int53 = length(point)
+			index = add(index, %5)
+			continue @0
+		}
+		call console.log(point, index)
+		local %6: Int53 = length(point)
+		index = add(index, %6)
+	}
+}

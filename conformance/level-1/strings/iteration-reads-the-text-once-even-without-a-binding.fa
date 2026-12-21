@@ -1,0 +1,17 @@
+function source = (): String => {
+	console.log("read")
+	"😀Z"
+}
+
+for source() {
+	console.log("visit")
+}
+for point in source() {
+	console.log(point)
+	break
+}
+-- prints: read
+-- prints: visit
+-- prints: visit
+-- prints: read
+-- prints: 😀

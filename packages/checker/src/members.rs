@@ -101,8 +101,9 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
+			let length = self.printed_length(&value);
 			let kind = ExpressionKind::Template(vec![TemplatePart::Expression(value.expression)]);
-			return Some(Value::new(kind, Type::String, span).with(None, value.effects));
+			return Some(Value::new(kind, Type::String, span).with(Some(length), value.effects));
 		}
 		let receiver = self.receiver(body, receiver, span);
 		let member = syntax::view(self.tree, member);
@@ -226,7 +227,7 @@ impl<'tree> Checker<'tree> {
 /// that type itself when `of_type`; `None` when the type does not have it.
 fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember> {
 	Some(match (receiver, of_type) {
-		(Type::Array(_), false) if name == "length" => BuiltinMember::Length,
+		(Type::Array(_) | Type::String, false) if name == "length" => BuiltinMember::Length,
 		(float, false) if float.is_float() => match name {
 			"clamp" => BuiltinMember::Later(Some(later("`clamp()` on a float", 1))),
 			_ => {

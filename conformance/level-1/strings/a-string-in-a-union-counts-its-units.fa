@@ -1,0 +1,23 @@
+function show = (value: String | Integer) => {
+	if value is String {
+		console.log(value.length)
+		for point in value { console.log(point) }
+	}
+}
+
+function icon = (value: "😀" | "✨") => {
+	let wide: String = value
+	console.log(value.length, wide.length)
+	for point in value { console.log(point) }
+}
+
+show("😀X")
+icon("😀")
+icon("✨")
+-- prints: 3
+-- prints: 😀
+-- prints: X
+-- prints: 2 2
+-- prints: 😀
+-- prints: 1 1
+-- prints: ✨

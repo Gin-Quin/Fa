@@ -86,6 +86,7 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `objects.rs` | The types declared with `type` and their resolution, object types, object literals and their spreads, the fields an update assigns, the read of a field (a member of another type goes to `members.rs`), the safe access `?.`, the call of an object type, defaults and writable paths. |
 | `enumerations.rs` | Enumeration declarations, member lookup and the range proof for an explicit integer conversion. |
 | `named_unions.rs` | Named union declarations, member lookup, construction forms, the value a pattern binds and selection of object data. |
+| `strings.rs` | UTF-16 lengths of literals and templates, code point and code unit reads. |
 | `arrays.rs` | List literals, the length of an array and the two bounds of an index. |
 | `testing.rs` | Declarations of a test file, namespace groups, names and the initial state of each test. |
 | `errors.rs` | The type after `throws`, `throw`, the code that `try` or `catch` covers, a call that can fail, the errors that leave a body and their comparison with the declared ones. |
@@ -404,7 +405,7 @@ With `length: Integer<min = 0>`, the test `i < length - 1` proves `where i + 1 <
 
 **Decided for this slice.** The signature keeps the body with its parameters declared and its clauses learned. Checking the function starts from a copy. At a call the offset of an argument adds to the offset in the clause. An argument without a value in the facts contributes its interval alone. A Boolean comparison is a remembered test ([section 5.9](#59-a-test-that-the-facts-remember)). A later argument that writes a place leaves the earlier read intact.
 
-**Still missing.** A clause kept as written proves only an equal clause: `where a > 0 or b > 0` proves the same clause and not `where b > 0 or a > 0` ([section 5.9](#59-a-test-that-the-facts-remember)). Clauses on lambdas and function types, fields, lengths other than those of [array parameters](#524-arrays), type and member patterns of `is` and named constants stay at their later levels.
+**Still missing.** A clause kept as written proves only an equal clause: `where a > 0 or b > 0` proves the same clause and not `where b > 0 or a > 0` ([section 5.9](#59-a-test-that-the-facts-remember)). Clauses on lambdas and function types, fields, lengths other than those of [array](#524-arrays) and string parameters, type and member patterns of `is` and named constants stay at their later levels.
 
 ### 5.7 `ensures`
 
@@ -1208,6 +1209,10 @@ The language specifies [arrays](../documentation/collections/arrays.md) and [ran
 
 **Item assignment. Decided by Fable on 2026-12-20.** An item is a place. `scores[1] = 95`, `scores[index] += 1`, `points[index].x = 4`, `pairs[index][0] = 1` and `points[index] .= { … }` use the same path as a field assignment. A path can mix field positions and indices at any depth. The target is checked as a read, including both bounds at each index. A `let` or parameter gives `E-DECL-4` and a readonly field on the path gives `E-OBJ-10`. Evaluate the array and each index once, in order, before the value. A computed or mutable index is held in an unnamed local for the read and every write. Assigning an item writes no length fact.
 
+**[String lengths and iteration](../documentation/values/strings.md#iterating-over-a-string).** A plain string names its UTF-16 length in the same facts as an array. A literal gives an exact count. Concatenation and interpolation add the intervals of their parts. A literal union keeps its alternative position until an operation reads it as a string, when the possible lengths of its literals give the interval. Equal lengths alone cannot decide string equality.
+
+A string loop holds the original text once, even when the body assigns another string to its source. Each round reads an immutable code point of width one or two and adds that width to the index. The resulting position cannot pass the original length. A lone surrogate occupies one unit.
+
 **[Array iteration](../documentation/control-flow/loops.md#loop-variables-are-references).** A `for` reads its array once and uses the counter of [section 5.10](#510-for-over-a-range) from zero to the length, exclusive. An optional second name binds the immutable counter. The body can index the source with that name even when its length is unknown. A call or literal goes into an unnamed local. A place keeps its root, fields and indices, with computed and mutable indices saved before the loop.
 
 The first name binds the indexed place. Writes require a mutable source with no readonly field along the path. Writing an item through its index invalidates any facts about a binding that may name that item. Each loop protects the collection and its ancestors against replacement, including through an outer loop binding. Distinct fields and distinct constant indices are disjoint. Potentially equal indices overlap. Effects through other reference aliases and functions follow at level 3.
@@ -1290,7 +1295,7 @@ The documentation is [numbers](../documentation/values/numbers.md#constants) and
 | --- | --- | --- |
 | A value of a float type | `floor()`, `ceil()`, `truncate()`, `round()`, `sqrt()`, `abs()` | The receiver's float type: `ExpressionKind::FloatFunction` |
 | A value of a float type | `isNaN()`, `isFinite()` | `Boolean` |
-| An array | `length` | `Integer`, the length in the facts ([section 5.24](#524-arrays)) |
+| An array or string | `length` | `Integer`, the length in the facts ([section 5.24](#524-arrays)) |
 | `Float`, `Float64`, `Float32` | `maxValue`, `infinity`, `nan`, `epsilon` (2^-52, and 2^-23 for `Float32`) | A float constant of that type |
 | `Int8` to `Int32`, `UInt8` to `UInt32`, `Integer` | `minValue`, `maxValue`; `Integer.jsMaxSafeInteger`, 2^53 − 1 on every target | An integer constant of that type, with its exact interval |
 
@@ -1306,7 +1311,7 @@ The documentation gives the rules: [range analysis](../documentation/values/numb
 
 ### 6.1 One form of fact
 
-A **value** is an integer, a Boolean, an array length or the position of a union alternative at one moment. It never changes. A **place** names a value plus a constant, and a write makes it name another one. A fact is a **bound** between two values of the form `a − b <= k`, where `a` and `b` are each a value or zero, and `k` is a constant.
+A **value** is an integer, a Boolean, an array or string length or the position of a union alternative at one moment. It never changes. A **place** names a value plus a constant, and a write makes it name another one. A fact is a **bound** between two values of the form `a − b <= k`, where `a` and `b` are each a value or zero, and `k` is a constant.
 
 | The source says | The facts hold |
 | --- | --- |
@@ -1345,7 +1350,7 @@ A question that the facts leave unknown has the answer its rule gives, and the f
 
 | Expression | Besides its type |
 | --- | --- |
-| An array | Its length interval and, for a local, the value that names the length. |
+| An array or string | Its length interval and, for a local, the value that names the length. |
 | An integer | Its interval, as since level 0. When it is a place plus a constant computed exactly (`i`, `i + 1`), the value that the place names and the constant too. |
 | A Boolean | Its **condition**: the bounds of a comparison, `not`, `and`, `or` of conditions, or else the bound “it is 1” on its own value, which decides a literal and says nothing of a call or of a comparison of strings or floats. |
 
@@ -1403,7 +1408,7 @@ A signature is the types of a function and two lists of conditions: its `where` 
 | After the call | Learn each `ensures` about the arguments and the value of the call, which is a new value of the caller. |
 | A `predicate` | A function of result `Boolean` whose signature also holds the condition of its body. A call of it is an ordinary call that gives this condition, with the arguments in place of the parameters, where a call of a function gives a Boolean that says nothing. In a clause, it gives the condition and no call. |
 
-A clause is never run, so reading it makes no value: the values of a signature are its parameters with intervals (including array lengths and union positions), in their order, then `result` when it has a range in the facts. A call gives the sides of its arguments and the value of the call in that order, and a return gives the parameters themselves and the value returned. Its offsets are numbers, not operations: `where i + 1 < length` writes the bound `i − length <= −2` and no addition. The body of a `predicate` is code, so each of its operations must be proved exact. The value of `result` is drawn right after those of the parameters, before the clauses are read: a clause with an `or` remembers a test, which is a value too, and must not take that number.
+A clause is never run, so reading it makes no value: the values of a signature are its parameters with intervals (including array and string lengths and union positions), in their order, then `result` when it has a range in the facts. A call gives the sides of its arguments and the value of the call in that order, and a return gives the parameters themselves and the value returned. Its offsets are numbers, not operations: `where i + 1 < length` writes the bound `i − length <= −2` and no addition. The body of a `predicate` is code, so each of its operations must be proved exact. The value of `result` is drawn right after those of the parameters, before the clauses are read: a clause with an `or` remembers a test, which is a value too, and must not take that number.
 
 `call_clauses` takes the side of each argument by the declared parameter type, so an integer given to a union contributes its position and the next argument still reaches its own parameter. Only a Boolean argument in a clause or predicate skips saving its test ([section 5.9](#59-a-test-that-the-facts-remember)). A return uses the same `Value::saved` with the written result type.
 
@@ -1469,4 +1474,4 @@ Each slice is one task and lands green. The relations between two places arrive 
 | Contracts | Section 6.7 for the functions of a file, on integers and Booleans. |
 | Remembered tests | The end of section 6.1: a saved test narrows where it is tested, and an outcome that is a join keeps its condition as written. |
 
-Conditions can read [array lengths](#524-arrays). Fields follow later. `is none` tests the position of a union alternative ([section 5.16](#516-narrowing-and-)). `export predicate`, generics, methods and function types are level 2. `mutates`, `old` and `new` are level 3.
+Conditions can read [array lengths](#524-arrays) and string lengths. Fields follow later. `is none` tests the position of a union alternative ([section 5.16](#516-narrowing-and-)). `export predicate`, generics, methods and function types are level 2. `mutates`, `old` and `new` are level 3.

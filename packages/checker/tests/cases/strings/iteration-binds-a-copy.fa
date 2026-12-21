@@ -1,0 +1,5 @@
+mutable text = "Fa"
+for point, index in text {
+	point = "!" -- error: E-DECL-3
+	index += 1 -- error: E-DECL-3
+}

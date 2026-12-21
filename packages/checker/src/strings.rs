@@ -1,0 +1,80 @@
+//! String lengths and indices count UTF-16 code units.
+
+use fa_parser::SourceSpan;
+
+use crate::check::Checker;
+use crate::checked::{ExpressionKind, StringRead, Type};
+use crate::intervals::Interval;
+use crate::values::Value;
+
+impl Interval {
+	pub fn units(text: &str) -> Self {
+		Self::exact(text.encode_utf16().count() as i128)
+	}
+
+	pub fn concatenated(self, other: Self) -> Self {
+		let maximum = Self::of_type(Type::String).unwrap().maximum;
+		Self {
+			minimum: (self.minimum + other.minimum).min(maximum),
+			maximum: (self.maximum + other.maximum).min(maximum),
+		}
+	}
+}
+
+impl Checker<'_> {
+	/// The printed length of a string is its own length. Leave other
+	/// conversions to the engines.
+	pub fn printed_length(&self, value: &Value) -> Interval {
+		if value.value_type() == Type::String {
+			value.side().interval
+		} else {
+			self.literal_length(value.value_type())
+				.unwrap_or_else(|| Interval::of_type(Type::String).unwrap())
+		}
+	}
+
+	/// When widening a literal union to String, its position in that union
+	/// gives way to the possible lengths of its alternatives.
+	pub fn literal_length(&self, value_type: Type) -> Option<Interval> {
+		let mut lengths = self.types.members(&value_type).iter().map(|member| {
+			let Type::Literal(id) = member else {
+				return None;
+			};
+			Some(Interval::units(self.types.literal(*id)))
+		});
+		let first = lengths.next()??;
+		lengths.try_fold(first, |all, length| Some(all.hull(length?)))
+	}
+
+	pub fn read_string(
+		&self,
+		text: Value,
+		index: Value,
+		operation: StringRead,
+		span: SourceSpan,
+	) -> Value {
+		let (value_type, interval) = match operation {
+			StringRead::Unit => (Type::String, Interval::exact(1)),
+			StringRead::CodeUnit => (
+				Type::Integer(self.integer()),
+				Interval {
+					minimum: 0.into(),
+					maximum: 65535.into(),
+				},
+			),
+			StringRead::CodePoint => (
+				Type::String,
+				Interval {
+					minimum: 1.into(),
+					maximum: 2.into(),
+				},
+			),
+		};
+		let kind = ExpressionKind::ReadString {
+			text: Box::new(text.expression),
+			index: Box::new(index.expression),
+			operation,
+		};
+		Value::new(kind, value_type, span).with(Some(interval), text.effects.then(index.effects))
+	}
+}

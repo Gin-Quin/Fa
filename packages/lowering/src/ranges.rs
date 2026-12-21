@@ -2,9 +2,11 @@
 //! share the comparison with the end, including the case of equality.
 
 use fa_checker::checked::{self, Expression, IntegerBase, Type};
-use fa_ir::{BinaryOperator, Constant, Label, Operand, Overflow, Place, Statement, Value};
+use fa_ir::{
+	BinaryOperator, Constant, Label, Operand, Overflow, Place, Statement, UnaryOperator, Value,
+};
 
-use super::{Builder, Counter, Destination, Enclosing, binary, order};
+use super::{Builder, Counter, Destination, Enclosing, binary, order, unary};
 
 #[derive(Clone)]
 pub(super) enum Limit {
@@ -101,6 +103,7 @@ impl Builder<'_> {
 	fn start_count(
 		&mut self,
 		local: checked::LocalId,
+		code_point: Option<checked::LocalId>,
 		range: &checked::Range,
 		body: &checked::Block,
 	) -> Counter {
@@ -141,6 +144,7 @@ impl Builder<'_> {
 		};
 		Counter {
 			local: self.binding(local).local,
+			code_point,
 			limit,
 			span: range.span(),
 		}
@@ -150,11 +154,12 @@ impl Builder<'_> {
 	pub(super) fn for_range(
 		&mut self,
 		local: checked::LocalId,
+		code_point: Option<checked::LocalId>,
 		range: &checked::Range,
 		body: &checked::Block,
 		body_completes: bool,
 	) {
-		let counter = self.start_count(local, range, body);
+		let counter = self.start_count(local, code_point, range, body);
 		self.labeled_loop(|builder, label| {
 			builder.loop_test(label, &counter);
 			let enclosing = Enclosing {
@@ -213,12 +218,20 @@ impl Builder<'_> {
 				location: self.context.location(counter.span),
 			},
 		};
+		let step = match counter.code_point {
+			Some(point) => self.write(
+				Destination::Temporary,
+				self.integer(),
+				unary(UnaryOperator::Length, Operand::Place(self.binding(point))),
+			),
+			None => Operand::Constant(Constant::Integer(1.into())),
+		};
 		self.emit(Statement::Assign {
 			place: counter.local.into(),
 			value: Value::Binary {
 				operator: BinaryOperator::Add,
 				left: current,
-				right: Operand::Constant(Constant::Integer(1.into())),
+				right: step,
 				overflow,
 			},
 		});

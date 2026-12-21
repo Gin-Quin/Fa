@@ -83,15 +83,16 @@ impl<'tree> Checker<'tree> {
 	/// or a union of literals alone, is a `String` there, the facts of its position aside.
 	pub fn present(&mut self, value: Value, operator: &str) -> Option<Value> {
 		let actual = value.value_type();
-		let members = self.types.members(&actual);
-		if members.iter().all(|item| matches!(item, Type::Literal(_))) {
+		if let Some(length) = self.literal_length(actual) {
 			let Value {
 				expression,
 				effects,
 				..
 			} = value;
 			let kind = expression.kind;
-			return Some(Value::new(kind, Type::String, expression.span).with(None, effects));
+			return Some(
+				Value::new(kind, Type::String, expression.span).with(Some(length), effects),
+			);
 		}
 		if let Type::Union(union) = actual {
 			if !matches!(self.types.alternatives(union), [Type::None, _]) {
@@ -459,7 +460,8 @@ impl<'tree> Checker<'tree> {
 			View::Boolean(value) => return Some(Value::boolean(value, span)),
 			View::String(text) => {
 				let kind = ExpressionKind::String(text.to_string());
-				let value = Value::new(kind, Type::String, span);
+				let length = Interval::units(text);
+				let value = Value::new(kind, Type::String, span).with(Some(length), Effects::NONE);
 				return match wants.value() {
 					Wants::Type(expected) => self.adapted(value, expected),
 					_ => Some(value),
@@ -654,6 +656,7 @@ impl<'tree> Checker<'tree> {
 						.any(|item| matches!(item, Type::Literal(_))) =>
 			{
 				value.expression.value_type = self.types.add_literal(text);
+				value.interval = None;
 				Some(value)
 			}
 			_ => Some(value),
@@ -668,11 +671,16 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let mut checked = Some(Vec::new());
 		let mut effects = Effects::NONE;
+		let mut length = Interval::exact(0);
 		for part in parts {
 			let part = match part {
-				StringPart::Literal(text) => Some(TemplatePart::Text(text.clone())),
+				StringPart::Literal(text) => {
+					length = length.concatenated(Interval::units(text));
+					Some(TemplatePart::Text(text.clone()))
+				}
 				StringPart::Expression(index) => self.interpolated(body, *index).map(|value| {
 					effects = effects.then(value.effects);
+					length = length.concatenated(self.printed_length(&value));
 					TemplatePart::Expression(value.expression)
 				}),
 			};
@@ -681,7 +689,10 @@ impl<'tree> Checker<'tree> {
 				_ => checked = None,
 			}
 		}
-		Some(Value::new(ExpressionKind::Template(checked?), Type::String, span).with(None, effects))
+		Some(
+			Value::new(ExpressionKind::Template(checked?), Type::String, span)
+				.with(Some(length), effects),
+		)
 	}
 
 	fn interpolated(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {

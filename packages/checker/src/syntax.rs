@@ -783,7 +783,7 @@ pub fn refused_in_contract<'signature>(
 			Node::Access { operands }
 				if let &[base, field] = operands.as_slice()
 					&& let Node::Identifier { name } = expression(base)
-					&& matches!(parameter_type(*name), Some(Type::Array(_)))
+					&& matches!(parameter_type(*name), Some(Type::Array(_) | Type::String))
 					&& matches!(expression(field), Node::Identifier { name } if tree.name(*name) == "length") => {}
 			Node::Integer(_) | Node::Boolean(_) => {}
 			Node::FunctionCall {

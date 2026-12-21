@@ -10,7 +10,7 @@ use crate::checked::{
 	Statement, TaggedId, Type,
 };
 use crate::codes;
-use crate::facts::{Condition, Facts, Origin, Side};
+use crate::facts::{Bound, Condition, Facts, Origin, Side};
 use crate::intervals::Interval;
 use crate::iteration::Counter;
 use crate::scopes::{Body, BreakValue, Jumps, LocalKind, Rehearsal, ReturnRule, gather};
@@ -397,6 +397,7 @@ fn finish_count(
 	let span = counter.range.span();
 	let statement = Statement::For {
 		local: counter.local,
+		code_point: counter.code_point,
 		range: counter.range,
 		body_completes: block.effects.completes,
 		body: block.block,
@@ -573,7 +574,11 @@ impl Repetition<'_> {
 	/// contributes neither to the exit nor to the next round.
 	fn advance(&self, checker: &Checker, facts: &mut Facts, exit: &mut Facts) -> Option<()> {
 		let Self::For(Counter {
-			local, range, end, ..
+			local,
+			code_point,
+			range,
+			end,
+			..
 		}) = self
 		else {
 			return Some(());
@@ -594,6 +599,21 @@ impl Repetition<'_> {
 			}
 		}
 		let current = facts.read(*local)?;
+		if let Some(point) = code_point {
+			// A code point consumes one or two units but never crosses the end.
+			let width = facts.read(*point)?.interval;
+			let next = Interval {
+				minimum: current.interval.minimum + width.minimum,
+				maximum: current.interval.maximum + width.maximum,
+			};
+			facts.assign(*local, Side::within(next));
+			facts.learn(Bound {
+				left: facts.read(*local)?,
+				right: (*end)?,
+				maximum: 0.into(),
+			});
+			return Some(());
+		}
 		let next = Side {
 			interval: current.interval.plus(1),
 			origin: current.origin.map(|origin| origin.plus(1)),

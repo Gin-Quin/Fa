@@ -1,0 +1,15 @@
+mutable text = "A😀B"
+console.log(text.length, "🇫🇷".length, "日本語".length)
+for point, index in text {
+	text = ""
+	console.log(index, point, point.length)
+	if point.length == 2 { continue }
+	console.log("single")
+}
+for text { console.log("empty") }
+-- prints: 4 4 3
+-- prints: 0 A 1
+-- prints: single
+-- prints: 1 😀 2
+-- prints: 3 B 1
+-- prints: single

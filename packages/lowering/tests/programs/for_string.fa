@@ -1,0 +1,4 @@
+for point, index in "A😀B" {
+	if point == "😀" { continue }
+	console.log(point, index)
+}

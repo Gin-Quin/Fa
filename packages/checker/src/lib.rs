@@ -25,6 +25,7 @@ mod objects;
 mod ranges;
 mod scopes;
 mod statements;
+mod strings;
 mod syntax;
 mod testing;
 mod tuples;

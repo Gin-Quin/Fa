@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P2
 milestone: alpha
 area: Compiler
@@ -16,3 +16,9 @@ Expose [array updates](../../documentation/collections/arrays.md#adding-and-remo
 
 - Test `push`, `pop`, `insert`, `delete`, `take` and `clear`, including `insert` at the end, `pop` on an empty array and a failed operation leaving the contents unchanged.
 - Check [capacity and reservation](../../documentation/collections/arrays.md#capacity-and-reservation). `reserve` requires a mutable receiver and evaluates its argument once even when the target ignores the hint.
+
+## Result
+
+`4897af287`
+
+The [checked operations](../checker.md#524-arrays) keep length facts on success and preserve the receiver on a failed index. Tests cover a write to an ancestor and a separate write to a sibling.

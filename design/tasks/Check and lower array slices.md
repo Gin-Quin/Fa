@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P3
 milestone: alpha
 area: Compiler
@@ -16,3 +16,9 @@ Translate [array slices](../../documentation/collections/arrays.md#slicing-and-c
 
 - Evaluate the receiver and bounds once. Exercise omitted, negative, inclusive and exclusive endpoints and an empty slice.
 - Cover invalid bounds, propagated and handled `IndexError`, and independent writes to nested items in the source and result.
+
+## Result
+
+`a02516efb`
+
+The [copy test](../../conformance/level-1/arrays/slices-copy-their-nested-items.fa) changes each side independently. Stored ranges and dynamic endpoints use the same signed bounds as direct slices.

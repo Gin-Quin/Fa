@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P2
 milestone: alpha
 area: Compiler
@@ -16,3 +16,9 @@ Lower [array iteration](../../documentation/collections/arrays.md#iteration) to 
 
 - Test an empty array, `break`, `continue` and an expression that constructs the receiver once.
 - A write through the loop variable updates the mutable source. Refuse writes through an immutable source. Check structural changes during iteration when mutation methods are available.
+
+## Result
+
+`b0afbed67` · `4897af287`
+
+A mutable loop binding denotes its source item. The checker protects the source and its ancestors against structural changes during iteration, including through nested bindings.

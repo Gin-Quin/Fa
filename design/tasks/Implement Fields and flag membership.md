@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P3
 milestone: alpha
 area: Compiler
@@ -15,3 +15,9 @@ Give [Fields](../../documentation/types/fields.md) a bit-set representation shar
 
 - Construct empty and populated sets, add and remove flags, and compare `is in` tests with expected results.
 - Cover compatible structural declarations, reordered flags and an unknown flag. Compare both engines across a representation boundary.
+
+## Result
+
+`cd636fbad`
+
+The engines use the flag order carried in the IR. Tests include nested paths, structural reuse, set operations, membership, names and the wide representation.

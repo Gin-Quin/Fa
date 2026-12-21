@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P3
 milestone: alpha
 area: Checker
@@ -15,3 +15,9 @@ Decide when to admit membership for a [stored range](../../documentation/values/
 
 - Record the level of each receiver family and the corresponding tests or later-level diagnostics.
 - Distinguish `score is in passing` from `score is 0..60` and the warning for `score is in 0..60`.
+
+## Result
+
+`307cc5e55`
+
+[Receiver families](../checker.md#scope-of-level-1) determine the level. Ranges, flags and [array membership](Check%20membership%20in%20arrays.md) belong to level 1.

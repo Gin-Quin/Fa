@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P3
 milestone: alpha
 area: Compiler
@@ -16,3 +16,9 @@ Expose [string indexing](../../documentation/values/strings.md#indexing), `lengt
 
 - Index by code unit, including negative indices. Exercise a proven access, a missing element via `get` and a runtime `IndexError`.
 - Iterate by code point and report the code unit index. In `A😀B`, the three iterations start at 0, 1 and 3. Check both engines.
+
+## Result
+
+`744935e39` · `c41c04eca`
+
+Reads and `get` use signed UTF-16 indices. Iteration over `A😀B` visits three code points at positions 0, 1 and 3.

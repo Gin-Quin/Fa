@@ -4,7 +4,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Field, Kind, ObjectPart, Type};
+use crate::checked::{ExpressionKind, Field, IntegerBase, Kind, ObjectPart, Type};
 use crate::codes;
 use crate::scopes::Body;
 use crate::syntax::{self, View, later};
@@ -156,9 +156,9 @@ impl<'tree> Checker<'tree> {
 		};
 		let count = self.types.fields(id).len();
 		let index_span = self.span(index);
-		let (code, problem) = match syntax::view(self.tree, index) {
-			View::Integer(literal) => match literal.to_i128().map(usize::try_from) {
-				Some(Ok(position)) if position < count => {
+		let (code, problem) = match self.constant_integer(index, IntegerBase::Integer) {
+			Some(number) => match usize::try_from(number) {
+				Ok(position) if position < count => {
 					return Some(self.field_at(value, id, position, span));
 				}
 				_ => (
@@ -166,10 +166,10 @@ impl<'tree> Checker<'tree> {
 					format!("This tuple has {count} items"),
 				),
 			},
-			View::Invalid => return None,
-			_ => (
+			None if matches!(syntax::view(self.tree, index), View::Invalid) => return None,
+			None => (
 				codes::COMPUTED_INDEX,
-				"A tuple is indexed by an integer literal, so that the type of its item is known"
+				"A tuple index must be a constant integer so the type of its item is known"
 					.to_string(),
 			),
 		};

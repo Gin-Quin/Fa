@@ -1,0 +1,4 @@
+mutable pair = (1, "one")
+pair[UInt8.minValue] += 2
+pair[4 // 3] = "three"
+console.log(pair[1 - 1], pair[3 %% 2])

@@ -1,0 +1,7 @@
+mutable pair = (1, 2)
+let bad = pair[4 // 2] -- error: E-TUP-3
+function zero = (): Integer<min = 0, max = 0> => {
+	console.log("effect")
+	0
+}
+pair[zero() * 0] = 7 -- error: E-TUP-2

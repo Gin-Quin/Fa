@@ -1064,7 +1064,7 @@ The documentation is [tuples](../documentation/values/tuples.md) (the top, "Acce
 | --- | --- |
 | `Tuple<Integer, String>` | A tuple type, written anywhere a type is written: at least two items, each a type that has values. A `type` may name it, it may be optional, it may hold tuples and objects and be held by them. Messages name it `Tuple<Integer, String>`. |
 | `(1, "one")` | Each item goes into the item of the expected tuple type, when it has as many, as an argument into its parameter: a literal adapts, a proved integer fits a range, a `T` and `none` go into a `T?`. Without such a type, each item has the type that a declaration without a type gives its value: `(1, "one")` is a `Tuple<Integer, String>`, `(1, none)` is `E-DECL-11`, an item without value `E-DECL-9`. The items are evaluated in the written order. `(value)` is the value itself. |
-| `pair[0]`, `line.ends[1].x` | The item, on any expression of a tuple type, at any depth and mixed with fields. The index is an integer literal from 0 to the number of items less one: any other expression is `E-TUP-2`, a negative index or one past the last item `E-TUP-3`, and both messages show the indexes to write. Through a value that may be `none`, `E-OPT-1`. An item read has the type of the item and no fact. |
+| `pair[0]`, `line.ends[1].x` | The item, on any expression of a tuple type, at any depth and mixed with fields. A constant integer from zero through the last position selects the item. A nonconstant index gives `E-TUP-2` and an out-of-range constant gives `E-TUP-3`. Both messages show the valid positions. Through a value that may be `none`, `E-OPT-1`. An item read has the type of the item and no fact. |
 | `pair[0] = value`, `line.ends[1].x += 1` | On a `mutable` local, as a field is assigned. An item of a `let` or of a parameter is `E-DECL-4`. |
 | A tuple | A value: a local, a parameter, a result, the value of an `if`, a `do`, a `loop`, an optional. A store copies it. |
 | `pair == other`, `maybe != none` | As for objects, one tuple type must accept the other, item by item and deep. Different lengths or incompatible item types give `E-CMP-1`, `<` and the other orders `E-CMP-2`. |
@@ -1093,7 +1093,7 @@ The documentation is [tuples](../documentation/values/tuples.md) (the top, "Acce
 **Decided by Fable on 2026-12-20.**
 
 - **A tuple type is an object type whose fields are named by their positions**, `0`, `1`, … in order, held by `Types` like any object type. Everything an object does, a tuple does by the same code. A tuple is never an object and two tuples of different lengths are different types: the names differ. The lowering gives the IR the record with those names.
-- **Only the written forms are new**, each where the form of an object is written or read: the type `Tuple<…>` with at least two items and its name in messages; the value `(…)`, each item checked like a field of an object literal, in the written order, with the number of items expected; `()` keeps its diagnostic and `(value)` stays a parenthesized expression; an item `pair[0]` with an integer literal index, at any depth and mixed with fields; `pair[0] = 2` and `pair[0] += 1` on a `mutable` local.
+- **Only the written forms are new**, each where the form of an object is written or read: the type `Tuple<…>` with at least two items and its name in messages; the value `(…)`, each item checked like a field of an object literal, in the written order, with the number of items expected; `()` keeps its diagnostic and `(value)` stays a parenthesized expression; an item `pair[0]` with a constant integer index, at any depth and mixed with fields; `pair[0] = 2` and `pair[0] += 1` on a `mutable` local.
 - **Not in this slice**: destructuring (level 2), `for (a, b) in`, a tuple pattern in `when`, the orders on tuples, a tuple where an object is expected and the reverse.
 
 **Decided while building it.**
@@ -1101,10 +1101,10 @@ The documentation is [tuples](../documentation/values/tuples.md) (the top, "Acce
 - **A literal with another number of items than the expected tuple type is checked without it**, then refused by `E-TYPE-1` as any value of another type: “Expected a `Tuple<Integer, Integer>` here, but this is a `Tuple<Integer, Integer, Integer>`”. No count of its own.
 - **Commas without parentheses are not a tuple** (`E-TUP-5`). The documentation writes every tuple value between parentheses. The parser reads `a, b` as a tuple anywhere, and so `=> { x = 0, y = 0 }`, a block, holds the tuple `x = 0, y = 0`: when an item is an assignment, the error is `E-OBJ-14`, the code the previous implementation gave this mistake.
 - **`Tuple<>` is a syntax error** of the parser, which refuses an empty `<>`.
-- **The index is checked by its syntax alone.** A computed index is not checked further, so its own errors wait until it is written as a literal. A compile-time constant, which the documentation also accepts, comes with constants.
+- **[Tuple positions](../conformance/level-1/tuples/constant-positions.fa)** use the [closed integer expressions](#51-sized-and-ranged-integers) of type bounds. A read and a write select the same field at check time. The receiver still runs once. A call in the index is refused even when its declared result range contains a single integer.
 - **`E-DECL-4` keeps its message**, which speaks of fields, for an item of a `let` too.
 
-**Still missing.** Destructuring (level 2), a tuple pattern in `when`, `for (a, b) in`, a constant as an index.
+**Still missing.** Destructuring (level 2), a tuple pattern in `when`, `for (a, b) in`.
 
 ### 5.20 Unions
 

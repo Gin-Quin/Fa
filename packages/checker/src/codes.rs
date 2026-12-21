@@ -161,7 +161,7 @@ pub const OPTIONAL_WITHOUT_VALUES: &str = "E-OPT-9";
 /// An empty group `()` used as a value, or a tuple type of fewer than two items: no tuple is
 /// empty or holds one item.
 pub const TOO_FEW_ITEMS: &str = "E-TUP-1";
-/// An index of a tuple that is not an integer literal.
+/// An index of a tuple that is not a constant integer.
 pub const COMPUTED_INDEX: &str = "E-TUP-2";
 /// An index of a tuple that is negative or past its last item.
 pub const INDEX_OUTSIDE: &str = "E-TUP-3";

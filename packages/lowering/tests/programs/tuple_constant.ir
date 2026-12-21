@@ -1,0 +1,9 @@
+file "tuple_constant.fa"
+entry %entry
+
+function %entry(): Void {
+	local pair: (Int53, String) = record(1, "one")
+	pair[0] = add(pair[0], 2) or stop "Integer" at 2:1
+	pair[1] = "three"
+	call console.log(pair[0], pair[1])
+}

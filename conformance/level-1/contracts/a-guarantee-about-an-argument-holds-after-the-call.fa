@@ -13,5 +13,7 @@ console.log(next(41))
 console.log(next(254))
 -- prints: 42
 -- exit: 101
--- stderr: stop: assertion failed
+-- stderr: stop: assertion failed: 0 <= value <= 200
+-- stderr:   left: 254
+-- stderr:   right: 200
 -- stderr:   at a-guarantee-about-an-argument-holds-after-the-call.fa:4:2

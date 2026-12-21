@@ -9,5 +9,7 @@ console.log(withdraw(10, 30))
 console.log("never")
 -- prints: 7
 -- exit: 101
--- stderr: stop: assertion failed
+-- stderr: stop: assertion failed: amount <= balance
+-- stderr:   left: 30
+-- stderr:   right: 10
 -- stderr:   at a-failed-assert-stops-the-program.fa:3:2

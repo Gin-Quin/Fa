@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	assertion_failed "x"(1, 2, 3) at 2:1
+}

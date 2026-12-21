@@ -91,6 +91,7 @@ impl<'text> Parser<'text> {
 		let mut functions = Vec::new();
 		let mut file = None;
 		let mut entry = None;
+		let mut tests = Vec::new();
 		loop {
 			let keyword = self.take();
 			match keyword.text {
@@ -103,17 +104,38 @@ impl<'text> Parser<'text> {
 					let name = self.function_name()?;
 					entry = Some(self.function_reference(name, "entry")?);
 				}
+				"test" => {
+					let mode = if self.consume("skip") {
+						TestMode::Skip
+					} else if self.consume("only") {
+						TestMode::Only
+					} else {
+						TestMode::Run
+					};
+					let name = self.take().string()?;
+					let function = self.function_name()?;
+					tests.push(Test {
+						name,
+						mode,
+						function: self.function_reference(function, "test function")?,
+						location: self.location()?,
+					});
+				}
 				"function" => {
 					let Some(file) = &file else {
 						return Err(keyword.expected("a file line before the first function"));
 					};
 					functions.push(self.function(file)?);
 				}
-				_ => return Err(keyword.expected("file, entry or function")),
+				_ => return Err(keyword.expected("file, entry, test or function")),
 			}
 		}
 		let entry = entry.ok_or_else(|| self.current().expected("an entry line"))?;
-		Ok(Program { functions, entry })
+		Ok(Program {
+			functions,
+			entry,
+			tests,
+		})
 	}
 
 	fn function_reference(&self, name: Token<'_>, role: &str) -> Parsed<FunctionId> {
@@ -405,6 +427,11 @@ impl<'text> Parser<'text> {
 			}
 			"return" => Ok(Statement::Return(Some(self.operand()?))),
 			"throw" => Ok(Statement::Throw(self.operand()?)),
+			"assertion_failed" => Ok(Statement::AssertionFailed(Assertion {
+				text: self.take().string()?,
+				operands: self.arguments()?,
+				location: self.location()?,
+			})),
 			"stop" => Ok(Statement::Stop {
 				reason: self.take().string()?,
 				location: self.location()?,

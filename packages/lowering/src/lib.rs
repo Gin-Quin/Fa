@@ -35,9 +35,28 @@ pub fn lower(program: &checked::Program, file: &str, source_map: &SourceMap) -> 
 			&function.body,
 		));
 	}
+	let mut tests = Vec::new();
+	for (index, test) in program.tests.iter().enumerate() {
+		let mode = match test.mode {
+			checked::TestMode::Run => fa_ir::TestMode::Run,
+			checked::TestMode::Skip => fa_ir::TestMode::Skip,
+			checked::TestMode::Only => fa_ir::TestMode::Only,
+		};
+		tests.push(fa_ir::Test {
+			name: test.name.clone(),
+			mode,
+			location: context.location(test.span),
+			function: FunctionId(functions.len() as u32),
+		});
+		functions.push(context.function(&format!("%test{index}"), 0, Type::Void, &test.body));
+	}
 	let entry = FunctionId(functions.len() as u32);
 	functions.push(context.function("%entry", 0, Type::Void, &program.entry));
-	Program { functions, entry }
+	Program {
+		functions,
+		entry,
+		tests,
+	}
 }
 
 struct Context<'source> {
@@ -48,6 +67,15 @@ struct Context<'source> {
 }
 
 impl Context<'_> {
+	/// The first character of the span, its line and its column counted from 1.
+	fn location(&self, span: SourceSpan) -> Location {
+		let (line, column) = self.source_map.line_col(span.start).unwrap_or_default();
+		Location {
+			line: (line + 1) as u32,
+			column: (column + 1) as u32,
+		}
+	}
+
 	fn function(
 		&self,
 		name: &str,
@@ -336,6 +364,18 @@ impl Builder<'_> {
 		block: &checked::Block,
 		destination: Option<Destination>,
 	) -> Option<Operand> {
+		self.leading_statements(block);
+		let result = block.result.as_ref()?;
+		match destination {
+			Some(destination) => Some(self.expression(result, destination)),
+			None => {
+				self.return_value(Some(result));
+				None
+			}
+		}
+	}
+
+	fn leading_statements(&mut self, block: &checked::Block) {
 		for statement in &block.statements {
 			if let checked::Statement::Declare { local, value } = statement
 				&& let Some(place) = self.bound_place(block, *local, value)
@@ -343,14 +383,6 @@ impl Builder<'_> {
 				self.bindings.insert(*local, place);
 			} else {
 				self.statement(statement);
-			}
-		}
-		let result = block.result.as_ref()?;
-		match destination {
-			Some(destination) => Some(self.expression(result, destination)),
-			None => {
-				self.return_value(Some(result));
-				None
 			}
 		}
 	}
@@ -426,17 +458,11 @@ impl Builder<'_> {
 				self.emit(Statement::Continue(label));
 			}
 			Return(value) => self.return_value(value.as_ref()),
-			Assert { condition, span } => {
-				let test = self.operand(condition);
-				let fails = self.invert(test);
-				let location = self.location(*span);
-				self.when(fails, |builder| {
-					builder.emit(Statement::Stop {
-						reason: "assertion failed".to_owned(),
-						location,
-					})
-				});
-			}
+			Assert {
+				condition,
+				text,
+				span,
+			} => self.assertion(condition, text, self.context.location(*span)),
 		}
 	}
 
@@ -559,7 +585,7 @@ impl Builder<'_> {
 			}
 			None => Overflow::Stop {
 				type_name: "Integer".to_owned(),
-				location: self.location(counter.span),
+				location: self.context.location(counter.span),
 			},
 		};
 		self.emit(Statement::Assign {
@@ -1011,20 +1037,7 @@ impl Builder<'_> {
 		};
 		Overflow::Stop {
 			type_name: integer.name(self.context.target),
-			location: self.location(expression.span),
-		}
-	}
-
-	/// The first character of the span, its line and its column counted from 1.
-	fn location(&self, span: SourceSpan) -> Location {
-		let (line, column) = self
-			.context
-			.source_map
-			.line_col(span.start)
-			.unwrap_or_default();
-		Location {
-			line: (line + 1) as u32,
-			column: (column + 1) as u32,
+			location: self.context.location(expression.span),
 		}
 	}
 
@@ -1137,16 +1150,97 @@ impl Builder<'_> {
 			&& !second.accepts_for_equality(first)
 	}
 
-	fn comparison(
+	/// On an assertion the false link leaves the body immediately. Its operands are
+	/// still in scope, and there is no need to evaluate any subsequent link.
+	fn assertion(&mut self, condition: &Expression, text: &str, location: Location) {
+		match &condition.kind {
+			// A pattern on a computed value holds its subject in a temporary in a `do`.
+			ExpressionKind::Do(block) if let Some(result) = &block.result => {
+				self.leading_statements(block);
+				self.assertion(result, text, location);
+			}
+			ExpressionKind::And { left, right } => {
+				self.assertion(left, text, location);
+				self.assertion(right, text, location);
+			}
+			ExpressionKind::Comparison { first, rest } => {
+				self.assert_comparisons(first, rest, text, location);
+			}
+			ExpressionKind::Or { left, right } => {
+				let first = self.before(left, [right.as_ref()]);
+				let next = self.invert(first.clone());
+				self.when(next, |builder| {
+					let second = builder.operand(right);
+					let fails = builder.invert(second.clone());
+					builder.when(fails, |builder| {
+						builder.assertion_failed(text, location, vec![first, second]);
+					});
+				});
+			}
+			_ => {
+				let (operand, negated) = match &condition.kind {
+					ExpressionKind::Not(inner) => (inner.as_ref(), true),
+					_ => (condition, false),
+				};
+				let result = self.operand(operand);
+				let fails = if negated {
+					result.clone()
+				} else {
+					self.invert(result.clone())
+				};
+				let value = match operand.kind {
+					ExpressionKind::Is { local, .. } => Operand::Place(self.binding(local)),
+					_ => result,
+				};
+				self.when(fails, |builder| {
+					builder.assertion_failed(text, location, vec![value])
+				});
+			}
+		}
+	}
+
+	fn assert_comparisons(
+		&mut self,
+		first: &Expression,
+		rest: &[(ComparisonOperator, Expression)],
+		text: &str,
+		location: Location,
+	) {
+		let mut left = self.before(first, rest.iter().map(|(_, next)| next));
+		let mut left_type = first.value_type;
+		for (index, (operator, expression)) in rest.iter().enumerate() {
+			let (first, right) =
+				self.comparison_pair(left, left_type, expression, &rest[index + 1..]);
+			let value = binary(comparison_operator(*operator), first.clone(), right.clone());
+			let result = self.write(Destination::Temporary, Type::Boolean, value);
+			let fails = self.invert(result);
+			self.when(fails, |builder| {
+				let operands = vec![
+					builder.printed(left_type, first),
+					builder.printed(expression.value_type, right.clone()),
+				];
+				builder.assertion_failed(text, location, operands);
+			});
+			left = right;
+			left_type = expression.value_type;
+		}
+	}
+
+	fn assertion_failed(&mut self, text: &str, location: Location, operands: Vec<Operand>) {
+		self.emit(Statement::AssertionFailed(fa_ir::Assertion {
+			text: text.to_owned(),
+			location,
+			operands,
+		}));
+	}
+
+	fn comparison_pair(
 		&mut self,
 		mut left: Operand,
 		left_type: Type,
-		rest: &[(ComparisonOperator, Expression)],
-		destination: Destination,
-	) -> Operand {
-		let Some(((operator, expression), remaining)) = rest.split_first() else {
-			return left;
-		};
+		expression: &Expression,
+		remaining: &[(ComparisonOperator, Expression)],
+	) -> (Operand, Operand) {
 		let mut right = self.before(expression, remaining.iter().map(|(_, next)| next));
 		if let (Operand::Place(first), Operand::Place(second)) = (&left, &right)
 			&& self.needs_record_proof(first, second)
@@ -1162,6 +1256,20 @@ impl Builder<'_> {
 				Value::Use(operand.clone()),
 			);
 		}
+		(left, right)
+	}
+
+	fn comparison(
+		&mut self,
+		left: Operand,
+		left_type: Type,
+		rest: &[(ComparisonOperator, Expression)],
+		destination: Destination,
+	) -> Operand {
+		let Some(((operator, expression), remaining)) = rest.split_first() else {
+			return left;
+		};
+		let (left, right) = self.comparison_pair(left, left_type, expression, remaining);
 		let value = binary(comparison_operator(*operator), left, right.clone());
 		let result = self.write(destination, Type::Boolean, value);
 		if !remaining.is_empty()

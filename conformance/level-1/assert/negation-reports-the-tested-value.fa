@@ -1,0 +1,7 @@
+function answer = (): Integer | String => 42
+
+assert answer() is not Integer
+-- exit: 101
+-- stderr: stop: assertion failed: answer() is not Integer
+-- stderr:   value: 42
+-- stderr:   at negation-reports-the-tested-value.fa:3:1

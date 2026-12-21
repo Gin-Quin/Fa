@@ -58,6 +58,8 @@ function %entry(): Void {
 
 A program has functions and names one of them as its **entry**. The entry holds the top-level statements of the source. It takes no parameter and returns `Void`, and it [may fail](#34-failures). Running a program means calling its entry.
 
+A [test file](../packages/ir/tests/programs/test-entries.ir) also lists independent test entries in source order. Each records a name, a mode, a function identifier and the declaration location. A test function takes no arguments and returns `Void`, and may fail. Its body includes its own initializers. The ordinary entry of a test file is empty.
+
 The name of a function written in the source is its identifier: ASCII letters, digits and `_`, not starting with a digit. A name made by the compiler is `%` followed by an identifier or a number, which no identifier of the source can be. Function names are unique in a program.
 
 A name is never one of the words the text form reserves: `if`, `else`, `loop`, `break`, `continue`, `return`, `function`, `or`, `true`, `false`, `none`, `throw`, `throws`, `do`, `catch`. Fa reserves them too, so no name of the source is lost.
@@ -277,6 +279,7 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 | Break | `break @0` | Leave the enclosing loop that has this label. |
 | Continue | `continue @0` | Start the next round of the enclosing loop that has this label. |
 | Return | `return x`, `return` | Leave the function, with its result when it has one. |
+| Assertion failure | `assertion_failed "a < b"(a, b) at 5:3` | Report the condition, evaluated operands and location. End this program or test. |
 | Stop | `stop "assertion failed" at 5:3` | [Stop](#33-stops) the program with this reason, at this line and column of the source. |
 | Throw | `throw x`, `throw "empty"` | [Fail](#34-failures) with the operand as the error. It ends its path, as `return` does. |
 | Do … catch | `do { … } catch error: Type { … }` | Run the first block. When it fails, the local `error` receives the error and the second block, the **handler**, runs. |
@@ -302,7 +305,8 @@ A call names a function of the program or a **built-in**. Built-ins are a closed
 The text form is the language of the tests, of the dumps and of the bug reports. Printing a program then parsing the text gives the same program.
 
 ```
-program    = { "file" string | "entry" function_name | function }
+program    = { "file" string | "entry" function_name | test | function }
+test       = "test" [ "only" | "skip" ] string function_name "at" number ":" number
 function   = "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type [ "throws" type ] block
 parameter  = name ":" type
 block      = "{" { statement } "}"
@@ -313,6 +317,7 @@ statement  = "local" name ":" type [ "=" value ]
            | "loop" label block
            | "break" label | "continue" label
            | "return" [ operand ]
+           | "assertion_failed" string "(" operand [ "," operand ] ")" "at" number ":" number
            | "stop" string "at" number ":" number
            | "throw" operand
            | "do" block "catch" name ":" type block
@@ -374,7 +379,7 @@ A program that cannot write, to a closed pipe for example, ends with the status 
 
 ### 3.3 Stops
 
-A stop ends the program. The engine writes two lines to the standard error, then exits with the status 101. No statement runs after it.
+A stop ends the program. The engine writes its reason and location to standard error, then exits with the status 101. No statement runs after it.
 
 ```
 stop: integer overflow: 9007199254740992 doesn't fit in Integer
@@ -391,6 +396,15 @@ stop: assertion failed
 ```
 
 The reason is a text that the lowering chooses. An engine prints it and never reads it.
+
+An `assertion_failed` reports the original condition and a single value or the failing pair. Strings use the same quotes as in records. The engine exits with 101 for an ordinary program or 1 for a test entry, including failures in helpers called from that test. A Fa `catch` cannot intercept this exit.
+
+```
+stop: assertion failed: a < b
+  left: 7
+  right: 3
+  at main.fa:5:3
+```
 
 The status says what the program did, whether or not the message could be written: a stop is 101 and an internal error is 70 even when the standard error is closed.
 
@@ -444,7 +458,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | Rule | A valid program… |
 | --- | --- |
 | `UniqueFunctionNames` | gives a different name to each function. |
-| `EntryExists` | names an entry that exists, takes no parameter and returns `Void`. The entry may have an error type. |
+| `EntryExists` | names an entry and zero or more test entries. Each must exist, take no parameter and return `Void`. Any entry may have an error type. |
 | `UniqueLocalNames` | gives a different name to each local of a function. |
 | `NoVoidLocal` | gives no local the type `Void` or `Never`, so no operand has them either. |
 | `ValidNames` | gives each function and each local a name of the [text form](#27-text-form) that is not a reserved word. |
@@ -459,7 +473,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local, its fields or items only after its declaration, inside the block that declares it. The `error` of a `do … catch` is declared at the start of its handler. |
 | `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning below a local or changing an array through it reads it. An index local is read on both sides of assignments. The first block may fail before or after any of its statements, so a handler starts from what was assigned when the `do … catch` started, and after the statement a local is assigned when both blocks assign it. |
-| `OperandTypes` | gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor `Float32` and `Float64`: a float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices and slice bounds require integers. `slice` requires a plain array. `length` accepts a plain array or a string. `unit_at`, `code_unit_at` and `code_point_at` require a plain string and an integer. The validator trusts the bound of the index. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
+| `OperandTypes` | gives `assertion_failed` one or two operands. It gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor `Float32` and `Float64`: a float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices and slice bounds require integers. `slice` requires a plain array. `length` accepts a plain array or a string. `unit_at`, `code_unit_at` and `code_point_at` require a plain string and an integer. The validator trusts the bound of the index. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
 | `ResultType` | checks each store by the [rule of types](#23-types). A `slice` stores like a use of the array. A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires an array alternative and checks each argument against its item type. A `tag` requires a destination alternative with the given tag and exactly its data operands. A float operation (arithmetic, `negate`, `to_float`, the float functions but the two tests) requires a destination whose number alternative is its float type, never a wider one, because the engines round where the destination says. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values). |
 | `OverflowOnArithmeticOnly` | writes `or stop` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never a union. |
@@ -530,7 +544,7 @@ Decided by Fable on 2026-12-20:
 - **A contract leaves nothing in the IR.** The `where` and `ensures` clauses of the [contracts](../documentation/functions/contracts.md) are proved by the [checker](checker.md#6-facts-and-contracts) and erased, and a `predicate` is lowered as a function like another. No instruction, no argument and no saved value exists for a clause, so no engine learns what a contract is. What a proof changes is what the IR already says: an operation without `or stop`, a division without a check, and an index without a check.
 - **An operation without a check is a promise, and the interpreter verifies every promise.** The checker proves, the validator and the other engines trust, and the interpreter checks each value where a promise could be broken: an integer or an optional that enters a local, a parameter or a result, a divisor or an exponent, and a plain index. A broken promise is an internal error (status 70), so a wrong proof of the checker fails the conformance programs on the reference engine before it can corrupt a native one. This is the independent check that the [contracts proposal](contracts.md#integration-and-acceptance) asks for, without a second reader of the clauses.
 - **`Never` is a result type, beside `Void`**: `function %fail(): Never {`. A call of such a function is a statement and ends its path, as `return` and `stop` do. The body of such a function never reaches its end and holds no `return`, and no local has the type. The validator checks it all from the shape of the body, without any proof of the checker, so the interpreter has no promise to verify. The JavaScript needs nothing new: the function is an ordinary function, and nothing follows its calls.
-- **A failed `assert` says `assertion failed` and its place, nothing more.** The place names the `assert`. The text of the condition and the values of its sides would bring source text and the printing of every type into each engine, for a message that a developer reads next to the line itself. `stop` takes a reason so that the next stops of the language need no new statement.
+- **The first version of `assert` used an ordinary `stop`.** Level 1 [tests](../documentation/architecture/testing.md#assertions) require the expression and operand values, and a failed assertion allows the next test to run. The dedicated `assertion_failed` statement carries these values and distinguishes the two exits.
 
 ### Binary64
 

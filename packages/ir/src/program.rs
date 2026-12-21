@@ -9,6 +9,23 @@ pub struct Program {
 	pub functions: Vec<Function>,
 	/// The function that holds the top-level statements of the source.
 	pub entry: FunctionId,
+	/// Independent entry points of a test file, in source order.
+	pub tests: Vec<Test>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Test {
+	pub name: String,
+	pub mode: TestMode,
+	pub function: FunctionId,
+	pub location: Location,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TestMode {
+	Run,
+	Skip,
+	Only,
 }
 
 impl Program {
@@ -892,6 +909,8 @@ pub enum Statement {
 		reason: String,
 		location: Location,
 	},
+	/// An assertion that was false, distinct from an unrecoverable runtime stop.
+	AssertionFailed(Assertion),
 	/// Fail with the error: it goes to the innermost handler whose first block holds the
 	/// statement, else it leaves the function.
 	Throw(Operand),
@@ -918,6 +937,25 @@ impl Statement {
 			} => Some(call),
 			_ => None,
 		}
+	}
+}
+
+/// The condition as written, and its already evaluated value or pair of operands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assertion {
+	pub text: String,
+	pub operands: Vec<Operand>,
+	pub location: Location,
+}
+
+impl Assertion {
+	pub fn values(&self) -> impl Iterator<Item = (&'static str, &Operand)> {
+		let labels = if self.operands.len() == 2 {
+			&["left", "right"][..]
+		} else {
+			&["value"][..]
+		};
+		labels.iter().copied().zip(&self.operands)
 	}
 }
 

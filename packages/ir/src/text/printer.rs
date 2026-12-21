@@ -147,6 +147,20 @@ impl Display for Program {
 			writeln!(output, "file {}", Quoted(first))?;
 		}
 		writeln!(output, "entry {}", self.function_name(self.entry))?;
+		for test in &self.tests {
+			let mode = match test.mode {
+				TestMode::Run => "",
+				TestMode::Skip => " skip",
+				TestMode::Only => " only",
+			};
+			writeln!(
+				output,
+				"test{mode} {} {} at {}",
+				Quoted(&test.name),
+				self.function_name(test.function),
+				test.location
+			)?;
+		}
 		for function in &self.functions {
 			writeln!(output)?;
 			if file != Some(&function.file) {
@@ -261,6 +275,13 @@ impl Printer<'_> {
 			Statement::Stop { reason, location } => {
 				write!(output, "stop {} at {location}", Quoted(reason))
 			}
+			Statement::AssertionFailed(assertion) => write!(
+				output,
+				"assertion_failed {}({}) at {}",
+				Quoted(&assertion.text),
+				self.arguments(&assertion.operands),
+				assertion.location
+			),
 			Statement::Throw(operand) => write!(output, "throw {}", self.operand(operand)),
 			Statement::Catch { .. } => output.write_str("do {"),
 		}

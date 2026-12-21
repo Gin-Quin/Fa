@@ -48,17 +48,18 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		printer.function(function);
 		sections.push(std::mem::take(&mut printer.output));
 	}
-	printer.enter(&module.top_level);
 	if module.catch_limits {
 		printer.line("try {");
-		printer.block(&module.top_level.body);
+		printer.depth += 1;
+		printer.entries(module);
+		printer.depth -= 1;
 		printer.line("} catch (error) {");
 		printer.depth += 1;
 		printer.line("$limit(error);");
 		printer.depth -= 1;
 		printer.line("}");
 	} else {
-		printer.statements(&module.top_level.body);
+		printer.entries(module);
 	}
 	sections.push(std::mem::take(&mut printer.output));
 	if printer.helpers.contains_key(&Helper::CheckedPower) {
@@ -71,7 +72,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		sections.push(helpers::overflow(printer.calls_stop));
 	}
 	if printer.calls_stop {
-		sections.push(helpers::stop());
+		sections.push(helpers::stop(!module.tests.is_empty()));
 	}
 	if printer.fails {
 		sections.push(helpers::FAILURE_CLASS.to_string());
@@ -103,6 +104,20 @@ struct Printer<'program> {
 }
 
 impl<'program> Printer<'program> {
+	fn entries(&mut self, module: &Module) {
+		if module.tests.is_empty() {
+			self.enter(&module.top_level);
+			self.statements(&module.top_level.body);
+			return;
+		}
+		for (index, test) in module.tests.iter().enumerate() {
+			self.enter(test);
+			self.line(&format!("if (process.argv[2] === \"{index}\") {{"));
+			self.block(&test.body);
+			self.line("}");
+		}
+	}
+
 	fn function(&mut self, function: &Function) {
 		self.enter(function);
 		let parameters: Vec<&str> = (0..self.program.function(function.id).parameter_count)

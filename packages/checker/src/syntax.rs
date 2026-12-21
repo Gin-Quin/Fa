@@ -2,10 +2,12 @@
 //! disappears here, before anything classifies the node. Every construct that level 0 does
 //! not accept is named here with its level.
 
-use fa_parser::nodes::{CompoundOperator, ContractKind, IntegerLiteral, StringPart, WhenBranch};
+use fa_parser::nodes::{
+	CompoundOperator, ContractKind, IntegerLiteral, StringPart, TestModifier, WhenBranch,
+};
 use fa_parser::{Name, Node, SourceSpan, TypedSyntaxTree};
 
-use crate::checked::{ArithmeticOperator, ComparisonOperator, Type};
+use crate::checked::{ArithmeticOperator, ComparisonOperator, TestMode, Type};
 use crate::scopes::{Body, LocalKind, LocalState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,6 +189,11 @@ pub enum View<'tree> {
 	Break(Option<usize>),
 	Continue,
 	Return(Option<usize>),
+	Test {
+		name: usize,
+		mode: TestMode,
+		body: usize,
+	},
 	/// `assert condition`.
 	Assert(usize),
 	/// `try` and the code it covers.
@@ -238,6 +245,7 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 			| View::Break(_)
 			| View::Continue
 			| View::Return(_)
+			| View::Test { .. }
 			| View::Assert(_)
 			| View::TypeDeclaration { .. }
 			| View::Function { .. } => return true,
@@ -255,6 +263,17 @@ pub fn span(tree: &TypedSyntaxTree, index: usize) -> SourceSpan {
 		.get(index)
 		.copied()
 		.unwrap_or(SourceSpan::new(0, 0))
+}
+
+/// A namespace grouping test declarations.
+pub fn test_group(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, &[usize])> {
+	let Node::Namespace { name, expression } = node(tree, index) else {
+		return None;
+	};
+	let Node::Members { items } = node(tree, *expression) else {
+		return None;
+	};
+	Some((*name, items))
 }
 
 /// The expression inside any number of parentheses.
@@ -468,6 +487,20 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		Node::Continue => View::Continue,
 		Node::Return { expression } => View::Return(*expression),
 		Node::Assert { right } => View::Assert(*right),
+		Node::Test {
+			name,
+			body,
+			modifier,
+			is_compile_time: false,
+		} => View::Test {
+			name: *name,
+			body: *body,
+			mode: match modifier {
+				None => TestMode::Run,
+				Some(TestModifier::Skip) => TestMode::Skip,
+				Some(TestModifier::Only) => TestMode::Only,
+			},
+		},
 		Node::Try { right } => View::Try(*right),
 		Node::Catch {
 			expression,
@@ -897,10 +930,6 @@ fn later_construct(node: &Node) -> Later {
 		Node::ContractClause { .. } => later(CONTRACT_CLAUSE, 1),
 		Node::Predicate { .. } => later("an exported predicate", 2),
 		Node::Throws { .. } => later("`throws`", 1),
-		Node::Test {
-			is_compile_time: false,
-			..
-		} => later("a test", 1),
 		Node::Union { .. } => later("a union", 1),
 		Node::Is { .. } => later("`is`", 1),
 		Node::IsIn { .. } => later("`is in`", 1),

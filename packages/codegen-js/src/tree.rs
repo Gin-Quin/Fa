@@ -17,6 +17,8 @@ pub struct Module {
 	pub functions: Vec<Function>,
 	/// The statements at the top level: the body of the entry, or a call of it.
 	pub top_level: Function,
+	/// One invocation per test entry. The runner selects one by its position.
+	pub tests: Vec<Function>,
 }
 
 pub enum Statement {

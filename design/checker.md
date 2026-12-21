@@ -87,6 +87,7 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `enumerations.rs` | Enumeration declarations, member lookup and the range proof for an explicit integer conversion. |
 | `named_unions.rs` | Named union declarations, member lookup, construction forms, the value a pattern binds and selection of object data. |
 | `arrays.rs` | List literals, the length of an array and the two bounds of an index. |
+| `testing.rs` | Declarations of a test file, namespace groups, names and the initial state of each test. |
 | `errors.rs` | The type after `throws`, `throw`, the code that `try` or `catch` covers, a call that can fail, the errors that leave a body and their comparison with the declared ones. |
 | `members.rs` | The members of the built-in types, in one table: a property (`items.length`), a method (`ratio.round()`) and a constant of a type (`Float.nan`), with the refusal of each wrong form. |
 | `tuples.rs` | The written forms of tuples: the type `Tuple<…>`, the literal `(a, b)`, commas without parentheses, and the read of an item `pair[0]`. |
@@ -338,14 +339,18 @@ The design is the use of **learn** in [section 6.2](#62-four-operations). The do
 | A condition that the facts decide, a literal included | `W-BOOL-1` through the path of `if` and `while`: “This condition is always true: remove the `assert`”, or “… always false: the program always stops here”. When it is always false, the code after it is never reached ([section 6.4](#64-the-flow-in-a-body)). |
 | `assert` used as a value | Refused like any statement used as a value: `E-LEVEL-1`, “a statement used as a value”. |
 
-**The checked program.** `Statement::Assert` holds the condition and the span of the statement, whose first character is the place of the stop. The [lowering](lowering.md#4-statements) evaluates the condition once and stops with `assertion failed` when it is false.
+**The checked program.** `Statement::Assert` holds the checked condition, its original spelling and the span of the statement, whose first character is the place of the stop. The [lowering](lowering.md#4-statements) evaluates the condition once and stops with `assertion failed` when it is false.
 
 **Decided for this slice.**
 
 - **An `assert` is a statement, never the value of a block.** A block that ends with one has no value, like a block that ends with a `while`.
 - **An `assert` that always fails still completes for the rule of dead code** ([section 1](#1-the-checked-program), rule 4), like an `if` whose condition the facts decide: the statements after it are kept and checked as code that is never reached. Only the statements that never complete by their kind (`return`, `break`, …) remove what follows.
 
-**Still missing.** The `assert` of a `test` block, which fails the test instead of stopping the program, arrives with the tests.
+#### Test declarations
+
+`check_file` recognizes `*.test.fa`. The ordinary `check` entry checks a standalone program. A test file allows top-level values, functions and types alongside [tests](../documentation/architecture/testing.md#writing-a-test) and nested namespace groups. An export or an executable top-level statement gets `E-TEST-1`. A test in a block or an ordinary program gets `MOD014`. A name must be a string literal (`TEST001`), unique in its namespace (`TEST002`, pointing at both names).
+
+The checker visits the initializers once. Each test starts from a copy of the locals and facts at their end, with its own scope, and can propagate errors. It becomes a checked body with the initializers followed by the test statements. The checker keeps the declaration span, qualified name and mode (`test`, `test skip`, `test only`) of every test. Selection happens after checking. Helper declarations inside a namespace and access to neighboring modules wait for level 2, `await` for level 5 and `@test` for level 7.
 
 ### 5.5 Relations
 

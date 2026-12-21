@@ -1,0 +1,5 @@
+console.log("outside") -- error: E-TEST-1
+export = 2 -- error: E-TEST-1
+test "not a Boolean" {
+	assert 42 -- error: E-BOOL-1
+}

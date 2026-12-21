@@ -8,6 +8,7 @@ pub enum Command {
 	Version,
 	Check(String),
 	Run(String),
+	Test(Vec<String>),
 	Build {
 		file: String,
 		output: Option<String>,
@@ -31,6 +32,8 @@ Usage: fa <command> [arguments]
 Commands:
   check <file.fa>                           check a file and write its diagnostics
   run <file.fa>                             compile a file and run it with Bun
+  test [<file.test.fa>...]                  run test files with Bun (the current directory
+                                            by default)
   build <file.fa> [--output=<directory>]    compile a file into <directory>/bun/
                                             (`build` beside the file by default)
   format <file.fa>... [--check]             format files; with --check, change nothing and
@@ -64,7 +67,7 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 				Command::Help
 			});
 		}
-		"check" | "run" | "build" | "format" | "compiler ir" | "compiler interpret" => {}
+		"check" | "run" | "test" | "build" | "format" | "compiler ir" | "compiler interpret" => {}
 		"compiler" => return Err("`fa compiler` needs a command: `ir` or `interpret`".to_owned()),
 		_ => {
 			return Err(format!(
@@ -93,6 +96,14 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 			file => files.push(file.to_owned()),
 		}
 	}
+	if name == "test" {
+		if let Some(file) = files.iter().find(|file| !fa_driver::is_test_file(file)) {
+			return Err(format!(
+				"`{file}` is not a test file: its name must end with `.test.fa`"
+			));
+		}
+		return Ok(Command::Test(files));
+	}
 	if files.is_empty() {
 		return Err(format!("`fa {name}` needs a file"));
 	}
@@ -108,6 +119,11 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 		));
 	}
 	let file = files[0].clone();
+	if matches!(name.as_str(), "build" | "run") && fa_driver::is_test_file(&file) {
+		return Err(format!(
+			"`{file}` is a test file: use `fa test` or `fa check`"
+		));
+	}
 	Ok(match name.as_str() {
 		"check" => Command::Check(file),
 		"run" => Command::Run(file),

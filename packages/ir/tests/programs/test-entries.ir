@@ -1,0 +1,19 @@
+file "numbers.test.fa"
+entry %entry
+test "positive" %test0 at 2:1
+test skip "negative" %test1 at 5:1
+test only "zero" %test2 at 8:1
+
+function %test0(): Void {
+	assertion_failed "x == y"(1, 2) at 3:2
+}
+
+function %test1(): Void {
+	assertion_failed "ready"(false) at 6:2
+}
+
+function %test2(): Void {
+}
+
+function %entry(): Void {
+}

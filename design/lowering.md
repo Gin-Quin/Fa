@@ -16,6 +16,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | Source | IR |
 | --- | --- |
 | A function | A function of the same name, in the order of the source |
+| A [test declaration](../packages/lowering/tests/programs/tests.test.ir) | A parameterless function `%test0`, `%test1`, … in source order. The IR also records its mode, qualified name and declaration location. |
 | The top-level statements | The function `%entry`, last |
 | A parameter, a `let`, a `mutable` | A local of the same name and of the type of its declaration. When the function already has a local of this name, the next ones are `name.1`, `name.2`, … in the order of their declaration. |
 | An intermediate result | A temporary `%0`, `%1`, … of the type of its expression, numbered in the order of creation in the function, declared in the block that computes it |
@@ -216,7 +217,7 @@ if c {
 | `break`, `continue` | `break @0`, `continue @0` with the label of the innermost loop. In a `for`, the statements that advance the counter come before the `continue`. |
 | `break value` | In a loop value, the statements of the value, whose last operation assigns the local of the loop, then `break @0`. In a `loop` used as a statement, the value is evaluated, then dropped. |
 | `return value` | The statements of the value, then `return operand` |
-| `assert c` | The statements of `c`, `local %0: Boolean = not(c)`, then `if %0 { stop "assertion failed" at line:column }`, at the first character of the `assert` |
+| `assert c` | On the false branch, `assertion_failed "c"(value) at line:column` at the first character of `assert`. A comparison supplies its left and right operands. |
 | The result of the body of a function | The same as `return value` |
 
 A function that returns nothing and the entry end without `return`.
@@ -224,6 +225,8 @@ A function that returns nothing and the entry end without `return`.
 A `break` or a `continue` in the condition of a `while` or the bounds of a `for` belongs to the surrounding loop.
 
 **[A `for` over an array](../packages/lowering/tests/programs/for_array.ir).** The checker supplies the counter and a binding to the indexed place. This binding always follows the item. The operand order check compares root locals, so a later write through the item preserves an earlier read of the array and vice versa.
+
+**Assertions.** A chain guards each comparison separately, while both operands of that link are in scope. Failure ends the path, so the next link runs only on success. A conjunction checks its parts in order. A disjunction evaluates its second operand only if the first is false. A type test reports the subject held by the checker. A report never repeats a call or re-reads an operand that a later one changed ([example](../packages/lowering/tests/programs/assert.ir)).
 
 **A `for` over a range.** Lower the start into the counter, a temporary when the name is omitted. Read the end once, [saving a local](../packages/lowering/tests/programs/for_exclusive.ir) if the body can assign it. The loop is the one of a `while`: it tests `i < end`, or `i <= end` for `..=`, before each round.
 

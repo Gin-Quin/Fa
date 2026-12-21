@@ -1,0 +1,11 @@
+function answer = (): Integer | String => {
+	console.log("read")
+	42
+}
+
+assert answer() is String
+-- prints: read
+-- exit: 101
+-- stderr: stop: assertion failed: answer() is String
+-- stderr:   value: 42
+-- stderr:   at a-type-test-keeps-the-value-it-tested.fa:6:1

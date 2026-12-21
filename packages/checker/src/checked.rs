@@ -40,6 +40,24 @@ pub struct Program {
 	pub functions: Vec<Function>,
 	/// The top-level statements, in the order of the source.
 	pub entry: Body,
+	/// One independent entry per test, in source order.
+	pub tests: Vec<Test>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Test {
+	pub name: String,
+	pub mode: TestMode,
+	pub span: SourceSpan,
+	/// The file's initializers followed by the body of this test.
+	pub body: Body,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TestMode {
+	Run,
+	Skip,
+	Only,
 }
 
 /// The position of a function in [`Program::functions`].
@@ -780,6 +798,8 @@ pub enum Statement {
 	/// `span`, the whole statement.
 	Assert {
 		condition: Expression,
+		/// The original spelling of the condition, for the failure report.
+		text: String,
 		span: SourceSpan,
 	},
 }

@@ -1,0 +1,84 @@
+//! A test file is compiled once. Every body starts at its own entry, in either engine
+//! and either style of JavaScript. The CLI decides which entries to request.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use fa_codegen_js::Style;
+use fa_driver::{Target, bun, compile, interpret_test};
+
+#[test]
+fn the_engines_agree_on_each_entry_and_distinguish_a_failure_from_a_stop() {
+	let source = r#"type Problem = Errors { Missing }
+function increment = (value: Integer) => value + 1
+mutable count = 0
+test "write" {
+	count += 1
+	console.log(count)
+}
+test "read" { console.log(count) }
+test "compare" { assert [count, 1] == [1, 2] }
+test "throw" { throw Problem.Missing }
+test "stop" { console.log(increment(9_007_199_254_740_991)) }
+"#;
+	let compilation = compile(source, "example.test.fa", Target::JavaScript).unwrap();
+	assert!(
+		!compilation.has_errors(),
+		"{}",
+		compilation.rendered_diagnostics()
+	);
+	let program = compilation.program.unwrap();
+	let expected = [
+		("write", 0, "1\n", ""),
+		("read", 0, "0\n", ""),
+		(
+			"compare",
+			1,
+			"",
+			"stop: assertion failed: [count, 1] == [1, 2]\n  left: [0, 1]\n  right: [1, 2]\n  at example.test.fa:9:18\n",
+		),
+		("throw", 1, "", "error: Problem.Missing\n"),
+		(
+			"stop",
+			101,
+			"",
+			"stop: integer overflow: 9007199254740992 doesn't fit in Integer\n  at example.test.fa:2:42\n",
+		),
+	];
+	assert_eq!(program.tests.len(), expected.len());
+	let module = Path::new(env!("CARGO_TARGET_TMPDIR")).join("test-entries.js");
+	for (index, (name, status, output, errors)) in expected.iter().enumerate() {
+		assert_eq!(program.tests[index].name, *name);
+		let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+		assert_eq!(
+			interpret_test(&program, index, &mut stdout, &mut stderr),
+			*status
+		);
+		assert_eq!(String::from_utf8_lossy(&stdout), *output);
+		assert_eq!(String::from_utf8_lossy(&stderr), *errors);
+	}
+	for style in [Style::Direct, Style::Presented] {
+		let javascript = fa_codegen_js::generate(&program, style).unwrap();
+		fs::write(&module, &javascript).unwrap();
+		for (index, (_, status, output, errors)) in expected.iter().enumerate() {
+			let run = Command::new(bun().unwrap())
+				.arg(&module)
+				.arg(index.to_string())
+				.env_remove("FORCE_COLOR")
+				.output()
+				.unwrap();
+			assert_eq!(
+				String::from_utf8_lossy(&run.stderr),
+				*errors,
+				"{javascript}"
+			);
+			assert_eq!(
+				String::from_utf8_lossy(&run.stdout),
+				*output,
+				"{javascript}"
+			);
+			assert_eq!(run.status.code(), Some(*status));
+		}
+	}
+}

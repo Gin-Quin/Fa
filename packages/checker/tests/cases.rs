@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::Path;
 
-use fa_checker::{Severity, Target, check};
+use fa_checker::{Severity, Target, check_file};
 use fa_parser::{Diagnostic, TypedSyntaxTree};
 
 /// The line, the severity and the code of a diagnostic.
@@ -30,7 +30,7 @@ fn differences(path: &Path) -> Vec<String> {
 		Ok(expectations) => expectations,
 		Err(error) => return vec![error],
 	};
-	let checked = check(&tree, Target::JavaScript);
+	let checked = check_file(&tree, Target::JavaScript, &path.to_string_lossy());
 	let reported: Vec<&Diagnostic> = tree
 		.diagnostics
 		.iter()

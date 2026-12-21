@@ -1,0 +1,9 @@
+file "test.fa"
+entry %entry
+test "invalid" probe at 3:2
+
+function %entry(): Void {
+}
+
+function probe(value: Boolean): Void {
+}

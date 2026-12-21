@@ -67,6 +67,22 @@ pub fn validate(program: &Program) -> Result<(), Vec<ValidationError>> {
 			message: format!("entry refers to missing function {}", program.entry.0),
 		});
 	}
+	for test in &program.tests {
+		if !program
+			.functions
+			.get(test.function.index())
+			.is_some_and(|function| function.parameter_count == 0 && function.result == Type::Void)
+		{
+			errors.push(ValidationError {
+				rule: Rule::EntryExists,
+				function: None,
+				message: format!(
+					"test {:?} needs a function taking no parameters and returning Void",
+					test.name
+				),
+			});
+		}
+	}
 	let mut names = HashSet::new();
 	for (index, function) in program.functions.iter().enumerate() {
 		let mut validator = Validator {
@@ -383,6 +399,18 @@ impl<'program> Validator<'program, '_> {
 			}
 			Statement::Return(value) => {
 				self.return_value(value.as_ref());
+				self.flow.mark_unreachable();
+			}
+			Statement::AssertionFailed(assertion) => {
+				if !matches!(assertion.operands.len(), 1 | 2) {
+					self.report(
+						Rule::OperandTypes,
+						"an assertion reports one value or a pair of operands",
+					);
+				}
+				for value in &assertion.operands {
+					self.operand(value);
+				}
 				self.flow.mark_unreachable();
 			}
 			Statement::Stop { .. } => self.flow.mark_unreachable(),

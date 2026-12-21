@@ -18,7 +18,7 @@ fn validated(path: &Path, target: Target, golden: bool) -> Option<String> {
 /// diagnostics it announces, like `-- warning: W-DO-2`.
 fn lowered(source: &str, file: &str, target: Target, golden: bool) -> Option<String> {
 	let tree = parse(source);
-	let checked = check(&tree, target);
+	let checked = fa_checker::check_file(&tree, target, file);
 	let announced = fa_conformance::expectations(&tree)
 		.map(|expectations| expectations.diagnostics)
 		.unwrap_or_default();

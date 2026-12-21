@@ -154,7 +154,7 @@ fn bind<'tree>(
 
 /// The statements of a block. What the block may do comes from the statements that run: one
 /// after a statement that never completes is checked, then left out.
-fn statements_of<'tree>(
+pub(crate) fn statements_of<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
 	statements: &[usize],
@@ -1138,11 +1138,13 @@ fn assertion<'tree>(
 	span: fa_parser::SourceSpan,
 	condition: usize,
 ) -> Checked {
+	let text = checker.tree.text(condition).to_owned();
 	let (condition, when_true, _) = checker.condition(body, condition, ConditionOf::Assert);
 	body.facts = when_true;
 	let condition = condition?;
 	let effects = condition.effects.then(AN_EFFECT);
 	let statement = Statement::Assert {
+		text,
 		condition: condition.expression,
 		span,
 	};

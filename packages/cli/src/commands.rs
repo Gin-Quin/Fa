@@ -1,11 +1,11 @@
 //! Each command: it reads its files, calls the driver or the formatter, and writes the results.
 
-use std::env;
-use std::fs::{self, File};
-use std::io::{self, Write};
+mod bun;
+mod testing;
+
+use std::fs;
+use std::io;
 use std::path::Path;
-use std::process;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use fa_driver::{Compilation, InternalError, SourceMap, Target, render_diagnostics};
 
@@ -58,7 +58,8 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 				return Err(Failure::Reported);
 			}
 		}
-		Command::Run(file) => return run_with_bun(&file),
+		Command::Run(file) => return bun::Module::new(&javascript(&file)?, "run")?.run(),
+		Command::Test(files) => return testing::run(files, testing::Engine::Bun),
 		Command::Build { file, output } => build(&file, output.as_deref())?,
 		Command::Format { files, check } => {
 			let mut status = 0;
@@ -72,6 +73,9 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 		Command::Intermediate(file) => {
 			let compilation = compile(&file)?;
 			print!("{}", compilation.program.ok_or(Failure::Reported)?);
+		}
+		Command::Interpret(file) if fa_driver::is_test_file(&file) => {
+			return testing::run(vec![file], testing::Engine::Interpreter);
 		}
 		Command::Interpret(file) => {
 			let compilation = compile(&file)?;
@@ -108,29 +112,6 @@ fn compile(file: &str) -> Result<Compilation, Failure> {
 fn javascript(file: &str) -> Result<String, Failure> {
 	let program = compile(file)?.program.ok_or(Failure::Reported)?;
 	Ok(fa_driver::javascript(&program)?)
-}
-
-/// `fa run`: the module goes in a temporary file that only this run uses.
-fn run_with_bun(file: &str) -> Result<i32, Failure> {
-	let module = javascript(file)?;
-	let Some(bun) = fa_driver::bun() else {
-		return Err(Failure::Message(
-			"Bun is not found in PATH nor in ~/.bun/bin: `fa run` needs it".to_owned(),
-		));
-	};
-	let time = SystemTime::now()
-		.duration_since(UNIX_EPOCH)
-		.unwrap_or_default()
-		.as_nanos();
-	let path = env::temp_dir().join(format!("fa-run-{}-{time}.js", process::id()));
-	File::create_new(&path)
-		.and_then(|mut temporary| temporary.write_all(module.as_bytes()))
-		.map_err(|error| Failure::Message(format!("cannot write {}: {error}", path.display())))?;
-	let status = process::Command::new(bun).arg(&path).status();
-	let _ = fs::remove_file(&path);
-	let status = status.map_err(|error| Failure::Message(format!("cannot run Bun: {error}")))?;
-	// A program killed by a signal has no status.
-	Ok(status.code().unwrap_or(1))
 }
 
 /// `fa build`: writes `<directory>/bun/<name>.js`.

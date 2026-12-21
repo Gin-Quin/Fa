@@ -24,11 +24,12 @@ mod objects;
 mod scopes;
 mod statements;
 mod syntax;
+mod testing;
 mod tuples;
 mod values;
 mod when;
 
-pub use check::check;
+pub use check::{check, check_file, is_test_file};
 pub use checked::{Program, Target};
 pub use fa_parser::{Diagnostic, Severity, SourceMap, SourceSpan};
 

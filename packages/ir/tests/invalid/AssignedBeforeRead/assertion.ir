@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int8
+	assertion_failed "x == 1"(x, 1) at 2:1
+}

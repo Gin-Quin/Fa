@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use fa_codegen_js::Style;
 use fa_parser::SourceSpan;
 
-pub use fa_checker::Target;
+pub use fa_checker::{Target, is_test_file};
+pub use fa_interpreter::run_test as interpret_test;
+pub use fa_ir::{Program, TestMode};
 pub use fa_parser::{Diagnostic, Severity, SourceMap};
 
 /// One source file compiled for one target.
@@ -40,7 +42,7 @@ pub fn compile(source: &str, file: &str, target: Target) -> Result<Compilation, 
 	let mut diagnostics = tree.diagnostics.clone();
 	let mut program = None;
 	if !tree.has_errors() {
-		let checked = fa_checker::check(&tree, target);
+		let checked = fa_checker::check_file(&tree, target, file);
 		diagnostics.extend(checked.diagnostics);
 		if let Some(checked) = &checked.program {
 			let lowered = fa_lowering::lower(checked, file, &tree.source_map);

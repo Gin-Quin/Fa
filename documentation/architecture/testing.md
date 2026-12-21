@@ -244,6 +244,7 @@ The files to include and the timeout of each test are set in the `test` field of
 :::implementation
 ## Implementation details
 
-- Each test file is compiled once. Bun runs a process per file and resets the module bindings before each test. Native tests compile at `-O0`, load the module through LLVM ORC in `fa-native`, and fork a fresh child for each test body. `FA_JIT=0` and programs the JIT cannot load use a linked executable. Native selects a body by an argument; WebAssembly runs a fresh process per body using the `fa.testIndex` import.
-- A failed check or timeout marks the remaining tests of that file as not run; other files continue. The native and WebAssembly runner kills a process that exceeds the configured timeout.
+- Level 1 accepts standalone `*.test.fa` files. Run one with `fa test math.test.fa`, list several explicitly, or run `fa test` to find the test files in the current directory. Each file supplies its own helpers. Lookup of neighboring modules, package and workspace discovery and configuration arrive with level 2.
+- The compiler checks every test, including skipped ones, and generates one module per selected file. Bun runs a fresh process for each selected body. An assertion failure or an escaping error fails that test. A runtime stop or timeout leaves the remaining selected tests in the file unrun. The runner continues with the next file.
+- The current limits are 5 seconds per test and `FA_TEST_TIMEOUT` seconds per file. Watch mode, coverage, other targets, asynchronous tests and compile-time tests are pending.
 :::

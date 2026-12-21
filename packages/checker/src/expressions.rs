@@ -476,6 +476,14 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
+			View::Test { .. } => {
+				self.error(
+					codes::MISPLACED_TEST,
+					"Declare a test at the top level of a `.test.fa` file or in one of its namespaces",
+					span,
+				);
+				return None;
+			}
 			View::Later(later, _) => later,
 			View::ErrorType => later("a type used as a value", 2),
 			View::Optional(_) => later("an optional type used as a value", 1),

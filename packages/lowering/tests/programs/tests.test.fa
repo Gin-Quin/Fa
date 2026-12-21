@@ -1,0 +1,9 @@
+mutable total = 0
+test "first" {
+	total += 1
+	console.log(total)
+}
+test skip "second" { console.log(total) }
+namespace group = {
+	test only "second" { console.log(total) }
+}

@@ -1,0 +1,4 @@
+test "wrong file" { } -- error: MOD014
+function nested = () => {
+	test "wrong place" { } -- error: MOD014
+}

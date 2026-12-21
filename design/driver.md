@@ -35,6 +35,9 @@ pub fn javascript(program: &fa_ir::Program) -> Result<String, InternalError>;
 /// Runs a program on the reference interpreter and gives its exit status.
 pub fn interpret(program: &fa_ir::Program, output: &mut (dyn Write + Send), errors: &mut (dyn Write + Send)) -> i32;
 
+/// Runs one test by its zero-based position in the IR.
+pub fn interpret_test(program: &fa_ir::Program, index: usize, output: &mut (dyn Write + Send), errors: &mut (dyn Write + Send)) -> i32;
+
 /// Bun, found through `PATH`, then in `~/.bun/bin`.
 pub fn bun() -> Option<PathBuf>;
 ```
@@ -60,24 +63,25 @@ The line and the column count from 1. The code is absent when the diagnostic has
 
 ## 2. The command line
 
-The [documentation](../documentation/architecture/overview.md#command-line) defines the commands. Level 0 has the part that one standalone file needs.
+The [documentation](../documentation/architecture/overview.md#command-line) defines the commands. Levels 0 and 1 work with standalone files.
 
-| Command | Level 0 |
+| Command | Standalone files |
 | --- | --- |
 | `fa check <file.fa>` | Writes the diagnostics on standard error. Nothing on standard output. |
+| `fa test [<file.test.fa>...]` | Checks the test files and runs the selected tests with Bun. With no arguments, finds the `*.test.fa` files in the current directory in file name order. |
 | `fa run <file.fa>` | Compiles the file for `bun`, writes the module in a temporary file and runs it with Bun. The command ends with the exit status of the program. |
 | `fa build <file.fa> [--output=<directory>]` | Writes `<directory>/bun/<name>.js`. The directory is `build` beside the file by default. |
 | `fa format <file.fa>... [--check]` | Rewrites each file in the canonical layout. With `--check`, writes the name of each file that is not formatted and changes nothing. |
 | `fa help`, `fa version` | The commands; the version of the crate. |
 | `fa compiler ir <file.fa>` | Writes the text form of the IR on standard output. |
-| `fa compiler interpret <file.fa>` | Runs the program on the reference interpreter. |
+| `fa compiler interpret <file.fa>` | Runs the program or the selected tests of a test file on the reference interpreter. |
 
 The two `fa compiler` commands are tools for the people who work on the compiler. The documentation of the language does not list them.
 
 | Exit status | When |
 | --- | --- |
 | 0 | The command succeeded |
-| 1 | A compile error, a wrong argument, a file that cannot be read or written, a file that `--check` finds unformatted, Bun not found |
+| 1 | A failed test, a compile error, a wrong argument, a file that cannot be read or written, a file that `--check` finds unformatted, Bun not found |
 | The status of the program | `fa run` and `fa compiler interpret`, once the program runs: 0, or 101 for a stop |
 | 70 | An internal compiler error |
 
@@ -87,13 +91,23 @@ The file name in a diagnostic and in a stop is the path as the person typed it.
 
 `fa run` writes the module in a new file of the system's temporary folder and removes it when Bun ends. A program that a signal ends gives the status 1.
 
+### Test files
+
+Each file compiles independently. `fa run` and `fa build` refuse test files before reading them. `fa check` checks the whole file, including skipped tests. `fa test` first checks all requested files, so an error in any file prevents the run. An `only` selects focused tests across all these files and follows the [CI and Git rules](../documentation/architecture/testing.md#skipping-and-focusing).
+
+For each file with selected tests, the runner writes one temporary module and starts a fresh Bun process per selected entry. The default limits are 5 seconds per test and 300 seconds per file. `FA_TEST_TIMEOUT` sets the file limit in seconds. The developer command `fa compiler interpret` runs the same entries directly in the interpreter, without the Bun process limits.
+
+Each result on standard output gives the outcome, declaration location and qualified name, for example `pass math.test.fa:4:2 addition.positive`. An assertion or an escaping error fails one test (entry status 1). A runtime stop (101) or timeout also marks the remaining selected tests of the file `not run`. The next file still runs. The command exits with 1 on any failure. The [driver tests](../packages/driver/tests/tests.rs) compare each entry on the interpreter and both JavaScript styles.
+
 ## 3. Not yet
 
 | Missing | Arrives with |
 | --- | --- |
 | `--target`, and every target but `bun` | The native engine (level 4) |
 | The arguments of the program | `arguments` (level 2) |
-| Packages, workspaces, `fa test`, `fa new`, `fa develop`, `fa preview`, `fa update`, `fa bind` | Their levels |
+| Packages, workspaces, `fa new`, `fa develop`, `fa preview`, `fa update`, `fa bind` | Their levels |
+| Package test discovery, workspace selection, neighboring modules, test configuration | Level 2 |
+| `fa test --watch`, `--coverage` | Later tooling |
 | `fa check --fix`, `--format=json` | The language server |
 | A build without overflow checks: `fa build` keeps the checks of `fa run` | `or wrap` in the IR (level 1) |
 | The source line under a diagnostic | A later task |
@@ -102,7 +116,7 @@ The file name in a diagnostic and in a stop is the path as the person typed it.
 
 | Test | Checks |
 | --- | --- |
-| Conformance | Every program of `conformance/level-0/`: the diagnostics it announces, or its run on the interpreter and on Bun (both styles of the generator), compared with what it announces |
+| Conformance | Every program of `conformance/level-*/`: the diagnostics it announces, or its run on the interpreter and on Bun (both styles of the generator), compared with what it announces |
 | Driver | The text of the diagnostics, the internal errors |
 | Command line | Each command on small files: standard output, standard error, exit status, written files |
 

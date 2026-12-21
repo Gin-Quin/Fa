@@ -5,7 +5,7 @@ use std::fs;
 use std::panic;
 use std::path::Path;
 
-use fa_checker::{Target, check};
+use fa_checker::{Target, check_file};
 
 #[test]
 fn the_checker_never_panics_on_a_legacy_program() {
@@ -21,8 +21,9 @@ fn the_checker_never_panics_on_a_legacy_program() {
 		let source = fs::read_to_string(path).unwrap_or_default();
 		let result = panic::catch_unwind(|| {
 			let tree = fa_parser::parse(&source);
-			check(&tree, Target::JavaScript);
-			check(&tree, Target::Native);
+			let file = path.to_string_lossy();
+			check_file(&tree, Target::JavaScript, &file);
+			check_file(&tree, Target::Native, &file);
 		});
 		if result.is_err() {
 			panicked.push(path.display().to_string());

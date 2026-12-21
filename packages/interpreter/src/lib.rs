@@ -32,6 +32,38 @@ pub fn run(
 	standard_output: &mut (dyn Write + Send),
 	standard_error: &mut (dyn Write + Send),
 ) -> i32 {
+	execute(
+		program,
+		program.entry,
+		false,
+		standard_output,
+		standard_error,
+	)
+}
+
+/// Run one of the checked test entries with its own stack, locals and memory meter.
+pub fn run_test(
+	program: &Program,
+	index: usize,
+	standard_output: &mut (dyn Write + Send),
+	standard_error: &mut (dyn Write + Send),
+) -> i32 {
+	execute(
+		program,
+		program.tests[index].function,
+		true,
+		standard_output,
+		standard_error,
+	)
+}
+
+fn execute(
+	program: &Program,
+	function: fa_ir::FunctionId,
+	testing: bool,
+	standard_output: &mut (dyn Write + Send),
+	standard_error: &mut (dyn Write + Send),
+) -> i32 {
 	let worker = thread::Builder::new().stack_size(STACK_SIZE);
 	let result = thread::scope(|scope| {
 		worker
@@ -40,11 +72,12 @@ pub fn run(
 					standard_output: RefCell::new(&mut *standard_output),
 					standard_error: RefCell::new(&mut *standard_error),
 					meter: Meter::default(),
+					testing,
 				};
 				let entry = Frame {
 					program,
 					run: &run,
-					function: program.function(program.entry),
+					function: program.function(function),
 					depth: 0,
 					locals: Vec::new(),
 				};
@@ -74,6 +107,7 @@ struct Run<'writer> {
 	standard_output: RefCell<&'writer mut (dyn Write + Send)>,
 	standard_error: RefCell<&'writer mut (dyn Write + Send)>,
 	meter: Meter,
+	testing: bool,
 }
 
 impl Run<'_> {
@@ -599,6 +633,7 @@ impl<'run> Frame<'run, '_> {
 				return Ok(Flow::Return(value.transpose()?));
 			}
 			Statement::Stop { reason, location } => return Err(self.stop(reason, *location)),
+			Statement::AssertionFailed(assertion) => return self.assertion_failed(assertion),
 			Statement::Throw(operand) => return Ok(Flow::Throw(self.read(operand)?)),
 			Statement::Catch {
 				body,
@@ -1041,6 +1076,22 @@ impl<'run> Frame<'run, '_> {
 				self.internal_error(format_args!("{result} is outside every integer type"))
 			}
 		}
+	}
+
+	fn assertion_failed(&self, assertion: &fa_ir::Assertion) -> Result<Flow<'run>, i32> {
+		let values = assertion
+			.values()
+			.map(|(label, operand)| Ok((label, self.read(operand)?)))
+			.collect::<Result<Vec<_>, i32>>()?;
+		let reason = fmt::from_fn(|output| {
+			write!(output, "assertion failed: {}", assertion.text)?;
+			for (label, value) in &values {
+				write!(output, "\n  {label}: {}", value.quoted())?;
+			}
+			Ok(())
+		});
+		let status = self.stop(reason, assertion.location);
+		Err(if self.run.testing { 1 } else { status })
 	}
 
 	fn stop(&self, reason: impl Display, location: Location) -> i32 {

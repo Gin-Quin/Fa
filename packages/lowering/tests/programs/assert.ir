@@ -3,12 +3,14 @@ entry %entry
 
 function toByte(a: Int53): UInt8 {
 	local %0: Boolean = greater_or_equal(a, 0)
-	if %0 {
-		%0 = less_or_equal(a, 255)
-	}
 	local %1: Boolean = not(%0)
 	if %1 {
-		stop "assertion failed" at 2:2
+		assertion_failed "a >= 0 and a <= 255"(a, 0) at 2:2
+	}
+	local %2: Boolean = less_or_equal(a, 255)
+	local %3: Boolean = not(%2)
+	if %3 {
+		assertion_failed "a >= 0 and a <= 255"(a, 255) at 2:2
 	}
 	local byte: UInt8 = add(a, 0)
 	return byte
@@ -22,7 +24,7 @@ function %entry(): Void {
 	local %0: Boolean = call isReady()
 	local %1: Boolean = not(%0)
 	if %1 {
-		stop "assertion failed" at 9:1
+		assertion_failed "isReady()"(%0) at 9:1
 	}
 	local %2: UInt8 = call toByte(7)
 	call console.log(%2)

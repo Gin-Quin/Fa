@@ -42,7 +42,7 @@ pub fn name(helper: Helper) -> &'static str {
 pub fn overflow(calls_stop: bool) -> String {
 	let reason = "integer overflow: ${exact} doesn't fit in ${type}";
 	if !calls_stop {
-		return report("$overflow(exact, type, place)", reason);
+		return report("$overflow(exact, type, place)", reason, "101");
 	}
 	format!(
 		"function $overflow(exact, type, place) {{
@@ -52,15 +52,19 @@ pub fn overflow(calls_stop: bool) -> String {
 	)
 }
 
-pub fn stop() -> String {
-	report("$stop(reason, place)", "${reason}")
+pub fn stop(testing: bool) -> String {
+	if testing {
+		report("$stop(reason, place, status = 101)", "${reason}", "status")
+	} else {
+		report("$stop(reason, place)", "${reason}", "101")
+	}
 }
 
-fn report(signature: &str, reason: &str) -> String {
+fn report(signature: &str, reason: &str, status: &str) -> String {
 	format!(
 		"function {signature} {{
 	console.error(`stop: {reason}\\n  at ${{place}}`);
-	process.exit(101);
+	process.exit({status});
 }}
 "
 	)

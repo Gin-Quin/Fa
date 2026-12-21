@@ -27,6 +27,8 @@ The JavaScript tree holds only what the output uses: declarations, assignments, 
 
 The output is one ECMAScript module: the functions in the order of the IR, then the statements of the entry at the top level, then the helpers the program uses. When the entry holds a `return`, or when a function calls it, its statements go in a function that the module calls: `$entry` for `%entry`.
 
+A test module checks the zero-based test index in `process.argv[2]` to invoke one test function. Each invocation uses the same handler for escaping errors as an ordinary entry. An assertion reports its operand values in a template and gives `$stop` status 1 in a test module. Other stops keep status 101.
+
 **The limits of the engine.** A program that can reach a [limit of the engine](intermediate-representation.md#33-stops) catches it around its entry, and nowhere else:
 
 ```js

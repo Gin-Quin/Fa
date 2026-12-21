@@ -1,0 +1,13 @@
+function name = (text: String): String => {
+	console.log(text)
+	text
+}
+
+assert name("Ada") == name("Sam")
+-- prints: Ada
+-- prints: Sam
+-- exit: 101
+-- stderr: stop: assertion failed: name("Ada") == name("Sam")
+-- stderr:   left: "Ada"
+-- stderr:   right: "Sam"
+-- stderr:   at a-failing-assert-reads-its-operands-once.fa:6:1

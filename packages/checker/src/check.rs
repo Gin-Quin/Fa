@@ -83,7 +83,17 @@ pub fn conversion_type(name: &str, target: Target) -> Option<Type> {
 	}
 }
 
+/// Check an ordinary source file when the caller has no file name.
 pub fn check(tree: &TypedSyntaxTree, target: Target) -> Checked {
+	check_file(tree, target, "")
+}
+
+pub fn is_test_file(file: &str) -> bool {
+	file.ends_with(".test.fa")
+}
+
+/// Only test files admit tests and forbid top-level statements.
+pub fn check_file(tree: &TypedSyntaxTree, target: Target, file: &str) -> Checked {
 	let mut checker = Checker {
 		tree,
 		target,
@@ -103,8 +113,13 @@ pub fn check(tree: &TypedSyntaxTree, target: Target) -> Checked {
 		_ => &[],
 	};
 	checker.check_functions(statements);
-	let entry = statements::top_level(&mut checker, statements);
-	checker.finish(entry)
+	let mut tests = Vec::new();
+	let entry = if is_test_file(file) {
+		crate::testing::check(&mut checker, statements, &mut tests)
+	} else {
+		statements::top_level(&mut checker, statements)
+	};
+	checker.finish(entry, tests)
 }
 
 impl<'tree> Checker<'tree> {
@@ -587,7 +602,7 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	fn finish(mut self, entry: Option<CheckedBody>) -> Checked {
+	fn finish(mut self, entry: Option<CheckedBody>, tests: Vec<crate::checked::Test>) -> Checked {
 		let mut diagnostics = std::mem::take(&mut self.diagnostics);
 		diagnostics.retain(|diagnostic| !self.parser_reported(diagnostic.span));
 		diagnostics.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
@@ -603,6 +618,7 @@ impl<'tree> Checker<'tree> {
 				types: self.types,
 				functions,
 				entry,
+				tests,
 			}),
 			_ => None,
 		};

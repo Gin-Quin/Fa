@@ -238,3 +238,12 @@ pub const INVALID_MEMBER: &str = "TY084";
 pub const UNORDERED_ENUMERATION: &str = "TY085";
 /// A possible member does not fit the requested integer type.
 pub const CONVERSION_TOO_NARROW: &str = "E-NUM-16";
+
+/// Only a test file or a namespace of one can declare a test.
+pub const MISPLACED_TEST: &str = "MOD014";
+/// A test name must be literal.
+pub const INVALID_TEST_NAME: &str = "TEST001";
+/// Two tests have the same name in one namespace.
+pub const DUPLICATE_TEST: &str = "TEST002";
+/// A test file can only declare helpers and tests.
+pub const TEST_FILE_STATEMENT: &str = "E-TEST-1";

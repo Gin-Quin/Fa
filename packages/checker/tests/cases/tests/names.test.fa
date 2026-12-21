@@ -1,0 +1,19 @@
+test "same" {
+	let first = 2
+	console.log(first)
+}
+test skip "same" { } -- error: TEST002
+test only "scope" {
+	console.log(first) -- error: E-DECL-1
+	test "nested" { } -- error: MOD014
+}
+namespace group = {
+	test "same" { }
+	test only "same" { } -- error: TEST002
+}
+test "bad {name}" { } -- error: TEST001
+@test "future" { } -- error: E-LEVEL-1
+let count = 0
+namespace count = { } -- error: E-DECL-2
+namespace duplicate = { }
+namespace duplicate = { } -- error: E-DECL-2

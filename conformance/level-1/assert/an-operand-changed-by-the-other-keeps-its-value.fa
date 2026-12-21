@@ -1,0 +1,14 @@
+function start = (): Integer => 1
+mutable value = start()
+assert value == do {
+	value = 2
+	value
+}
+-- exit: 101
+-- stderr: stop: assertion failed: value == do {
+-- stderr: 	value = 2
+-- stderr: 	value
+-- stderr: }
+-- stderr:   left: 1
+-- stderr:   right: 2
+-- stderr:   at an-operand-changed-by-the-other-keeps-its-value.fa:3:1

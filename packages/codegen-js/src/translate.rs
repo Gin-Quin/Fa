@@ -25,6 +25,7 @@ pub fn module(program: &Program) -> tree::Module {
 		mark_locals(&function.body, &mut changed, &mut returned);
 		let mut translator = Translator {
 			program,
+			testing: !program.tests.is_empty(),
 			function,
 			changed,
 			returned,
@@ -45,47 +46,69 @@ pub fn module(program: &Program) -> tree::Module {
 		calls.push(translator.calls);
 	}
 	// A `return` cannot stand at the top level, and a call needs a function.
-	let mut top_level = if entry_returns || incoming[entry.index()] != 0 {
-		tree::Function {
-			id: entry,
-			body: vec![tree::Statement::Expression(Expression::Call {
-				callee: tree::Callee::Function(entry),
-				arguments: Vec::new(),
-			})],
-		}
+	let top_level = if entry_returns || incoming[entry.index()] != 0 || !program.tests.is_empty() {
+		invocation(program, entry)
 	} else {
-		functions.remove(entry.index())
+		report_errors(program, functions.remove(entry.index()))
 	};
-	if program.function(entry).errors.is_some() {
-		let body = std::mem::take(&mut top_level.body);
-		top_level.body = vec![report_failure(program.function(entry), body)];
-	}
+	let tests = program
+		.tests
+		.iter()
+		.map(|test| invocation(program, test.function))
+		.collect();
 	tree::Module {
 		catch_limits: (loops && concatenates) || has_cycle(&calls, incoming),
 		functions,
 		top_level,
+		tests,
 	}
 }
 
-/// A program whose entry may fail gives the entry one more local, the last one: the error that
-/// [`report_failure`] prints.
-pub fn with_entry_error(program: &Program) -> Cow<'_, Program> {
-	let entry = program.function(program.entry);
-	let Some(errors) = &entry.errors else {
-		return Cow::Borrowed(program);
-	};
-	let mut name = String::from("%error");
-	while entry.locals.iter().any(|local| local.name == name) {
-		name.push('_');
+fn invocation(program: &Program, id: FunctionId) -> tree::Function {
+	let call = tree::Statement::Expression(Expression::Call {
+		callee: tree::Callee::Function(id),
+		arguments: Vec::new(),
+	});
+	report_errors(
+		program,
+		tree::Function {
+			id,
+			body: vec![call],
+		},
+	)
+}
+
+fn report_errors(program: &Program, mut entry: tree::Function) -> tree::Function {
+	let function = program.function(entry.id);
+	if function.errors.is_some() {
+		entry.body = vec![report_failure(function, entry.body)];
 	}
-	let mut program = program.clone();
-	program.functions[program.entry.index()]
-		.locals
-		.push(fa_ir::Local {
-			name,
-			value_type: errors.clone(),
-		});
-	Cow::Owned(program)
+	entry
+}
+
+/// Each entry that may fail gets one more local, the error that [`report_failure`] prints.
+pub fn with_entry_error(source: &Program) -> Cow<'_, Program> {
+	let mut program = Cow::Borrowed(source);
+	let entries =
+		std::iter::once(source.entry).chain(source.tests.iter().map(|test| test.function));
+	for id in entries {
+		let entry = source.function(id);
+		let Some(errors) = &entry.errors else {
+			continue;
+		};
+		let mut name = String::from("%error");
+		while entry.locals.iter().any(|local| local.name == name) {
+			name.push('_');
+		}
+		let locals = &mut program.to_mut().functions[id.index()].locals;
+		if locals.len() == entry.locals.len() {
+			locals.push(fa_ir::Local {
+				name,
+				value_type: errors.clone(),
+			});
+		}
+	}
+	program
 }
 
 /// The top level of an entry that may fail: its statements in a handler that writes the error to
@@ -173,6 +196,7 @@ enum Receiver {
 /// needs the `try` (calls, loops, string growth).
 struct Translator<'program> {
 	program: &'program Program,
+	testing: bool,
 	function: &'program fa_ir::Function,
 	/// Indexed by local: see [`mark_locals`].
 	changed: Vec<bool>,
@@ -239,6 +263,7 @@ impl<'program> Translator<'program> {
 						.map(|value| self.store(Receiver::Caller, &self.function.result, value)),
 				)
 			}
+			Statement::AssertionFailed(assertion) => self.assertion_failed(assertion),
 			Statement::Stop { reason, location } => tree::Statement::Expression(Expression::Call {
 				callee: tree::Callee::Stop,
 				arguments: vec![Expression::String(reason.clone()), self.place(*location)],
@@ -267,6 +292,33 @@ impl<'program> Translator<'program> {
 				tree::Statement::try_catch(body, *error, self.block(handler))
 			}
 		}
+	}
+
+	fn assertion_failed(&self, assertion: &fa_ir::Assertion) -> tree::Statement {
+		let mut text = Vec::new();
+		tree::push_text(&mut text, &format!("assertion failed: {}", assertion.text));
+		for (label, operand) in assertion.values() {
+			tree::push_text(&mut text, &format!("\n  {label}: "));
+			let value = match operand {
+				Operand::Constant(Constant::String(text)) => {
+					helper_call(Helper::Quote, vec![Expression::String(text.clone())], false)
+				}
+				_ => shown(
+					self.operand(operand),
+					&self.value_type(operand),
+					TextContext::Field,
+				),
+			};
+			tree::push_value(&mut text, value);
+		}
+		let mut arguments = vec![Expression::Template(text), self.place(assertion.location)];
+		if self.testing {
+			arguments.push(Expression::Integer(1));
+		}
+		tree::Statement::Expression(Expression::Call {
+			callee: tree::Callee::Stop,
+			arguments,
+		})
 	}
 
 	fn place(&self, location: Location) -> Expression {

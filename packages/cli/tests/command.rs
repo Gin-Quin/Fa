@@ -43,6 +43,7 @@ fn command(folder: &Path, arguments: &[&str]) -> Command {
 	command
 		.args(arguments)
 		.current_dir(folder)
+		.env_remove("FA_TEST_TIMEOUT")
 		.env_remove("FORCE_COLOR");
 	command
 }
@@ -120,7 +121,6 @@ fn an_unknown_command_is_refused() {
 	let folder = folder("unknown-command", &[]);
 	for (arguments, name) in [
 		(&["new", "package"][..], "new"),
-		(&["test"], "test"),
 		(&["compiler", "lower", "main.fa"], "compiler lower"),
 	] {
 		assert_eq!(
@@ -543,4 +543,276 @@ fn compiler_interpret_runs_the_program_on_the_interpreter() {
 		fa(&folder, &["compiler", "interpret", "examples/main.fa"]),
 		outcome(101, "before\n", STOP_ERRORS)
 	);
+}
+
+// fa test
+
+#[test]
+fn checking_a_test_file_checks_even_the_skipped_tests_without_running_them() {
+	let folder = folder(
+		"check-tests",
+		&[("bad.test.fa", "test skip \"later\" { assert value }\n")],
+	);
+	let diagnostic = "bad.test.fa:1:28: error[E-DECL-1]: `value` is not declared: declare it with `let` or `mutable` first\n";
+	for action in ["check", "test"] {
+		assert_eq!(
+			fa(&folder, &[action, "bad.test.fa"]),
+			outcome(1, "", diagnostic)
+		);
+	}
+}
+
+#[test]
+fn tests_are_checked_but_never_run_or_built_as_applications() {
+	let folder = folder(
+		"test-build",
+		&[("one.test.fa", "test \"one\" { console.log(1) }\n")],
+	);
+	assert_eq!(fa(&folder, &["check", "one.test.fa"]), outcome(0, "", ""));
+	for action in ["run", "build"] {
+		assert_eq!(
+			fa(&folder, &[action, "one.test.fa"]),
+			outcome(
+				1,
+				"",
+				"fa: `one.test.fa` is a test file: use `fa test` or `fa check`\n"
+			)
+		);
+	}
+	assert_eq!(files(&folder), ["one.test.fa"]);
+	assert_eq!(
+		fa(&folder, &["test", "one.fa"]),
+		outcome(
+			1,
+			"",
+			"fa: `one.fa` is not a test file: its name must end with `.test.fa`\n"
+		)
+	);
+}
+
+#[test]
+fn tests_run_in_order_with_fresh_values_and_qualified_names_on_both_engines() {
+	let source = r#"mutable count = 0
+function next = (n: Integer) => n + 1
+test "increments" {
+	count = next(count)
+	assert count == 1
+}
+namespace addition = {
+	namespace positive = {
+		test "increments" {
+			console.log(count)
+			assert next(count) == 1
+		}
+	}
+}
+test skip "not ready" { console.log("never") }
+"#;
+	let folder = folder("test-passing", &[("math.test.fa", source)]);
+	for arguments in [
+		&["test", "math.test.fa"][..],
+		&["compiler", "interpret", "math.test.fa"],
+	] {
+		assert_eq!(
+			fa(&folder, arguments),
+			outcome(
+				0,
+				"pass math.test.fa:3:1 increments\n0\npass math.test.fa:9:3 addition.positive.increments\nskip math.test.fa:15:1 not ready\n",
+				""
+			)
+		);
+	}
+}
+
+#[test]
+fn assertion_and_error_failures_leave_the_next_test_runnable_on_both_engines() {
+	let source = r#"type Problem = Errors { Missing }
+function missing = (): Integer throws Problem => { throw Problem.Missing }
+function observe = (n: Integer): Integer => {
+	console.log(n)
+	n
+}
+function small = (n: Integer) => {
+	assert 0 < observe(n) <= observe(5)
+}
+test "first link" { small(0) }
+test "second link" { small(6) }
+test "propagates" { console.log(try missing()) }
+test "recovers" {
+	let value = missing() catch error => 0
+	assert observe(value) == 0
+}
+"#;
+	let folder = folder("test-failing", &[("checks.test.fa", source)]);
+	let output = "0\nfail checks.test.fa:10:1 first link\n6\n5\nfail checks.test.fa:11:1 second link\nfail checks.test.fa:12:1 propagates\n0\npass checks.test.fa:13:1 recovers\n";
+	let errors = "stop: assertion failed: 0 < observe(n) <= observe(5)\n  left: 0\n  right: 0\n  at checks.test.fa:8:2\nstop: assertion failed: 0 < observe(n) <= observe(5)\n  left: 6\n  right: 5\n  at checks.test.fa:8:2\nerror: Problem.Missing\n";
+	for arguments in [
+		&["test", "checks.test.fa"][..],
+		&["compiler", "interpret", "checks.test.fa"],
+	] {
+		assert_eq!(fa(&folder, arguments), outcome(1, output, errors));
+	}
+}
+
+#[test]
+fn a_runtime_stop_interrupts_only_its_file() {
+	let source = r#"function next = (value: Integer) => value + 1
+test "overflow" { console.log(next(9_007_199_254_740_991)) }
+test "later" { console.log("never") }
+"#;
+	let folder = folder(
+		"test-stop",
+		&[
+			("a.test.fa", source),
+			("b.test.fa", "test \"next file\" { }\n"),
+			("helper.fa", "syntax errors"),
+		],
+	);
+	assert_eq!(
+		fa(&folder, &["test"]),
+		outcome(
+			1,
+			"fail a.test.fa:2:1 overflow\nnot run a.test.fa:3:1 later\npass b.test.fa:1:1 next file\n",
+			"stop: integer overflow: 9007199254740992 doesn't fit in Integer\n  at a.test.fa:1:37\n"
+		)
+	);
+}
+
+#[test]
+fn only_focuses_the_run_but_is_refused_in_ci_or_on_the_default_branch() {
+	let folder = folder(
+		"test-only",
+		&[(
+			"one.test.fa",
+			"test \"ordinary\" { }\ntest only \"focus\" { }\n",
+		)],
+	);
+	let run = || {
+		let mut process = command(&folder, &["test"]);
+		process
+			.env_remove("CI")
+			.env("GIT_CEILING_DIRECTORIES", folder.parent().unwrap());
+		process
+	};
+	let focused = outcome(
+		0,
+		"skip one.test.fa:1:1 ordinary\npass one.test.fa:2:1 focus\n",
+		"",
+	);
+	assert_eq!(finish(&mut run()), focused);
+	assert_eq!(
+		finish(run().env("CI", "")),
+		outcome(
+			1,
+			"",
+			"fa: one.test.fa:2:1: remove `only` before running tests in CI\n"
+		)
+	);
+	let git = |arguments: &[&str]| {
+		assert!(
+			Command::new("git")
+				.current_dir(&folder)
+				.args(arguments)
+				.status()
+				.unwrap()
+				.success()
+		);
+	};
+	git(&["init", "--quiet", "-b", "trunk"]);
+	git(&["config", "init.defaultBranch", "trunk"]);
+	assert_eq!(
+		finish(&mut run()),
+		outcome(
+			1,
+			"",
+			"fa: one.test.fa:2:1: remove `only` before running tests on the default branch\n"
+		)
+	);
+	git(&[
+		"symbolic-ref",
+		"refs/remotes/origin/HEAD",
+		"refs/remotes/origin/stable",
+	]);
+	assert_eq!(finish(&mut run()), focused);
+}
+
+#[test]
+fn timeout_marks_the_rest_of_the_file_as_not_run() {
+	let folder = folder(
+		"test-timeout",
+		&[(
+			"slow.test.fa",
+			"test \"slow\" { loop { } }\ntest \"later\" { }\n",
+		)],
+	);
+	let result = finish(command(&folder, &["test"]).env("FA_TEST_TIMEOUT", "1"));
+	assert_eq!(
+		result,
+		outcome(
+			1,
+			"fail slow.test.fa:1:1 slow\nnot run slow.test.fa:2:1 later\n",
+			"fa: slow.test.fa: file exceeded FA_TEST_TIMEOUT (1 s)\n"
+		)
+	);
+}
+
+#[test]
+fn duplicate_names_point_at_both_declarations_and_do_not_run_the_first() {
+	let folder = folder(
+		"duplicates",
+		&[(
+			"two.test.fa",
+			"test \"same\" { console.log(1) }\ntest skip \"same\" { }\n",
+		)],
+	);
+	assert_eq!(
+		fa(&folder, &["test"]),
+		outcome(
+			1,
+			"",
+			"two.test.fa:2:11: error[TEST002]: A test named `same` already exists in this namespace\n  two.test.fa:1:6: The first test is here\n"
+		)
+	);
+}
+
+#[test]
+fn a_file_with_no_selected_body_does_not_evaluate_its_initializers() {
+	let folder = folder(
+		"no-test",
+		&[(
+			"skip.test.fa",
+			"function setup = (): Integer => { console.log(1)\n 1 }\nlet value = setup()\ntest skip \"later\" { console.log(value) }\n",
+		)],
+	);
+	let result = finish(
+		command(&folder, &["test"])
+			.env("PATH", "")
+			.env("HOME", &folder),
+	);
+	assert_eq!(result, outcome(0, "skip skip.test.fa:4:1 later\n", ""));
+}
+
+#[test]
+fn the_test_runner_cleans_up_its_module_even_when_an_assertion_fails() {
+	let folder = folder(
+		"test-temporary",
+		&[
+			(
+				"one.test.fa",
+				"function ready = () => false\ntest \"Ada's check\" { assert ready() }\n",
+			),
+			("temporary/.keep", ""),
+		],
+	);
+	let temporary = folder.join("temporary");
+	let result = finish(command(&folder, &["test"]).env("TMPDIR", &temporary));
+	assert_eq!(
+		result,
+		outcome(
+			1,
+			"fail one.test.fa:2:1 Ada's check\n",
+			"stop: assertion failed: ready()\n  value: false\n  at one.test.fa:2:22\n"
+		)
+	);
+	assert_eq!(files(&temporary), [".keep"]);
 }

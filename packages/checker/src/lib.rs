@@ -22,6 +22,7 @@ mod intervals;
 mod iteration;
 mod logic;
 mod members;
+mod membership;
 mod named_unions;
 mod objects;
 mod ranges;

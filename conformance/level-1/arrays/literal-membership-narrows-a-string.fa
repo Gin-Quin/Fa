@@ -1,0 +1,44 @@
+type Staff = "admin" | "moderator"
+function describe = (role: String): String => {
+	if role is in ["admin", "moderator"] {
+		let staff: Staff = role
+		return staff
+	}
+	"user"
+}
+function allowed = (role: String): Boolean => {
+	let staff = role is in ["admin", "moderator"]
+	if not staff { return false }
+	let checked: Staff = role
+	checked == "admin"
+}
+function small = (value: Integer) => {
+	if value is in [1, 7, 42] {
+		let number: UInt8 = value
+		console.log(number)
+	}
+}
+console.log(describe("moderator"), describe("guest"))
+console.log(allowed("admin"), allowed("guest"))
+small(42)
+small(2)
+-- prints: moderator user
+-- prints: true false
+-- prints: 42
+function optional = (role: String?) => {
+	if role is in ["admin", "moderator"] {
+		let staff: Staff = role
+		console.log(staff, staff.length)
+	}
+}
+function distinct = (role: String) => {
+	if role is in ["guest", "guest"] {
+		let guest: "guest" = role
+		console.log(guest, role.length)
+	}
+}
+optional("admin")
+optional(none)
+distinct("guest")
+-- prints: admin 5
+-- prints: guest 5

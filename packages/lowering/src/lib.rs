@@ -754,6 +754,7 @@ impl Builder<'_> {
 			None => Value::Use(Operand::Constant(Constant::None)),
 			Local(local) => return self.read(*local, expression.value_type, destination),
 			InRange { item, range } => self.in_range(item, range),
+			InArray { item, array } => self.in_array(item, array),
 			Slice(operands) => self.slice(operands),
 			ReadString {
 				text,

@@ -92,6 +92,7 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `arrays.rs` | List literals, the length of an array and the two bounds of an index. |
 | `testing.rs` | Declarations of a test file, namespace groups, names and the initial state of each test. |
 | `errors.rs` | The type after `throws`, `throw`, the code that `try` or `catch` covers, a call that can fail, the errors that leave a body and their comparison with the declared ones. |
+| `membership.rs` | Membership in a stored range, a flag set or an array, and the facts of a literal list. |
 | `members.rs` | The members of the built-in types, in one table: a property (`items.length`), a method (`ratio.round()`) and a constant of a type (`Float.nan`), with the refusal of each wrong form. |
 | `tuples.rs` | The written forms of tuples: the type `Tuple<…>`, the literal `(a, b)`, commas without parentheses, and the read of an item `pair[0]`. |
 | `functions/arguments.rs` | Direct calls with named or omitted arguments, including the internal functions that evaluate defaults. |
@@ -535,7 +536,7 @@ The design is [section 6.5](#65-loops). The documentation is [`for`](../document
 
 **[Stored ranges](../documentation/values/ranges.md#ranges-as-values).** The type `Range` is the record `{ start: Integer?, end: Integer?, includesEnd: Boolean }`. Its fields have the usual rules for reads, copies, equality, stores and updates. Read the bounds in source order. Each must fit in `Integer`. An absent bound contributes `none`. A local of this exact type records a Boolean fact for the presence of its start. Initializers, copies, assignments and writes to the start update this fact. A known missing start gives `E-RNG-3`. If a start may be absent, the [lowering](lowering.md#4-statements) checks before the first round and stops at the range expression when the start is absent. A stored range can end after any round, so the loop joins those exits and the one that skips the body.
 
-**Membership.** `i is in span` and `i is not in span` accept an integer and a stored range. A missing endpoint imposes no constraint. The checked program holds both operands of `InRange` and negates the result of the latter test. A range written in place is a pattern. A redundant `in` warns and follows the same pattern and narrowing rules as `is`. Array membership stays behind `E-LEVEL-1` for level 2. Strings do not support membership.
+**Membership.** `i is in span` and `i is not in span` accept an integer and a stored range. A missing endpoint imposes no constraint. The checked program holds both operands of `InRange` and negates the result of the latter test. A range written in place is a pattern. A redundant `in` warns and follows the same pattern and narrowing rules as `is`. [Array membership](#524-arrays) compares the value with each element. Strings do not support membership.
 
 **Still missing.** Iteration over collections other than [arrays](#524-arrays), strings and iterators, destructuring patterns and slicing.
 
@@ -888,7 +889,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 | A tuple pattern | `E-WHEN-5` |
 | A subject without a value | `E-DECL-9` |
 | In a clause: a string or float literal, `none` in an alternative, a subject that is not a name, an optional subject with a value pattern | `E-CONTRACT-2` |
-| `is in` | [Membership in a range](#510-for-over-a-range), with `W-RNG-1` on a literal range. |
+| `is in` | Membership in a [range](#510-for-over-a-range), flag set or [array](#524-arrays), with `W-RNG-1` on a literal range. |
 
 **The checked program.** Nothing new: `score is 0..60` is `0 <= score and score < 60`, and JavaScript writes `0 <= score && score < 60`. A subject that is not a local is a `Do` block that declares it and gives the test, as for `when`.
 
@@ -1237,6 +1238,10 @@ The language specifies [arrays](../documentation/collections/arrays.md) and [ran
 [String indexing](../documentation/values/strings.md#indexing) uses the same bounds and negative offsets as array reads. `text[i]` reads a string of length one, even at either half of a surrogate pair. `text.codeUnitAt(i)` reads the corresponding integer from 0 through 65535. Both need a proof or a handler for `IndexError`. A miss through `text.get(i)` gives `none`. String items cannot be assigned, including through a mutable field or array.
 
 A string loop holds the original text once, even when the body assigns another string to its source. Each round reads an immutable code point of width one or two and adds that width to the index. The resulting position cannot pass the original length. A lone surrogate occupies one unit.
+
+**[Array membership](../documentation/operations/logical.md#membership).** The item and the array element must be comparable by `==`. A literal list of integers or Booleans gives a disjunction of ordinary equality tests. For a finite union of string literals, the tests use the positions of the matching alternatives so the other branch keeps the remaining alternatives.
+
+For a plain string, `role is in ["admin", "owner"]` gives a position with an extra alternative for every other string. The condition places the position below that last alternative. A later read sees the literal union when the facts exclude that alternative and the local still names the tested value. This follows the ordinary rules for a saved condition, `not`, a join and a write. A variable array gives no set of literals.
 
 **[Array iteration](../documentation/control-flow/loops.md#loop-variables-are-references).** A `for` reads its array once and uses the counter of [section 5.10](#510-for-over-a-range) from zero to the length, exclusive. An optional second name binds the immutable counter. The body can index the source with that name even when its length is unknown. A call or literal goes into an unnamed local. A place keeps its root, fields and indices, with computed and mutable indices saved before the loop.
 

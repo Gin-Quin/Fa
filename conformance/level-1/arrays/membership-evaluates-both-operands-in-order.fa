@@ -1,0 +1,24 @@
+function trace = (label: String, n: Integer): Integer => {
+	console.log(label)
+	n
+}
+console.log(trace("value", 1) is in [trace("first", 1), trace("second", 2)])
+console.log(trace("empty", 1) is not in [])
+mutable key = 1
+console.log(key is in do {
+	key = 2
+	[1]
+}, key)
+mutable values = [1, 2]
+console.log(values[0] is in do {
+	values[0] = 2
+	values
+})
+-- prints: value
+-- prints: first
+-- prints: second
+-- prints: true
+-- prints: empty
+-- prints: true
+-- prints: true 2
+-- prints: false

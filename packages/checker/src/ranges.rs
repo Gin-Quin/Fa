@@ -9,7 +9,7 @@ use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
 use crate::scopes::Body;
-use crate::syntax::{self, later};
+use crate::syntax;
 use crate::values::{Effects, Value, Wants};
 
 pub struct RangeBounds {
@@ -97,44 +97,13 @@ impl<'tree> Checker<'tree> {
 		)
 	}
 
-	pub fn membership(
+	pub fn range_membership(
 		&mut self,
 		body: &mut Body<'tree>,
-		value: usize,
-		collection: usize,
-		negated: bool,
+		item: Value,
+		range: Value,
 		span: SourceSpan,
 	) -> Option<Value> {
-		if syntax::range(self.tree, collection).is_some() {
-			self.warning(
-				codes::LITERAL_MEMBERSHIP,
-				"A literal range is a pattern: remove `in`",
-				span,
-			);
-			return self.is_expression(body, value, collection, negated, span);
-		}
-		let (item, range) = self.key_set_operands(body, value, collection, Wants::Value)?;
-		if self
-			.expected_flags(Wants::Type(range.value_type()))
-			.is_some()
-		{
-			return self.flag_membership(item, range, negated, span);
-		}
-		if !self.is_range(range.value_type()) {
-			if matches!(range.value_type(), Type::Array(_)) {
-				self.later(later("membership in a collection", 2), span);
-			} else {
-				self.error(
-					codes::NOT_A_COLLECTION,
-					format!(
-						"Cannot test membership in {}",
-						self.describe(range.value_type())
-					),
-					range.span(),
-				);
-			}
-			return None;
-		}
 		let integer = Type::Integer(self.integer());
 		let item = self.typed(body, item, Wants::Type(integer), false)?;
 		let effects = item.effects.then(range.effects);
@@ -142,8 +111,7 @@ impl<'tree> Checker<'tree> {
 			item: Box::new(item.expression),
 			range: Box::new(range.expression),
 		};
-		let test = Value::new(kind, Type::Boolean, span).with(None, effects);
-		Some(if negated { Self::negation(test) } else { test })
+		Some(Value::new(kind, Type::Boolean, span).with(None, effects))
 	}
 
 	pub fn fact_range(&self, value_type: Type) -> Option<Interval> {

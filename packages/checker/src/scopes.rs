@@ -9,6 +9,7 @@ use crate::checked::{FieldPath, LocalId, Type};
 use crate::facts::{Condition, Facts, LoopFacts, Side};
 use crate::intervals::Interval;
 use crate::iteration::Iteration;
+use crate::membership::LiteralTest;
 use crate::values::{Wants, Way};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +31,7 @@ pub struct LocalState<'tree> {
 	pub literal_float: Option<f64>,
 	pub is_read: bool,
 	pub item_of: Option<LocalId>,
+	pub literal_tests: Vec<LiteralTest>,
 	/// A value of the outermost scope of the top level is a module value, which is never
 	/// reported as unused.
 	pub is_module_value: bool,
@@ -233,6 +235,7 @@ impl<'tree> Body<'tree> {
 			literal_float: None,
 			is_read: false,
 			item_of: None,
+			literal_tests: Vec::new(),
 			is_module_value: self.return_rule == ReturnRule::TopLevel && self.is_outermost_scope(),
 		});
 		if let Some(scope) = self.scopes.last_mut() {

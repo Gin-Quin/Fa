@@ -904,6 +904,11 @@ pub enum ExpressionKind {
 		local: LocalId,
 		alternative: Type,
 	},
+	/// Membership compares the left operand against each array element with `==`.
+	InArray {
+		item: Box<Expression>,
+		array: Box<Expression>,
+	},
 	/// An integer tested against the bounds of a stored range.
 	InRange {
 		item: Box<Expression>,

@@ -1,0 +1,46 @@
+type Staff = "admin" | "moderator"
+function accept = (role: Staff) => console.log(role)
+function inspect = (role: String, other: String, names: Array<String>) => {
+	if role is in ["admin", "moderator"] {
+		accept(role)
+		accept(other) -- error: E-TYPE-1
+	}
+	if role is not in ["admin", "moderator"] {
+		accept(role) -- error: E-TYPE-1
+	} else {
+		accept(role)
+	}
+	if role is in names {
+		accept(role) -- error: E-TYPE-1
+	}
+	if role is in ["admin", other] {
+		accept(role) -- error: E-TYPE-1
+	}
+	mutable changed = role
+	let old = changed is in ["admin", "moderator"]
+	changed = other
+	if old {
+		accept(changed) -- error: E-TYPE-1
+	}
+	if changed is in ["admin", "moderator"] {
+		accept(changed)
+		changed = "guest"
+		accept(changed) -- error: E-TYPE-1
+	}
+}
+function known = (role: "admin" | "moderator" | "guest") => {
+	if role is in ["admin", "moderator"] {
+		accept(role)
+	} else {
+		let only: "guest" = role
+		console.log(only)
+	}
+}
+console.log(1 is in ["a", "b"]) -- error: E-CMP-1
+console.log("a" is in [1]) -- error: E-CMP-1
+function mixed = (number: Integer<min = 0, max = 1>) => {
+	if number is not in [true, 0] {
+		let zero: Integer<min = 0, max = 0> = number -- error: E-NUM-14
+		console.log(zero)
+	}
+}

@@ -3,7 +3,8 @@
 
 use fa_checker::checked::{self, Expression, IntegerBase, Type};
 use fa_ir::{
-	BinaryOperator, Constant, Label, Operand, Overflow, Place, Statement, UnaryOperator, Value,
+	BinaryOperator, Constant, Label, Operand, Overflow, PathStep, Place, Statement, UnaryOperator,
+	Value,
 };
 
 use super::{Builder, Counter, Destination, Enclosing, binary, order, unary};
@@ -41,14 +42,57 @@ impl Builder<'_> {
 		)
 	}
 
-	/// A range with no bounds contains every integer.
-	fn starts_true(&mut self) -> Place {
-		let value = Value::Use(Operand::Constant(Constant::Boolean(true)));
+	/// An empty array contains nothing. A range without bounds contains every integer.
+	fn initial_result(&mut self, found: bool) -> Place {
+		let value = Value::Use(Operand::Constant(Constant::Boolean(found)));
 		let Operand::Place(result) = self.write(Destination::Temporary, Type::Boolean, value)
 		else {
 			unreachable!("a temporary is a place")
 		};
 		result
+	}
+
+	/// Evaluate the full array before the first comparison. The ordinary
+	/// equality operation handles records, nested arrays and NaN.
+	pub(super) fn in_array(&mut self, item: &Expression, array: &Expression) -> Value {
+		let item = self.before(item, [array]);
+		let empty = self.context.types.array_item(array.value_type) == Some(Type::Never);
+		let span = array.span;
+		let Operand::Place(mut element) = self.operand(array) else {
+			unreachable!("an array has a place")
+		};
+		if empty {
+			return Value::Use(Operand::Constant(Constant::Boolean(false)));
+		}
+		let result = self.initial_result(false);
+		let zero = Value::Use(Operand::Constant(Constant::Integer(0.into())));
+		let Operand::Place(index) = self.write(Destination::Temporary, self.integer(), zero) else {
+			unreachable!("a temporary is a place")
+		};
+		let length = unary(UnaryOperator::Length, Operand::Place(element.clone()));
+		let end = self.write(Destination::Temporary, self.integer(), length);
+		let counter = Counter {
+			local: index.local,
+			code_point: None,
+			span,
+			limit: Limit::Bound {
+				end,
+				inclusive: false,
+			},
+		};
+		element.path.push(PathStep::Index(Operand::Place(index)));
+		self.labeled_loop(|builder, label| {
+			builder.loop_test(label, &counter);
+			builder.emit(Statement::Assign {
+				place: result.clone(),
+				value: binary(BinaryOperator::Equal, item, Operand::Place(element)),
+			});
+			builder.when(Operand::Place(result.clone()), |builder| {
+				builder.emit(Statement::Break(label))
+			});
+			builder.advance(label, &counter);
+		});
+		Value::Use(Operand::Place(result))
 	}
 
 	pub(super) fn in_range(&mut self, item: &Expression, range: &Expression) -> Value {
@@ -60,7 +104,7 @@ impl Builder<'_> {
 			start.clone(),
 			Operand::Constant(Constant::None),
 		);
-		let result = self.starts_true();
+		let result = self.initial_result(true);
 		self.when(present, |builder| {
 			let start = builder.write(Destination::Temporary, builder.integer(), Value::Use(start));
 			builder.emit(Statement::Assign {
@@ -187,7 +231,7 @@ impl Builder<'_> {
 				self.compare(within, current, end.clone())
 			}
 			Limit::Stored(range) => {
-				let result = self.starts_true();
+				let result = self.initial_result(true);
 				self.test_end(range, current, result.clone());
 				Operand::Place(result)
 			}

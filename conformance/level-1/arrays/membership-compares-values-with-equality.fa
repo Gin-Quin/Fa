@@ -1,0 +1,18 @@
+let names = ["Ana", "Bao"]
+let values = [Float.nan, -0.0, 3.5]
+let states: Array<Integer?> = [none, 3]
+console.log("Bao" is in names, "Cid" is not in names, "Ana" is not in names)
+console.log(Float.nan is in values, Float.nan is not in values, 0.0 is in values)
+console.log(3 is in states, none is in states, 4 is not in states)
+console.log([1, 2] is in [[3], [1, 2]], { x = 1 } is in [{ x = 2 }, { x = 1 }])
+console.log(3 is in [], 3 is not in [])
+-- prints: true true false
+-- prints: false true true
+-- prints: true true true
+-- prints: true true
+-- prints: false true
+let nested: Array<Array<Integer>> = [[], [3]]
+console.log([] is in nested, [3] is in nested)
+console.log(1 is in [true, 2], true is in [1, false])
+-- prints: true true
+-- prints: false false

@@ -1,0 +1,204 @@
+//! Membership in a literal array can tell the checker which values a local holds.
+
+use fa_parser::SourceSpan;
+
+use crate::check::Checker;
+use crate::checked::{ArrayId, Expression, ExpressionKind, Integer, LocalId, Type};
+use crate::codes;
+use crate::facts::{Condition, Origin, Side};
+use crate::intervals::Interval;
+use crate::scopes::Body;
+use crate::syntax;
+use crate::values::{Value, Wants};
+
+/// The positions of a literal union plus one final position for any other
+/// string. The normal condition and join rules decide when that last position
+/// has been excluded. A new assignment changes the origin of the local.
+#[derive(Clone)]
+pub struct LiteralTest {
+	source: Origin,
+	members: Type,
+	position: Side,
+}
+
+impl Body<'_> {
+	pub fn literal_members(&self, local: LocalId, current: Side) -> Option<(Type, Side)> {
+		let source = current.origin?;
+		self.local(local)?
+			.literal_tests
+			.iter()
+			.rev()
+			.find_map(|test| {
+				if test.source != source {
+					return None;
+				}
+				let position = self.facts.resolve(test.position);
+				(position.interval.maximum < test.position.interval.maximum)
+					.then_some((test.members, position))
+			})
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	pub fn membership(
+		&mut self,
+		body: &mut Body<'tree>,
+		value: usize,
+		collection: usize,
+		negated: bool,
+		span: SourceSpan,
+	) -> Option<Value> {
+		if syntax::range(self.tree, collection).is_some() {
+			self.warning(
+				codes::LITERAL_MEMBERSHIP,
+				"A literal range is a pattern: remove `in`",
+				span,
+			);
+			return self.is_expression(body, value, collection, negated, span);
+		}
+		let (item, values) = self.key_set_operands(body, value, collection, Wants::Value)?;
+		let test = match values.value_type() {
+			Type::Array(id) => self.array_membership(body, item, values, id, span),
+			kind if self.expected_flags(Wants::Type(kind)).is_some() => {
+				self.flag_membership(item, values, span)
+			}
+			kind if self.is_range(kind) => self.range_membership(body, item, values, span),
+			other => {
+				self.error(
+					codes::NOT_A_COLLECTION,
+					format!("Cannot test membership in {}", self.describe(other)),
+					values.span(),
+				);
+				return None;
+			}
+		}?;
+		Some(if negated { Self::negation(test) } else { test })
+	}
+
+	fn array_membership(
+		&mut self,
+		body: &mut Body,
+		item: Value,
+		array: Value,
+		id: ArrayId,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let element = self.types.item_type(id);
+		let item = self.adapted(item, element)?;
+		if !self.comparable(item.value_type(), element) {
+			self.error(
+				codes::INCOMPATIBLE_COMPARISON,
+				format!(
+					"Cannot compare {} with the items of an `Array<{}>`",
+					self.describe(item.value_type()),
+					self.type_name(element)
+				),
+				span,
+			);
+			return None;
+		}
+		let condition = match &array.expression.kind {
+			ExpressionKind::Array(items) => self.literal_membership(body, &item, items),
+			_ => None,
+		};
+		let effects = item.effects.then(array.effects);
+		let kind = ExpressionKind::InArray {
+			item: Box::new(item.expression),
+			array: Box::new(array.expression),
+		};
+		let mut result = Value::new(kind, Type::Boolean, span).with(None, effects);
+		result.condition = condition;
+		Some(result)
+	}
+
+	fn literal_membership(
+		&mut self,
+		body: &mut Body,
+		item: &Value,
+		items: &[Expression],
+	) -> Option<Condition> {
+		if items.is_empty() {
+			return None;
+		}
+		if matches!(item.value_type(), Type::Integer(_) | Type::Boolean) {
+			return any(items, &|element| {
+				let value = match (item.value_type(), &element.kind) {
+					(Type::Integer(_), ExpressionKind::Integer(value)) => *value,
+					(Type::Boolean, ExpressionKind::Boolean(value)) => {
+						Integer::from(i128::from(*value))
+					}
+					_ => return None,
+				};
+				Some(Condition::equal(
+					item.side(),
+					Side::within(Interval::exact(value)),
+				))
+			});
+		}
+		let ExpressionKind::Local(local) = item.expression.kind else {
+			return None;
+		};
+		let mut literals = Vec::new();
+		for value in items {
+			let literal = match &value.kind {
+				ExpressionKind::String(text) => self.types.add_literal(text),
+				ExpressionKind::None => Type::None,
+				_ => return None,
+			};
+			if self.types.accepts(item.value_type(), literal) {
+				literals.push(literal);
+			}
+		}
+		if literals.is_empty() {
+			return None;
+		}
+		// Finite alternatives already have positions. Using them also narrows
+		// the negative branch to the remaining alternatives.
+		if let Type::Union(union) = item.value_type()
+			&& literals
+				.iter()
+				.all(|literal| self.types.alternatives(union).contains(literal))
+		{
+			return any(&literals, &|literal| {
+				Some(item.holds(self, union, *literal))
+			});
+		}
+		if !self.types.accepts(item.value_type(), Type::String) {
+			return None;
+		}
+		let members = self.types.union(literals);
+		let outside = Integer::from(self.types.members(&members).len() as i128);
+		let source = body.facts.read(local)?.origin?;
+		let position = body.facts.new_value(Interval {
+			minimum: 0.into(),
+			maximum: outside,
+		});
+		body.locals[local.0 as usize]
+			.literal_tests
+			.push(LiteralTest {
+				source,
+				members,
+				position,
+			});
+		Some(Condition::at_most(
+			position,
+			Side::within(Interval::exact(outside)),
+			-1,
+		))
+	}
+}
+
+/// Keep the depth of a disjunction logarithmic in the number of items.
+fn any<T>(items: &[T], test: &impl Fn(&T) -> Option<Condition>) -> Option<Condition> {
+	match items {
+		[] => None,
+		[only] => test(only),
+		_ => {
+			let (left, right) = items.split_at(items.len() / 2);
+			Some(Condition::Or(
+				Box::new(any(left, test)?),
+				Box::new(any(right, test)?),
+			))
+		}
+	}
+}

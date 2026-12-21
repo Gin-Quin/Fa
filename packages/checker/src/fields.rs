@@ -289,16 +289,9 @@ impl<'tree> Checker<'tree> {
 		Some((left, self.operand(body, other, wants)?))
 	}
 
-	pub fn flag_membership(
-		&mut self,
-		item: Value,
-		set: Value,
-		negated: bool,
-		span: SourceSpan,
-	) -> Option<Value> {
+	pub fn flag_membership(&mut self, item: Value, set: Value, span: SourceSpan) -> Option<Value> {
 		let item = self.present(item, "is in")?;
 		let set = self.present(set, "is in")?;
-		let test = self.flag_operation(item, set, FlagOperator::Subset, span)?;
-		Some(if negated { Self::negation(test) } else { test })
+		self.flag_operation(item, set, FlagOperator::Subset, span)
 	}
 }

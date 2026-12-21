@@ -750,6 +750,10 @@ impl<'tree> Checker<'tree> {
 		let Some(side) = body.facts.read(local) else {
 			return Some(value);
 		};
+		let (value_type, side) = body
+			.literal_members(local, side)
+			.unwrap_or((value_type, side));
+		value.expression.value_type = value_type;
 		if let Type::Union(union) = value_type {
 			let alternatives = self.types.alternatives(union);
 			let possible: Vec<_> = side

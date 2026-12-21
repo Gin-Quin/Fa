@@ -1,0 +1,23 @@
+type Failure = Errors { Missing }
+function read = (ok: Boolean): Integer throws Failure => {
+	if not ok { throw Failure.Missing }
+	3
+}
+function replace = (i: Integer, ok: Boolean): Integer throws IndexError | Failure => {
+	mutable items = [1]
+	try items[i] = read(ok)
+	items[0]
+}
+function divide = (divisor: Integer): Integer throws DivisionByZero => {
+	mutable n = 12
+	try n //= divisor
+	n
+}
+console.log(try replace(0, true), try divide(3))
+-- prints: 3 4
+replace(1, false) catch error => console.log(error)
+-- prints: IndexError { index = 1, length = 1 }
+replace(0, false) catch error => console.log(error)
+-- prints: Failure.Missing
+divide(0) catch error => console.log(error)
+-- prints: DivisionByZero

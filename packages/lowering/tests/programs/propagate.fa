@@ -14,7 +14,7 @@ function parse = (text: String): Integer throws Failure.Malformed => {
 function load = (path: String): Integer throws Failure => {
 	let value = try parse(read(path))
 	mutable total = 1
-	try total = parse("3") + value
+	total = try parse("3") + value
 	total
 }
 function twice = (path: String) => try load(path) * 2

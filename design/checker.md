@@ -165,6 +165,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-DECL-9` | A value without type (`Void`) given a name, or `Void` written as the type of a value. | Documented |
 | `E-DECL-10` | A declaration without a value. | Documented |
 | `E-DECL-11` | A declaration without a written type whose value has the type `None`: `mutable best = none`. | Documented |
+| `E-DECL-15` | A `try` precedes an assignment whose target and operation are safe. | Documented |
 | `E-DO-1` | A `do` block without a value where a value is wanted. | Documented |
 | `E-DO-2` | `return` at the top level. | Documented |
 | `E-ERR-1` | `throw` of a value whose type is not errors only. | Documented |
@@ -1384,7 +1385,7 @@ The documentation is [errors](../documentation/values/errors.md) (“Declaring e
 2. **The errors of a function are one type**: the union of the error members it can fail with, or `Never`. `throws ApiError | StorageError.NotFound` is a written type, built by the function that builds every union, so `throws E.Bad | E.Other` and `throws E` are the same type when `E` has these two members. A type that is not errors only gets `EF020`.
 3. **`throw value`** takes a value whose type holds only errors (`E-ERR-1` otherwise), a member or a union of members. It ends its path as `return` does and has the type `Never` where an expression is expected, by the rule of [section 5.13](#513-never). An uncovered error must be declared (`E-ERR-2`, at the `throw`).
 4. **A call of a function that can fail must be covered** (`E-ERR-3`, with the documented message). `try` covers the whole expression on its right, nested calls included, and an assignment it prefixes. The errors that a `try` covered leave the body, and each must be declared (`E-ERR-4`, at the `try`).
-5. **A `try` on code that cannot fail is the warning `W-ERR-1`.** `try` gives the value of its operand and changes nothing else.
+5. **A `try` on an expression that cannot fail is the warning `W-ERR-1`.** `try` gives the value of its operand and changes nothing else.
 6. **A defined function declares exactly the errors that leave its body**, down to each member. The errors that leave are gathered in `Body::errors` while the body is checked, the same set whatever the pass of a loop, and compared once at the end (`Checker::exact_errors`): a declared member that never leaves is `E-ERR-10` at the `throws`, which names it.
 7. **A function whose body is a single expression infers its errors**, where it infers its result type and by the same mechanism ([section 3](#3-structure)). When it writes `throws`, rule 6 applies. A function whose body is a block declares them: without `throws` it cannot fail.
 8. **The top level may fail**: what leaves it becomes the errors of the entry, never declared. The engines print `error: ` and the error, with the status 1.
@@ -1418,7 +1419,7 @@ The documentation is [errors](../documentation/values/errors.md) (“Declaring e
 - **A call met while the errors of its callee are still inferred reads none**, and the callee gets `EFF020` at the end only when its errors are not none. A recursive function of one expression that cannot fail, like `countdown`, keeps compiling with its written result. On a refused cycle, a `try` on such a call also warns `W-ERR-1`, since it read none.
 - **A failure never reached leaves nothing**, as a `return` never reached decides no result: `return 1` then `throw E.Bad` declares `E.Bad` for nothing (`E-ERR-10`).
 - **One problem, one diagnostic.** A call that nothing covers, or whose callee's errors could not be inferred, has no value; a `throw` or a `try` of an undeclared error makes its statement fail. The body then has an error and its `throws` is not compared.
-- **`try` before an assignment is a statement.** `try let` is “a statement used as a value”, which the documentation does not show. `try` adds no level of depth: it leaves no trace in the checked program.
+- **`try` before an assignment is a statement.** A [fallible target or compound operation](../conformance/level-1/errors/try-on-an-assignment.fa) justifies the prefix. If only the assigned value can fail, write `total = try read()`. The checker checks the operation under a fresh cover when the target is safe, so a failure in the right operand alone cannot justify the prefix (`E-DECL-15`). `try let` is “a statement used as a value”, which the documentation does not show. `try` adds no level of depth: it leaves no trace in the checked program.
 - **A default that calls a function of one expression with a written result** now needs its body for its errors, so a type whose default reaches that type again through such a body is a recursive type (`E-LEVEL-1`), as [section 5.18](#518-types-and-objects) decided for cycles of defaults.
 - **Clauses and predicates.** The condition language already refuses `try`, `catch` and `throw` (`E-CONTRACT-2`) and calls only predicates, so nothing in a clause can fail; the parser refuses `throws` on a predicate (“A predicate cannot declare effects”).
 

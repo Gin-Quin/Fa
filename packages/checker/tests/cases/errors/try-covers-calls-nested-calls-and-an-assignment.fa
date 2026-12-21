@@ -15,8 +15,8 @@ function parse = (text: String): Integer throws Malformed => {
 function both = (path: String): Integer throws ReadError | Malformed => {
 	let value = try parse(read(path))
 	mutable total = 0
-	try total = parse("1") + value
-	try total += parse("2")
+	total = try parse("1") + value
+	total += try parse("2")
 	total
 }
 function twice = (path: String): Integer throws ReadError | Malformed => {

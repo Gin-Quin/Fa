@@ -204,6 +204,33 @@ impl<'tree> Checker<'tree> {
 		Some(checked)
 	}
 
+	/// A failure in the assigned value alone belongs to a `try` on that value.
+	pub fn misplaced_store_try(&mut self, span: SourceSpan) {
+		self.error(
+			codes::TRY_ON_STORE,
+			"The assignment itself can't fail. Remove `try` or put it before the value that can fail",
+			span,
+		);
+	}
+
+	/// When the target is safe, only the operation can justify the prefix.
+	/// Collect its failures separately, even if the right operand can fail
+	/// with the same error.
+	pub fn try_operator(
+		&mut self,
+		body: &mut Body<'tree>,
+		span: SourceSpan,
+		operation: impl FnOnce(&mut Self, &mut Body<'tree>) -> Option<Value>,
+	) -> Option<Value> {
+		let (result, errors, _) = self.covered(body, Cover::Try(Type::Never), operation)?;
+		if errors == Type::Never {
+			self.misplaced_store_try(span);
+			return None;
+		}
+		self.fails(body, errors, None, span)?;
+		Some(result)
+	}
+
 	/// A handler is the second branch. It starts where the first one can fail.
 	pub fn catch(
 		&mut self,

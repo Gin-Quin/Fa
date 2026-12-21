@@ -16,7 +16,7 @@ function twice = (value: Integer) => try percent(value) * 2
 function total = (): Integer throws InputError => {
 	mutable sum = 0
 	for value in 0..4 {
-		try sum += twice(value * 10)
+		sum += try twice(value * 10)
 	}
 	sum
 }

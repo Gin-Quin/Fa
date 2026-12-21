@@ -62,6 +62,8 @@ pub const VOID_VALUE: &str = "E-DECL-9";
 pub const NO_INITIALIZER: &str = "E-DECL-10";
 /// A declaration without a written type whose value gives no type, like `none`.
 pub const NO_TYPE: &str = "E-DECL-11";
+/// A `try` before an assignment whose target and operation cannot fail.
+pub const TRY_ON_STORE: &str = "E-DECL-15";
 
 /// A `do` block without a value where a value is wanted.
 pub const DO_WITHOUT_VALUE: &str = "E-DO-1";

@@ -13,7 +13,7 @@ use crate::codes;
 use crate::facts::{Bound, Condition, Facts, Side};
 use crate::intervals::Interval;
 use crate::iteration::{Counter, Source};
-use crate::scopes::{Body, BreakValue, Jumps, LocalKind, Rehearsal, ReturnRule, gather};
+use crate::scopes::{Body, BreakValue, Cover, Jumps, LocalKind, Rehearsal, ReturnRule, gather};
 use crate::syntax::{self, View, later};
 use crate::values::{BlockValue, ConditionOf, Effects, Value, Wants, Way};
 
@@ -303,7 +303,7 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 			target,
 			operator,
 			value,
-		} => assignment(checker, body, index, target, operator, value),
+		} => assignment(checker, body, index, target, operator, value, None),
 		View::For(range) => for_statement(checker, body, range),
 		View::While {
 			binding,
@@ -316,10 +316,14 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 		View::Return(value) => return_statement(checker, body, span, value),
 		View::Assert(condition) => assertion(checker, body, span, condition),
 		View::Try(covered)
-			if matches!(syntax::view(checker.tree, covered), View::Assignment { .. }) =>
+			if let View::Assignment {
+				target,
+				operator,
+				value,
+			} = syntax::view(checker.tree, covered) =>
 		{
 			checker.propagating(body, span, |checker, body| {
-				statement(checker, body, covered)
+				assignment(checker, body, covered, target, operator, value, Some(span))
 			})
 		}
 		View::Function { name, .. } => {
@@ -875,6 +879,7 @@ fn assignment<'tree>(
 	target: usize,
 	operator: Option<CompoundOperator>,
 	value: usize,
+	prefix: Option<SourceSpan>,
 ) -> Checked {
 	body.selecting(|body, mark| {
 		let is_update = operator == Some(CompoundOperator::Update);
@@ -892,10 +897,18 @@ fn assignment<'tree>(
 			return Some(place?.read?.into_statement());
 		}
 		let span = checker.span(index);
+		let needs_failure = prefix.filter(|_| matches!(body.cover, Some(Cover::Try(Type::Never))));
+		if let Some(prefix) = needs_failure
+			&& place.is_some()
+			&& (operator.is_none() || is_update)
+		{
+			checker.misplaced_store_try(prefix);
+			return None;
+		}
 		let (statement, assigned) = if is_update {
 			update(checker, body, place?, value, span)?
 		} else {
-			assign_value(checker, body, place, target, operator, value)?
+			assign_value(checker, body, place, target, operator, value, needs_failure)?
 		};
 		// An index proof belongs to the array read before the index and the value.
 		if let Some((local, path)) = selected
@@ -931,6 +944,7 @@ fn assign_value<'tree>(
 	target: usize,
 	operator: Option<CompoundOperator>,
 	value: usize,
+	needs_failure: Option<SourceSpan>,
 ) -> Checked {
 	let wants = place
 		.as_ref()
@@ -949,7 +963,14 @@ fn assign_value<'tree>(
 				value,
 				checker.key_set_wants(value, wants, checker.numeric_operand(wants)),
 			)?;
-			let result = checker.binary(body, operator, current?, right, wants)?;
+			let current = current?;
+			let result = if let Some(prefix) = needs_failure {
+				checker.try_operator(body, prefix, |checker, body| {
+					checker.binary(body, operator, current, right, wants)
+				})?
+			} else {
+				checker.binary(body, operator, current, right, wants)?
+			};
 			checker.typed(body, result, wants, false)
 		}
 	};

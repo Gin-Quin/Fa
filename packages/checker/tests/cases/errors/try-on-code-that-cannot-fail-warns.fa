@@ -1,5 +1,5 @@
 function add = (value: Integer): Integer => try value + 1 -- warning: W-ERR-1
 function plain = (): Integer => 1
 mutable total = try plain() -- warning: W-ERR-1
-try total = add(total) -- warning: W-ERR-1
+total = try add(total) -- warning: W-ERR-1
 console.log(total)

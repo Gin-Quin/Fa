@@ -1,0 +1,31 @@
+type Failure = Errors { Missing }
+function read = (): Integer throws Failure => throw Failure.Missing
+mutable x = 1
+try x = 2 -- error: E-DECL-15
+try x = read() -- error: E-DECL-15
+try x += read() -- error: E-DECL-15
+try x //= 2 -- error: E-DECL-15
+mutable row = { n = 0 }
+try row.n = read() -- error: E-DECL-15
+try row .= { n = read() } -- error: E-DECL-15
+mutable items = [1]
+try items[0] = read() -- error: E-DECL-15
+function replace = (i: Integer) throws IndexError | Failure => {
+	mutable items = [1]
+	try items[i] = read()
+	console.log(items)
+}
+function divide = (n: Integer) throws DivisionByZero | Failure => {
+	mutable x = n
+	try x //= read()
+	console.log(x)
+}
+console.log(x, row, items)
+function divisor = (): Integer throws DivisionByZero => throw DivisionByZero
+function positive = (): Integer<min = 1> throws DivisionByZero => throw DivisionByZero
+function shareFailure = () throws DivisionByZero => {
+	mutable result = 2
+	try result //= divisor()
+	console.log(result)
+}
+try x //= positive() -- error: E-DECL-15

@@ -1,0 +1,9 @@
+file "main.fa"
+entry main
+
+function reverse(items: Array<Int53>): Void {
+	call array.reverse(items)
+}
+
+function main(): Void {
+}

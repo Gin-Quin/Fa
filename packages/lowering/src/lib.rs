@@ -1295,6 +1295,8 @@ impl Builder<'_> {
 					ArrayDelete => fa_ir::Builtin::ArrayDelete,
 					ArrayTake => fa_ir::Builtin::ArrayTake,
 					ArrayPop => fa_ir::Builtin::ArrayPop,
+					ArraySort => fa_ir::Builtin::ArraySort,
+					ArrayReverse => fa_ir::Builtin::ArrayReverse,
 				});
 				if builtin.changes_array() {
 					let (receiver, rest) = arguments.split_first().expect("array receiver");

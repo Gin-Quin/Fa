@@ -1,0 +1,6 @@
+function ordered = (items: Array<Integer>): Array<Integer> => items.sort()
+mutable values = [7, 1, 2]
+let other = values.reverse()
+values.sortInPlace()
+values.reverseInPlace()
+console.log(values, other, ordered(other))

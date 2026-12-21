@@ -1264,6 +1264,8 @@ pub enum Builtin {
 	ArrayDelete,
 	ArrayTake,
 	ArrayPop,
+	ArraySort,
+	ArrayReverse,
 }
 
 impl Builtin {

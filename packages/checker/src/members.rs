@@ -226,6 +226,28 @@ impl<'tree> Checker<'tree> {
 							span,
 						);
 					}
+					(Type::Array(_), "sort" | "sortInPlace") if !arguments.is_empty() => {
+						self.argument_count(
+							self.text(*name),
+							span,
+							arguments,
+							["order"].into_iter(),
+						)?;
+						self.later(
+							later("a custom order for sorting", 2),
+							self.span(arguments[0]),
+						);
+						return None;
+					}
+					(Type::Array(id), name @ ("sort" | "reverse")) => {
+						self.argument_count(name, span, arguments, std::iter::empty())?;
+						let method = if name == "sort" {
+							Change::Sort
+						} else {
+							Change::Reverse
+						};
+						return self.ordered_copy(body, value.as_ref().clone(), id, method, span);
+					}
 					(Type::Array(id), "sum") => {
 						self.argument_count("sum", span, arguments, std::iter::empty())?;
 						return self.array_sum(body, value.as_ref().clone(), id, span);

@@ -598,7 +598,11 @@ impl Datum<'_> {
 	}
 
 	fn compare(&self, other: &Self, test: fn(Ordering) -> bool) -> bool {
-		let order = match (self, other) {
+		self.order(other).is_some_and(test)
+	}
+
+	fn order(&self, other: &Self) -> Option<Ordering> {
+		match (self, other) {
 			(Self::Integer(left, _), Self::Integer(right, _)) => left.partial_cmp(right),
 			(Self::Big(left), Self::Big(right)) => left.value.partial_cmp(&right.value),
 			(Self::Rounded(left), Self::Rounded(right)) => left.partial_cmp(right),
@@ -611,8 +615,16 @@ impl Datum<'_> {
 			(Self::Float(left, _), Self::Float(right, _)) => left.partial_cmp(right),
 			(Self::Text(left), Self::Text(right)) => Some(left.value.cmp(&right.value)),
 			_ => unreachable!("validated ordering comparison"),
-		};
-		order.is_some_and(test)
+		}
+	}
+
+	/// Stable ordering keeps signed zeros equivalent and groups NaNs last.
+	fn natural_order(&self, other: &Self) -> Ordering {
+		self.order(other).unwrap_or_else(|| {
+			let nan =
+				|value: &Self| matches!(value, Self::Float(n, _) | Self::Rounded(n) if n.is_nan());
+			nan(self).cmp(&nan(other))
+		})
 	}
 }
 
@@ -1044,6 +1056,21 @@ impl<'run> Frame<'run, '_> {
 			.expect("validated array");
 		let (array, positions) = self.positions(place)?;
 		let length = self.aggregate(array, shape.value_type)?.len();
+		if matches!(method, ArraySort | ArrayReverse) {
+			if length > 1 {
+				let run = self.run;
+				let Datum::Record(_, record) = self.destination(place, positions)? else {
+					unreachable!("verified array")
+				};
+				let items = &mut run.make_mut(record)?.value;
+				if method == ArrayReverse {
+					items.reverse();
+				} else {
+					items.sort_by(Datum::natural_order);
+				}
+			}
+			return Ok(Flow::Completed);
+		}
 		let index = match index {
 			Some(index) => self.array_index(index, length, method == ArrayInsert)?,
 			None if method == ArrayPush => length,

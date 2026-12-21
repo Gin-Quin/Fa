@@ -1,0 +1,33 @@
+mutable numbers = [10, 2, -3, 10, 0]
+let ascending = numbers.sort()
+let backward = numbers.reverse()
+console.log(numbers, ascending, backward, ascending[0], backward[-1])
+-- prints: [10, 2, -3, 10, 0] [-3, 0, 2, 10, 10] [0, 10, -3, 2, 10] -3 10
+numbers.sortInPlace()
+console.log(numbers, numbers[0], numbers[4])
+-- prints: [-3, 0, 2, 10, 10] -3 10
+numbers.reverseInPlace()
+console.log(numbers, ascending, backward)
+-- prints: [10, 10, 2, 0, -3] [-3, 0, 2, 10, 10] [0, 10, -3, 2, 10]
+mutable empty: Array<Integer> = []
+empty.reverseInPlace()
+empty.sortInPlace()
+console.log(empty, empty.sort(), empty.reverse(), [42].reverse().sort())
+-- prints: [] [] [] [42]
+let words = ["é", "\u{FFFF}", "", "apple", "Apple", "ap", "\u{10000}"]
+console.log(words.sort())
+-- prints: ["", "Apple", "ap", "apple", "é", "𐀀", "￿"]
+let rates: Array<Percentage> = [50%, 0%, 12.5%]
+console.log(rates.sort(), [5n, -2n, 340282366920938463463374607431768211456n, 2n].sort())
+-- prints: [0%, 12.5%, 50%] [-2, 2, 5, 340282366920938463463374607431768211456]
+let huge: Array<UInt128> = [UInt128.maxValue, 9007199254740993, 9007199254740992, 0]
+console.log(huge.sort())
+-- prints: [0, 9007199254740992, 9007199254740993, 340282366920938463463374607431768211455]
+let narrow: Array<Float32> = [Float32.nan, 3.0, -1.0, Float32.nan, 0.0]
+let real = [Float.nan, 2.0, -0.0, Float.infinity, 0.0, -3.0, Float.nan].sort()
+console.log(narrow.sort(), real, 1.0 / real[1], 1.0 / real[2])
+-- prints: [-1, 0, 3, NaN, NaN] [-3, 0, 0, 2, Infinity, NaN, NaN] -Infinity Infinity
+let labels: Array<"z" | "a"> = ["z", "a"]
+let digits: Array<1 | 3 | 5> = [5, 3, 1]
+console.log(labels.sort(), digits.sort())
+-- prints: ["a", "z"] [1, 3, 5]

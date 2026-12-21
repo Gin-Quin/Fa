@@ -350,8 +350,10 @@ A call names a function of the program or a **built-in**. Built-ins are a closed
 | Array delete | `call array.delete(items, index)` | An array place and an integer index below the length and at least zero | Removes the item, shifting later items down, and returns `Void` |
 | Array take | `call array.take(items, index)` | As for `delete` | Removes the item as `delete` does and returns it with the item type |
 | Array pop | `call array.pop(items)` | An array place | Removes and returns the last item, or gives `none` when empty. The result adds `None` to the item type unless already present. |
+| Array reversal | `call array.reverse(items)` | An array place | Reverses the initialized items and returns `Void` |
+| Array sort | `call array.sort(items)` | An array place with ordered items | Stably sorts the initialized items and returns `Void` |
 
-**A built-in can change its first argument.** The five array calls write through that place as an item assignment does. The place can cross a union and promises the array alternative at the end. The other arguments are read before the change. As with an index step, the interpreter verifies each promise, including the bounds of `slice`, and reports a broken one as an internal error (status 70).
+**A built-in can change its first argument.** The array calls write through that place as an item assignment does. The place can cross a union and promises the array alternative at the end. The other arguments are read before the change. As with an index step, the interpreter verifies each promise, including the bounds of `slice`, and reports a broken one as an internal error (status 70).
 
 ### 2.7 Text form
 
@@ -406,6 +408,7 @@ function_name = identifier | "%" ( identifier | number )
 label      = "@" number
 callee     = function_name | "console.log" | "console.error"
            | "array.push" | "array.insert" | "array.delete" | "array.take" | "array.pop"
+           | "array.reverse" | "array.sort"
 ```
 
 An `identifier` is ASCII letters, digits and `_`, not starting with a digit. A `number` is decimal digits, an `integer` a number with an optional `-` before it. A `string` stands on one line, with the escapes of [constants](#24-operands-and-constants).
@@ -725,11 +728,12 @@ Decided by Fable on 2026-12-20.
 
 Decided by Fable on 2026-12-20.
 
-- **An effect is a [call](#26-statements).** `push`, `insert`, `delete`, `take` and `pop` change the first argument in place. The interpreter detaches shared storage along the written path and counts each new slot against its memory limit before insertion. Removal releases the slot.
+- **An effect is a [call](#26-statements).** `push`, `insert`, `delete`, `take`, `pop`, `reverse` and `sort` change the first argument in place. The interpreter detaches shared storage along the written path and counts each new slot against its memory limit before insertion. Removal releases the slot.
 - **An item crosses a store in either direction.** Adding one follows the array constructor rule. A result of `take` or `pop` follows the ordinary call rule, including narrowing on proof. Popping an optional can give `none` from either an empty array or a stored `none`.
 - **A slice is a [value](#25-values).** The new array and the source can change independently. All indices and half-open bounds are proven. The lowering normalizes negative indices and ranges and writes tests and throws for unproven bounds.
 - **Three operations need no new IR.** The lowering assigns `array()` for `clear`. On the interpreter and JavaScript it reads `length` for `capacity` and evaluates only the argument of `reserve`.
-- The checker and lowering follow in 20b. Spreads, concatenation, callbacks, sorting, reversal, searches, string slices and reference invalidation remain separate work.
+- **[Reordering](../conformance/ir/level-1/array-reordering.ir)** preserves length. Natural sort accepts integer ranges (including a union of both storage kinds), `BigInt`, `Float32`, `Float64`, `Percentage` and `String`. It uses ascending numeric or UTF-16 code unit order. Equivalent values retain their relative order, including signed zeros. NaNs form a final equivalent group.
+- The checker uses a [private copy](checker.md#524-arrays) for `reverse()` and `sort()`. The loop for `sum()` uses the ordinary addition and overflow operators.
 
 ### Strings
 

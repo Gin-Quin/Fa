@@ -667,6 +667,12 @@ impl<'program> Printer<'program> {
 					Builtin::ArrayDelete => format!("{receiver}.splice({}, 1)", argument(1)),
 					Builtin::ArrayTake => format!("{receiver}.splice({}, 1)[0]", argument(1)),
 					Builtin::ArrayPop => format!("{receiver}.pop()"),
+					Builtin::ArrayReverse => format!("{receiver}.reverse()"),
+					// Relational comparisons cover exact integers and UTF-16
+					// strings. Equivalent values keep their order and NaNs go last.
+					Builtin::ArraySort => format!(
+						"{receiver}.sort((a, b) => a < b ? -1 : a > b ? 1 : Number.isNaN(a) - Number.isNaN(b))"
+					),
 					_ => unreachable!("array method"),
 				};
 			}

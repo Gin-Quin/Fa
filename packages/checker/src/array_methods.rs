@@ -25,6 +25,8 @@ pub enum Change {
 	Pop,
 	Clear,
 	Reserve,
+	Sort,
+	Reverse,
 }
 
 impl Change {
@@ -37,6 +39,8 @@ impl Change {
 			"pop" => Self::Pop,
 			"clear" => Self::Clear,
 			"reserve" => Self::Reserve,
+			"sortInPlace" => Self::Sort,
+			"reverseInPlace" => Self::Reverse,
 			_ => return None,
 		})
 	}
@@ -47,7 +51,7 @@ impl Change {
 			Self::Insert => &["index", "item"],
 			Self::Delete | Self::Take => &["index"],
 			Self::Reserve => &["additional"],
-			Self::Pop | Self::Clear => &[],
+			Self::Pop | Self::Clear | Self::Sort | Self::Reverse => &[],
 		}
 	}
 
@@ -58,6 +62,8 @@ impl Change {
 			Self::Delete => Builtin::ArrayDelete,
 			Self::Take => Builtin::ArrayTake,
 			Self::Pop => Builtin::ArrayPop,
+			Self::Sort => Builtin::ArraySort,
+			Self::Reverse => Builtin::ArrayReverse,
 			Self::Clear | Self::Reserve => unreachable!("a store or a storage hint"),
 		}
 	}
@@ -98,7 +104,7 @@ impl Change {
 			}
 			Self::Push | Self::Insert => 1,
 			Self::Delete | Self::Take | Self::Pop => -1,
-			Self::Reserve => return,
+			Self::Reserve | Self::Sort | Self::Reverse => return,
 		};
 		if delta < 0 && length.interval.minimum == 0 {
 			body.facts.learn(Bound {
@@ -232,6 +238,61 @@ impl<'tree> Checker<'tree> {
 		)
 	}
 
+	/// A pure order operation mutates its own copy. Only evaluating the
+	/// receiver can affect the caller, and the length is preserved.
+	pub fn ordered_copy(
+		&mut self,
+		body: &mut Body<'tree>,
+		array: Value,
+		id: ArrayId,
+		method: Change,
+		span: SourceSpan,
+	) -> Option<Value> {
+		if self.types.item_type(id) == Type::Never {
+			return Some(array.at(span));
+		}
+		self.check_order(method, id, span)?;
+		let ty = array.value_type();
+		let local = body.temporary(span, ty)?;
+		let result = Value::new(ExpressionKind::Local(local), ty, span);
+		let operation = method.call(vec![result.clone()], Type::Void, span);
+		let block = Block {
+			statements: vec![
+				Statement::Declare {
+					local,
+					value: array.expression,
+				},
+				Statement::Expression(operation.expression),
+			],
+			result: Some(Box::new(result.expression)),
+		};
+		let mut copy =
+			Value::new(ExpressionKind::Do(block), ty, span).with(array.interval, array.effects);
+		copy.origin = array.origin;
+		Some(copy)
+	}
+
+	fn check_order(&mut self, method: Change, id: ArrayId, span: SourceSpan) -> Option<()> {
+		let item = self.types.item_type(id);
+		if method == Change::Sort
+			&& !item.is_number()
+			&& item != Type::String
+			&& !self.types.only_integers(item)
+			&& self.literal_length(item).is_none()
+		{
+			self.error(
+				codes::UNORDERED_ITEMS,
+				format!(
+					"The items of type `{}` have no natural order. Sort numbers or strings",
+					self.type_name(item)
+				),
+				span,
+			);
+			return None;
+		}
+		Some(())
+	}
+
 	pub fn change_array(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -334,6 +395,7 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
+		self.check_order(method, id, span)?;
 		let item = self.types.item_type(id);
 		let mut args = Vec::new();
 		if matches!(method, Change::Insert | Change::Delete | Change::Take) {

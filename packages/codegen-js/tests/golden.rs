@@ -101,6 +101,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"array-slices",
 		"array-mutations",
 		"array-order",
+		"array-reordering",
 		"union-kinds",
 		"union-scalars",
 		"union-records",

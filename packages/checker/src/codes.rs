@@ -11,6 +11,8 @@ pub const EMPTY_ARRAY: &str = "CL001";
 pub const NEEDLESS_FROM: &str = "WCL001";
 /// A sum requires numeric items.
 pub const NON_NUMERIC_SUM: &str = "CL024";
+/// Sorting without a comparator requires ordered items.
+pub const UNORDERED_ITEMS: &str = "CL025";
 /// An index proven outside its array.
 pub const ARRAY_INDEX_OUTSIDE: &str = "CL060";
 /// An inline array needs a constant capacity in the range of UInt32.

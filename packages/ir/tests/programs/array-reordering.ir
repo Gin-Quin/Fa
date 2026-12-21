@@ -1,0 +1,13 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(10, -1, 2)
+	local copy: Array<Int53> = items
+	call array.sort(copy)
+	call array.reverse(items)
+	call console.log(items, copy)
+	local grid: Array<Array<Int53>> = array(copy)
+	call array.reverse(grid[0])
+	call console.log(grid, copy)
+}

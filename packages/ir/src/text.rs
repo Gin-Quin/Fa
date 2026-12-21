@@ -50,7 +50,9 @@ OperationNames!(Builtin,
 	ArrayInsert => "array.insert",
 	ArrayDelete => "array.delete",
 	ArrayTake => "array.take",
-	ArrayPop => "array.pop"
+	ArrayPop => "array.pop",
+	ArraySort => "array.sort",
+	ArrayReverse => "array.reverse"
 );
 
 OperationNames!(StringOperation,

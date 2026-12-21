@@ -1,0 +1,20 @@
+let values = [1, 2]
+values.reverseInPlace() -- error: EFF007
+values.sortInPlace() -- error: EFF007
+values.reverse(0) -- error: FN025
+values.sort((a, b) => b - a) -- error: E-LEVEL-1
+mutable numbers = [1, 2]
+numbers.sortInPlace((a, b) => a - b) -- error: E-LEVEL-1
+for item in numbers {
+	console.log(item)
+	numbers.sortInPlace() -- error: E-LOOP-4
+	numbers.reverseInPlace() -- error: E-LOOP-4
+}
+mutable players = [{ name = "Bob" }, { name = "Ana" }]
+players.sortInPlace() -- error: CL025
+console.log([true, false].sort()) -- error: CL025
+let optional: Array<Integer?> = [none, 1]
+console.log(optional.sort()) -- error: CL025
+type Read = { readonly items: Array<Integer> }
+mutable read = Read { items = [1, 2] }
+read.items.reverseInPlace() -- error: E-OBJ-10

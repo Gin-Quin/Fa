@@ -1,0 +1,19 @@
+file "array_reordering.fa"
+entry %entry
+
+function ordered(items: Array<Int53>): Array<Int53> {
+	local %0: Array<Int53> = items
+	call array.sort(%0)
+	return %0
+}
+
+function %entry(): Void {
+	local values: Array<Int53> = array(7, 1, 2)
+	local %0: Array<Int53> = values
+	call array.reverse(%0)
+	local other: Array<Int53> = %0
+	call array.sort(values)
+	call array.reverse(values)
+	local %1: Array<Int53> = call ordered(other)
+	call console.log(values, other, %1)
+}

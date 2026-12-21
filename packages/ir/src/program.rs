@@ -1027,6 +1027,8 @@ pub enum Builtin {
 	ArrayDelete,
 	ArrayTake,
 	ArrayPop,
+	ArraySort,
+	ArrayReverse,
 }
 
 impl Builtin {
@@ -1038,7 +1040,9 @@ impl Builtin {
 			| Self::ArrayInsert
 			| Self::ArrayDelete
 			| Self::ArrayTake
-			| Self::ArrayPop => true,
+			| Self::ArrayPop
+			| Self::ArraySort
+			| Self::ArrayReverse => true,
 		}
 	}
 }
@@ -1067,7 +1071,7 @@ impl Call {
 			(ArrayPush, [value]) => (None, Some(value)),
 			(ArrayInsert, [index, value]) => (Some(index), Some(value)),
 			(ArrayDelete | ArrayTake, [index]) => (Some(index), None),
-			(ArrayPop, []) => (None, None),
+			(ArrayPop | ArraySort | ArrayReverse, []) => (None, None),
 			_ => return None,
 		};
 		Some(ArrayChange {

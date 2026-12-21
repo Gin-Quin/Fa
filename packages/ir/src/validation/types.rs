@@ -122,6 +122,18 @@ impl Validator<'_, '_> {
 			}
 			return None;
 		};
+		if method == ArraySort
+			&& !matches!(
+				item,
+				Type::String | Type::Float32 | Type::Float64 | Type::Percentage | Type::BigInt
+			)
+			&& !item.alternatives().iter().all(integer)
+		{
+			self.report(
+				Rule::CallArguments,
+				format!("{method} requires ordered items, got {item}"),
+			);
+		}
 		if let Some(value) = change.value {
 			self.argument(value, Some(("item", item)), Rule::CallArguments);
 		}

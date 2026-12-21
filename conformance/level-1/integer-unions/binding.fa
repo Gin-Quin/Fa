@@ -1,0 +1,14 @@
+function byte = (value: Integer | String): Int8 => when value is {
+	Int8 as small => small
+	else => 0
+}
+
+function show = (value: 1 | 2 | String): String => when value is {
+	Integer as n => "number {n}"
+	String as text => text
+}
+
+console.log(byte(-128), byte(127), byte(128), byte("s"))
+console.log(show(1), show(2), show("none"))
+-- prints: -128 127 0 0
+-- prints: number 1 number 2 none

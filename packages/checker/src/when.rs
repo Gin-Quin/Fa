@@ -670,6 +670,7 @@ impl<'tree> Checker<'tree> {
 						let ty = Type::Integer(integer);
 						if !matching.contains(&ty) {
 							matching.push(ty);
+							patterns.matched.push((ty, Some(Interval::of(integer))));
 						}
 						adds |= added;
 					}

@@ -327,6 +327,9 @@ impl Validator<'_, '_> {
 				given.is_none_or(|given| *given == Type::Boolean),
 				Output::Exact(Type::Boolean),
 			),
+			UnaryOperator::ToInteger => {
+				(given.is_none_or(Type::is_float), Output::IntegerConversion)
+			}
 			UnaryOperator::ToFloat => (
 				given.is_none_or(|given| integer(given) || given.is_float()),
 				Output::Float(
@@ -483,7 +486,7 @@ impl Validator<'_, '_> {
 			}
 			// The checker supplies the proof for Impossible. Otherwise the
 			// destination determines the bounds or the rounding semantics.
-			Output::IntegerArithmetic => {
+			Output::IntegerArithmetic | Output::IntegerConversion => {
 				if *overflow == Overflow::Round
 					&& target.is_some_and(|target| *target != Type::Integer(Range::INT53))
 				{
@@ -494,7 +497,7 @@ impl Validator<'_, '_> {
 				} else if !target.is_none_or(integer) {
 					self.report(
 						Rule::ResultType,
-						"integer arithmetic requires an integer destination",
+						"an integer operation requires an integer destination",
 					);
 				}
 				None
@@ -506,6 +509,7 @@ impl Validator<'_, '_> {
 enum Output {
 	IntegerArithmetic,
 	FlagBits(usize),
+	IntegerConversion,
 	/// A float operation, which computes in this type.
 	Float(Type),
 	Exact(Type),

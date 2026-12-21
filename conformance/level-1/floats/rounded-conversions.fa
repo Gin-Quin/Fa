@@ -1,0 +1,21 @@
+function convert = (value: Float): Int8 throws ArithmeticError => try Int8.round(value)
+function output = (value: Float): String => "{convert(value)}" catch error => error.message
+function narrow = (value: Float32): UInt128 throws ArithmeticError => try UInt128.truncate(value)
+function wide = (value: Float): UInt64 throws ArithmeticError => try UInt64.ceil(value)
+console.log(output(-127.5), output(127.49), output(127.5))
+-- prints: -128 127 127.5 doesn't fit in Int8
+console.log(output(Float.nan), output(Float.infinity), output(-Float.infinity))
+-- prints: NaN is not a finite number Infinity is not a finite number -Infinity is not a finite number
+console.log(Integer.round(Float.nan) catch error => -1, Integer.floor(-Float.infinity) catch error => -1)
+-- prints: -1 -1
+console.log(try narrow(Float32.maxValue), narrow(Float32.nan) catch error => 23)
+-- prints: 340282346638528859811704183484516925440 23
+console.log(try wide(18446744073709549568.0), wide(18446744073709551616.0) catch error => 0)
+-- prints: 18446744073709549568 0
+function once = (): Float => {
+	console.log("read")
+	-2.5
+}
+console.log(try Int64.round(once()))
+-- prints: read
+-- prints: -3

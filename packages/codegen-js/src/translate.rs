@@ -522,6 +522,14 @@ impl<'program> Translator<'program> {
 			}
 			UnaryOperator::Not => value.negated(),
 			UnaryOperator::ToFloat => represent(value, &self.value_type(operand), false),
+			UnaryOperator::ToInteger if wide(target) => Expression::Call {
+				callee: tree::Callee::BigInt,
+				arguments: vec![value],
+			},
+			// A rounded -0 must become the single integer zero.
+			UnaryOperator::ToInteger => {
+				Expression::binary(Operator::Add, value, Expression::Integer(0))
+			}
 			UnaryOperator::FloatFunction(function) => Expression::Call {
 				callee: tree::Callee::FloatFunction(function),
 				arguments: vec![value],

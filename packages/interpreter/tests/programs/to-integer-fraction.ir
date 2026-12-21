@@ -1,0 +1,8 @@
+-- exit: 70
+-- stderr: internal error: 1.5 is not a finite whole number (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local invalid: Int8 = to_integer(1.5)
+}

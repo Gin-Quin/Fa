@@ -163,3 +163,40 @@ console.log(large(2))
 		"stop: Integer outside the proven range\n",
 	);
 }
+
+#[test]
+fn float_conversion_guards_use_the_target_bounds_in_every_mode() {
+	let source = r#"function convert = (value: Float): Integer throws ArithmeticError => try Integer.truncate(value)
+function output = (value: Float): String => "{convert(value)}" catch error => error.message
+console.log(output(-9223372036854775808.0), output(9223372036854774784.0))
+console.log(output(9223372036854775808.0), output(-9223372036854777856.0))
+console.log(output(-9007199254740991.0), output(9007199254740992.0))
+console.log(output(Float.nan), output(Float.infinity))
+"#;
+	let wide = "-9223372036854775808 9223372036854774784\n";
+	let narrow =
+		"-9223372036854776000 doesn't fit in Integer 9223372036854775000 doesn't fit in Integer\n";
+	let outside =
+		"9223372036854776000 doesn't fit in Integer -9223372036854778000 doesn't fit in Integer\n";
+	let nonfinite = "NaN is not a finite number Infinity is not a finite number\n";
+	for checks in [true, false] {
+		run(
+			source,
+			Target::Native,
+			checks,
+			0,
+			&format!("{wide}{outside}-9007199254740991 9007199254740992\n{nonfinite}"),
+			"",
+		);
+		run(
+			source,
+			Target::JavaScript,
+			checks,
+			0,
+			&format!(
+				"{narrow}{outside}-9007199254740991 9007199254740992 doesn't fit in Integer\n{nonfinite}"
+			),
+			"",
+		);
+	}
+}

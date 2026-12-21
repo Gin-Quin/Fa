@@ -870,6 +870,7 @@ impl Builder<'_> {
 	) -> Operand {
 		let value = match operand.value_type {
 			Type::Fields(_) => unary(UnaryOperator::FlagBits, self.operand(operand)),
+			ty if ty.is_float() => unary(UnaryOperator::ToInteger, self.operand(operand)),
 			_ => Value::Use(self.operand(operand)),
 		};
 		self.write(destination.stored(), value_type, value)

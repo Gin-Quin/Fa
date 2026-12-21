@@ -53,6 +53,7 @@ Each expression becomes statements, then an operand that holds its value.
 | `-a` | `local %0: Int53 = negate(a)` | `%0` |
 | `a + b`, `a - b`, `a * b` | `local %0: Int53 = add(a, b)` | `%0` |
 | `Integer(color)` | `local %0: Int53 = color` | `%0` |
+| [`UInt64.truncate(value)`](../packages/lowering/tests/programs/float_integer.ir) | The rounded float and its range test, then `local %10: UInt64 = to_integer(%3)` | `%10` |
 | `Float(a)` on an integer | `local %0: Float64 = to_float(a)` | `%0` |
 | `Float32(a)` on an integer or a `Float` | `local %0: Float32 = to_float(a)` | `%0` |
 | `a / b` on floats | `local %0: Float64 = divide(a, b)` | `%0` |

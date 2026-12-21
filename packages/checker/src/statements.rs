@@ -700,6 +700,12 @@ pub fn initialize(
 	value: Value,
 	written: Option<Type>,
 ) -> (Statement, Effects) {
+	if let Some(literal) = value.literal_float()
+		&& let Some(state) = body.locals.get_mut(local.0 as usize)
+		&& state.kind == LocalKind::Let
+	{
+		state.literal_float = Some(literal);
+	}
 	// the interval comes from the value, with its own type, until a write replaces it; a written
 	// union type starts with an unknown position, as the declared value has that type
 	if let Some(place) = body.local(local).and_then(|state| state.value_type)

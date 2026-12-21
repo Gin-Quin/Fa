@@ -1,0 +1,17 @@
+let negative = -2.5
+let single: Float32 = 3.75
+console.log(Integer.round(2.5), Integer.round(negative), Integer.floor(negative))
+-- prints: 3 -3 -3
+console.log(Integer.ceil(negative), Integer.truncate(negative), Int8.truncate(single))
+-- prints: -2 -2 3
+console.log(UInt8.ceil(-0.5), UInt16.floor(65535.5), UInt32.truncate(4294967295.75))
+-- prints: 0 65535 4294967295
+console.log(Int16.round(32766.5), Int32.ceil(-2147483648.25), Int64.floor(-9223372036854775808.0))
+-- prints: 32767 -2147483648 -9223372036854775808
+console.log(UInt64.floor(18446744073709549568.0), Int128.round(-170141183460469231731687303715884105728.0))
+-- prints: 18446744073709549568 -170141183460469231731687303715884105728
+console.log(UInt128.truncate(340282366920938425684442744474606501888.0))
+-- prints: 340282366920938425684442744474606501888
+let scores = [2, 4]
+console.log(scores[Integer.round(0.5)])
+-- prints: 4

@@ -889,7 +889,7 @@ pub enum ExpressionKind {
 	/// The bits of a binary64 constant, preserving the sign of zero.
 	Float(u64),
 	ToFloat(Box<Expression>),
-	/// A store of the underlying value into an integer.
+	/// Store the underlying integer or convert a proven finite whole float.
 	ToInteger(Box<Expression>),
 	Boolean(bool),
 	String(String),

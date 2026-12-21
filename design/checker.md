@@ -262,7 +262,11 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 | Comparisons | Between any two integers, on their exact values. |
 | An `if` used as a value without an expected type | A literal branch adapts to the other branches. Overlapping ranges require one to contain the other ([section 5.20](#520-unions)). |
 
-**Still refused with `E-LEVEL-1`.** A bound that is not a literal, the conversion calls like `Int8(value)` (slice 16), the methods of integers. `type` aliases arrived with [section 5.18](#518-types-and-objects).
+**Still refused with `E-LEVEL-1`.** A computed bound and several integer methods. `type` aliases arrived with [section 5.18](#518-types-and-objects).
+
+**Conversions.** `Int8(value)` and the other integer types accept an integer with a proof that it fits. A partial overlap with the destination interval requires handling `ArithmeticError`. A disjoint interval produces `E-NUM-10`.
+
+**Rounding a float to an integer.** Every built-in integer type provides `round`, `floor`, `ceil` and `truncate`. The checker folds a finite literal or an immutable binding initialized from one, keeping a singleton interval. A rounded literal outside the destination produces `E-NUM-10`. A dynamic operand is evaluated once. Its rounded value must be at least the minimum and strictly below the exclusive upper bound. These two limits are exact in binary64, even at 2^128. This ordered comparison rejects NaN and infinities. The failure path uses the original argument to report an out-of-range or non-finite value in `ArithmeticError`. The [driver tests](../packages/driver/tests/overflow.rs) cover both targets and overflow policies.
 
 **Wide integers.** Integer constants, bounds, offsets and differences use a signed 256-bit value from `ethnum`. A product or power too large for it saturates only during analysis, beyond every possible destination. An `Int64` wins over `Integer` on both targets. Intermediate calculations use `Int64` with that explicit type, `Int128` with `UInt64` or `Int128`, and `UInt128` with `UInt128`. An explicit wide destination supplies context to nested arithmetic. A wide value entering `Integer` must fit its target range by the usual proofs, including when read from an array. An entire `Array<Int64>` and an `Array<Integer>` remain distinct even on native targets.
 
@@ -660,7 +664,7 @@ The documentation is [numbers](../documentation/values/numbers.md#floats) and [a
 - **Two kinds.** Mixing kinds in arithmetic or a comparison gets `E-NUM-11` with the conversion to write, like `Float(count) * ratio`.
 - **Operations.** Accept the operations above and their compound assignments. Division never throws, even at zero. Integer `/=` gets `E-TYPE-1` because the quotient is a float.
 - **Comparisons.** All six follow IEEE 754. A chain is the `and` of its links. No branch, loop, `assert` or saved test learns a float bound or decides a float comparison. Comparing floats in a clause or predicate gets `E-CONTRACT-2`.
-- **Conversion.** A type of the prelude can name a conversion with one argument. Only `Float` is callable so far. It rounds an integer and leaves a float unchanged.
+- **Conversion.** `Float` rounds an integer and leaves a float unchanged. The integer types provide explicit rounding methods.
 - **Printing.** Both console calls and templates give the [text of the IR](intermediate-representation.md#25-values), including `0` for both zeros. A string plus a float gets `E-STR-7`.
 - **Other uses.** Ranges and `for` still take integers. A float has no range. Its methods and the constants of the float types came with slice 6c3: see [section 5.26](#526-built-in-members).
 

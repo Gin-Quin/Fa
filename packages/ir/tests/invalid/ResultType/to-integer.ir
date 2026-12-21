@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local n: Float64 = to_integer(2.5)
+}

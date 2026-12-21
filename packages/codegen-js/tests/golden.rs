@@ -28,6 +28,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"wide-integers",
 		"wide-overflow",
 		"release-arithmetic",
+		"to-integer",
 		"wide-fields",
 		"narrow-result",
 		"narrow-product",

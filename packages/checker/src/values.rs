@@ -6,7 +6,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	Block, Expression, ExpressionKind, Integer, IntegerBase, Statement, Type, UnionId,
+	Block, Expression, ExpressionKind, FloatFunction, Integer, IntegerBase, Statement, Type,
+	UnionId,
 };
 use crate::facts::{Condition, Facts, Origin, Proof, Side};
 use crate::intervals::Interval;
@@ -90,6 +91,31 @@ impl Value {
 	/// A float constant of the float type `float`, which holds the value exactly.
 	pub fn float(value: f64, float: Type, span: SourceSpan) -> Self {
 		Value::new(ExpressionKind::Float(value.to_bits()), float, span)
+	}
+
+	/// A literal, including a minus parsed as a unary operation.
+	pub fn literal_float(&self) -> Option<f64> {
+		match &self.expression.kind {
+			ExpressionKind::Float(bits) => Some(f64::from_bits(*bits)),
+			ExpressionKind::Negate { operand, .. }
+				if let ExpressionKind::Float(bits) = operand.kind =>
+			{
+				Some(-f64::from_bits(bits))
+			}
+			_ => None,
+		}
+	}
+
+	pub fn float_method(self, function: FloatFunction, span: SourceSpan) -> Self {
+		let result = match function {
+			FloatFunction::IsNan | FloatFunction::IsFinite => Type::Boolean,
+			_ => self.value_type(),
+		};
+		let kind = ExpressionKind::FloatFunction {
+			function,
+			operand: Box::new(self.expression),
+		};
+		Value::new(kind, result, span).with(None, self.effects)
 	}
 
 	/// Explicit conversion to the float type `float`, also used for both operands of integer

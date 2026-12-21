@@ -1,0 +1,11 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local rounded: Float64 = round(-2.5)
+	local signed: Int8 = to_integer(rounded)
+	local zero: Int53 = to_integer(-0.0)
+	local wide: UInt64 = to_integer(1.844674407370955e19)
+	local high: UInt128 = to_integer(3.4028236692093843e38)
+	call console.log(signed, zero, wide, high)
+}

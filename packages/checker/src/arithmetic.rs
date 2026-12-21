@@ -5,8 +5,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	ArithmeticOperator, ComparisonOperator, Expression, ExpressionKind, IntegerBase, IntegerType,
-	Kind, Overflow, Target, TemplatePart, Type,
+	ArithmeticOperator, ComparisonOperator, Expression, ExpressionKind, FloatFunction, Integer,
+	IntegerBase, IntegerType, Kind, Overflow, Target, TemplatePart, Type,
 };
 use crate::codes;
 use crate::facts::{Condition, Origin, Proof, Side};
@@ -335,6 +335,110 @@ impl<'tree> Checker<'tree> {
 		})?;
 		guarded.interval = Some(interval);
 		Some(guarded)
+	}
+
+	/// A literal can be converted during checking. The dynamic path evaluates
+	/// the argument and its rounded value once each, before checking the range.
+	pub fn rounded_integer(
+		&mut self,
+		body: &mut Body<'tree>,
+		destination: IntegerType,
+		function: FloatFunction,
+		input: Value,
+		operation: &str,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let input = self.present(input, operation)?;
+		let input = self.adapted(input, Type::Float)?;
+		if !input.value_type().is_float() {
+			let source = self.describe(input.value_type());
+			self.error(
+				codes::TYPE_MISMATCH,
+				format!("`{operation}` expects a float, found {source}"),
+				input.span(),
+			);
+			return None;
+		}
+		let result = Type::Integer(destination);
+		let name = self.type_name(result);
+		// The lower bound and *exclusive* end of each built-in integer
+		// interval are exact in binary64, even for UInt128.
+		let minimum = destination.minimum.as_f64();
+		let end = (destination.maximum + 1).as_f64();
+		let literal = match input.expression.kind {
+			ExpressionKind::Local(local) => body.local(local)?.literal_float,
+			_ => input.literal_float(),
+		};
+		if let Some(number) = literal.filter(|number| number.is_finite()) {
+			let rounded = match function {
+				FloatFunction::Round => number.round(),
+				FloatFunction::Floor => number.floor(),
+				FloatFunction::Ceiling => number.ceil(),
+				FloatFunction::Truncate => number.trunc(),
+				_ => unreachable!("rounding method"),
+			};
+			if !(minimum..end).contains(&rounded) {
+				self.error(
+					codes::CERTAIN_OVERFLOW,
+					format!("The rounded value never fits in `{name}`"),
+					span,
+				);
+				return None;
+			}
+			let integer = if rounded < 0.0 {
+				Integer::new(rounded as i128)
+			} else {
+				Integer::from(rounded as u128)
+			};
+			return Some(Value::integer(integer, result, span));
+		}
+
+		let checked = self.held(body, input, span, |checker, body, local| {
+			let original = checker.local_value(body, local, span)?;
+			let rounded = original
+				.clone()
+				.into_float(Type::Float)
+				.float_method(function, span);
+			checker.held(body, rounded, span, |checker, body, local| {
+				let rounded = checker.local_value(body, local, span)?;
+				let fits = checker.compared(
+					vec![
+						Value::float(minimum, Type::Float, span),
+						rounded.clone(),
+						Value::float(end, Type::Float, span),
+					],
+					&[ComparisonOperator::LessOrEqual, ComparisonOperator::Less],
+					span,
+				)?;
+				let message = |suffix| {
+					Value::new(
+						ExpressionKind::Template(vec![
+							TemplatePart::Expression(original.expression.clone()),
+							TemplatePart::Text(suffix),
+						]),
+						Type::String,
+						span,
+					)
+				};
+				let problem = Value::choice(
+					original.clone().float_method(FloatFunction::IsFinite, span),
+					message(format!(" doesn't fit in {name}")),
+					message(" is not a finite number".to_owned()),
+					Type::String,
+					span,
+				);
+				let failure = checker.operation_failure(
+					body,
+					operation,
+					"ArithmeticError",
+					vec![problem],
+					span,
+				)?;
+				Some(Value::choice(fits, rounded, failure, Type::Float, span))
+			})
+		})?;
+		let kind = ExpressionKind::ToInteger(Box::new(checked.expression));
+		Some(Value::new(kind, result, span).with(Some(Interval::of(destination)), checked.effects))
 	}
 
 	/// An explicit integer conversion has a checked path when only some inputs fit.

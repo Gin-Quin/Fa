@@ -179,6 +179,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Flag bits | `flag_bits(a)` | A Fields value | An integer with room for every mask of that type |
 | Flag names | `flag_names(a)` | A Fields value | `Array<String>` of selected dotted paths in bit order |
 | To float | `to_float(a)` | An integer or a float | The float type of the destination, rounded to nearest |
+| To integer | `to_integer(a)` | A finite float already rounded to a whole value | The exact integer within the destination range, with one zero |
 | Float function | `floor(a)`, `ceiling(a)`, `truncate(a)`, `round(a)`, `square_root(a)`, `absolute(a)` | A float | Its type |
 | Float test | `is_nan(a)`, `is_finite(a)` | A float | Boolean |
 | Not | `not(a)` | A Boolean | Boolean |
@@ -222,6 +223,8 @@ A rounded JavaScript `Integer` can leave the safe interval. Its finite value pas
 **Integer floor division, remainder and power.** The quotient rounds towards negative infinity. The remainder is zero or has the sign of the divisor, and the quotient times the divisor plus the remainder gives the dividend. `power(0, 0)` gives 1.
 
 The [checker](checker.md#512-integer-division-remainder-and-power) promises the right operand meets the condition in the table, with or without `or stop`. The validator rejects a constant that breaks it under `OperandTypes`. The interpreter verifies the value and reports a broken promise as an internal error (`zero divisor` or `negative exponent`, status 70).
+
+`to_integer` requires a plain integer destination. The source must have a proven finite whole value in its range. Rounding and the `ArithmeticError` path occur before this operation. The interpreter verifies the proof, like a checked index. An overflow suffix here violates `OverflowOnArithmeticOnly`.
 
 **Float arithmetic** rounds each operation separately to the nearest binary64 value, with ties to even. A multiply followed by an add has two roundings. Overflow gives an infinity. Division by zero gives a signed infinity or NaN, including `1.0 / -0.0` giving `-Infinity` and `0.0 / 0.0` giving `NaN`. No float operation takes `or stop`. For `/` on integers the lowering applies `to_float` to each operand before `divide`. The conversion rounds to nearest with ties to even and is exact throughout `Int53`.
 

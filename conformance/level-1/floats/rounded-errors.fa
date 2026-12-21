@@ -1,0 +1,12 @@
+function read = (): Float => 2.5
+console.log(Integer.round(read())) -- error: E-ERR-3
+console.log(Int8.ceil(127.5)) -- error: E-NUM-10
+console.log(UInt8.floor(-0.5)) -- error: E-NUM-10
+console.log(Int128.floor(170141183460469231731687303715884105728.0)) -- error: E-NUM-10
+console.log(UInt128.truncate(340282366920938463463374607431768211456.0)) -- error: E-NUM-10
+console.log(Integer.truncate("2.5")) -- error: E-TYPE-1
+console.log(Integer.round()) -- error: FN024
+console.log(Int8.round(0.5, 1.5)) -- error: FN025
+mutable value = 2.0
+value = read()
+console.log(Integer.ceil(value)) -- error: E-ERR-3

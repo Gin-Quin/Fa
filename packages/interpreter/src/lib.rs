@@ -1067,6 +1067,15 @@ impl<'run> Frame<'run, '_> {
 							.map(|name| self.text(name.len(), || name.encode_utf16().collect())),
 					)?
 				}
+				(ToInteger, Float(value, _)) => {
+					if !value.is_finite() || value.fract() != 0.0 {
+						return Err(self.internal_error(format_args!(
+							"{} is not a finite whole number",
+							float_text(value)
+						)));
+					}
+					self.project(Integer(rounded_integer(value), Option::None), target)?
+				}
 				(ToText, text @ Text(_)) => text,
 				(ToText, value) => self.to_text(&value)?,
 				(FloatFunction(function), Float(value, _)) => {

@@ -743,6 +743,8 @@ pub enum UnaryOperator {
 	Negate,
 	Not,
 	ToFloat,
+	/// Its operand is a finite whole float in the destination range.
+	ToInteger,
 	ToText,
 	FlagBits,
 	FlagNames,

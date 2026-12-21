@@ -25,6 +25,8 @@ enum BuiltinMember {
 	Length,
 	/// `ratio.round()`: a method without argument.
 	Method(FloatFunction),
+	/// `Integer.round(value)` and the other rounding conversions.
+	Rounded(FloatFunction),
 	/// `Int8.maxValue`, `Float.nan`: a constant of the receiver's type.
 	Integer(Integer),
 	Float(f64),
@@ -110,6 +112,23 @@ impl<'tree> Checker<'tree> {
 		body.selecting(|body, mark| {
 			let receiver = self.receiver(body, receiver, span);
 			let member = syntax::view(self.tree, member);
+			if let (Some(Some(Receiver::Type(ty @ Type::Integer(integer)))), View::Name(name)) =
+				(&receiver, &member)
+				&& let Some(BuiltinMember::Rounded(function)) =
+					member_of(*ty, true, self.text(*name))
+			{
+				let operation = format!("{}.{}", self.type_name(*ty), self.text(*name));
+				let (values, _) = self.arguments(body, arguments, &[], None);
+				self.argument_count(&operation, span, arguments, ["value"].into_iter())?;
+				return self.rounded_integer(
+					body,
+					*integer,
+					function,
+					values?.pop()?,
+					&operation,
+					span,
+				);
+			}
 			if let (Some(Some(Receiver::Value(value))), View::Name(name)) = (&receiver, &member) {
 				match (value.value_type(), self.text(*name)) {
 					(Type::Array(id), "get") => {
@@ -217,7 +236,11 @@ impl<'tree> Checker<'tree> {
 				self.later(later("a method", 2), span);
 				return None;
 			}
-			(BuiltinMember::Method(_) | BuiltinMember::FlagNames, _, None) => {
+			(
+				BuiltinMember::Method(_) | BuiltinMember::FlagNames | BuiltinMember::Rounded(_),
+				_,
+				None,
+			) => {
 				let message = format!(
 					"`{text}` is a method: call it, like `{text}()` (a method used as a value comes at language level 2)"
 				);
@@ -240,15 +263,7 @@ impl<'tree> Checker<'tree> {
 			}
 			(BuiltinMember::Method(function), Receiver::Value(operand), Some(arguments)) => {
 				self.argument_count(text, span, arguments, std::iter::empty())?;
-				let result = match function {
-					FloatFunction::IsNan | FloatFunction::IsFinite => Type::Boolean,
-					_ => receiver_type,
-				};
-				let kind = ExpressionKind::FloatFunction {
-					function,
-					operand: Box::new(operand.expression),
-				};
-				Value::new(kind, result, span).with(None, operand.effects)
+				operand.float_method(function, span)
 			}
 			(BuiltinMember::Length, Receiver::Value(array), None) if text == "capacity" => {
 				// Both engines observe the length. Portable facts only guarantee
@@ -307,7 +322,11 @@ fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember>
 			"jsMaxSafeInteger" if integer.base == IntegerBase::Integer => {
 				BuiltinMember::Integer(((1_i64 << 53) - 1).into())
 			}
-			"round" | "floor" | "ceil" | "truncate" | "parse" => {
+			"round" => BuiltinMember::Rounded(FloatFunction::Round),
+			"floor" => BuiltinMember::Rounded(FloatFunction::Floor),
+			"ceil" => BuiltinMember::Rounded(FloatFunction::Ceiling),
+			"truncate" => BuiltinMember::Rounded(FloatFunction::Truncate),
+			"parse" => {
 				BuiltinMember::Later(Some(later("a conversion to an integer that can fail", 1)))
 			}
 			_ => return None,

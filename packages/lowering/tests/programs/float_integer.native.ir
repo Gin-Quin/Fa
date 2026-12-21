@@ -1,0 +1,36 @@
+file "float_integer.fa"
+entry %entry
+
+function convert(value: Float32): UInt64 throws .ArithmeticError({ message: String }) {
+	local %1: Float64 = to_float(value)
+	local %0: Float64 = truncate(%1)
+	local %2: Boolean = less_or_equal(0.0, %0)
+	if %2 {
+		%2 = less(%0, 1.8446744073709552e19)
+	}
+	local %3: Float64
+	if %2 {
+		%3 = %0
+	} else {
+		local %4: Boolean = is_finite(value)
+		local %5: String
+		if %4 {
+			local %6: String = to_text(value)
+			%5 = concatenate(%6, " doesn't fit in UInt64")
+		} else {
+			local %7: String = to_text(value)
+			%5 = concatenate(%7, " is not a finite number")
+		}
+		local %8: { message: String } = record(%5)
+		local %9: .ArithmeticError({ message: String }) = tag(.ArithmeticError, %8)
+		throw %9
+	}
+	local %10: UInt64 = to_integer(%3)
+	return %10
+}
+
+function %entry(): Void throws .ArithmeticError({ message: String }) {
+	local constant: Float64 = -1.5
+	local %0: UInt64 = call convert(2.5)
+	call console.log(-2, %0)
+}

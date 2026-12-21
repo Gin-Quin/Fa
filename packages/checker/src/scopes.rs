@@ -26,6 +26,8 @@ pub struct LocalState<'tree> {
 	pub kind: LocalKind,
 	/// `None` when the value has an error: its uses then report nothing more.
 	pub value_type: Option<Type>,
+	/// Only immutable bindings initialized with a floating-point literal.
+	pub literal_float: Option<f64>,
 	pub is_read: bool,
 	pub item_of: Option<LocalId>,
 	/// A value of the outermost scope of the top level is a module value, which is never
@@ -225,6 +227,7 @@ impl<'tree> Body<'tree> {
 			name_span,
 			kind,
 			value_type,
+			literal_float: None,
 			is_read: false,
 			item_of: None,
 			is_module_value: self.return_rule == ReturnRule::TopLevel && self.is_outermost_scope(),

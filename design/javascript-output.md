@@ -117,6 +117,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | Copy of a union with an object and a string | `typeof value === "object" ? {...value} : value` |
 | Equality of unions with an object and a string | `typeof a === "object" ? typeof b === "object" && a.x === b.x : a === b` |
 | Float constant | The IR spelling, including `-0.0`, `NaN`, `Infinity` and `-Infinity` |
+| `to_integer(value)` after a successful range test | `value + 0` to normalize negative zero or `BigInt(value)` for a wide destination |
 | `add`, `subtract`, `multiply`, `negate` with `or stop` | `$add(a, b, "Integer", "main.fa:5:6")`, with the bounds appended for a narrower destination, and likewise `$subtract`, `$multiply`, `$negate` |
 | `equal`, `not_equal` on scalars or against `none` | `a === b`, `a !== b`, so `equal(x, none)` is `x === undefined` |
 | `equal(superHuman, human)` for `human: { name: String }` | `human.name === superHuman.name` |

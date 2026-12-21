@@ -10,3 +10,5 @@ function recorded = (cause: Error): { cause: Error } => { { cause } }
 function lookup = (): Integer throws Problem.Unavailable => throw Problem.Unavailable
 let stored: Answer = Problem.Unavailable
 console.log(stored, recorded(Problem.Unavailable), lookup() catch error => 0)
+type Item = { value: Integer }
+function choose = (ok: Boolean) => if ok { Item { value = 2 } } else { Problem.Missing { key = "x" } } -- error: E-ERR-7

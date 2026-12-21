@@ -1,3 +1,0 @@
-type E = Errors { Bad }
-function f = (): Integer | E => 1
-console.log(f())

@@ -1,4 +1,4 @@
-//! Membership in a literal array can tell the checker which values a local holds.
+//! Membership, equality and patterns can restrict an open string to a set of literals.
 
 use fa_parser::SourceSpan;
 
@@ -16,9 +16,9 @@ use crate::values::{Value, Wants};
 /// has been excluded. A new assignment changes the origin of the local.
 #[derive(Clone)]
 pub struct LiteralTest {
-	source: Origin,
+	pub source: Origin,
 	members: Type,
-	position: Side,
+	pub position: Side,
 }
 
 impl Body<'_> {
@@ -206,9 +206,6 @@ impl<'tree> Checker<'tree> {
 				))
 			});
 		}
-		let ExpressionKind::Local(local) = item.expression.kind else {
-			return None;
-		};
 		let mut literals = Vec::new();
 		for value in items {
 			let literal = match &value.kind {
@@ -234,9 +231,24 @@ impl<'tree> Checker<'tree> {
 				Some(item.holds(self, union, *literal))
 			});
 		}
+		self.string_test(body, item, literals)
+	}
+
+	/// Reserve one position for strings outside the matched set. The test
+	/// only excludes that position on the path where it succeeds.
+	pub(crate) fn string_test(
+		&mut self,
+		body: &mut Body,
+		item: &Value,
+		literals: Vec<Type>,
+	) -> Option<Condition> {
+		let ExpressionKind::Local(local) = item.expression.kind else {
+			return None;
+		};
 		if !self.types.accepts(item.value_type(), Type::String) {
 			return None;
 		}
+		let includes_none = literals.contains(&Type::None);
 		let members = self.types.union(literals);
 		let outside = Integer::from(self.types.members(&members).len() as i128);
 		let source = body.facts.read(local)?.origin?;
@@ -251,11 +263,20 @@ impl<'tree> Checker<'tree> {
 				members,
 				position,
 			});
-		Some(Condition::at_most(
-			position,
-			Side::within(Interval::exact(outside)),
-			-1,
-		))
+		let matches = Condition::at_most(position, Side::within(Interval::exact(outside)), -1);
+		let Type::Union(union) = item.value_type() else {
+			return Some(matches);
+		};
+		// Keep the original union position too, so both a saved Boolean
+		// and a later read through an alias can use the proof. Only none
+		// can be excluded completely on the negative path.
+		let string = item.holds(self, union, Type::String);
+		let none = includes_none.then(|| item.holds(self, union, Type::None));
+		let possible = match &none {
+			Some(absent) => Condition::Or(Box::new(string), Box::new(absent.clone())),
+			None => string,
+		};
+		Some(Condition::And(Box::new(possible), Box::new(matches)).covers(none.as_slice()))
 	}
 }
 

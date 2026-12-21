@@ -108,7 +108,7 @@ impl<'tree> Checker<'tree> {
 				break;
 			}
 		}
-		body.rejoin(leaving);
+		body.rejoin_tests(leaving);
 		let mut values = values?.into_iter();
 		let first = values.next()?;
 		Some(values.fold(first, |left, right| {

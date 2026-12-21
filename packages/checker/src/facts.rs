@@ -321,6 +321,20 @@ impl Facts {
 		}
 	}
 
+	/// A payload first read in a short-circuited operand belongs to its
+	/// source even on the path that skipped the read. Keep its original
+	/// interval there. A later test can then constrain the same value.
+	pub fn include_payload(&mut self, source: Origin, payload: Side) {
+		if self.intervals.contains_key(&source.value)
+			&& let Some(origin) = payload.origin
+		{
+			debug_assert_eq!(origin.offset, Integer::ZERO);
+			self.intervals
+				.entry(origin.value)
+				.or_insert(payload.interval);
+		}
+	}
+
 	/// The Boolean value that is 1 exactly when the condition holds: the one remembered for an
 	/// equal condition, or a new value in `0..=1`. A condition that is not remembered gives a
 	/// side without value.

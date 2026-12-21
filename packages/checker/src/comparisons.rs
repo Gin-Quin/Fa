@@ -188,7 +188,32 @@ impl<'tree> Checker<'tree> {
 				.map(|value| self.record_store(body, value, target))
 				.collect::<Option<_>>()?;
 		}
-		self.compared(values, operators, span)
+		let literal = match (&values[..], operators) {
+			([left, right], [ComparisonOperator::Equal | ComparisonOperator::NotEqual]) => {
+				[(left, right), (right, left)]
+					.into_iter()
+					.find_map(|(value, other)| {
+						let ExpressionKind::Local(_) = value.expression.kind else {
+							return None;
+						};
+						let ExpressionKind::String(text) = &other.expression.kind else {
+							return None;
+						};
+						let literal = self.types.add_literal(text);
+						self.string_test(body, value, vec![literal])
+					})
+			}
+			_ => None,
+		};
+		let mut result = self.compared(values, operators, span)?;
+		if let Some(test) = literal {
+			result.condition = Some(if operators[0] == ComparisonOperator::NotEqual {
+				Condition::Not(Box::new(test))
+			} else {
+				test
+			});
+		}
+		Some(result)
 	}
 
 	/// The chain of comparisons of checked operands.
@@ -375,7 +400,7 @@ impl<'tree> Checker<'tree> {
 				break;
 			}
 		}
-		body.rejoin(leaving);
+		body.rejoin_tests(leaving);
 		values.into_iter().collect()
 	}
 }

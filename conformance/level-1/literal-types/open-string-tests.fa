@@ -1,0 +1,91 @@
+type Greeting = "hello" | "hi"
+type Hello = "hello"
+function greet = (word: Greeting) => when word is {
+	"hello" => "formal"
+	"hi" => "casual"
+}
+
+function test = (word: String) => {
+	if word == "hello" {
+		let first: Hello = word
+		console.log(first, word[4])
+	}
+	if "hi" == word { console.log(greet(word)) }
+	let matched = word is Hello
+	if matched { console.log(greet(word)) }
+	if word is "hi" | "hello" { console.log(greet(word)) }
+	if word is "hello" { console.log(word.length) }
+}
+test("hello")
+test("hi")
+test("no")
+-- prints: hello o
+-- prints: formal
+-- prints: formal
+-- prints: 5
+-- prints: casual
+-- prints: casual
+
+function maybe = (text: String | Integer | None): String => {
+	if text is not Greeting { return "other" }
+	greet(text)
+}
+console.log(maybe("hi"), maybe("hello"), maybe("later"), maybe(1), maybe(none))
+-- prints: casual formal other other other
+
+function select = (value: String | Integer) => when value is {
+	Greeting => greet(value)
+	Integer => "number"
+	else => "unknown"
+}
+console.log(select("hi"), select("hello"), select("hey"), select(3))
+-- prints: casual formal unknown number
+
+let hello = "hello"
+let known: Hello = hello
+console.log(greet(known), hello + "!")
+-- prints: formal hello!
+
+function formal = (input: String?) => {
+	let valid = input == "hello"
+	if valid {
+		let text: Hello = input
+		console.log(text, input[4])
+	}
+	if input is "hi" | none {
+		let short: "hi"? = input
+		console.log(short)
+	} else {
+		console.log(input + "!")
+	}
+}
+formal("hello")
+formal("hi")
+formal(none)
+-- prints: hello o
+-- prints: hello!
+-- prints: hi
+-- prints: none
+
+function tagged = (input: Integer | String?) => when input is {
+	none => "absent"
+	Greeting as matched => greet(matched)
+	"other" => input + "!"
+	else => "unknown"
+}
+console.log(tagged(none), tagged("hi"), tagged("other"), tagged(3))
+-- prints: absent casual other! unknown
+
+function guarded = (flag: Boolean, x: Integer?, word: String?) => {
+	let valid = flag and word is not none and word is Greeting
+	if valid { console.log(greet(word)) }
+	if flag and x == 4 {
+		let four: 4 = x
+		console.log(four)
+	}
+}
+guarded(true, 4, "hi")
+guarded(true, none, none)
+guarded(false, 4, "hello")
+-- prints: casual
+-- prints: 4

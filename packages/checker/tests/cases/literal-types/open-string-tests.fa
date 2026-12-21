@@ -1,0 +1,64 @@
+type Greeting = "hello" | "hi"
+function greet = (text: Greeting) => console.log(text)
+function test = (text: String, maybe: String?, number: String | Integer) => {
+	if text != "hi" { } else { greet(text) }
+	if text is "hi" | "hello" { greet(text) }
+	if maybe == "hello" { greet(maybe) }
+	if number is Greeting { greet(number) }
+	if text is not Greeting { greet(text) } -- error: E-TYPE-1
+	greet(text) -- error: E-TYPE-1
+	let read = text is Greeting
+	if read { greet(text) }
+	mutable next = text
+	if next == "hello" {
+		greet(next)
+		next = "other"
+		greet(next) -- error: E-TYPE-1
+	}
+	let was = next is "hi"
+	next = "no"
+	if was { greet(next) } -- error: E-TYPE-1
+	if text is "hi" | "other" { greet(text) } -- error: E-TYPE-1
+}
+let hello = "hello"
+let bad: "hi" = hello -- error: E-TYPE-1
+let good: "hello" = hello
+let ordinary = [hello, "other"]
+console.log(ordinary, good)
+let second = hello
+let alias: "hello" = second
+function mixed = (x: String | Integer) => {
+	if x is "hi" | 1 { greet(x) } -- error: E-TYPE-1
+}
+function multiple = (input: String?) => {
+	if input == "hi" or input == "hello" { console.log(input + "!") }
+	if input is not none and input is Greeting { greet(input) }
+}
+function covered = (word: String) => when word is {
+	Greeting => "yes"
+	"hi" => "also" -- warning: W-WHEN-1
+	else => "no"
+}
+function afterFlag = (flag: Boolean, x: Integer?, word: String, maybe: String?) => {
+	if flag and x == 4 {
+		let four: 4 = x
+		console.log(four)
+	}
+	let matched = flag and word == "hello"
+	if matched { greet(word) }
+	if flag and maybe is Greeting { greet(maybe) }
+	if flag and word is in ["hi", "hello"] { greet(word) }
+	if flag or word != "hello" { return }
+	greet(word)
+}
+function skipped = (flag: Boolean, x: Integer?, word: String) => {
+	if flag or word is Greeting { greet(word) } -- error: E-TYPE-1
+	if flag or x == 4 {
+		let four: 4 = x -- error: E-OPT-1
+		console.log(four)
+	}
+	mutable next = word
+	let old = flag and next is Greeting
+	next = "other"
+	if old { greet(next) } -- error: E-TYPE-1
+}

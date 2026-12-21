@@ -566,6 +566,23 @@ impl<'tree> Checker<'tree> {
 		if alternatives.len() != 1 {
 			patterns.member = None;
 		}
+		if patterns
+			.matched
+			.iter()
+			.any(|(ty, _)| matches!(ty, Type::Literal(_)))
+			&& patterns
+				.matched
+				.iter()
+				.all(|(ty, _)| matches!(ty, Type::Literal(_) | Type::None))
+			&& self.types.accepts(patterns.subject_type, Type::String)
+			&& let Some(subject) = self.local_value(body, patterns.local, span)
+			&& let Some(condition) = self.string_test(
+				body,
+				&subject,
+				patterns.matched.iter().map(|(ty, _)| *ty).collect(),
+			) {
+			test.condition = Some(condition);
+		}
 		self.covered_positions(body, patterns, &mut test);
 		Some(test.at(span))
 	}
@@ -720,6 +737,15 @@ impl<'tree> Checker<'tree> {
 				patterns.matched.push((actual, Interval::of_type(actual)));
 				adds |= !item.is_empty();
 				item.remaining = Remaining::Empty;
+			} else if actual == Type::String {
+				for &ty in self.types.members(&expected) {
+					let Type::Literal(id) = ty else { continue };
+					let text = self.types.literal(id);
+					let literal = Value::new(ExpressionKind::String(text.to_owned()), ty, span);
+					adds |= !item.is_empty() && item.literal(&literal)?;
+					matching.push(ty);
+					patterns.matched.push((ty, Some(Interval::units(text))));
+				}
 			} else if let Type::Enumeration(id) = actual {
 				if let Some(wanted) = self.types.enumeration_id(expected)
 					&& wanted.same_declaration(id)
@@ -790,6 +816,13 @@ impl<'tree> Checker<'tree> {
 			}
 			let member = Value::integer(id.minimum.into(), alternative, span);
 			return self.compared(vec![subject, member], &[ComparisonOperator::Equal], span);
+		}
+		if let Type::Literal(id) = alternative
+			&& self.types.accepts(subject.value_type(), Type::String)
+		{
+			let kind = ExpressionKind::String(self.types.literal(id).to_owned());
+			let literal = Value::new(kind, Type::String, span);
+			return self.compared(vec![subject, literal], &[ComparisonOperator::Equal], span);
 		}
 		let Type::Union(union) = subject.value_type() else {
 			return Some(Value::boolean(subject.value_type() == alternative, span));

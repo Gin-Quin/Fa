@@ -791,9 +791,19 @@ pub fn initialize(
 	value: Value,
 	written: Option<Type>,
 ) -> (Statement, Effects) {
-	if let Some(state) = body.locals.get_mut(local.0 as usize)
-		&& state.kind == LocalKind::Let
+	if body
+		.local(local)
+		.is_some_and(|state| state.kind == LocalKind::Let)
 	{
+		let literal = match &value.expression.kind {
+			ExpressionKind::String(text) => Some(text.as_str().into()),
+			ExpressionKind::Local(source) => body
+				.local(*source)
+				.and_then(|state| state.literal_string.clone()),
+			_ => None,
+		};
+		let state = &mut body.locals[local.0 as usize];
+		state.literal_string = literal;
 		state.literal_float = value.literal_float();
 		state.discriminant = value.discriminant.clone();
 	}

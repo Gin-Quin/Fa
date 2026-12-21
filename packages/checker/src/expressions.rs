@@ -198,6 +198,17 @@ impl<'tree> Checker<'tree> {
 			value.expression.value_type = Type::Enumeration(self.types.whole_enumeration(id));
 		}
 		if let Wants::Type(expected) = wants.value() {
+			if value.value_type() == Type::String
+				&& let ExpressionKind::Local(local) = value.expression.kind
+				&& let Some(text) = body.local(local)?.literal_string.as_deref()
+				&& let Some(&literal) =
+					self.types.members(&expected).iter().find(
+						|ty| matches!(ty, Type::Literal(id) if self.types.literal(*id) == text),
+					) {
+				value.expression.value_type = literal;
+				value.interval = None;
+				value.origin = None;
+			}
 			value = self.tagged_literal(value, expected);
 			if self.types.alternative(expected, Kind::Object).is_some()
 				&& self

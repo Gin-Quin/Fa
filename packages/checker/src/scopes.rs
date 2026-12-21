@@ -30,6 +30,8 @@ pub struct LocalState<'tree> {
 	pub value_type: Option<Type>,
 	/// Only immutable bindings initialized with a floating-point literal.
 	pub literal_float: Option<f64>,
+	/// Exact contents of a string initialized from a literal or its immutable alias.
+	pub literal_string: Option<Box<str>>,
 	pub is_read: bool,
 	pub item_of: Option<LocalId>,
 	pub literal_tests: Vec<LiteralTest>,
@@ -243,6 +245,7 @@ impl<'tree> Body<'tree> {
 			kind,
 			value_type,
 			literal_float: None,
+			literal_string: None,
 			is_read: false,
 			item_of: None,
 			literal_tests: Vec::new(),
@@ -291,6 +294,23 @@ impl<'tree> Body<'tree> {
 		};
 		self.facts = going_on;
 		gather(leaving, other);
+	}
+
+	/// An operand skipped by short-circuit evaluation cannot change
+	/// what an existing value holds. Its payload can first have been
+	/// observed in the skipped part of the expression.
+	pub fn rejoin_tests(&mut self, ways: Option<Facts>) {
+		if let Some(mut ways) = ways {
+			for state in &self.locals {
+				if let Some(&(source, payload)) = state.integer_payload.as_deref() {
+					ways.include_payload(source, payload);
+				}
+				for test in &state.literal_tests {
+					ways.include_payload(test.source, test.position);
+				}
+			}
+			self.facts.join(ways);
+		}
 	}
 
 	/// The code after a construct: the facts of the point reached joined with the other ways out.

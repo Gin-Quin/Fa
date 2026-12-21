@@ -172,6 +172,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-ERR-3` | A checked operation or a call can fail and has no handler or propagation. The diagnostic names the possible errors. | Documented |
 | `E-ERR-4` | `try` that propagates an error that the function does not declare. | Documented |
 | `E-ERR-6` | A `try` in the left operand of a `catch`. | Parser for a direct `try`, checker otherwise |
+| `E-ERR-7` | An error is a direct alternative of a written or inferred return type. | Documented |
 | `E-ERR-10` | A declared error that never leaves the body, at the `throws`: the message names each one, or says that the function never fails. | Documented |
 | `E-IF-1` | An `if` used as a value without `else`. | Documented |
 | `E-IF-3` | A branch without a value where the other one has one. | Documented |
@@ -1421,7 +1422,7 @@ The documentation is [errors](../documentation/values/errors.md) (“Declaring e
 - **A default that calls a function of one expression with a written result** now needs its body for its errors, so a type whose default reaches that type again through such a body is a recursive type (`E-LEVEL-1`), as [section 5.18](#518-types-and-objects) decided for cycles of defaults.
 - **Clauses and predicates.** The condition language already refuses `try`, `catch` and `throw` (`E-CONTRACT-2`) and calls only predicates, so nothing in a clause can fail; the parser refuses `throws` on a predicate (“A predicate cannot declare effects”).
 
-**Errors as values.** An [error member](../documentation/values/errors.md#the-error-type) can be stored, returned and included in a value union. Only a failure path contributes to the errors a function must declare.
+**Errors as values.** An [error member](../documentation/values/errors.md#the-error-type) can be stored, passed as an argument and included in a value union. The [return rule](../conformance/level-1/errors/errors-belong-in-throws.fa) excludes errors from the direct alternatives of a successful result. `Checker::success_type` checks both written and inferred types, including aliases and optionals. A returned record can still describe a previous failure in one of its fields. Only a failure path contributes to the errors a function must declare.
 
 ### 5.26 Built-in members
 

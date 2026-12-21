@@ -102,6 +102,29 @@ impl<'tree> Checker<'tree> {
 		Some(Value::tag(id, data, span).thrown(span))
 	}
 
+	/// The successful result can carry a record of past errors, but an error itself
+	/// leaves through `throws`. Check the alternatives after resolving aliases.
+	pub fn success_type(&mut self, result: Type, span: SourceSpan) -> Option<Type> {
+		let error = self
+			.types
+			.members(&result)
+			.iter()
+			.copied()
+			.find(|&member| self.types.is_error(member));
+		if let Some(error) = error {
+			let name = self.type_name(error);
+			self.error(
+				codes::ERROR_IN_RESULT,
+				format!(
+					"`{name}` is an error. Remove it from the result and declare `throws {name}` to propagate it"
+				),
+				span,
+			);
+			return None;
+		}
+		Some(result)
+	}
+
 	/// The type written after `throws`: errors only.
 	pub fn declared_errors(&mut self, index: usize) -> Option<Type> {
 		let errors = self.written_type(index, false)?;

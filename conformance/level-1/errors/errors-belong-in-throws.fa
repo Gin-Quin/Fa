@@ -1,0 +1,4 @@
+type Problem = Errors { Missing }
+function search = (): Integer | Problem => 1 -- error: E-ERR-7
+function optional = (): Problem.Missing? => none -- error: E-ERR-7
+function inferred = (ok: Boolean) => if ok { 1 } else { Problem.Missing } -- error: E-ERR-7

@@ -78,6 +78,8 @@ pub const UNHANDLED_ERROR: &str = "E-ERR-3";
 pub const UNDECLARED_PROPAGATION: &str = "E-ERR-4";
 /// A `try` whose errors would be caught in the same function.
 pub const TRY_INSIDE_CATCH: &str = "E-ERR-6";
+/// An error is a direct alternative of a written or inferred result.
+pub const ERROR_IN_RESULT: &str = "E-ERR-7";
 /// A declared error that never leaves the body.
 pub const ERROR_NEVER_LEAVES: &str = "E-ERR-10";
 /// A type after `throws` that is not an error.

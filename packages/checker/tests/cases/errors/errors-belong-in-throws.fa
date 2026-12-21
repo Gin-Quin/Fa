@@ -1,0 +1,12 @@
+type Problem = Errors { Unavailable, Missing = { key: String } }
+type Answer = Integer | Problem.Unavailable
+function written = (): Answer => 0 -- error: E-ERR-7
+function optional = (): Problem.Missing? => none -- error: E-ERR-7
+function all = (cause: Error): Error => cause -- error: E-ERR-7
+function inferred = (cause: Problem) => cause -- error: E-ERR-7
+function mixed = (ok: Boolean) => if ok { 42 } else { Problem.Unavailable } -- error: E-ERR-7
+function builtin = () => IndexError { index = 1, length = 0 } -- error: E-ERR-7
+function recorded = (cause: Error): { cause: Error } => { { cause } }
+function lookup = (): Integer throws Problem.Unavailable => throw Problem.Unavailable
+let stored: Answer = Problem.Unavailable
+console.log(stored, recorded(Problem.Unavailable), lookup() catch error => 0)

@@ -234,7 +234,10 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let result_type = match signature.result_type {
-			Some(written) => Some(self.written_type(written, true)?),
+			Some(written) => {
+				let result = self.written_type(written, true)?;
+				Some(self.success_type(result, self.span(written))?)
+			}
 			None if is_predicate => Some(Type::Boolean),
 			None => None,
 		};
@@ -464,7 +467,8 @@ impl<'tree> Checker<'tree> {
 			}
 			(Some(block), ResultState::Pending) => self
 				.inferred(&body, block.value_type)
-				.and_then(|result| self.inferred_type(result, self.span(body_index))),
+				.and_then(|result| self.inferred_type(result, self.span(body_index)))
+				.and_then(|result| self.success_type(result, self.span(body_index))),
 		};
 		if result.is_some() {
 			self.report_unused(&body);

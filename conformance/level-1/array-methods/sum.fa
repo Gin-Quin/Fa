@@ -1,0 +1,35 @@
+type Digit = UInt8<max = 9>
+let digits: Array<Digit> = [8, 8, 9]
+let total: UInt8 = digits.sum()
+let bytes: Array<UInt8> = []
+let floats: Array<Float> = []
+let big: Array<BigInt> = []
+let rates: Array<Percentage> = []
+console.log([1, 2, 3].sum(), total, bytes.sum(), floats.sum(), big.sum(), rates.sum())
+-- prints: 6 25 0 0 0 0%
+let parts: Array<Percentage> = [25%, 12.5%, 50%]
+let doubles: Array<Float> = [16777216.0, 1.0, -16777216.0]
+let singles: Array<Float32> = [16777216.0, 1.0, -16777216.0]
+console.log(parts.sum(), doubles.sum(), singles.sum())
+-- prints: 87.5% 1 0
+let wide: Array<UInt128> = [340282366920938463463374607431768211454, 1]
+let signed: Array<Int64> = [-9007199254740993, -1]
+console.log(wide.sum(), signed.sum(), [340282366920938463463374607431768211456n, 1n].sum())
+-- prints: 340282366920938463463374607431768211455 -9007199254740994 340282366920938463463374607431768211457
+function make = (): Array<Integer> => {
+	console.log("read")
+	[2, 3, 5]
+}
+console.log(make().sum())
+-- prints: read
+-- prints: 10
+function tally = (values: Array<Integer>?): Integer => if values == none { 0 } else { values.sum() }
+console.log(tally(none), tally([3, 5]))
+-- prints: 0 8
+let inline: InlineArray<Integer, 4> = [1, 3, 5]
+console.log(inline.sum())
+-- prints: 9
+let digitsOnly: Array<1 | 3 | 5> = [1, 5, 3]
+let dual: Array<Int32 | Int64> = [3, Int64(9007199254740993)]
+console.log(digitsOnly.sum(), dual.sum())
+-- prints: 9 9007199254740996

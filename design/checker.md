@@ -124,6 +124,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | Code | Condition | Origin |
 | --- | --- | --- |
 | `CL001` | An inferred declaration or result leaves an array item type unknown (section 5.24). | Legacy |
+| `CL024` | `sum()` on an array with nonnumeric items. | Legacy |
 | `CL060` | The facts refute a bound of an array index. | Legacy |
 | `E-LEVEL-1` | A construct of a later level; the message names it and its level. This includes a name starting with `@` or `#`, a `self` parameter, a declaration that takes a name of the prelude, a name of the prelude of a later level, a name of the prelude used as a value (level 0 only calls `console.log` and `console.error`), and a top-level value used above its declaration or in a function. | Architecture rule 5 |
 | `E-LIMIT-1` | Code that nests deeper than `MAXIMUM_DEPTH` (rule 6): “This code nests deeper than 256 levels: split it into smaller parts”, followed, inside a chain of inferred results, by “or write the result type of `f`”. Expanding more than 256 defaults for one omitted field also reaches this limit. Reported once per file. | New |
@@ -1308,7 +1309,9 @@ The two endpoints use the index checks below. A start or exclusive end may also 
 
 An oversized literal or a push to a certainly full array gives `CL062`. A successful push establishes that the old length was below capacity. If the checker cannot prove room, it holds the [constructed item](../conformance/level-1/inline-arrays/construct-before-push.fa) before comparing the length with the capacity. The failure path throws `CapacityError.InlineFull` before changing the initialized prefix. `reserve` and `insert` are unavailable. All other item operations use the initialized prefix.
 
-**[Structural changes](../packages/checker/src/array_methods.rs).** A method takes a mutable place. The checker holds its indices before the arguments, including each successful bounds check. An insertion accepts the end position. Other indexed methods require an existing item. An argument that changes the receiving collection or an ancestor gives `EFF001`. The same path comparison protects each indexed write during evaluation of its value. Disjoint fields and distinct constant indices can still change.
+**[Array sums](../conformance/level-1/array-methods/sum.fa).** `sum()` reads the array once. It uses the [same loop](../packages/checker/src/array_methods.rs) as an array of converted records, with a private total instead of an output array. Zero and each addition have the item's base type. Each step therefore honors the build's overflow policy and the rounding of a `Float32`, even if the caller accepts a wider result. A typed empty array returns its zero. A bare `[].sum()` needs a declared array type (`CL001`). A union of integer ranges uses the base of its numeric hull. When that hull includes negative numbers and values beyond `Int128`, no fixed base covers it (`E-NUM-15`).
+
+**[Structural changes](../packages/checker/src/array_methods.rs).** A mutating method takes a writable place. The checker holds its indices before the arguments, including each successful bounds check. An insertion accepts the end position. Other indexed methods require an existing item. An argument that changes the receiving collection or an ancestor gives `EFF001`. The same path comparison protects each indexed write during evaluation of its value. Disjoint fields and distinct constant indices can still change.
 
 On success, `push` and `insert` add one to the length, `delete` and `take` subtract one, and `clear` resets it to zero. A `pop` of a possibly empty array returns an optional and keeps zero as a possible length. A failing check leaves the array untouched. The active engines read `capacity` as `length`, but a capacity gives no proof of an initialized item. On arrays and strings, `reserve` checks and evaluates a nonnegative argument once and preserves the length.
 
@@ -1403,6 +1406,7 @@ The documentation is [numbers](../documentation/values/numbers.md#constants) and
 | A string | `lastIndexOf(search)` | `Integer?` |
 | An array or string | `get(i)` | Optional item or optional string |
 | A string | `codeUnitAt(i)` | Integer from 0 to 65535 |
+| An array of numbers | `sum()` | The item's base type |
 | An array | `push`, `insert`, `delete`, `take`, `pop`, `clear` | `take` returns the item and `pop` an optional, the others return `Void` |
 | `Float`, `Float64`, `Float32` | `maxValue`, `infinity`, `nan`, `epsilon` (2^-52, and 2^-23 for `Float32`) | A float constant of that type |
 | A fixed integer type | `minValue`, `maxValue` and `Integer.jsMaxSafeInteger` on `Integer` | An integer with its exact interval |

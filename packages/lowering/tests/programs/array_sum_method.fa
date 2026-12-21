@@ -1,0 +1,3 @@
+type Digit = UInt8<max = 9>
+function sum = (values: Array<Digit>): UInt8 => values.sum()
+console.log(sum([]), sum([1, 2, 3]))

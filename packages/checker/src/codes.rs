@@ -9,6 +9,8 @@ pub const DEPTH_LIMIT: &str = "E-LIMIT-1";
 pub const EMPTY_ARRAY: &str = "CL001";
 /// A list literal already has the type of the array expected here.
 pub const NEEDLESS_FROM: &str = "WCL001";
+/// A sum requires numeric items.
+pub const NON_NUMERIC_SUM: &str = "CL024";
 /// An index proven outside its array.
 pub const ARRAY_INDEX_OUTSIDE: &str = "CL060";
 /// An inline array needs a constant capacity in the range of UInt32.

@@ -5,11 +5,10 @@
 use crate::array_methods::Change;
 use crate::check::Checker;
 use crate::checked::{
-	ArrayId, Block, Expression, ExpressionKind, Field, ObjectId, ObjectPart, Range, Statement,
-	Type, Types,
+	ArrayId, Block, Expression, ExpressionKind, Field, ObjectId, ObjectPart, Type, Types,
 };
 use crate::scopes::Body;
-use crate::values::{Effects, Value};
+use crate::values::Value;
 
 impl Types {
 	/// The common case is a plain structural store. Only a change of object
@@ -180,50 +179,19 @@ impl<'tree> Checker<'tree> {
 		let span = value.span();
 		let length = value.side();
 		let target = Type::Array(to);
-		let mut copy = self.held(body, value, span, |checker, body, local| {
-			let integer = Type::Integer(checker.integer());
-			let index = body.temporary(span, integer)?;
-			let output = body.temporary(span, target)?;
-			let empty = Value::new(ExpressionKind::Array(Vec::new()), target, span);
-			let source = Value::new(ExpressionKind::Local(local), Type::Array(from), span);
-			let start = Value::integer(0.into(), integer, span);
-			let end = checker.length(source.clone(), span);
-			let range = Range::Direct {
-				start: start.expression,
-				end: Some(Box::new(end.expression)),
-				inclusive: false,
-				span,
-			};
-			let read = ExpressionKind::Index {
-				array: Box::new(source.expression),
-				length: None,
-				index: Box::new(Value::new(ExpressionKind::Local(index), integer, span).expression),
-			};
-			let item = Value::new(read, checker.types.item_type(from), span);
-			let converted = checker.record_store(body, item, checker.types.item_type(to))?;
-			let result = Value::new(ExpressionKind::Local(output), target, span);
-			let push = Change::Push.call(vec![result.clone(), converted], Type::Void, span);
-			let block = Block {
-				statements: vec![
-					Statement::Declare {
-						local: output,
-						value: empty.expression,
-					},
-					Statement::For {
-						local: index,
-						code_point: None,
-						range: Box::new(range),
-						body: push.into_block().block,
-						body_completes: true,
-					},
-				],
-				result: Some(Box::new(result.expression)),
-			};
-			Some(
-				Value::new(ExpressionKind::Do(block), target, span)
-					.with(Some(length.interval), Effects::NONE),
-			)
-		})?;
+		let empty = Value::new(ExpressionKind::Array(Vec::new()), target, span);
+		let mut copy = self.fold_array(
+			body,
+			value,
+			from,
+			empty,
+			|checker, body, _, result, item| {
+				let converted = checker.record_store(body, item, checker.types.item_type(to))?;
+				let push = Change::Push.call(vec![result, converted], Type::Void, span);
+				Some(push.into_block().block)
+			},
+		)?;
+		copy.interval = Some(length.interval);
 		copy.origin = length.origin;
 		Some(copy)
 	}

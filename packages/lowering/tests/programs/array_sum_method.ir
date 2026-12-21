@@ -1,0 +1,26 @@
+file "array_sum_method.fa"
+entry %entry
+
+function sum(values: Array<Integer<0, 9>>): UInt8 {
+	local %0: UInt8 = 0
+	local %1: Int53 = 0
+	local %2: Int53 = length(values)
+	loop @0 {
+		local %3: Boolean = less(%1, %2)
+		local %4: Boolean = not(%3)
+		if %4 {
+			break @0
+		}
+		%0 = add(%0, values[%1]) or stop "UInt8" at 2:49
+		%1 = add(%1, 1)
+	}
+	return %0
+}
+
+function %entry(): Void {
+	local %0: Array<Integer<0, 9>> = array()
+	local %1: UInt8 = call sum(%0)
+	local %2: Array<Integer<0, 9>> = array(1, 2, 3)
+	local %3: UInt8 = call sum(%2)
+	call console.log(%1, %3)
+}

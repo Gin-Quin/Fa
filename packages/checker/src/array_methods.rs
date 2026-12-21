@@ -1,12 +1,12 @@
-//! Operations on a mutable collection. The receiver is a place, its indices
+//! Array methods. For a change, the receiver is a place, its indices
 //! are bound before the arguments, and the length changes only on success.
 
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	ArrayId, Block, Builtin, Callee, ComparisonOperator, ExpressionKind, Integer, LocalId,
-	Statement, Type,
+	ArithmeticOperator, ArrayId, Block, Builtin, Callee, ComparisonOperator, ExpressionKind,
+	Integer, LocalId, Range, Statement, Type,
 };
 use crate::codes;
 use crate::facts::{Bound, Proof, Side};
@@ -117,6 +117,121 @@ impl Change {
 }
 
 impl<'tree> Checker<'tree> {
+	/// Hold the source once and visit each initialized item in order.
+	/// Both a converted copy and a sum write only their private accumulator.
+	pub(super) fn fold_array(
+		&mut self,
+		body: &mut Body<'tree>,
+		value: Value,
+		from: ArrayId,
+		initial: Value,
+		step: impl FnOnce(&mut Self, &mut Body<'tree>, LocalId, Value, Value) -> Option<Block>,
+	) -> Option<Value> {
+		let span = initial.span();
+		let target = initial.value_type();
+		let effects = value.effects;
+		let mut folded = self.held(body, value, span, |checker, body, local| {
+			let integer = Type::Integer(checker.integer());
+			let index = body.temporary(span, integer)?;
+			let output = body.temporary(span, target)?;
+
+			let source = Value::new(ExpressionKind::Local(local), Type::Array(from), span);
+			let start = Value::integer(0.into(), integer, span);
+			let end = checker.length(source.clone(), span);
+			let range = Range::Direct {
+				start: start.expression,
+				end: Some(Box::new(end.expression)),
+				inclusive: false,
+				span,
+			};
+			let position = Value::new(ExpressionKind::Local(index), integer, span);
+			let item =
+				Value::array_read(source, None, position, checker.types.item_type(from), span);
+
+			let result = Value::new(ExpressionKind::Local(output), target, span);
+			let next = step(checker, body, output, result.clone(), item)?;
+			let block = Block {
+				statements: vec![
+					Statement::Declare {
+						local: output,
+						value: initial.expression,
+					},
+					Statement::For {
+						local: index,
+						code_point: None,
+						range: Box::new(range),
+						body: next,
+						body_completes: true,
+					},
+				],
+				result: Some(Box::new(result.expression)),
+			};
+			Some(Value::new(ExpressionKind::Do(block), target, span))
+		})?;
+		folded.effects = effects;
+		Some(folded)
+	}
+
+	/// Zero and each addition have the item's base type, independent
+	/// of the type expected at the call site.
+	pub fn array_sum(
+		&mut self,
+		body: &mut Body<'tree>,
+		array: Value,
+		id: ArrayId,
+		span: SourceSpan,
+	) -> Option<Value> {
+		self.inferred_type(array.value_type(), array.span())?;
+		let item = self.types.item_type(id);
+		let zero = match item {
+			Type::BigInt => Value::big_integer(Integer::ZERO, span),
+			Type::Percentage => self.percentage(
+				Value::integer(Integer::ZERO, Type::Integer(self.integer()), span),
+				span,
+			)?,
+			float if float.is_float() => Value::float(0.0, float, span),
+			_ if self.types.only_integers(item) => {
+				let number = self.types.integer_hull(item)?;
+				let base = number.base.whole(self.target);
+				if !Interval::of(base).contains(Interval::of(number)) {
+					self.error(codes::MIXED_INTEGER_TYPES,
+						"No fixed integer base can hold every item of this array. Convert the items to BigInt before summing them", span);
+					return None;
+				}
+				Value::integer(Integer::ZERO, Type::Integer(base), span)
+			}
+			_ => {
+				self.error(
+					codes::NON_NUMERIC_SUM,
+					format!(
+						"`sum` needs numeric items, but this array contains values of type `{}`",
+						self.type_name(item)
+					),
+					span,
+				);
+				return None;
+			}
+		};
+		self.fold_array(
+			body,
+			array,
+			id,
+			zero,
+			|checker, body, local, total, item| {
+				let wants = Wants::Type(total.value_type());
+				let value = checker.binary(body, ArithmeticOperator::Add, total, item, wants)?;
+				Some(Block {
+					statements: vec![Statement::Assign {
+						local,
+						path: Vec::new(),
+						value: value.expression,
+					}],
+					result: None,
+				})
+			},
+		)
+	}
+
 	pub fn change_array(
 		&mut self,
 		body: &mut Body<'tree>,

@@ -226,6 +226,10 @@ impl<'tree> Checker<'tree> {
 							span,
 						);
 					}
+					(Type::Array(id), "sum") => {
+						self.argument_count("sum", span, arguments, std::iter::empty())?;
+						return self.array_sum(body, value.as_ref().clone(), id, span);
+					}
 					(Type::Array(id), name @ ("includes" | "indexOf")) => {
 						self.argument_count(name, span, arguments, ["item"].into_iter())?;
 						return self.search_array(

@@ -1,0 +1,8 @@
+console.log(["a"].sum()) -- error: CL024
+console.log([true, false].sum()) -- error: CL024
+console.log([1, 2].sum(0)) -- error: FN025
+console.log([].sum()) -- error: CL001
+let optional: Array<Integer?> = [none, 3]
+console.log(optional.sum()) -- error: CL024
+type Extreme = Int128<max = -1> | UInt128<min = 340282366920938463463374607431768211450>
+function impossible = (numbers: Array<Extreme>) => numbers.sum() -- error: E-NUM-15

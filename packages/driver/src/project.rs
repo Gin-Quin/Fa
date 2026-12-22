@@ -6,7 +6,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use fa_codebase_parser::Codebase;
+use fa_codebase_parser::{Codebase, FileKind, Layout};
 
 use crate::{Compilation, InternalError, Target, finish};
 
@@ -21,6 +21,10 @@ impl Project {
 	pub fn standalone(path: &Path) -> io::Result<Self> {
 		let (codebase, entry) = Codebase::scan_standalone_with(path, mentioned_names)?;
 		let directory = path.parent().unwrap_or(Path::new(""));
+		Self::load(directory, codebase, entry)
+	}
+
+	pub(crate) fn load(directory: &Path, codebase: Codebase, entry: usize) -> io::Result<Self> {
 		let mut sources = Vec::with_capacity(codebase.files.len());
 		for file in &codebase.files {
 			let path = directory.join(&file.path);
@@ -42,7 +46,7 @@ impl Project {
 		overflow_checks: bool,
 	) -> Result<Compilation, InternalError> {
 		let (file, source) = &self.sources[self.entry];
-		if self.sources.len() == 1 {
+		if self.codebase.layout == Layout::Standalone && self.sources.len() == 1 {
 			return crate::compile_with_overflow_checks(source, file, target, overflow_checks);
 		}
 		let inputs: Vec<_> = self
@@ -53,7 +57,11 @@ impl Project {
 		let files = fa_parser::parse_files(&inputs);
 		let checked = (!files.tree.has_errors())
 			.then(|| fa_checker::check_modules(&files, &self.codebase, self.entry, target));
-		finish(files.tree, checked, file, overflow_checks)
+		let evaluating = matches!(
+			self.codebase.files[self.entry].kind,
+			FileKind::Configuration(_)
+		);
+		finish(files.tree, checked, file, overflow_checks, evaluating)
 	}
 }
 

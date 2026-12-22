@@ -1,7 +1,10 @@
 //! The driver of Fa: chains the stages of the compiler for one source file.
 //! `design/driver.md` specifies it.
 
+mod configuration;
 mod project;
+
+pub use configuration::Configuration;
 
 pub use project::Project;
 
@@ -57,7 +60,7 @@ pub fn compile_with_overflow_checks(
 ) -> Result<Compilation, InternalError> {
 	let tree = fa_parser::parse(source);
 	let checked = (!tree.has_errors()).then(|| fa_checker::check_file(&tree, target, file));
-	finish(tree, checked, file, overflow_checks)
+	finish(tree, checked, file, overflow_checks, false)
 }
 
 /// One path from a checked program to executable IR, for any number of sources.
@@ -66,6 +69,7 @@ fn finish(
 	checked: Option<fa_checker::Checked>,
 	file: &str,
 	overflow_checks: bool,
+	evaluating: bool,
 ) -> Result<Compilation, InternalError> {
 	let mut diagnostics = tree.diagnostics;
 	let mut program = None;
@@ -78,7 +82,7 @@ fn finish(
 				&tree.source_map,
 				overflow_checks,
 			);
-			validate(&lowered, file)?;
+			validate(&lowered, file, evaluating)?;
 			program = Some(lowered);
 		}
 	}
@@ -92,8 +96,13 @@ fn finish(
 }
 
 /// The lowering promises a valid program: a broken rule is its bug.
-fn validate(program: &fa_ir::Program, file: &str) -> Result<(), InternalError> {
-	let Err(errors) = fa_ir::validate(program) else {
+fn validate(program: &fa_ir::Program, file: &str, evaluating: bool) -> Result<(), InternalError> {
+	let validate = if evaluating {
+		fa_ir::validate_for_evaluation
+	} else {
+		fa_ir::validate
+	};
+	let Err(errors) = validate(program) else {
 		return Ok(());
 	};
 	let mut message = format!("the lowering of {file} gave an invalid program");

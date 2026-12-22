@@ -1,0 +1,9 @@
+type Issue<T> = Errors { Wrong = { value: T } }
+type Prior = Issue<Integer>
+type Result<T> = Union { Empty, Value = T }
+function show = (e: (Error - IndexError) | None): String => e?.toString() ?? "-"
+function display = (e: Error | Result<String>): String => e.toString()
+console.log(show(Issue.Wrong { value = "yes" }), show(none))
+console.log(show(Issue.Wrong { value = 2 }), display(Result.Empty))
+-- prints: Issue.Wrong { value = "yes" } -
+-- prints: Issue.Wrong { value = 2 } Result.Empty

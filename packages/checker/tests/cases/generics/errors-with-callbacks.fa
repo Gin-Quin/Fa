@@ -1,0 +1,5 @@
+type Issue<T> = Errors { Wrong = { value: T } }
+function equal = (left: Error, right: Error) => left == right -- error: E-CMP-1
+function size = (errors: Set<Error>) => errors.size -- error: CL020
+let problem = Issue.Wrong { value = (text: String) => text }
+console.log(problem.toString())

@@ -51,11 +51,6 @@ impl<'tree> Checker<'tree> {
 			});
 		}
 		self.types = types;
-		// A single declaration can be reached from several concrete calls,
-		// followed by a check under the same constraint.
-		self.diagnostics
-			.sort_by_key(|d| (d.span.start, d.span.end, d.code));
-		self.diagnostics.dedup();
 	}
 
 	fn validate_template(&mut self, template: Template<'tree>) -> Option<()> {

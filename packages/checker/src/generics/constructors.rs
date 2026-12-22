@@ -65,6 +65,9 @@ impl<'tree> Checker<'tree> {
 			_ => None,
 		};
 		let span = self.span(index);
+		// An expected Error can contain every specialization, including the
+		// one this payload will introduce. Infer from the payload in that case.
+		let expected = expected.filter(|&ty| !are_errors || !self.includes_error_family(ty));
 		let usage = Usage::Member(body, payload, input, expected);
 		let Instance::Type(owner) = self.application(template, arguments, span, usage)? else {
 			return None;

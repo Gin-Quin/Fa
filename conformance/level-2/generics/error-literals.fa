@@ -1,0 +1,6 @@
+type Issue<T> = Errors { Missing = "none", Wrong = { value: T } }
+function show = (e: Error) => e.toString()
+console.log(show("none"))
+console.log(show(Issue.Wrong { value = 2 }))
+-- prints: Issue.Missing("none")
+-- prints: Issue.Wrong { value = 2 }

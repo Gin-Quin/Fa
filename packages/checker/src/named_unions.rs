@@ -9,6 +9,7 @@ use crate::checked::{
 	Expression, ExpressionKind, IntegerType, LocalId, ObjectId, Payload, TaggedId, Type,
 };
 use crate::codes;
+use crate::errors::ErrorMember;
 use crate::scopes::{Body, ReturnRule};
 use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants};
@@ -24,6 +25,8 @@ impl Checker<'_> {
 	}
 
 	pub fn named_union(&mut self, name: Name, items: &[usize], are_errors: bool) -> Option<Type> {
+		let late = are_errors && self.error_types.all.is_some();
+		let mut shape = Vec::new();
 		let mut names = HashSet::new();
 		let mut members = Vec::with_capacity(items.len());
 		for &index in items {
@@ -88,6 +91,15 @@ impl Checker<'_> {
 				}
 				None => None,
 			};
+			if late {
+				shape.push(ErrorMember {
+					name: member,
+					literal: definition.filter(|_| matches!(payload, Some(Payload::Literal(_)))),
+					carries_function: payload
+						.as_ref()
+						.is_some_and(|data| self.contains_function(data.data())),
+				});
+			}
 			members.push((text.to_owned(), payload));
 		}
 		if members.is_empty() {
@@ -98,15 +110,19 @@ impl Checker<'_> {
 			);
 			return None;
 		}
-		Some(
-			self.types
-				.add_named_union(self.text(name), members, are_errors),
-		)
+		if late {
+			self.late_error(name, members, shape)
+		} else {
+			Some(
+				self.types
+					.add_named_union(self.text(name), members, are_errors),
+			)
+		}
 	}
 
 	/// Check a literal with the ordinary rules for this target. Its data keeps
 	/// the exact type for a branch that binds it.
-	fn member_literal(&mut self, index: usize) -> Option<Expression> {
+	pub(crate) fn member_literal(&mut self, index: usize) -> Option<Expression> {
 		let mut body = Body::new(ReturnRule::FieldDefault);
 		let mut literal = self.value(&mut body, index, Wants::Value)?.expression;
 		literal.value_type = match &literal.kind {

@@ -23,7 +23,7 @@ impl<'tree> Checker<'tree> {
 			return "no value".to_string();
 		}
 		let name = self.type_name(value_type);
-		let article = if name.starts_with(['I', 'A']) {
+		let article = if name.starts_with(['A', 'E', 'I', 'O']) {
 			"an"
 		} else {
 			"a"
@@ -35,7 +35,7 @@ impl<'tree> Checker<'tree> {
 		if let Some(name) = self.abstract_parameter(value_type) {
 			return self.text(name).to_owned();
 		}
-		if self.types.all_errors == Some(value_type) {
+		if self.error_types.all == Some(value_type) {
 			return "Error".to_owned();
 		}
 		match value_type {

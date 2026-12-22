@@ -1,0 +1,18 @@
+use { Issue } = errors
+function describe = (e: Error): String => when e is {
+	Issue<Integer>.Invalid as { value } => "number {value}"
+	else => e.toString()
+}
+function show = (msg: Error?) => msg?.toString() ?? "-"
+function category = (value: String | Error): String =>
+	if value is Error { "error {value}" } else { value }
+
+let explain: (Error) => String = describe
+console.log(explain(Issue.Invalid { value = 42 }))
+console.log(describe(errors.fail("Ada") catch error => error))
+console.log(show(errors.fail(false) catch error => error), show(none))
+console.log(category(errors.fail(5) catch error => error), category("name"))
+-- prints: number 42
+-- prints: Issue.Invalid { value = "Ada" }
+-- prints: Issue.Invalid { value = false } -
+-- prints: error Issue.Invalid { value = 5 } name

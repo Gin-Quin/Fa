@@ -171,21 +171,8 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn contains_function(&self, ty: Type) -> bool {
-		self.types.members(&ty).iter().any(|&item| match item {
-			Type::Function(_) => true,
-			Type::Table(id) => self.contains_function(self.types.table_item(id)),
-			Type::Array(id) => self.contains_function(self.types.item_type(id)),
-			Type::Object(id) => self
-				.types
-				.fields(id)
-				.iter()
-				.any(|field| self.contains_function(field.value_type)),
-			Type::Tagged(id) => self
-				.types
-				.tagged(id)
-				.data()
-				.is_some_and(|ty| self.contains_function(ty)),
-			_ => false,
+		self.types.contains_type([ty], |item| {
+			matches!(item, Type::Function(_)) || self.error_types.carries_function(item)
 		})
 	}
 

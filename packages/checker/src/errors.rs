@@ -23,11 +23,101 @@ const BUILTINS: &[(&str, &[&str])] = &[
 	("Cancelled", &[]),
 ];
 
+/// Only declarations encountered after the first use of `Error` need
+/// reservations. The same template can supply several distinct tag groups.
+#[derive(PartialEq, Eq)]
+pub(crate) struct ErrorShape {
+	name: Name,
+	members: Vec<ErrorMember>,
+}
+
+/// The decisions a use of Error can need before the data of a specialized
+/// member is known. A literal is read in the current type table on each pass.
+#[derive(PartialEq, Eq)]
+pub(crate) struct ErrorMember {
+	pub name: Name,
+	pub literal: Option<usize>,
+	pub carries_function: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct ErrorTypes {
+	pub all: Option<Type>,
+	builtins: [Option<TaggedId>; BUILTINS.len()],
+	with_functions: Vec<Type>,
+	expected: Vec<ErrorShape>,
+	pub found: Vec<ErrorShape>,
+	reserved: Vec<Type>,
+	remainders: Vec<Type>,
+}
+
+impl ErrorTypes {
+	pub fn new(expected: Vec<ErrorShape>) -> Self {
+		Self {
+			expected,
+			..Self::default()
+		}
+	}
+
+	pub fn carries_function(&self, ty: Type) -> bool {
+		self.with_functions.contains(&ty)
+	}
+
+	pub fn complete(&self) -> bool {
+		self.expected == self.found
+	}
+}
+
 impl<'tree> Checker<'tree> {
+	/// Removing specific errors still leaves room for new specializations.
+	/// The remaining type may itself appear inside another union or optional.
+	pub fn includes_error_family(&self, ty: Type) -> bool {
+		self.error_types
+			.all
+			.into_iter()
+			.chain(self.error_types.remainders.iter().copied())
+			.any(|errors| self.types.accepts(ty, errors))
+	}
+
+	pub fn record_error_difference(&mut self, left: Type, right: Type, remaining: Type) {
+		if remaining != Type::Never
+			&& self.includes_error_family(left)
+			&& !self.includes_error_family(right)
+			&& !self.error_types.remainders.contains(&remaining)
+		{
+			self.error_types.remainders.push(remaining);
+		}
+	}
+
+	pub(crate) fn late_error(
+		&mut self,
+		name: Name,
+		members: Vec<(String, Option<Payload>)>,
+		shape: Vec<ErrorMember>,
+	) -> Option<Type> {
+		let shape = ErrorShape {
+			name,
+			members: shape,
+		};
+		let position = self.error_types.found.len();
+		let reserved = self.error_types.expected.get(position) == Some(&shape);
+		self.error_types.found.push(shape);
+		if reserved {
+			let union = self.error_types.reserved[position];
+			if !self.types.define_error(union, members) {
+				self.later(crate::syntax::later("a recursive type", 3), name.span());
+				return None;
+			}
+			return Some(union);
+		}
+		Some(self.types.add_named_union(self.text(name), members, true))
+	}
+
 	/// The prelude uses the same nominal alternatives and ordinary object data as `Errors`.
 	pub fn builtin_error(&mut self, name: &str) -> Option<TaggedId> {
-		let (_, names) = BUILTINS.iter().find(|(builtin, _)| *builtin == name)?;
-		if let Some(id) = self.types.builtin_error(name) {
+		let position = BUILTINS.iter().position(|(builtin, _)| *builtin == name)?;
+		let (_, names) = BUILTINS[position];
+		if let Some(id) = self.error_types.builtins[position] {
 			return Some(id);
 		}
 		let data = if names.is_empty() {
@@ -56,25 +146,55 @@ impl<'tree> Checker<'tree> {
 		else {
 			unreachable!("one error member")
 		};
+		self.error_types.builtins[position] = Some(id);
 		Some(id)
+	}
+
+	fn reserve_error(&mut self, position: usize) -> Option<Type> {
+		let shape = &self.error_types.expected[position];
+		let name = self.text(shape.name);
+		let mut members = Vec::with_capacity(shape.members.len());
+		for index in 0..shape.members.len() {
+			let member = &self.error_types.expected[position].members[index];
+			let key = self.text(member.name).to_owned();
+			let data = match member.literal {
+				Some(node) => Some(Payload::Literal(Box::new(self.member_literal(node)?))),
+				None => None,
+			};
+			members.push((key, data));
+		}
+		let union = self.types.add_named_union(name, members, true);
+		let shape = &self.error_types.expected[position];
+		for (&tag, member) in self.types.members(&union).iter().zip(&shape.members) {
+			if member.carries_function {
+				self.error_types.with_functions.push(tag);
+			}
+		}
+		self.error_types.reserved.push(union);
+		Some(union)
 	}
 
 	/// In a single compilation unit `Error` is the union of all its error members.
 	pub fn error_type(&mut self, span: SourceSpan) -> Option<Type> {
-		if let Some(errors) = self.types.all_errors {
+		if let Some(errors) = self.error_types.all {
 			return Some(errors);
 		}
 		let mut errors = Vec::new();
 		for &(name, _) in BUILTINS {
 			errors.push(Type::Tagged(self.builtin_error(name)?));
 		}
-		for position in 0..self.declared_types.len() {
+		let mut position = 0;
+		while position < self.declared_types.len() {
 			if self.declared_errors_at(position) {
 				errors.push(self.resolved(position, span)?);
 			}
+			position += 1;
+		}
+		for position in 0..self.error_types.expected.len() {
+			errors.push(self.reserve_error(position)?);
 		}
 		let errors = self.types.union(errors);
-		self.types.all_errors = Some(errors);
+		self.error_types.all = Some(errors);
 		Some(errors)
 	}
 

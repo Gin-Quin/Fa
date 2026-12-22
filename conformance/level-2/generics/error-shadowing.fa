@@ -1,0 +1,4 @@
+type IndexError = Errors { Other } -- warning: W-DECL-1
+function get = (i: Integer) => ["a"][i] catch e => e.toString()
+console.log(get(1), IndexError.Other)
+-- prints: IndexError { index = 1, length = 1 } IndexError.Other

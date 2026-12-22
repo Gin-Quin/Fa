@@ -1,0 +1,4 @@
+type Deferred<T> = Errors { Later = (T) => T }
+function same = (left: Error, right: Error) => left == right
+console.log(same(DivisionByZero, DivisionByZero))
+-- prints: true

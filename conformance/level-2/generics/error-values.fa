@@ -1,0 +1,15 @@
+type Problem<T> = Errors { Wrong = { value: T } }
+function show = (e: Error) => e.toString()
+function relay = <T>(value: T) => show(Problem.Wrong { value })
+function read = (e: Problem<Integer>) => show(e)
+function local = (): String => {
+	type Failure = Errors { Invalid }
+	show(Failure.Invalid)
+}
+function known = (e: Error): String =>
+	if e is DivisionByZero { "zero" } else { e.toString() }
+
+console.log(read(Problem.Wrong { value = 7 }), relay("abc"))
+-- prints: Problem.Wrong { value = 7 } Problem.Wrong { value = "abc" }
+console.log(local(), known(Problem.Wrong { value = true }), known(DivisionByZero))
+-- prints: Failure.Invalid Problem.Wrong { value = true } zero

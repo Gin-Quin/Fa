@@ -4,6 +4,8 @@
 //! the same thing has one shape. The lowering reads this tree and never the syntax tree, so the
 //! meaning of the syntax is decided in this crate and nowhere else.
 
+use std::collections::HashSet;
+
 pub use ethnum::I256 as Integer;
 use fa_parser::SourceSpan;
 
@@ -256,6 +258,16 @@ pub(crate) enum Payload {
 	Literal(Box<Expression>),
 }
 
+impl Payload {
+	pub(crate) fn data(&self) -> Type {
+		match self {
+			Self::Record(id) => Type::Object(*id),
+			Self::Typed(data) => *data,
+			Self::Literal(literal) => literal.value_type,
+		}
+	}
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tagged {
 	pub union: Type,
@@ -270,11 +282,7 @@ pub struct Tagged {
 
 impl Tagged {
 	pub fn data(&self) -> Option<Type> {
-		match self.payload.as_ref()? {
-			Payload::Record(id) => Some(Type::Object(*id)),
-			Payload::Typed(data) => Some(*data),
-			Payload::Literal(literal) => Some(literal.value_type),
-		}
+		self.payload.as_ref().map(Payload::data)
 	}
 
 	pub fn literal(&self) -> Option<&Expression> {
@@ -440,7 +448,6 @@ pub struct Types {
 	enumeration_subsets: Vec<Vec<Integer>>,
 	flags: Vec<Vec<String>>,
 	tagged: Vec<Tagged>,
-	pub(crate) all_errors: Option<Type>,
 	literals: Vec<String>,
 	unions: Vec<Vec<Type>>,
 	objects: Vec<(ObjectOrigin, Vec<Field>)>,
@@ -717,18 +724,63 @@ impl Types {
 		union
 	}
 
-	pub(crate) fn builtin_error(&self, name: &str) -> Option<TaggedId> {
-		self.tagged
+	/// Fill the reserved tags in declaration order. Their positions in
+	/// existing unions and facts are already fixed.
+	pub(crate) fn define_error(
+		&mut self,
+		union: Type,
+		members: Vec<(String, Option<Payload>)>,
+	) -> bool {
+		let tags = self.members(&union).to_vec();
+		let data = members
 			.iter()
-			.position(|member| {
-				member.is_error
-					&& if member.union_name.is_empty() {
-						member.name == name
-					} else {
-						member.union_name == name
-					}
-			})
-			.map(|position| TaggedId(position as u32))
+			.filter_map(|(_, data)| data.as_ref().map(Payload::data));
+		if self.contains_type(data, |ty| tags.contains(&ty)) {
+			return false;
+		}
+		for (tag, (name, payload)) in tags.into_iter().zip(members) {
+			let Type::Tagged(id) = tag else {
+				unreachable!("reserved error member")
+			};
+			let item = &mut self.tagged[id.0 as usize];
+			debug_assert_eq!(item.name, name);
+			item.payload = payload;
+		}
+		true
+	}
+
+	/// Follow the data a type can hold. A named member contributes its data,
+	/// never the other members of its declaration.
+	pub(crate) fn contains_type(
+		&self,
+		roots: impl IntoIterator<Item = Type>,
+		matches: impl Fn(Type) -> bool,
+	) -> bool {
+		let mut pending = roots.into_iter().collect::<Vec<_>>();
+		let mut seen = HashSet::new();
+		while let Some(ty) = pending.pop() {
+			if !seen.insert(ty) {
+				continue;
+			}
+			if matches(ty) {
+				return true;
+			}
+			match ty {
+				Type::Object(id) => {
+					pending.extend(self.fields(id).iter().map(|field| field.value_type))
+				}
+				Type::Array(_) | Type::Table(_) => pending.extend(self.collection_item(ty)),
+				Type::Function(id) => {
+					let signature = self.function(id);
+					pending.extend(&signature.parameters);
+					pending.extend([signature.result, signature.errors]);
+				}
+				Type::Union(id) => pending.extend(self.alternatives(id)),
+				Type::Tagged(id) => pending.extend(self.tagged(id).data()),
+				_ => {}
+			}
+		}
+		false
 	}
 
 	pub fn tagged(&self, id: TaggedId) -> &Tagged {

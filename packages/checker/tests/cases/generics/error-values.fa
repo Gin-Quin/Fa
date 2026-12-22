@@ -1,0 +1,6 @@
+function display = (e: Error) => e.toString()
+type Problem<T> = Errors { Missing, Rejected = { item: T } }
+type Data<T> = Union { Missing, Rejected = { item: T } }
+function report = <T>(item: T) => display(Problem.Rejected { item })
+display(Data.Rejected { item = 2 }) -- error: E-TYPE-1
+let bad: Problem<Integer> = Problem.Rejected { item = "name" } -- error: E-TYPE-1

@@ -82,7 +82,9 @@ impl Checker<'_> {
 		if let Some(missing) = matched.iter().position(|&found| !found) {
 			return self.missing_alternative(&self.type_name(removed[missing]), left, span);
 		}
-		Some(self.types.union(kept))
+		let remaining = self.types.union(kept);
+		self.record_error_difference(left, right, remaining);
+		Some(remaining)
 	}
 
 	fn missing_alternative(&mut self, member: &str, left: Type, span: SourceSpan) -> Option<Type> {

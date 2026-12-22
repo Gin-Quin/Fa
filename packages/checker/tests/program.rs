@@ -952,3 +952,35 @@ fn the_implicit_arguments_are_an_array_of_strings() {
 		Some(Type::String)
 	);
 }
+
+#[test]
+fn error_keeps_only_the_concrete_members_used_in_the_program() {
+	let source = "
+        type Issue<T> = Errors { Wrong = { value: T } }
+        function show = (e: Error) => e.toString()
+        function relay = <T>(value: T) => show(Issue.Wrong { value })
+    ";
+	for (calls, count) in [("", 0), ("relay(2)\nrelay(\"x\")", 2)] {
+		let checked = program(&format!("{source}\n{calls}"));
+		let show = checked.functions.iter().find(|f| f.name == "show").unwrap();
+		let Type::Union(errors) = show.body.locals[0].value_type else {
+			panic!("Error must cover all error members")
+		};
+		let problems = checked.types.alternatives(errors).iter().filter(
+			|ty| matches!(ty, Type::Tagged(id) if checked.types.tagged(*id).union_name == "Issue"),
+		);
+		assert_eq!(problems.count(), count);
+	}
+}
+
+#[test]
+fn an_error_context_rejects_an_ordinary_value_by_name() {
+	let source = "let invalid: Error = 1";
+	let tree = fa_parser::parse(source);
+	let checked = check(&tree, Target::JavaScript);
+	let diagnostic = checked.diagnostics.iter().find(|d| d.is_error()).unwrap();
+	assert_eq!(
+		diagnostic.message,
+		"Expected an `Error` here, but this is an `Integer`"
+	);
+}

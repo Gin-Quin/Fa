@@ -13,6 +13,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::constants::ConstantError;
+use crate::errors::ErrorTypes;
 use crate::functions::FunctionEntry;
 use crate::intervals::Interval;
 use crate::modules::Modules;
@@ -29,6 +30,7 @@ pub struct Checker<'tree> {
 	pub generics: crate::generics::Generics<'tree>,
 	/// The definitions of compound and nominal types.
 	pub types: Types,
+	pub error_types: ErrorTypes,
 	/// The types declared at the top level of the file.
 	pub declared_types: Vec<DeclaredType>,
 	pub diagnostics: Vec<Diagnostic>,
@@ -122,8 +124,7 @@ pub fn is_test_file(file: &str) -> bool {
 
 /// Only test files admit tests and forbid top-level statements.
 pub fn check_file(tree: &TypedSyntaxTree, target: Target, file: &str) -> Checked {
-	let modules = Modules::single(file);
-	check_sources(tree, modules, &[tree.root], 0, target)
+	check_sources(tree, || Modules::single(file), &[tree.root], 0, target)
 }
 
 /// Check independently parsed files in the order of the codebase.
@@ -148,8 +149,13 @@ pub fn check_loaded_modules(
 	target: Target,
 ) -> Result<Checked, Vec<usize>> {
 	let requested = vec![Cell::new(false); codebase.files.len()];
-	let modules = Modules::project(codebase, loaded, &requested);
-	let checked = check_sources(&files.tree, modules, &files.roots, entry, target);
+	let checked = check_sources(
+		&files.tree,
+		|| Modules::project(codebase, loaded, &requested),
+		&files.roots,
+		entry,
+		target,
+	);
 	let pending: Vec<_> = requested
 		.into_iter()
 		.enumerate()
@@ -164,51 +170,99 @@ pub fn check_loaded_modules(
 
 fn check_sources<'tree>(
 	tree: &'tree TypedSyntaxTree,
-	modules: Modules<'tree>,
+	modules: impl Fn() -> Modules<'tree>,
 	roots: &[usize],
 	entry: usize,
 	target: Target,
 ) -> Checked {
-	let mut checker = Checker {
-		tree,
-		modules,
-		target,
-		types: Types::default(),
-		generics: Default::default(),
-		declared_types: Vec::new(),
-		diagnostics: Vec::new(),
-		functions: Vec::new(),
-		method_owner: None,
-		generated_count: 0,
-		type_scope: None,
-		top_level_values: Vec::new(),
-		reflected_locals: Vec::new(),
-		globals: Default::default(),
-		field_defaults: Vec::new(),
-		depth: 0,
-		depth_errors: 0,
-		loops: LoopPass::default(),
-		caller: None,
-		inferring: None,
-	};
-	checker.declare_modules(roots, entry);
-	if checker.diagnostics.iter().any(Diagnostic::is_error) && roots.len() > 1 {
-		return checker.finish(None, vec![]);
+	// Alternative positions are part of the proof of a match. If specialization
+	// added members to Error, check again with their positions reserved up front.
+	let mut expected = Vec::new();
+	let mut executable = None;
+	for _ in 0..MAXIMUM_DEPTH {
+		let mut checker = Checker::new(tree, modules(), target, ErrorTypes::new(expected));
+		let (body, tests) = checker.check_entries(roots, entry);
+		if executable.is_none() && !checker.error_types.complete() {
+			expected = checker.error_types.found;
+			continue;
+		}
+		let candidate = checker.finish(body, tests);
+		if checker.error_types.complete() {
+			return checker.validated(executable.unwrap_or(candidate));
+		}
+		// Symbolic instances used to validate unused generic declarations
+		// can need further error members. Preserve the concrete program and
+		// its diagnostics. Only declaration diagnostics survive the replay.
+		executable.get_or_insert(candidate);
+		expected = checker.error_types.found;
 	}
-	checker.check_declarations(0, 0);
-	let statements = syntax::module(tree, roots[entry]);
-	checker.check_initializers(statements);
-	let mut tests = Vec::new();
-	let entry = if checker.modules.is_test() {
-		crate::testing::check(&mut checker, statements, &mut tests)
-	} else {
-		statements::top_level(&mut checker, statements, roots[entry])
-	};
-	checker.finish_functions();
-	checker.finish(entry, tests)
+	Checked {
+		program: None,
+		diagnostics: vec![
+			Diagnostic::error(
+				"Too many dependent error specializations",
+				syntax::span(tree, roots[entry]),
+			)
+			.with_code(codes::DEPTH_LIMIT),
+		],
+	}
 }
 
 impl<'tree> Checker<'tree> {
+	fn new(
+		tree: &'tree TypedSyntaxTree,
+		modules: Modules<'tree>,
+		target: Target,
+		error_types: ErrorTypes,
+	) -> Self {
+		Self {
+			tree,
+			modules,
+			target,
+			types: Types::default(),
+			error_types,
+			generics: Default::default(),
+			declared_types: Vec::new(),
+			diagnostics: Vec::new(),
+			functions: Vec::new(),
+			method_owner: None,
+			generated_count: 0,
+			type_scope: None,
+			top_level_values: Vec::new(),
+			reflected_locals: Vec::new(),
+			globals: Default::default(),
+			field_defaults: Vec::new(),
+			depth: 0,
+			depth_errors: 0,
+			loops: LoopPass::default(),
+			caller: None,
+			inferring: None,
+		}
+	}
+
+	fn check_entries(
+		&mut self,
+		roots: &[usize],
+		entry: usize,
+	) -> (Option<CheckedBody>, Vec<crate::checked::Test>) {
+		let tree = self.tree;
+		self.declare_modules(roots, entry);
+		if self.diagnostics.iter().any(Diagnostic::is_error) && roots.len() > 1 {
+			return (None, vec![]);
+		}
+		self.check_declarations(0, 0);
+		let statements = syntax::module(tree, roots[entry]);
+		self.check_initializers(statements);
+		let mut tests = Vec::new();
+		let entry = if self.modules.is_test() {
+			crate::testing::check(self, statements, &mut tests)
+		} else {
+			statements::top_level(self, statements, roots[entry])
+		};
+		self.finish_functions();
+		(entry, tests)
+	}
+
 	pub fn text(&self, name: Name) -> &'tree str {
 		self.modules.name(self.tree, name)
 	}
@@ -997,7 +1051,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn finish(
-		mut self,
+		&mut self,
 		mut entry: Option<CheckedBody>,
 		mut tests: Vec<crate::checked::Test>,
 	) -> Checked {
@@ -1009,15 +1063,12 @@ impl<'tree> Checker<'tree> {
 		if let (Some(entry), Some(functions)) = (&mut entry, &mut functions) {
 			self.startup(functions, entry, &mut tests);
 		}
+		let diagnostics = std::mem::take(&mut self.diagnostics);
 		self.check_generic_bodies();
-		let mut diagnostics = std::mem::take(&mut self.diagnostics);
-		diagnostics.retain(|diagnostic| !self.parser_reported(diagnostic.span));
-		diagnostics.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
-		let has_errors = self.tree.has_errors() || diagnostics.iter().any(Diagnostic::is_error);
-		let program = match (has_errors, functions, entry) {
-			(false, Some(functions), Some(entry)) => Some(Program {
+		let program = match (functions, entry) {
+			(Some(functions), Some(entry)) => Some(Program {
 				target: self.target,
-				types: self.types,
+				types: std::mem::take(&mut self.types),
 				functions,
 				entry,
 				tests,
@@ -1028,6 +1079,20 @@ impl<'tree> Checker<'tree> {
 			program,
 			diagnostics,
 		}
+	}
+
+	fn validated(mut self, mut result: Checked) -> Checked {
+		let diagnostics = &mut result.diagnostics;
+		// A declaration can be reached from several concrete calls, followed
+		// by a check under the same constraint.
+		diagnostics.append(&mut self.diagnostics);
+		diagnostics.retain(|d| !self.parser_reported(d.span));
+		diagnostics.sort_by_key(|d| (d.span.start, d.span.end, d.code));
+		diagnostics.dedup();
+		if self.tree.has_errors() || diagnostics.iter().any(Diagnostic::is_error) {
+			result.program = None;
+		}
+		result
 	}
 }
 

@@ -20,8 +20,13 @@ console.log(oneLeft(4), oneLeft(6))
 -- prints: 3
 -- prints: 1
 -- prints: 8 10
-function atLeast = (n: Integer, floor: Integer): Integer where n >= floor ensures result >= floor => n
+function atLeast = (n: Integer, floor: Integer): Integer
+	where n >= floor
+	ensures result >= floor
+=> n
 function positive = atLeast with (floor = 1)
-function needsOne = (n: Integer): Integer where n >= 1 => n
+function needsOne = (n: Integer): Integer
+	where n >= 1
+=> n
 console.log(needsOne(positive(3)))
 -- prints: 3

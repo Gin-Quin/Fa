@@ -15,7 +15,10 @@ console.log(nested(1)(2)(4), two((x) => x + 1), closure(8)())
 -- prints: 7 8 8
 
 type Step = (n: Integer) => Integer where n >= 0 ensures result >= n
-function withContract = (step: Step, value: Integer): Integer where value >= 0 ensures result >= value => step(value)
+function withContract = (step: Step, value: Integer): Integer
+	where value >= 0
+	ensures result >= value
+=> step(value)
 console.log(withContract((item) => item, 9))
 -- prints: 9
 

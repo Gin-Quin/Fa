@@ -1,6 +1,6 @@
 mutable numbers: Set<Integer> = [1, 2]
 let initial = numbers
-console.log(numbers.add(2), numbers.add(3), numbers.size, initial.size) -- prints: false true 3 2
+console.log(numbers.add(2), numbers.add(3), numbers.size, initial.size)             -- prints: false true 3 2
 console.log(numbers.delete(2), numbers.delete(2), numbers.take(1), numbers.take(1)) -- prints: true false 1 none
 numbers.clear()
 console.log(numbers.isEmpty(), initial.includes(1)) -- prints: true true
@@ -10,7 +10,12 @@ inventory["apples"] = 4
 inventory["oranges"] = 2
 let before = inventory
 console.log(inventory.get("apples") ?? 0, inventory.get("cherries"), inventory.size) -- prints: 4 none 2
-console.log(inventory.delete("apples"), inventory.delete("missing"), inventory.take("oranges"), inventory.size) -- prints: true false 2 0
+console.log(
+	inventory.delete("apples")
+	inventory.delete("missing")
+	inventory.take("oranges")
+	inventory.size
+) -- prints: true false 2 0
 inventory["pears"] = 3
 inventory.clear()
 console.log(inventory.isEmpty(), before.get("apples"), before.size) -- prints: true 4 2

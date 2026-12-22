@@ -5,12 +5,23 @@ function isEven = (value: Integer): Boolean => value %% 2 == 0
 let values = [3, 1, 4, 1, 5]
 console.log(values.map(double), values.map(label), values.filter(isEven))
 -- prints: [6, 2, 8, 2, 10] ["0:3", "1:1", "2:4", "3:1", "4:5"] [4]
-console.log(values.map((value, index) => value * index), values.find(isEven), values.some(isEven), values.every(isEven))
+console.log(
+	values.map((value, index) => value * index)
+	values.find(isEven)
+	values.some(isEven)
+	values.every(isEven)
+)
 -- prints: [0, 1, 8, 3, 20] 4 true false
-console.log(values.reduce((total, value, index) => total + value * index, 0), values.reduce((a, b) => a + b, 0))
+console.log(
+	values.reduce((total, value, index) => total + value * index, 0)
+	values.reduce((a, b) => a + b, 0)
+)
 -- prints: 32 14
 
-function nonnegative = (n: Integer): Integer where n >= 0 ensures result >= 0 => n
+function nonnegative = (n: Integer): Integer
+	where n >= 0
+	ensures result >= 0
+=> n
 let naturals: Array<Integer<min = 0>> = [0, 5]
 let saved = nonnegative
 console.log(naturals.map(saved))
@@ -31,5 +42,10 @@ function scale = (numbers: Array<Integer>, factor: Integer) => numbers.map((n) =
 console.log(scale(values, 3).filter((n) => n < 10).reduce((total, n) => total + n, 2))
 -- prints: 17
 let empty: Array<Integer> = []
-console.log(empty.every(check), empty.some(check), empty.find(check), empty.reduce((a, b) => a + b, 7))
+console.log(
+	empty.every(check)
+	empty.some(check)
+	empty.find(check)
+	empty.reduce((a, b) => a + b, 7)
+)
 -- prints: true false none 7

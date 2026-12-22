@@ -14,7 +14,7 @@ function run = (read: Boolean) => attempt(read) catch error => when error is {
 	Reader.Error.Empty => 1
 	Writer.Error.Empty => 2
 }
-console.log(run(true), run(false)) -- prints: 1 2
+console.log(run(true), run(false))                  -- prints: 1 2
 console.log(Reader.Error.Empty, Writer.Error.Empty) -- prints: Error.Empty Error.Empty
 type Entry<Item> = Union { Present = Item, Missing }
 type NumberEntry = Entry<Integer>

@@ -1,14 +1,14 @@
 let names: GrowingMap<Integer, String> = [(1, "Ada"), (2, "Bo")]
 let labels: Map<Integer, String> = names.map((id, name) => "{id} {name}")
 let selected: Map<Integer, String> = names.filter((id, name) => id == 1 and name == "Ada")
-console.log(labels.get(2), selected.size, selected.get(1)) -- prints: 2 Bo 1 Ada
-console.log(names.find((id) => id == 2), names.find(() => false)) -- prints: (2, "Bo") none
-console.log(names.reduce((n, id, name) => n + id + name.length, 1)) -- prints: 9
+console.log(labels.get(2), selected.size, selected.get(1))                            -- prints: 2 Bo 1 Ada
+console.log(names.find((id) => id == 2), names.find(() => false))                     -- prints: (2, "Bo") none
+console.log(names.reduce((n, id, name) => n + id + name.length, 1))                   -- prints: 9
 console.log(names.some((id) => id == 1), names.every((_id, name) => name.length > 1)) -- prints: true true
 let numbers: GrowingSet<Integer> = [2, 2, 3]
 let mapped: Array<Integer> = numbers.map((_n) => 0)
 let odd: Set<Integer> = numbers.filter((n) => n %% 2 == 1)
-console.log(mapped, odd.size, odd.find((n) => n > 2)) -- prints: [0, 0] 1 3
+console.log(mapped, odd.size, odd.find((n) => n > 2))                  -- prints: [0, 0] 1 3
 console.log(numbers.reduce((a, n) => a * n, 2), odd.some(() => false)) -- prints: 12 false
 function visit = (n: Integer): Boolean => {
 	console.log("visit", n)

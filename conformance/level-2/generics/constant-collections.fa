@@ -1,6 +1,8 @@
 type User = { name: String, email: String, password: String }
-function select = <Entity, keys: Keys<Entity>>(entity: Entity): Pick<Entity, keys> => pick(entity, keys)
-function hide = <Entity, keys: Keys<Entity>>(entity: Entity): Omit<Entity, keys> => omit(entity, keys)
+function select = <Entity, keys: Keys<Entity>>(entity: Entity): Pick<Entity, keys> =>
+	pick(entity, keys)
+function hide = <Entity, keys: Keys<Entity>>(entity: Entity): Omit<Entity, keys> =>
+	omit(entity, keys)
 let user = User { name = "Ada", email = "ada@example.com", password = "secret" }
 let published = select<User, { name, email }>(user)
 let same = hide<User, { password }>(user)

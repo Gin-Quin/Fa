@@ -33,5 +33,5 @@ function select = (flag: Boolean, small: Integer, large: Int64) => {
 	let adapted = if flag { 7 } else { large }
 	console.log(wide(chosen), wide(adapted))
 }
-select(true, 7, 7) -- prints: false true
+select(true, 7, 7)  -- prints: false true
 select(false, 7, 7) -- prints: true true

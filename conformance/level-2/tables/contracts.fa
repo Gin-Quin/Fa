@@ -14,7 +14,9 @@ function inspect = (items: Set<String>, measure: Counter): Integer => {
 let names: Set<String> = ["Ada", "Ada", "Leo"]
 console.log(inspect(names, count), inspect([], count)) -- prints: 2 0
 predicate nonempty = (data: Map<String, Integer>) => data.size >= 1
-function entries = (m: Map<String, Integer>): Integer where nonempty(m) => m.size
+function entries = (m: Map<String, Integer>): Integer
+	where nonempty(m)
+=> m.size
 function report = (m: Map<String, Integer>) => {
 	if nonempty(m) { console.log(entries(m)) }
 }

@@ -12,7 +12,10 @@ type Outer<Item> = {
 	}
 	item: Item
 	function row = (self): Self.Row => Self.Row { item = self.item }
-	function pair = <Other>(self, other: Other): Pair<Other> => Self.Pair<Other> { item = self.item, other }
+	function pair = <Other>(self, other: Other): Pair<Other> => Self.Pair<Other> {
+		item = self.item
+		other
+	}
 }
 let outer = Outer<Integer> { item = 9 }
 let row: Outer<Integer>.Row = outer.row()

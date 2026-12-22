@@ -25,7 +25,7 @@ let inactive: Choose<false, "yes"> = 7
 let next: Count<3> = 4
 let nested: Repeated<2, Integer> = [[5]]
 console.log(optional, absent, already, person.name, guest) -- prints: none none 5 Ada guest
-console.log(small, wide, active, inactive, next, nested) -- prints: 255 256 active 7 4 [[5]]
+console.log(small, wide, active, inactive, next, nested)   -- prints: 255 256 active 7 4 [[5]]
 type Unicode<value: String> = if value < "ﬀ" { Boolean } else { Integer }
 let comesFirst: Unicode<"😀"> = true
 console.log(comesFirst) -- prints: true

@@ -1,5 +1,7 @@
-function apply = <Item, Result>(value: Item, transform: (Item) => Result): Result => transform(value)
-function first = <Item, Result>(transform: (item: Item) => Result, value: Item): Result => transform(value)
+function apply = <Item, Result>(value: Item, transform: (Item) => Result): Result =>
+	transform(value)
+function first = <Item, Result>(transform: (item: Item) => Result, value: Item): Result =>
+	transform(value)
 function select = <Item, Result>(_transform: (Item) => Result): String => "ready"
 function id = <Item>(value: Item): Item => value
 function mark = (value: Integer): Integer => {
@@ -36,6 +38,7 @@ type Tools = { function keep = <Item>(value: Item): Item => value }
 console.log(apply(apply(1, (n) => n + 4), Tools.keep)) -- prints: 5
 type Failure = Errors { Empty }
 function read = (n: Integer): Integer throws Failure => if n == 0 { throw Failure.Empty } else { n }
-function checked = <A, B, E>(input: A, transform: (A) => B throws E): B throws E => try transform(input)
+function checked = <A, B, E>(input: A, transform: (A) => B throws E): B throws E =>
+	try transform(input)
 console.log(checked(1, read) catch _ => -1, checked(0, (n) => try read(n)) catch _ => -1)
 -- prints: 1 -1

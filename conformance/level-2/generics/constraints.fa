@@ -8,12 +8,13 @@ type Book = {
 	function describe = (self): String => self.title
 }
 function describe = <Item: Described>(item: Item): String => item.describe()
-function labels = <Item: { describe: (self) => String }>(items: Array<Item>): Array<String> => items.map(describe)
+function labels = <Item: { describe: (self) => String }>(items: Array<Item>): Array<String> =>
+	items.map(describe)
 function nameOf = <Item: { name: String }>(item: Item): String => item.name
 let user = Person { name = "Ada" }
 let book = Book { title = "Fa" }
 console.log(describe(user), describe(book), nameOf(user)) -- prints: Ada Fa Ada
-console.log(labels([book]), [user].map(describe)) -- prints: ["Fa"] ["Ada"]
+console.log(labels([book]), [user].map(describe))         -- prints: ["Fa"] ["Ada"]
 function sum = <N: Integer | Float>(items: Array<N>): N => {
 	mutable total: N = 0
 	for item in items { total += item }

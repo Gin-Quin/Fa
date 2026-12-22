@@ -11,7 +11,7 @@ function person = (): Person => {
 	{ name = "Ada", scores = { wins = 3, draws = 1 }, active = true }
 }
 let selected = pick(person(), { scores { wins }, name }) -- prints: read
-let public = omit(person(), { scores }) -- prints: read
-console.log(selected == fields, public == visible) -- prints: true true
-console.log(selected) -- prints: { name = "Ada", scores = { wins = 3 } }
-console.log(public) -- prints: { name = "Ada", active = true }
+let public = omit(person(), { scores })                  -- prints: read
+console.log(selected == fields, public == visible)       -- prints: true true
+console.log(selected)                                    -- prints: { name = "Ada", scores = { wins = 3 } }
+console.log(public)                                      -- prints: { name = "Ada", active = true }

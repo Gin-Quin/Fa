@@ -11,7 +11,7 @@ function index = (): Integer<min = 0, max = 1> => {
 	0
 }
 groups[index()].deleteWhere((n) => n > 1) -- prints: index
-console.log(groups) -- prints: [[1], [4]]
+console.log(groups)                       -- prints: [[1], [4]]
 mutable scores: Map<String, Integer> = [("Amy", 4), ("Bo", 8), ("Jay", 9)]
 scores.deleteWhere((name, score) => name == "Amy" or score > 8)
 console.log(scores) -- prints: [("Bo", 8)]

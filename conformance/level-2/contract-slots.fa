@@ -5,7 +5,10 @@ function bounded = (_scale: Float, low: Integer, high: Integer): Integer
 	console.log(high)
 	low
 }
-function forward = (n: Integer): Integer where n >= 0 ensures result == n => bounded(0.5, n, -1)
+function forward = (n: Integer): Integer
+	where n >= 0
+	ensures result == n
+=> bounded(0.5, n, -1)
 console.log(forward(42))
 -- prints: -1
 -- prints: 42

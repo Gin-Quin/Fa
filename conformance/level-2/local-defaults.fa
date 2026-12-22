@@ -12,7 +12,8 @@ run(10)
 -- prints: 21 15 3 6 12
 -- prints: 12
 function call = (n: Integer): Integer => {
-	function count = (value: Integer, step: Integer = 1): Integer => if value <= 0 { n } else { count(value - 1) + step }
+	function count = (value: Integer, step: Integer = 1): Integer =>
+		if value <= 0 { n } else { count(value - 1) + step }
 	count(2)
 }
 console.log(call(6))

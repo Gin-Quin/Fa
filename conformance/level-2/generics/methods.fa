@@ -2,7 +2,8 @@ type Box<Item> = {
 	item: Item
 	function choose = <Other>(self, other: Other): Other => other
 	function keep = <Other>(self, _other: Other): Item => self.item
-	function add = <Value: Integer>(self, n: Value, increment: Integer = 1): Integer => n + increment
+	function add = <Value: Integer>(self, n: Value, increment: Integer = 1): Integer =>
+		n + increment
 	function identity = <Value>(value: Value): Value => value
 	function convert = <Result>(self, result: Result): Box<Result> => Box<Result> { item = result }
 }

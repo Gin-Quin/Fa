@@ -8,8 +8,8 @@ type All = DeepKeys<Settings>
 let keys: Top = { nested, port }
 let leaves: All = { nested { enabled }, host }
 let group: All = { nested }
-console.log(keys, Integer(keys)) -- prints: { port, nested } 5
-console.log(leaves, Integer(leaves)) -- prints: { host, nested { enabled } } 10
+console.log(keys, Integer(keys))         -- prints: { port, nested } 5
+console.log(leaves, Integer(leaves))     -- prints: { host, nested { enabled } } 10
 console.log(All.nested.name is in group) -- prints: true
 type Scores = GrowingMap<String, Integer>
 let name: KeyType<Scores> = "ana"

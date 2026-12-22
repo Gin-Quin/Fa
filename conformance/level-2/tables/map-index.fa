@@ -4,10 +4,11 @@ function score = (scores: Map<String, Integer>, name: String): Integer => {
 	}
 	0
 }
-function required = (scores: Map<String, Integer>, name: String): Integer throws KeyNotFound => try scores[name]
+function required = (scores: Map<String, Integer>, name: String): Integer throws KeyNotFound =>
+	try scores[name]
 mutable rows: Map<String, Integer> = [("ana", 12), ("bao", 14)]
 console.log(rows["ana"], score(rows, "bao"), score(rows, "cleo")) -- prints: 12 14 0
-console.log(required(rows, "dan") catch error => error.key) -- prints: dan
+console.log(required(rows, "dan") catch error => error.key)       -- prints: dan
 for (_, value) in rows {
 	value += 1
 }

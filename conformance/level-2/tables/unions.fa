@@ -16,7 +16,13 @@ function show = (source: Choice) => {
 		item.push("last")
 		console.log(item.length)
 	}
-	console.log(source is Array<String>, source is Set<Integer>, source is Map<String, Integer>, source, item)
+	console.log(
+		source is Array<String>
+		source is Set<Integer>
+		source is Map<String, Integer>
+		source
+		item
+	)
 }
 show(["first"])
 -- prints: 2

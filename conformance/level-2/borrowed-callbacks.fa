@@ -22,14 +22,21 @@ function both = (read: () => Integer, plus: Integer): Integer => read() + plus
 function later = () => {
 	mutable value = 2
 	function read = (): Integer => value
-	console.log(both(read, do {
-		value += 3
-		1
-	}))
-	console.log(both(read = read, plus = do {
-		value += 1
-		2
-	}))
+	console.log(
+		both(read, do {
+			value += 3
+			1
+		})
+	)
+	console.log(
+		both(
+			read = read
+			plus = do {
+				value += 1
+				2
+			}
+		)
+	)
 }
 later()
 -- prints: 6
@@ -37,10 +44,12 @@ later()
 
 function inline = () => {
 	mutable value = 2
-	console.log(both(() => value, do {
-		value += 5
-		1
-	}))
+	console.log(
+		both(() => value, do {
+			value += 5
+			1
+		})
+	)
 }
 inline()
 -- prints: 8

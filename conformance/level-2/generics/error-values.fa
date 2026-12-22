@@ -6,8 +6,7 @@ function local = (): String => {
 	type Failure = Errors { Invalid }
 	show(Failure.Invalid)
 }
-function known = (e: Error): String =>
-	if e is DivisionByZero { "zero" } else { e.toString() }
+function known = (e: Error): String => if e is DivisionByZero { "zero" } else { e.toString() }
 
 console.log(read(Problem.Wrong { value = 7 }), relay("abc"))
 -- prints: Problem.Wrong { value = 7 } Problem.Wrong { value = "abc" }

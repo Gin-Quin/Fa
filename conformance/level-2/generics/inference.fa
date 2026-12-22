@@ -3,14 +3,15 @@ function first = <Item>(items: Array<Item>): Item? => items.get(0)
 function empty = <Item>(): Array<Item> => []
 function pair = <Item>(left: Item, right: Item): Array<Item> => [left, right]
 function twice = <Number: Integer | Float>(value: Number): Number => value * 2
-function apply = <Item, Result>(value: Item, transform: (Item) => Result): Result => transform(value)
+function apply = <Item, Result>(value: Item, transform: (Item) => Result): Result =>
+	transform(value)
 function shout = (name: String): String => name.toUpperCase()
 let names: Array<String> = empty()
 let whole = pair(right = 1, left = 2)
 let real: Array<Float> = pair(1, 2)
 let text: (String) => String = identity
-console.log(names.length, whole, real, text("Ada")) -- prints: 0 [2, 1] [1, 2] Ada
-console.log(first(["a", "b"]), twice(3), twice(1.75)) -- prints: a 6 3.5
+console.log(names.length, whole, real, text("Ada"))    -- prints: 0 [2, 1] [1, 2] Ada
+console.log(first(["a", "b"]), twice(3), twice(1.75))  -- prints: a 6 3.5
 console.log(apply("ok", shout), identity(identity(5))) -- prints: OK 5
 type Box<Item> = {
 	item: Item
@@ -26,5 +27,5 @@ function mark = (value: Integer): Integer => {
 }
 let marked = pair(right = mark(3), left = mark(4)) -- prints: 3
 -- prints: 4
-console.log(marked) -- prints: [4, 3]
+console.log(marked)                                            -- prints: [4, 3]
 console.log([1, 2, 3].map(identity), ["x", "y"].map(identity)) -- prints: [1, 2, 3] ["x", "y"]

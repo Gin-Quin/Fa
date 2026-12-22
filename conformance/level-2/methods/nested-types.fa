@@ -38,5 +38,5 @@ function describe = (n: Integer): String => {
 console.log(describe(3), describe(-1), describe(9))
 -- prints: 3 empty too dark 9
 let error: Palette.Error = Palette.Error.Empty
-console.log(error) -- prints: Error.Empty
+console.log(error)                -- prints: Error.Empty
 console.log(Palette {}.current()) -- prints: blue

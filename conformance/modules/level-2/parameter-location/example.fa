@@ -1,6 +1,3 @@
 export namespace = {
-	function add = (
-		x: Integer
-		y: Integer = x + 1
-	): Integer => y
+	function add = (x: Integer, y: Integer = x + 1): Integer => y
 }

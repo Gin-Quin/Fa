@@ -36,8 +36,11 @@ function numeric = ({ count = 42 }: Absent): Integer => count
 console.log(numeric({ count = none })) -- prints: 42
 
 mutable source = { n = 7 }
-let { change = do {
-	source.n = 9
-	0
-}, n } = source
+let {
+	change = do {
+		source.n = 9
+		0
+	}
+	n
+} = source
 console.log(change, n, source.n) -- prints: 0 7 9

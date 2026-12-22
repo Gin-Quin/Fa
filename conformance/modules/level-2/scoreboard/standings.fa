@@ -8,14 +8,14 @@ function load = (): Map<String, Integer> => {
 
 export namespace = {
 	let scores = load()
-	function above = (minimum: Integer) =>
-		scores.filter((_name, points) => points >= minimum)
+	function above = (minimum: Integer) => scores.filter((_name, points) => points >= minimum)
 
 	function best = (rows: Map<String, Integer>): Score<String>
 		where rows.size > 0
-	=> rows.reduce(
-		(current, player, points) =>
-			if points >= current.points { { player, points } } else { current }
-		Score<String> { player = "", points = Integer.minValue }
-	)
+	=>
+		rows.reduce(
+			(current, player, points) =>
+				if points >= current.points { { player, points } } else { current }
+			Score<String> { player = "", points = Integer.minValue }
+		)
 }

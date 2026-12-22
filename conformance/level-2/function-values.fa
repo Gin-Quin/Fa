@@ -17,8 +17,11 @@ console.log(commands.run(10), list[1](6), commands, list)
 -- prints: 20 7 { run = <function> } [<function>, <function>]
 
 mutable current = addOne
-console.log(current(do {
-	current = double
-	5
-}), current(5))
+console.log(
+	current(do {
+		current = double
+		5
+	})
+	current(5)
+)
 -- prints: 6 10

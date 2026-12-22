@@ -33,6 +33,7 @@ labelled({ name = "Bao" }, suffix = none)
 
 type Failure = Errors { missing }
 function missing = (): Integer throws Failure => throw Failure.missing
-function mayFail = ({ count = 0 }: First, n: Integer = try missing()): Integer throws Failure => count + n
-console.log(mayFail({ count = 0 }) catch _error => -1) -- prints: -1
+function mayFail = ({ count = 0 }: First, n: Integer = try missing()): Integer throws Failure =>
+	count + n
+console.log(mayFail({ count = 0 }) catch _error => -1)    -- prints: -1
 console.log(mayFail({ count = 2 }, 3) catch _error => -1) -- prints: 5

@@ -9,7 +9,8 @@ console.log(inputs.map(checked) catch _ => [100])
 -- prints: visit 2
 -- prints: visit -1
 -- prints: [100]
-function read = (items: Array<Integer>): Array<Integer> throws BadValue => try items.map((n) => try checked(n))
+function read = (items: Array<Integer>): Array<Integer> throws BadValue =>
+	try items.map((n) => try checked(n))
 console.log(read(inputs) catch _ => [200])
 -- prints: visit 2
 -- prints: visit -1

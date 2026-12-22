@@ -6,5 +6,5 @@ function check = (flag: Boolean) => run(flag) catch error => when error is {
 	first.Failure.Empty => "first"
 	second.Failure.Empty => "second"
 }
-console.log(check(true), check(false)) -- prints: first second
+console.log(check(true), check(false))                 -- prints: first second
 console.log(first.Failure.Empty, second.Failure.Empty) -- prints: Failure.Empty Failure.Empty

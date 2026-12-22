@@ -3,11 +3,15 @@ let b: Set<Integer> = [2, 3, 4]
 let union = a.union(b)
 let shared = a.intersection(b)
 let rest = a.difference(b)
-console.log(union.size, union.sum(), shared.size, shared.sum(), rest.sum()) -- prints: 4 10 2 5 1
+console.log(union.size, union.sum(), shared.size, shared.sum(), rest.sum())                -- prints: 4 10 2 5 1
 console.log(a.isSubsetOf(b), shared.isSubsetOf(a), rest.isSubsetOf(union), a.size, b.size) -- prints: false true true 3 3
 let left = Set.from([Float.nan, 0.0])
 let right = Set.from([-0.0, Float.nan])
-console.log(left.union(right).size, left.intersection(right) == left, left.difference(right).isEmpty()) -- prints: 2 true true
+console.log(
+	left.union(right).size
+	left.intersection(right) == left
+	left.difference(right).isEmpty()
+) -- prints: 2 true true
 let scores: Map<String, Integer> = [("ana", 1), ("bao", 2)]
 mutable total = 0
 for key in scores.keys() {

@@ -7,7 +7,9 @@ console.log(read(model.Result.Ok("item")), read(model.Result.Empty))
 function fail = (key: Integer): Integer throws model.Problem<Integer> => {
 	throw model.Problem.Missing { key }
 }
-console.log(fail(4) catch error => when error is {
-	model.Problem.Missing as { key } => key
-})
+console.log(
+	fail(4) catch error => when error is {
+		model.Problem.Missing as { key } => key
+	}
+)
 -- prints: 4

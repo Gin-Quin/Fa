@@ -1,5 +1,4 @@
 export namespace = {
 	type Issue<T> = Errors { Missing, Invalid = { value: T } }
-	function fail = <T>(value: T): Never throws Issue<T>.Invalid =>
-		throw Issue.Invalid { value }
+	function fail = <T>(value: T): Never throws Issue<T>.Invalid => throw Issue.Invalid { value }
 }

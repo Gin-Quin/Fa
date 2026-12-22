@@ -15,7 +15,9 @@ console.log(hero.describe(), human.describe(), introduce(hero))
 type Score = {
 	n: Integer
 	function add = (self, amount: Integer = self.n, other: Integer = 0) => self.n + amount + other
-	function positive = (self, amount: Integer): Integer where amount > 0 => self.n + amount
+	function positive = (self, amount: Integer): Integer
+		where amount > 0
+	=> self.n + amount
 }
 function score = (): Score => {
 	console.log("receiver")

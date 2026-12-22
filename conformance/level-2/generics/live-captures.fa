@@ -4,10 +4,12 @@ function run = (initial: Integer) => {
 	console.log(show("before"))
 	amount += 1
 	console.log(show(1), show("after"))
-	console.log(show(do {
-		amount += 2
-		"later"
-	}))
+	console.log(
+		show(do {
+			amount += 2
+			"later"
+		})
+	)
 	console.log([1, 2].map(show))
 }
 run(3)

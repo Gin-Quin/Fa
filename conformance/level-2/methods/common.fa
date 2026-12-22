@@ -45,5 +45,5 @@ type WithoutValue = {
 function report = (entry: WithValue | WithoutValue) => {
 	console.log(entry.total(1, ...[2, 3]), entry.get() catch _error => -1)
 }
-report(WithValue { value = 2 }) -- prints: 8 2
+report(WithValue { value = 2 })    -- prints: 8 2
 report(WithoutValue { key = "x" }) -- prints: 6 -1

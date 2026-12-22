@@ -14,7 +14,10 @@ anonymous({ name = "Jane", greeting = "Hi" })
 -- prints: Hi, Jane!
 
 type Options = { retries: Integer?, settings: { limit: Integer? }, label: String }
-function attempts = (base: Integer, { retries = base, settings { limit = retries + 1 }, ...rest }: Options) => {
+function attempts = (
+	base: Integer
+	{ retries = base, settings { limit = retries + 1 }, ...rest }: Options
+) => {
 	console.log(retries, limit, rest)
 }
 attempts(4, { retries = none, settings = { limit = none }, label = "A" })

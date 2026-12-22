@@ -5,8 +5,7 @@ export namespace = {
 		function label = (self): String => "{self.player} ({self.points})"
 	}
 
-	function format = <Item>(prefix: String, entry: Score<Item>) =>
-		"{prefix} {entry.label()}"
+	function format = <Item>(prefix: String, entry: Score<Item>) => "{prefix} {entry.label()}"
 
 	function winner = format with (prefix = "Winner")
 }

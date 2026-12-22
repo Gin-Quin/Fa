@@ -29,7 +29,10 @@ function checked = (n: Integer): Integer throws Bad => {
 function checkedDouble = checked then double
 console.log(checkedDouble(-1) catch _ => 0, checkedDouble(4) catch _ => 0)
 -- prints: 0 8
-function positive = (n: Integer): Integer where n > 0 ensures result > 0 => n
+function positive = (n: Integer): Integer
+	where n > 0
+	ensures result > 0
+=> n
 function twicePositive = positive then positive
 console.log(positive(twicePositive(7)))
 -- prints: 7

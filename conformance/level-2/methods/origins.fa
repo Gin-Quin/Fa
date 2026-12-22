@@ -1,6 +1,7 @@
 type Person = { name: String, function describe = (self): String => self.name }
 type Greeting = { name: String, function describe = (self): String => "Hello {self.name}" }
-function choose = (person: Person, greeting: Greeting, flag: Boolean) => if flag { person } else { greeting }
+function choose = (person: Person, greeting: Greeting, flag: Boolean) =>
+	if flag { person } else { greeting }
 let person = Person { name = "Ada" }
 let greeting = Greeting { name = "Bo" }
 console.log(choose(person, greeting, true).describe(), choose(person, greeting, false).describe())

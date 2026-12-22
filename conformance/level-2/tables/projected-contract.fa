@@ -26,7 +26,7 @@ function wrapped = (group: { team: Team }) => {
 	}
 }
 let team: Team = { label = "A", players = [(1, { name = "Ada", power = "fly" })] }
-show(team) -- prints: 1 1
+show(team)        -- prints: 1 1
 wrapped({ team }) -- prints: 1
 
 function previous = (roster: Roster, _next: Integer): Integer

@@ -1301,7 +1301,7 @@ pub enum Parameter {
 		default: Option<usize>,
 	},
 	Untyped(Name),
-	Later(Later),
+	MissingType,
 	Invalid,
 }
 
@@ -1332,6 +1332,11 @@ pub fn parameter(tree: &TypedSyntaxTree, mut index: usize) -> Parameter {
 			pattern: *pattern,
 			type_expression: *type_expression,
 		},
+		Node::Members { items: members }
+			if members.iter().any(|&item| identifier(tree, item).is_some()) =>
+		{
+			Parameter::MissingType
+		}
 		Node::Members { .. } => Parameter::Anonymous(index),
 		Node::Assignment {
 			name,
@@ -1348,11 +1353,11 @@ pub fn parameter(tree: &TypedSyntaxTree, mut index: usize) -> Parameter {
 				default: *expression,
 			},
 			(Node::Identifier { name }, None, _) => Parameter::Untyped(*name),
-			_ => Parameter::Later(later("a destructured parameter", 2)),
+			_ => Parameter::MissingType,
 		},
 		Node::Identifier { name } => Parameter::Untyped(*name),
 		Node::Invalid => Parameter::Invalid,
-		_ => Parameter::Later(later("a destructured parameter", 2)),
+		_ => Parameter::MissingType,
 	}
 }
 

@@ -20,3 +20,6 @@ function forward = ({ count = 0 }: Options, value: Integer = next, next: Integer
 type Dimensions = { height: Integer, width: Integer }
 function duplicate = (height: Integer, { ...Dimensions }) => height + width -- error: E-DECL-2
 function widthOnly = ({ ...Dimensions }) => width -- warning: W-DECL-2
+function untypedTuple = ((first, second)) => first + second -- error: FN061
+function untypedArray = ([first]) => first -- error: FN061
+function untypedFields = ({ field }) => field -- error: FN061

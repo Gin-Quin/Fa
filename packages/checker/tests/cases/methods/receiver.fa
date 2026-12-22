@@ -1,0 +1,9 @@
+function alone = (self) => 1 -- error: FN040
+type Spread = { function bad = (...self) => 1 } -- error: FN040
+type Assigned = { function bad = (self = 3) => 1 } -- error: FN040
+function receive = (read: (Integer) => Integer): Integer => read(2)
+let lambda = receive((self) => self) -- error: FN040
+function outer = () => {
+	function inner = (self: Integer) => self -- error: FN040
+}
+function spreadShape = (...{ id: Integer }) => id -- error: FN028

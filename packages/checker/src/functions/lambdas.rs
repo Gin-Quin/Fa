@@ -358,7 +358,7 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			let (name, ty) = match syntax::parameter(self.tree, index) {
+			let (name, ty) = match self.definition_parameter(index, false)? {
 				Parameter::Typed {
 					name,
 					type_expression,
@@ -385,8 +385,8 @@ impl<'tree> Checker<'tree> {
 					};
 					(name, ty)
 				}
-				Parameter::Later(later) => {
-					self.later(later, self.span(index));
+				Parameter::MissingType => {
+					self.untyped_pattern(index);
 					return None;
 				}
 				Parameter::Invalid => return None,

@@ -288,7 +288,7 @@ impl<'tree> Checker<'tree> {
 		let span = entry.declaration.span();
 		let is_predicate = entry.is_predicate;
 		let refused = self
-			.refused_name(entry.declaration, false)
+			.refused_name(entry.declaration)
 			.filter(|_| !(entry.owner.is_some() && entry.name.starts_with('#')));
 		if let Some(later) = refused {
 			self.later(later, span);
@@ -341,7 +341,8 @@ impl<'tree> Checker<'tree> {
 		let mut is_refused = false;
 		for position in 0..signature.parameters.len() {
 			let remaining = &signature.parameters[position..];
-			match self.parameter(function, remaining, &mut start, &mut entry) {
+			let owner = self.functions[function].owner.filter(|_| position == 0);
+			match self.parameter(function, owner, remaining, &mut start, &mut entry) {
 				Some(default) => defaults.push(default),
 				None => is_refused = true,
 			}
@@ -469,16 +470,72 @@ impl<'tree> Checker<'tree> {
 		))
 	}
 
+	/// Function definitions require a receiver to be written as bare
+	/// `self`. A signature inside a structural constraint has its own rules.
+	fn definition_parameter(&mut self, index: usize, receiver: bool) -> Option<Parameter> {
+		let parameter = syntax::parameter(self.tree, index);
+		match parameter {
+			Parameter::Typed { name, .. } | Parameter::Untyped(name)
+				if self.text(name) == "self" =>
+			{
+				if !receiver {
+					self.error(
+						codes::MISPLACED_SELF,
+						"Write `self` only as the first parameter of a method",
+						name.span(),
+					);
+				} else if matches!(parameter, Parameter::Typed { .. }) {
+					self.error(
+						codes::TYPED_SELF,
+						"Remove this type annotation. The enclosing type gives `self` its type",
+						name.span(),
+					);
+				} else if syntax::identifier(self.tree, index).is_none() {
+					self.error(
+						codes::MISPLACED_SELF,
+						"Write `self` without a spread or a default",
+						self.span(index),
+					);
+				} else {
+					return Some(parameter);
+				}
+				None
+			}
+			Parameter::Destructured { .. } | Parameter::Anonymous(_)
+				if syntax::variadic(self.tree, index) =>
+			{
+				self.error(
+					codes::VARIADIC_POSITION,
+					"Give the variadic parameter a name and destructure it in the body",
+					self.span(index),
+				);
+				None
+			}
+			_ => Some(parameter),
+		}
+	}
+
+	fn untyped_pattern(&mut self, index: usize) {
+		self.error(
+			codes::UNTYPED_PARAMETER,
+			"Write a type after the pattern or give each field its type",
+			self.span(index),
+		);
+	}
+
 	/// Check the default before putting this parameter in scope.
 	fn parameter(
 		&mut self,
 		function: usize,
+		owner: Option<usize>,
 		remaining: &'tree [usize],
 		body: &mut Body<'tree>,
 		entry: &mut Option<FunctionId>,
 	) -> Option<Option<DefaultArgument>> {
 		let index = remaining[0];
-		let (name, type_expression, default) = match syntax::parameter(self.tree, index) {
+		let (name, type_expression, default) = match self
+			.definition_parameter(index, owner.is_some())?
+		{
 			Parameter::Destructured {
 				type_expression, ..
 			}
@@ -491,7 +548,9 @@ impl<'tree> Checker<'tree> {
 				type_expression,
 				default,
 			} => (name, Some(type_expression), default),
-			Parameter::Untyped(name) if self.refused_name(name, true).is_none() => {
+			Parameter::Untyped(name)
+				if self.text(name) != "self" && self.refused_name(name).is_none() =>
+			{
 				let text = self.text(name);
 				self.error(
 					codes::UNTYPED_PARAMETER,
@@ -501,35 +560,15 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			Parameter::Untyped(name) => (name, None, None),
-			Parameter::Later(later) => {
-				let span = self.span(index);
-				self.later(later, span);
+			Parameter::MissingType => {
+				self.untyped_pattern(index);
 				return None;
 			}
 			Parameter::Invalid => return None,
 		};
 		let text = self.text(name);
 		if text == "self" {
-			let Some(owner) = self.functions[function]
-				.owner
-				.filter(|_| body.locals.is_empty())
-			else {
-				self.error(
-					codes::MISPLACED_SELF,
-					"Write `self` only as the first parameter of a method",
-					name.span(),
-				);
-				return None;
-			};
-			if type_expression.is_some() {
-				self.error(
-					codes::TYPED_SELF,
-					"Remove this type annotation. The enclosing type gives `self` its type",
-					name.span(),
-				);
-				return None;
-			}
-			let ty = self.resolved(owner, name.span())?;
+			let ty = self.resolved(owner?, name.span())?;
 			let receiver = body
 				.declare(text, name.span(), LocalKind::Parameter, Some(ty))
 				.ok()?;
@@ -546,7 +585,7 @@ impl<'tree> Checker<'tree> {
 		{
 			self.warn_shadow(name);
 		}
-		if let Some(later) = self.refused_name(name, true) {
+		if let Some(later) = self.refused_name(name) {
 			self.later(later, name.span());
 			return None;
 		}

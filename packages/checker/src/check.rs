@@ -317,19 +317,13 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// Check marked names and the position of a receiver.
-	pub fn refused_name(&self, name: Name, is_parameter: bool) -> Option<Later> {
+	/// Check marked names in declarations.
+	pub fn refused_name(&self, name: Name) -> Option<Later> {
 		let text = self.text(name);
 		if text.starts_with('#') && self.modules.is_member(name) {
 			return None;
 		}
-		if let Some(later) = syntax::marked_name(text) {
-			return Some(later);
-		}
-		if is_parameter && text == "self" {
-			return Some(later("a method (`self`)", 2));
-		}
-		None
+		syntax::marked_name(text)
 	}
 
 	/// Declares a local, after refusing its name or a second declaration in the same scope.
@@ -341,7 +335,7 @@ impl<'tree> Checker<'tree> {
 		kind: LocalKind,
 		value_type: Option<Type>,
 	) -> Option<crate::checked::LocalId> {
-		let refused = self.refused_name(name, kind == LocalKind::Parameter);
+		let refused = self.refused_name(name);
 		if let Some(later) = refused {
 			self.later(later, name.span());
 		}

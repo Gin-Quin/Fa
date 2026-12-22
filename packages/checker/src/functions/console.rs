@@ -124,18 +124,23 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
+	pub(super) fn console_item(&mut self, value: &Value) -> Option<()> {
+		self.printable(value)?;
+		if value.value_type() == Type::Void {
+			self.error(
+				codes::PRINT_VOID,
+				"This expression gives no value: there is nothing to print",
+				value.span(),
+			);
+			return None;
+		}
+		Some(())
+	}
+
 	pub(super) fn console_line(&mut self, values: Vec<Value>, span: SourceSpan) -> Option<Value> {
 		let mut parts = Vec::new();
 		for value in values {
-			self.printable(&value)?;
-			if value.value_type() == Type::Void {
-				self.error(
-					codes::PRINT_VOID,
-					"This expression has no value to print",
-					value.span(),
-				);
-				return None;
-			}
+			self.console_item(&value)?;
 			if !parts.is_empty() {
 				parts.push(TemplatePart::Text(" ".to_owned()));
 			}

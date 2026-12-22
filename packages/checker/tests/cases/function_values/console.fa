@@ -1,7 +1,12 @@
 let log = console.log
 log("ok", 1, true)
 function add = (n: Integer) => n + 1
-log(add) -- error: E-STR-12
-log(console.log("void")) -- error: E-STR-12
+log(add)                                   -- error: E-STR-12
+log(console.log("void"))                   -- error: E-STR-12
 let bad: (Integer) => String = console.log -- error: E-TYPE-1
-let invalid = console.write -- error: E-OBJ-5
+let invalid = console.write                -- error: E-OBJ-5
+
+function stop = (): Never => loop {}
+function direct = () => console.log(add, stop())          -- error: E-STR-12
+function indirect = () => log(add, stop())                -- error: E-STR-12
+function noValue = () => log(console.log("void"), stop()) -- error: E-STR-12

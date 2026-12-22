@@ -1222,15 +1222,7 @@ impl<'tree> Checker<'tree> {
 			self.value(body, argument, wants)?
 		};
 		if matches!(callee, Some(Callee::Builtin(_))) {
-			self.printable(&value)?;
-		}
-		if matches!(callee, Some(Callee::Builtin(_))) && value.value_type() == Type::Void {
-			self.error(
-				codes::PRINT_VOID,
-				"This expression gives no value: there is nothing to print",
-				value.span(),
-			);
-			return None;
+			self.console_item(&value)?;
 		}
 		Some(value)
 	}

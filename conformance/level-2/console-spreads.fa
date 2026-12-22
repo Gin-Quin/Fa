@@ -56,3 +56,6 @@ function stop = (): Never throws Failure => throw Failure.missing
 emit(...input(), stop(), last()) catch _ => console.log("stopped")
 -- prints: read
 -- prints: stopped
+emit(input(), stop(), last()) catch _ => console.log("stopped again")
+-- prints: read
+-- prints: stopped again

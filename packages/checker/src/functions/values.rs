@@ -210,13 +210,18 @@ impl<'tree> Checker<'tree> {
 		let signature = self.types.function(id).clone();
 		if signature.prints_arguments {
 			let (values, effects) = self.console_arguments(body, arguments, None, span);
+			let values = values?;
 			let effects = function.effects.then(effects);
 			if !effects.completes {
+				// No line will be formatted, but earlier arguments must still be printable.
+				for value in &values {
+					self.console_item(value)?;
+				}
 				let prefix = std::iter::once(function.expression)
-					.chain(values?.into_iter().map(|value| value.expression));
+					.chain(values.into_iter().map(|value| value.expression));
 				return Some(Value::stopped_operands(prefix, effects, span));
 			}
-			return self.invoke(body, &signature, function, values?, effects, span);
+			return self.invoke(body, &signature, function, values, effects, span);
 		}
 		let parameters: Vec<_> = signature
 			.parameters

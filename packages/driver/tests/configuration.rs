@@ -84,3 +84,96 @@ fn configuration_validates_nested_fields_targets_and_required_values() {
 		assert!(error.contains(code), "{text}: {error}");
 	}
 }
+
+#[test]
+fn discovery_selects_the_closest_package_and_the_requested_workspace_member() {
+	let root = project(
+		"selection",
+		&[
+			("workspace.fa", "export = {}\n"),
+			(
+				"packages/tools/foo/package.fa",
+				"export = { name = \"worker\", entry = \"application/start.fa\", test = { include = [\"library/**/*.test.fa\"] } }\n",
+			),
+			(
+				"packages/tools/foo/application/start.fa",
+				"export function = (): Integer => 8\n",
+			),
+			(
+				"packages/tools/foo/application/skip.test.fa",
+				"test \"ignored\" {}\n",
+			),
+			(
+				"packages/tools/foo/library/nested/check.test.fa",
+				"test \"selected\" {}\n",
+			),
+			(
+				"packages/tools/foo/library/also.test.fa",
+				"test \"selected\" {}\n",
+			),
+			("packages/tools/foo/scripts/report.fa", "console.log(1)\n"),
+			(
+				"packages/empty/package.fa",
+				"export = { name = \"empty\" }\n",
+			),
+		],
+	);
+	let all = fa_driver::packages(&root, None).unwrap().unwrap();
+	assert_eq!(all.len(), 2);
+	let selected = fa_driver::packages(&root, Some("worker")).unwrap().unwrap();
+	assert_eq!(selected.len(), 1);
+	let worker = &selected[0];
+	assert_eq!(
+		worker.tests(),
+		["library/also.test.fa", "library/nested/check.test.fa"]
+	);
+	assert_eq!(worker.scripts(), ["scripts/report.fa"]);
+	let app = worker
+		.project(worker.application().unwrap().unwrap())
+		.unwrap();
+	let compiled = app.compile(fa_driver::Target::JavaScript, true).unwrap();
+	assert!(
+		!compiled.has_errors(),
+		"{}",
+		compiled.rendered_diagnostics()
+	);
+	let code = compiled.program.unwrap();
+	assert_eq!(
+		fa_driver::interpret(&code, &mut Vec::new(), &mut Vec::new()),
+		8
+	);
+	let closest = fa_driver::packages(&root.join("packages/tools/foo/library/nested"), None)
+		.unwrap()
+		.unwrap();
+	assert_eq!(closest.len(), 1);
+	assert_eq!(closest[0].config.name, "worker");
+}
+
+#[test]
+fn duplicate_names_and_nested_packages_are_rejected() {
+	let root = project(
+		"invalid-workspace",
+		&[
+			("workspace.fa", "export = {}\n"),
+			("packages/a/package.fa", "export = { name = \"one\" }\n"),
+			("packages/b/package.fa", "export = { name = \"one\" }\n"),
+		],
+	);
+	assert!(
+		fa_driver::packages(&root, None)
+			.unwrap_err()
+			.contains("CFG004")
+	);
+	let nested = root.join("packages/b/sub");
+	fs::create_dir(&nested).unwrap();
+	fs::write(
+		nested.join("package.fa"),
+		"export = { name = \"nested\" }\n",
+	)
+	.unwrap();
+	assert!(
+		fa_driver::packages(&root, None)
+			.unwrap_err()
+			.contains("CFG006")
+	);
+}

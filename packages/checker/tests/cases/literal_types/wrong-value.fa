@@ -1,0 +1,14 @@
+type Ready = true
+type Ratio = 0.5
+function take = (_ready: Ready, _ratio: Ratio): Void => {}
+let wrongBoolean: Ready = false -- error: E-TYPE-1
+let wrongFloat: Ratio = 1.5 -- error: E-TYPE-1
+function reject = (flag: Boolean, ratio: Float) => {
+	take(flag, 0.5) -- error: E-TYPE-1
+	take(true, ratio) -- error: E-TYPE-1
+}
+take(true, 2.0) -- error: E-TYPE-1
+let forged: Ratio = Ratio(2) -- error: FN064
+let items: Array<Ratio> = [0.5, 0.5]
+let total: Ratio = items.sum() -- error: E-TYPE-1
+let computed: Ratio = 0.5 + 0.5 -- error: E-TYPE-1

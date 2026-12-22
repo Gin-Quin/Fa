@@ -711,9 +711,10 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			View::Boolean(_) | View::Float(_) => {
-				self.later(later("a Boolean or floating-point literal type", 2), span);
-				return None;
+			View::Boolean(value) => return Some(Type::BooleanLiteral(value)),
+			View::Float(value) => return Some(Type::float_literal(value)),
+			View::Negate(inner) if let View::Float(value) = syntax::view(self.tree, inner) => {
+				return Some(Type::float_literal(-value));
 			}
 			_ => {
 				self.error(codes::UNKNOWN_TYPE, "Expected a type here", span);

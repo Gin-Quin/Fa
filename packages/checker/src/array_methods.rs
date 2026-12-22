@@ -197,7 +197,8 @@ impl<'tree> Checker<'tree> {
 				Value::integer(Integer::ZERO, Type::Integer(self.integer()), span),
 				span,
 			)?,
-			float if float.is_float() => Value::float(0.0, float, span),
+			_ if self.types.only_float_literals(item) => Value::float(0.0, Type::Float, span),
+			Type::Float | Type::Float32 => Value::float(0.0, item, span),
 			_ if self.types.only_integers(item) => {
 				let number = self.types.integer_hull(item)?;
 				let base = number.base.whole(self.target);

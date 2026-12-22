@@ -43,6 +43,8 @@ impl<'tree> Checker<'tree> {
 			Type::Fields(id) => format!("Fields {{ {} }}", self.types.flags(id).join(", ")),
 			Type::BigInt => "BigInt".to_owned(),
 			Type::Enumeration(id) => self.types.enumeration_name(id),
+			Type::FloatLiteral(bits) => format!("{:?}", f64::from_bits(bits)),
+			Type::BooleanLiteral(value) => value.to_string(),
 			Type::Float => "Float".to_string(),
 			Type::Float32 => "Float32".to_string(),
 			Type::Percentage => "Percentage".to_string(),
@@ -132,10 +134,16 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// The value as an operation reads it: one alternative, which is not `none`. A literal type,
-	/// or a union of literals alone, is a `String` there, the facts of its position aside.
+	/// The value as an operation reads it: one alternative, which is not `none`. A string literal type,
+	/// or a union of string literals alone, is a `String` there, the facts of its position aside.
 	pub fn present(&mut self, value: Value, operator: &str) -> Option<Value> {
 		let actual = value.value_type();
+		if self.types.only_float_literals(actual) {
+			return Some(
+				Value::new(value.expression.kind, Type::Float, value.expression.span)
+					.with(None, value.effects),
+			);
+		}
 		if matches!(actual, Type::Union(_)) && self.types.only_integers(actual) {
 			return Some(value.into_integer_value(&self.types));
 		}
@@ -251,6 +259,7 @@ impl<'tree> Checker<'tree> {
 				value.interval = None;
 				value.origin = None;
 			}
+			self.scalar_literal(&mut value, expected, Some(body));
 			value = self.tagged_literal(value, expected);
 			if let Type::Function(given) = value.value_type()
 				&& let Some(Type::Function(target)) =
@@ -832,7 +841,7 @@ impl<'tree> Checker<'tree> {
 	/// The float type that `wants` asks of a number, if it asks one.
 	fn wanted_float(&self, wants: Wants) -> Option<Type> {
 		match self.wanted(wants, Kind::Number) {
-			Wants::Type(float) if float.is_float() => Some(float),
+			Wants::Type(float) if float.is_float() => Some(float.scalar_base()),
 			_ => None,
 		}
 	}
@@ -930,11 +939,34 @@ impl<'tree> Checker<'tree> {
 			}
 			_ => Some(value),
 		}?;
+		let mut adapted = adapted;
+		self.scalar_literal(&mut adapted, other, None);
 		let value = self.tagged_literal(adapted, other);
 		if !self.check_object_choice(other, value.value_type(), value.span()) {
 			return None;
 		}
 		Some(value)
+	}
+
+	/// Preserve singleton facts at a typed boundary, while unannotated
+	/// literals continue to infer Boolean and Float.
+	fn scalar_literal(&self, value: &mut Value, expected: Type, body: Option<&Body>) {
+		let literal = match value.value_type() {
+			Type::Boolean => value.constant().map(|n| Type::BooleanLiteral(n != 0)),
+			Type::Float => match value.expression.kind {
+				ExpressionKind::Local(local) => {
+					body.and_then(|scope| scope.local(local)?.literal_float)
+				}
+				_ => value.literal_float(),
+			}
+			.map(Type::float_literal),
+			_ => None,
+		};
+		if let Some(literal) = literal
+			&& self.types.members(&expected).contains(&literal)
+		{
+			value.expression.value_type = literal;
+		}
 	}
 
 	fn template(

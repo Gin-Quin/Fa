@@ -1107,10 +1107,10 @@ impl<'tree> Checker<'tree> {
 			(Type::Integer(integer), _) => self.integer_conversion(body, integer, value, span),
 			(Type::BigInt, _) => self.big_integer_conversion(value, span),
 			(Type::Percentage, _) => self.percentage(value, span),
-			(float, source) if float.is_float() && source.is_number() => {
+			(float @ (Type::Float | Type::Float32), source) if source.is_number() => {
 				Some(value.into_float(float).at(span))
 			}
-			(float, _) if float.is_float() => {
+			(Type::Float | Type::Float32, _) => {
 				let source = self.describe(value.value_type());
 				self.error(
 					codes::TYPE_MISMATCH,

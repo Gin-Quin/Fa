@@ -261,7 +261,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn as_boolean(&mut self, value: Value) -> Option<Value> {
-		if value.value_type() != Type::Boolean {
+		if value.value_type().scalar_base() != Type::Boolean {
 			let advice = if value.value_type().may_be_none() {
 				"test it instead, like `value is not none`"
 			} else {

@@ -275,11 +275,11 @@ impl Builder<'_> {
 					},
 				)
 			}
-			Type::Float => fa_ir::Type::Float64,
+			Type::Float | Type::FloatLiteral(_) => fa_ir::Type::Float64,
 			Type::BigInt => fa_ir::Type::BigInt,
 			Type::Float32 => fa_ir::Type::Float32,
 			Type::Percentage => fa_ir::Type::Percentage,
-			Type::Boolean => fa_ir::Type::Boolean,
+			Type::Boolean | Type::BooleanLiteral(_) => fa_ir::Type::Boolean,
 			Type::String | Type::Literal(_) => fa_ir::Type::String,
 			Type::None => fa_ir::Type::None,
 			Type::Union(union) => {

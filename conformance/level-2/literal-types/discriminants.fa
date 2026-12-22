@@ -1,0 +1,8 @@
+type Status = { ok: true, data: String } | { ok: false, data: Integer }
+type Measure = { unit: 0.5, data: String } | { unit: 1.5, data: Integer }
+function size = (status: Status): Integer => if status.ok == true { status.data.length } else { status.data }
+function count = (item: Measure): Integer => if item.unit == 0.5 { item.data.length } else { item.data }
+console.log(size({ ok = true, data = "yes" }), size({ ok = false, data = 9 }))
+console.log(count({ unit = 0.5, data = "four" }), count({ unit = 1.5, data = 5 }))
+-- prints: 3 9
+-- prints: 4 5

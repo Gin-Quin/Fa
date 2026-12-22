@@ -51,7 +51,7 @@ enum Remaining {
 impl Alternative {
 	fn new(checker: &Checker, value_type: Type) -> Self {
 		let remaining = match value_type {
-			Type::Integer(_) | Type::Boolean => {
+			Type::Integer(_) | Type::Boolean | Type::BooleanLiteral(_) => {
 				Remaining::Integers(IntegerSet::new(Interval::of_type(value_type).unwrap()))
 			}
 			Type::Enumeration(id) => Remaining::Integers(IntegerSet::from_values(
@@ -66,6 +66,7 @@ impl Alternative {
 			},
 			Type::BigInt => Remaining::BigIntegers(Vec::new()),
 			Type::String => Remaining::Strings(Vec::new()),
+			Type::FloatLiteral(_) => Remaining::All,
 			number if number.is_float() || number == Type::Percentage => {
 				Remaining::Floats(Vec::new())
 			}
@@ -166,7 +167,7 @@ impl Alternative {
 			format!("{}.{}", enumeration.name, member.name)
 		} else if union && gap == range {
 			checker.type_name(self.value_type)
-		} else if self.value_type == Type::Boolean {
+		} else if self.value_type.scalar_base() == Type::Boolean {
 			(minimum != 0).to_string()
 		} else if minimum == maximum {
 			minimum.to_string()
@@ -872,6 +873,8 @@ impl<'tree> Checker<'tree> {
 		// Compare constants directly. A member has its own tag even without data,
 		// so testing it never needs to construct a tagged value.
 		let constant = match alternative {
+			Type::BooleanLiteral(value) => Some(ExpressionKind::Boolean(value)),
+			Type::FloatLiteral(bits) => Some(ExpressionKind::Float(bits)),
 			Type::None => Some(ExpressionKind::None),
 			Type::Literal(id) => Some(ExpressionKind::String(self.types.literal(id).to_string())),
 			_ => None,

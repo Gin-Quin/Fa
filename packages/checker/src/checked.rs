@@ -121,11 +121,14 @@ pub enum Type {
 	Fields(FieldsId),
 	/// `Float` and `Float64`: the binary64 values.
 	Float,
+	/// A finite binary64 literal. Both signs of zero denote the same type.
+	FloatLiteral(u64),
 	/// The binary32 values, which a `Float` holds exactly.
 	Float32,
 	/// A fraction stored as a binary64 value.
 	Percentage,
 	Boolean,
+	BooleanLiteral(bool),
 	String,
 	/// A string literal written as a type: its one value, held by [`Types`].
 	Literal(LiteralId),
@@ -151,7 +154,19 @@ impl Type {
 	}
 
 	pub fn is_float(self) -> bool {
-		matches!(self, Type::Float | Type::Float32)
+		matches!(self, Type::Float | Type::FloatLiteral(_) | Type::Float32)
+	}
+
+	pub(crate) fn float_literal(value: f64) -> Self {
+		Self::FloatLiteral(if value == 0.0 { 0 } else { value.to_bits() })
+	}
+
+	pub(crate) fn scalar_base(self) -> Self {
+		match self {
+			Self::FloatLiteral(_) => Self::Float,
+			Self::BooleanLiteral(_) => Self::Boolean,
+			_ => self,
+		}
 	}
 
 	/// The value of this float type nearest to a `Float` value, ties to even.
@@ -470,11 +485,12 @@ impl Types {
 			Type::Integer(_)
 			| Type::BigInt
 			| Type::Float
+			| Type::FloatLiteral(_)
 			| Type::Float32
 			| Type::Percentage
 			| Type::Enumeration(_)
 			| Type::Fields(_) => Kind::Number,
-			Type::Boolean => Kind::Boolean,
+			Type::Boolean | Type::BooleanLiteral(_) => Kind::Boolean,
 			Type::String | Type::Literal(_) => Kind::String,
 			Type::Array(id) if id.is_bytes() => Kind::Bytes,
 			Type::Array(_) => Kind::Tuple,
@@ -535,7 +551,7 @@ impl Types {
 	/// Equality with this alternative tests its position alone.
 	pub fn has_one_value(&self, value_type: Type) -> bool {
 		match value_type {
-			Type::None | Type::Literal(_) => true,
+			Type::None | Type::Literal(_) | Type::FloatLiteral(_) | Type::BooleanLiteral(_) => true,
 			Type::Tagged(id) => matches!(self.tagged(id).payload, None | Some(Payload::Literal(_))),
 			_ => false,
 		}
@@ -621,6 +637,7 @@ impl Types {
 							.enumeration_members(actual)
 							.all(|member| self.includes_member(wanted, member.value)))
 			}
+			_ if expected == given.scalar_base() => true,
 			_ if expected.is_number() && given.is_number() => numbers(expected, given),
 			(Type::String, Type::Literal(_)) => true,
 			(Type::Array(expected), Type::Array(given)) => {
@@ -743,8 +760,18 @@ impl Types {
 		Type::Enumeration(id)
 	}
 
+	pub(crate) fn only_float_literals(&self, ty: Type) -> bool {
+		self.members(&ty)
+			.iter()
+			.all(|member| matches!(member, Type::FloatLiteral(_)))
+	}
+
 	pub(crate) fn float_type(&self, ty: Type) -> Option<Type> {
-		self.members(&ty).iter().copied().find(|ty| ty.is_float())
+		self.members(&ty)
+			.iter()
+			.copied()
+			.find(|ty| ty.is_float())
+			.map(Type::scalar_base)
 	}
 
 	pub fn enumeration_id(&self, ty: Type) -> Option<EnumerationId> {
@@ -890,6 +917,12 @@ impl Types {
 					alternatives.push(item);
 				}
 			}
+		}
+		if alternatives.contains(&Type::BooleanLiteral(false))
+			&& alternatives.contains(&Type::BooleanLiteral(true))
+		{
+			alternatives.retain(|ty| !matches!(ty, Type::BooleanLiteral(_)));
+			alternatives.push(Type::Boolean);
 		}
 		self.combine_enumerations(&mut alternatives);
 		alternatives.sort_unstable();

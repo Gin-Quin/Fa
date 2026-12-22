@@ -18,7 +18,7 @@ use crate::values::{Value, Wants};
 fn literal_type(item: Type) -> bool {
 	match item {
 		Type::Integer(integer) => integer.minimum == integer.maximum,
-		Type::Literal(_) => true,
+		Type::Literal(_) | Type::FloatLiteral(_) | Type::BooleanLiteral(_) => true,
 		_ => false,
 	}
 }
@@ -109,6 +109,13 @@ impl<'tree> Checker<'tree> {
 						Type::String => true,
 						_ => false,
 					}),
+					View::Boolean(value) => {
+						items.contains(&Type::Boolean)
+							|| items.contains(&Type::BooleanLiteral(value))
+					}
+					View::Float(value) if items.iter().copied().all(literal_type) => {
+						items.contains(&Type::float_literal(value))
+					}
 					View::Integer(literal) if items.iter().copied().all(literal_type) => {
 						let number = crate::expressions::signed(literal);
 						items.iter().any(
@@ -284,14 +291,21 @@ impl<'tree> Checker<'tree> {
 			.filter(|choice| matches!(choice.member, Type::Object(_)))
 			.count();
 		let members = self.types.members(&result);
-		let strings = members.iter().all(|item| matches!(item, Type::Literal(_)));
+		let same_storage = members.iter().all(|item| matches!(item, Type::Literal(_)))
+			|| self.types.only_float_literals(result)
+			|| result == Type::Boolean;
 		let source = object
 			.narrowed_from
 			.as_deref()
 			.copied()
 			.unwrap_or((union, object.side()));
-		let discriminant = (members.iter().copied().all(literal_type)
-			&& matches!(result, Type::Union(_))
+		let boolean = result == Type::Boolean
+			&& field
+				.choices
+				.iter()
+				.all(|choice| matches!(choice.value_type(&self.types), Type::BooleanLiteral(_)));
+		let discriminant = ((boolean
+			|| (members.iter().copied().all(literal_type) && matches!(result, Type::Union(_))))
 			&& source.1.origin.is_some())
 		.then(|| {
 			Box::new(Discriminant {
@@ -300,31 +314,32 @@ impl<'tree> Checker<'tree> {
 				side: source.1,
 			})
 		});
-		if untagged != 1 && (field.has_one_type(&self.types) || strings) {
+		let mut value = if untagged != 1 && (field.has_one_type(&self.types) || same_storage) {
 			let kind = ExpressionKind::SharedField {
 				object: Box::new(object.expression),
 				field,
 			};
-			let mut value = Value::new(kind, result, span).with(None, object.effects);
-			value.discriminant = discriminant;
-			return Some(value);
+			Value::new(kind, result, span).with(None, object.effects)
+		} else {
+			// Different field types require a store into the join on each path.
+			// Evaluate the receiver once, even when it came from a call.
+			self.held(body, object, span, |checker, body, local| {
+				let choices = field
+					.choices
+					.iter()
+					.map(|choice| {
+						let subject = Value::new(ExpressionKind::Local(local), choice.member, span);
+						let data = checker.object_data(subject);
+						let value = checker.field_at(data, choice.object, choice.field, span);
+						(choice.member, value)
+					})
+					.collect();
+				checker.select_alternative(body, local, choices, result, span)
+			})?
+		};
+		if boolean && let Some(field) = &discriminant {
+			value.condition = field.holds(self, Type::BooleanLiteral(true));
 		}
-
-		// Different field types require a store into the join on each path.
-		// Evaluate the receiver once, even when it came from a call.
-		let mut value = self.held(body, object, span, |checker, body, local| {
-			let choices = field
-				.choices
-				.iter()
-				.map(|choice| {
-					let subject = Value::new(ExpressionKind::Local(local), choice.member, span);
-					let data = checker.object_data(subject);
-					let value = checker.field_at(data, choice.object, choice.field, span);
-					(choice.member, value)
-				})
-				.collect();
-			checker.select_alternative(body, local, choices, result, span)
-		})?;
 		value.discriminant = discriminant;
 		Some(value)
 	}

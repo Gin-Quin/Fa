@@ -82,6 +82,7 @@ impl Interval {
 				minimum: Integer::ZERO,
 				maximum: Integer::from(union.length) - 1,
 			}),
+			Type::BooleanLiteral(value) => Some(Interval::exact(i128::from(value))),
 			Type::Boolean => Some(Interval {
 				minimum: Integer::ZERO,
 				maximum: Integer::ONE,

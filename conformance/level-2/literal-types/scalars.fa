@@ -1,0 +1,19 @@
+type Yes = true
+type Half = 0.5
+type Switch = false | Boolean
+type Rate = 0.5 | Float
+function expect = (_ok: Yes, rate: Half): Float => rate + 1.0
+function keep = <Value>(value: Value): Value => value
+function dynamic = (value: Boolean, number: Float): Switch => {
+	let saved: Rate = number
+	value and saved > 0.0
+}
+let yes: Yes = true
+let half: Half = 0.5
+let known = 0.5
+let flag = true
+let levels: Array<Half> = [0.5, known]
+console.log(expect(yes, half), expect(true, known), expect(flag, levels[1]))
+console.log(keep<true>(true), keep<0.5>(0.5), not yes, dynamic(true, 3.0))
+-- prints: 1.5 1.5 1.5
+-- prints: true 0.5 false true

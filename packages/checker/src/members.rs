@@ -701,7 +701,7 @@ fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember>
 		{
 			BuiltinMember::Parse
 		}
-		(float, true) if float.is_float() => {
+		(float @ (Type::Float | Type::Float32), true) => {
 			let &(_, double, single) = FLOAT_CONSTANTS
 				.iter()
 				.find(|(constant, ..)| *constant == name)?;

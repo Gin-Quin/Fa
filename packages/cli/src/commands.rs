@@ -1,13 +1,14 @@
 //! Each command: it reads its files, calls the driver or the formatter, and writes the results.
 
 mod bun;
+mod sources;
 mod testing;
 
 use std::fs;
 use std::io;
 use std::path::Path;
 
-use fa_driver::{Compilation, InternalError, SourceMap, Target, render_diagnostics};
+use fa_driver::{InternalError, SourceMap, render_diagnostics};
 
 use crate::arguments::{Command, HELP};
 
@@ -53,25 +54,24 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 		}
 		Command::Help => print!("{HELP}"),
 		Command::Version => println!("fa {}", env!("CARGO_PKG_VERSION")),
-		Command::Check(file) => {
-			if compile(&file, true)?.has_errors() {
-				return Err(Failure::Reported);
-			}
-		}
+		Command::Check(selection) => sources::check(selection)?,
 		Command::Run {
-			file,
+			selection,
 			arguments,
 			overflow_checks,
-		} => return bun::Module::new(&javascript(&file, overflow_checks)?, "run")?.run(&arguments),
+		} => {
+			return bun::Module::new(&sources::runnable(selection, overflow_checks)?, "run")?
+				.run(&arguments);
+		}
 		Command::Test {
 			files,
 			overflow_checks,
 		} => return testing::run(files, testing::Engine::Bun, overflow_checks),
 		Command::Build {
-			file,
+			selection,
 			output,
 			overflow_checks,
-		} => build(&file, output.as_deref(), overflow_checks)?,
+		} => sources::build(selection, output.as_deref(), overflow_checks)?,
 		Command::Format { files, check } => {
 			let mut status = 0;
 			for file in files {
@@ -85,7 +85,7 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 			file,
 			overflow_checks,
 		} => {
-			let compilation = compile(&file, overflow_checks)?;
+			let compilation = sources::compile_file(&file, overflow_checks, true)?.0;
 			print!("{}", compilation.program.ok_or(Failure::Reported)?);
 		}
 		Command::Interpret {
@@ -100,7 +100,7 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 			arguments,
 			overflow_checks,
 		} => {
-			let compilation = compile(&file, overflow_checks)?;
+			let compilation = sources::compile_file(&file, overflow_checks, true)?.0;
 			let program = compilation.program.ok_or(Failure::Reported)?;
 			return Ok(fa_driver::interpret_with_arguments(
 				&program,
@@ -121,38 +121,6 @@ fn read(file: &str) -> Result<String, Failure> {
 fn write(path: &Path, text: &str) -> Result<(), Failure> {
 	fs::write(path, text)
 		.map_err(|error| Failure::Message(format!("cannot write {}: {error}", path.display())))
-}
-
-/// Compiles a file for JavaScript and writes its diagnostics on standard error.
-fn compile(file: &str, overflow_checks: bool) -> Result<Compilation, Failure> {
-	let project = fa_driver::Project::standalone(Path::new(file))
-		.map_err(|error| Failure::Message(format!("cannot read {file}: {error}")))?;
-	let compilation = project.compile(Target::JavaScript, overflow_checks)?;
-	eprint!("{}", compilation.rendered_diagnostics());
-	Ok(compilation)
-}
-
-/// The JavaScript module of a file, when it compiles without error.
-fn javascript(file: &str, overflow_checks: bool) -> Result<String, Failure> {
-	let program = compile(file, overflow_checks)?
-		.program
-		.ok_or(Failure::Reported)?;
-	Ok(fa_driver::javascript(&program)?)
-}
-
-/// `fa build`: writes `<directory>/bun/<name>.js`.
-fn build(file: &str, output: Option<&str>, overflow_checks: bool) -> Result<(), Failure> {
-	let module = javascript(file, overflow_checks)?;
-	let source = Path::new(file);
-	let directory = match output {
-		Some(directory) => Path::new(directory).join("bun"),
-		None => source.with_file_name("build").join("bun"),
-	};
-	fs::create_dir_all(&directory).map_err(|error| {
-		Failure::Message(format!("cannot create {}: {error}", directory.display()))
-	})?;
-	let name = source.file_stem().unwrap_or_default().to_string_lossy();
-	write(&directory.join(format!("{name}.js")), &module)
 }
 
 /// `fa format` for one file.

@@ -1037,3 +1037,129 @@ fn each_test_reinitializes_neighbouring_values_after_failure() {
 		assert!(run.errors.contains("assertion failed"), "{run:?}");
 	}
 }
+
+#[test]
+fn package_entries_and_scripts_run_in_their_own_roots() {
+	let root = folder(
+		"package-application",
+		&[
+			(
+				"package.fa",
+				"export = { name = \"tool\", entry = \"application/start.fa\", build = { output = \"dist\" } }\n",
+			),
+			(
+				"application/start.fa",
+				"export function = (arguments: Array<String>): Integer => { console.log(library.greet(arguments.get(0) ?? \"Guest\"))\n4 }\n",
+			),
+			(
+				"library/greet.fa",
+				"export function = (name: String): String => \"Hi {name}\"\n",
+			),
+			(
+				"scripts/seed.fa",
+				"console.log(library.greet(arguments.get(0) ?? \"Guest\"))\n",
+			),
+			(
+				"library/greet.test.fa",
+				"test \"greeting\" { assert greet(\"Bo\") == \"Hi Bo\" }\n",
+			),
+		],
+	);
+	assert_eq!(fa(&root.join("library"), &["check"]), outcome(0, "", ""));
+	for args in [
+		&["run", "tool", "Amy"][..],
+		&["compiler", "interpret", "application/start.fa", "Amy"],
+	] {
+		assert_eq!(fa(&root, args), outcome(4, "Hi Amy\n", ""));
+	}
+	assert_eq!(
+		fa(&root, &["run", "scripts/seed.fa", "Cy"]),
+		outcome(0, "Hi Cy\n", "")
+	);
+	assert_eq!(fa(&root, &["build"]), outcome(0, "", ""));
+	let mut process = Command::new(fa_driver::bun().unwrap());
+	process.arg(root.join("dist/bun/main.js")).arg("Dee");
+	assert_eq!(finish(&mut process), outcome(4, "Hi Dee\n", ""));
+}
+
+#[test]
+fn workspace_commands_select_packages_and_tests_by_configuration() {
+	let root = folder(
+		"workspace-commands",
+		&[
+			(
+				"workspace.fa",
+				"export = { build = { output = \"out\" }, test = { include = [\"library/**/*.test.fa\"] } }\n",
+			),
+			(
+				"packages/tools/demo/package.fa",
+				"export = { name = \"demo\" }\n",
+			),
+			(
+				"packages/tools/demo/application/main.fa",
+				"export function = () => { console.log(\"demo\") }\n",
+			),
+			(
+				"packages/tools/demo/application/ignored.test.fa",
+				"test \"ignored\" { assert false }\n",
+			),
+			(
+				"packages/tools/demo/library/nested/double.fa",
+				"export function = (n: Integer): Integer => n * 2\n",
+			),
+			(
+				"packages/tools/demo/library/nested/double.test.fa",
+				"test \"works\" { assert double(2) == 4 }\n",
+			),
+			(
+				"packages/shared/package.fa",
+				"export = { name = \"core\" }\n",
+			),
+			(
+				"packages/shared/library/helpers.test.fa",
+				"test \"other\" {}\n",
+			),
+		],
+	);
+	let all = fa(&root, &["test"]);
+	assert_eq!(all.status, 0, "{all:?}");
+	assert!(
+		all.output.contains(" works\n")
+			&& all.output.contains("other")
+			&& !all.output.contains("ignored"),
+		"{all:?}"
+	);
+	let focused = fa(&root, &["test", "core"]);
+	assert_eq!(focused.status, 0, "{focused:?}");
+	assert!(focused.output.contains("other") && !focused.output.contains(" works\n"));
+	let missing = fa(&root, &["check", "missing"]);
+	assert!(missing.errors.contains("CLI004"), "{missing:?}");
+	let build = fa(&root, &["build"]);
+	assert_eq!(build.status, 0, "{build:?}");
+	assert!(root.join("packages/tools/demo/out/bun/main.js").is_file());
+	assert!(!root.join("packages/shared/out").exists());
+	let demo = fa(&root, &["run", "demo"]);
+	assert_eq!(demo, outcome(0, "demo\n", ""));
+}
+
+#[test]
+fn package_check_includes_tests_but_build_excludes_them() {
+	let root = folder(
+		"package-check",
+		&[
+			("package.fa", "export = { name = \"tool\" }\n"),
+			("application/main.fa", "export function = () => {}\n"),
+			(
+				"application/bad.test.fa",
+				"test \"bad\" { let n: String = 3 }\n",
+			),
+		],
+	);
+	let check = fa(&root, &["check"]);
+	assert_eq!(check.status, 1, "{check:?}");
+	assert!(
+		check.errors.contains("application/bad.test.fa") && check.errors.contains("E-TYPE-1"),
+		"{check:?}"
+	);
+	assert_eq!(fa(&root, &["build"]), outcome(0, "", ""));
+}

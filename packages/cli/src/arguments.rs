@@ -1,25 +1,30 @@
 //! Reads the arguments of the command line into a `Command`.
 
+pub enum Selection {
+	File(String),
+	Packages(Option<String>),
+}
+
 /// What the person asked for.
 pub enum Command {
 	/// `fa` alone: the help, as a mistake.
 	Nothing,
 	Help,
 	Version,
-	Check(String),
+	Check(Selection),
 	Run {
-		file: String,
+		selection: Selection,
 		arguments: Vec<String>,
-		overflow_checks: bool,
+		overflow_checks: Option<bool>,
 	},
 	Test {
 		files: Vec<String>,
-		overflow_checks: bool,
+		overflow_checks: Option<bool>,
 	},
 	Build {
-		file: String,
+		selection: Selection,
 		output: Option<String>,
-		overflow_checks: bool,
+		overflow_checks: Option<bool>,
 	},
 	Format {
 		files: Vec<String>,
@@ -27,12 +32,12 @@ pub enum Command {
 	},
 	Intermediate {
 		file: String,
-		overflow_checks: bool,
+		overflow_checks: Option<bool>,
 	},
 	Interpret {
 		file: String,
 		arguments: Vec<String>,
-		overflow_checks: bool,
+		overflow_checks: Option<bool>,
 	},
 }
 
@@ -46,6 +51,10 @@ Usage: fa <command> [arguments]
 
 Commands:
   check <file.fa>                           check a file and write its diagnostics
+  check [<package>]                         check a package or workspace
+  run <package> [args...]                   run the application with Bun
+  build [<package>]                         build package applications
+  test [<package>]                          run package tests
   run [--target=bun] <file.fa> [args...]    compile a file and run it with Bun
   test [<file.test.fa>...]                  run test files with Bun (the current directory
                                             by default)
@@ -151,9 +160,10 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 			file => files.push(file.to_owned()),
 		}
 	}
-	let overflow_checks = overflow_checks.unwrap_or(name != "build");
 	if name == "test" {
-		if let Some(file) = files.iter().find(|file| !fa_driver::is_test_file(file)) {
+		if let Some(file) = files.iter().find(|file| !fa_driver::is_test_file(file))
+			&& (files.len() > 1 || file.ends_with(".fa"))
+		{
 			return Err(format!(
 				"`{file}` is not a test file: its name must end with `.test.fa`"
 			));
@@ -163,46 +173,67 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 			overflow_checks,
 		});
 	}
-	if files.is_empty() {
-		return Err(format!("`fa {name}` needs a file"));
-	}
 	if name != "format" && files.len() > 1 {
 		return Err(format!(
 			"`fa {name}` takes one file: `{}` is one too many",
 			files[1]
 		));
 	}
-	if let Some(file) = files.iter().find(|file| !file.ends_with(".fa")) {
-		return Err(format!(
-			"`{file}` is not a Fa file: its name does not end with `.fa`"
-		));
+	let package = matches!(name.as_str(), "build" | "check" | "run")
+		&& files
+			.first()
+			.is_none_or(|file| !file.contains('.') || std::path::Path::new(file).is_dir());
+	if !package {
+		if files.is_empty() {
+			return Err(format!("`fa {name}` needs a file"));
+		}
+		if let Some(file) = files.iter().find(|file| !file.ends_with(".fa")) {
+			return Err(format!(
+				"`{file}` is not a Fa file: its name does not end with `.fa`"
+			));
+		}
 	}
-	let file = files[0].clone();
-	if matches!(name.as_str(), "build" | "run") && fa_driver::is_test_file(&file) {
+	if name == "format" {
+		return Ok(Command::Format { files, check });
+	}
+	let file = files.pop();
+	if matches!(name.as_str(), "build" | "run")
+		&& let Some(file) = file.as_deref().filter(|file| fa_driver::is_test_file(file))
+	{
 		return Err(format!(
 			"`{file}` is a test file: use `fa test` or `fa check`"
 		));
 	}
+	if name.starts_with("compiler ") {
+		let file = file.expect("compiler commands need a file");
+		return Ok(if name == "compiler ir" {
+			Command::Intermediate {
+				file,
+				overflow_checks,
+			}
+		} else {
+			Command::Interpret {
+				file,
+				arguments,
+				overflow_checks,
+			}
+		});
+	}
+	let selection = if package {
+		Selection::Packages(file)
+	} else {
+		Selection::File(file.expect("source file"))
+	};
 	Ok(match name.as_str() {
-		"check" => Command::Check(file),
+		"check" => Command::Check(selection),
 		"run" => Command::Run {
-			file,
+			selection,
 			arguments,
 			overflow_checks,
 		},
-		"build" => Command::Build {
-			file,
+		_ => Command::Build {
+			selection,
 			output,
-			overflow_checks,
-		},
-		"format" => Command::Format { files, check },
-		"compiler ir" => Command::Intermediate {
-			file,
-			overflow_checks,
-		},
-		_ => Command::Interpret {
-			file,
-			arguments,
 			overflow_checks,
 		},
 	})

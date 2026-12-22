@@ -1,4 +1,4 @@
-//! Run standalone test files. All files are checked before selection because a focused test
+//! Run selected test files. All files are checked before selection because a focused test
 //! in any one file changes which tests run in every file.
 
 use std::env;
@@ -10,9 +10,8 @@ use std::time::{Duration, Instant};
 
 use fa_driver::{Program, TestMode};
 
-use super::{Failure, bun, compile};
+use super::{Failure, bun, sources};
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 const FILE_TIMEOUT_SECONDS: u64 = 300;
 
 #[derive(Clone, Copy)]
@@ -21,15 +20,43 @@ pub enum Engine {
 	Interpreter,
 }
 
-pub fn run(mut files: Vec<String>, engine: Engine, overflow_checks: bool) -> Result<i32, Failure> {
-	if files.is_empty() {
-		files = discover()?;
-	}
+pub fn run(
+	mut files: Vec<String>,
+	engine: Engine,
+	overflow_checks: Option<bool>,
+) -> Result<i32, Failure> {
 	let mut suites = Vec::new();
 	let mut focused = false;
 	let mut errors = false;
+	let mut checked = Vec::new();
+	let package = files.first().filter(|file| !fa_driver::is_test_file(file));
+	if files.is_empty() || package.is_some() {
+		if let Some(packages) = sources::packages(package.map(String::as_str))? {
+			for package in packages {
+				for path in package.tests() {
+					let file = package.directory.join(path);
+					let file = file
+						.strip_prefix(sources::cwd()?)
+						.unwrap_or(&file)
+						.to_string_lossy()
+						.into_owned();
+					let compiled = sources::compile_member(&package, path, overflow_checks, true)?;
+					checked.push((file, compiled, package.config.timeout_ms));
+				}
+			}
+			files.clear();
+		} else if package.is_some() {
+			return Err(Failure::Message(format!("no package named `{}`", files[0])));
+		} else {
+			files = discover()?;
+		}
+	}
 	for file in files {
-		let Some(program) = compile(&file, overflow_checks)?.program else {
+		let (compiled, timeout) = sources::compile_file(&file, overflow_checks, true)?;
+		checked.push((file, compiled, timeout));
+	}
+	for (file, compiled, timeout) in checked {
+		let Some(program) = compiled.program else {
 			errors = true;
 			continue;
 		};
@@ -47,15 +74,15 @@ pub fn run(mut files: Vec<String>, engine: Engine, overflow_checks: bool) -> Res
 				errors = true;
 			}
 		}
-		suites.push((file, program));
+		suites.push((file, program, Duration::from_millis(timeout)));
 	}
 	if errors {
 		return Err(Failure::Reported);
 	}
 	let timeout = file_timeout()?;
 	let mut status = 0;
-	for (file, program) in suites {
-		status |= run_file(&file, &program, engine, focused, timeout)?;
+	for (file, program, test_timeout) in suites {
+		status |= run_file(&file, &program, engine, focused, timeout, test_timeout)?;
 	}
 	Ok(status)
 }
@@ -124,6 +151,7 @@ fn run_file(
 	engine: Engine,
 	focused: bool,
 	timeout: Duration,
+	test_timeout: Duration,
 ) -> Result<i32, Failure> {
 	let selected = |mode| mode == TestMode::Only || (!focused && mode == TestMode::Run);
 	let module = match engine {
@@ -142,7 +170,7 @@ fn run_file(
 			"not run"
 		} else {
 			let status = match &module {
-				Some(module) => run_test(module, file, index, started, timeout)?,
+				Some(module) => run_test(module, file, index, started, timeout, test_timeout)?,
 				None => {
 					fa_driver::interpret_test(program, index, &mut io::stdout(), &mut io::stderr())
 				}
@@ -171,14 +199,15 @@ fn run_test(
 	index: usize,
 	started: Instant,
 	timeout: Duration,
+	test_timeout: Duration,
 ) -> Result<i32, Failure> {
 	let remaining = timeout.saturating_sub(started.elapsed());
 	if !remaining.is_zero()
-		&& let Some(status) = module.test(index, remaining.min(TEST_TIMEOUT))?
+		&& let Some(status) = module.test(index, remaining.min(test_timeout))?
 	{
 		return Ok(status);
 	}
-	if remaining <= TEST_TIMEOUT {
+	if remaining <= test_timeout {
 		eprintln!(
 			"fa: {file}: file exceeded FA_TEST_TIMEOUT ({} s)",
 			timeout.as_secs()
@@ -186,7 +215,7 @@ fn run_test(
 	} else {
 		eprintln!(
 			"fa: {file}: test exceeded its timeout ({} ms)",
-			TEST_TIMEOUT.as_millis()
+			test_timeout.as_millis()
 		);
 	}
 	Ok(101)

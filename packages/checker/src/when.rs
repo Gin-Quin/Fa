@@ -744,9 +744,8 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(Value, bool)> {
 		let mut matching = Vec::new();
 		let mut adds = false;
-		let mixed = self
-			.types
-			.both_integer_kinds(body.local(patterns.local)?.value_type?);
+		let declared = body.local(patterns.local)?.value_type?;
+		let mixed = self.types.both_integer_kinds(declared);
 		for item in &mut patterns.alternatives {
 			let actual = item.value_type;
 			if let Type::Integer(given) = actual {
@@ -763,7 +762,7 @@ impl<'tree> Checker<'tree> {
 						adds |= added;
 					}
 				}
-			} else if self.types.accepts(expected, actual) {
+			} else if self.matches_alternative(declared, expected, actual) {
 				matching.push(actual);
 				patterns.matched.push((actual, Interval::of_type(actual)));
 				adds |= !item.is_empty();
@@ -809,6 +808,23 @@ impl<'tree> Checker<'tree> {
 			)
 		})?;
 		Some((test, adds))
+	}
+
+	/// A written object alternative in the subject names its own runtime tag.
+	/// A pattern for a different shape can still match several alternatives.
+	fn matches_alternative(&self, declared: Type, expected: Type, actual: Type) -> bool {
+		let Type::Object(object) = actual else {
+			return self.types.accepts(expected, actual);
+		};
+		self.types.members(&expected).iter().any(|&item| {
+			if let Type::Object(other) = item
+				&& self.types.members(&declared).contains(&item)
+				&& self.types.distinct_origins(object, other)
+			{
+				return false;
+			}
+			self.types.accepts(item, actual)
+		})
 	}
 
 	pub fn alternative_test(

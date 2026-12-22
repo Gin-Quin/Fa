@@ -8,3 +8,18 @@ console.log(choose(person, greeting, true).describe(), choose(person, greeting, 
 function show = (value: Person | Greeting) => value.describe()
 console.log(show(person), show(greeting))
 -- prints: Ada Hello Bo
+function checks = (value: Person | Greeting) => "{value is Person} {value is Greeting}"
+console.log(checks(person), checks(greeting))
+-- prints: true false false true
+function branch = (value: Person | Greeting) => when value is {
+	Person as p => p.describe()
+	Greeting as g => g.describe()
+}
+console.log(branch(person), branch(greeting))
+-- prints: Ada Hello Bo
+function narrow = (value: Person | Greeting): String => {
+	if value is Person { return value.describe() }
+	value.describe()
+}
+console.log(narrow(person), narrow(greeting))
+-- prints: Ada Hello Bo

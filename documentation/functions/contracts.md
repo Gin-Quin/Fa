@@ -210,7 +210,24 @@ Asynchronous functions, foreign declarations and the implicitly invoked `destroy
 
 ### Conditions
 
-The compiler accepts integer and Boolean parameters, integer type bounds, array and string lengths, set and map sizes, optional presence tests, direct predicate calls and their combinations. The table gives the full language rules. Data field paths such as `self.n`, `static` constants and the two forms for mutable paths remain planned.
+The compiler accepts integer and Boolean parameters, integer type bounds, array and string lengths, set and map sizes, optional presence tests, direct predicate calls and their combinations. A clause or predicate can also follow public data fields on an object parameter, including `self`. It can read an integer, a Boolean, a length or a size this way.
+
+```fa
+type Counter = {
+	n: Integer
+	function positive = (self): Integer
+		where self.n > 0
+		ensures result == self.n
+	=> self.n
+}
+
+function read = (counter: Counter): Integer =>
+	if counter.n > 0 { counter.positive() } else { 0 }
+
+console.log(read({ n = 5 })) -- 5
+```
+
+The table gives the full language rules. Paths through optional or union fields, fields of `result`, `static` constants and the two forms for mutable paths remain planned.
 
 | Part | Allowed in a clause or predicate |
 | --- | --- |

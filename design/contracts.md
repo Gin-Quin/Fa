@@ -64,7 +64,11 @@ Levels 1 and 2 check parameter and result types, `throws`, `where` and `ensures`
 | `throws` | Handle or propagate errors | Account for escaping errors |
 | Result type and `ensures` | Learn them on **success** | Prove them on every successful exit |
 
-A ranged result supplies a guarantee about one value. A guard on an optional establishes a local fact about its tag. At level 2, a method can require a bound on an ordinary [argument](../conformance/level-2/methods/receiver.fa). Clauses can observe `length` on an array or string and `size` on a set or map. The checker still rejects a field path such as `self.n` in a clause.
+A ranged result supplies a guarantee about one value. A guard on an optional establishes a local fact about its tag. At level 2, a method can require a bound on an ordinary [argument](../conformance/level-2/methods/receiver.fa) or on a [public field of `self`](../conformance/level-2/contract-fields.fa). A clause or predicate can follow public data fields of an object parameter to an integer, a Boolean, an array or string length or a set or map size. Private fields, paths through optional or union fields and fields of `result` stay outside this subset.
+
+The checker [publishes a condition](../packages/checker/src/contracts/fields.rs) with the tracked parameters first, including the slot for `Float`. Next come the observed fields, then the tracked result. Each path names a parameter position and a sequence of field names. This preserves the meaning of a contract when [a function adapter reorders fields](../conformance/level-2/contract-field-values.fa). The checker reads guarantees in a copy of the signature's facts. The body still has to prove them on every successful return.
+
+A call uses each argument's field identities [when that argument is evaluated](../conformance/level-2/contract-field-order.fa). A write in a later argument replaces the affected identities in the caller. A guarantee about the earlier value still refers to the original identities. These observations add no runtime reads.
 
 [Functions in other files](../conformance/modules/level-2/contract/) share the checked signatures of one program. A predicate call in a clause resolves in the declaration's scope, including a [namespace](../conformance/modules/level-2/namespaced-contract/). A [generic predicate](../conformance/modules/level-2/generic-predicate/) uses its selected type arguments. The condition refers to the slots of the signature, so substituting the caller's observations works across parameter renamings.
 

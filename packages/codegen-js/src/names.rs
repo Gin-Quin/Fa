@@ -64,13 +64,14 @@ const RESERVED: [&str; 51] = [
 
 /// The globals the output reads, `Number` and `RangeError` included because the helpers read
 /// them.
-const GLOBALS: [&str; 14] = [
+const GLOBALS: [&str; 15] = [
 	"console",
 	"process",
 	"BigInt",
 	"String",
 	"Number",
 	"Array",
+	"Object",
 	"ArrayBuffer",
 	"Uint8Array",
 	"TextEncoder",

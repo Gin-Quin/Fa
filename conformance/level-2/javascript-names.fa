@@ -1,7 +1,7 @@
 -- Fa names that are JavaScript keywords or globals keep working.
 let class = 1
 let default = 2
-let Math = 3
+let Math = 3 -- warning: W-DECL-1
 let undefined = 4
 let process = 5
 console.log(class + default + Math + undefined + process)
@@ -20,3 +20,9 @@ do {
 console.log(x)
 -- prints: 2
 -- prints: 1
+
+-- The table helpers use Object for structural keys and nested copies.
+let Object = 5
+let rows: Set<{ id: Integer }> = [{ id = Object }, { id = Object }]
+let saved = rows
+console.log(saved.size, rows.includes({ id = 5 })) -- prints: 1 true

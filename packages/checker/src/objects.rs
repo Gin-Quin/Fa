@@ -149,6 +149,7 @@ impl<'tree> Checker<'tree> {
 	fn declared_object(&mut self, owner: Option<usize>, members: &[usize]) -> Option<Type> {
 		let mut fields = Vec::with_capacity(members.len());
 		let mut valid = true;
+		let mut explicit = Vec::new();
 		let mut methods = Vec::new();
 		for &member in members {
 			if let View::Function { name, .. } = syntax::view(self.tree, member) {
@@ -163,9 +164,26 @@ impl<'tree> Checker<'tree> {
 				methods.push(name);
 				continue;
 			}
-			match self.written_field(member, &fields) {
-				Some(field) => fields.push(field),
-				None => valid = false,
+			let Some(additions) = self.written_fields(member, &mut explicit) else {
+				valid = false;
+				continue;
+			};
+			for field in additions {
+				if let Some((_, existing)) = Field::find(&fields, &field.name) {
+					if existing.value_type != field.value_type {
+						self.error(
+							codes::TYPE_SPREAD_CONFLICT,
+							format!(
+								"The field `{}` has different types. Omit it from one spread",
+								field.name
+							),
+							self.span(member),
+						);
+						valid = false;
+					}
+				} else {
+					fields.push(field);
+				}
 			}
 		}
 		let private = fields.iter().any(|field| field.name.starts_with('#'));
@@ -192,7 +210,14 @@ impl<'tree> Checker<'tree> {
 		valid.then(|| Type::Object(self.types.object_with_owner(identity, fields)))
 	}
 
-	fn written_field(&mut self, member: usize, fields: &[Field]) -> Option<Field> {
+	/// A spread contributes public data fields in their original order.
+	/// A directly written field can agree with a spread, but two explicit
+	/// declarations still name the same field twice.
+	fn written_fields(
+		&mut self,
+		member: usize,
+		explicit: &mut Vec<&'tree str>,
+	) -> Option<Vec<Field>> {
 		let span = self.span(member);
 		let (name, type_expression, default, readonly) = match syntax::member(self.tree, member) {
 			Member::Field {
@@ -201,8 +226,26 @@ impl<'tree> Checker<'tree> {
 				value,
 				readonly,
 			} => (name, type_expression, value, readonly),
-			Member::Spread(_) => {
-				self.later(later("the spread of a type", 2), span);
+			Member::Spread(source) => {
+				let ty = self.written_type(source, false)?;
+				if let Type::Object(id) = ty
+					&& !self.types.is_tuple(id)
+					&& !self.is_range(ty)
+				{
+					return Some(
+						self.types
+							.fields(id)
+							.iter()
+							.filter(|field| !field.name.starts_with('#'))
+							.cloned()
+							.collect(),
+					);
+				}
+				self.error(
+					codes::TYPE_SPREAD,
+					"Only an object type can supply fields in a type spread",
+					span,
+				);
 				return None;
 			}
 			Member::Later(construct) => {
@@ -220,7 +263,7 @@ impl<'tree> Checker<'tree> {
 			Member::Invalid => return None,
 		};
 		let text = self.text(name);
-		if Field::find(fields, text).is_some() {
+		if explicit.contains(&text) {
 			self.error(
 				codes::DECLARED_TWICE,
 				format!("The field `{text}` is already declared: give this field another name"),
@@ -228,6 +271,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
+		explicit.push(text);
 		let written = type_expression.map(|index| self.written_type(index, false));
 		let value_type = match default {
 			None => written??,
@@ -261,12 +305,12 @@ impl<'tree> Checker<'tree> {
 				value_type
 			}
 		};
-		Some(Field {
+		Some(vec![Field {
 			name: text.to_string(),
 			value_type,
 			default,
 			readonly,
-		})
+		}])
 	}
 
 	fn check_field_defaults(&mut self) {

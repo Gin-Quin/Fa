@@ -1,0 +1,11 @@
+type Count = { readonly n: Integer, function get = (self) => self.n }
+type Word = { n: String }
+type Conflict = { ...Count, ...Word } -- error: TY101
+type ConflictFirst = { n: String, ...Count } -- error: TY101
+type ConflictLast = { ...Count, n: String } -- error: TY101
+type Invalid = { ...Integer } -- error: TY100
+type BadTuple = { ...Tuple<Integer, String> } -- error: TY100
+type Child = { ...Count }
+mutable child = Child { n = 1 }
+child.n = 2 -- error: E-OBJ-10
+let n = child.get() -- error: E-OBJ-5

@@ -263,6 +263,10 @@ pub const NOT_CALLABLE: &str = "FN064";
 pub const UNKNOWN_FIELD_GIVEN: &str = "E-OBJ-1";
 /// An object literal without a field of its type.
 pub const MISSING_FIELD: &str = "E-OBJ-2";
+/// Only an object type can contribute fields to a type spread.
+pub const TYPE_SPREAD: &str = "TY100";
+/// A type spread would override a field with a different type.
+pub const TYPE_SPREAD_CONFLICT: &str = "TY101";
 /// A private member can only be used by functions of its declaring type.
 pub const PRIVATE_MEMBER: &str = "E-OBJ-4";
 /// A field given twice in an object literal.

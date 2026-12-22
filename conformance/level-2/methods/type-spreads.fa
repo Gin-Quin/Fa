@@ -1,0 +1,21 @@
+type Parent = {
+	readonly id: Integer
+	size: Integer = 13
+	#hidden: Integer = 7
+	function describe = (self) => self.#hidden
+}
+type Extra = { id: Integer, color: String }
+type Child = {
+	...Parent
+	...Extra
+	size: Integer
+	function describe = (self) => self.id + self.size
+}
+let child = Child { id = 1, color = "blue" }
+console.log(child, child.describe())
+-- prints: { id = 1, size = 13, color = "blue" } 14
+
+type Other = { size: String, name: String }
+type Selected = { ...Parent, ...Omit<Other, { size }> }
+console.log(Selected { id = 4, name = "red" })
+-- prints: { id = 4, size = 13, name = "red" }

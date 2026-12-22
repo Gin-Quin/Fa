@@ -68,15 +68,20 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		index: usize,
 		wants: Wants,
-		function: FunctionId,
+		functions: &[FunctionId],
 		position: usize,
 	) -> Option<Value> {
 		if self.callback_candidate(body, index) {
 			self.nested(self.span(index), 1, |checker| {
-				checker.check_function(function.0 as usize);
+				for function in functions {
+					checker.check_function(function.0 as usize);
+				}
 				Some(())
 			})?;
-			if self.borrows_argument(function, position) {
+			if functions
+				.iter()
+				.all(|&id| self.borrows_argument(id, position))
+			{
 				return self.borrowed_argument(body, index, wants);
 			}
 		}

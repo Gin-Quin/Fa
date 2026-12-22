@@ -217,6 +217,7 @@ impl<'tree> Checker<'tree> {
 		})?;
 		let supplied = self.bind_supplied(
 			body,
+			&[function],
 			parameters,
 			positions,
 			receiver,
@@ -229,6 +230,7 @@ impl<'tree> Checker<'tree> {
 	pub(super) fn bind_supplied(
 		&mut self,
 		body: &mut Body<'tree>,
+		functions: &[FunctionId],
 		parameters: &[(&str, Type)],
 		positions: Vec<(usize, usize)>,
 		receiver: Option<Value>,
@@ -247,7 +249,7 @@ impl<'tree> Checker<'tree> {
 			let position = first + position;
 			let expected = parameters[position].1;
 			let Some(value) =
-				self.supplied_value(body, index, Wants::Type(expected), function, position)
+				self.supplied_value(body, index, Wants::Type(expected), functions, position)
 			else {
 				valid = false;
 				continue;
@@ -257,13 +259,17 @@ impl<'tree> Checker<'tree> {
 				statements.push(Statement::Expression(value.expression));
 				break;
 			}
-			locals[position] = Some(self.call_input(
-				body,
-				expected,
-				value,
-				&mut statements,
-				self.borrows_argument(function, position),
-			)?);
+			locals[position] = Some(
+				self.call_input(
+					body,
+					expected,
+					value,
+					&mut statements,
+					functions
+						.iter()
+						.all(|&id| self.borrows_argument(id, position)),
+				)?,
+			);
 		}
 		if let Some((tail, span)) = tail
 			&& effects.completes

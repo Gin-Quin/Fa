@@ -182,6 +182,7 @@ impl<'tree> Checker<'tree> {
 			self.positions(text, span, prefix, &parameters[1..fixed], |i| optional[i])?;
 		let supplied = self.bind_supplied(
 			body,
+			&methods.iter().map(|&(_, id)| id).collect::<Vec<_>>(),
 			&parameters,
 			positions,
 			Some(receiver),

@@ -39,7 +39,23 @@ impl Types {
 		self.object_alternatives(value_type).nth(1).is_some()
 	}
 
+	/// Distinct written behavior survives a join even with identical fields.
+	/// A structural conversion to a single destination still uses accepts.
+	pub(crate) fn distinct_origins(&self, first: ObjectId, second: ObjectId) -> bool {
+		first != second
+			&& self.object_owner(first).is_some()
+			&& self.object_owner(second).is_some()
+			&& self.fields(first).len() == self.fields(second).len()
+			&& self.fields(first).iter().all(|field| {
+				Field::find(self.fields(second), &field.name)
+					.is_some_and(|(_, other)| field.value_type == other.value_type)
+			})
+	}
+
 	pub(crate) fn distinguish_objects(&self, first: ObjectId, second: ObjectId) -> bool {
+		if self.distinct_origins(first, second) {
+			return true;
+		}
 		let (first, second) = (self.fields(first), self.fields(second));
 		let distinct = |left: &[Field], right: &[Field]| {
 			left.iter().any(|field| {
@@ -113,11 +129,13 @@ impl<'tree> Checker<'tree> {
 			return true;
 		}
 		let ambiguous = self.types.members(&given).iter().any(|&source| {
-			self.types
-				.object_alternatives(expected)
-				.filter(|&id| self.types.accepts(Type::Object(id), source))
-				.nth(1)
-				.is_some()
+			!self.types.members(&expected).contains(&source)
+				&& self
+					.types
+					.object_alternatives(expected)
+					.filter(|&id| self.types.accepts(Type::Object(id), source))
+					.nth(1)
+					.is_some()
 		});
 		if ambiguous {
 			self.error(

@@ -152,6 +152,20 @@ impl<'tree> Checker<'tree> {
 						span,
 					);
 				}
+				let ty = value.value_type();
+				if matches!(ty, Type::Union(_))
+					&& !ty.may_be_none()
+					&& self
+						.types
+						.members(&ty)
+						.iter()
+						.any(|&item| self.method_id(item, self.text(*name)).is_some())
+				{
+					let count = self.types.members(&ty).len();
+					return self.nested(span, count, |checker| {
+						checker.common_call(body, value.as_ref().clone(), *name, arguments, span)
+					});
+				}
 				if self.text(*name) == "toString" {
 					let value = value.as_ref().clone();
 					self.arguments(body, arguments, &[], None);

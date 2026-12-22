@@ -1,0 +1,49 @@
+type Short = {
+	n: Integer
+	function show = (self, amount: Integer = 1) => self.n + amount
+	function print = (self) => console.log(self.n)
+}
+type Long = {
+	text: String
+	function show = (self, amount: Integer = 2) => "{self.text} {amount}"
+	function print = (self) => console.log(self.text)
+}
+function choose = (flag: Boolean): Short | Long => {
+	console.log("choose")
+	if flag { Short { n = 7 } } else { Long { text = "Fa" } }
+}
+function next = (): Integer => {
+	console.log("next")
+	3
+}
+function show = (entry: Short | Long) => entry.show()
+console.log(choose(true).show(amount = next()))
+-- prints: choose
+-- prints: next
+-- prints: 10
+console.log(choose(false).show(next()))
+-- prints: choose
+-- prints: next
+-- prints: Fa 3
+console.log(show(Short { n = 3 }), show(Long { text = "Hi" }))
+-- prints: 4 Hi 2
+choose(false).print()
+-- prints: choose
+-- prints: Fa
+
+type Failure = Errors { missing }
+type WithValue = {
+	value: Integer
+	function total = (self, ...extra: Integer) => self.value + extra.sum()
+	function get = (self) => self.value
+}
+type WithoutValue = {
+	key: String
+	function total = (self, ...extra: Integer) => extra.sum()
+	function get = (self): Integer throws Failure => throw Failure.missing
+}
+function report = (entry: WithValue | WithoutValue) => {
+	console.log(entry.total(1, ...[2, 3]), entry.get() catch _error => -1)
+}
+report(WithValue { value = 2 }) -- prints: 8 2
+report(WithoutValue { key = "x" }) -- prints: 6 -1

@@ -4,11 +4,13 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{FunctionId, Type};
+use crate::checked::{ExpressionKind, FunctionId, Type};
 use crate::codes;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
-use crate::values::Value;
+use crate::values::{Effects, Value, Wants, Way};
+
+use super::arguments::Supplied;
 
 impl<'tree> Checker<'tree> {
 	/// Reserve the same kind of function number as for a top-level declaration.
@@ -104,5 +106,130 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		self.direct_call(body, Some(callee), receiver, arguments, span)
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	/// A common method chooses an implementation at run time, after evaluating
+	/// the receiver and the written arguments exactly once.
+	pub fn common_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		receiver: Value,
+		name: fa_parser::Name,
+		arguments: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		let ty = receiver.value_type();
+		let text = self.text(name);
+		let members = self.types.members(&ty).to_vec();
+		let mut methods = Vec::new();
+		let mut parameters = vec![("self", ty)];
+		let mut optional = Vec::new();
+		let mut variadic = false;
+		for member in members {
+			let Some(method) = self.method_id(member, text) else {
+				self.error(
+					codes::NEEDS_NARROWING,
+					format!(
+						"{} has no method `{text}`. Narrow the receiver before the call",
+						self.describe(member)
+					),
+					name.span(),
+				);
+				return None;
+			};
+			self.record_call(method, span)?;
+			let entry = &self.functions[method.0 as usize];
+			self.require_access(entry.owner, text, span)?;
+			let entry = &self.functions[method.0 as usize];
+			let signature = entry.signature.as_ref()?;
+			let mut declared = entry
+				.parameters()
+				.iter()
+				.map(|p| Some((p.name, p.value_type?)))
+				.collect::<Option<Vec<_>>>()?
+				.into_iter();
+			if declared.next().is_none_or(|(name, _)| name != "self")
+				|| (!methods.is_empty()
+					&& (variadic != signature.variadic
+						|| !declared.clone().eq(parameters[1..].iter().copied())))
+			{
+				self.error(codes::NEEDS_NARROWING, format!("The parameters of `{text}` on {} differ from the other alternatives. Narrow the receiver before the call", self.describe(member)), name.span());
+				return None;
+			}
+			if methods.is_empty() {
+				variadic = signature.variadic;
+				parameters.extend(declared);
+				optional = signature.defaults[1..]
+					.iter()
+					.map(Option::is_some)
+					.collect();
+			} else {
+				for (allowed, default) in optional.iter_mut().zip(&signature.defaults[1..]) {
+					*allowed &= default.is_some();
+				}
+			}
+			methods.push((member, method));
+		}
+		let fixed = parameters.len() - usize::from(variadic);
+		let (prefix, tail) = if variadic {
+			self.variadic_arguments(arguments, fixed - 1, parameters[fixed].0)?
+		} else {
+			(arguments, &[][..])
+		};
+		let positions =
+			self.positions(text, span, prefix, &parameters[1..fixed], |i| optional[i])?;
+		let supplied = self.bind_supplied(
+			body,
+			&parameters,
+			positions,
+			Some(receiver),
+			variadic.then_some((tail, span)),
+		)?;
+		if !supplied.effects.completes {
+			return Some(Value::stopped(supplied.statements, supplied.effects, span));
+		}
+		let local = supplied.locals[0]?;
+		let before = body.facts.clone();
+		let mut exits = None;
+		let mut calls = Vec::new();
+		let mut result = None;
+		for (member, method) in methods {
+			body.facts = before.clone();
+			let mut branch = Supplied {
+				locals: supplied.locals.clone(),
+				statements: Vec::new(),
+				effects: Effects::NONE,
+			};
+			let value = Value::new(ExpressionKind::Local(local), member, span);
+			parameters[0].1 = self.functions[method.0 as usize].parameters()[0].value_type?;
+			branch.locals[0] =
+				Some(self.bind_argument(body, parameters[0].1, value, &mut branch.statements)?);
+			let call = self.complete_call(body, method, span, &parameters, branch)?;
+			body.rejoin(exits);
+			exits = Some(body.facts.clone());
+			let way = Way::of_value(&call);
+			result = Some(match result {
+				None => way,
+				Some(first) => self.join(first, way, Wants::Any)?,
+			});
+			calls.push((member, call));
+		}
+		let result = result?.value_type.unwrap_or(Type::Never);
+		let mut selected = None;
+		for (member, value) in calls.into_iter().rev() {
+			let value = self.record_store(body, value, result)?;
+			selected = Some(if let Some(other) = selected {
+				let test = self.alternative_test(body, local, member, span)?;
+				Value::choice(test, value, other, result, span)
+			} else {
+				value
+			});
+		}
+		let mut block = selected?.into_block();
+		block.block.statements.splice(..0, supplied.statements);
+		block.effects = supplied.effects.then(block.effects);
+		Some(block.into_value(span))
 	}
 }

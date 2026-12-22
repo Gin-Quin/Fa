@@ -514,6 +514,9 @@ impl Types {
 
 	/// The alternative for a checked value. Its kind alone can name several literals.
 	pub(crate) fn alternative_for(&self, expected: Type, given: Type) -> Option<Type> {
+		if matches!(given, Type::Object(_)) && self.members(&expected).contains(&given) {
+			return Some(given);
+		}
 		self.members(&expected)
 			.iter()
 			.copied()
@@ -839,6 +842,7 @@ impl Types {
 	) -> Type {
 		let absorbs = |first, second| match (source, first, second) {
 			(UnionSource::Written, Type::Object(_) | Type::Array(_), _) => first == second,
+			(_, Type::Object(a), Type::Object(b)) if self.distinct_origins(a, b) => false,
 			(UnionSource::Written, Type::Integer(a), Type::Integer(b))
 				if a.base.is_wide() != b.base.is_wide() =>
 			{

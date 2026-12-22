@@ -307,6 +307,15 @@ impl<'tree> Checker<'tree> {
 	/// An already checked value. An integer can fit by its interval or compare
 	/// with an integer of another range even when its type alone is too wide.
 	pub fn position(&self, union: UnionId, given: Type) -> i128 {
+		if matches!(given, Type::Object(_))
+			&& let Some(index) = self
+				.types
+				.alternatives(union)
+				.iter()
+				.position(|&item| item == given)
+		{
+			return index as i128;
+		}
 		let mixed = self.types.both_integer_kinds(Type::Union(union));
 		self.types
 			.alternatives(union)

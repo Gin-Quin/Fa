@@ -1,0 +1,9 @@
+type A = { x: Integer, function add = (self, n: Integer) => self.x + n }
+type B = { y: Integer, function add = (self, other: Integer) => self.y + other }
+type C = { z: String, function add = (self, n: String) => self.z + n }
+type D = { w: Integer }
+function names = (value: A | B) => value.add(2) -- error: E-NAR-1
+function types = (value: A | C) => value.add(2) -- error: E-NAR-1
+function missing = (value: A | D) => value.add(2) -- error: E-NAR-1
+type E = { w: Integer, function add = (self, n: Integer): Integer where n > 0 => self.w + n }
+function restricted = (value: A | E) => value.add(0) -- error: E-CONTRACT-1

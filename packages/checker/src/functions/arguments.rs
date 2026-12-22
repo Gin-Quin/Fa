@@ -17,6 +17,12 @@ use crate::statements;
 use crate::syntax;
 use crate::values::{CallFact, Effects, Value, Wants};
 
+pub(super) struct Supplied {
+	pub locals: Vec<Option<LocalId>>,
+	pub statements: Vec<Statement>,
+	pub effects: Effects,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum DefaultArgument {
 	/// The result in terms of earlier parameters, for the preconditions of the call.
@@ -209,6 +215,26 @@ impl<'tree> Checker<'tree> {
 		let positions = self.positions(name, span, prefix, &parameters[first..fixed], |i| {
 			defaults[first + i].is_some()
 		})?;
+		let supplied = self.bind_supplied(
+			body,
+			parameters,
+			positions,
+			receiver,
+			variadic.then_some((tail, span)),
+		)?;
+		self.complete_call(body, function, span, parameters, supplied)
+	}
+
+	/// Evaluate the receiver first, then the supplied arguments in source order.
+	pub(super) fn bind_supplied(
+		&mut self,
+		body: &mut Body<'tree>,
+		parameters: &[(&str, Type)],
+		positions: Vec<(usize, usize)>,
+		receiver: Option<Value>,
+		tail: Option<(&[usize], SourceSpan)>,
+	) -> Option<Supplied> {
+		let first = usize::from(receiver.is_some());
 		let mut locals = vec![None; parameters.len()];
 		let mut statements = Vec::with_capacity(parameters.len());
 		let mut effects = Effects::NONE;
@@ -227,23 +253,53 @@ impl<'tree> Checker<'tree> {
 			effects = effects.then(value.effects);
 			if !effects.completes {
 				statements.push(Statement::Expression(value.expression));
-				return valid.then(|| Value::stopped(statements, effects, span));
+				break;
 			}
 			locals[position] = Some(self.bind_argument(body, expected, value, &mut statements)?);
 		}
-		if !valid {
-			return None;
-		}
-		if variadic {
+		if let Some((tail, span)) = tail
+			&& effects.completes
+		{
+			let fixed = parameters.len() - 1;
 			let expected = parameters[fixed].1;
 			let array = self.variadic_array(body, tail, expected, span)?;
 			effects = effects.then(array.effects);
 			if !effects.completes {
 				statements.push(Statement::Expression(array.expression));
-				return Some(Value::stopped(statements, effects, span));
+			} else {
+				locals[fixed] = Some(self.bind_argument(body, expected, array, &mut statements)?);
 			}
-			locals[fixed] = Some(self.bind_argument(body, expected, array, &mut statements)?);
 		}
+		valid.then_some(Supplied {
+			locals,
+			statements,
+			effects,
+		})
+	}
+
+	/// Each alternative of a common method shares the supplied arguments but
+	/// evaluates its own defaults and applies its own contract.
+	pub(super) fn complete_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		function: FunctionId,
+		span: SourceSpan,
+		parameters: &[(&str, Type)],
+		supplied: Supplied,
+	) -> Option<Value> {
+		let Supplied {
+			locals,
+			mut statements,
+			mut effects,
+		} = supplied;
+		if !effects.completes {
+			return Some(Value::stopped(statements, effects, span));
+		}
+		let defaults = self.functions[function.0 as usize]
+			.signature
+			.as_ref()?
+			.defaults
+			.clone();
 		// Every default sees just the preceding parameters, all already bound.
 		let mut values: Vec<Value> = Vec::with_capacity(parameters.len());
 		let mut sides = Vec::new();

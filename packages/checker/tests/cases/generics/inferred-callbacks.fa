@@ -1,0 +1,4 @@
+function apply = <Item, Result>(value: Item, transform: (Item) => Result): Result => transform(value)
+let bad = apply(3, (text: String) => text.length) -- error: GN014
+function pair = <A, B>(first: (A) => B, second: (B) => A): String => "ready"
+let unknown = pair((x) => x, (y) => y) -- error: GN015

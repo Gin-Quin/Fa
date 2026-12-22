@@ -1,0 +1,41 @@
+function apply = <Item, Result>(value: Item, transform: (Item) => Result): Result => transform(value)
+function first = <Item, Result>(transform: (item: Item) => Result, value: Item): Result => transform(value)
+function select = <Item, Result>(_transform: (Item) => Result): String => "ready"
+function id = <Item>(value: Item): Item => value
+function mark = (value: Integer): Integer => {
+	console.log(value)
+	value
+}
+console.log(apply(4, (x) => x + 3), first((x) => x.toUpperCase(), "ok"))
+-- prints: 7 OK
+console.log(apply(mark(3), (x) => mark(x * 2)))
+-- prints: 3
+-- prints: 6
+-- prints: 6
+console.log(apply("typed", id), first(transform = (n) => "{n}", value = 5))
+-- prints: typed 5
+console.log(select((s: String) => s.length))
+-- prints: ready
+function compose = <A, B, C>(second: (B) => C, first: (A) => B, value: A): C => second(first(value))
+console.log(compose((n) => n + 4, (s) => s.length, "abc"))
+-- prints: 7
+type Stack<Item> = {
+	#items: Array<Item>
+	function create = (items: Array<Item>): Self => Self { #items = items }
+	function map = <Result>(self, transform: (item: Item) => Result) => Stack<Result> {
+		#items = self.#items.map(transform)
+	}
+	function toArray = (self) => self.#items
+}
+let numbers = Stack<Integer>.create([1, 2, 3])
+console.log(numbers.map((n) => n * 2).toArray())
+-- prints: [2, 4, 6]
+console.log(numbers.map((n) => "n={n}").toArray(), numbers.map(id).toArray())
+-- prints: ["n=1", "n=2", "n=3"] [1, 2, 3]
+type Tools = { function keep = <Item>(value: Item): Item => value }
+console.log(apply(apply(1, (n) => n + 4), Tools.keep)) -- prints: 5
+type Failure = Errors { Empty }
+function read = (n: Integer): Integer throws Failure => if n == 0 { throw Failure.Empty } else { n }
+function checked = <A, B, E>(input: A, transform: (A) => B throws E): B throws E => try transform(input)
+console.log(checked(1, read) catch _ => -1, checked(0, (n) => try read(n)) catch _ => -1)
+-- prints: 1 -1

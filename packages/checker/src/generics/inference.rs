@@ -6,7 +6,7 @@ use fa_parser::{Name, SourceSpan};
 
 use super::{Argument, Definition, Instance, Slots, Template};
 use crate::check::Checker;
-use crate::checked::{ArrayStorage, Field, Type};
+use crate::checked::{ArrayStorage, Field, FunctionType, Type};
 use crate::codes;
 use crate::scopes::{Body, Rehearsal};
 use crate::syntax::{self, Member, Parameter, View};
@@ -125,20 +125,33 @@ impl<'tree> Checker<'tree> {
 							return Some(());
 						}
 						let parameters = signature.parameters.get(offset..)?;
+						let mut deferred = Vec::new();
 						for (i, &argument) in arguments.iter().enumerate() {
-							let (parameter,expr)=match syntax::supplied_argument(self.tree,argument) {
-                                Some((name,expr))=>(parameters.iter().copied().find(|&node|matches!(syntax::parameter(self.tree,node),
-                                    Parameter::Typed{name:declared,..} if self.text(name)==self.text(declared))),expr),
-                                None=>(parameters.get(i).or_else(||parameters.last().filter(|&&node|syntax::variadic(self.tree,node))).copied(),argument),
-                            };
+							let (parameter, expr) =
+								match syntax::supplied_argument(self.tree, argument) {
+									Some((name, expr)) => {
+										let slot = parameters.iter().copied().find(|&node| {
+											matches!(syntax::parameter(self.tree, node),
+											Parameter::Typed { name: declared, .. }
+											if self.text(name) == self.text(declared))
+										});
+										(slot, expr)
+									}
+									None => {
+										let slot = parameters.get(i).or_else(|| {
+											parameters
+												.last()
+												.filter(|&&node| syntax::variadic(self.tree, node))
+										});
+										(slot.copied(), argument)
+									}
+								};
 							let Some(pattern) =
 								parameter.and_then(|node| self.parameter_pattern(node))
 							else {
 								continue;
 							};
-							if syntax::lambda(self.tree, expr)
-								|| !syntax::function_generics(self.tree, pattern).is_empty()
-							{
+							if !syntax::function_generics(self.tree, pattern).is_empty() {
 								continue;
 							}
 							let ty = if let Some(spread) = syntax::spread(self.tree, expr) {
@@ -148,20 +161,17 @@ impl<'tree> Checker<'tree> {
 								self.probe_type(body, expr)
 							};
 							if let Some(ty) = ty {
-								state.match_type(self, pattern, ty, self.span(expr))?
+								state.match_type(self, pattern, ty, self.span(expr))?;
+							} else if syntax::is_arrow(self.tree, pattern) {
+								deferred.push((pattern, expr));
 							}
 						}
+						state.infer_callbacks(self, template, body, deferred)?;
 					}
 					Usage::Reference(wants) => {
 						if let Wants::Type(Type::Function(id)) = wants.value() {
 							let expected = self.types.function(id).clone();
-							state.match_signature(
-								self,
-								&signature,
-								&expected.parameters,
-								Some(expected.result),
-								span,
-							)?;
+							state.match_function(self, &signature, &expected, span)?;
 						}
 					}
 					Usage::Callback(parameters, result) => {
@@ -200,16 +210,28 @@ impl<'tree> Checker<'tree> {
 			View::List([]) | View::None => return None,
 			_ => {}
 		}
+		self.probe(node, false, |checker| {
+			checker.value(&mut body.clone(), node, Wants::Value)
+		})
+	}
+
+	fn probe(
+		&mut self,
+		node: usize,
+		contextual: bool,
+		check: impl FnOnce(&mut Self) -> Option<crate::values::Value>,
+	) -> Option<Type> {
 		let key = (self.caller, node);
-		if let Some(&answer) = self.generics.probes.get(&key) {
+		// A callback may now have input types that were missing on a previous probe.
+		if let Some(&answer) = self.generics.probes.get(&key)
+			&& (!contextual || answer.is_some())
+		{
 			return answer;
 		}
 		let nested = std::mem::replace(&mut self.generics.probing, true);
 		let loops = std::mem::take(&mut self.loops);
 		self.loops.rehearsing = Some(Rehearsal::Loop);
-		let ty = self
-			.value(&mut body.clone(), node, Wants::Value)
-			.map(|value| value.value_type());
+		let ty = check(self).map(|value| value.value_type());
 		self.loops = loops;
 		self.generics.probing = nested;
 		if nested {
@@ -222,6 +244,71 @@ impl<'tree> Checker<'tree> {
 }
 
 impl Inference<'_> {
+	/// A callback can need type arguments learned from later arguments, even
+	/// from another callback. Each successful probe retires one expression.
+	fn infer_callbacks<'tree>(
+		&mut self,
+		checker: &mut Checker<'tree>,
+		template: Template<'tree>,
+		body: &Body<'tree>,
+		mut pending: Vec<(usize, usize)>,
+	) -> Option<()> {
+		while !pending.is_empty() {
+			let count = pending.len();
+			let mut next = Vec::new();
+			for (pattern, expr) in pending {
+				let ty = checker.probe(expr, true, |checker| {
+					let parameters = self.callback_inputs(checker, template, pattern)?;
+					checker.callback(&mut body.clone(), expr, parameters, None)
+				});
+				if let Some(ty) = ty {
+					self.match_type(checker, pattern, ty, checker.span(expr))?;
+				} else {
+					next.push((pattern, expr));
+				}
+			}
+			if next.len() == count {
+				break;
+			}
+			pending = next;
+		}
+		Some(())
+	}
+
+	/// Read only the input types in the declaration's scope. The body of
+	/// the supplied lambda is checked in its own scope, with these inputs.
+	fn callback_inputs<'tree>(
+		&self,
+		checker: &mut Checker<'tree>,
+		template: Template<'tree>,
+		pattern: usize,
+	) -> Option<Vec<Type>> {
+		let signature = syntax::signature(checker.tree, pattern).ok()?;
+		let root = template
+			.owner
+			.map_or(template.name, |owner| checker.type_root(owner));
+		checker.in_declaration(root, |checker| {
+			if let Some(owner) = template.owner {
+				checker.type_scope = Some(owner);
+				checker.activate_type(owner);
+			}
+			for (&parameter, slot) in template.parameters.iter().zip(self.slots.iter()) {
+				if let Some((value, _)) = slot {
+					let (name, _, _) = syntax::generic_parameter(checker.tree, parameter)?;
+					checker.generics.active.0.push((name, value.clone()));
+				}
+			}
+			signature
+				.parameters
+				.iter()
+				.map(|&node| {
+					let pattern = checker.parameter_pattern(node)?;
+					checker.written_type(pattern, false)
+				})
+				.collect()
+		})
+	}
+
 	fn complete(&self) -> bool {
 		self.fixed
 			.iter()
@@ -264,6 +351,26 @@ impl Inference<'_> {
 			return None;
 		}
 		self.slots[i] = Some((Argument::Type(ty), span));
+		Some(())
+	}
+
+	fn match_function(
+		&mut self,
+		checker: &mut Checker,
+		signature: &syntax::Signature,
+		function: &FunctionType,
+		span: SourceSpan,
+	) -> Option<()> {
+		self.match_signature(
+			checker,
+			signature,
+			&function.parameters,
+			Some(function.result),
+			span,
+		)?;
+		if let Some(errors) = signature.errors {
+			self.match_type(checker, errors, function.errors, span)?;
+		}
 		Some(())
 	}
 
@@ -316,13 +423,7 @@ impl Inference<'_> {
 						&& let Ok(signature) = syntax::signature(checker.tree, pattern)
 					{
 						let function = checker.types.function(id).clone();
-						self.match_signature(
-							checker,
-							&signature,
-							&function.parameters,
-							Some(function.result),
-							span,
-						)?;
+						self.match_function(checker, &signature, &function, span)?;
 					}
 				}
 				_ if let Some((target, args)) = syntax::application(checker.tree, pattern) => {

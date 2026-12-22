@@ -1279,7 +1279,13 @@ impl<'tree> Checker<'tree> {
 		text: &str,
 		span: SourceSpan,
 	) -> Option<()> {
-		if text.starts_with('#') && (owner.is_none() || owner != self.method_owner) {
+		// Different specializations of one declaration share its private scope.
+		if text.starts_with('#')
+			&& !owner
+				.zip(self.method_owner)
+				.is_some_and(|(target, caller)| {
+					self.declared_types[target].name == self.declared_types[caller].name
+				}) {
 			self.error(
 				codes::PRIVATE_MEMBER,
 				format!("Only functions of the declaring type can use `{text}`"),

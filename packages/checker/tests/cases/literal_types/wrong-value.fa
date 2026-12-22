@@ -12,3 +12,5 @@ let forged: Ratio = Ratio(2) -- error: FN064
 let items: Array<Ratio> = [0.5, 0.5]
 let total: Ratio = items.sum() -- error: E-TYPE-1
 let computed: Ratio = 0.5 + 0.5 -- error: E-TYPE-1
+type Impossible = 1e500 -- error: E-NUM-8
+type TooSmall = -1e500 -- error: E-NUM-8

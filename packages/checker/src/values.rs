@@ -12,6 +12,7 @@ use crate::checked::{
 use crate::facts::{Condition, Facts, Origin, Proof, Side};
 use crate::intervals::Interval;
 use crate::object_unions::Discriminant;
+use crate::scopes::Body;
 
 /// What running some code may do: have an effect, reach a `break` of the innermost loop
 /// around it, and complete.
@@ -126,6 +127,14 @@ impl Value {
 				Some(-f64::from_bits(bits))
 			}
 			_ => None,
+		}
+	}
+
+	/// A literal or its immutable copy. Infinity and NaN are named constants.
+	pub fn known_float(&self, body: Option<&Body>) -> Option<f64> {
+		match self.expression.kind {
+			ExpressionKind::Local(local) => body?.local(local)?.literal_float,
+			_ => self.literal_float().filter(|value| value.is_finite()),
 		}
 	}
 

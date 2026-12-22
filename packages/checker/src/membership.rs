@@ -210,7 +210,9 @@ impl<'tree> Checker<'tree> {
 		for value in items {
 			let literal = match &value.kind {
 				ExpressionKind::String(text) => self.types.add_literal(text),
-				ExpressionKind::Float(bits) if value.value_type == Type::Float => {
+				ExpressionKind::Float(bits)
+					if value.value_type == Type::Float && f64::from_bits(*bits).is_finite() =>
+				{
 					Type::float_literal(f64::from_bits(*bits))
 				}
 				ExpressionKind::None => Type::None,

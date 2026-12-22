@@ -209,7 +209,7 @@ impl<'tree> Checker<'tree> {
 								Type::BooleanLiteral(*flag)
 							}
 							_ if other.value_type() == Type::Float => {
-								Type::float_literal(other.literal_float()?)
+								Type::float_literal(other.known_float(Some(body))?)
 							}
 							_ => return None,
 						};

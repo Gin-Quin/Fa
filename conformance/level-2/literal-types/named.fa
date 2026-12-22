@@ -1,0 +1,16 @@
+type Accepted = true
+type Half = 0.5
+type Result = Union {
+	Yes = true
+	Some = 0.5
+}
+function take = (ready: Accepted) => console.log(ready)
+function one = (number: Half) => console.log(number)
+function report = (value: Result) => when value is {
+	Result.Yes as flag => take(flag)
+	Result.Some as unit => one(unit)
+}
+report(true)
+report(0.5)
+-- prints: true
+-- prints: 0.5

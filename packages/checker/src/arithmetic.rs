@@ -449,11 +449,7 @@ impl<'tree> Checker<'tree> {
 		// interval are exact in binary64, even for UInt128.
 		let minimum = destination.minimum.as_f64();
 		let end = (destination.maximum + 1).as_f64();
-		let literal = match input.expression.kind {
-			ExpressionKind::Local(local) => body.local(local)?.literal_float,
-			_ => input.literal_float(),
-		};
-		if let Some(number) = literal.filter(|number| number.is_finite()) {
+		if let Some(number) = input.known_float(Some(body)) {
 			let rounded = match function {
 				FloatFunction::Round => number.round(),
 				FloatFunction::Floor => number.floor(),

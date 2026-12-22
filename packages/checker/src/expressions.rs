@@ -904,14 +904,27 @@ impl<'tree> Checker<'tree> {
 
 	/// A float literal as the nearest value of the float type `float`, refused when that is an
 	/// infinity.
-	fn rounded_literal(&mut self, value: f64, float: Type, span: SourceSpan) -> Option<Value> {
+	pub(crate) fn rounded_float(
+		&mut self,
+		value: f64,
+		float: Type,
+		span: SourceSpan,
+	) -> Option<f64> {
 		let value = float.nearest(value);
 		if !value.is_finite() {
 			let message = format!("This literal is too large for {}", self.describe(float));
 			self.error(codes::FLOAT_LITERAL_DOES_NOT_FIT, message, span);
 			return None;
 		}
-		Some(Value::float(value, float, span))
+		Some(value)
+	}
+
+	fn rounded_literal(&mut self, value: f64, float: Type, span: SourceSpan) -> Option<Value> {
+		Some(Value::float(
+			self.rounded_float(value, float, span)?,
+			float,
+			span,
+		))
 	}
 
 	/// A number literal beside a float is a value of that float: `ratio * 2` multiplies by `2.0`,
@@ -974,13 +987,7 @@ impl<'tree> Checker<'tree> {
 	fn scalar_literal(&self, value: &mut Value, expected: Type, body: Option<&Body>) {
 		let literal = match value.value_type() {
 			Type::Boolean => value.constant().map(|n| Type::BooleanLiteral(n != 0)),
-			Type::Float => match value.expression.kind {
-				ExpressionKind::Local(local) => {
-					body.and_then(|scope| scope.local(local)?.literal_float)
-				}
-				_ => value.literal_float(),
-			}
-			.map(Type::float_literal),
+			Type::Float => value.known_float(body).map(Type::float_literal),
 			_ => None,
 		};
 		if let Some(literal) = literal

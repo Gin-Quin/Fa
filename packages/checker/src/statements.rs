@@ -867,12 +867,7 @@ pub fn initialize(
 				.and_then(|state| state.literal_string.clone()),
 			_ => None,
 		};
-		let float = match value.expression.kind {
-			ExpressionKind::Local(source) => {
-				body.local(source).and_then(|state| state.literal_float)
-			}
-			_ => value.literal_float(),
-		};
+		let float = value.known_float(Some(body));
 		let state = &mut body.locals[local.0 as usize];
 		state.literal_string = literal;
 		state.literal_float = float;

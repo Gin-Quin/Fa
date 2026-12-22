@@ -97,12 +97,14 @@ impl Checker<'_> {
 	}
 
 	/// Check a literal with the ordinary rules for this target. Its data keeps
-	/// the exact string or integer for a branch that binds it.
+	/// the exact type for a branch that binds it.
 	fn member_literal(&mut self, index: usize) -> Option<Expression> {
 		let mut body = Body::new(ReturnRule::FieldDefault);
 		let mut literal = self.value(&mut body, index, Wants::Value)?.expression;
 		literal.value_type = match &literal.kind {
 			ExpressionKind::String(text) => self.types.add_literal(text),
+			ExpressionKind::Boolean(value) => Type::BooleanLiteral(*value),
+			ExpressionKind::Float(bits) => Type::float_literal(f64::from_bits(*bits)),
 			ExpressionKind::Integer(number) => Type::Integer(IntegerType {
 				minimum: *number,
 				maximum: *number,

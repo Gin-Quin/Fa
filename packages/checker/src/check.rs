@@ -712,9 +712,15 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			View::Boolean(value) => return Some(Type::BooleanLiteral(value)),
-			View::Float(value) => return Some(Type::float_literal(value)),
+			View::Float(value) => {
+				return self
+					.rounded_float(value, Type::Float, span)
+					.map(Type::float_literal);
+			}
 			View::Negate(inner) if let View::Float(value) = syntax::view(self.tree, inner) => {
-				return Some(Type::float_literal(-value));
+				return self
+					.rounded_float(-value, Type::Float, span)
+					.map(Type::float_literal);
 			}
 			_ => {
 				self.error(codes::UNKNOWN_TYPE, "Expected a type here", span);

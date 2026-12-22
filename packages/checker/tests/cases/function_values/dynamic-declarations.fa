@@ -1,0 +1,5 @@
+function inc = (n: Integer) => n + 1
+function dec = (n: Integer) => n - 1
+function selected = if true { inc } else { dec } -- error: FN110
+function accepts = (f: (Integer) => Integer) => f(2)
+accepts((n: Integer = 1) => n + 1) -- error: FN030

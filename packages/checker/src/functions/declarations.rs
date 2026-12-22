@@ -8,7 +8,7 @@ use crate::check::{Checker, checked_body};
 use crate::checked::{ExpressionKind, Function, FunctionId, LocalId, Type};
 use crate::codes;
 use crate::scopes::{Body, LocalKind, ReturnRule};
-use crate::syntax::{self, View, later};
+use crate::syntax::{self, View};
 use crate::values::{Value, Wants};
 
 pub(super) struct Forward {
@@ -68,7 +68,11 @@ impl<'tree> Checker<'tree> {
 					(value, chain)
 				}
 				_ => {
-					self.later(later("a computed function declaration", 2), span);
+					self.error(
+						codes::DYNAMIC_FUNCTION,
+						"Use `let` to store the function chosen by this expression",
+						span,
+					);
 					return None;
 				}
 			};

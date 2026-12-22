@@ -9,7 +9,7 @@ use crate::checked::{Expression, ExpressionKind, FunctionType, LocalId, Statemen
 use crate::codes;
 use crate::scopes::{Body, LocalKind, LoopPass, ReturnRule};
 use crate::statements;
-use crate::syntax::{self, Parameter, later};
+use crate::syntax::{self, Parameter};
 use crate::values::{Effects, Value, Wants};
 
 impl<'tree> Checker<'tree> {
@@ -148,7 +148,11 @@ impl<'tree> Checker<'tree> {
 			} = syntax::parameter(self.tree, index)
 			{
 				if name.is_none() {
-					self.later(later("a default in a lambda", 2), self.span(index));
+					self.error(
+						codes::FUNCTION_TYPE_DEFAULT,
+						"Only a named function declaration can give a parameter a default",
+						self.span(expression),
+					);
 					return None;
 				}
 				Some(self.optional_input(None, expression, parameters[i]))

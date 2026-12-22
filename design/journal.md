@@ -6,6 +6,14 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-22
 
+### Namespace lookup and generic calls
+
+**Checkpoint** `e483097bb` · Rust formatting and Clippy passed · 852 tests passed · one optional parser stress test
+
+- [Generic calls](../conformance/level-2/generics) infer arguments from the call, the expected result and the payload of a union member. Unused bodies are checked with symbolic parameters. A [regression case](../conformance/level-2/generics/live-captures.fa) covers a local generic function inside a loop.
+- [Project commands](../packages/cli/tests/command.rs) check configuration files, select libraries and keep workspace build destinations separate.
+- After this checkpoint, `03592f838` completed [namespace aliases](tasks/Resolve%20namespace%20members%20and%20aliases.md), including a block alias that hides an outer parameter.
+
 ### Files, methods and callable values
 
 **Checkpoint** `5f1b6fca5` · Rust formatting and Clippy passed · 846 tests passed · one optional parser stress test

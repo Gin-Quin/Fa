@@ -18,6 +18,7 @@ use crate::values::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
 mod arguments;
 mod composition;
 mod declarations;
+mod factories;
 mod lambdas;
 mod local;
 mod methods;

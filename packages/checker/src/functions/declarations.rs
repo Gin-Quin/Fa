@@ -40,6 +40,14 @@ impl<'tree> Checker<'tree> {
 			ty
 		} else {
 			let (value, chain) = match syntax::view(self.tree, expression) {
+				View::Call { .. } => {
+					let value = self.factory_value(&mut scope, expression)?;
+					let Type::Function(id) = value.value_type() else {
+						return None;
+					};
+					inherited = Some(vec![None; self.types.function(id).parameters.len()]);
+					(value, Vec::new())
+				}
 				View::Partial {
 					function,
 					arguments,

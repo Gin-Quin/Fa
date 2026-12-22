@@ -1,0 +1,16 @@
+function makeAdd = (amount: Integer) => (n: Integer) => amount + n
+function add3 = makeAdd(3)
+console.log(add3(2), [1, 2, 3].map(add3))
+-- prints: 5 [4, 5, 6]
+type Step = (n: Integer) => Integer
+function chain = (first: Step, second: Step): Step => (n) => second(first(n))
+function twice = chain(first = add3, second = add3)
+console.log(twice(2))
+-- prints: 8
+function makeLabel = (label: String): ((Integer) => String) => {
+	let prefix = label
+	(value) => "{prefix}: {value}"
+}
+function price = makeLabel("price")
+console.log(price(42))
+-- prints: price: 42

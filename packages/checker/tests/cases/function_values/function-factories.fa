@@ -1,0 +1,8 @@
+function makeAdd = (amount: Integer) => (n: Integer) => amount + n
+function read = () => 1
+function dynamic = makeAdd(read()) -- error: FN110
+function noisy = (amount: Integer): ((Integer) => Integer) => {
+	console.log(amount)
+	(n) => amount + n
+}
+function printed = noisy(2) -- error: FN110

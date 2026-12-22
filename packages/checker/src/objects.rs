@@ -1282,7 +1282,7 @@ impl<'tree> Checker<'tree> {
 	fn field(&mut self, body: &mut Body<'tree>, object: Value, name: Name) -> Option<Value> {
 		self.field_access(object.value_type(), name)?;
 		if self
-			.method_id(object.value_type(), self.text(name))
+			.value_method(object.value_type(), self.text(name))
 			.is_some()
 		{
 			if body.assigned_field == Some(name.span()) {

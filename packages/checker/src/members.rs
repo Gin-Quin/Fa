@@ -150,11 +150,11 @@ impl<'tree> Checker<'tree> {
 				if !value.effects.completes {
 					return Some(value.as_ref().clone().at(span));
 				}
-				if let Some(function) = self.method_id(value.value_type(), self.text(*name)) {
+				if let Some(method) = self.value_method(value.value_type(), self.text(*name)) {
 					return self.user_call(
 						body,
-						function,
-						Some(value.as_ref().clone()),
+						method.function,
+						Some(method.receiver(value.as_ref().clone())),
 						arguments,
 						span,
 					);
@@ -166,7 +166,7 @@ impl<'tree> Checker<'tree> {
 						.types
 						.members(&ty)
 						.iter()
-						.any(|&item| self.method_id(item, self.text(*name)).is_some())
+						.any(|&item| self.value_method(item, self.text(*name)).is_some())
 				{
 					let count = self.types.members(&ty).len();
 					return self.nested(span, count, |checker| {

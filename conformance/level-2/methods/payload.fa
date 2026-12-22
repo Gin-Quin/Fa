@@ -1,0 +1,32 @@
+type Counter = {
+	value: Integer
+	function get = (self) => self.value
+	function show = (self) => "counter {self.value}"
+}
+type Result = Union {
+	Some = Counter
+	Missing
+	function show = (self) => "result"
+}
+let counter = Counter { value = 12 }
+let wrapped = Result.Some(counter)
+console.log(wrapped.get(), wrapped.show(), counter.show())
+-- prints: 12 result counter 12
+function read = (result: Result) => when result is {
+	Result.Some as item => item.get()
+	Result.Missing => 0
+}
+console.log(read(wrapped), read(Result.Some { value = 9 }), read(Result.Missing))
+-- prints: 12 9 0
+type Secret = {
+	#key: Integer
+	function make = (key: Integer): Self => Self { #key = key }
+	function valid = (self) => self.#key == 42
+}
+type Packet = Union { Data = Secret, Empty }
+console.log(Packet.Data(Secret.make(42)).valid()) -- prints: true
+type Twice = { value: Integer, function get = (self) => self.value * 2 }
+type Event = Union { Count = Counter, Double = Twice }
+function amount = (e: Event) => e.get()
+console.log(amount(Event.Count(counter)), amount(Event.Double(Twice { value = 5 })))
+-- prints: 12 10

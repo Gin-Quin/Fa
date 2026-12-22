@@ -235,6 +235,8 @@ pub struct TaggedId(u32);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Payload {
+	/// Fields written directly in the member declaration require braces.
+	Record(ObjectId),
 	Typed(Type),
 	Literal(Box<Expression>),
 }
@@ -252,6 +254,7 @@ pub struct Tagged {
 impl Tagged {
 	pub fn data(&self) -> Option<Type> {
 		match self.payload.as_ref()? {
+			Payload::Record(id) => Some(Type::Object(*id)),
 			Payload::Typed(data) => Some(*data),
 			Payload::Literal(literal) => Some(literal.value_type),
 		}
@@ -513,7 +516,7 @@ impl Types {
 	pub fn has_one_value(&self, value_type: Type) -> bool {
 		match value_type {
 			Type::None | Type::Literal(_) => true,
-			Type::Tagged(id) => !matches!(self.tagged(id).payload, Some(Payload::Typed(_))),
+			Type::Tagged(id) => matches!(self.tagged(id).payload, None | Some(Payload::Literal(_))),
 			_ => false,
 		}
 	}

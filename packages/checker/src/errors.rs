@@ -43,18 +43,17 @@ impl<'tree> Checker<'tree> {
 					Field::new(field.to_owned(), value_type)
 				})
 				.collect();
-			Some(Type::Object(self.types.add_object(fields)))
+			Some(Payload::Record(self.types.add_object(fields)))
 		};
 		let (qualifier, member) = if name == "CapacityError" {
 			(name, "InlineFull")
 		} else {
 			("", name)
 		};
-		let Type::Tagged(id) = self.types.add_named_union(
-			qualifier,
-			vec![(member.to_owned(), data.map(Payload::Typed))],
-			true,
-		) else {
+		let Type::Tagged(id) =
+			self.types
+				.add_named_union(qualifier, vec![(member.to_owned(), data)], true)
+		else {
 			unreachable!("one error member")
 		};
 		Some(id)

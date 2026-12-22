@@ -12,6 +12,21 @@ use crate::values::{Effects, Value, Wants, Way};
 
 use super::arguments::Supplied;
 
+/// A method can belong to a union itself or to the object it carries.
+pub(crate) struct Method {
+	pub function: FunctionId,
+	payload: Option<Type>,
+}
+
+impl Method {
+	pub fn receiver(&self, value: Value) -> Value {
+		match self.payload {
+			Some(data) => value.field(0, data),
+			None => value,
+		}
+	}
+}
+
 impl<'tree> Checker<'tree> {
 	/// Reserve the same kind of function number as for a top-level declaration.
 	pub fn declare_methods(&mut self, owner: usize, value: usize) {
@@ -65,6 +80,21 @@ impl<'tree> Checker<'tree> {
 						.is_some_and(|owner| self.declared_types[owner].resolved_as(owner_type))
 			})
 			.map(|position| FunctionId(position as u32))
+	}
+
+	pub fn value_method(&self, ty: Type, name: &str) -> Option<Method> {
+		if let Some(function) = self.method_id(ty, name) {
+			return Some(Method {
+				function,
+				payload: None,
+			});
+		}
+		let Type::Tagged(id) = ty else { return None };
+		let data = Type::Object(self.object_payload(id)?);
+		Some(Method {
+			function: self.method_id(data, name)?,
+			payload: Some(data),
+		})
 	}
 
 	pub(super) fn in_function<T>(
@@ -129,7 +159,7 @@ impl<'tree> Checker<'tree> {
 		let mut optional = Vec::new();
 		let mut variadic = false;
 		for member in members {
-			let Some(method) = self.method_id(member, text) else {
+			let Some(method) = self.value_method(member, text) else {
 				self.error(
 					codes::NEEDS_NARROWING,
 					format!(
@@ -140,10 +170,10 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			};
-			self.record_call(method, span)?;
-			let entry = &self.functions[method.0 as usize];
+			self.record_call(method.function, span)?;
+			let entry = &self.functions[method.function.0 as usize];
 			self.require_access(entry.owner, text, span)?;
-			let entry = &self.functions[method.0 as usize];
+			let entry = &self.functions[method.function.0 as usize];
 			let signature = entry.signature.as_ref()?;
 			let mut declared = entry
 				.parameters()
@@ -183,7 +213,10 @@ impl<'tree> Checker<'tree> {
 			self.positions(text, span, prefix, &parameters[1..fixed], |i| optional[i])?;
 		let supplied = self.bind_supplied(
 			body,
-			&methods.iter().map(|&(_, id)| id).collect::<Vec<_>>(),
+			&methods
+				.iter()
+				.map(|(_, method)| method.function)
+				.collect::<Vec<_>>(),
 			&parameters,
 			positions,
 			Some(receiver),
@@ -204,11 +237,12 @@ impl<'tree> Checker<'tree> {
 				statements: Vec::new(),
 				effects: Effects::NONE,
 			};
-			let value = Value::new(ExpressionKind::Local(local), member, span);
-			parameters[0].1 = self.functions[method.0 as usize].parameters()[0].value_type?;
+			let value = method.receiver(Value::new(ExpressionKind::Local(local), member, span));
+			parameters[0].1 =
+				self.functions[method.function.0 as usize].parameters()[0].value_type?;
 			branch.locals[0] =
 				Some(self.bind_argument(body, parameters[0].1, value, &mut branch.statements)?);
-			let call = self.complete_call(body, method, span, &parameters, branch)?;
+			let call = self.complete_call(body, method.function, span, &parameters, branch)?;
 			body.rejoin(exits);
 			exits = Some(body.facts.clone());
 			let way = Way::of_value(&call);

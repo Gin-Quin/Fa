@@ -3,3 +3,11 @@ type Missing = Union { function make = (): Integer => 1 } -- error: E-TYPE-1
 type Hit = Union { pick, function pick = (): Integer => 1 } -- error: E-DECL-2
 type Green = Enum { green, function active = (self): Boolean => true }
 let callback = Green.green.active -- error: E-OBJ-5
+type Inner = {
+	id: Integer
+	function #inspect = (self) => self.id
+}
+type Outer = Union { Item = Inner, Other }
+let nested = Outer.Item(Inner { id = 5 })
+let bad = nested.#inspect() -- error: E-OBJ-4
+let wrong = Outer.Item("wrong type") -- error: E-TYPE-1

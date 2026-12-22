@@ -67,7 +67,14 @@ impl Checker<'_> {
 					}
 					Some(Payload::Literal(Box::new(literal)))
 				}
-				Some(index) => Some(Payload::Typed(self.written_type(index, false)?)),
+				Some(index) => {
+					let ty = self.written_type(index, false)?;
+					let written = syntax::ungrouped(self.tree, index);
+					Some(match (ty, syntax::view(self.tree, written)) {
+						(Type::Object(id), View::Object(_)) => Payload::Record(id),
+						_ => Payload::Typed(ty),
+					})
+				}
 				None => None,
 			};
 			members.push((text.to_owned(), payload));
@@ -189,7 +196,7 @@ impl Checker<'_> {
 
 	pub fn member_argument(&mut self, id: TaggedId, span: SourceSpan) -> Option<Type> {
 		match self.types.tagged(id).payload {
-			Some(Payload::Typed(data)) if self.object_payload(id).is_none() => Some(data),
+			Some(Payload::Typed(data)) => Some(data),
 			_ => self.wrong_form(id, span),
 		}
 	}
@@ -226,7 +233,7 @@ impl Checker<'_> {
 			Some(Payload::Literal(literal)) => {
 				Some(Value::new(literal.kind.clone(), literal.value_type, span))
 			}
-			Some(Payload::Typed(_)) => return self.wrong_form(id, span),
+			Some(Payload::Typed(_) | Payload::Record(_)) => return self.wrong_form(id, span),
 		};
 		Some(Value::tag(id, data, span))
 	}
@@ -239,7 +246,7 @@ impl Checker<'_> {
 				codes::TAKES_NO_DATA,
 				format!("This member takes no data: write `{tag}`"),
 			),
-			Some(Payload::Typed(_)) if self.object_payload(id).is_some() => (
+			Some(Payload::Record(_)) => (
 				codes::NEEDS_BRACES,
 				format!("Give the fields in braces: write `{tag} {{ … }}`"),
 			),

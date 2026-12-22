@@ -1,0 +1,16 @@
+-- A successful concrete call cannot authorize an undeclared operation.
+function unchecked = <Item>(value: Item) => value * 2 -- error: GN016
+let a = unchecked(3)
+let b = unchecked(1.5)
+function missing = <Item>(value: Item) => value.unknown -- error: GN016
+function invalid = <Number: Integer | Float>(value: Number) => value.shiftLeft(1) -- error: E-OBJ-5
+function unsupported = <Number: Integer | String>(value: Number) => value * 2 -- error: E-NUM-18
+function same = <Item>(value: Item): Item => value
+function notSame = <Item, Other>(value: Item): Other => value -- error: E-TYPE-1
+function typo = <Item>(value: Item): Missing => value -- error: TY007
+function outside = <Item: { id: Integer }>(value: Item) => value.name -- error: E-OBJ-5
+type BadBox<Item> = {
+	item: Item
+	function read = (self) => self.item.unknown -- error: GN016
+}
+function wrongDefault = <Item: Integer = String>(value: Item) => value -- error: GN010

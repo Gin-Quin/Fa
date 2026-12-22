@@ -518,6 +518,9 @@ impl<'tree> Checker<'tree> {
 				|| arguments.is_some()
 				|| method_name(receiver_type, text)
 		}) else {
+			if self.unconstrained_operation(receiver_type, text, name.span()) {
+				return None;
+			}
 			let owner = match of_type {
 				true => format!("`{}`", self.type_name(receiver_type)),
 				false => self.describe(receiver_type),

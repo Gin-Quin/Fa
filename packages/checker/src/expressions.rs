@@ -32,6 +32,9 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn type_name(&self, value_type: Type) -> String {
+		if let Some(name) = self.abstract_parameter(value_type) {
+			return self.text(name).to_owned();
+		}
 		if self.types.all_errors == Some(value_type) {
 			return "Error".to_owned();
 		}

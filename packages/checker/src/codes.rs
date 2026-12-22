@@ -14,6 +14,7 @@ pub const GENERIC_AMBIGUOUS: &str = "GN011";
 pub const GENERIC_METHOD: &str = "GN013";
 pub const GENERIC_CONFLICT: &str = "GN014";
 pub const GENERIC_MISSING: &str = "GN015";
+pub const GENERIC_OPERATION: &str = "GN016";
 pub const GENERIC_CONSTRAINT_VALUE: &str = "GN019";
 pub const GENERIC_STORAGE: &str = "GN030";
 

@@ -16,6 +16,7 @@ use crate::values::{Effects, Value};
 
 mod bounds;
 mod callables;
+mod declarations;
 mod inference;
 
 pub use inference::Usage;
@@ -74,6 +75,8 @@ pub struct Generics<'tree> {
 	pub active: Bindings,
 	probing: bool,
 	probes: HashMap<(Option<usize>, usize), Option<Type>>,
+	abstract_parameters: HashMap<Type, Name>,
+	pending: Vec<Template<'tree>>,
 }
 
 impl<'tree> Checker<'tree> {
@@ -91,6 +94,7 @@ impl<'tree> Checker<'tree> {
 			definition,
 		};
 		self.generics.templates.insert((name, owner), template);
+		self.generics.pending.push(template);
 		let mut names = Vec::new();
 		for &index in parameters {
 			let Some((parameter, bound, _)) = syntax::generic_parameter(self.tree, index) else {

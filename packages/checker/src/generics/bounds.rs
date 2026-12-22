@@ -111,6 +111,13 @@ impl Checker<'_> {
 				}
 				return Some(false);
 			}
+			if let Type::Object(object) = ty
+				&& let Some((_, actual)) = Field::find(self.types.fields(object), &field.name)
+				&& actual.required_method
+				&& self.types.accepts(field.value_type, actual.value_type)
+			{
+				continue;
+			}
 			if !self.matches_method(ty, &field, span)? {
 				*missing = Some(field.name);
 				return Some(false);

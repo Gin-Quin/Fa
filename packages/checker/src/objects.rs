@@ -1326,6 +1326,9 @@ impl<'tree> Checker<'tree> {
 			Type::Enumeration(_) | Type::Tagged(_) => {}
 			_ => return self.builtin_member(Receiver::Value(Box::new(object)), name, None, span),
 		}
+		if self.unconstrained_operation(object.value_type(), text, name.span()) {
+			return None;
+		}
 		let message = format!(
 			"{} has no field `{text}`",
 			self.describe(object.value_type())

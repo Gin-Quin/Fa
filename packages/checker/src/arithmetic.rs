@@ -330,6 +330,9 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn not_a_number(&mut self, operand: &Value, operator: &str) {
+		if self.unconstrained_operation(operand.value_type(), operator, operand.span()) {
+			return;
+		}
 		let message = format!(
 			"`{operator}` works on numbers, but this is {}",
 			self.describe(operand.value_type())

@@ -1,0 +1,5 @@
+function countDown = <Item>(value: Item, count: Integer): Item => {
+	if count <= 0 { return value }
+	countDown(value, count - 1)
+}
+console.log(countDown("end", 5), countDown(42, 4)) -- prints: end 42

@@ -410,6 +410,11 @@ impl<'tree> Checker<'tree> {
 	/// function: elsewhere `Never` is refused with its level.
 	pub fn written_type(&mut self, index: usize, is_result: bool) -> Option<Type> {
 		let ty = self.type_or_constraint(index, is_result)?;
+		if let View::Name(name) = syntax::view(self.tree, index)
+			&& self.bound_type(self.text(name)) == Some(ty)
+		{
+			return Some(ty);
+		}
 		if let Type::Object(id) = ty
 			&& self
 				.types
@@ -837,6 +842,7 @@ impl<'tree> Checker<'tree> {
 		if let (Some(entry), Some(functions)) = (&mut entry, &mut functions) {
 			self.startup(functions, entry, &mut tests);
 		}
+		self.check_generic_bodies();
 		let mut diagnostics = std::mem::take(&mut self.diagnostics);
 		diagnostics.retain(|diagnostic| !self.parser_reported(diagnostic.span));
 		diagnostics.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));

@@ -1,0 +1,136 @@
+//! Validate operations in generic code even when no concrete caller exists.
+//! This pass follows the ordinary checker with an opaque type per unbounded
+//! parameter, or each alternative of a constraint. Its instances are private
+//! to the pass. Only diagnostics can reach the finished program.
+
+use fa_parser::{Name, SourceSpan};
+
+use super::{Argument, Definition, Template};
+use crate::check::Checker;
+use crate::checked::{Field, MAXIMUM_DEPTH, Type};
+use crate::codes;
+use crate::syntax::{self, View};
+
+impl<'tree> Checker<'tree> {
+	pub fn abstract_parameter(&self, ty: Type) -> Option<Name> {
+		self.generics.abstract_parameters.get(&ty).copied()
+	}
+
+	pub fn unconstrained_operation(&mut self, ty: Type, operation: &str, span: SourceSpan) -> bool {
+		let Some(name) = self.abstract_parameter(ty) else {
+			return false;
+		};
+		self.error(
+			codes::GENERIC_OPERATION,
+			format!(
+				"The type parameter `{}` needs a constraint allowing `{operation}`",
+				self.text(name)
+			),
+			span,
+		);
+		true
+	}
+
+	/// The program and its startup order have been detached from this checker.
+	/// Keep the exact type table from before the abstract instances are added.
+	pub fn check_generic_bodies(&mut self) {
+		if self.generics.pending.is_empty() {
+			return;
+		}
+		let types = self.types.clone();
+		let mut next = 0;
+		while let Some(&template) = self.generics.pending.get(next) {
+			next += 1;
+			let root = template
+				.owner
+				.map_or(template.name, |owner| self.type_root(owner));
+			self.in_declaration(root, |checker| {
+				if let Some(owner) = template.owner {
+					checker.type_scope = Some(owner);
+					checker.activate_type(owner);
+				}
+				checker.validate_template(template)
+			});
+		}
+		self.types = types;
+		// A single declaration can be reached from several concrete calls,
+		// followed by a check under the same constraint.
+		self.diagnostics
+			.sort_by_key(|d| (d.span.start, d.span.end, d.code));
+		self.diagnostics.dedup();
+	}
+
+	fn validate_template(&mut self, template: Template<'tree>) -> Option<()> {
+		// Type functions and expressions depending on a compile-time value
+		// are checked where that value is supplied.
+		if let Definition::Type { value } = template.definition
+			&& !matches!(
+				syntax::view(self.tree, value),
+				View::Object(_) | View::NamedUnion { .. } | View::Enumeration(_)
+			) {
+			return Some(());
+		}
+		let outer = self.generics.active.clone();
+		let mut choices = vec![outer.clone()];
+		for &parameter in template.parameters {
+			let (name, bound, default) = syntax::generic_parameter(self.tree, parameter)?;
+			if !self.type_parameter(name) {
+				return Some(());
+			}
+			let alternatives = match bound.map(|node| syntax::view(self.tree, node)) {
+				Some(View::Union(nodes)) => nodes,
+				_ => bound.as_slice(),
+			};
+			let mut next = Vec::new();
+			for choice in choices {
+				self.generics.active = choice;
+				if let Some(default) = default {
+					let mut value = self.read_argument(name, default)?;
+					if let Some(bound) = bound {
+						self.check_bound(name, &mut value, bound, self.span(default))?;
+					}
+				}
+				if alternatives.is_empty() {
+					// A distinct private field makes this parameter opaque to
+					// structural conversions, including to a second parameter.
+					let field = Field::new(format!("#%{}", name.start), Type::Never);
+					let ty = Type::Object(self.types.add_object(vec![field]));
+					self.generics.abstract_parameters.insert(ty, name);
+					let mut context = self.generics.active.clone();
+					context.0.push((name, Argument::Type(ty)));
+					next.push(context);
+				} else {
+					for &alternative in alternatives {
+						if next.len() >= MAXIMUM_DEPTH {
+							self.error(
+								codes::DEPTH_LIMIT,
+								format!(
+									"These constraints expand into more than {MAXIMUM_DEPTH} type combinations"
+								),
+								name.span(),
+							);
+							return None;
+						}
+						let ty = self.type_or_constraint(alternative, false)?;
+						let mut context = self.generics.active.clone();
+						context.0.push((name, Argument::Type(ty)));
+						next.push(context);
+					}
+				}
+			}
+			choices = next;
+		}
+		for bindings in choices {
+			let key = bindings.0[outer.0.len()..]
+				.iter()
+				.map(|(_, value)| value.clone())
+				.collect();
+			self.generics.active = bindings;
+			let first_type = self.declared_types.len();
+			let first_function = self.functions.len();
+			self.specialize(template, key);
+			self.check_declarations(first_type, first_function);
+		}
+		Some(())
+	}
+}

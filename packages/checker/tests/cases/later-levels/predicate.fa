@@ -1,5 +1,5 @@
 export predicate = (x: Integer) => x > 0
-predicate generic = <Item>(x: Item) => true
+predicate generic = <Item>(x: Item) => true -- warning: W-DECL-2
 function outer = () => {
 	predicate positive = (x: Integer) => x > 0 -- error: E-LEVEL-1
 }

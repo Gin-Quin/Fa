@@ -745,7 +745,12 @@ impl<'text> Parser<'text> {
 	fn operation(&mut self) -> Parsed<Value> {
 		let token = self.take();
 		let name = token.text;
-		if name == "is" {
+		if name == "arguments" {
+			self.require("(")?;
+			self.require(")")?;
+			self.reject_stop("the program arguments")?;
+			Ok(Value::Arguments)
+		} else if name == "is" {
 			self.require("(")?;
 			let operand = self.operand()?;
 			self.require(",")?;

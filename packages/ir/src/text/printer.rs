@@ -385,6 +385,7 @@ impl Printer<'_> {
 	fn value(&self, value: &Value) -> String {
 		match value {
 			Value::Use(operand) => self.operand(operand),
+			Value::Arguments => "arguments()".to_owned(),
 			Value::Module(id) => format!("module {}()", self.program.function_name(*id)),
 			Value::Closure(id, captures) => format!(
 				"closure {}({})",

@@ -39,10 +39,21 @@ pub fn run(
 	standard_output: &mut (dyn Write + Send),
 	standard_error: &mut (dyn Write + Send),
 ) -> i32 {
+	run_with_arguments(program, &[], standard_output, standard_error)
+}
+
+/// The caller supplies only the arguments following the program name.
+pub fn run_with_arguments(
+	program: &Program,
+	arguments: &[String],
+	standard_output: &mut (dyn Write + Send),
+	standard_error: &mut (dyn Write + Send),
+) -> i32 {
 	execute(
 		program,
 		program.entry,
 		false,
+		arguments,
 		standard_output,
 		standard_error,
 	)
@@ -59,6 +70,7 @@ pub fn run_test(
 		program,
 		program.tests[index].function,
 		true,
+		&[],
 		standard_output,
 		standard_error,
 	)
@@ -68,6 +80,7 @@ fn execute(
 	program: &Program,
 	function: fa_ir::FunctionId,
 	testing: bool,
+	arguments: &[String],
 	standard_output: &mut (dyn Write + Send),
 	standard_error: &mut (dyn Write + Send),
 ) -> i32 {
@@ -79,6 +92,7 @@ fn execute(
 					standard_output: RefCell::new(&mut *standard_output),
 					standard_error: RefCell::new(&mut *standard_error),
 					meter: Meter::default(),
+					arguments,
 					testing,
 				};
 				let entry = Frame {
@@ -95,6 +109,7 @@ fn execute(
 						let _ = run.write(Builtin::ConsoleError, format_args!("error: {error}"));
 						1
 					}
+					Ok(Flow::Return(Some(status))) => i32::from(status.integer().as_u8()),
 					Ok(_) => 0,
 					Err(status) => status,
 				}
@@ -113,6 +128,7 @@ fn execute(
 
 /// What the frames of a run share: the writers and the memory meter.
 struct Run<'writer> {
+	arguments: &'writer [String],
 	standard_output: RefCell<&'writer mut (dyn Write + Send)>,
 	standard_error: RefCell<&'writer mut (dyn Write + Send)>,
 	meter: Meter,
@@ -1274,6 +1290,17 @@ impl<'run> Frame<'run, '_, '_> {
 				Boolean(Some(self.read(operand)?.kind()) == member.kind())
 			}
 			Value::Use(operand) => self.read_as(operand, target)?,
+			Value::Arguments => {
+				let (array, _) = target.array().expect("validated arguments");
+				self.record(
+					array.value_type,
+					self.run.arguments.iter().map(|text| {
+						self.text(text.encode_utf16().count(), || {
+							text.encode_utf16().collect()
+						})
+					}),
+				)?
+			}
 			Value::Module(id) => {
 				let values = self.module_values();
 				let value = values

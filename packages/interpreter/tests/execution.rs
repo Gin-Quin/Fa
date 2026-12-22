@@ -265,3 +265,31 @@ function main(): Void {
 	let message = "internal error: 0.1 is outside Float32 (function main of main.fa)\n";
 	assert_eq!(String::from_utf8(errors).unwrap(), message);
 }
+
+#[test]
+fn arguments_are_a_fresh_array_each_time() {
+	let program = validated(
+		r#"
+file "main.fa"
+entry main
+
+function main(): Int53 {
+	local first: Array<String> = arguments()
+	first[0] = "changed"
+	local second: Array<String> = arguments()
+	call console.log(first, second)
+	return 7
+}
+"#,
+	);
+	let mut output = Vec::new();
+	let mut errors = Vec::new();
+	let args = ["a b".to_owned(), "🍉".to_owned()];
+	let status = fa_interpreter::run_with_arguments(&program, &args, &mut output, &mut errors);
+	assert_eq!(status, 7);
+	assert_eq!(
+		String::from_utf8(output).unwrap(),
+		"[\"changed\", \"🍉\"] [\"a b\", \"🍉\"]\n"
+	);
+	assert!(errors.is_empty());
+}

@@ -16,7 +16,8 @@ impl Expression {
 		}
 		let mut changes = |value: &Expression| value.any(visit);
 		match &self.kind {
-			Flags(_)
+			Arguments
+			| Flags(_)
 			| BigInt(_)
 			| Integer(_)
 			| Float(_)

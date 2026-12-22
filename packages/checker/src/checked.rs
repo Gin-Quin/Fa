@@ -1295,6 +1295,8 @@ pub enum BitOperator {
 /// The operands of every kind are evaluated in the order of their fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExpressionKind {
+	/// The program arguments, excluding the executable and source file.
+	Arguments,
 	Flags(u128),
 	FlagNames(Box<Expression>),
 	Bits {

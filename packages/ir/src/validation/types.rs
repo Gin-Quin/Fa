@@ -346,6 +346,7 @@ impl Validator<'_, '_> {
 				}
 				return;
 			}
+			Value::Arguments => Some(Type::Array(Box::new(Type::String))),
 			Value::Module(id) => {
 				*self.reads_modules = true;
 				self.module_type(*id)

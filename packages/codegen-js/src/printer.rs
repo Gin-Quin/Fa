@@ -680,6 +680,7 @@ impl<'program> Printer<'program> {
 		let callee = match callee {
 			Callee::Function(function) => self.names.function(function),
 			Callee::Indirect(local) => self.names.local(self.function, local),
+			Callee::Arguments => return "process.argv.slice(2)".to_owned(),
 			Callee::Module(id) => return format!("$modules[{}]()", id.index()),
 			Callee::Expose(id, local) => {
 				let ty = &self.program.function(id).result;

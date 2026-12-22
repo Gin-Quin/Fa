@@ -72,7 +72,13 @@ pub fn lower_with_overflow_checks(
 		));
 	}
 	let entry = FunctionId(functions.len() as u32);
-	functions.push(context.function("%entry", file, 0, Type::Void, &program.entry, true));
+	let result = program
+		.entry
+		.block
+		.result
+		.as_ref()
+		.map_or(Type::Void, |expression| expression.value_type);
+	functions.push(context.function("%entry", file, 0, result, &program.entry, true));
 	Program {
 		functions,
 		entry,
@@ -886,6 +892,7 @@ impl Builder<'_> {
 	fn lower_expression(&mut self, expression: &Expression, destination: Destination) -> Operand {
 		use ExpressionKind::*;
 		let value = match &expression.kind {
+			Arguments => Value::Arguments,
 			Integer(number) => Value::Use(Operand::Constant(Constant::Integer(*number))),
 			Capacity(receiver, capacity) => {
 				self.evaluate(receiver);

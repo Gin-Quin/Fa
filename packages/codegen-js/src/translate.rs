@@ -102,15 +102,27 @@ fn rounds(block: &Block) -> bool {
 }
 
 fn invocation(program: &Program, id: FunctionId) -> tree::Function {
-	let call = tree::Statement::Expression(Expression::Call {
+	let call = Expression::Call {
 		callee: tree::Callee::Function(id),
 		arguments: Vec::new(),
-	});
+	};
+	let call = if program.function(id).result == Type::Void {
+		call
+	} else {
+		Expression::Call {
+			callee: tree::Callee::Exit,
+			arguments: vec![Expression::binary(
+				Operator::BitAnd,
+				call,
+				Expression::Integer(255),
+			)],
+		}
+	};
 	report_errors(
 		program,
 		tree::Function {
 			id,
-			body: vec![call],
+			body: vec![tree::Statement::Expression(call)],
 		},
 	)
 }
@@ -383,6 +395,10 @@ impl<'program> Translator<'program> {
 				)
 			}
 			Value::Use(operand) => self.store(receiver, target, operand),
+			Value::Arguments => Expression::Call {
+				callee: tree::Callee::Arguments,
+				arguments: Vec::new(),
+			},
 			Value::Module(id) => {
 				let result = &self.program.function(*id).result;
 				let value = Expression::Call {

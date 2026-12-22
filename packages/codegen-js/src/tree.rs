@@ -187,6 +187,7 @@ pub enum Operator {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Callee {
+	Arguments,
 	Function(FunctionId),
 	Indirect(LocalId),
 	Bind(FunctionId),

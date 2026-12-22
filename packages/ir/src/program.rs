@@ -885,6 +885,8 @@ impl Float64 {
 /// One operation: the right side of a declaration or of an assignment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
+	/// A new array of the strings supplied by the host.
+	Arguments,
 	Use(Operand),
 	/// Read the live module binding identified by its initializer.
 	Module(FunctionId),

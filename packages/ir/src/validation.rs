@@ -197,11 +197,14 @@ impl<'program> Validator<'program, '_> {
 	fn signature(&mut self) {
 		let function = self.function;
 		if self.identifier == self.program.entry
-			&& (function.result != Type::Void || function.parameter_count != 0)
+			&& (!matches!(
+				function.result,
+				Type::Void | Type::Integer(Range::INT53 | Range::NATIVE_INTEGER)
+			) || function.parameter_count != 0)
 		{
 			self.report(
 				Rule::EntryExists,
-				"entry must take no parameters and return Void",
+				"entry must take no parameters and return Void or Integer",
 			);
 		}
 		if function.parameter_count > function.locals.len() {

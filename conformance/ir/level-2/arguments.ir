@@ -1,0 +1,10 @@
+-- prints: []
+-- exit: 17
+file "main.fa"
+entry main
+
+function main(): Int53 {
+	local inputs: Array<String> = arguments()
+	call console.log(inputs)
+	return 17
+}

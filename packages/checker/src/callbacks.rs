@@ -219,7 +219,11 @@ impl<'tree> Checker<'tree> {
 			let collection = checker.local_value(body, source, span)?;
 			// A lambda cannot change facts in its enclosing scope. Other
 			// expressions must be checked before the seed, in evaluation order.
-			let supplied = if syntax::lambda(checker.tree, arguments[0]) {
+			let supplied = if syntax::lambda(checker.tree, arguments[0])
+				|| checker
+					.generic_at(Some(body), arguments[0])
+					.is_some_and(|(template, _)| template.is_function())
+			{
 				None
 			} else {
 				let value = checker.callback_expression(body, arguments[0])?;

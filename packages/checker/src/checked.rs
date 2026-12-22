@@ -410,6 +410,12 @@ pub struct FunctionType {
 	pub(crate) contract: crate::contracts::Contract,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ObjectOrigin {
+	Source(Option<usize>),
+	Callback,
+}
+
 /// One entry per enumeration, literal, named union member, union, array or object type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Types {
@@ -420,7 +426,7 @@ pub struct Types {
 	pub(crate) all_errors: Option<Type>,
 	literals: Vec<String>,
 	unions: Vec<Vec<Type>>,
-	objects: Vec<(Option<usize>, Vec<Field>)>,
+	objects: Vec<(ObjectOrigin, Vec<Field>)>,
 	arrays: Vec<Type>,
 	functions: Vec<FunctionType>,
 }
@@ -968,6 +974,22 @@ impl Types {
 			.is_some_and(|item| item == Type::Never || self.needs_item_type(item))
 	}
 
+	/// A generic callback has one slot per required specialization. Reserve
+	/// a distinct layout before checking its receiver and append slots as
+	/// the receiver requests them. Ordinary empty objects keep their own id.
+	pub(crate) fn callback_table(&mut self) -> ObjectId {
+		let id = ObjectId(self.objects.len() as u32);
+		self.objects.push((ObjectOrigin::Callback, Vec::new()));
+		id
+	}
+
+	pub(crate) fn callback_slot(&mut self, id: ObjectId, ty: Type) -> usize {
+		let fields = &mut self.objects[id.0 as usize].1;
+		let slot = fields.len();
+		fields.push(Field::new(format!("instance{slot}"), ty));
+		slot
+	}
+
 	/// The identifier of the object type with these fields, in this order.
 	pub fn add_object(&mut self, fields: Vec<Field>) -> ObjectId {
 		self.object_with_owner(None, fields)
@@ -980,11 +1002,17 @@ impl Types {
 		owner: Option<usize>,
 		fields: Vec<Field>,
 	) -> ObjectId {
-		ObjectId(position_of(&mut self.objects, (owner, fields)))
+		ObjectId(position_of(
+			&mut self.objects,
+			(ObjectOrigin::Source(owner), fields),
+		))
 	}
 
 	pub(crate) fn object_owner(&self, id: ObjectId) -> Option<usize> {
-		self.objects[id.0 as usize].0
+		match self.objects[id.0 as usize].0 {
+			ObjectOrigin::Source(owner) => owner,
+			ObjectOrigin::Callback => None,
+		}
 	}
 
 	pub fn fields(&self, id: ObjectId) -> &[Field] {

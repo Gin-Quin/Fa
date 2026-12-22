@@ -220,6 +220,7 @@ impl<'tree> Checker<'tree> {
 			// A lambda cannot change facts in its enclosing scope. Other
 			// expressions must be checked before the seed, in evaluation order.
 			let supplied = if syntax::lambda(checker.tree, arguments[0])
+				|| checker.callback_at(body, arguments[0]).is_some()
 				|| checker
 					.generic_at(Some(body), arguments[0])
 					.is_some_and(|(template, _)| template.is_function())
@@ -322,7 +323,12 @@ impl<'tree> Checker<'tree> {
 		result: Option<Type>,
 	) -> Option<Value> {
 		let span = self.span(index);
-		let value = if let Some((template, explicit)) = self.generic_at(Some(body), index)
+		let value = if let Some((local, _, _)) = self.callback_at(body, index) {
+			let usage = crate::generics::Usage::Callback(&parameters, result);
+			let value = self.callback_instance(body, index, usage)?;
+			body.mark_read(local);
+			value
+		} else if let Some((template, explicit)) = self.generic_at(Some(body), index)
 			&& template.is_function()
 		{
 			let function = self.applied_function(

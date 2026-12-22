@@ -17,6 +17,8 @@ pub const GENERIC_MISSING: &str = "GN015";
 pub const GENERIC_OPERATION: &str = "GN016";
 pub const GENERIC_CONSTRAINT_VALUE: &str = "GN019";
 pub const GENERIC_STORAGE: &str = "GN030";
+pub const GENERIC_CONSTRAINT: &str = "E-GEN-1";
+pub const GENERIC_REQUIRED: &str = "E-GEN-2";
 
 /// A type function recursively applies itself without reaching a result.
 pub const TYPE_FUNCTION_DEPTH: &str = "TF001";

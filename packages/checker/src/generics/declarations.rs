@@ -61,6 +61,12 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn validate_template(&mut self, template: Template<'tree>) -> Option<()> {
+		// The concrete callback table supplies the signatures used in this body.
+		if let Definition::Function { statement, .. } = template.definition
+			&& self.has_generic_callbacks(statement)
+		{
+			return Some(());
+		}
 		// Type functions and expressions depending on a compile-time value
 		// are checked where that value is supplied.
 		if let Definition::Type { value } = template.definition

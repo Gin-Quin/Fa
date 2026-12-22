@@ -802,6 +802,12 @@ fn declaration<'tree>(
 	};
 	let value_index = value;
 	let value = match value {
+		_ if matches!(written, Some(None))
+			&& type_expression
+				.is_some_and(|ty| !syntax::function_generics(checker.tree, ty).is_empty()) =>
+		{
+			None
+		}
 		Some(value) if syntax::lambda(checker.tree, value) => {
 			checker.error(
 				codes::LAMBDA_DECLARATION,

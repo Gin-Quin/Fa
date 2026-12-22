@@ -504,6 +504,17 @@ impl<'tree> Checker<'tree> {
 	/// nesting, and it stays small only that way.
 	fn expression(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
 		let span = self.span(index);
+		if let Wants::Type(Type::Object(id)) = wants.value()
+			&& self.is_callback_table(id)
+		{
+			return self.callback_argument(body, id, index);
+		}
+		if let Some((local, _, _)) = self.callback_at(body, index) {
+			let usage = crate::generics::Usage::Reference(wants);
+			let value = self.callback_instance(body, index, usage)?;
+			body.mark_read(local);
+			return Some(value);
+		}
 		if let Some((template, explicit)) = self.generic_at(Some(body), index)
 			&& template.is_function()
 		{

@@ -136,7 +136,9 @@ impl<'tree> Checker<'tree> {
 							else {
 								continue;
 							};
-							if syntax::lambda(self.tree, expr) {
+							if syntax::lambda(self.tree, expr)
+								|| !syntax::function_generics(self.tree, pattern).is_empty()
+							{
 								continue;
 							}
 							let ty = if let Some(spread) = syntax::spread(self.tree, expr) {

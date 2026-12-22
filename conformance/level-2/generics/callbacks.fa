@@ -1,0 +1,50 @@
+-- Generic lambdas and generic function types: a function argument used at several types.
+function identity = <Value>(value: Value): Value => value
+
+function applyToBoth = (transform: <Value>(value: Value) => Value, number: Integer, text: String) =>
+	(transform(number), transform(text))
+
+console.log(applyToBoth(identity, 1, "one"))
+-- prints: (1, "one")
+console.log(applyToBoth(<Value>(value: Value) => value, 2, "two"))
+-- prints: (2, "two")
+console.log(applyToBoth((value) => value, 3, "three"))
+-- prints: (3, "three")
+
+-- the generic parameters, then two calls
+function pairWith = <Item>(first: Item) => (second: Item) => (first, second)
+console.log(pairWith<String>("a")("b"), pairWith(1)(2))
+-- prints: ("a", "b") (1, 2)
+
+function twice = (transform: <T>(value: T) => T): String => {
+	let pair = applyToBoth(transform, 1, "one")
+	"{pair} {transform<Boolean>(true)}"
+}
+console.log(twice(identity), twice(<V>(value: V) => value))
+-- prints: (1, "one") true (1, "one") true
+
+function tagAll = (tag: <T>(value: T) => String): String => "{tag(1)} {tag("a")} {tag(true)}"
+function tagWith = (prefix: String): String => tagAll(<T>(value: T): String => "{prefix}{value}")
+console.log(tagWith("<"), tagWith(">"))
+-- prints: <1 <a <true >1 >a >true
+
+function both = <U>(transform: <T>(value: T) => T, value: U): Array<U> => [transform(value), transform(value)]
+console.log(both(<T>(value: T) => value, 4), both(<T>(value: T) => value, "b"))
+-- prints: [4, 4] ["b", "b"]
+
+function keep = <T: Integer | Float>(value: T): T => value
+function numeric = (operation: <T: Integer | Float>(value: T) => T): String => "{operation(2)} {operation(1.5)}"
+console.log(numeric(keep), numeric(<T>(value: T) => value))
+-- prints: 2 1.5 2 1.5
+
+type Failure = Errors { Failed }
+function attempt = (callback: <U>(other: U) => String throws Failure): String =>
+	(callback(3) catch _error => "caught") + (callback("s") catch _error => "caught")
+function describe = <U>(other: U): String => "n{other}"
+function pass = (callback: <U>(other: U) => String): String => attempt(callback)
+console.log(attempt(describe), pass(describe))
+-- prints: n3ns n3ns
+
+function tags = (tag: <V>(value: V) => String): Array<String> => ["a", "b"].map(tag)
+console.log(tags(<V>(value: V): String => "#{value}"))
+-- prints: ["#a", "#b"]

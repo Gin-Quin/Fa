@@ -222,7 +222,9 @@ impl<'tree> Checker<'tree> {
 			);
 		}
 		let parameters = syntax::function_generics(self.tree, statement);
-		if !parameters.is_empty() && syntax::function_expression(self.tree, statement).is_none() {
+		if (!parameters.is_empty() || self.has_generic_callbacks(statement))
+			&& syntax::function_expression(self.tree, statement).is_none()
+		{
 			self.register_generic(
 				name,
 				owner,
@@ -523,7 +525,9 @@ impl<'tree> Checker<'tree> {
 			body.mark_read(receiver);
 			return Some(None);
 		}
-		let value_type = type_expression.and_then(|written| self.written_type(written, false));
+		let value_type = self
+			.callback_parameter(name)
+			.or_else(|| type_expression.and_then(|written| self.written_type(written, false)));
 		if let Some(later) = self.refused_name(name, true) {
 			self.later(later, name.span());
 			return None;
@@ -746,6 +750,12 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		let span = self.span(index);
+		if let Some((local, _, _)) = self.callback_at(body, callee) {
+			let usage = crate::generics::Usage::Call(body, arguments, 0, wants);
+			let value = self.callback_instance(body, callee, usage)?;
+			body.mark_read(local);
+			return self.indirect_call(body, value, arguments, span);
+		}
 		if let Some((template, explicit)) = self.generic_at(Some(body), callee) {
 			if template.is_function() {
 				let function = self.applied_function(

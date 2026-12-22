@@ -1,15 +1,19 @@
 //! A concrete callback expectation fixes the generic parameters of a lambda.
 //! The enclosing declaration's own bindings stay in scope for its body.
 
-use fa_parser::Name;
+use std::rc::Rc;
 
-use super::{Definition, Template, Usage};
+use fa_parser::{Name, SourceSpan};
+
+use super::{Argument, Bindings, Definition, Instance, Template, Usage};
 use crate::check::Checker;
-use crate::checked::FunctionType;
+use crate::checked::{
+	Expression, ExpressionKind, FunctionId, FunctionType, LocalId, ObjectId, ObjectPart, Type,
+};
 use crate::codes;
 use crate::scopes::Body;
-use crate::syntax;
-use crate::values::Value;
+use crate::syntax::{self, Parameter, View};
+use crate::values::{Value, Wants};
 
 impl<'tree> Checker<'tree> {
 	pub(crate) fn generic_storage(&mut self, index: usize) {
@@ -52,5 +56,458 @@ impl<'tree> Checker<'tree> {
 			});
 		self.generics.active.0.truncate(old);
 		value
+	}
+}
+
+/// Generic callbacks are compile-time parameters. Their runtime argument
+/// is an ordinary record of closures, one for each concrete signature used
+/// by this receiver. Forwarding to a new receiver can widen its signature.
+pub(super) struct Callback<'tree> {
+	formal: Template<'tree>,
+	source: Source<'tree>,
+	context: Context,
+	entries: Vec<(Vec<Argument>, Expression)>,
+	reads: Vec<LocalId>,
+}
+
+#[derive(Clone)]
+enum Source<'tree> {
+	Named(Template<'tree>),
+	Lambda { index: usize, body: Rc<Body<'tree>> },
+	Forward(LocalId, ObjectId),
+}
+
+pub(super) struct Pending<'tree> {
+	formal: Template<'tree>,
+	source: Source<'tree>,
+	context: Context,
+	span: SourceSpan,
+}
+
+#[derive(Clone)]
+struct Context {
+	bindings: Bindings,
+	module: usize,
+	method: Option<usize>,
+	scope: Option<usize>,
+}
+
+impl Context {
+	fn capture(checker: &Checker) -> Self {
+		Self {
+			bindings: checker.generics.active.clone(),
+			module: checker.modules.current,
+			method: checker.method_owner,
+			scope: checker.type_scope,
+		}
+	}
+
+	fn exchange(&mut self, checker: &mut Checker) {
+		std::mem::swap(&mut self.bindings, &mut checker.generics.active);
+		std::mem::swap(&mut self.module, &mut checker.modules.current);
+		std::mem::swap(&mut self.method, &mut checker.method_owner);
+		std::mem::swap(&mut self.scope, &mut checker.type_scope);
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	fn in_context<T>(&mut self, mut context: Context, check: impl FnOnce(&mut Self) -> T) -> T {
+		context.exchange(self);
+		let result = check(self);
+		context.exchange(self);
+		result
+	}
+
+	fn callback_formal(&self, index: usize) -> Option<Template<'tree>> {
+		let Parameter::Typed {
+			name,
+			type_expression: statement,
+			..
+		} = syntax::parameter(self.tree, index)
+		else {
+			return None;
+		};
+		let parameters = syntax::function_generics(self.tree, statement);
+		(!parameters.is_empty()).then_some(Template {
+			name,
+			owner: None,
+			parameters,
+			definition: Definition::Function {
+				statement,
+				is_predicate: false,
+			},
+		})
+	}
+
+	pub(crate) fn has_generic_callbacks(&self, statement: usize) -> bool {
+		syntax::specialized_signature(self.tree, statement).is_ok_and(|sig| {
+			sig.parameters
+				.iter()
+				.any(|&p| self.callback_formal(p).is_some())
+		})
+	}
+
+	pub(crate) fn callback_parameter(&self, name: Name) -> Option<Type> {
+		self.generics
+			.active
+			.0
+			.iter()
+			.find_map(|&(declared, ref argument)| match argument {
+				Argument::Type(Type::Object(id))
+					if declared == name && self.is_callback_table(*id) =>
+				{
+					Some(Type::Object(*id))
+				}
+				_ => None,
+			})
+	}
+
+	pub(crate) fn is_callback_table(&self, id: ObjectId) -> bool {
+		self.generics.callbacks.contains_key(&id)
+	}
+
+	pub(crate) fn callback_at(
+		&self,
+		body: &Body,
+		index: usize,
+	) -> Option<(LocalId, ObjectId, &'tree [usize])> {
+		if self.generics.callbacks.is_empty() {
+			return None;
+		}
+		let (target, explicit) = syntax::application(self.tree, index).unwrap_or((index, &[]));
+		let View::Name(name) = syntax::view(self.tree, target) else {
+			return None;
+		};
+		let local = body.lookup(self.text(name))?;
+		let Type::Object(id) = body.local(local)?.value_type? else {
+			return None;
+		};
+		self.is_callback_table(id).then_some((local, id, explicit))
+	}
+
+	pub(super) fn callback_arguments(
+		&mut self,
+		template: Template<'tree>,
+		usage: &Usage<'_, 'tree>,
+		span: SourceSpan,
+	) -> Option<Vec<Pending<'tree>>> {
+		let mut callbacks = Vec::new();
+		let Definition::Function { statement, .. } = template.definition else {
+			return Some(callbacks);
+		};
+		let Ok(signature) = syntax::specialized_signature(self.tree, statement) else {
+			return Some(callbacks);
+		};
+		for (position, &node) in signature.parameters.iter().enumerate() {
+			let Some(formal) = self.callback_formal(node) else {
+				continue;
+			};
+			let Usage::Call(body, arguments, offset, _) = usage else {
+				self.generic_storage(statement);
+				return None;
+			};
+			let Some(index) =
+				arguments.iter().enumerate().find_map(
+					|(i, &node)| match syntax::supplied_argument(self.tree, node) {
+						Some((name, value)) => {
+							(self.text(name) == self.text(formal.name)).then_some(value)
+						}
+						None => (i + offset == position).then_some(node),
+					},
+				)
+			else {
+				self.error(
+					codes::MISSING_ARGUMENT,
+					format!("Pass a generic function for `{}`", self.text(formal.name)),
+					span,
+				);
+				return None;
+			};
+			let source = if let Some((local, id, [])) = self.callback_at(body, index) {
+				Source::Forward(local, id)
+			} else if let Some((function, None)) = self.generic_at(Some(body), index)
+				&& function.is_function()
+				&& !function.parameters.is_empty()
+			{
+				Source::Named(function)
+			} else if syntax::lambda(self.tree, index)
+				&& (!syntax::function_generics(self.tree, index).is_empty()
+					|| syntax::specialized_signature(self.tree, index).is_ok_and(|signature| {
+						signature.parameters.iter().all(|&p| {
+							matches!(syntax::parameter(self.tree, p), Parameter::Untyped(_))
+						})
+					})) {
+				Source::Lambda {
+					index,
+					body: Rc::new((*body).clone()),
+				}
+			} else {
+				self.error(
+					codes::GENERIC_REQUIRED,
+					"Pass a generic function or a lambda with inferred parameter types",
+					self.span(index),
+				);
+				return None;
+			};
+			callbacks.push(Pending {
+				formal,
+				source,
+				context: Context::capture(self),
+				span: self.span(index),
+			});
+		}
+		Some(callbacks)
+	}
+
+	pub(super) fn bind_callbacks(
+		&mut self,
+		callbacks: Vec<Pending<'tree>>,
+		key: &mut Vec<Argument>,
+	) -> Option<()> {
+		for Pending {
+			formal,
+			source,
+			context,
+			span,
+		} in callbacks
+		{
+			let actual = match source {
+				Source::Named(template) => template.parameters,
+				Source::Lambda { index, .. } => syntax::function_generics(self.tree, index),
+				Source::Forward(_, id) => self.generics.callbacks.get(&id)?.formal.parameters,
+			};
+			if !actual.is_empty()
+				&& !self.compatible_constraints(formal.parameters, actual, &source, &context)?
+			{
+				self.error(
+					codes::GENERIC_CONSTRAINT,
+					"The callback must accept every generic argument allowed by this parameter",
+					span,
+				);
+				return None;
+			}
+			let id = self.types.callback_table();
+			self.generics.callbacks.insert(
+				id,
+				Callback {
+					formal,
+					source,
+					context,
+					entries: Vec::new(),
+					reads: Vec::new(),
+				},
+			);
+			let value = Argument::Type(Type::Object(id));
+			self.generics.active.0.push((formal.name, value.clone()));
+			key.push(value);
+		}
+		Some(())
+	}
+
+	fn constraint_alternatives(&mut self, bound: usize) -> Option<Vec<Type>> {
+		let one = [bound];
+		let bounds = match syntax::view(self.tree, bound) {
+			View::Union(items) => items,
+			_ => &one,
+		};
+		bounds
+			.iter()
+			.map(|&item| self.written_type(item, false))
+			.collect()
+	}
+
+	fn compatible_constraints(
+		&mut self,
+		required: &[usize],
+		actual: &[usize],
+		source: &Source,
+		context: &Context,
+	) -> Option<bool> {
+		if required.len() != actual.len() {
+			return Some(false);
+		}
+		for (&required, &actual) in required.iter().zip(actual) {
+			let (expected, bound, _) = syntax::generic_parameter(self.tree, required)?;
+			let (given, constraint, _) = syntax::generic_parameter(self.tree, actual)?;
+			if self.type_parameter(expected) != self.type_parameter(given) {
+				return Some(false);
+			}
+			if let Some(constraint) = constraint {
+				let Some(bound) = bound else {
+					return Some(false);
+				};
+				let required = self.constraint_alternatives(bound)?;
+				let accepted = match source {
+					Source::Named(template) => self
+						.in_declaration(template.name, |c| c.constraint_alternatives(constraint))?,
+					_ => {
+						self.in_context(context.clone(), |c| c.constraint_alternatives(constraint))?
+					}
+				};
+				if !required.iter().all(|&required| {
+					accepted
+						.iter()
+						.any(|&bound| self.types.accepts(bound, required))
+				}) {
+					return Some(false);
+				}
+			}
+		}
+		Some(true)
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	pub(crate) fn callback_argument(
+		&mut self,
+		body: &mut Body<'tree>,
+		id: ObjectId,
+		index: usize,
+	) -> Option<Value> {
+		let callback = self.generics.callbacks.get(&id)?;
+		for &local in &callback.reads {
+			body.mark_read(local);
+		}
+		let parts = callback
+			.entries
+			.iter()
+			.enumerate()
+			.map(|(i, (_, value))| ObjectPart::Value(i, value.clone()))
+			.collect();
+		Some(Value::new(
+			ExpressionKind::Object(parts),
+			Type::Object(id),
+			self.span(index),
+		))
+	}
+
+	pub(crate) fn callback_instance(
+		&mut self,
+		body: &Body<'tree>,
+		index: usize,
+		usage: Usage<'_, 'tree>,
+	) -> Option<Value> {
+		let span = self.span(index);
+		let (local, id, explicit) = self.callback_at(body, index)?;
+		let formal = self.generics.callbacks.get(&id)?.formal;
+		if explicit.is_empty()
+			&& matches!(usage, Usage::Reference(wants) if !matches!(wants.value(), Wants::Type(Type::Function(_))))
+		{
+			self.generic_storage(index);
+			return None;
+		}
+		let mut slots = self.explicit_arguments(formal, explicit, span)?;
+		if slots.iter().any(Option::is_none) {
+			self.infer_arguments(formal, usage, &mut slots, span)?;
+		}
+		self.select_instance(local, id, slots, span)
+	}
+
+	fn select_instance(
+		&mut self,
+		local: LocalId,
+		id: ObjectId,
+		slots: super::Slots,
+		span: SourceSpan,
+	) -> Option<Value> {
+		self.nested(span, 1, |checker| {
+			let formal = checker.generics.callbacks.get(&id)?.formal;
+			let old = checker.generics.active.0.len();
+			let result = checker
+				.bind_generic_arguments(formal.parameters, slots, span)
+				.and_then(|arguments| checker.callback_slot(id, arguments, span));
+			checker.generics.active.0.truncate(old);
+			let (position, ty) = result?;
+			let table = Value::new(ExpressionKind::Local(local), Type::Object(id), span);
+			Some(table.field(position, ty))
+		})
+	}
+
+	fn callback_slot(
+		&mut self,
+		id: ObjectId,
+		arguments: Vec<Argument>,
+		span: SourceSpan,
+	) -> Option<(usize, Type)> {
+		let callback = self.generics.callbacks.get(&id)?;
+		if let Some(position) = callback
+			.entries
+			.iter()
+			.position(|(key, _)| *key == arguments)
+		{
+			return Some((position, self.types.fields(id)[position].value_type));
+		}
+		self.once(None, |checker| checker.compile_slot(id, arguments, span))
+	}
+
+	fn compile_slot(
+		&mut self,
+		id: ObjectId,
+		arguments: Vec<Argument>,
+		span: SourceSpan,
+	) -> Option<(usize, Type)> {
+		let callback = self.generics.callbacks.get(&id)?;
+		let Definition::Function { statement, .. } = callback.formal.definition else {
+			return None;
+		};
+		let context = callback.context.clone();
+		let source = callback.source.clone();
+		let ty = self.concrete_function_type(statement)?;
+		let Type::Function(expected) = ty else {
+			return None;
+		};
+		let expected = self.types.function(expected).clone();
+		let slots = || {
+			arguments
+				.iter()
+				.cloned()
+				.map(|value| Some((value, span)))
+				.collect()
+		};
+		let mut reads = Vec::new();
+		let value = match source {
+			Source::Named(template) => self.in_declaration(template.name, |checker| {
+				let key = checker.bind_generic_arguments(template.parameters, slots(), span)?;
+				let Instance::Function(index) = checker.specialize(template, key) else {
+					return None;
+				};
+				checker.function_value(FunctionId(index as u32), span)
+			})?,
+			Source::Forward(local, upstream) => {
+				reads.push(local);
+				self.in_context(context, |checker| {
+					checker.select_instance(local, upstream, slots(), span)
+				})?
+			}
+			Source::Lambda { index, body } => self.in_context(context, |checker| {
+				let parameters = syntax::function_generics(checker.tree, index);
+				if !parameters.is_empty() {
+					checker.bind_generic_arguments(parameters, slots(), span)?;
+				}
+				let mut scope = (*body).clone();
+				let value = checker.with_declaration(
+					&mut scope,
+					index,
+					Some(&expected),
+					false,
+					&mut None,
+				)?;
+				reads.extend(
+					scope
+						.locals
+						.iter()
+						.enumerate()
+						.filter_map(|(i, state)| state.is_read.then_some(LocalId(i as u32))),
+				);
+				Some(value)
+			})?,
+		};
+		let mut scope = Body::new(crate::scopes::ReturnRule::NotWritten);
+		let value = self.typed(&mut scope, value, Wants::Type(ty), false)?;
+		let callback = self.generics.callbacks.get_mut(&id)?;
+		let position = self.types.callback_slot(id, ty);
+		callback.entries.push((arguments, value.expression));
+		callback.reads.extend(reads);
+		Some((position, ty))
 	}
 }

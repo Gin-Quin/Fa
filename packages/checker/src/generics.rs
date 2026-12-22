@@ -75,6 +75,7 @@ pub struct Generics<'tree> {
 	bindings: HashMap<Instance, Bindings>,
 	pub active: Bindings,
 	pub(crate) type_calls: Vec<usize>,
+	callbacks: HashMap<crate::checked::ObjectId, callables::Callback<'tree>>,
 	probing: bool,
 	probes: HashMap<(Option<usize>, usize), Option<Type>>,
 	abstract_parameters: HashMap<Type, Name>,
@@ -290,6 +291,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Instance> {
 		self.nested(span, 1, |checker| {
 			let mut arguments = checker.explicit_arguments(template, explicit, span)?;
+			let callbacks = checker.callback_arguments(template, &usage, span)?;
 			if arguments.iter().any(Option::is_none) {
 				checker.infer_arguments(template, usage, &mut arguments, span)?;
 			}
@@ -301,7 +303,9 @@ impl<'tree> Checker<'tree> {
 					checker.type_scope = Some(owner);
 					checker.activate_type(owner);
 				}
-				let key = checker.bind_generic_arguments(template.parameters, arguments, span)?;
+				let mut key =
+					checker.bind_generic_arguments(template.parameters, arguments, span)?;
+				checker.bind_callbacks(callbacks, &mut key)?;
 				Some(checker.specialize(template, key))
 			})
 		})

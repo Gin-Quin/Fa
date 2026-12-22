@@ -1,0 +1,15 @@
+function plain = (value: Integer): Integer => value
+function describe = (transform: <T>(value: T) => T) => transform(1)
+describe(plain) -- error: E-GEN-2
+describe((value: Integer) => value) -- error: E-GEN-2
+function narrow = <T: Integer>(value: T): T => value
+function wide = <T>(value: T): T => value
+function two = <T, U>(value: T): T => value
+function numeric = <T: Integer | Float>(value: T): T => value
+function numbers = (transform: <T: Integer | Float>(value: T) => T) => transform(1.5)
+numbers(wide)
+numbers(numeric)
+numbers(narrow) -- error: E-GEN-1
+describe(two) -- error: E-GEN-1
+describe(numeric) -- error: E-GEN-1
+let alias: <T>(value: T) => T = wide -- error: GN030

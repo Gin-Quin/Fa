@@ -36,7 +36,7 @@ pub struct Modules<'tree> {
 	exports: Vec<Option<Name>>,
 	scopes: Vec<Scope<'tree>>,
 	owners: HashMap<Name, usize>,
-	current: usize,
+	pub(crate) current: usize,
 	namespaces: HashMap<Name, usize>,
 	resolved_aliases: HashSet<usize>,
 	aliases: Vec<(usize, usize)>,

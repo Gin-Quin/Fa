@@ -51,6 +51,7 @@ impl<'tree> Checker<'tree> {
 				&& !syntax::variadic(self.tree, index)
 			{
 				let template = Template {
+					scope: self.modules.current,
 					name,
 					owner,
 					parameters: &[],
@@ -124,11 +125,8 @@ impl<'tree> Checker<'tree> {
 			return function;
 		}
 		let start = self.diagnostics.len();
-		let root = template
-			.owner
-			.map_or(template.name, |owner| self.type_root(owner));
 		let instance = self.nested(span, 1, |checker| {
-			checker.in_declaration(root, |checker| {
+			checker.in_scope(template.scope, |checker| {
 				if let Some(owner) = template.owner {
 					checker.activate_type(owner);
 				}

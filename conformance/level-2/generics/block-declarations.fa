@@ -1,0 +1,23 @@
+function wrap = <T>(item: T): T => {
+	type Value = { held: T }
+	let box: Value = { held = item }
+	box.held
+}
+function item = <Item>(items: Array<Item>, index: Integer): Item? => {
+	predicate present = (array: Array<Item>, i: Integer) => i >= 0 and i < array.length
+	if present(items, index) {
+		return items[index]
+	}
+	none
+}
+console.log(wrap(6), wrap("one"), item([6], 0), item(["two"], 0)) -- prints: 6 one 6 two
+function combine = <Item>(item: Item): Item => {
+	type Pair<Other> = {
+		first: Item
+		second: Other
+		function get = (self): Item => self.first
+	}
+	let pair = Pair<String> { first = item, second = "x" }
+	pair.get()
+}
+console.log(combine(1), combine("text")) -- prints: 1 text

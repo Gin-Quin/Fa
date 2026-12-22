@@ -329,10 +329,7 @@ impl Inference<'_> {
 		pattern: usize,
 	) -> Option<Vec<Type>> {
 		let signature = syntax::signature(checker.tree, pattern).ok()?;
-		let root = template
-			.owner
-			.map_or(template.name, |owner| checker.type_root(owner));
-		checker.in_declaration(root, |checker| {
+		checker.in_scope(template.scope, |checker| {
 			if let Some(owner) = template.owner {
 				checker.type_scope = Some(owner);
 				checker.activate_type(owner);
@@ -527,7 +524,7 @@ impl Inference<'_> {
 			let (target, args) =
 				syntax::application(checker.tree, pattern).unwrap_or((pattern, &[]));
 			let declaration = &checker.declared_types[owner];
-			let key = (declaration.name, declaration.parent);
+			let key = (declaration.name, declaration.parent, declaration.scope);
 			if !args.is_empty()
 				&& let Some(template) = checker.generics.templates.get(&key).copied()
 				&& let Some(bindings) = checker

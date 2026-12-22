@@ -34,6 +34,7 @@ pub(crate) use methods::MethodCall;
 pub struct FunctionEntry<'tree> {
 	pub name: &'tree str,
 	pub(crate) declaration: Name,
+	pub(crate) scope: usize,
 	pub(crate) owner: Option<usize>,
 	pub is_predicate: bool,
 	/// `None` when a part of it is refused: the error is reported, its body is not checked and
@@ -58,6 +59,7 @@ impl<'tree> FunctionEntry<'tree> {
 		Self {
 			name: "",
 			declaration: Name::default(),
+			scope: 0,
 			owner: None,
 			is_predicate: false,
 			signature: None,
@@ -261,6 +263,7 @@ impl<'tree> Checker<'tree> {
 		self.functions.push(FunctionEntry {
 			name: text,
 			declaration: name,
+			scope: self.modules.current,
 			owner,
 			is_predicate,
 			signature: None,
@@ -611,9 +614,10 @@ impl<'tree> Checker<'tree> {
 
 	pub fn function_named(&self, name: &str) -> Option<FunctionId> {
 		let declaration = self.modules.lookup(name)?;
+		let scope = self.modules.scope_of(declaration);
 		self.functions
 			.iter()
-			.position(|function| function.declaration == declaration)
+			.position(|function| function.declaration == declaration && function.scope == scope)
 			.map(|position| FunctionId(position as u32))
 	}
 

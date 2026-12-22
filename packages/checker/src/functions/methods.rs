@@ -171,8 +171,7 @@ impl<'tree> Checker<'tree> {
 	) -> T {
 		let entry = &self.functions[function];
 		let owner = entry.owner;
-		let name = owner.map_or(entry.declaration, |owner| self.type_root(owner));
-		self.in_declaration(name, |checker| {
+		self.in_scope(entry.scope, |checker| {
 			checker.method_owner = owner;
 			checker.activate_function(function, owner);
 			check(checker)

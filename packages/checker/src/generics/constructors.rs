@@ -83,7 +83,7 @@ impl<'tree> Checker<'tree> {
 			return Some((template, explicit.unwrap_or_default()));
 		}
 		let name = self.referenced_path(Some(body), operands)?;
-		Some((*self.generics.templates.get(&(name, None))?, &[]))
+		Some((self.template_named(name)?, &[]))
 	}
 
 	/// A context can contain several members of one instance. If it contains

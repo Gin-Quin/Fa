@@ -11,6 +11,7 @@ use fa_parser::{Name, SourceSpan, TypedSyntaxTree};
 use crate::check::{Checker, is_test_file};
 use crate::codes;
 use crate::entry::Role;
+use crate::generics::Bindings;
 use crate::syntax::{self, View};
 
 mod paths;
@@ -27,7 +28,15 @@ struct Scope<'tree> {
 	file: usize,
 	parent: Option<usize>,
 	bounds: Option<SourceSpan>,
+	/// Each specialization has its own block even when the names have
+	/// the same source spans. An alias still resolves to its original site.
+	block: Option<Box<Block>>,
 	names: HashMap<&'tree str, Symbol>,
+}
+
+struct Block {
+	declarations: Vec<Name>,
+	bindings: Bindings,
 }
 
 pub struct Modules<'tree> {
@@ -122,6 +131,23 @@ impl<'tree> Modules<'tree> {
 		}
 	}
 
+	pub fn scope_of(&self, name: Name) -> usize {
+		if let Some(&scope) = self.owners.get(&name) {
+			return scope;
+		}
+		let mut scope = self.current;
+		while let Some(block) = &self.scopes[scope].block {
+			if block.declarations.contains(&name) {
+				return scope;
+			}
+			let Some(parent) = self.scopes[scope].parent else {
+				break;
+			};
+			scope = parent;
+		}
+		self.current
+	}
+
 	pub fn owns(&self, name: Name) -> bool {
 		self.owners.get(&name) == Some(&self.current)
 	}
@@ -181,7 +207,11 @@ impl<'tree> Modules<'tree> {
 	}
 
 	fn bind(&mut self, text: &'tree str, declaration: Name) {
-		self.owners.insert(declaration, self.current);
+		if let Some(block) = &mut self.scopes[self.current].block {
+			block.declarations.push(declaration);
+		} else {
+			self.owners.insert(declaration, self.current);
+		}
 		self.scopes[self.current]
 			.names
 			.entry(text)
@@ -312,10 +342,12 @@ impl<'tree> Checker<'tree> {
 	pub fn duplicate_declaration(&self, text: &str) -> bool {
 		self.duplicate_generic(text)
 			|| self.functions.iter().any(|entry| {
-				entry.owner.is_none() && self.modules.owns(entry.declaration) && entry.name == text
+				entry.owner.is_none() && entry.scope == self.modules.current && entry.name == text
 			})
 			|| self.declared_types.iter().any(|ty| {
-				ty.parent.is_none() && self.modules.owns(ty.name) && self.text(ty.name) == text
+				ty.parent.is_none()
+					&& ty.scope == self.modules.current
+					&& self.text(ty.name) == text
 			})
 	}
 
@@ -338,19 +370,14 @@ impl<'tree> Checker<'tree> {
 					.is_some_and(|bounds| bounds.start <= span.start && span.end <= bounds.end)
 			})
 			.unwrap_or(file);
-		let saved = std::mem::replace(&mut self.modules.current, scope);
-		let type_scope = std::mem::replace(&mut self.type_scope, owner);
-		let bindings = std::mem::take(&mut self.generics.active);
-		if let Some(owner) = owner {
-			self.activate_type(owner);
-		}
-		let method = self.method_owner.take();
-		let result = f(self);
-		self.generics.active = bindings;
-		self.modules.current = saved;
-		self.method_owner = method;
-		self.type_scope = type_scope;
-		result
+		let scope = owner.map_or(scope, |id| self.declared_types[id].scope);
+		self.in_scope(scope, |checker| {
+			checker.type_scope = owner;
+			if let Some(owner) = owner {
+				checker.activate_type(owner);
+			}
+			f(checker)
+		})
 	}
 
 	pub fn in_namespace<T>(&mut self, name: Name, check: impl FnOnce(&mut Self) -> T) -> Option<T> {
@@ -363,13 +390,21 @@ impl<'tree> Checker<'tree> {
 
 	/// A dependency may need its own signature or body checked immediately.
 	pub fn in_declaration<T>(&mut self, name: Name, f: impl FnOnce(&mut Self) -> T) -> T {
-		let saved = self.modules.current;
+		self.in_scope(self.modules.scope_of(name), f)
+	}
+
+	/// Read a declaration with the type and constant arguments of its
+	/// enclosing block. Runtime values never cross this boundary.
+	pub fn in_scope<T>(&mut self, scope: usize, f: impl FnOnce(&mut Self) -> T) -> T {
+		let saved = std::mem::replace(&mut self.modules.current, scope);
 		let method = self.method_owner.take();
 		let type_scope = self.type_scope.take();
-		let bindings = std::mem::take(&mut self.generics.active);
-		if let Some(&owner) = self.modules.owners.get(&name) {
-			self.modules.current = owner;
-		}
+		let inherited = self.modules.scopes[scope]
+			.block
+			.as_ref()
+			.map(|block| block.bindings.clone())
+			.unwrap_or_default();
+		let bindings = std::mem::replace(&mut self.generics.active, inherited);
 		let result = f(self);
 		self.modules.current = saved;
 		self.method_owner = method;

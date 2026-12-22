@@ -37,6 +37,7 @@ impl<'tree> Checker<'tree> {
 		let span = self.span(index);
 		let parameters = syntax::function_generics(self.tree, index);
 		let template = Template {
+			scope: self.modules.current,
 			name: Name::default(),
 			owner: None,
 			parameters,
@@ -122,6 +123,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let parameters = syntax::function_generics(self.tree, statement);
 		(!parameters.is_empty()).then_some(Template {
+			scope: self.modules.current,
 			name,
 			owner: None,
 			parameters,
@@ -442,8 +444,9 @@ impl<'tree> Checker<'tree> {
 				};
 				let required = self.constraint_alternatives(bound)?;
 				let accepted = match source {
-					Source::Named(template) => self
-						.in_declaration(template.name, |c| c.constraint_alternatives(constraint))?,
+					Source::Named(template) => {
+						self.in_scope(template.scope, |c| c.constraint_alternatives(constraint))?
+					}
 					_ => {
 						self.in_context(context.clone(), |c| c.constraint_alternatives(constraint))?
 					}
@@ -646,7 +649,7 @@ impl<'tree> Checker<'tree> {
 				return Some((position, ty));
 			}
 			Source::Local(_) => unreachable!("local slots have a declared signature"),
-			Source::Named(template) => self.in_declaration(template.name, |checker| {
+			Source::Named(template) => self.in_scope(template.scope, |checker| {
 				let key = checker.bind_generic_arguments(template.parameters, slots(), span)?;
 				let Instance::Function(index) = checker.specialize(template, key)? else {
 					return None;

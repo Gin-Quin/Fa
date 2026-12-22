@@ -20,6 +20,7 @@ use crate::values::{Effects, Value, Wants};
 pub struct DeclaredType {
 	pub(crate) name: Name,
 	pub(crate) parent: Option<usize>,
+	pub(crate) scope: usize,
 	value: usize,
 	state: Resolution,
 }
@@ -110,6 +111,7 @@ impl<'tree> Checker<'tree> {
 			return;
 		}
 		self.declared_types.push(DeclaredType {
+			scope: self.modules.current,
 			name,
 			parent,
 			value,
@@ -119,19 +121,12 @@ impl<'tree> Checker<'tree> {
 
 	pub fn reserve_type(&mut self, name: Name, value: usize, parent: Option<usize>) {
 		self.declared_types.push(DeclaredType {
+			scope: self.modules.current,
 			name,
 			value,
 			parent,
 			state: Resolution::Pending,
 		});
-	}
-
-	/// A nested declaration and its functions inherit the module of their root.
-	pub fn type_root(&self, mut owner: usize) -> Name {
-		while let Some(parent) = self.declared_types[owner].parent {
-			owner = parent;
-		}
-		self.declared_types[owner].name
 	}
 
 	pub fn nested_type(&self, owner: usize, text: &str) -> Option<usize> {
@@ -169,9 +164,10 @@ impl<'tree> Checker<'tree> {
 			scope = self.declared_types[owner].parent;
 		}
 		let declaration = self.modules.lookup(text)?;
+		let scope = self.modules.scope_of(declaration);
 		self.declared_types
 			.iter()
-			.position(|declared| declared.name == declaration)
+			.position(|declared| declared.name == declaration && declared.scope == scope)
 	}
 
 	/// A type alias introduces a name for the original methods. Look up their
@@ -217,7 +213,8 @@ impl<'tree> Checker<'tree> {
 				declared.state = Resolution::Resolving;
 				let value = declared.value;
 				let name = declared.name;
-				let value_type = self.in_declaration(self.type_root(position), |checker| {
+				let scope = declared.scope;
+				let value_type = self.in_scope(scope, |checker| {
 					checker.type_scope = Some(position);
 					checker.activate_type(position);
 					checker.once(None, |checker| {

@@ -42,10 +42,7 @@ impl<'tree> Checker<'tree> {
 		let mut next = 0;
 		while let Some(&template) = self.generics.pending.get(next) {
 			next += 1;
-			let root = template
-				.owner
-				.map_or(template.name, |owner| self.type_root(owner));
-			self.in_declaration(root, |checker| {
+			self.in_scope(template.scope, |checker| {
 				if let Some(owner) = template.owner {
 					checker.type_scope = Some(owner);
 					checker.activate_type(owner);

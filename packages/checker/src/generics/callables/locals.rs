@@ -21,6 +21,7 @@ impl<'tree> Checker<'tree> {
 		name: Name,
 	) -> Option<(Statement, Effects)> {
 		let formal = Template {
+			scope: self.modules.current,
 			name,
 			owner: None,
 			parameters: syntax::function_generics(self.tree, statement),

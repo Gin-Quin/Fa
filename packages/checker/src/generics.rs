@@ -39,6 +39,7 @@ pub enum Definition {
 
 #[derive(Clone, Copy)]
 pub struct Template<'tree> {
+	pub scope: usize,
 	pub name: Name,
 	pub owner: Option<usize>,
 	pub parameters: &'tree [usize],
@@ -103,7 +104,7 @@ impl<'tree> Checker<'tree> {
 	}
 }
 
-type Declaration = (Name, Option<usize>);
+type Declaration = (Name, Option<usize>, usize);
 
 #[derive(Default)]
 pub struct Generics<'tree> {
@@ -133,12 +134,15 @@ impl<'tree> Checker<'tree> {
 		definition: Definition,
 	) {
 		let template = Template {
+			scope: self.modules.current,
 			name,
 			owner,
 			parameters,
 			definition,
 		};
-		self.generics.templates.insert((name, owner), template);
+		self.generics
+			.templates
+			.insert((name, owner, template.scope), template);
 		if let Some(owner) = owner.and_then(|owner| self.specialized_owner(owner)) {
 			self.generics
 				.members
@@ -174,10 +178,17 @@ impl<'tree> Checker<'tree> {
 		self.text(name).starts_with(char::is_uppercase)
 	}
 
+	fn template_named(&self, name: Name) -> Option<Template<'tree>> {
+		self.generics
+			.templates
+			.get(&(name, None, self.modules.scope_of(name)))
+			.copied()
+	}
+
 	pub fn generic_predicate(&self, body: &Body, index: usize) -> bool {
 		let callee = syntax::application(self.tree, index).map_or(index, |(target, _)| target);
 		self.referenced_declaration(Some(body), callee)
-			.and_then(|name| self.generics.templates.get(&(name, None)))
+			.and_then(|name| self.template_named(name))
 			.is_some_and(|template| {
 				matches!(
 					template.definition,
@@ -190,12 +201,12 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn generic_declaration(&self, name: Name) -> bool {
-		self.generics.templates.contains_key(&(name, None))
+		self.template_named(name).is_some()
 	}
 
 	pub fn duplicate_generic(&self, text: &str) -> bool {
-		self.generics.templates.keys().any(|&(name, owner)| {
-			owner.is_none() && self.modules.owns(name) && self.text(name) == text
+		self.generics.templates.keys().any(|&(name, owner, scope)| {
+			owner.is_none() && self.modules.current == scope && self.text(name) == text
 		})
 	}
 
@@ -217,7 +228,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let template = self
 			.referenced_declaration(body, target)
-			.and_then(|name| self.generics.templates.get(&(name, None)).copied())
+			.and_then(|name| self.template_named(name))
 			.or_else(|| self.member_template(body, target))?;
 		Some((template, explicit))
 	}
@@ -345,10 +356,7 @@ impl<'tree> Checker<'tree> {
 				.iter()
 				.any(|slot| matches!(slot, Some((Argument::Supplied(_), _))))
 				.then(|| Context::capture(checker));
-			let root = template
-				.owner
-				.map_or(template.name, |owner| checker.type_root(owner));
-			checker.in_declaration(root, |checker| {
+			checker.in_scope(template.scope, |checker| {
 				if let Some(owner) = template.owner {
 					checker.type_scope = Some(owner);
 					checker.activate_type(owner);
@@ -413,7 +421,7 @@ impl<'tree> Checker<'tree> {
 		template: Template<'tree>,
 		arguments: Vec<Argument>,
 	) -> Option<Instance> {
-		let key = ((template.name, template.owner), arguments);
+		let key = ((template.name, template.owner, template.scope), arguments);
 		if let Some(&instance) = self.generics.instances.get(&key) {
 			return Some(instance);
 		}

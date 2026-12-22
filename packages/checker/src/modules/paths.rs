@@ -57,13 +57,18 @@ impl Modules<'_> {
 
 impl<'tree> Checker<'tree> {
 	fn reference(&self, name: Name) -> Reference {
+		let scope = self.modules.scope_of(name);
 		if let Some(position) = self
 			.functions
 			.iter()
-			.position(|f| f.declaration == name && f.owner.is_none())
+			.position(|f| f.declaration == name && f.scope == scope && f.owner.is_none())
 		{
 			Reference::Function(FunctionId(position as u32))
-		} else if let Some(position) = self.declared_types.iter().position(|ty| ty.name == name) {
+		} else if let Some(position) = self
+			.declared_types
+			.iter()
+			.position(|ty| ty.name == name && ty.scope == scope)
+		{
 			Reference::Type(position)
 		} else {
 			Reference::Value(name)
@@ -391,6 +396,10 @@ impl<'tree> Checker<'tree> {
 				self.span(statements[statements.len() - 1]).end,
 			);
 			let scope = self.modules.child(Some(bounds));
+			self.modules.scopes[scope].block = Some(Box::new(super::Block {
+				declarations: Vec::new(),
+				bindings: self.generics.active.clone(),
+			}));
 			self.modules.blocks.insert(key, scope);
 			self.modules.current = scope;
 			self.once(None, |checker| {

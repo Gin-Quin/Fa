@@ -2,6 +2,8 @@
 //! name: a property read without parentheses, a method called with its arguments, a constant read
 //! from the name of a type (design/checker.md, section 5.26).
 
+mod references;
+
 use fa_parser::{Name, SourceSpan};
 
 use crate::array_methods::Change;
@@ -14,7 +16,7 @@ use crate::checked::{
 use crate::codes;
 use crate::integer_methods::IntegerMethod;
 use crate::scopes::Body;
-use crate::syntax::{self, Later, View, later};
+use crate::syntax::{self, View, later};
 use crate::values::Value;
 
 /// What a member reads: a value, or the type that a name of the prelude writes.
@@ -36,9 +38,10 @@ enum BuiltinMember {
 	/// `Int8.maxValue`, `Float.nan`: a constant of the receiver's type.
 	Integer(Integer),
 	Float(f64),
-	/// A member that a later task brings, or `None` for the members of a type that all come
-	/// later, which keep the refusal of their form.
-	Later(Option<Later>),
+	/// A method whose direct call takes a specialised path.
+	Operation,
+	/// Unknown here. Let the caller distinguish a method from a typo.
+	Unknown,
 }
 
 const FLOAT_METHODS: [(&str, FloatFunction); 8] = [
@@ -72,7 +75,11 @@ impl<'tree> Checker<'tree> {
 		if body.lookup(text).is_some() {
 			return None;
 		}
-		conversion_type(text, self.target)
+		match text {
+			"String" => Some(Type::String),
+			"Boolean" => Some(Type::Boolean),
+			_ => conversion_type(text, self.target),
+		}
 	}
 
 	/// A constant expression can read only a named property of a prelude type.
@@ -214,6 +221,12 @@ impl<'tree> Checker<'tree> {
 					return Some(value.at(span));
 				}
 				return self.rounded_integer(body, *integer, function, value, &operation, span);
+			}
+			if let (Some(Receiver::Type(ty)), View::Name(name)) = (&receiver, &member)
+				&& let Some(method) = references::Method::named(*ty, self.text(*name))
+			{
+				let function = self.method_reference(*ty, method, self.text(*name), span)?;
+				return self.indirect_call(body, function, arguments, span);
 			}
 			if let (Some(Receiver::Value(value)), View::Name(name)) = (&receiver, &member) {
 				match (value.value_type(), self.text(*name)) {
@@ -488,9 +501,15 @@ impl<'tree> Checker<'tree> {
 			Receiver::Value(value) => (value.value_type(), false),
 			Receiver::Type(value_type) => (*value_type, true),
 		};
+		if of_type
+			&& arguments.is_none()
+			&& let Some(reference) = references::Method::named(receiver_type, text)
+		{
+			return self.method_reference(receiver_type, reference, text, span);
+		}
 		let member = member_of(receiver_type, of_type, text);
 		let Some(member) = member.filter(|member| {
-			!matches!(member, BuiltinMember::Later(None))
+			!matches!(member, BuiltinMember::Unknown)
 				|| arguments.is_some()
 				|| method_name(receiver_type, text)
 		}) else {
@@ -503,27 +522,25 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		let value = match (member, receiver, arguments) {
-			(BuiltinMember::Later(Some(refusal)), ..) => {
-				self.later(refusal, span);
-				return None;
-			}
-			(BuiltinMember::Later(None), _, Some(_)) => {
+			(BuiltinMember::Unknown | BuiltinMember::Operation, _, Some(_)) => {
 				self.later(later("a method", 2), span);
 				return None;
 			}
 			(
 				BuiltinMember::Method(_)
-				| BuiltinMember::Later(None)
+				| BuiltinMember::Unknown
+				| BuiltinMember::Operation
 				| BuiltinMember::FlagNames
 				| BuiltinMember::Rounded(_)
 				| BuiltinMember::Parse,
 				_,
 				None,
 			) => {
-				let message = format!(
-					"`{text}` is a method: call it, like `{text}()` (a method used as a value comes at language level 2)"
+				self.error(
+					codes::BOUND_METHOD,
+					format!("Call `{text}` on the instance or wrap the call in a lambda"),
+					span,
 				);
-				self.error(codes::LATER_LEVEL, message, span);
 				return None;
 			}
 			(
@@ -588,7 +605,8 @@ fn method_name(receiver: Type, name: &str) -> bool {
 				)
 		}
 		Type::Array(_) => {
-			Change::named(name).is_some()
+			Traversal::named(name).is_some()
+				|| Change::named(name).is_some()
 				|| matches!(
 					name,
 					"get" | "includes" | "indexOf" | "isEmpty" | "sort" | "reverse" | "sum"
@@ -606,15 +624,11 @@ fn method_name(receiver: Type, name: &str) -> bool {
 /// that type itself when `of_type`; `None` when the type does not have it.
 fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember> {
 	Some(match (receiver, of_type) {
-		(_, false) if name == "toString" => {
-			BuiltinMember::Later(Some(later("a method used as a value", 2)))
-		}
+		(_, false) if name == "toString" => BuiltinMember::Operation,
 		(Type::Table(_), false) if matches!(name, "size" | "capacity") => BuiltinMember::Length,
 		(Type::Array(id), false) if id.is_bytes() => match name {
 			"length" => BuiltinMember::Length,
-			"get" | "isEmpty" | "toArray" => {
-				BuiltinMember::Later(Some(later("a method used as a value", 2)))
-			}
+			"get" | "isEmpty" | "toArray" => BuiltinMember::Operation,
 			_ => return None,
 		},
 		(Type::Array(_) | Type::String, false) if matches!(name, "length" | "capacity") => {
@@ -629,17 +643,15 @@ fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember>
 			_ => return None,
 		},
 		(float, false) if float.is_float() => match name {
-			"clamp" => BuiltinMember::Later(Some(later("a method used as a value", 2))),
+			"clamp" => BuiltinMember::Operation,
 			_ => {
 				let (_, function) = FLOAT_METHODS.iter().find(|(method, _)| *method == name)?;
 				BuiltinMember::Method(*function)
 			}
 		},
-		(Type::Integer(_), false) if matches!(name, "abs" | "clamp") => {
-			BuiltinMember::Later(Some(later("a method used as a value", 2)))
-		}
+		(Type::Integer(_), false) if matches!(name, "abs" | "clamp") => BuiltinMember::Operation,
 		(Type::Object(_) | Type::Tagged(_) | Type::Enumeration(_), false) => return None,
-		(_, false) => BuiltinMember::Later(None),
+		(_, false) => BuiltinMember::Unknown,
 		(Type::BigInt | Type::Integer(_) | Type::Float | Type::Float32, true)
 			if name == "parse" =>
 		{

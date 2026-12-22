@@ -19,6 +19,17 @@ impl<'tree> Checker<'tree> {
 		let operation = format!("{}.parse", self.type_name(target));
 		self.argument_count(&operation, span, arguments, ["text"].into_iter())?;
 		let input = self.value(body, arguments[0], Wants::Type(Type::String))?;
+		self.parse_input(body, target, input, span)
+	}
+
+	pub fn parse_input(
+		&mut self,
+		body: &mut Body<'tree>,
+		target: Type,
+		input: Value,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let operation = format!("{}.parse", self.type_name(target));
 		self.held(body, input, span, |checker, body, local| {
 			let input = checker.local_value(body, local, span)?;
 			let input = checker.present(input, &operation)?;

@@ -91,6 +91,33 @@ impl<'tree> Checker<'tree> {
 		self.read_function(index);
 		self.infer_signature(function, span)?;
 		let entry = &self.functions[index];
+		// A slice of a named composition may select a generated built-in
+		// method. Its checked inputs are the full public interface.
+		if entry.signature.is_none()
+			&& entry.name.is_empty()
+			&& let Some(checked) = &entry.checked
+		{
+			let signature = FunctionType {
+				names: Vec::new(),
+				variadic: false,
+				parameters: checked
+					.body
+					.locals
+					.iter()
+					.take(checked.parameter_count)
+					.map(|local| local.value_type)
+					.collect(),
+				result: checked.result,
+				errors: checked.body.errors,
+				contract: Contract::default(),
+			};
+			let ty = self.types.function_type(signature);
+			return Some(Value::new(
+				ExpressionKind::Closure(function, Vec::new()),
+				ty,
+				span,
+			));
+		}
 		if entry.signature.is_none() && entry.result == ResultState::Pending {
 			self.error(
 				codes::RECURSION_WITHOUT_TYPE,

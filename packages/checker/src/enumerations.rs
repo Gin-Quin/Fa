@@ -149,10 +149,7 @@ impl<'tree> Checker<'tree> {
 		{
 			match text {
 				"members" => return Some(self.enumeration_members(id, span)),
-				"parse" => {
-					self.later(syntax::later("a method used as a value", 2), span);
-					return None;
-				}
+				"parse" => return self.parse_reference(Type::Enumeration(id), span),
 				_ => {}
 			}
 		}

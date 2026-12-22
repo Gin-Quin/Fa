@@ -1,3 +1,3 @@
 let text = "Fa"
 console.log(text.toUpperCase())
-let upper = text.toUpperCase -- error: E-LEVEL-1
+let upper = text.toUpperCase -- error: FN044

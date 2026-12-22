@@ -15,10 +15,10 @@ console.log(ratio.size()) -- error: E-OBJ-5
 console.log(ratio.round(1)) -- error: FN025
 console.log(items.length()) -- error: FN064
 console.log(Float.nan()) -- error: FN064
-console.log(ratio.round) -- error: E-LEVEL-1
+console.log(ratio.round) -- error: FN044
 console.log(ratio.clamp(0.0, 1.0))
 console.log(Integer.parse("2")) -- error: E-ERR-3
-console.log(Integer.round) -- error: E-LEVEL-1
+console.log(Integer.round) -- error: E-STR-12
 let small: Int8 = Int8.maxValue + 1 -- error: E-NUM-10
 let single: Float32 = 0.5
 console.log(single < Float.infinity) -- error: E-NUM-11

@@ -1,0 +1,22 @@
+let parse = Integer.parse
+console.log(parse("42") catch _ => 0, parse("x") catch _ => -1)
+-- prints: 42 -1
+console.log(["1", "3"].map(Integer.parse) catch _ => [100])
+-- prints: [1, 3]
+type Color = Enum { red, green }
+let parseColor = Color.parse
+console.log(parseColor("green") catch _ => Color.red)
+-- prints: green
+let round = Integer.round
+console.log(round(3.2) catch _ => 0)
+-- prints: 3
+console.log([1.2, 2.8].map(Float.round), [1, -3].map(Integer.abs))
+-- prints: [1, 3] [1, 3]
+console.log(["  Fa", "hi "].map(String.trim), ["", "ok"].map(String.isEmpty))
+-- prints: ["Fa", "hi"] [true, false]
+console.log(Integer.abs(-5), Float.round(1.7), String.trim("  fa "))
+-- prints: 5 2 fa
+function absThenText = Integer.abs then Integer.toString
+function onlyText = absThenText[1]
+console.log(absThenText(-3), onlyText(-4))
+-- prints: 3 -4

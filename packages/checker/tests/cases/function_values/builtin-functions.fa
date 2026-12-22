@@ -1,0 +1,6 @@
+let parse = Integer.parse
+parse("3") -- error: E-ERR-3
+let text = "Fa"
+let trim = text.trim -- error: FN044
+let items = [1, 2]
+let map = items.map -- error: FN044

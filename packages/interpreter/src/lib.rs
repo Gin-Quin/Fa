@@ -351,6 +351,9 @@ impl Datum<'_> {
 				let fields = left.fields().unwrap();
 				let given = right.fields().unwrap();
 				fields.iter().enumerate().all(|(index, field)| {
+					if field.is_private() {
+						return true;
+					}
 					let position = field.position_in(given, index).expect("validated field");
 					first.value[index].equal(&second.value[position], key)
 				})
@@ -674,15 +677,22 @@ impl Datum<'_> {
 		}
 		let (open, close, names) = match shape {
 			Type::Array(_) | Type::Set(_) | Type::Map(_) | Type::Bytes => ("[", "]", None),
-			Type::Record(fields) if fields.is_empty() => return output.write_str("{}"),
+			Type::Record(fields) if fields.iter().all(fa_ir::Field::is_private) => {
+				return output.write_str("{}");
+			}
 			Type::Record(fields) if fa_ir::is_tuple(fa_ir::field_names(fields)) => ("(", ")", None),
 			_ => ("{ ", " }", shape.fields()),
 		};
 		output.write_str(open)?;
+		let mut first = true;
 		for (index, value) in record.value.iter().enumerate() {
-			if index > 0 {
+			if names.is_some_and(|fields| fields[index].is_private()) {
+				continue;
+			}
+			if !first {
 				output.write_str(", ")?;
 			}
+			first = false;
 			if let Some(fields) = names {
 				write!(output, "{} = ", fields[index].name)?;
 			}

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::ParseError;
 use super::tokens::{Token, tokenize};
-use crate::names::{is_function_name, is_reserved, is_tag};
+use crate::names::{identifier, is_function_name, is_reserved, is_tag};
 use crate::*;
 
 type Parsed<Output> = Result<Output, ParseError>;
@@ -232,7 +232,7 @@ impl<'text> Parser<'text> {
 		let token = self.take();
 		match token.text {
 			"{" => {
-				let fields = self.named_items(|parser, name, _| {
+				let fields = self.named_items(true, |parser, name, _| {
 					parser.require(":")?;
 					let value_type = parser.value_type()?;
 					Ok(Field { name, value_type })
@@ -260,7 +260,7 @@ impl<'text> Parser<'text> {
 			"Enum" => {
 				self.require("{")?;
 				let pinned = self.second() == "=";
-				let members = self.named_items(|parser, name, position| {
+				let members = self.named_items(false, |parser, name, position| {
 					let value = if pinned {
 						parser.require("=")?;
 						parser.integer()?
@@ -384,12 +384,25 @@ impl<'text> Parser<'text> {
 	/// Fields or enumeration members after the opening brace.
 	fn named_items<Item>(
 		&mut self,
+		fields: bool,
 		mut read: impl FnMut(&mut Self, String, usize) -> Parsed<Item>,
 	) -> Parsed<Vec<Item>> {
 		let mut items = Vec::new();
 		if !self.consume("}") {
 			loop {
-				let name = self.name()?.text.to_owned();
+				let name = if fields
+					&& self
+						.current()
+						.text
+						.strip_prefix('#')
+						.is_some_and(identifier)
+				{
+					self.take()
+				} else {
+					self.name()?
+				}
+				.text
+				.to_owned();
 				items.push(read(self, name, items.len())?);
 				if !self.consume(",") {
 					break;

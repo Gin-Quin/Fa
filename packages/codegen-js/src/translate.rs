@@ -1104,6 +1104,9 @@ impl<'program> Translator<'program> {
 			});
 		}
 		for (index, member) in first.fields.iter().enumerate() {
+			if member.is_private() {
+				continue;
+			}
 			let position = member
 				.position_in(second.fields, index)
 				.expect("validated field");
@@ -1916,14 +1919,19 @@ fn record_text(place: &Place, record: fa_ir::Record, inside_record: bool) -> Exp
 	if record.is_range() {
 		return range_text(place, record.offset);
 	}
-	if fields.is_empty() {
+	if fields.iter().all(fa_ir::Field::is_private) {
 		return Expression::String("{}".into());
 	}
 	let tuple = fa_ir::is_tuple(fa_ir::field_names(fields));
 	let mut parts = Vec::new();
 	tree::push_text(&mut parts, if tuple { "(" } else { "{ " });
-	for (index, member) in fields.iter().enumerate() {
-		if index > 0 {
+	for (position, (index, member)) in fields
+		.iter()
+		.enumerate()
+		.filter(|(_, field)| !field.is_private())
+		.enumerate()
+	{
+		if position > 0 {
 			tree::push_text(&mut parts, ", ");
 		}
 		if !tuple {

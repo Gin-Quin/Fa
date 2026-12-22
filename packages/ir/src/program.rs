@@ -109,6 +109,11 @@ pub struct Field {
 }
 
 impl Field {
+	/// A private slot is stored and copied, but omitted from equality and display.
+	pub fn is_private(&self) -> bool {
+		self.name.starts_with('#')
+	}
+
 	/// The position of this field in another record, trying the same position first.
 	pub fn position_in(&self, fields: &[Field], position: usize) -> Option<usize> {
 		if fields
@@ -137,7 +142,7 @@ pub fn field_names(fields: &[Field]) -> impl Iterator<Item = &str> {
 }
 
 /// The text of a step into the field `index` of a record, after the place it follows: `.x` into
-/// an object, `[0]` into a tuple. The text form and JavaScript write a path alike.
+/// an object, `[0]` into a tuple. JavaScript quotes a private key separately.
 pub fn step(fields: &[Field], index: usize) -> String {
 	if is_tuple(field_names(fields)) {
 		format!("[{index}]")

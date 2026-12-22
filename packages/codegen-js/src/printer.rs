@@ -203,13 +203,23 @@ impl<'program> Printer<'program> {
 				match step {
 					fa_ir::PathStep::Position(position) => {
 						if !inline_data(record.value_type) {
-							text.push_str(&fa_ir::step(record.fields, position - record.offset));
+							let index = position - record.offset;
+							let field = &record.fields[index];
+							if field.is_private() {
+								text.push_str(&format!("[{}]", quoted(&field.name)));
+							} else {
+								text.push_str(&fa_ir::step(record.fields, index));
+							}
 						}
 					}
 					fa_ir::PathStep::Shared { name, .. } => {
 						// Every participating tag carries an inline object.
-						text.push('.');
-						text.push_str(name);
+						if name.starts_with('#') {
+							text.push_str(&format!("[{}]", quoted(name)));
+						} else {
+							text.push('.');
+							text.push_str(name);
+						}
 					}
 					fa_ir::PathStep::Index(index) | fa_ir::PathStep::Byte(index) => {
 						text.push('[');
@@ -962,6 +972,9 @@ fn inline_data(shape: &Type) -> bool {
 }
 
 fn property(name: &str, value: String) -> String {
+	if name.starts_with('#') {
+		return format!("{}: {value}", quoted(name));
+	}
 	// In an object literal only a computed key makes __proto__ an own property.
 	let key = if name == "__proto__" {
 		r#"["__proto__"]"#

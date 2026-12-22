@@ -332,7 +332,8 @@ impl<'program> Validator<'program, '_> {
 			let mut names = HashSet::new();
 			for field in fields {
 				let name = &field.name;
-				if !tuple && (!identifier(name) || is_reserved(name) || !names.insert(name)) {
+				let key = name.strip_prefix('#').unwrap_or(name);
+				if !tuple && (!identifier(key) || is_reserved(name) || !names.insert(name)) {
 					self.report(
 						Rule::ValidRecord,
 						format!("invalid or duplicate field {name:?}"),

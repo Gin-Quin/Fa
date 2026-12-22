@@ -136,8 +136,9 @@ const TABLE_EQUAL: &str = r#"function $tableEqual(left, right, key = false) {
 			return index >= 0 && (!left.$map || $tableEqual(item[1], right[index][1], key));
 		});
 	}
-	const fields = Object.keys(left);
-	return fields.length === Object.keys(right).length && fields.every(field =>
+	const visible = field => !field.startsWith('#');
+	const fields = Object.keys(left).filter(visible);
+	return fields.length === Object.keys(right).filter(visible).length && fields.every(field =>
 		Object.hasOwn(right, field) && $tableEqual(left[field], right[field], key)
 	);
 }"#;

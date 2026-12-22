@@ -1,0 +1,12 @@
+-- prints: 3 4 true { label = "A" } {}
+file "private-field.fa"
+entry main
+
+function main(): Void {
+	local one: { #n: Int53, label: String } = record(3, "A")
+	local two: { #n: Int53, label: String } = one
+	two.#n = 4
+	local same: Boolean = equal(one, two)
+	local hidden: { #n: Int53 } = record(3)
+	call console.log(one.#n, two.#n, same, one, hidden)
+}

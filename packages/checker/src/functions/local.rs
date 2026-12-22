@@ -259,7 +259,7 @@ impl<'tree> Checker<'tree> {
 					self.borrowed_argument(body, index, Wants::Type(ty))?
 				}
 				Some(index) => self.value(body, index, Wants::Type(ty))?,
-				None => self.variadic_array(body, tail, ty, span)?,
+				None => self.array_literal(body, tail, span, Wants::Type(ty))?,
 			};
 			effects = effects.then(value.effects);
 			if !effects.completes {

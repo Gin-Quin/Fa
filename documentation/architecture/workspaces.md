@@ -29,7 +29,7 @@ myWorkspace/
             └── main.fa
 ```
 
-You can scaffold a workspace with the following command:
+At level 2, create `workspace.fa` and `packages/` by hand. Scaffolding with `fa new` is planned.
 
 ```bash
 fa new workspace
@@ -75,7 +75,7 @@ export function = () => {
 }
 ```
 
-Sibling packages are always built from source: a change in `shared` is picked up immediately by `fa develop`, with no publishing step and no version bump.
+Sibling packages are built from source. Run the command again to pick up a change in `shared` without publishing or changing its version. Automatic reloading with `fa develop` is planned.
 
 ## Shared dependencies
 
@@ -84,13 +84,13 @@ A `dependencies.fa` file at the root of the workspace applies to every package:
 ```fa
 -- myWorkspace/dependencies.fa
 export = {
-	farm = "github:farmers/farm@4"
+	shared = "packages/shared"
 }
 ```
 
 A package can still declare its own dependencies: a key of the package replaces the same key of the workspace, so a package can use a different version of a shared dependency. See [dependencies](/architecture/dependencies).
 
-The whole workspace has one lockfile, `dependencies.lock`, at its root.
+Level 2 accepts relative paths to workspace packages. A shared path starts at the workspace root. Remote sources and the single workspace lockfile, `dependencies.lock`, are planned.
 
 ## Workspace configuration
 
@@ -101,7 +101,7 @@ The whole workspace has one lockfile, `dependencies.lock`, at its root.
 export = {
 	name = "myWorkspace"
 	version = "1.0.0"
-	targets = ["web", "native"]
+	targets = ["web", "bun", "native"]
 }
 ```
 
@@ -109,22 +109,23 @@ The other `.fa` files at the root of the workspace are available to the configur
 
 ## Commands
 
-Commands run at the root of a workspace are executed for every package that implements them: `build`, `develop` and `preview` for the packages with an application, `test` for the packages with test files, `check` and `format` for every package:
+At the workspace root, `fa build` selects applications, `fa test` selects package tests and `fa check` checks all packages. `fa format` includes the workspace files and the packages. Inside a package these commands default to the closest package.
+
+With several packages selected, a relative `--output` starts in each package's directory. For a single package it starts in the working directory. A build fails if two packages would write the same file.
 
 ```bash
-fa develop  # <-- development server for every package
+fa format --check  # <-- list unformatted files
 fa test  # <-- tests of every package
 fa check  # <-- type-check everything
 fa build  # <-- compile every application
 ```
 
-Name a package to target only that one:
+Use a package name or directory to select one package for checking, testing, building or running.
 
 ```bash
-fa develop api
+fa run api
 fa test shared
 fa build web
-fa preview web
 ```
 
 See the [overview](/architecture/overview#workspaces).

@@ -4,10 +4,14 @@ Fa organizes code by the file system rather than by import statements. This page
 
 ## Core principles
 
-1. **Single export**: each file exports exactly one entity (a value, a function, a type, a namespace...). Test files are the one exception: they export nothing (see [testing](/architecture/testing)).
+1. Each module has a **single export**, which can be a value, function, type or namespace. Standalone programs and scripts can omit the export. [Test files](/architecture/testing) export nothing.
 2. **Implicit namespaces**: each folder is a namespace.
 3. **Implicit imports**: no import statement is needed for sibling files or root files.
 4. **Grouping without namespacing**: a folder written `(myFolderName)` groups files without creating a namespace.
+
+:::note
+Level 2 supports neighboring modules, package roots and [workspace dependencies](/architecture/dependencies#sibling-packages). Standalone programs load neighboring files and folders by the names their source files mention, following those references transitively. `use` can alias a namespace or its members. References to places inside a value, asynchronous entries, compile-time code and reactive declarations are planned for later levels.
+:::
 
 ## Importing code
 
@@ -310,6 +314,8 @@ parser.#parseInternal("1 + 2", 0) -- error: `#parseInternal` is private
 
 The module-level declarations of a file that are not exported are private to the file.
 
+Use `#` on members of a namespace or type. A private namespace member can be named directly or through its namespace from within that namespace, including its nested scopes. Give a private field an ordinary local name when destructuring it inside a method, as in `let { #key as key } = self`.
+
 ### The file's own name
 
 Inside a file, the name of the file designates its export. This is how a type refers to itself from its own file, and how a file writes to its anonymous `export mutable` value:
@@ -488,7 +494,7 @@ use {
 These are the exact same namespaces that the library's own files see: there is no separate public API to declare. Use `#` members to keep implementation details private.
 :::
 
-In Fa, libraries are shared unbundled and uncompiled. Push your source code to a Git repository with its configuration file. See [deploying a library](/guides/deploy-a-library).
+Libraries are shared as source. Level 2 reads them from [sibling packages](/architecture/workspaces#depending-on-a-sibling-package). The [library deployment guide](/guides/deploy-a-library) describes publication through Git.
 
 ## Importing a library
 
@@ -497,13 +503,13 @@ To use a library, declare it in the `dependencies.fa` file at the root of your p
 ```fa
 -- dependencies.fa
 export = {
-	farm = "github:farmers/farm@4"
+	farm = "../farm"
 }
 ```
 
 The library is then available as a namespace in every file of the package: `farm.cows`, `farm.machines.tractor`...
 
-Libraries can also be loaded from the web, or imported directly in the code. See [dependencies](/architecture/dependencies).
+Remote sources and inline imports are planned. See [dependencies](/architecture/dependencies).
 
 ## Compiling an application
 
@@ -565,7 +571,7 @@ The exit code of the program is:
 
 ### Development
 
-To start a development session, use the `fa develop` command. It starts a development server that automatically compiles your application and re-runs the tests when you make changes:
+Run `fa run` inside the package to compile and run the application on Bun. The planned `fa develop` command will also watch for changes and rerun tests.
 
 ```bash
 fa develop
@@ -575,11 +581,11 @@ By default, your code is compiled to JavaScript and executed by the [Bun](https:
 
 ### Compilation
 
-To compile your application, use the `fa build` command. It compiles your application for the selected targets:
+Use `fa build` to compile the application. The current CLI supports `--target=bun` and writes `build/bun/main.js` by default.
 
 ```bash
 fa build
-fa build --target=native  # <-- only one target
+fa build --target=bun
 ```
 
 ## Workspaces
@@ -591,10 +597,12 @@ To work on several packages at once, group them in a [workspace](/architecture/w
 
 ### Name resolution
 
-- Discovering the names of a root is a scan of the file system, before parsing: it builds one table per folder (siblings, with the contents of `(group)` folders merged in), one for the root entries, one for the dependencies and the prelude. Collisions and invalid names are reported during this scan, on the entries themselves.
-- Adding, removing or renaming a file only invalidates the name tables of its folder and, for a root entry, of its root: the files whose resolution used a changed table are checked again.
+- The codebase parser builds folder tables, merges `(group)` folders and records invalid names and collisions. The checker resolves lexical scopes, aliases and the prelude.
+- The driver supplies dependency library paths in a stable order. Name resolution can request more files. The driver reads them and retries the check with the expanded source set.
+- The checker orders module initializers for each entry, including each test. The interpreter and JavaScript generator use the same checked order.
+- Incremental invalidation of the affected folder and root tables after a file changes is planned.
 
-### Native
+### Native (planned)
 
 - A module-level value is a global with a stable address. A value computed at compile time is emitted as constant data. The others are initialized by one generated function, called before the entry function, in the order defined above; another generated function destroys them in reverse order at normal exit.
 - Module-level `use` and `mutable use` declarations take part in that dependency order: their owners initialize first, then the borrowed designation. They do not own a second copy of the referenced data. JavaScript gives these declarations the same explicit initialization functions as other module values.
@@ -604,6 +612,7 @@ To work on several packages at once, group them in a [workspace](/architecture/w
 
 ### JavaScript
 
-- Each file becomes a JavaScript module. A module-level value is a module-level `let`; the initialization order above is made explicit with one generated initialization function per program rather than relying on the order of `import` evaluation.
-- An `export mutable` value is exported as an ES module live binding (`export let x`) with a generated accessor (`export const x$ref = { get v() { … }, set v(value) { … } }`): other files read the binding directly, with no getter call, and write the value through the accessor (`x$ref.v = …`), so no value is wrapped in an object.
+- Level 2 generates a single JavaScript module for the entry and the modules it uses. Reads and writes share the program's module-level storage.
+- The planned separate-module design gives each source file a JavaScript module and uses an explicit initialization function for the program.
+- In that design, an `export mutable` value is exported as an ES module live binding (`export let x`) with a generated accessor (`export const x$ref = { get v() { … }, set v(value) { … } }`). Other files read the binding directly and write through the accessor (`x$ref.v = …`).
 :::

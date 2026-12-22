@@ -14,13 +14,17 @@ Each level is a superset of the one before it. Start with a file, grow into a pa
 | Package | `package.fa` | `dependencies.fa`, `library/`, `application/`, `scripts/` |
 | Workspace | `workspace.fa` | `dependencies.fa`, `packages/` |
 
+:::note
+The level 2 compiler supports standalone files, packages and workspaces. Use `fa check`, `fa run`, `fa build`, `fa test` and `fa format`. The current target is Bun. Dependencies must be [local workspace packages](/architecture/dependencies#sibling-packages).
+:::
+
 ## Standalone files
 
 Standalone files are the simplest form of Fa code. They are single files that you can run directly:
 
 ```bash
 fa run myFile.fa  # <-- don't forget the .fa extension
-fa build myFile.fa --target=native  # <-- compile the file
+fa build myFile.fa  # <-- write build/bun/myFile.js
 ```
 
 `fa run` compiles the file for the `bun` target and runs it with [Bun](https://bun.sh), included in the [Linux x86-64 archive](/getting-started/installation).
@@ -43,7 +47,7 @@ The other files are modules: they contain only declarations, like the files of a
 
 Files in parent directories are not accessible. To organize code across several folders, create a [package](#packages).
 
-Remote modules can be imported with `@import`, see [dependencies](/architecture/dependencies). Their versions and hashes are locked in a `dependencies.lock` file next to the standalone file.
+Support for remote modules through `@import` is planned. Their versions and hashes will be locked in a `dependencies.lock` file next to the standalone file. See [dependencies](/architecture/dependencies).
 
 Standalone files are useful for:
 
@@ -68,14 +72,13 @@ A package can contain a library, an application, or both. See [packages](/archit
 When working with packages, you can use the following commands:
 
 ```bash
-fa develop  # <-- start a development server with hot reloading
+fa run  # <-- run the application
 fa test  # <-- run the tests
 fa check  # <-- type-check without producing output
 fa build  # <-- compile the application
-fa preview  # <-- run the compiled application
 ```
 
-To scaffold a new package, use the following command:
+Scaffolding packages with `fa new` is planned.
 
 ```bash
 fa new package myPackage
@@ -87,16 +90,16 @@ A **workspace** is a collection of related packages. Workspaces are useful for b
 
 A workspace is a directory containing a `workspace.fa` file and a `packages/` directory, which contains the packages of the workspace. See [workspaces](/architecture/workspaces).
 
-To scaffold a new workspace, use the following command:
+Scaffolding workspaces with `fa new` is planned.
 
 ```bash
 fa new workspace
 ```
 
-When working with workspaces, you use the same commands as when working with packages. The commands are executed for every package that implements them: `build`, `develop` and `preview` for the packages with an application, `test` for the packages with test files, `check` and `format` for all of them:
+Workspace commands select the packages they apply to. `build` selects applications, `test` selects packages with tests, and `check` and `format` cover all packages. The planned `develop` and `preview` commands will select applications.
 
 ```bash
-fa develop  # <-- start a development server with hot reloading for all packages
+fa check  # <-- check every package
 fa test  # <-- run the tests of all packages
 fa build  # <-- compile all applications
 ```
@@ -104,19 +107,24 @@ fa build  # <-- compile all applications
 You can also run a command on a specific package, named by the `name` field of its `package.fa`:
 
 ```bash
-fa develop myPackage  # <-- start a development server with hot reloading for myPackage
+fa run myPackage  # <-- run one application
 fa test myPackage  # <-- run the tests of myPackage
 fa build myPackage  # <-- compile the application of myPackage
-fa preview myPackage  # <-- run the compiled application of myPackage
 ```
 
 ## Command line
 
-Every command works from anywhere inside a package or a workspace: `fa` looks for the closest `package.fa`, then for the closest `workspace.fa`. In a workspace, `<package>` limits the command to one package; without it, the command runs for every package that implements it.
+Project commands look for the closest `package.fa`, then for the closest `workspace.fa`. Without a selector, a command inside a package uses that package. At the workspace root, name a package or let the command select all applicable members. `fa run` requires a single selected package with an application. To pass arguments, include the package name or directory, as in `fa run myPackage -- --verbose`.
+
+The table specifies the full command line, including planned features. In level 2, `fa run`, `fa test` and `fa build` accept `--target=bun` and `--overflow-checks=true` or `--overflow-checks=false`. Put options before the file or package with `fa run`. The compiler also provides `fa help` and `fa version`.
+
+Scaffolding, development and preview commands, dependency updates, binding generation, watch mode, coverage, automatic fixes, JSON diagnostics and help for individual commands are pending.
 
 | Command | Description |
 | --- | --- |
 | `fa run [--target=<target>] <file.fa> [arguments...]` | run a standalone file or a [script](/architecture/packages#what-each-part-is-for): compile it for `bun` and run it with Bun, or for `<target>` and run the result; everything after the file goes to the program (a `--` right after the file is accepted and dropped) |
+| `fa run [<package>] [arguments...]` | run the selected application's [entry function](/architecture/modules#the-entry-point) |
+| `fa test <file.test.fa>...` | run explicitly selected [test files](/architecture/testing) |
 | `fa new package <name>` | scaffold a package in a new folder `<name>`: the package of the [hello world](/guides/hello-world#growing-into-a-package) guide, with a test |
 | `fa new workspace [<name>]` | scaffold a workspace (`workspace.fa`, `dependencies.fa`, `packages/`), in a new folder `<name>` or in the current folder |
 | `fa develop [<package>] [--target=<target>]` | compile, run, watch and reload; `bun` by default (see [hot reloading](/architecture/hot-reloading)) |

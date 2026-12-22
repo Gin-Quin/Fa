@@ -23,7 +23,7 @@ myPackage/
     └── seed.fa
 ```
 
-You can scaffold a package with the following command:
+At level 2, create `package.fa` and the folders you need by hand. Scaffolding with `fa new` is planned.
 
 ```bash
 fa new package myPackage
@@ -90,15 +90,16 @@ Test files can live in `library/` and in `application/`, and see the names of th
 Run these from anywhere inside the package:
 
 ```bash
-fa develop  # <-- development server with hot reloading
+fa run  # <-- run the application on Bun
 fa test  # <-- run the tests
 fa check  # <-- type-check without producing output
 fa format  # <-- format every source file
 fa build  # <-- compile the application
-fa preview  # <-- run the compiled application
 ```
 
-Diagnostics across files end with one total line, such as `3 errors, 1 warning in 2 files`. A dependency-load error specific to another target (`DEP009`) names that target in a note. A standalone file loads only the neighboring files and folders mentioned by its files, transitively.
+A package build writes `build/bun/main.js` by default. Change the directory with [`build.output`](/architecture/configuration#build) or `--output=<directory>`. Building a library on its own checks its modules without writing a JavaScript file. A build excludes tests and scripts. `fa check` also checks the scripts and every test file, even those excluded by `test.include`.
+
+The compiler reports the file and location of each diagnostic. A total across files, such as `3 errors, 1 warning in 2 files`, and notes identifying other targets for `DEP009` are planned.
 
 ## Package configuration
 
@@ -116,7 +117,11 @@ See [configuration](/architecture/configuration) for every available field.
 
 ## Targets
 
-An application can be compiled for several targets at once:
+:::note
+The level 2 CLI produces JavaScript for Bun. It checks the names in `targets` and requires Bun support from dependencies. Multiple outputs, other runtimes and cross-compilation are planned.
+:::
+
+The target list specifies which outputs an application can request.
 
 | Target | Output |
 |---|---|

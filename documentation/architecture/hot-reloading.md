@@ -1,5 +1,9 @@
 # Hot reloading
 
+:::note
+Hot reloading and `fa develop` are planned. In level 2, run `fa run` or `fa test` again after editing a package.
+:::
+
 During development, Fa compiles to JavaScript and runs in [Bun](https://bun.sh). Because JavaScript is JIT-compiled, this gives near-instant feedback: far faster than recompiling a native binary on every keystroke.
 
 Start a development session from the root of your package or workspace:

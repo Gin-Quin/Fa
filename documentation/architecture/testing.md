@@ -10,13 +10,17 @@ library/
 
 Test files are excluded from builds, so test-only code never reaches your output.
 
-Run them with:
+Run `fa test` in a package or workspace, or name one or more files explicitly. Outside a project, `fa test` discovers test files in the current directory.
 
 ```bash
 fa test  # <-- every test of the package or workspace
 fa test myPackage  # <-- the tests of one package of the workspace
-fa test --watch  # <-- re-run the tests on change
+fa test library/math.test.fa  # <-- run a single file
 ```
+
+:::note
+Level 2 runs synchronous tests on Bun. Watch mode (`fa test --watch`), coverage, other targets, `provide`, asynchronous tests and compile-time tests are planned.
+:::
 
 ## Writing a test
 
@@ -239,12 +243,14 @@ The watch mode keeps the selected target. WebAssembly tests run through their ge
 
 ## Configuration
 
-The files to include and the timeout of each test are set in the `test` field of the [configuration](/architecture/configuration#test).
+Package discovery matches `test.include` against paths under `library/` and `application/`. The default `**/*.test.fa` includes every test in those roots. An explicit file bypasses this filter. A package-wide `fa check` checks all tests, including excluded files.
+
+[`test.timeout`](/architecture/configuration#test) sets a limit in milliseconds for each test, 5000 by default. The separate `FA_TEST_TIMEOUT` limit applies to the whole file. A timeout ends that file's run.
 
 :::implementation
 ## Implementation details
 
-- Level 1 accepts standalone `*.test.fa` files. Run one with `fa test math.test.fa`, list several explicitly, or run `fa test` to find the test files in the current directory. Each file supplies its own helpers. Lookup of neighboring modules, package and workspace discovery and configuration arrive with level 2.
+- The runner compiles each selected file with its visible modules before running any test. An error in one file prevents the run. Focus applies across all selected files.
 - The compiler checks every test, including skipped ones, and generates one module per selected file. Bun runs a fresh process for each selected body. An assertion failure or an escaping error fails that test. A runtime stop or timeout leaves the remaining selected tests in the file unrun. The runner continues with the next file.
-- The current limits are 5 seconds per test and `FA_TEST_TIMEOUT` seconds per file. Watch mode, coverage, other targets, asynchronous tests and compile-time tests are pending.
+- The Bun runner uses the smaller of the per-test limit and the remaining file budget. The reference interpreter runs the same entries without process timeouts.
 :::

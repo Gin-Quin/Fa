@@ -2,6 +2,10 @@
 
 A Fa package can use code that is not on your machine: libraries hosted on Git, or files published on the web. A typical use case is to load the types of a published API.
 
+:::note
+Level 2 supports [sibling packages](#sibling-packages) in the same workspace. Use a relative path string in `dependencies.fa`. External folders, remote fetches, inline imports, source generators, version resolution, lockfiles, caching and `fa update` are planned.
+:::
+
 ## Declaring dependencies
 
 Dependencies are declared in the `dependencies.fa` file, at the root of a package (or of a workspace, to share them between all its packages). Like every [configuration file](/architecture/configuration), it exports an object: each key is the name of a dependency, and each value is its source.
@@ -110,9 +114,11 @@ export = {
 }
 ```
 
-The path goes from the folder of the package to the folder of the other package. Sibling packages are always built from source: a change in `shared` is picked up immediately by `fa develop`, with no publishing step and no version bump. They are not recorded in the lockfile.
+A relative path starts beside the `dependencies.fa` that declares it. For the workspace manifest, use `"packages/shared"` to reach the same package. A sibling dependency exposes only its `library/` modules. Changes take effect on the next compilation without publishing or changing a version. Sibling packages need no lockfile entry.
 
-Outside a workspace, a package can depend on a local package folder, including a relative path such as `shared = "../shared"`. Unlike workspace siblings, it is locked by the hash of `package.fa`, `dependencies.fa` and `library/`; changed contents require `fa update shared`.
+The level 2 compiler rejects a dependency name that collides with `library` or an entry of a source root (`DEP005`), a path that fails to identify a sibling package (`DEP008`), or a dependency whose targets exclude Bun (`DEP009`). It loads library source files as names are resolved. Several paths to the same package share one copy of its module values.
+
+Planned support for local packages outside a workspace includes relative paths such as `shared = "../shared"`. The lockfile will record a hash of `package.fa`, `dependencies.fa` and `library/`. Changed contents will require `fa update shared`.
 
 ### Shared dependencies
 

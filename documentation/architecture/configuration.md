@@ -4,13 +4,17 @@ Packages and workspaces are configured with Fa files: `package.fa`, `workspace.f
 
 Configuration files are **regular Fa files**. There is no separate configuration language to learn: you can use values, functions and libraries. Since the type of the configuration is known, the compiler and the editor check it: a typo in a field name or an invalid value is an error, with autocompletion.
 
+:::note
+Level 2 evaluates configuration files and local helpers. Use `fa check package.fa`, `fa check workspace.fa` or `fa check dependencies.fa` to check a configuration directly. The CLI uses the package name, `entry`, `build.output`, `build.overflowChecks`, `test.include`, `test.timeout` and their applicable Bun overrides. It checks dependency support for Bun against `targets`. Other output options and development settings are validated but have no effect yet. `@readFile`, `@import` and the static configuration namespaces in `std` are planned.
+:::
+
 ## How configuration files are executed
 
 Configuration files are executed before the package is compiled, by the same interpreter that runs [compile-time code](/advanced/metaprogramming). The value they export is the configuration used by `fa`.
 
 Like compile-time code, they are deterministic: they can't read the clock, random numbers or the environment variables, and they can't reach the network. They can read the files of the package or of the workspace with `@readFile`, and these files become inputs of the build. The only remote code they can use comes from `@import`, which goes through the [lockfile](/architecture/dependencies#lockfile), like every dependency.
 
-They are evaluated in this order:
+The language specifies two stages of evaluation. Level 2 currently reads package and workspace settings before dependency manifests.
 
 1. `dependencies.fa` of the workspace, then of the package: they can only use `@import`, sibling configuration files and the `workspace` namespace, never the dependencies they declare;
 2. `workspace.fa`, then `package.fa`: they can use `@import` too, but not the dependencies of the package.
@@ -345,6 +349,8 @@ The configuration used to compile a package for a target is built from the field
 
 Objects are merged field by field, at every depth. Any other value, including an array, replaces the previous one: a package that sets `targets = ["native"]` builds only for `native`.
 
+In level 2, export an unannotated object to inherit omitted settings from the workspace. An explicit type such as `PackageConfiguration` or `BuildOptions` can fill in defaults before the merge and override inherited settings.
+
 ## Configuration at compile time
 
 The compiler exposes the [merged configuration](#how-the-configuration-is-merged) through four namespaces in `std`. Use their values directly, without `@`, or import the names you need with `use`. The shape of `package.fa` stays the same.
@@ -396,6 +402,6 @@ The `dependencies.fa` file declares the dependencies of a package or a workspace
 :::implementation
 ## Implementation details
 
-- The interpreter keeps the omitted fields absent in a value typed by a configuration type (`PackageConfiguration`, `WorkspaceConfiguration` and their nested types), instead of filling in their defaults at construction: the merge sees only the fields written, and the defaults are applied after it.
-- A configuration file exporting a literal (strings, numbers, booleans, arrays, objects, and `let` literals of the same file) is read without running it; any other export is checked like a program file, then evaluated on the compile-time interpreter, and its value checked against the configuration type.
+- The driver currently reads workspace settings and package settings before loading their dependency manifests. Each configuration and its helper files pass through parsing, checking, lowering and IR validation for evaluation. The interpreter evaluates even a literal export. The driver validates the result against the schema.
+- The merge uses the fields present in the evaluated value. Preserving omissions through explicitly typed objects and reading literal exports without evaluation remain pending.
 :::

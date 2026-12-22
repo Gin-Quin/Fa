@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local routines: Map<String, Function<(): Void>> = array()
+	local equal: Boolean = equal(routines, routines)
+}

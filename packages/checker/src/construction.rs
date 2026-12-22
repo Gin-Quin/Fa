@@ -287,7 +287,10 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		let target = expected.unwrap_or_else(|| self.types.table(item, kind));
+		let target = match expected {
+			Some(target) => target,
+			None => self.checked_table(item, kind, source.span())?,
+		};
 		if literal && let Type::Table(id) = target {
 			return self.table_literal(body, source, id);
 		}

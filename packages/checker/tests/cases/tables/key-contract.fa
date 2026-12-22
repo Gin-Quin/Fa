@@ -1,0 +1,15 @@
+type Handler = { run: () => Void }
+type Invalid = Set<Handler> -- error: CL020
+type BadKey = GrowingMap<Array<Handler>, Integer> -- error: CL020
+type Routines = Map<String, () => Integer>
+type Nested = GrowingSet<Routines> -- error: CL020
+let routines: Routines = []
+console.log(routines == routines) -- error: E-CMP-1
+let functions: Array<() => Integer> = []
+let keys = Set.from(functions) -- error: CL020
+type Point = { x: Integer }
+type Pixel = { x: Integer, color: String }
+let coordinates: Map<Pixel, Integer> = []
+let illegal: Map<Point, Integer> = coordinates -- error: CL010
+let pixels: Set<Pixel> = []
+let points: Set<Point> = pixels -- error: CL010

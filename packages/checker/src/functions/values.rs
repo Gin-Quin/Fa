@@ -133,6 +133,7 @@ impl<'tree> Checker<'tree> {
 	pub fn contains_function(&self, ty: Type) -> bool {
 		self.types.members(&ty).iter().any(|&item| match item {
 			Type::Function(_) => true,
+			Type::Table(id) => self.contains_function(self.types.table_item(id)),
 			Type::Array(id) => self.contains_function(self.types.item_type(id)),
 			Type::Object(id) => self
 				.types

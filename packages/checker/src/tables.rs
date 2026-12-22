@@ -52,7 +52,25 @@ impl Checker<'_> {
 				return None;
 			}
 		};
-		Some(self.types.table(item, kind))
+		self.checked_table(item, kind, span)
+	}
+
+	pub fn checked_table(&mut self, item: Type, kind: TableKind, span: SourceSpan) -> Option<Type> {
+		let ty = self.types.table(item, kind);
+		let Type::Table(id) = ty else { unreachable!() };
+		let key = self.types.table_key(id);
+		if self.contains_function(key) {
+			self.error(
+				codes::INCOMPARABLE_KEY,
+				format!(
+					"A key needs equality. {} contains a function",
+					self.describe(key)
+				),
+				span,
+			);
+			return None;
+		}
+		Some(ty)
 	}
 
 	pub fn table_literal(

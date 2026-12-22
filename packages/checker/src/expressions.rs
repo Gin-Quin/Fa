@@ -354,6 +354,22 @@ impl<'tree> Checker<'tree> {
 				)
 			}
 			_ if self.types.accepts(expected, actual) => return true,
+			(Type::Table(wanted), Type::Table(given))
+				if wanted.kind == given.kind
+					&& self.types.table_key(wanted) != self.types.table_key(given)
+					&& self
+						.types
+						.accepts(self.types.table_key(wanted), self.types.table_key(given)) =>
+			{
+				(
+					codes::INEXACT_KEY,
+					format!(
+						"The keys of {} must match {} exactly. Convert the collection with .from()",
+						self.describe(actual),
+						self.describe(self.types.table_key(wanted))
+					),
+				)
+			}
 			(Type::Percentage, _)
 				if matches!(
 					value.expression.kind,

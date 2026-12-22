@@ -1,0 +1,4 @@
+type Step = (n: Integer) => Integer
+let routines: Map<String, Step> = [("double", (n) => 2 * n)]
+let first = routines["double"]
+console.log(first(3), routines.includes("x")) -- prints: 6 false

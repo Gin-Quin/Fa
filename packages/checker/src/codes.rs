@@ -20,6 +20,10 @@ pub const REQUIRED_NONE: &str = "TF024";
 pub const STRING_TYPE_SUBJECT: &str = "TF028";
 /// A map literal gives two values for the same literal key.
 pub const DUPLICATE_KEY: &str = "CL006";
+/// A table key cannot be projected to a narrower shape.
+pub const INEXACT_KEY: &str = "CL010";
+/// Every key must support structural equality.
+pub const INCOMPARABLE_KEY: &str = "CL020";
 /// An empty list literal without an expected array type.
 pub const EMPTY_ARRAY: &str = "CL001";
 /// A list literal already has the type of the array expected here.

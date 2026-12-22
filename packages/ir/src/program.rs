@@ -585,8 +585,10 @@ impl Type {
 
 	/// A record comparison follows one direction through all of its fields.
 	pub fn accepts_for_equality(&self, other: &Type) -> bool {
-		self.compare_alternatives(other, |left, right| {
-			!matches!(left, Type::Function(_)) && left.compatible(right, Type::accepts_for_equality)
+		self.compare_alternatives(other, |left, right| match left {
+			Type::Function(_) => false,
+			Type::Map(item) | Type::Set(item) => left == right && item.accepts_for_equality(item),
+			_ => left.compatible(right, Type::accepts_for_equality),
 		})
 	}
 

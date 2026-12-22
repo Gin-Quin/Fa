@@ -15,6 +15,7 @@ depends-on:
   - "[[Call methods defined by the user]]"
   - "[[Destructure values and patterns]]"
   - "[[Store and call functions and closures]]"
+  - "[[Compose and partially apply functions]]"
   - "[[Call functions from collection operations]]"
   - "[[Implement maps and sets]]"
   - "[[Review level 2 diagnostics and implementation notes]]"
@@ -34,6 +35,7 @@ Add [multi-file modules](../../documentation/architecture/modules.md), generics,
 - [Call methods defined by the user](Call%20methods%20defined%20by%20the%20user.md)
 - [Destructure values and patterns](Destructure%20values%20and%20patterns.md)
 - [Store and call functions and closures](Store%20and%20call%20functions%20and%20closures.md)
+- [Compose and partially apply functions](Compose%20and%20partially%20apply%20functions.md)
 - [Call functions from collection operations](Call%20functions%20from%20collection%20operations.md)
 - [Implement maps and sets](Implement%20maps%20and%20sets.md)
 - [Review level 2 diagnostics and implementation notes](Review%20level%202%20diagnostics%20and%20implementation%20notes.md)

@@ -6,6 +6,14 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-22
 
+### Shared values and calls
+
+**Checkpoint** `7ec4a6741` · Rust formatting and Clippy passed · 820 tests passed · one optional parser stress test
+
+- [Patterns](tasks/Destructure%20values%20and%20patterns.md) now cover parameters and loops. [Maps and sets](tasks/Implement%20maps%20and%20sets.md) share their key comparison across the interpreter and both JavaScript outputs.
+- [Stored functions](tasks/Store%20and%20call%20functions%20and%20closures.md) carry their contracts. [Collection calls](tasks/Call%20functions%20from%20collection%20operations.md) cover callbacks, stable sorting and partial updates when deletion fails.
+- [Module initialization](tasks/Initialize%20module%20values%20in%20dependency%20order.md) follows the checked calls, including a default only when used. `4b7662383` covers the [entry rules](../packages/checker/tests/modules.rs), including arguments, returned status and errors. The targeted checks and conformance programs pass on this later work.
+
 ### File boundaries
 
 `388578e01` gives each file a separate token stream and syntax root. [Tests of source positions](../packages/parser/src/tests/source_map.rs) cover an empty file, an unclosed token, UTF-8 columns and a trailing comment in the preceding file. All 410 active parser tests and Clippy passed.

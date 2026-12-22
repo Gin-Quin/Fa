@@ -1914,3 +1914,6 @@ fn a_new_dependency_request_keeps_independent_diagnostics() {
 		"{unreadable:?}"
 	);
 }
+
+#[path = "command/guides.rs"]
+mod guides;

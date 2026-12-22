@@ -1,7 +1,7 @@
 # Introduction
 
 :::caution
-This documentation is a work in progress, and Fa is in active development. Expect breaking changes.
+Fa is in active development. The [current compiler](/getting-started/installation) runs level 2 programs on Bun, including projects with several files. This introduction describes the full language design. Ownership, effects, native compilation, tasks and reactivity are planned for later levels.
 :::
 
 Fa is a programming language designed for **both AI agents and humans**.

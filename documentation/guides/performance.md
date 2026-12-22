@@ -1,5 +1,9 @@
 # Performance
 
+:::note
+This guide describes the planned native compiler and profiling workflow. The [current compiler](/getting-started/installation) targets Bun.
+:::
+
 Fa is designed so that the straightforward version of your code is already fast. This guide covers the cases where it is not, and what to do about them.
 
 ## Measure first

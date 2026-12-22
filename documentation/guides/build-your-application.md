@@ -1,31 +1,24 @@
 # Build your application
 
-This guide walks through a small but complete application: a command-line tool that reads a file of scores and reports statistics. It touches the pieces you will use in any Fa program: packages, errors, collections and tests.
+Build a command-line tool that reports the average, highest and lowest scores. Give it one record per argument, such as `"Ana,90" "Bao,70"`. The library parses a string, so tests can also supply several lines at once. The project runs on Bun with the [level 2 compiler](/getting-started/installation).
 
 ## Scaffold
 
+Create the directories and work from `scores/`. Each Fa block below names its file on the first line.
+
 ```bash
-fa new package scores
+mkdir -p scores/library scores/application
 cd scores
 ```
 
-```
-scores/
-├── package.fa
-├── dependencies.fa
-├── library/
-└── application/
-    └── main.fa
-```
-
-Set the targets in `package.fa`:
+The package needs no dependencies. Set the target in `package.fa`.
 
 ```fa
 -- package.fa
 export = {
 	name = "scores"
 	version = "0.1.0"
-	targets = ["native", "bun"]
+	targets = ["bun"]
 }
 ```
 
@@ -41,14 +34,13 @@ export type = {
 }
 ```
 
-The range on `value` is not documentation: the compiler rejects any code that could put a number outside it into this field.
+The compiler checks the range of `value` whenever code constructs or changes a `Score`.
 
-Errors are declared as types, with the `Errors` type constructor. In `ScoreError.fa`, `export type = Errors { ... }` declares the `ScoreError` type:
+The two parsing failures have different fields. Declare them together in `ScoreError.fa` using `Errors`.
 
 ```fa
 -- library/ScoreError.fa
 export type = Errors {
-	FileNotFound = { path: String }
 	MalformedLine = { line: Integer, content: String }
 	OutOfRange = { line: Integer, value: Integer }
 }
@@ -72,15 +64,21 @@ export function = (contents: String): Array<Score>
 		let parts = line.split(",")
 
 		if parts.length != 2 {
-			throw ScoreError.MalformedLine { line = index, content = line }
+			throw ScoreError.MalformedLine {
+				line = index + 1
+				content = line
+			}
 		}
 
-		let value = Integer.parse(parts[1].trim()) catch error => {
-			throw ScoreError.MalformedLine { line = index, content = line }
+		let value = Integer.parse(parts[1].trim()) catch _ => {
+			throw ScoreError.MalformedLine {
+				line = index + 1
+				content = line
+			}
 		}
 
 		if value is not 0..=100 {
-			throw ScoreError.OutOfRange { line = index, value }
+			throw ScoreError.OutOfRange { line = index + 1, value }
 		}
 
 		scores.push({
@@ -93,9 +91,9 @@ export function = (contents: String): Array<Score>
 }
 ```
 
-A few things worth pointing out.
+The loop index starts at zero. Adding one to the index in each error gives the reader a line number starting at one.
 
-The signature says everything the function can do: it returns an `Array<Score>`, and it can fail with a `ScoreError`. `throw` enters its lexical `do … catch`, or leaves the function with an error when uncaught; `return` exits it with a value.
+The signature lists both ways parsing can fail. A malformed record includes the original line. A score outside the accepted range includes the number the parser read.
 
 After `if parts.length != 2 { throw ... }`, the compiler knows that `parts` has exactly two items, so `parts[0]` and `parts[1]` cannot fail. Without the check, indexing would `throws IndexError`, and you would have to handle it.
 
@@ -149,30 +147,22 @@ export function = (scores: Array<Score>): Summary? => {
 }
 ```
 
-After the early return, the compiler knows `scores` is not empty: `scores[0]` cannot fail. `/` always returns a `Float`, which is the type of `average`, and never throws.
+After the early return, the compiler knows `scores` contains at least one item. Both reads of `scores[0]` are safe. The division operator `/` produces a `Float` for `average`.
 
-An empty input is an absence, not a failure, so this returns an optional rather than throwing an error. See [errors and optionals](/values/errors).
+An empty input produces `none`. The caller can test for it before reading any fields. See [errors and optionals](/values/errors).
 
 ## Wire up the entry point
 
 The entry point is the function exported by `application/main.fa`. It receives the command-line arguments and returns an exit code.
 
-The application sees the library only through the `library` namespace, and the standard library through `std`. Destructuring them with `use` creates short aliases:
+Use `library` to reach the package's library. A single `use` gives local names to the parser, the summary function and the error type. Joining the arguments with newlines lets the parser use the same line numbers it would use for a text file.
 
 ```fa
 -- application/main.fa
 use { parseScores, summarise, ScoreError } = library
-use { File } = std.fs
 
 export function = (arguments: Array<String>): Integer throws ScoreError => {
-	let path = arguments.get(0) ?? "scores.csv"
-
-	let contents = File.readText(path) catch error => {
-		throw ScoreError.FileNotFound { path }
-	}
-
-	let scores = try parseScores(contents)
-
+	let scores = try parseScores(arguments.join("\n"))
 	let summary = summarise(scores)
 
 	if summary is none {
@@ -184,21 +174,18 @@ export function = (arguments: Array<String>): Integer throws ScoreError => {
 	console.log("Average:   {summary.average.round()}")
 	console.log("Highest:   {summary.highest.name} ({summary.highest.value})")
 	console.log("Lowest:    {summary.lowest.name} ({summary.lowest.value})")
-
 	return 0
 }
 ```
 
-`arguments` holds the arguments given after the program, so `arguments.get(0)` is the first one. `File.readText` reads a whole file as text (it throws a `FileError`, and doesn't exist on the `web` target; `File.read` gives its [bytes](/values/bytes#input-and-output)); `catch` turns its failure into a `ScoreError`. `try` propagates the errors of `parseScores` to the caller. After `if summary is none { return 0 }`, `summary` is narrowed to `Summary`, so its fields can be read directly.
-
-The entry function returns an `Integer` exit code and `throws ScoreError`. If an error reaches it, Fa prints the error and exits with a non-zero code, so you never write that plumbing yourself.
+The entry returns exit code `0` on success. If an error escapes through `try`, Fa prints it on standard error and exits with code `1`. The [entry point](/architecture/modules#the-entry-point) follows the same rule for every application.
 
 ## Test it
 
 ```fa
 -- library/parseScores.test.fa
 test "parses well-formed input" {
-	let scores = parseScores("Ana, 90\nBao, 70") catch error => []
+	let scores = try parseScores("Ana, 90\nBao, 70")
 
 	assert scores == [
 		{ name = "Ana", value = 90 }
@@ -207,7 +194,7 @@ test "parses well-formed input" {
 }
 
 test "skips blank lines" {
-	let scores = parseScores("Ana, 90\n\nBao, 70") catch error => []
+	let scores = try parseScores("Ana, 90\n\nBao, 70")
 
 	assert scores.length == 2
 }
@@ -239,17 +226,35 @@ fa test
 
 ## Run and build
 
+From `scores/`, run the application with two records. The package name selects the application. Everything after `--` goes to the program.
+
 ```bash
-fa develop               # run with hot reloading
-fa build                 # compile for every configured target
-fa build --target=native
-fa preview
+fa check
+fa run scores -- "Ana,90" "Bao,70"
 ```
 
-The native binary is written to `build/native/scores`.
+```
+Scores:    2
+Average:   80
+Highest:   Ana (90)
+Lowest:    Bao (70)
+```
+
+Try `fa run scores -- "Ana,150"` to see the line number and the rejected score.
+
+```
+error: ScoreError.OutOfRange { line = 1, value = 150 }
+```
+
+Build the JavaScript once and use it with Bun.
+
+```bash
+fa build
+bun build/bun/main.js "Ana,90" "Bao,70"
+```
 
 ## What to add next
 
-- **Configuration**: read defaults at compile time with `static` values and `@if` (see [metaprogramming](/advanced/metaprogramming)), so unused branches disappear from the binary.
-- **Concurrency**: read several files at once with `start` and `Task.all`, which suits work that waits; keep `for parallel` for heavy computations on the native target (see [concurrency](/advanced/concurrency)).
-- **Performance**: if the input is large, a [`Columnar`](/collections/columnars) will beat an array of objects for column-wise statistics. Measure first; see [performance](/guides/performance).
+- Use [maps](/collections/maps) to keep each player's best score.
+- Add a [test](/architecture/testing) for a tie or for input with only blank lines.
+- Put the library in a [sibling package](/architecture/workspaces#depending-on-a-sibling-package) to reuse it from another application.

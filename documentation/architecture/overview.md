@@ -27,7 +27,7 @@ fa run myFile.fa  # <-- don't forget the .fa extension
 fa build myFile.fa  # <-- write build/bun/myFile.js
 ```
 
-`fa run` compiles the file for the `bun` target and runs it with [Bun](https://bun.sh), included in the [Linux x86-64 archive](/getting-started/installation).
+`fa run` compiles the file for the `bun` target and runs it with [Bun](https://bun.sh), available separately from the [Fa compiler](/getting-started/installation).
 
 In a standalone file, the folder of the file acts as its root: sibling files and sibling folders are implicitly available, like in a package (see [modules](/architecture/modules)).
 
@@ -138,7 +138,7 @@ Scaffolding, development and preview commands, dependency updates, binding gener
 | `fa help [<command>]` | describe the commands |
 | `fa version` | print the version of `fa` |
 
-`fa build` writes, in `build/<target>/`: an executable for `native`, a `.wasm` file and its JavaScript loader for `wasm`, JavaScript modules for `bun`, `node` and `web` (bundled into one `main.js` for `web`). `fa run`, `fa test` and `fa develop` run on `bun` by default. A [bundled installation](/getting-started/installation) uses its own Bun. A source build looks for `bun` on the `PATH`, then in `~/.bun/bin`.
+The current `fa build` writes JavaScript in `build/bun/`. The package entry builds to `main.js`. A standalone output keeps the source file’s stem. See [installation](/getting-started/installation) for the commands to run either one. The planned outputs include a native executable, a WebAssembly module and its loader, and JavaScript for Node.js and the browser.
 
 The exit code of a command is `0` when it succeeds and `1` when it fails (a compile error, a failing test, a changed locked dependency, a wrong argument). `fa run` and `fa preview` exit with the exit code of the program: its returned value or `0`, `1` for an escaped error, `101` for a [stop](/values/errors#stops).
 

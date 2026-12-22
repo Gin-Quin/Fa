@@ -1,5 +1,9 @@
 # Deploy a library
 
+:::note
+At level 2, share a library between [sibling packages](/architecture/workspaces#depending-on-a-sibling-package). This guide also describes planned support for remote repositories, lockfiles and additional targets.
+:::
+
 Fa libraries are shared **unbundled and uncompiled**. There is no publishing step, no registry account, and no build artefact: you push source to a Git repository and tag it.
 
 ## What gets published

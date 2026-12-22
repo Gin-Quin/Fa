@@ -42,25 +42,23 @@ console.log("Hello, {name}!")
 
 ```bash
 fa run hello.fa Ada
--- Hello, Ada!
+# Hello, Ada!
 ```
 
 The compiler cannot know how many arguments there will be, so `arguments.get(0)`, the first argument, returns an optional `String?`, and `??` supplies the fallback. Fa will not let you read a value that might not be there without saying what happens if it is not.
 
 ## Growing into a package
 
-When one file is no longer enough:
+Create a package with a library for the greeting and an application that calls it. The commands below use a shell with `mkdir`. Create the files shown in the tree as you go, starting with `package.fa`.
 
 ```bash
-fa new package hello
+mkdir -p hello/library hello/application
+cd hello
 ```
-
-which gives you:
 
 ```
 hello/
 ├── package.fa
-├── dependencies.fa
 ├── library/
 │   └── greet.fa
 └── application/
@@ -74,7 +72,7 @@ hello/
 export = {
 	name = "hello"
 	version = "0.1.0"
-	targets = ["web", "bun", "native"]
+	targets = ["bun"]
 }
 ```
 
@@ -96,10 +94,11 @@ export function = () => {
 
 There is no import statement. `greet.fa` lives in `library/`, and the application reaches the library through the `library` namespace, so `library.greet` is in scope. See [modules](/architecture/modules).
 
-Run it:
+Check the complete package, then run it from `hello/`.
 
 ```bash
-fa develop
+fa check
+fa run
 ```
 
 ## Adding a test
@@ -127,10 +126,10 @@ See [testing](/architecture/testing).
 fa build
 ```
 
-This compiles for the targets listed in `package.fa`. To pick one:
+This writes `build/bun/main.js`. The built application prints the same `Hello, World!` greeting.
 
 ```bash
-fa build --target=native
+bun build/bun/main.js
 ```
 
 ## Where to go next

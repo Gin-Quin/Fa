@@ -1,5 +1,9 @@
 # Building an ORM with type reflection
 
+:::note
+The reflection and compile-time operations in this guide are planned for level 7. For a project you can run today, see [Build your application](/guides/build-your-application).
+:::
+
 This guide builds a small ORM: it turns your Fa types into SQL tables and queries. The SQL is written by the compiler, from the types themselves, so the program contains only constant strings. It shows [metaprogramming](/advanced/metaprogramming) and [types at runtime](/types/types-at-runtime) at work, and it goes with the article [What TypeScript can't do, but Fa can](/articles/what-typescript-cant-do-but-fa-can).
 
 ## Why reflection

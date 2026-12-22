@@ -5,7 +5,7 @@ use fa_parser::{Name, SourceSpan};
 
 use super::DefaultArgument;
 use crate::check::{Checker, checked_body};
-use crate::checked::{Callee, ExpressionKind, FunctionType, LocalId, Type};
+use crate::checked::{Callee, ExpressionKind, FunctionId, FunctionType, LocalId, Type};
 use crate::codes;
 use crate::contracts::Contract;
 use crate::facts::Side;
@@ -44,16 +44,31 @@ impl<'tree> Checker<'tree> {
 	pub(crate) fn partial(
 		&mut self,
 		body: &mut Body<'tree>,
-		function: usize,
-		arguments: &[usize],
-		span: SourceSpan,
+		index: usize,
 		declared: bool,
+		first: Option<FunctionId>,
+		wants: Wants,
 	) -> Option<Partial> {
-		let callee = if let Some((template, explicit)) = self.generic_at(Some(body), function)
+		let syntax::View::Partial {
+			function,
+			arguments,
+		} = syntax::view(self.tree, index)
+		else {
+			return None;
+		};
+		let span = self.span(index);
+		let callee = if let Some(first) = first {
+			self.function_value(first, self.span(function))?
+		} else if let Some((local, _, _)) = self.callback_at(body, function) {
+			let usage = Usage::Partial(&body.clone(), arguments, wants);
+			let value = self.callback_instance(body, function, usage)?;
+			body.mark_read(local);
+			value
+		} else if let Some((template, explicit)) = self.generic_at(Some(body), function)
 			&& template.is_function()
 		{
 			let at = self.span(function);
-			let usage = Usage::Call(body, arguments, 0, Wants::Value);
+			let usage = Usage::Partial(body, arguments, wants);
 			let id = self.applied_function(template, explicit.unwrap_or_default(), at, usage)?;
 			self.function_value(id, at)?
 		} else {

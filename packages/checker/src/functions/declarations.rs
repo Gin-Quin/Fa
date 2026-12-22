@@ -50,11 +50,14 @@ impl<'tree> Checker<'tree> {
 					inherited = Some(vec![None; self.types.function(id).parameters.len()]);
 					(value, Vec::new())
 				}
-				View::Partial {
-					function,
-					arguments,
-				} => {
-					let partial = self.partial(&mut scope, function, arguments, span, true)?;
+				View::Partial { .. } => {
+					let partial = self.partial(
+						&mut scope,
+						expression,
+						true,
+						first,
+						written.map_or(Wants::Value, Wants::Type),
+					)?;
 					inherited = Some(partial.defaults);
 					bound = partial.bound;
 					(partial.value, Vec::new())

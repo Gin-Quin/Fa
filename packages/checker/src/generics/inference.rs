@@ -25,6 +25,7 @@ pub enum Usage<'body, 'tree> {
 	Callback(&'body [Type], Option<Type>),
 	/// A composition captures its steps and infers only their inputs.
 	Step(&'body [Type]),
+	Partial(&'body Body<'tree>, &'body [usize], Wants),
 	/// The offset skips a receiver supplied separately from the written arguments.
 	Call(&'body Body<'tree>, &'body [usize], usize, Wants),
 }
@@ -64,6 +65,14 @@ impl<'tree> Checker<'tree> {
 		slots: &mut Slots,
 		span: SourceSpan,
 	) -> Option<()> {
+		if let Usage::Partial(body, arguments, _) = usage {
+			self.infer_arguments(
+				template,
+				Usage::Call(body, arguments, 0, Wants::Value),
+				slots,
+				span,
+			)?;
+		}
 		let names = template
 			.parameters
 			.iter()
@@ -118,10 +127,14 @@ impl<'tree> Checker<'tree> {
 			}
 			(Definition::Function { statement, .. }, usage) => {
 				let mut signature = self.arrow_signature(statement)?;
-				if self.generics.compositions.contains_key(&template.name) {
-					// The first step supplies the inputs but not the final result.
-					signature.result_type = None;
-					signature.errors = None;
+				let remaining;
+				if let Some(adapter) = self.generics.adapters.get(&template.name) {
+					if adapter.composed {
+						signature.result_type = None;
+						signature.errors = None;
+					}
+					remaining = self.remaining_inputs(signature.parameters, &adapter.bound);
+					signature.parameters = &remaining;
 				}
 				match usage {
 					Usage::Call(body, arguments, offset, wants) => {
@@ -177,6 +190,32 @@ impl<'tree> Checker<'tree> {
 							}
 						}
 						state.infer_callbacks(self, template, body, deferred)?;
+					}
+					Usage::Partial(_, arguments, wants) => {
+						let mut bound = Vec::new();
+						for &node in arguments {
+							let Some((name, _)) = syntax::supplied_argument(self.tree, node) else {
+								self.error(
+									codes::PARTIAL_NAME,
+									"Bind a parameter by name, as in `with (amount = 2)`",
+									self.span(node),
+								);
+								return None;
+							};
+							if !signature.parameters.iter().any(|&node| {
+								matches!(syntax::parameter(self.tree, node), Parameter::Typed { name: parameter, .. } if self.text(parameter) == self.text(name))
+							}) {
+								self.error(codes::UNKNOWN_ARGUMENT, format!("No remaining parameter is named `{}`", self.text(name)), name.span());
+								return None;
+							}
+							bound.push(name);
+						}
+						if let Wants::Type(Type::Function(id)) = wants.value() {
+							let remaining = self.remaining_inputs(signature.parameters, &bound);
+							signature.parameters = &remaining;
+							let expected = self.types.function(id).clone();
+							state.match_function(self, &signature, &expected, span)?;
+						}
 					}
 					Usage::Reference(wants) => {
 						if let Wants::Type(Type::Function(id)) = wants.value() {

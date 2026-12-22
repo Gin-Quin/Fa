@@ -247,7 +247,7 @@ impl<'tree> Checker<'tree> {
 			return;
 		}
 		if !is_predicate {
-			if owner.is_none() && self.defer_composition(name, statement) {
+			if owner.is_none() && self.defer_adapter(name, statement) {
 				return;
 			}
 			self.register_returned_parameter(name, statement, owner);
@@ -334,11 +334,7 @@ impl<'tree> Checker<'tree> {
 		is_predicate: bool,
 	) -> Option<(Signature<'tree>, ResultState)> {
 		if let Some((annotation, expression)) = syntax::function_expression(self.tree, index) {
-			return self.expression_signature(
-				annotation,
-				expression,
-				self.composed_first(function),
-			);
+			return self.expression_signature(annotation, expression, self.adapted_first(function));
 		}
 		let signature = self.arrow_signature(index)?;
 		let variadic = self.check_variadic(signature.parameters)?;

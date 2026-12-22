@@ -349,12 +349,16 @@ impl<'tree> Checker<'tree> {
 				key.push(value);
 				continue;
 			}
+			let visible;
 			let actual = match source {
 				Source::Abstract => &[][..],
 				Source::Local(_) => {
 					unreachable!("a local declaration is passed by forwarding its slots")
 				}
-				Source::Named(template) => template.parameters,
+				Source::Named(template) => {
+					visible = self.visible_parameters(template);
+					&visible
+				}
 				Source::Lambda { index, .. } => syntax::function_generics(self.tree, index),
 				Source::Forward(_, id) => self.generics.callbacks.get(&id)?.formal.parameters,
 			};
@@ -635,7 +639,7 @@ impl<'tree> Checker<'tree> {
 				.iter()
 				.cloned()
 				.map(|value| Some((value, span)))
-				.collect()
+				.collect::<Vec<_>>()
 		};
 		let mut reads = Vec::new();
 		let value = match source {
@@ -650,7 +654,14 @@ impl<'tree> Checker<'tree> {
 			}
 			Source::Local(_) => unreachable!("local slots have a declared signature"),
 			Source::Named(template) => self.in_scope(template.scope, |checker| {
-				let key = checker.bind_generic_arguments(template.parameters, slots(), span)?;
+				let mut arguments = checker.fixed_slots(template);
+				let mut supplied = slots().into_iter();
+				for slot in &mut arguments {
+					if slot.is_none() {
+						*slot = supplied.next()?;
+					}
+				}
+				let key = checker.bind_generic_arguments(template.parameters, arguments, span)?;
 				let Instance::Function(index) = checker.specialize(template, key)? else {
 					return None;
 				};

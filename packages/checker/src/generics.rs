@@ -12,9 +12,9 @@ use crate::codes;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 
+mod adapters;
 mod bounds;
 mod callables;
-mod composition;
 mod constants;
 mod constructors;
 mod declarations;
@@ -110,8 +110,8 @@ type Declaration = (Name, Option<usize>, usize);
 #[derive(Default)]
 pub struct Generics<'tree> {
 	templates: HashMap<Declaration, Template<'tree>>,
-	chains: Vec<composition::Candidate>,
-	compositions: HashMap<Name, composition::Composition<'tree>>,
+	candidates: Vec<adapters::Candidate>,
+	adapters: HashMap<Name, adapters::Adapter<'tree>>,
 	first_steps: HashMap<usize, FunctionId>,
 	returned: HashMap<usize, returned::Returned<'tree>>,
 	instances: HashMap<(Declaration, Vec<Argument>), Instance>,
@@ -349,12 +349,35 @@ impl<'tree> Checker<'tree> {
 		self.nested(span, 1, |checker| {
 			let mut arguments = checker.explicit_arguments(template, explicit, span)?;
 			let callbacks = checker.callback_arguments(template, &usage, span)?;
+			let partial = matches!(usage, Usage::Partial(..))
+				|| matches!(usage, Usage::Reference(_))
+					&& checker
+						.generics
+						.adapters
+						.get(&template.name)
+						.is_some_and(|adapter| !adapter.bound.is_empty());
 			if arguments.iter().any(Option::is_none) {
 				let before = checker.depth_errors;
 				checker.infer_arguments(template, usage, &mut arguments, span)?;
 				if checker.depth_errors != before {
 					return None;
 				}
+			}
+			if partial
+				&& arguments
+					.iter()
+					.zip(template.parameters)
+					.any(|(slot, &node)| {
+						slot.is_none()
+							&& syntax::generic_parameter(checker.tree, node)
+								.is_some_and(|(_, _, default)| default.is_none())
+					}) {
+				checker.error(
+					codes::GENERIC_STORAGE,
+					"A partial application with unbound types needs a named function or a concrete function type",
+					span,
+				);
+				return None;
 			}
 			let caller = arguments
 				.iter()
@@ -435,8 +458,8 @@ impl<'tree> Checker<'tree> {
 			return Some(self.instantiate(template, key));
 		}
 		self.nested(template.name.span(), 2, |checker| {
-			if let Some(&chain) = checker.generics.compositions.get(&template.name) {
-				return checker.instantiate_chain(chain, key);
+			if let Some(adapter) = checker.generics.adapters.get(&template.name).cloned() {
+				return checker.instantiate_adapter(adapter, key);
 			}
 			Some(checker.instantiate(template, key))
 		})
@@ -495,7 +518,15 @@ impl<'tree> Checker<'tree> {
 		explicit: &[usize],
 		span: SourceSpan,
 	) -> Option<Slots> {
-		let mut values = vec![None; template.parameters.len()];
+		let mut values = self.fixed_slots(template);
+		if explicit.is_empty() {
+			return Some(values);
+		}
+		let available: Vec<_> = values
+			.iter()
+			.enumerate()
+			.filter_map(|(i, slot)| slot.is_none().then_some(i))
+			.collect();
 		for (i, &node) in explicit.iter().enumerate() {
 			let (i, node) = match syntax::supplied_argument(self.tree, node) {
 				Some((name, node)) => {
@@ -506,7 +537,7 @@ impl<'tree> Checker<'tree> {
 					});
 					(position.unwrap_or(values.len()), node)
 				}
-				None => (i, node),
+				None => (available.get(i).copied().unwrap_or(values.len()), node),
 			};
 			if i >= values.len() || values[i].is_some() {
 				let text = self.text(template.name);
@@ -514,7 +545,7 @@ impl<'tree> Checker<'tree> {
 					codes::GENERIC_ARITY,
 					format!(
 						"`{text}` takes {} generic arguments, each once",
-						values.len()
+						available.len()
 					),
 					span,
 				);

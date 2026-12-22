@@ -11,3 +11,16 @@ function invalid = id then strict -- error: GN010
 function tooMany = id then pair -- error: FN090
 function twice = id then id
 console.log(twice<String>(true)) -- error: E-TYPE-1
+function mixed = <A, B>(x: A, y: B) => (x, y)
+let unresolved = mixed with (y = false) -- error: GN030
+function end = mixed with (y = false)
+console.log(end<String>(true)) -- error: E-TYPE-1
+console.log(end<Boolean, String>(true)) -- error: GN007
+console.log(end(x = 1, y = false)) -- error: FN102
+function flagged = <A: String, B>(a: A, b: B) => (a, b)
+function nope = flagged with (a = false) -- error: GN010
+let storedEnd = end -- error: GN030
+let wrongName = pair with (bad = 1) -- error: FN023
+let badSyntax = mixed with (false) -- error: FN100
+function notLiteral = (n: Integer) => n
+function dynamic = mixed with (x = notLiteral(1)) -- error: FN110

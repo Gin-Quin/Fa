@@ -62,7 +62,8 @@ impl<'tree> Checker<'tree> {
 		// Even a type function whose result needs a concrete argument
 		// must declare valid parameters and defaults.
 		let outer = self.generics.active.clone();
-		let choices = self.abstract_bindings(template.parameters)?;
+		let fixed = self.fixed_slots(template);
+		let choices = self.abstract_bindings_with(template.parameters, &fixed)?;
 		if let Definition::Type { value } = template.definition
 			&& !matches!(
 				syntax::view(self.tree, value),
@@ -98,10 +99,29 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		parameters: &[usize],
 	) -> Option<Vec<super::Bindings>> {
+		self.abstract_bindings_with(parameters, &[])
+	}
+
+	fn abstract_bindings_with(
+		&mut self,
+		parameters: &[usize],
+		fixed: &[Option<(Argument, SourceSpan)>],
+	) -> Option<Vec<super::Bindings>> {
 		let mut choices = vec![self.generics.active.clone()];
 		let mut deferred = Vec::new();
-		for &parameter in parameters {
+		for (position, &parameter) in parameters.iter().enumerate() {
 			let (name, bound, default) = syntax::generic_parameter(self.tree, parameter)?;
+			if let Some(Some((value, span))) = fixed.get(position) {
+				for choice in &mut choices {
+					self.generics.active = choice.clone();
+					let mut value = value.clone();
+					if let Some(bound) = bound {
+						self.check_bound(name, &mut value, bound, *span)?;
+					}
+					choice.0.push((name, value));
+				}
+				continue;
+			}
 			// A size or key set has no representative valid in every application.
 			// Defer only what depends on it. Later parameters can still be checked.
 			let needs_value = |index| {

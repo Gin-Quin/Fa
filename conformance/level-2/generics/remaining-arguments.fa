@@ -1,0 +1,29 @@
+function pair = <A, B>(x: A, y: B) => (x, y)
+function zero = pair with (x = 0)
+function end = pair with (y = "end")
+console.log(zero(4), zero("ok"), zero<Boolean>(true))
+-- prints: (0, 4) (0, "ok") (0, true)
+console.log(end(2), end<Boolean>(x = false))
+-- prints: (2, "end") (false, "end")
+let labelled: (String) => Tuple<Integer, String> = pair with (x = 3)
+console.log(labelled("label"))
+-- prints: (3, "label")
+function wrap = <T>(x: T) => [x]
+function boxed = zero then wrap
+console.log(boxed(true), boxed("item"))
+-- prints: [(0, true)] [(0, "item")]
+function callback = (f: <T>(value: T) => Tuple<Integer, T>) => (f(true), f("ok"))
+console.log(callback(zero))
+-- prints: ((0, true), (0, "ok"))
+function triple = <A, B, C>(a: A, b: B, c: C) => (a, b, c)
+function outer = triple with (b = "mid")
+function tail = outer with (a = false)
+console.log(outer<Integer, Boolean>(4, true), tail(1))
+-- prints: (4, "mid", true) (false, "mid", 1)
+function selected = (value: String): String => {
+	function local = <T>(_a: T, b: T) => b
+	let finish = local with (_a = value)
+	finish("done")
+}
+console.log(selected("start"))
+-- prints: done

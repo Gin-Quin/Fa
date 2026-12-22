@@ -1,0 +1,19 @@
+type Settings = {
+	port: Integer
+	host: String
+	nested: { name: String, enabled: Boolean }
+}
+type Top = Keys<Settings>
+type All = DeepKeys<Settings>
+let keys: Top = { nested, port }
+let leaves: All = { nested { enabled }, host }
+let group: All = { nested }
+console.log(keys, Integer(keys)) -- prints: { port, nested } 5
+console.log(leaves, Integer(leaves)) -- prints: { host, nested { enabled } } 10
+console.log(All.nested.name is in group) -- prints: true
+type Scores = GrowingMap<String, Integer>
+let name: KeyType<Scores> = "ana"
+let count: Values<Scores> = 4
+let step: Values<Array<Integer>> = 1
+let found: Values<Set<Boolean>> = true
+console.log(name, count + step, found) -- prints: ana 5 true

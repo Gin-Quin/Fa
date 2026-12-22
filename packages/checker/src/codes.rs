@@ -10,7 +10,9 @@ pub const EXPORT_COUNT: &str = "MOD005";
 /// A module contains an executable statement.
 pub const MODULE_STATEMENT: &str = "MOD006";
 
-/// A literal contains a repeated key.
+/// A type function received an incompatible subject.
+pub const TYPE_FUNCTION_SUBJECT: &str = "TF021";
+/// A map literal gives two values for the same literal key.
 pub const DUPLICATE_KEY: &str = "CL006";
 /// An empty list literal without an expected array type.
 pub const EMPTY_ARRAY: &str = "CL001";

@@ -57,7 +57,7 @@ const PRELUDE: &[(u8, &str)] = &[
 	),
 	(
 		2,
-		"Capitalize DeepKeys GrowingMap GrowingSet Keys Lowercase Map Omit Parameters \
+		"Capitalize DeepKeys GrowingMap GrowingSet KeyType Keys Lowercase Map Omit Parameters \
 		 Partial Pick Record Required Return Set Type Uppercase Values arguments std",
 	),
 	(5, "Cancelled Task"),
@@ -398,6 +398,11 @@ impl<'tree> Checker<'tree> {
 			}
 			if let ("Optional", [inner]) = (name, arguments) {
 				return self.written_optional(*inner, span);
+			}
+			if matches!(name, "Keys" | "DeepKeys" | "KeyType" | "Values") {
+				return self.nested(span, 1, |checker| {
+					checker.collection_type_function(name, arguments, span)
+				});
 			}
 			if let Some(kind) = crate::checked::TableKind::named(name) {
 				return self.nested(span, 1, |checker| checker.table_type(kind, arguments, span));

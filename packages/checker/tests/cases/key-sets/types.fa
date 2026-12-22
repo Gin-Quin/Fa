@@ -1,0 +1,7 @@
+type Wrong = Keys<Map<String, Integer>> -- error: TF021
+type Missing = DeepKeys<Integer> -- error: TF021
+type NotKeys = Keys<Tuple<String, Integer>> -- error: TF021
+type NotMap = KeyType<Set<Integer>> -- error: TF021
+type NotCollection = Values<{ name: String }> -- error: TF021
+type KeysOfPerson = Keys<{ name: String, age: Integer }>
+let unused: KeysOfPerson = { missing } -- error: TY092

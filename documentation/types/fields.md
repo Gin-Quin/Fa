@@ -1,49 +1,43 @@
 # Fields
 
-A `Fields` type is a set of named flags. Unlike an [enumeration](/types/enumerations), a value can hold any combination of them, including none at all.
+A `Fields` type is a set of named flags. A value can hold any combination, including no flags at all. For a single choice, use an [enumeration](/types/enumerations).
 
-```fa
-type Permissions = Fields { read, write, admin }
-```
-
-`Fields` types are [structural](/advanced/structural-typing): two `Fields` types with the same flags, nested the same way and in the same order, are the same type (the order gives the bits, see [representation](#representation)). This is what lets a [key set](#key-sets) literal be passed wherever a `Fields` type is expected.
+`Fields` types are [structural](/advanced/structural-typing). Two declarations with the same flags in the same groups and order denote the same type. The order determines the [bits](#representation).
 
 ## Field sets
 
-A value of a `Fields` type is written with braces, listing the flags it holds:
+List the flags in braces. When the expected type is known, you can leave out the type name. A single flag such as `Permissions.write` is itself a set.
 
 ```fa
-let reader = Permissions { read }
-let editor = Permissions { read, write }
+type Permissions = Fields { read, write, admin }
 
--- the type name can be left out when it is known
 let guest: Permissions = {}
-let permissions: Permissions = { read, write }
-```
+let reader = Permissions { read }
+let editor: Permissions = { read, write }
 
-Combine and remove flags with `+` and `-`:
-
-```fa
 let readWrite = Permissions.read + Permissions.write
 let readOnly = readWrite - Permissions.write
-
-let all: Permissions = { read, write, admin }
-let some = all - { admin }
+assert readWrite == editor
+assert readOnly == reader
 ```
 
-Test membership with `is in`:
+Use `+` to combine flags, `-` to remove them and `is in` to test membership. The operators `+=` and `-=` update a mutable set. Other arithmetic operators are errors.
 
 ```fa
+type Permissions = Fields { read, write, admin }
+
+mutable permissions: Permissions = { read, admin }
+permissions += Permissions.write
+permissions -= { admin }
+
 if Permissions.write is in permissions {
 	console.log("write access granted")
 }
 ```
 
-`+=` and `-=` update a mutable set; other arithmetic operators are errors. A group may contain no flags in a value (`nested {}`), but not in a declaration. `Integer(set)` requires an integer type wide enough for every value of the set: use `UInt64` or `UInt128` for larger sets.
-
 ## Representation
 
-A field set is stored as an unsigned integer with one bit per flag. A type with 12 flags occupies 12 bits, so two bytes. A `Fields` type has at most 128 flags, counting the members of its groups.
+A field set uses one bit per flag in an unsigned integer. A type with 12 flags needs 12 bits, which fit in two bytes. A `Fields` type has at most 128 flags, counting the members of its groups. An integer conversion must fit every possible value of the set. For larger sets, use `UInt64` or `UInt128`.
 
 ```fa
 type MyFields = Fields { foo, bar, baz }
@@ -54,30 +48,27 @@ assert Integer(MyFields { foo, bar }) == 0b011
 
 ## Nested fields
 
-Flags can be grouped:
+Naming a group selects every flag in it. A value may contain an empty group such as `nested {}`. A declaration requires at least one member in each group.
 
 ```fa
 type MyFields = Fields { foo, bar, nested { baz1, baz2 } }
 
-let a = MyFields { foo, bar }
-let b = MyFields { foo, bar, nested }
-let c = MyFields { foo, bar, nested { baz1 } }
-let d = MyFields { foo, bar, nested { baz1, baz2 } }
+let group = MyFields { nested }
+let one = MyFields { foo, bar, nested { baz1 } }
+let both = MyFields { foo, bar, nested { baz1, baz2 } }
+
+assert group == MyFields { nested { baz1, baz2 } }
+assert group is in both
+assert group is not in one
 ```
 
-Naming a group is the same as naming all of its members:
-
-```fa
-assert MyFields { nested } == MyFields { nested { baz1, baz2 } }
-```
-
-A set is in another when each of its flags is: `MyFields { nested } is in c` is `true` only when both `baz1` and `baz2` are in `c`.
-
-Bits are given in declaration order, the members of a group taking the place of the group.
+A set is in another when every selected flag is present. In the example, `group` requires both `baz1` and `baz2`. Bits follow declaration order, with the group's flags taking the group's place.
 
 ## String representation
 
 ```fa
+type MyFields = Fields { foo, bar, nested { baz1, baz2 } }
+
 let myFields = MyFields { foo, bar, nested { baz1, baz2 } }
 
 assert Integer(myFields) == 0b1111
@@ -89,15 +80,36 @@ A set prints as a key set, for example `{ read, nested { write } }`, and `{}` wh
 
 ### Matching and JSON
 
-`is` and `is not` compare an exact set: `permissions is Permissions { read, write }` is true when it has precisely those flags. A key set (`permissions is { read }`) uses the subject's Fields type. Alternatives work too (`permissions is {} | Permissions.read`). Matching an optional set with one of these values proves that it is not `none`; the other branch can still hold a different set.
+Use `is` and `is not` to compare an exact set. A key set such as `{ read }` uses the subject's `Fields` type. Alternatives work here too. A successful match against a set proves that an optional subject holds a value. The other branch can still hold a different set or `none`.
 
-JSON stores an array of flag paths, like `toStringArray()`: `["read","nested.write"]`. Parsing accepts a group's name for all its flags; an unknown name is a `JsonError`. In `when`, a value of the same Fields type (`Permissions { read }`, `Permissions.read`, or `{}`) matches an equal set; other sets need an `else`.
+```fa
+type Permissions = Fields { read, write }
+
+function check = (permissions: Permissions) => {
+	console.log(permissions is Permissions.read)
+	console.log(Permissions.read is in permissions)
+}
+
+check({ read, write }) -- false, then true
+```
+
+In `when`, each pattern of the same `Fields` type matches an equal set. Use `else` to handle the remaining combinations.
+
+```fa
+type Permissions = Fields { read, write }
+
+function access = (permissions: Permissions) => when permissions is {
+	{} | Permissions.read => "no writing"
+	else => "can write"
+}
+console.log(access({ write }))
+```
+
+JSON support is planned. The JSON representation is an array of flag paths like `["read","nested.write"]`, in the order returned by `toStringArray()`. Parsing accepts a group's name for all its flags. An unknown name raises `JsonError`.
 
 ## Key sets
 
-The `{ foo, nested { bar } }` notation is not specific to `Fields` types: it is how Fa writes a **set of keys**, and it is what the key-taking [type functions](/types/type-functions) expect.
-
-Braces are read as a key set only where a `Fields` type is expected. Everywhere else, `{ foo }` is an object literal, short for `{ foo = foo }`.
+A literal like `{ foo, nested { bar } }` is a **set of keys** wherever a `Fields` type is expected, including in the key-taking [type functions](/types/type-functions). In an object literal, `{ foo }` is shorthand for `{ foo = foo }`.
 
 ```fa
 type MyType = { foo: String, bar: Integer }
@@ -106,7 +118,7 @@ type Picked = Pick<MyType, { foo }> -- { foo: String }
 type Omitted = Omit<MyType, { foo }> -- { bar: Integer }
 ```
 
-Key sets can reach into nested objects:
+A key set can select individual fields of a nested object.
 
 ```fa
 type MyType = {
@@ -119,23 +131,49 @@ type MyType = {
 type Trimmed = Omit<MyType, { foo { baz } }> -- { foo: { bar: Integer } }
 ```
 
-Naming every member of a group is the same as naming the group: `Omit<MyType, { foo { bar, baz } }>` removes the field `foo`, and `Pick<MyType, { foo { bar, baz } }>` keeps the whole field.
+Naming every member of a group is the same as naming the group. `Omit<MyType, { foo { bar, baz } }>` removes the field `foo`. `Pick<MyType, { foo { bar, baz } }>` keeps the whole field.
 
-`Keys` produces the key set of a type, as a `Fields` type, and `DeepKeys` produces it recursively:
+`Keys` produces a `Fields` type with a flag for each public data field. `DeepKeys` descends into nested objects. Methods and `#private` fields never appear in either set.
 
 ```fa
-type MyType = { foo: String, bar: Integer }
+type Settings = {
+	port: Integer
+	server: { name: String, enabled: Boolean }
+	#token: String = ""
+	function name = (self) => self.server.name
+}
 
-type MyKeys = Keys<MyType> -- Fields { foo, bar }
+type Top = Keys<Settings> -- Fields { port, server }
+type All = DeepKeys<Settings> -- Fields { port, server { name, enabled } }
+
+let group: Top = { server }
+let leaves: All = { port, server { enabled } }
+assert All.server.enabled is in leaves
 ```
 
-Only public data fields are keys: methods and `#private` fields are not. `DeepKeys` stops at a [recursive](/types/unions#unions-and-recursion) field: the field is a key, its own fields are not.
+With [recursive types](/types/unions#unions-and-recursion), `DeepKeys` stops at a recursive field. It includes the field itself and skips its children.
 
 ### Key sets as compile-time parameters
 
-Because a key set is a compile-time value, a function can take one as a [compile-time value parameter](/types/generics#type-parameters-and-compile-time-value-parameters), and use it to generate code with `@for`:
+A function can take a key set as a [compile-time value parameter](/types/generics#type-parameters-and-compile-time-value-parameters). Put the subject type first. Use `Pick` or `Omit` to describe the result type, and `pick` or `omit` to construct the result value.
 
 ```fa
+type User = { name: String, email: String, active: Boolean }
+
+function select = <T, keys: Keys<T>>(item: T): Pick<T, keys> => pick(item, keys)
+
+let user = User { name = "Ada", email = "ada@example.com", active = true }
+let published = select<User, { name, active }>(user)
+console.log(published) -- { name = "Ada", active = true }
+```
+
+The compiler never infers a compile-time key set. Supply [explicit arguments](/types/generics#explicit-parameters) before the runtime call, including through an imported function or an import alias.
+
+### Generating code for each key
+
+The `@for` and `static` examples below require compile-time evaluation, planned for level 7. A loop over `DeepKeys<Value>` can generate code for each selected field.
+
+```fa planned
 function logProperties = <Value, keys: DeepKeys<Value>>(value: Value) => {
 	@for key in keys {
 		console.log("{key} = {value[key]}")
@@ -165,15 +203,13 @@ let settings: Settings = {
 logProperties<Settings, { foo, baz, nested { foo } }>(settings)
 ```
 
-`@for` unrolls the loop at compile time: the call above compiles to three `console.log` lines, with no runtime lookup at all.
+`@for` visits leaf paths in declaration order. A group selects all its leaves. Here the compiler generates three `console.log` calls with no runtime lookup. Each `key` is a compile-time path printed with dots, such as `"nested.foo"`. The expression `value[key]` reads the field at that path with its own type.
 
-`@for` over a key set goes through its leaves, in declaration order: a group stands for all of its members. Each `key` is a compile-time path, printed with dots (`"nested.foo"`), and `value[key]` reads the field at that path, with its own type. The body is checked once per key, after the loop is unrolled: an error names the key and the call that caused it.
+The compiler checks the unrolled body once per key. A diagnostic for an invalid body (`TF011`) names the key and points to the application. Repeated errors are reported once.
 
-The key set is a compile-time value parameter, so it is never inferred: `logProperties` always receives its parameters explicitly, before the runtime call. See [explicit parameters](/types/generics#explicit-parameters).
+A key set declared with `static` works the same way.
 
-A key set declared with `static` works the same way:
-
-```fa
+```fa planned
 static loggedKeys: DeepKeys<Settings> = { foo, nested { bar } }
 
 @for key in loggedKeys {
@@ -181,12 +217,12 @@ static loggedKeys: DeepKeys<Settings> = { foo, nested { bar } }
 }
 ```
 
-The subject type parameter comes before its keys (`<Value, keys: DeepKeys<Value>>`). The body uses the key parameter as the iterable of `@for`, or with `pick` and `omit`. Applications also work through an imported function or an import alias. An invalid unrolled body is `TF011`, naming the key and noting the application; a repeated error is reported once.
-
 :::implementation
 ## Implementation details
 
 The [checker](../../design/checker.md#527-fields) assigns consecutive bits to leaf paths in declaration order. The checked type records the ordered paths. Membership, equality, integer conversion and name listing all use this assignment.
 
-JavaScript uses numbers through 32 flags and `BigInt` for wider sets. The interpreter follows the same mask semantics through 128 flags. The [tests](../../conformance/level-1/fields/) exercise the boundary, nested groups and the order of printed names. Generic field selection and reflection will need the same paths when type operations are available.
+JavaScript uses numbers through 32 flags and `BigInt` for wider sets. The interpreter follows the same mask semantics through 128 flags. The [tests](../../conformance/level-1/fields/) exercise the boundary, nested groups and the order of printed names.
+
+The [type functions](../../packages/checker/src/type_functions.rs) derive paths from the public fields in declaration order. [Key set programs](../../conformance/level-2/key-sets/) cover nested selection and value projection. [Compile-time arguments](../../conformance/level-2/generics/constant-collections.fa) carry the selected flags into specialized functions.
 :::

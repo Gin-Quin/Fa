@@ -4,65 +4,102 @@ A union is a type whose values are one of several alternatives.
 
 ## Anonymous unions
 
-The `|` operator builds a union out of existing types:
+The `|` operator builds a union out of existing types.
 
 ```fa
 type Value = String | Integer
-
 type Direction = "north" | "south" | "east" | "west"
-
+type User = { name: String }
 type MaybeUser = User | None -- the same as User?
 ```
 
-Anonymous unions are structural: `String | Integer` and `Integer | String` are the same type, and a `String` satisfies both.
+Anonymous unions are structural. `String | Integer` and `Integer | String` are the same type, and a `String` satisfies both.
 
-A union is flattened, and a member that another member already covers disappears: `"north" | String` is `String`, `Int8 | Integer` is `Integer`, `Integer? | None` is `Integer?`, and `Never` disappears from any union. This applies to literals, ranges, `None`, enumeration and named union members, `Fields` and collections; object, tuple and function members never disappear this way: they must be [distinguishable](#members-must-be-distinguishable), including preserved written origins as described below.
+A union is flattened. Alternatives that another member covers disappear, as does `Never`. For example, `"north" | String` becomes `String`, `0.5 | Float` becomes `Float`, `Int8 | Integer` becomes `Integer` and `Integer? | None` becomes `Integer?`. Together, `true | false` cover every `Boolean`.
 
-A member (field or method) that every alternative has with compatible types is available on the union without narrowing. Reading a field returns the union of its alternatives' field types; writing requires a type accepted by every alternative (the same writable field type). A common method has the same visible call parameter names and types in every alternative (apart from its implicit receiver); its result is the union of the results, and its effects are the union of the effects. The call dispatches to the actual alternative. Otherwise narrow first: the diagnostic identifies the alternative missing the member or the differing signatures.
+This rule applies to literals, ranges, `None`, enumeration and named union members, `Fields` and collections. Object, tuple and function alternatives must remain [distinguishable](#members-must-be-distinguishable), including the written alternatives described below.
+
+### Common fields and methods
+
+A field or method available on every alternative with compatible types can be used without narrowing. Reading a common field gives the union of its possible types. Writing requires the same writable field type on every alternative.
+
+A common method has the same visible parameter names and types on every alternative, apart from the receiver. The result type is the union of the result types. The effects include those of every alternative. The actual alternative supplies the method body and any default arguments.
 
 ```fa
-type Circle = { radius: Float, function area = (self): Float => self.radius * self.radius * 3.14 }
-type Square = { side: Float, function area = (self): Float => self.side * self.side }
+type Circle = {
+	radius: Float
+	function area = (self): Float => self.radius * self.radius * 3.14
+}
+
+type Square = {
+	side: Float
+	function area = (self): Float => self.side * self.side
+}
+
 function area = (shape: Circle | Square): Float => shape.area()
+
 console.log(area(Circle { radius = 2.0 }), area(Square { side = 2.0 }))
 ```
 
+If a member is missing or the signatures differ, narrow first. The diagnostic identifies the missing member or the differing signatures.
+
 ### Members must be distinguishable
 
-A value of a union must tell, at runtime, which member it holds. So the members of an anonymous union must differ:
+A union must allow the program to tell which alternative it holds at runtime. There are several ways to do this.
 
-- by their runtime kind: number (one of `Integer`, a sized or ranged integer, `Float`, `Percentage`, an enumeration or a `Fields` type), big integer (one of `BigInt`, an `Int64`, `UInt64`, `Int128` or `UInt128` written explicitly, or a `Fields` type of more than 32 flags), string, boolean, `none`, function, array (one of `Array`, `GrowingArray`, `OrderedColumnar` or a tuple), each other collection (`Set`, `Map`, `Pool`, ...), object;
-- or by being an object and an `Errors` type, even if the object and an error have identical fields;
-- or by belonging to different named unions: `ApiError | StorageError` is valid, whatever their members;
-- or, for members of the same kind, by their values: literals (`"north" | "south"`), or integer ranges that don't overlap;
-- or, for object members, by their fields: each one has a required field that the other lacks, or both have the same field with literal types that don't overlap (a discriminant).
+- The alternatives have different runtime kinds, as in `String | Integer`.
+- One is an object and the other an `Errors` type. Their fields can be identical.
+- The alternatives belong to different named unions, as in `ApiError | StorageError`. Their members can be identical.
+- The values are disjoint, as in `"north" | "south"`, `-0.5 | 0.5` or nonoverlapping integer ranges.
+- Each object has a required field the other lacks, or a common field has disjoint literal types. Such a field is called a **discriminant**.
 
 ```fa
-type Value = String | Integer -- valid: a string and a number
-type Size = "small" | "large" -- valid: two literals
-type Shape = { kind: "circle", radius: Float } | { kind: "square", side: Float } -- valid: a discriminant
-
-type Number = Integer | Float -- error: both are numbers, use a named union
-type Person = { name: String } | { name: String, age: Integer } -- error: the first has no field of its own, use a named union
+type Size = "small" | "large"
+type Shape = { kind: "circle", radius: Float } | { kind: "square", side: Float }
+type Reading = { valid: true, data: Float } | { valid: false, data: String }
 ```
 
-Members that can't be told apart are an error that suggests a [named union](#named-unions), whose members carry their name at runtime. A value that satisfies several object members at once can't be stored in the union: copy it into the member type first.
+The following groups share a runtime kind.
+
+- Numbers include `Integer`, smaller sized integers and their ranges, `Float`, `Float32`, `Float64`, `Percentage`, enumerations and `Fields` with at most 32 flags.
+- Big integers include `BigInt`, explicit `Int64`, `UInt64`, `Int128` and `UInt128`, and `Fields` with more than 32 flags.
+- Arrays include `Array`, `GrowingArray`, `InlineArray` and tuples. The planned `OrderedColumnar` also shares this kind.
+- Maps share a kind with growing maps. Sets share a separate kind with growing sets.
+
+Strings, Booleans, `none`, functions, bytes, objects and other collections such as the planned `Pool` each have their own kind.
+
+`Integer | Float` is ambiguous because both are numbers. So is `{ name: String } | { name: String, age: Integer }` because the first object has no required field of its own. Use a [named union](#named-unions) for these cases. If a value satisfies several object members at once, copy it into a specific member type before storing it in the union.
 
 ### Written alternatives with identical fields
 
-A join of written types with identical fields but different methods or destructors preserves those alternatives. It infers `Person | Greeting`, rather than erasing one member because its data layout matches. The actual member selects its method or destructor; destruction keeps the exact written owner even through generic calls, imports and containers. Structural assignability remains based on data fields: this rule preserves origin at a join, rather than making every named object nominal.
+When written object types have the same fields but different methods, a join keeps both alternatives. The selected alternative supplies the method.
 
 ```fa
-type Person = { name: String, function describe = (self): String => self.name }
-type Greeting = { name: String, function describe = (self): String => "Hello {self.name}" }
-function choose = (person: Person, greeting: Greeting, flag: Boolean) => if flag { person } else { greeting }
+type Person = {
+	name: String
+	function describe = (self): String => self.name
+}
+
+type Greeting = {
+	name: String
+	function describe = (self): String => "Hello {self.name}"
+}
+
+function choose = (p: Person, g: Greeting, flag: Boolean)
+	=> if flag { p } else { g }
+
+let person = Person { name = "Ada" }
+let greeting = Greeting { name = "Bo" }
+console.log(choose(person, greeting, false).describe()) -- Hello Bo
 ```
 
-The result has both written alternatives. `choose(person, greeting, flag).describe()` uses the selected member's method under the common-member rule above. Destructors always belong to the actual alternative. The distinguishability error above still applies to anonymous shapes without distinct written behavior to preserve. Copyability follows every alternative: a possible unique member prevents copying until narrowed; any possible structure requires explicit `copy` unless moved.
+Here `choose` returns `Person | Greeting`. Structural assignment still compares data fields. Anonymous shapes without distinct written behavior must still be distinguishable.
+
+With ownership support, planned for level 3, this rule also preserves distinct destructors. Destruction follows the exact written owner through generic calls, imports and containers. Copyability depends on every alternative. A possible unique member prevents copying until narrowed. A possible structure requires explicit `copy` unless moved.
 
 ## Named unions
 
-When the alternatives need names or carry different data, declare the union with the `Union` type constructor:
+Declare a named union with `Union`. Construct an object member by writing its name before the literal.
 
 ```fa
 type MyUnion = Union {
@@ -81,11 +118,7 @@ type MyUnion = Union {
 		price: Integer
 	}
 }
-```
 
-Create a value by naming its member:
-
-```fa
 let myCar = MyUnion.Car {
 	brand = "Toyota"
 	model = "Corolla"
@@ -93,11 +126,15 @@ let myCar = MyUnion.Car {
 }
 
 let myGreeting: MyUnion = "hello"
+console.log(myCar.brand, myGreeting)
 ```
 
-Without annotation, `myCar` is a `MyUnion` known to hold a `MyUnion.Car`: its fields can be read as long as this fact holds, and a `mutable` value can later receive another member.
+Without an annotation, `myCar` has type `MyUnion` and is known to hold a `MyUnion.Car`. Its fields can be read while this fact holds. A `mutable` binding can receive another member later.
 
-A member whose definition is a literal (like `Hello = "hello"`) accepts that literal directly; two members of the same union can't accept the same literal. A member whose definition is an object requires the member name. A member whose definition is another type, including a named object type, takes its value in parentheses, and a member without definition carries no data:
+- A literal member such as `Hello = "hello"` accepts that literal directly. No two members of the same union may accept the same literal.
+- An inline object member requires the member name and braces.
+- A member defined by another type, including a named object type, takes its value in parentheses.
+- A member without a definition carries no data.
 
 ```fa
 type Shape = Union {
@@ -111,18 +148,40 @@ let label = Shape.Labelled("north")
 let point = Shape.Point
 ```
 
-Members of a named union are distinguished by name: `MyUnion.Car` and `MyUnion.House` stay distinct even if their fields match. A named union is distinct from every other type, even one with the same members, and each member is a type of its own: a `Shape.Circle` is a `Shape`, and it satisfies `{ radius: Float }` (its fields can be read, and it can be passed where a `{ radius: Float }` is expected), but a plain `{ radius: Float }` is not a `Shape.Circle`. A member whose data is not an object is not its data: bind it with `as` to reach it. This makes a single-member union a way to declare a type that is distinct from its content:
+Each named union has its own identity, even when another declaration has identical members. Each member is a type in its own right. `Shape.Circle` is a `Shape` and satisfies `{ radius: Float }`. You can read its fields and pass it to a function expecting that object. A plain `{ radius: Float }` lacks the member's identity.
+
+A member carrying a scalar is distinct from the scalar inside it. A single-member union can use this distinction to give an identifier its own type. Assigning `userId` directly to an `Integer` is an error. Use `as` in a match to reach the payload.
 
 ```fa
 type UserId = Union { User = Integer }
 
 let userId = UserId.User(12)
-let raw: Integer = userId -- error: a `UserId` is not an `Integer`
+let raw = when userId is {
+	UserId.User as number => number
+}
+console.log(raw)
 ```
 
-Member names are only reachable through the union, as `Shape.Point`: inside the declaration, `String` is still the type `String`, even if a member is called `String`.
+Qualify member names through the union, even inside its declaration. For example, a member named `String` does not hide the type `String`. Inside a method, `Self` names the union.
 
-A named union can be [generic](/types/generics). Its members are written without the parameters, which are inferred like those of a typed literal; the applied form, like `Result<Integer, String>.Ok(1)`, is only needed when nothing gives them:
+```fa
+type Message = Union {
+	Text = String
+	Empty
+
+	function length = (self): Integer => when self is {
+		Self.Text as text => text.length
+		Self.Empty => 0
+	}
+}
+
+let length = Message.length
+console.log(length(Message.Text("hello")), Message.Empty.length())
+```
+
+The [difference operator](/types/operations#difference) removes named members while preserving the original union's identity. For example, `Shape - Shape.Point` keeps the other members of `Shape`.
+
+A named union can be [generic](/types/generics). Write the member name without arguments when the compiler can infer the parameters as for a typed literal. Otherwise use the applied form, such as `Result<Integer, String>.Ok(1)`.
 
 ```fa
 type Result<Value, Failure> = Union {
@@ -135,68 +194,56 @@ let result: Result<Integer, String> = Result.Ok(42)
 
 ## Matching a union
 
-Use `when` to branch on which member a value holds:
-
-```fa
-function describe = (value: MyUnion) => when value is {
-	MyUnion.Car => console.log("It's a car")
-	MyUnion.House => console.log("It's a house")
-	MyUnion.Hello => console.log("It's hello")
-	MyUnion.World => console.log("It's world")
-}
-```
-
-Several members can share a branch:
-
-```fa
-function classify = (value: MyUnion) => when value is {
-	MyUnion.Car | MyUnion.House => console.log("It's a thing")
-	MyUnion.Hello | MyUnion.World => console.log("It's a word")
-}
-```
-
-### Binding the payload
-
-Use `as` to give a name to the matched value, or to destructure it:
+Use `when` to branch on the member. Several alternatives can share a branch.
 
 ```fa
 type Shape = Union {
 	Circle = { radius: Float }
 	Rectangle = { width: Float, height: Float }
+	Point
 }
 
-let description = when shape is {
-	Shape.Circle as circle => "circle of radius {circle.radius}"
-	Shape.Rectangle as { width, height } => "rectangle {width}x{height}"
+function classify = (shape: Shape) => when shape is {
+	Shape.Circle | Shape.Rectangle => "area"
+	Shape.Point => "point"
 }
+
+console.log(classify(Shape.Point))
 ```
 
-Inside the branch, the bound value has the type of the member: `circle` is a `Shape.Circle`.
+### Binding the payload
 
-`when` has no guards: to test a condition on the payload, use an `if` inside the branch.
+Use `as` to name the matched value or [destructure](/operations/destructuring) it. In this example `circle` is a `Shape.Circle`. An object pattern can rename fields and collect the remaining fields with `...`. A tuple pattern binds the parts of a tuple payload.
 
 ```fa
-let description = when shape is {
-	Shape.Circle as circle => if circle.radius == 0 { "point" } else { "circle" }
-	Shape.Rectangle => "rectangle"
+type Shape = Union {
+	Circle = { radius: Float }
+	Rectangle = { width: Float, height: Float, label: String }
+	Segment = Tuple<Float, Float>
 }
+
+function describe = (shape: Shape) => when shape is {
+	Shape.Circle as circle => {
+		if circle.radius == 0.0 { "point" } else { "circle" }
+	}
+	Shape.Rectangle as { width as w, height, ...details } => {
+		"{details.label} {w}x{height}"
+	}
+	Shape.Segment as (start, end) => "length {end - start}"
+}
+
+console.log(describe(Shape.Segment((1.0, 3.0))))
 ```
+
+`when` has no guards. To test a condition on the payload, use an `if` inside the branch, as for the circle above. A shared branch can bind fields available on every matched member.
 
 ### Exhaustiveness
 
-`when` must cover every member of the union. A missing member is a compile error, not a silent fallthrough:
+A `when` must cover every possible member. Missing one is a compile error. Add an `else` branch to handle the rest.
 
 ```fa
-when shape is {
-	Shape.Circle => "circle"
-	-- error: `Shape.Rectangle` is not handled
-}
-```
-
-Add an `else` branch to handle the rest:
-
-```fa
-when shape is {
+type Shape = Union { Circle = { radius: Float }, Point }
+function describe = (shape: Shape) => when shape is {
 	Shape.Circle => "circle"
 	else => "something else"
 }
@@ -210,7 +257,7 @@ See [conditionals](/control-flow/conditionals) for everything `when` can match.
 
 ## Narrowing
 
-Testing a union with `is` narrows it in the branch where the test succeeded:
+Testing a union with `is` narrows it in the branch where the test succeeded. An early return can narrow the remaining code too.
 
 ```fa
 function describe = (value: String | Integer): String => {
@@ -222,35 +269,42 @@ function describe = (value: String | Integer): String => {
 }
 ```
 
-Comparing the discriminant of an anonymous union of objects narrows the union too, as in TypeScript:
+Comparing a discriminant narrows the entire object. A discriminant can use strings, Booleans or numbers, including floating-point literals.
 
 ```fa
-type Shape = { kind: "circle", radius: Float } | { kind: "square", side: Float }
+type Reading = { valid: true, data: Float } | { valid: false, data: String }
+type Measure = { unit: 0.5, data: String } | { unit: 1.5, data: Integer }
 
-function area = (shape: Shape): Float => {
-	if shape.kind == "circle" {
-		return 3.14 * shape.radius * shape.radius -- `shape` is the circle member here
+function read = (item: Reading): Float => {
+	if item.valid == true {
+		return item.data
 	}
-	shape.side * shape.side
+	console.log(item.data)
+	0.0
 }
+
+function count = (item: Measure): Integer => {
+	if item.unit == 0.5 {
+		return item.data.length
+	}
+	item.data
+}
+
+console.log(read({ valid = true, data = 3.0 }))
+console.log(count({ unit = 0.5, data = "four" }))
 ```
 
-`is` with a type only tests at runtime which member of a union a value holds. On a value that is not a union, the answer is known while compiling: a test that is always true is a warning, and a test that is never true is an error. See [narrowing](/control-flow/conditionals#narrowing) for every test that narrows.
+A runtime test can identify the current member of a union or test a value against a literal or range. If the type and known facts already determine the answer, an always-true type test gives a warning and an impossible one is an error. See [narrowing](/control-flow/conditionals#narrowing).
 
 ## Unions and recursion
 
-A type cannot contain itself directly: its size would be infinite, so it is a compile error.
+A type cannot contain itself directly. A declaration such as `type Node = { value: String, child: Node }` would have infinite size and is an error.
 
-```fa
-type Node = {
-	value: String
-	child: Node -- error: `Node` contains itself
-}
-```
+Recursive types require ownership support, planned for level 3.
 
-Recursion is allowed through a union, including an optional (a union with `None`), and through a collection. The recursive member is then stored on the heap automatically, and each value owns its children:
+Recursion is allowed through a union, including an optional (a union with `None`), and through a collection. The recursive member is then stored on the heap automatically, and each value owns its children.
 
-```fa
+```fa planned
 type Tree = Union {
 	Leaf = { value: String }
 	Branch = { left: Tree, right: Tree }
@@ -267,20 +321,20 @@ type Folder = {
 }
 ```
 
-There is no `Box` type: you never allocate the recursive part yourself. A recursive value is a [structure](/advanced/memory-management#structures): moving its last use transfers its children; keeping two owners requires explicit `copy`. This applies even when every leaf is ordinary data.
+Fa allocates the recursive part automatically, without a `Box` type. A recursive value is a [structure](/advanced/memory-management#structures). Moving its last use transfers its children. Keeping two owners requires explicit `copy`. This applies even when every leaf is ordinary data.
 
-The rules of recursive types:
+Recursive declarations follow these rules.
 
-- A type can only refer to itself through its name: recursion goes through a named `type` declaration, and two declarations can refer to each other.
-- Two recursive types are the same type when unfolding them gives the same fields forever: `Node` and another type `Link = { value: String, child: Link? }` are the same type.
-- A generic type can't refer to itself with other parameters than its own: `type List<Item> = { head: Item, tail: List<Array<Item>>? }` is an error, since every use would need a new type.
+- A type can only refer to itself through a named `type` declaration. Two declarations can refer to each other.
+- Two recursive types are the same type when unfolding them gives the same fields forever. For example, `Node` and another type `Link = { value: String, child: Link? }` are the same type.
+- A generic type must refer to itself with its own parameters. For example, `type List<Item> = { head: Item, tail: List<Array<Item>>? }` is an error because every use would need a new type.
 - [`DeepKeys`](/types/type-functions#deepkeysobjecttype) stops at a recursive field.
 
 For structures that genuinely need to share nodes, use a collection and [relations](/advanced/relations) instead.
 
 ## Unions of errors
 
-An error type is a union whose members are errors. Declare it with the `Errors` type constructor rather than `Union`, so that it can be used with `throws`, `throw` and `catch`:
+An error type is a union whose members are errors. Declare it with `Errors` to use its members with `throws`, `throw` and `catch`.
 
 ```fa
 type ApiError = Errors {
@@ -288,7 +342,16 @@ type ApiError = Errors {
 	Network = { message: String }
 }
 
-function load = (): String throws ApiError => ...
+function load = (online: Boolean): String throws ApiError => {
+	if not online { throw ApiError.Network { message = "offline" } }
+	throw ApiError.Timeout { after = 3 }
+}
+
+let result = load(true) catch error => when error is {
+	ApiError.Timeout as { after } => "timeout after {after}"
+	ApiError.Network as { message } => message
+}
+console.log(result)
 ```
 
 See [errors](/values/errors).
@@ -305,6 +368,10 @@ The [checker](../../design/checker.md#520-unions) flattens alternatives and reco
 The [IR](../../design/intermediate-representation.md#tagged-types) gives nominal members stable tags. Object alternatives use transparent tags where the representation needs to distinguish multiple shapes. An internal tag is never part of the printed object. Literal members also print their data while retaining nominal identity for comparison. An error keeps its qualified name.
 
 The interpreter stores the tag and payload together. JavaScript uses a numeric tag and can put record fields directly beside it. Both engines test the selected alternative before using its payload. The [anonymous](../../conformance/level-1/unions/) and [named](../../conformance/level-1/named-unions/) programs cover nested stores, comparison, branch bindings and mutation.
+
+### Level 2
+
+The [method checker](../../packages/checker/src/functions/methods.rs) identifies a declaration from the surviving members of a named union. [Common methods](../../conformance/level-2/methods/common.fa) and [written alternatives](../../conformance/level-2/methods/origins.fa) exercise dispatch, default arguments and error propagation. [Literal programs](../../conformance/level-2/literal-types/) cover discriminants. [Pattern programs](../../conformance/level-2/destructuring/) check renamed fields, tuple payloads and remaining fields in shared branches.
 
 ### Later work
 

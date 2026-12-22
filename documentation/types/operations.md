@@ -4,18 +4,10 @@ Types can be combined with operators. Every operator below works at compile time
 
 ## Spread
 
-Object types are composed with the spread syntax `...`, the same syntax used to spread values:
+Use `...` to include an object's public data fields in another object type. A spread goes where the fields would go. Each field keeps its type, default and `readonly` setting. Methods and `#private` fields stay with the original type.
 
 ```fa
-type TypeA = { foo: String }
-type TypeB = { ...TypeA, bar: Integer }
-
--- TypeB is { foo: String, bar: Integer }
-```
-
-Several types can be spread, one per line:
-
-```fa
+type Request = { readonly path: String }
 type Timestamp = { timestamp: Integer }
 type Auth = { token: String }
 
@@ -23,96 +15,104 @@ type AuthenticatedRequest = {
 	...Request
 	...Timestamp
 	...Auth
-	retries: Integer
+	retries: Integer = 0
 }
+
+let request = AuthenticatedRequest { path = "/", timestamp = 3, token = "key" }
+console.log(request.retries) -- 0
 ```
 
-The rules of a spread:
+Fields keep their written order, including the fields from each spread. This order matters when printing the type or turning it into a [schema](/types/types-at-runtime#typetoschematype-schema).
 
-- Only object types can be spread. Their public data fields are copied, with their defaults and `readonly`; their methods and `#private` fields are not.
-- A field defined twice with the same type is kept once. With different types, it's a compile error, including when one of them is written by hand: a field is never overridden. This differs from the [spread of a value](/values/objects), where a field written after the spread replaces the copied one: a value is updated, a type is composed.
-- Fields keep the order in which they are written, spreads included. This order is only visible when the type is printed or turned into a [schema](/types/types-at-runtime#typetoschematype-schema).
-- A type parameter can be spread, like `...Entity` in a [type function](/types/type-functions). A conflict is then reported where the type function is applied.
-
-Spread is the only way to compose object types: Fa has no intersection operator.
-
-To spread only some fields of a type, use the `Pick` and `Omit` [type functions](/types/type-functions):
+A repeated field with the same type appears once. A different type for the same field is an error, even if you wrote the field yourself. A [value spread](/values/objects) allows a later field to replace the copied value. To resolve a conflict between types, use the `Pick` and `Omit` [type functions](/types/type-functions) to select the fields to include.
 
 ```fa
 type TypeA = { foo: String, bar: Integer }
 
 type TypeB = {
-	...Pick(TypeA, { foo })
+	...Pick<TypeA, { foo }>
 	someNumber: Integer
 }
 -- TypeB is { foo: String, someNumber: Integer }
 
 type TypeC = {
-	...Omit(TypeA, { foo })
+	...Omit<TypeA, { foo }>
 	baz: Boolean
 }
 -- TypeC is { bar: Integer, baz: Boolean }
 ```
 
+Only object types can be spread. A [type function](/types/type-functions) can spread a type parameter, as in `type Tagged<Entity> = { ...Entity, tag: String }`. The compiler checks for conflicts when you supply `Entity`. Spread is the only way to compose object types. Fa has no intersection operator.
+
 ## Union
 
-```fa
-type MyType = { foo: String, bar: Integer } | { foo: Integer, baz: String }
--- MyType is either { foo: String, bar: Integer } or { foo: Integer, baz: String }
-
-type MyType2 = "hello" | "world"
--- MyType2 is "hello" or "world"
-```
-
-`|` builds a type accepting a value of **either** side. The sides must be [distinguishable at runtime](/types/unions#members-must-be-distinguishable). Check which side a value is on with the `is` keyword:
+The `|` operator accepts a value of **either** side. The alternatives must be [distinguishable at runtime](/types/unions#members-must-be-distinguishable). Use `is` to test which alternative you have.
 
 ```fa
-type MyType = "hello" | "world"
+type Item = { foo: String, bar: Integer } | { foo: Integer, baz: String }
+type Greeting = "hello" | "world"
 
-let value: MyType = "hello"
-
-if value is "hello" {
-	console.log("hello")
-} else if value is "world" {
-	console.log("world")
+function greet = (value: Greeting) => {
+	if value is "hello" {
+		console.log("hello")
+	} else {
+		console.log("world")
+	}
 }
+greet("world")
 ```
 
 See [unions](/types/unions).
 
 ## Difference
 
-The `-` operator removes members from a union:
+The `-` operator removes alternatives from a type. Each member on the left that satisfies the type on the right disappears. A union on the right removes each of its members. Subtractions in a chain run from left to right.
 
 ```fa
-type TypeA = "hello" | "world" | "you" | "fine?"
-type TypeB = "hello" | "you"
+type Words = "hello" | "world" | "you" | "fine?"
+type Removed = "hello" | "you"
+type Rest = Words - Removed -- "world" | "fine?"
 
-type MyType = TypeA - TypeB
--- MyType is "world" | "fine?"
+let word: Rest = "world"
 ```
 
-The rules of a difference:
+A [named union](/types/unions#named-unions) or an [enumeration](/types/enumerations) keeps its identity. Here a `Round` is a `Shape`. A match on `Round` needs only the `Circle` branch.
 
-- The left side is a union, anonymous or [named](/types/unions#named-unions). Each of its members that satisfies the right side is removed. The right side can itself be a union, whose members are removed one by one.
-- Removing a member that isn't there is an error.
-- From a ranged integer, removing values keeps the remaining ranges: `Integer<min = 0, max = 10> - 0` is `Integer<min = 1, max = 10>`.
-- Other types can't be split: `String - "hello"` is an error, since no type means "every string but one".
-- A difference of a named union is a named union with the same identity: `Shape - Shape.Point` is a `Shape`, without its `Point` member.
-- Removing every member gives `Never`.
+```fa
+type Shape = Union { Circle = { radius: Float }, Point }
+type Round = Shape - Shape.Point
 
-To remove fields from an object type, use `Omit`.
+function radius = (shape: Round): Float => when shape is {
+	Shape.Circle as circle => circle.radius
+}
+
+let circle: Round = Shape.Circle { radius = 2.0 }
+let shape: Shape = circle
+console.log(shape, radius(circle))
+```
+
+Subtracting integers keeps the remaining ranges, including both sides of a gap. Removing the last alternative gives `Never`.
+
+```fa
+type Digit = Integer<min = 0, max = 9>
+type Nonzero = Digit - 0 -- 1 through 9
+type Ends = Nonzero - Integer<min = 3, max = 7> -- 1, 2, 8 or 9
+type Empty = Ends - Ends -- Never
+type Yes = Boolean - false -- true
+```
+
+Removing a member that is absent is an error (`TY111`), even if other members on the right are present. For example, `Digit - 10` would remove nothing. Other types cannot be split (`TY110`). Fa has no type for every string except `"hello"`, so `String - "hello"` is an error. To remove fields from an object type, use `Omit`.
 
 ## Optional
 
-`?` adds `None` to a type:
+The suffix `?` adds `None` to a type.
 
 ```fa
 type MaybeInteger = Integer?
 -- the same as Optional<Integer>, and as Integer | None
 ```
 
-Since `T?` is a union with `None`, adding `None` twice changes nothing: `Integer??` is `Integer?`.
+Adding `None` twice has no effect, so `Integer??` is the same as `Integer?`.
 
 See [optionals](/values/optionals).
 
@@ -125,9 +125,9 @@ See [optionals](/values/optionals).
 | `Error` | any error |
 | `Void` | the result of a function that returns nothing |
 
-There is no type accepting any value: a [generic parameter](/types/generics) or a [union](/types/unions) says which values are expected.
+Fa has no type that accepts every value. Use a [generic parameter](/types/generics) or a [union](/types/unions) to describe the values you expect.
 
-`Never` is the type of an expression that never produces a value: `throw`, `return`, `break` and `continue`, a `loop` without `break`, and a call to a function that returns `Never`. `Never` satisfies every type, so these expressions fit anywhere, and it disappears from a union: `if ready { 1 } else { throw error }` is an `Integer`.
+`Never` is the type of an expression that never produces a value. This includes `throw`, `return`, `break` and `continue`, a `loop` without `break`, and calls to functions that return `Never`. An expression of this type fits anywhere. In a union, `Never` disappears. For example, `if ready { 1 } else { throw error }` has type `Integer`.
 
 ```fa
 function runForever = (): Never => {
@@ -137,25 +137,43 @@ function runForever = (): Never => {
 }
 ```
 
-`Void` is a type with a single, empty value, distinct from `None`. A function that returns nothing returns `Void`. A function declaration simply omits its return type, but a function type writes it, like `(message: String) => Void`, and `Void` can be given to a generic parameter, like `Task<Void>`. A `Void` result can't be stored: `let result = log("done")` is an error, and so is `items.map((item) => log(item))`, which would build an `Array<Void>`: use a `for` loop. See [defining functions](/functions/defining-functions).
+`Void` has a single, empty result, distinct from `none`. A function declaration that returns nothing can omit its result type. A function type spells it `Void`. A generic parameter can also receive `Void`, as in `Writer<Void>` below or `Task<Void>` once tasks are available.
+
+```fa
+type Writer<Output = Void> = (text: String) => Output
+function write = (text: String) => console.log(text)
+
+let sink: Writer<Void> = write
+sink("ready")
+```
+
+A `Void` result cannot be stored, combined in a union or made optional. The compiler rejects `let result = write("done")` and `items.map(write)`, which would produce an `Array<Void>`. Use a `for` loop for a call on each item. See [defining functions](/functions/defining-functions).
 
 Every member of an [`Errors`](/values/errors) type satisfies `Error`.
 
 ## Precedence
 
-From tightest to loosest:
+The operators bind in this order, from tightest to loosest.
 
 1. `?` (optional suffix)
 2. `-` (difference)
 3. `|` (union)
 
-`...` is not an operator between types: it only appears as a member of an object type.
-
-Use parentheses when the intent is not obvious:
+`...` only appears as a member of an object type. Use parentheses to make the order clear.
 
 ```fa
 type A = (String | Integer)? -- optional of a union
-type B = String | Integer? -- String | Integer | None: the same type as A
-type C = (TypeA | TypeB) - TypeB -- the difference applies to the whole union
-type D = TypeA | TypeB - TypeB -- TypeA | (TypeB - TypeB), so TypeA
+type B = String | Integer? -- the same type as A
+type C = ("hello" | "world") - "world" -- "hello"
+type D = "hello" | "world" - "world" -- "hello" | Never
 ```
+
+:::implementation
+## Implementation details
+
+The [object checker](../../packages/checker/src/objects.rs) combines field declarations before checking the literal. [Spread examples](../../conformance/level-2/methods/type-spreads.fa) cover repeated fields, defaults, private data and methods.
+
+The [difference checker](../../packages/checker/src/type_difference.rs) keeps the original tags of a named union and the declaration of an enumeration. Integer alternatives retain their storage kind as the checker cuts [intervals](../../packages/checker/src/integer_set.rs). The result uses the same types as a written union. Lowering needs no subtraction at runtime.
+
+The [difference programs](../../conformance/level-2/type-difference/) exercise split ranges, exhaustiveness, generic substitution and empty results. [Checker cases](../../packages/checker/tests/cases/type-difference/) cover invalid removals and assignments. [Generic results](../../conformance/level-2/generics/void-results.fa) cover `Void` in function types.
+:::

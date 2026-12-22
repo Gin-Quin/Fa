@@ -24,10 +24,11 @@ pub fn check<'tree>(
 		.iter()
 		.copied()
 		.filter(|&index| {
-			matches!(
-				syntax::view(checker.tree, index),
-				View::Declaration { .. } | View::Destructuring { .. }
-			)
+			!checker.bind_module(&mut body, index)
+				&& matches!(
+					syntax::view(checker.tree, index),
+					View::Declaration { .. } | View::Destructuring { .. }
+				)
 		})
 		.collect();
 	let setup = statements::statements_of(checker, &mut body, &declarations, Wants::Discard);
@@ -44,6 +45,7 @@ pub fn check<'tree>(
 	// Initializers run at the start of each test, never at the top level.
 	Some(CheckedBody {
 		locals: vec![],
+		modules: vec![],
 		block: Block::default(),
 		errors: Type::Never,
 	})
@@ -61,6 +63,14 @@ impl<'tree> Suite<'tree, '_> {
 		let mut groups = HashSet::new();
 		for &index in statements {
 			let span = checker.span(index);
+			if syntax::export(checker.tree, index).is_some() {
+				checker.error(
+					codes::TEST_FILE_STATEMENT,
+					"A test file has no export",
+					span,
+				);
+				continue;
+			}
 			if let Some((name, members)) = syntax::test_group(checker.tree, index) {
 				let group = self.group_name(checker, name, &mut groups, prefix.is_empty());
 				checker.nested(span, 1, |checker| {

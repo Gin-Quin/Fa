@@ -1,0 +1,4 @@
+console.log(score, total(), score) -- prints: left
+-- prints: right
+-- prints: score
+-- prints: 42 84 42

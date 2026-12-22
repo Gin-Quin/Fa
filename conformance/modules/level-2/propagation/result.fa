@@ -1,0 +1,3 @@
+type Failure = Errors { Bad }
+function risky = (): Integer throws Failure => throw Failure.Bad
+export = try risky() -- error: MOD008

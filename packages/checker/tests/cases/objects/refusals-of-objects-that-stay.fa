@@ -2,7 +2,7 @@ type Point = { x: Integer, y: Integer }
 let point = Point { x = 1, y = 2 }
 let x = 3
 type Child = { ...Point, z: Integer } -- error: E-LEVEL-1
-type Shorthand = { x } -- error: E-DECL-1
+type Shorthand = { x }
 type Walker = { x: Integer, function walk = (self) => 1 } -- error: E-LEVEL-1
 type Secret = { #x: Integer } -- error: E-LEVEL-1
 function positive = (point: Point) where point.x > 0 => point -- error: E-CONTRACT-2

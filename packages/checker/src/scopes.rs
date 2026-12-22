@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use fa_parser::SourceSpan;
 
-use crate::checked::{FieldPath, LocalId, Type};
+use crate::checked::{FieldPath, FunctionId, LocalId, Type};
 use crate::facts::{Condition, Facts, LoopFacts, Origin, Side};
 use crate::field_facts::Observation;
 use crate::intervals::Interval;
@@ -137,6 +137,8 @@ pub enum OffsetRule {
 #[derive(Clone)]
 pub struct Body<'tree> {
 	pub locals: Vec<LocalState<'tree>>,
+	/// The body reads a shared value through one local for the duration of a call.
+	pub modules: Vec<(LocalId, FunctionId)>,
 	scopes: Vec<Vec<LocalId>>,
 	/// Number of defaults expanded inside one omitted field, including nested literals.
 	pub expanded_defaults: usize,
@@ -189,6 +191,7 @@ impl<'tree> Body<'tree> {
 	pub fn new(return_rule: ReturnRule) -> Self {
 		Body {
 			locals: Vec::new(),
+			modules: Vec::new(),
 			scopes: vec![Vec::new()],
 			expanded_defaults: 0,
 			pending_parameters: &[],

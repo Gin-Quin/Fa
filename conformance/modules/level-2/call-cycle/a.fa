@@ -1,0 +1,2 @@
+export = double() + 1 -- error: MOD007
+function double = (): Integer => b * 2

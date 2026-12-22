@@ -904,6 +904,10 @@ impl<'tree> Checker<'tree> {
 	fn name(&mut self, body: &mut Body<'tree>, name: Name, span: SourceSpan) -> Option<Value> {
 		let text = self.text(name);
 		let Some(local) = body.lookup(text) else {
+			if let Some(declaration) = self.global_named(body, text) {
+				let local = self.module_local(body, declaration)?;
+				return self.local_value(body, local, span);
+			}
 			if let Some(id) = self.builtin_error(text)
 				&& self.types.tagged(id).union_name.is_empty()
 			{

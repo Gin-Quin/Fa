@@ -323,6 +323,35 @@ pub fn export(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
 	}
 }
 
+/// Names written in an expression, for finding forward references among
+/// standalone declarations. Field names do not refer to module declarations.
+pub fn identifiers(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
+	let mut result = Vec::new();
+	let mut pending = vec![index];
+	while let Some(index) = pending.pop() {
+		match node(tree, index) {
+			Node::Identifier { name } => result.push(*name),
+			Node::Access { operands } | Node::OptionalAccess { operands } => {
+				pending.extend(operands.first().copied())
+			}
+			Node::Members { items } | Node::MemberIndex { members: items, .. } => {
+				for &item in items {
+					if let Member::Field {
+						value: Some(value), ..
+					} = member(tree, item)
+					{
+						pending.push(value);
+					} else {
+						pending.push(item);
+					}
+				}
+			}
+			other => pending.extend(other.children()),
+		}
+	}
+	result
+}
+
 /// A namespace grouping test declarations.
 pub fn test_group(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, &[usize])> {
 	let Node::Namespace { name, expression } = node(tree, index) else {
@@ -505,6 +534,20 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			kind: *kind,
 			pattern: *pattern,
 			value: *expression,
+		},
+		Node::ExportValue {
+			is_mutable,
+			type_expression,
+			expression,
+		} => View::Declaration {
+			kind: if *is_mutable {
+				LocalKind::Mutable
+			} else {
+				LocalKind::Let
+			},
+			name: export(tree, index).expect("an export has a source location"),
+			type_expression: *type_expression,
+			value: Some(*expression),
 		},
 		Node::Let {
 			name,

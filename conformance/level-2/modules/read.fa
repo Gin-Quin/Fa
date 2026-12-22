@@ -1,0 +1,3 @@
+let limit = 10
+function check = (value: Integer): Boolean => value < limit
+console.log(check(3), check(12)) -- prints: true false

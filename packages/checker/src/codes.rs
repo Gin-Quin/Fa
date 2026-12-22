@@ -5,6 +5,10 @@ pub const LATER_LEVEL: &str = "E-LEVEL-1";
 /// Code that nests deeper than `checked::MAXIMUM_DEPTH`.
 pub const DEPTH_LIMIT: &str = "E-LIMIT-1";
 
+/// Initializers form a dependency cycle.
+pub const INITIALIZER_CYCLE: &str = "MOD007";
+/// A value initializer can fail without handling its error.
+pub const INITIALIZER_ERROR: &str = "MOD008";
 /// A module lacks an export or declares several.
 pub const EXPORT_COUNT: &str = "MOD005";
 /// A module contains an executable statement.

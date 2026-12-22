@@ -87,6 +87,9 @@ pub struct Function {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Body {
 	pub locals: Vec<Local>,
+	/// Entry points initialize and expose these bindings in order. Other bodies
+	/// read each value from the entry point when called.
+	pub modules: Vec<(LocalId, FunctionId)>,
 	pub block: Block,
 	/// The errors that leave the body, `Never` when it cannot fail. A function declares them.
 	pub errors: Type,

@@ -30,7 +30,10 @@ pub struct Checker<'tree> {
 	pub functions: Vec<FunctionEntry<'tree>>,
 	/// Generated functions for omitted arguments, closures and adapters.
 	pub defaults: Vec<crate::checked::Function>,
-	/// The names of the values declared at the top level, which a function can't read yet.
+	pub globals: crate::startup::Globals,
+	/// Typed field defaults wait until their owning type is known.
+	pub field_defaults: Vec<(Name, usize, Type)>,
+	/// Names introduced by top-level declarations, including destructuring.
 	pub top_level_values: Vec<Name>,
 	/// How deep the code being checked nests: see [`Checker::nested`].
 	pub depth: usize,
@@ -139,6 +142,8 @@ fn check_sources<'tree>(
 		functions: Vec::new(),
 		defaults: Vec::new(),
 		top_level_values: Vec::new(),
+		globals: Default::default(),
+		field_defaults: Vec::new(),
 		depth: 0,
 		limit_reported: false,
 		loops: LoopPass::default(),
@@ -151,6 +156,7 @@ fn check_sources<'tree>(
 	}
 	checker.check_functions();
 	let statements = syntax::module(tree, roots[entry]);
+	checker.check_initializers(statements);
 	let mut tests = Vec::new();
 	let entry = if checker.modules.is_test() {
 		crate::testing::check(&mut checker, statements, &mut tests)
@@ -758,17 +764,24 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	fn finish(mut self, entry: Option<CheckedBody>, tests: Vec<crate::checked::Test>) -> Checked {
+	fn finish(
+		mut self,
+		mut entry: Option<CheckedBody>,
+		mut tests: Vec<crate::checked::Test>,
+	) -> Checked {
+		let mut functions: Option<Vec<_>> = self
+			.functions
+			.iter_mut()
+			.map(|function| function.checked.take())
+			.chain(std::mem::take(&mut self.defaults).into_iter().map(Some))
+			.collect();
+		if let (Some(entry), Some(functions)) = (&mut entry, &mut functions) {
+			self.startup(functions, entry, &mut tests);
+		}
 		let mut diagnostics = std::mem::take(&mut self.diagnostics);
 		diagnostics.retain(|diagnostic| !self.parser_reported(diagnostic.span));
 		diagnostics.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
 		let has_errors = self.tree.has_errors() || diagnostics.iter().any(Diagnostic::is_error);
-		let functions: Option<Vec<_>> = self
-			.functions
-			.iter_mut()
-			.map(|function| function.checked.take())
-			.chain(self.defaults.into_iter().map(Some))
-			.collect();
 		let program = match (has_errors, functions, entry) {
 			(false, Some(functions), Some(entry)) => Some(Program {
 				target: self.target,
@@ -815,6 +828,7 @@ pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<Chec
 		)
 		.collect::<Option<Vec<_>>>()?;
 	Some(CheckedBody {
+		modules: body.modules,
 		locals,
 		block,
 		errors,

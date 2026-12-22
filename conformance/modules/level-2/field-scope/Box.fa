@@ -1,0 +1,3 @@
+function load = () => seed
+let seed = 42
+export type = { value: Integer = load() }

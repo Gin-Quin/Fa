@@ -1,0 +1,20 @@
+file "module_values.fa"
+entry %entry
+
+function read(): Int53 {
+	local %0: Int53 = module %init0()
+	return %0
+}
+
+function %init0(): Int53 {
+	return 3
+}
+
+function %entry(): Void {
+	local count: Int53 = call %init0()
+	expose count as %init0
+	local saved: Int53 = call read()
+	count = add(count, 1) or stop "Integer" at 4:1
+	local %0: Int53 = call read()
+	call console.log(saved, %0, count)
+}

@@ -153,6 +153,10 @@ impl<'tree> Checker<'tree> {
 				}
 			};
 			self.modules.bind(self.text(name), name);
+			if let View::Declaration { kind, .. } = syntax::view(self.tree, index) {
+				let required = module || syntax::export(self.tree, index).is_some();
+				self.globals.register(name, index, kind, required);
+			}
 		}
 		self.declare_functions(statements);
 	}
@@ -165,6 +169,15 @@ impl<'tree> Checker<'tree> {
 				.declared_types
 				.iter()
 				.any(|ty| self.modules.owns(ty.name) && self.text(ty.name) == text)
+	}
+
+	/// Re-evaluate a field default among the declarations where it was written.
+	pub fn in_source<T>(&mut self, index: usize, f: impl FnOnce(&mut Self) -> T) -> T {
+		let file = self.tree.source_map.file_index(self.span(index).start);
+		let saved = std::mem::replace(&mut self.modules.current, file);
+		let result = f(self);
+		self.modules.current = saved;
+		result
 	}
 
 	/// A dependency may need its own signature or body checked immediately.

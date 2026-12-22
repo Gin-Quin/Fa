@@ -666,7 +666,7 @@ impl<'tree> Checker<'tree> {
 					let function = self.local_value(body, local, self.span(callee))?;
 					return self.indirect_call(body, function, arguments, span);
 				}
-				false
+				self.global_named(body, self.text(name)).is_some()
 			}
 			View::Access(_) | View::SafeAccess { .. } => false,
 			_ => true,
@@ -865,7 +865,9 @@ impl<'tree> Checker<'tree> {
 						&& (entry.signature.is_none()
 							|| (entry.is_checked && self.caller.is_none()))
 					{
-						self.later(later("a recursive type", 3), span);
+						if !self.initializer_calls_back(position) {
+							self.later(later("a recursive type", 3), span);
+						}
 						return None;
 					}
 					if self.loops.rehearsing != Some(Rehearsal::Loop)

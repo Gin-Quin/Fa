@@ -24,17 +24,18 @@ type Checked = Option<(Statement, Effects)>;
 
 /// The top-level statements of the file, without its functions.
 pub fn top_level<'tree>(checker: &mut Checker<'tree>, statements: &[usize]) -> Option<CheckedBody> {
+	let mut body = Body::new(ReturnRule::TopLevel);
 	let statements: Vec<usize> = statements
 		.iter()
 		.copied()
 		.filter(|&statement| {
-			!matches!(
-				syntax::view(checker.tree, statement),
-				View::Function { .. } | View::TypeDeclaration { .. }
-			)
+			!checker.bind_module(&mut body, statement)
+				&& !matches!(
+					syntax::view(checker.tree, statement),
+					View::Function { .. } | View::TypeDeclaration { .. }
+				)
 		})
 		.collect();
-	let mut body = Body::new(ReturnRule::TopLevel);
 	let block = statements_of(checker, &mut body, &statements, Wants::Discard);
 	if block.is_some() {
 		checker.report_unused(&body);
@@ -1248,7 +1249,10 @@ fn assigned_place<'tree>(
 			return None;
 		}
 	};
-	let Some(local) = body.lookup(name) else {
+	let Some(local) = body
+		.lookup(name)
+		.or_else(|| checker.module_local(body, checker.global_named(body, name)?))
+	else {
 		if checker.function_named(name).is_some() {
 			checker.error(
 				codes::NOT_MUTABLE,

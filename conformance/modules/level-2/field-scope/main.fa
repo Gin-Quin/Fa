@@ -1,0 +1,3 @@
+function load = () => 10
+let box = Box {}
+console.log(box.value, load()) -- prints: 42 10

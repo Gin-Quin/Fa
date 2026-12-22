@@ -1,0 +1,1 @@
+export = b + 1 -- error: MOD007

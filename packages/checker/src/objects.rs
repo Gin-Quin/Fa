@@ -112,6 +112,13 @@ impl<'tree> Checker<'tree> {
 					})
 				});
 				self.declared_types[position].state = Resolution::Done(value_type);
+				if !self
+					.declared_types
+					.iter()
+					.any(|decl| decl.state == Resolution::Resolving)
+				{
+					self.check_field_defaults();
+				}
 				value_type
 			}
 		}
@@ -169,6 +176,16 @@ impl<'tree> Checker<'tree> {
 		let written = type_expression.map(|index| self.written_type(index, false));
 		let value_type = match default {
 			None => written??,
+			Some(index)
+				if let Some(Some(ty)) = written
+					&& self
+						.declared_types
+						.iter()
+						.any(|decl| decl.state == Resolution::Resolving) =>
+			{
+				self.field_defaults.push((name, index, ty));
+				ty
+			}
 			Some(index) => {
 				let mut body = Body::new(ReturnRule::FieldDefault);
 				let caller = self.caller.take();
@@ -195,6 +212,23 @@ impl<'tree> Checker<'tree> {
 			default,
 			readonly,
 		})
+	}
+
+	fn check_field_defaults(&mut self) {
+		for (name, index, ty) in std::mem::take(&mut self.field_defaults) {
+			self.in_source(index, |checker| {
+				let mut body = Body::new(ReturnRule::FieldDefault);
+				let text = checker.text(name);
+				if checker
+					.nested(checker.span(index), 1, |checker| {
+						checker.field_initializer(&mut body, text, index, Some(Some(ty)))
+					})
+					.is_some()
+				{
+					checker.report_unused(&body);
+				}
+			});
+		}
 	}
 
 	/// A field that supplies its own type, in a literal or through a default.
@@ -651,7 +685,9 @@ impl<'tree> Checker<'tree> {
 		let loops = std::mem::take(&mut self.loops);
 		self.loops.rehearsing = loops.rehearsing.or(Some(Rehearsal::Default));
 		let value = self.nested(span, 1, |checker| {
-			body.expanding_default(|body| checker.value(body, index, Wants::Type(value_type)))
+			checker.in_source(index, |checker| {
+				body.expanding_default(|body| checker.value(body, index, Wants::Type(value_type)))
+			})
 		});
 		self.loops = loops;
 		value

@@ -1,5 +1,5 @@
 let size = 10
-type Box = { width = size } -- error: E-DECL-1
+type Box = { width = size }
 type Point = { x = 1, y = x } -- error: E-DECL-1
 function make = (count: Integer) => {
 	let label = "label"

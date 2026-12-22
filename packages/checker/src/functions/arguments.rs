@@ -321,6 +321,7 @@ impl<'tree> Checker<'tree> {
 				0,
 				Type::Void,
 				CheckedBody {
+					modules: Vec::new(),
 					locals: Vec::new(),
 					block: Block::default(),
 					errors: Type::Never,
@@ -421,6 +422,7 @@ impl<'tree> Checker<'tree> {
 		let mut value = Value::new(call, result, span);
 		value.effects = Effects::effect(false, result != Type::Never);
 		let wrapper = CheckedBody {
+			modules: Vec::new(),
 			locals,
 			block: value.into_block().block,
 			errors: function.body.errors,

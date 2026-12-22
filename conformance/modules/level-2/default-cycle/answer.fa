@@ -1,0 +1,4 @@
+function read = (): Integer => answer
+type Holder = { item: Integer = read() }
+function compute = (): Integer => Holder {}.item
+export = compute() -- error: MOD007

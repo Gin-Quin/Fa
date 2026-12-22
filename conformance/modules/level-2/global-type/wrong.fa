@@ -1,0 +1,1 @@
+export: Integer = "x" -- error: E-TYPE-1

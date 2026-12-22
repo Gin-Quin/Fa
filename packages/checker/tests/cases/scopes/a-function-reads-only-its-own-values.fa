@@ -1,3 +1,0 @@
-let limit = 10
-function check = (value: Integer): Boolean => value < limit -- error: E-LEVEL-1
-console.log(check(3))

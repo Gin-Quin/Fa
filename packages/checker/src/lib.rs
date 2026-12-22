@@ -44,6 +44,7 @@ mod ranges;
 mod record_stores;
 mod scopes;
 mod slices;
+mod startup;
 mod statements;
 mod strings;
 mod syntax;

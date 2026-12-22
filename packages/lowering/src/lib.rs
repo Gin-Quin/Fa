@@ -46,6 +46,7 @@ pub fn lower_with_overflow_checks(
 			function.parameter_count,
 			function.result,
 			&function.body,
+			false,
 		));
 	}
 	let mut tests = Vec::new();
@@ -61,10 +62,17 @@ pub fn lower_with_overflow_checks(
 			location: context.location(test.span),
 			function: FunctionId(functions.len() as u32),
 		});
-		functions.push(context.function(&format!("%test{index}"), file, 0, Type::Void, &test.body));
+		functions.push(context.function(
+			&format!("%test{index}"),
+			file,
+			0,
+			Type::Void,
+			&test.body,
+			true,
+		));
 	}
 	let entry = FunctionId(functions.len() as u32);
-	functions.push(context.function("%entry", file, 0, Type::Void, &program.entry));
+	functions.push(context.function("%entry", file, 0, Type::Void, &program.entry, true));
 	Program {
 		functions,
 		entry,
@@ -97,6 +105,7 @@ impl Context<'_> {
 		parameter_count: usize,
 		result: Type,
 		body: &checked::Body,
+		root: bool,
 	) -> Function {
 		let mut builder = Builder {
 			context: self,
@@ -124,6 +133,26 @@ impl Context<'_> {
 			builder.parameter(checked::LocalId(index as u32));
 		}
 		let parameter_count = builder.locals.len();
+		for &(local, function) in &body.modules {
+			let initializer = FunctionId(function.0);
+			let name = builder.named(local);
+			let local = builder.local(name, body.locals[local.0 as usize].value_type);
+			let value = if root {
+				Value::Call(Call {
+					callee: Callee::Function(initializer),
+					arguments: vec![],
+				})
+			} else {
+				Value::Module(initializer)
+			};
+			builder.emit(Statement::Declare {
+				local,
+				value: Some(value),
+			});
+			if root {
+				builder.emit(Statement::Expose { local, initializer });
+			}
+		}
 		builder.statements(&body.block, None);
 		Function {
 			name: name.to_owned(),

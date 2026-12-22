@@ -1,0 +1,6 @@
+let unused = show("unused")
+export = show("left")
+function show = (name: String): Integer => {
+	console.log(name)
+	20
+}

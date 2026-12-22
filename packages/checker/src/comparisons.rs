@@ -201,11 +201,19 @@ impl<'tree> Checker<'tree> {
 				[(left, right), (right, left)]
 					.into_iter()
 					.find_map(|(value, other)| {
-						let ExpressionKind::String(text) = &other.expression.kind else {
-							return None;
+						let literal = match &other.expression.kind {
+							ExpressionKind::String(text) => self.types.add_literal(text),
+							ExpressionKind::Boolean(flag)
+								if matches!(value.value_type(), Type::Union(_)) =>
+							{
+								Type::BooleanLiteral(*flag)
+							}
+							_ if other.value_type() == Type::Float => {
+								Type::float_literal(other.literal_float()?)
+							}
+							_ => return None,
 						};
-						let literal = self.types.add_literal(text);
-						self.string_test(body, value, vec![literal])
+						self.literal_test(body, value, vec![literal])
 					})
 			}
 			_ => None,

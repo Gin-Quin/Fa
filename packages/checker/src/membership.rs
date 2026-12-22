@@ -1,4 +1,4 @@
-//! Membership, equality and patterns can restrict an open string to a set of literals.
+//! Membership, equality and patterns can restrict a string or float to a set of literals.
 
 use fa_parser::SourceSpan;
 
@@ -12,7 +12,7 @@ use crate::syntax;
 use crate::values::{Value, Wants};
 
 /// The positions of a literal union plus one final position for any other
-/// string. The normal condition and join rules decide when that last position
+/// value. The normal condition and join rules decide when that last position
 /// has been excluded. A new assignment changes the origin of the local.
 #[derive(Clone)]
 pub struct LiteralTest {
@@ -210,6 +210,9 @@ impl<'tree> Checker<'tree> {
 		for value in items {
 			let literal = match &value.kind {
 				ExpressionKind::String(text) => self.types.add_literal(text),
+				ExpressionKind::Float(bits) if value.value_type == Type::Float => {
+					Type::float_literal(f64::from_bits(*bits))
+				}
 				ExpressionKind::None => Type::None,
 				_ => return None,
 			};
@@ -231,22 +234,35 @@ impl<'tree> Checker<'tree> {
 				Some(item.holds(self, union, *literal))
 			});
 		}
-		self.string_test(body, item, literals)
+		self.literal_test(body, item, literals)
 	}
 
-	/// Reserve one position for strings outside the matched set. The test
+	/// Reserve one position for values outside the matched set. The test
 	/// only excludes that position on the path where it succeeds.
-	pub(crate) fn string_test(
+	pub(crate) fn literal_test(
 		&mut self,
 		body: &mut Body,
 		item: &Value,
 		literals: Vec<Type>,
 	) -> Option<Condition> {
-		if !self.types.accepts(item.value_type(), Type::String) {
+		let base = match literals.iter().find(|ty| **ty != Type::None)? {
+			Type::BooleanLiteral(_) if matches!(item.value_type(), Type::Union(_)) => Type::Boolean,
+			Type::FloatLiteral(_) => Type::Float,
+			Type::Literal(_) => Type::String,
+			_ => return None,
+		};
+		if !self.types.accepts(item.value_type(), base)
+			|| !literals
+				.iter()
+				.all(|&ty| ty == Type::None || self.types.accepts(base, ty))
+		{
 			return None;
 		}
 		let includes_none = literals.contains(&Type::None);
 		let members = self.types.union(literals);
+		if self.types.accepts(members, base) {
+			return None;
+		}
 		let outside = Integer::from(self.types.members(&members).len() as i128);
 		let source = item.origin?;
 		let position = body.facts.new_value(Interval {
@@ -265,11 +281,11 @@ impl<'tree> Checker<'tree> {
 		// Keep the original union position too, so both a saved Boolean
 		// and a later read through an alias can use the proof. Only none
 		// can be excluded completely on the negative path.
-		let string = item.holds(self, union, Type::String);
+		let present = item.holds(self, union, base);
 		let none = includes_none.then(|| item.holds(self, union, Type::None));
 		let possible = match &none {
-			Some(absent) => Condition::Or(Box::new(string), Box::new(absent.clone())),
-			None => string,
+			Some(absent) => Condition::Or(Box::new(present), Box::new(absent.clone())),
+			None => present,
 		};
 		Some(Condition::And(Box::new(possible), Box::new(matches)).covers(none.as_slice()))
 	}

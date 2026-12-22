@@ -1,0 +1,23 @@
+type Ready = true
+type Half = 0.5
+type Meter = { reading: Float }
+function take = (ready: Ready) => console.log(not ready)
+function one = (number: Half) => console.log(number)
+function check = (maybe: Float?, ready: Boolean?) => {
+	if ready is Ready { take(ready) }
+	if ready == true { take(ready) }
+	if maybe is not none and maybe == 0.5 { one(maybe) }
+	if maybe is Half { one(maybe) }
+}
+function inspect = (item: Meter) => {
+	if item.reading == 0.5 { one(item.reading) }
+}
+check(0.5, true)
+check(1.0, false)
+check(none, none)
+inspect({ reading = 0.5 })
+-- prints: false
+-- prints: false
+-- prints: 0.5
+-- prints: 0.5
+-- prints: 0.5

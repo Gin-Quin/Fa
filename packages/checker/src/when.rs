@@ -117,8 +117,8 @@ impl Alternative {
 			(Remaining::Strings(strings), ExpressionKind::String(text)) => {
 				Some(insert(strings, text.clone()))
 			}
-			(Remaining::Floats(floats), ExpressionKind::Float(bits)) => {
-				Some(insert(floats, f64::from_bits(*bits)))
+			(Remaining::Floats(floats), _) if let Some(number) = value.literal_float() => {
+				Some(insert(floats, number))
 			}
 			(Remaining::Floats(floats), ExpressionKind::ToPercentage(operand)) => {
 				let value = match operand.kind {
@@ -567,17 +567,13 @@ impl<'tree> Checker<'tree> {
 		if alternatives.len() != 1 {
 			patterns.member = None;
 		}
-		if patterns
-			.matched
-			.iter()
-			.any(|(ty, _)| matches!(ty, Type::Literal(_)))
-			&& patterns
-				.matched
-				.iter()
-				.all(|(ty, _)| matches!(ty, Type::Literal(_) | Type::None))
-			&& self.types.accepts(patterns.subject_type, Type::String)
-			&& let Some(subject) = self.local_value(body, patterns.local, span)
-			&& let Some(condition) = self.string_test(
+		if patterns.matched.iter().any(|(ty, _)| {
+			matches!(
+				ty,
+				Type::Literal(_) | Type::FloatLiteral(_) | Type::BooleanLiteral(_)
+			)
+		}) && let Some(subject) = self.local_value(body, patterns.local, span)
+			&& let Some(condition) = self.literal_test(
 				body,
 				&subject,
 				patterns.matched.iter().map(|(ty, _)| *ty).collect(),
@@ -777,14 +773,15 @@ impl<'tree> Checker<'tree> {
 				patterns.matched.push((actual, Interval::of_type(actual)));
 				adds |= !item.is_empty();
 				item.remaining = Remaining::Empty;
-			} else if actual == Type::String {
+			} else if matches!(actual, Type::String | Type::Float | Type::Boolean) {
 				for &ty in self.types.members(&expected) {
-					let Type::Literal(id) = ty else { continue };
-					let text = self.types.literal(id);
-					let literal = Value::new(ExpressionKind::String(text.to_owned()), ty, span);
-					adds |= !item.is_empty() && item.literal(&literal)?;
-					matching.push(ty);
-					patterns.matched.push((ty, Some(Interval::units(text))));
+					if let Some(literal) = self.pattern_literal(ty, span)
+						&& literal.value_type() == actual
+					{
+						adds |= !item.is_empty() && item.literal(&literal)?;
+						matching.push(ty);
+						patterns.matched.push((ty, literal.interval));
+					}
 				}
 			} else if let Type::Enumeration(id) = actual
 				&& let Some(wanted) = self.types.enumeration_id(expected)
@@ -837,6 +834,22 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
+	/// The value to compare when a literal type names part of an open type.
+	fn pattern_literal(&self, ty: Type, span: SourceSpan) -> Option<Value> {
+		match ty {
+			Type::Literal(id) => {
+				let text = self.types.literal(id);
+				let mut value =
+					Value::new(ExpressionKind::String(text.to_owned()), Type::String, span);
+				value.interval = Some(Interval::units(text));
+				Some(value)
+			}
+			Type::BooleanLiteral(value) => Some(Value::boolean(value, span)),
+			Type::FloatLiteral(bits) => Some(Value::float(f64::from_bits(bits), Type::Float, span)),
+			_ => None,
+		}
+	}
+
 	pub fn alternative_test(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -857,11 +870,11 @@ impl<'tree> Checker<'tree> {
 			let member = Value::integer(id.minimum.into(), alternative, span);
 			return self.compared(vec![subject, member], &[ComparisonOperator::Equal], span);
 		}
-		if let Type::Literal(id) = alternative
-			&& self.types.accepts(subject.value_type(), Type::String)
+		if let Some(literal) = self.pattern_literal(alternative, span)
+			&& self
+				.types
+				.accepts(subject.value_type(), literal.value_type())
 		{
-			let kind = ExpressionKind::String(self.types.literal(id).to_owned());
-			let literal = Value::new(kind, Type::String, span);
 			return self.compared(vec![subject, literal], &[ComparisonOperator::Equal], span);
 		}
 		let Type::Union(union) = subject.value_type() else {
@@ -1007,6 +1020,12 @@ impl<'tree> Checker<'tree> {
 			{
 				let matched = match &literal.expression.kind {
 					ExpressionKind::String(text) => self.types.add_literal(text),
+					ExpressionKind::Boolean(flag) => Type::BooleanLiteral(*flag),
+					_ if item.value_type == Type::Float
+						&& let Some(number) = literal.literal_float() =>
+					{
+						Type::float_literal(number)
+					}
 					_ if matches!(literal.value_type(), Type::Enumeration(_)) => {
 						literal.value_type()
 					}

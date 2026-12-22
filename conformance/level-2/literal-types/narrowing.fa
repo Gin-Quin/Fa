@@ -1,0 +1,26 @@
+type Ready = true
+type Half = 0.5
+type Sign = -0.5 | Half
+function take = (ready: Ready, half: Half) => console.log(ready, half)
+function step = (value: Sign): Float => value + 1.0
+function show = (ready: Boolean, half: Float) => {
+	if ready is Ready and half is Half {
+		take(ready, half)
+	}
+	let saved = half
+	if ready and saved == 0.5 {
+		take(ready, half)
+	}
+	when half is {
+		-0.5 | 0.5 => console.log(step(half))
+		else => console.log("other")
+	}
+}
+show(true, 0.5)
+show(false, -0.5)
+show(true, 2.0)
+-- prints: true 0.5
+-- prints: true 0.5
+-- prints: 1.5
+-- prints: 0.5
+-- prints: other

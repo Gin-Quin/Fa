@@ -45,12 +45,12 @@ impl Observation {
 }
 
 impl Body<'_> {
-	/// The length of a narrowed collection has its own identity. Keeping the
-	/// alternative selected does not keep its old length after a mutation.
-	pub fn payload_length(
+	/// The value or length of a narrowed alternative has its own identity.
+	/// A mutation can change it without changing the selected alternative.
+	pub fn payload_facts(
 		&mut self,
 		slot: LocalId,
-		collection: Type,
+		alternative: Type,
 		span: SourceSpan,
 	) -> Option<Side> {
 		let (root, fields) = self
@@ -60,8 +60,8 @@ impl Body<'_> {
 			.map_or((slot, Vec::new()), |known| {
 				(known.root, known.fields.clone())
 			});
-		let length = self.observe(root, fields, collection, span)?;
-		self.facts.read(length)
+		let value = self.observe(root, fields, alternative, span)?;
+		self.facts.read(value)
 	}
 
 	/// Allocate the fact slot lazily. Neither a declaration nor a copy is
@@ -73,7 +73,7 @@ impl Body<'_> {
 		declared: Type,
 		span: SourceSpan,
 	) -> Option<LocalId> {
-		let range = Interval::of_type(declared)?;
+		let range = Interval::tracked(declared)?;
 		let existing = self.observations.iter().position(|known| {
 			known.root == root && known.fields == fields && known.declared == declared
 		});
@@ -204,7 +204,7 @@ impl<'tree> Checker<'tree> {
 				&& field.fields.starts_with(prefix)
 				&& (matches!(change, FieldChange::Store(_))
 					|| matches!(field.declared, Type::Array(_) | Type::String))
-				&& let Some(range) = Interval::of_type(field.declared)
+				&& let Some(range) = Interval::tracked(field.declared)
 			{
 				body.facts.assign(field.slot, Side::within(range));
 			}

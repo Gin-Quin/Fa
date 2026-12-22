@@ -201,6 +201,9 @@ impl Value {
 			(Type::Integer(_), _) if matches!(self.value_type(), Type::Union(_)) => {
 				self.numeric_side(&checker.types)
 			}
+			(Type::Float, _) if self.value_type() != Type::Float => {
+				Side::within(Interval::exact(0))
+			}
 			(Type::String, _) if self.value_type() != Type::String => {
 				Side::within(checker.printed_length(self))
 			}

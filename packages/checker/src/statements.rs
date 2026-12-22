@@ -867,9 +867,15 @@ pub fn initialize(
 				.and_then(|state| state.literal_string.clone()),
 			_ => None,
 		};
+		let float = match value.expression.kind {
+			ExpressionKind::Local(source) => {
+				body.local(source).and_then(|state| state.literal_float)
+			}
+			_ => value.literal_float(),
+		};
 		let state = &mut body.locals[local.0 as usize];
 		state.literal_string = literal;
-		state.literal_float = value.literal_float();
+		state.literal_float = float;
 		state.discriminant = value.discriminant.clone();
 	}
 	// the interval comes from the value, with its own type, until a write replaces it; a written

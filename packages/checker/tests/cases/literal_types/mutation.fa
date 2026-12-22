@@ -1,0 +1,21 @@
+type Half = 0.5
+function take = (_value: Half) => {}
+function check = (number: Float) => {
+	mutable current = number
+	if current == 0.5 {
+		take(current)
+		current = 2.0
+		take(current) -- error: E-TYPE-1
+		take(number)
+	}
+	take(number) -- error: E-TYPE-1
+}
+type Meter = { reading: Float }
+function inspect = (meter: Meter) => {
+	mutable item = meter
+	if item.reading is Half {
+		take(item.reading)
+		item.reading = 1.0
+		take(item.reading) -- error: E-TYPE-1
+	}
+}

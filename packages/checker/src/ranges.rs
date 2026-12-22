@@ -127,7 +127,7 @@ impl<'tree> Checker<'tree> {
 		if self.is_range(value_type) {
 			Interval::of_type(Type::Boolean)
 		} else {
-			Interval::of_type(value_type)
+			Interval::tracked(value_type)
 		}
 	}
 

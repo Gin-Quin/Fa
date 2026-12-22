@@ -61,6 +61,15 @@ impl Interval {
 		Interval { minimum, maximum }
 	}
 
+	/// A float only needs a distinct origin for literal tests. Its single
+	/// position carries no information about the numeric value.
+	pub fn tracked(value_type: Type) -> Option<Self> {
+		match value_type {
+			Type::Float => Some(Interval::exact(0)),
+			_ => Self::of_type(value_type),
+		}
+	}
+
 	/// Scalar values, collection lengths and positions of union alternatives.
 	pub fn of_type(value_type: Type) -> Option<Self> {
 		match value_type {

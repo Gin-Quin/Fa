@@ -316,7 +316,7 @@ impl<'tree> Body<'tree> {
 			scope.locals.push(local);
 		}
 		if kind == LocalKind::Parameter
-			&& let Some(range) = value_type.and_then(Interval::of_type)
+			&& let Some(range) = value_type.and_then(Interval::tracked)
 		{
 			self.facts.declare(
 				local,

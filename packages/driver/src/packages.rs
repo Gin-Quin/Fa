@@ -26,6 +26,7 @@ pub fn packages(start: &Path, selected: Option<&str>) -> Result<Option<Vec<Packa
 	if let Some(path) = selected.map(|path| start.join(path))
 		&& path.join("package.fa").is_file()
 	{
+		let path = path.canonicalize().map_err(|error| error.to_string())?;
 		let workspace = discover(&path).workspace;
 		return Package::load(path, workspace.as_deref()).map(|package| Some(vec![package]));
 	}
@@ -46,10 +47,7 @@ pub fn packages(start: &Path, selected: Option<&str>) -> Result<Option<Vec<Packa
 	let defaults = Workspace::load(Some(&workspace))?;
 	let found = scan_workspace(&workspace).map_err(|error| error.to_string())?;
 	if let Some(path) = found.nested.first() {
-		return Err(format!(
-			"{}: error[CFG006]: packages cannot be nested",
-			path.display()
-		));
+		return Err(nested(path));
 	}
 	if found.packages.is_empty() && workspace.join("dependencies.fa").is_file() {
 		crate::dependencies::check(&workspace)?;
@@ -78,6 +76,13 @@ pub fn packages(start: &Path, selected: Option<&str>) -> Result<Option<Vec<Packa
 		.map(Some)
 }
 
+fn nested(path: &Path) -> String {
+	format!(
+		"{}: error[CFG006]: packages cannot be nested",
+		path.display()
+	)
+}
+
 impl Package {
 	fn load(directory: PathBuf, workspace: Option<&Path>) -> Result<Self, String> {
 		let config = Configuration::load(&directory, workspace)?;
@@ -86,6 +91,19 @@ impl Package {
 
 	fn configured(directory: PathBuf, config: Configuration) -> Result<Self, String> {
 		let codebase = Codebase::scan_package(&directory).map_err(|error| error.to_string())?;
+		if let Some(file) = codebase
+			.files
+			.iter()
+			.find(|file| file.path.ends_with("/package.fa"))
+		{
+			return Err(nested(&directory.join(&file.path)));
+		}
+		if directory
+			.parent()
+			.is_some_and(|parent| discover(parent).package.is_some())
+		{
+			return Err(nested(&directory.join("package.fa")));
+		}
 		let libraries = Libraries::load(&directory, &codebase)?;
 		Ok(Self {
 			libraries,
@@ -97,6 +115,7 @@ impl Package {
 
 	/// A file outside the package's source roots remains a standalone program.
 	pub fn containing(path: &Path) -> Result<Option<(Self, String)>, String> {
+		let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
 		let Some(parent) = path.parent() else {
 			return Ok(None);
 		};
@@ -192,6 +211,21 @@ impl Package {
 	}
 
 	pub fn check_entries(&self) -> Result<Vec<&str>, String> {
+		// Scripts compile separately. Check their shared name table before
+		// reducing each program to the files it mentions.
+		if let Some(issue) = self
+			.codebase
+			.diagnostics
+			.iter()
+			.find(|issue| self.codebase.files[issue.file].root == Root::Scripts)
+		{
+			return Err(format!(
+				"{}: error[{}]: {}",
+				self.directory.join(&issue.path).display(),
+				issue.code,
+				issue.message
+			));
+		}
 		let main = self.application()?.or_else(|| self.library());
 		Ok(main
 			.into_iter()

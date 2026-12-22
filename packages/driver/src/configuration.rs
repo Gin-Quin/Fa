@@ -73,7 +73,12 @@ impl Configuration {
 			Some("package.fa") => {
 				Self::load(directory, find_workspace(directory).as_deref())?;
 			}
-			Some("dependencies.fa") => crate::dependencies::check(directory)?,
+			Some("dependencies.fa")
+				if directory.join("package.fa").is_file()
+					|| directory.join("workspace.fa").is_file() =>
+			{
+				crate::dependencies::check(directory)?
+			}
 			_ => return Ok(false),
 		}
 		Ok(true)

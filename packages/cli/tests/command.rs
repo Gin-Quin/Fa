@@ -1730,3 +1730,85 @@ fn tests_only_see_their_library_dependency_when_referenced() {
 	assert_eq!(fa(&root, &["build", "tool"]), outcome(0, "", ""));
 	assert!(!read(root.join("packages/tool/build/bun/main.js")).contains("init shared"));
 }
+
+#[test]
+fn application_library_is_reserved_and_grouped_scripts_share_one_scope() {
+	for (key, files) in [
+		(
+			"reserved",
+			[
+				("application/(tools)/library.fa", "export = 3\n"),
+				("application/main.fa", "export function = () => {}\n"),
+			],
+		),
+		(
+			"scripts",
+			[
+				("scripts/demo.fa", HELLO),
+				("scripts/(other)/demo.fa", HELLO),
+			],
+		),
+	] {
+		let mut sources = vec![("package.fa", "export = { name = \"tool\" }\n")];
+		sources.extend(files);
+		let root = folder(&format!("reserved-{key}"), &sources);
+		let checked = fa(&root, &["check"]);
+		assert!(
+			checked.status == 1 && checked.errors.contains("MOD003"),
+			"{key} {checked:?}"
+		);
+	}
+}
+
+#[test]
+fn explicit_package_files_resolve_relative_paths_from_any_subdirectory() {
+	let root = folder(
+		"relative-package-files",
+		&[
+			("package.fa", "export = { name = \"tool\" }\n"),
+			("library/dependencies.fa", "export = 3\n"),
+			(
+				"application/main.fa",
+				"export function = () => { console.log(library.dependencies) }\n",
+			),
+		],
+	);
+	assert_eq!(
+		fa(&root, &["check", "library/dependencies.fa"]),
+		outcome(0, "", "")
+	);
+	assert_eq!(
+		fa(&root, &["run", "application/../application/main.fa"]),
+		outcome(0, "3\n", "")
+	);
+	assert_eq!(
+		fa(&root.join("library"), &["run", ".."]),
+		outcome(0, "3\n", "")
+	);
+	assert_eq!(
+		fa(&root.join("library"), &["run", "../application/main.fa"]),
+		outcome(0, "3\n", "")
+	);
+}
+
+#[test]
+fn a_package_cannot_contain_another_package_in_a_source_folder() {
+	let root = folder(
+		"source-subpackage",
+		&[
+			("package.fa", "export = { name = \"tool\" }\n"),
+			(
+				"library/nested/package.fa",
+				"export = { name = \"nested\" }\n",
+			),
+			("application/main.fa", "export function = () => {}\n"),
+		],
+	);
+	for directory in [root.clone(), root.join("library/nested")] {
+		let result = fa(&directory, &["check"]);
+		assert!(
+			result.status == 1 && result.errors.contains("CFG006"),
+			"{result:?}"
+		);
+	}
+}

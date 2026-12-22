@@ -447,6 +447,15 @@ impl Codebase {
 					});
 					continue;
 				}
+				if name == "library" && Some(folder) == self.root_folder(Root::Application) {
+					self.diagnostics.push(ScanDiagnostic {
+						code: "MOD003",
+						message: "The application root already has a library namespace".into(),
+						path,
+						file,
+					});
+					continue;
+				}
 				let table = &mut self.folders[folder.index()].entries;
 				if let Some(&previous) = table.get(&name) {
 					let previous_path = self.entry_path(previous);

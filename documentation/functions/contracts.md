@@ -3,7 +3,7 @@
 A **contract** tells you what you must establish before a call, what the call may change and what you learn when it succeeds. Parameter types, ranges and effects already do part of this work. `where` and `ensures` let you describe relations between values.
 
 :::tip
-The compiler checks `where`, `ensures` and named predicates for direct calls in one file. Examples with exported predicates, function values or mutation effects describe later levels. The sections below identify these extensions.
+The compiler checks `where`, `ensures` and named predicates across files, on generic calls and through function values. The rules for [changes to mutable values](#changes-to-mutable-values) describe a later level.
 :::
 
 ## Extracting a check
@@ -130,13 +130,23 @@ function example = (box: Box) mutates box.value => {
 
 A predicate has typed, named parameters and a single condition as its body. Its result type is always `Boolean`. It has no effects, variadic parameters, captures or recursion, including indirect recursion. It can use other predicates. Any default argument must obey the same rules as the condition. Its definition is part of its signature.
 
-For now, declare a predicate at file scope. The rules for modules and generics will also allow predicates in namespaces and blocks, with the visibility of functions. Use a free predicate for a method's receiver.
+Declare a predicate in a file, in a namespace or inside a block. It follows the visibility rules for functions. Use a free predicate for a method's receiver.
 
-With modules, a file named `isPosition.fa` can [export](/architecture/modules#export-forms) the condition for any array.
+A file named `isPosition.fa` can [export](/architecture/modules#export-forms) a generic predicate. The caller can infer `Item` from the array or supply it explicitly.
 
-```fa planned
+```fa
 export predicate = <Item>(items: Array<Item>, i: Integer) =>
 	i >= 0 and i < items.length
+```
+
+A sibling file can use the exported condition in its own signature.
+
+```fa
+function at = (items: Array<String>, index: Integer): String
+	where isPosition(items, index)
+=> items[index]
+
+console.log(at(["red", "green"], 1)) -- green
 ```
 
 In executable code, a predicate is an ordinary call. Arguments are evaluated once, even when the condition mentions one twice. In a clause, the predicate only describes a fact and generates no call. A regular function returning `Boolean` exposes only its signature. Changing its implementation cannot silently change what callers can prove.
@@ -200,7 +210,7 @@ Asynchronous functions, foreign declarations and the implicitly invoked `destroy
 
 ### Conditions
 
-The checker currently accepts integer and Boolean parameters, integer type bounds, array and string lengths, optional presence tests, direct predicate calls and their combinations. The full language also covers observations such as data fields and the effects listed below.
+The compiler accepts integer and Boolean parameters, integer type bounds, array and string lengths, set and map sizes, optional presence tests, direct predicate calls and their combinations. The table gives the full language rules. Data field paths such as `self.n`, `static` constants and the two forms for mutable paths remain planned.
 
 | Part | Allowed in a clause or predicate |
 | --- | --- |
@@ -264,18 +274,23 @@ At a loop header start with the entry state and join the back edges, including `
 
 ## Passing functions
 
-This section specifies how contracts will work with function values and adapters.
+A function value keeps the obligations and guarantees of its visible type. The names in the function type can differ from those in the original declaration.
 
-```fa planned
+```fa
 type Reader = (items: Array<Integer>, i: Integer) => Integer
 	where i >= 0
 	where i < items.length
 
-let readAt: Reader = at
-let readAny: (Array<Integer>, Integer) => Integer = at -- error
+function read = (data: Array<Integer>, index: Integer): Integer
+	where index >= 0
+	where index < data.length
+=> data[index]
+
+let readAt: Reader = read
+console.log(readAt([4, 5], 1)) -- 5
 ```
 
-A call through a function value uses its visible type. After the ordinary [compatibility checks](/functions/defining-functions#function-types), check a function `f` against a type `T` like a wrapper with the signature of `T` that calls `f`.
+Storing `read` in `(Array<Integer>, Integer) => Integer` fails with `E-CONTRACT-1`. That type would allow a caller to pass any index. After the ordinary [compatibility checks](/functions/defining-functions#function-types), the compiler checks a function `f` against a type `T` like a wrapper with the signature of `T` that calls `f`.
 
 1. Start with `T`'s parameter types and preconditions. Match arguments by position. Prove `f`'s preconditions.
 2. Apply `f`'s effects. On success, learn its result type and guarantees, keeping facts about unchanged places.
@@ -289,6 +304,20 @@ For a call with several possible implementations, meet the preconditions of ever
 
 ### Adapting a function
 
+Binding `floor` to `1` leaves the caller responsible for `n >= 1`. The guarantee then supplies the proof for the second step.
+
+```fa
+function atLeast = (n: Integer, floor: Integer): Integer
+	where n >= floor
+	ensures result >= floor
+=> n
+
+function positive = atLeast with (floor = 1)
+function needsOne = (n: Integer): Integer where n >= 1 => n
+function checked = positive then needsOne
+console.log(checked(4)) -- 4
+```
+
 - A [composition](/functions/function-composition) keeps the first step's preconditions. Check every later step at composition time using the preceding result type and guarantees, just as in a wrapper. Reject a step whose preconditions cannot be proved. Export the last step's guarantees that refer only to its result. Check a slice again as a fresh composition.
 - With [partial application](/functions/defining-functions#partial-application-with-with), substitute bound literals in the clauses. Discharge a precondition on bound arguments alone at binding time. Keep conditions on remaining parameters. Drop guarantees that would need a hidden capture. Reject any remaining precondition that needs such a capture. A wrapper can perform the check at call time.
-- An adapter can forget guarantees. It must still prove every precondition from its own inputs, even for an asynchronous callback or a foreign function pointer.
+- An adapter can forget guarantees. It must still prove every precondition from its own inputs. The same rule will apply to asynchronous callbacks and foreign function pointers.

@@ -21,7 +21,7 @@ let result = incrementAndDouble(3) -- equivalent to double(increment(3)), 8
 -- Extend the composition with another function
 function incrementAndDoubleAndSquare = incrementAndDouble then square
 
-let result2 = incrementAndDoubleAndSquare(3) -- equivalent to square(double(increment(3))), 64
+let result2 = incrementAndDoubleAndSquare(3) -- 64
 ```
 
 `then` binds more loosely than the arithmetic, comparison and logical operators and `??`, so `a then b then c` never needs parentheses. Only the prefix keywords (`try`, `await`, `start`, `return`...) and `catch` bind more loosely (see [precedence](/reference/language-reference#precedence)).
@@ -43,48 +43,55 @@ function toText = (n: Integer): String => n.toString()
 -- Valid composition: Integer -> String -> Integer
 function getDigitCount = toText then stringLength
 
-console.log(@typeToString(Type<getDigitCount>)) -- "(n: Integer) => Integer"
+let count: (Integer) => Integer = getDigitCount
+console.log(count(123)) -- 3
 ```
 
 ```fa
-function invalid = stringLength then stringLength -- error: `stringLength` expects a `String`, but receives an `Integer`
+function stringLength = (text: String): Integer => text.length
+-- The second step expects String but receives Integer.
+function invalid = stringLength then stringLength -- error
 ```
 
 ## Errors in a composition
 
-A step of a composition can throw [errors](/values/errors). The composed function `throws` the union of the errors of all its steps:
+Each step can throw [errors](/values/errors). The composed function declares the union of those errors. It stops at the first error and skips the remaining steps.
 
 ```fa
-function loadUser = (id: Integer): User throws DatabaseError => ...
-function loadScore = (user: User): Integer throws ApiError => ...
+type User = { score: Integer }
+type DatabaseError = Errors { missing }
+type ApiError = Errors { unavailable }
+
+function loadUser = (id: Integer): User throws DatabaseError =>
+	if id < 0 { throw DatabaseError.missing } else { User { score = id } }
+
+function loadScore = (user: User): Integer throws ApiError =>
+	if user.score == 0 { throw ApiError.unavailable } else { user.score }
 
 -- (id: Integer) => Integer throws DatabaseError | ApiError
 function loadUserScore = loadUser then loadScore
+let score = loadUserScore(42) catch _ => 0
+console.log(score) -- 42
 ```
 
-The composition stops at the first error: the remaining steps are not called, and the error is thrown by the composed function. It is handled like any other error:
+A step receives only the successful result of the previous step. To recover in the middle of a chain, handle the error in a function of its own. With the declarations above, the following composition can still throw `DatabaseError`.
 
 ```fa
-let score = loadUserScore(42) catch error => 0
-```
-
-A step never receives the error of a previous step. To recover from an error in the middle of a chain, handle it in a function of its own, and compose that function instead:
-
-```fa
-function loadScoreOrZero = (user: User) => loadScore(user) catch error => 0
-
--- (id: Integer) => Integer throws DatabaseError
+function loadScoreOrZero = (user: User) => loadScore(user) catch _ => 0
 function loadUserScoreOrZero = loadUser then loadScoreOrZero
+
+console.log(loadUserScoreOrZero(0) catch _ => -1) -- 0
+console.log(loadUserScoreOrZero(-1) catch _ => -1) -- -1
 ```
 
 ## Effects of a composition
 
-A composition has the effects of all its steps:
+The compiler combines `throws` as shown above. The full rules for effects also describe planned features.
 
-- `throws`: the union of the errors of the steps (see below),
-- `requires`: every requirement of the steps,
-- `mutates` and `invalidates`: those of the first function, on its parameters, and those of every step on module-level values and requirements. A following step receives a temporary value, so it can't mutate its parameter: composing it is an error,
-- `async`: the composition is `async` when one of its steps is.
+- `throws` covers the union of all errors that can escape.
+- `requires` includes every requirement of the steps.
+- `mutates` and `invalidates` include the effects of the first function on its parameters and those of every step on module-level values and requirements. A following step receives a temporary value and cannot mutate its parameter.
+- A composition is `async` when one of its steps is.
 
 A composition is [pure](/functions/defining-functions#pure-functions) when all its steps are.
 
@@ -103,9 +110,9 @@ function four = (x: Integer): Integer => x // 4
 function oneToFour = one then two then three then four
 
 -- Extract ranges from the composition
-function twoToFour = oneToFour[1..]    -- equivalent to (two then three then four)
-function twoToThree = oneToFour[1..3]  -- equivalent to (two then three)
-function oneToThree = oneToFour[..=2]  -- equivalent to (one then two then three)
+function twoToFour = oneToFour[1..]    -- two then three then four
+function twoToThree = oneToFour[1..3]  -- two then three
+function oneToThree = oneToFour[..=2]  -- one then two then three
 
 -- You can also extract a single function from the composition
 function justTwo = oneToFour[1]        -- equivalent to two
@@ -119,14 +126,23 @@ A composition of compositions is flat: `incrementAndDoubleAndSquare`, built from
 
 Slicing only works on a function whose composition chain is known at compile time, like a `function` declared with `then`. Once a composition is stored with a plain function type, only its signature is kept: the chain is erased, and slicing is no longer available.
 
-`then` also composes function values known only at runtime, like parameters: the result is a regular value, without a chain (`let pipeline = parse then validator`).
+`then` also composes function values known only at runtime. The resulting value has a signature but no chain to slice. Each step is saved when the composition is built.
 
 ```fa
--- valid: a composition can be passed as a plain function
-function runAll = (pipeline: (Integer) => Integer) => pipeline(1)
-runAll(oneToFour)
+function increment = (n: Integer) => n + 1
+function apply = (f: (Integer) => Integer): Integer => {
+	let add = f then increment
+	add(4)
+}
+console.log(apply(increment)) -- 6
+```
 
--- error: `pipeline` is a plain `(Integer) => Integer`, it has no composition chain
+A function received as a parameter can be called as a whole. The following attempt to slice it fails with `FN095`.
+
+```fa
+function runAll = (pipeline: (Integer) => Integer) => pipeline(1)
+
+-- Error, the plain function type carries no chain.
 function runFromTwo = (pipeline: (Integer) => Integer) => pipeline[1..](1)
 ```
 
@@ -134,58 +150,54 @@ function runFromTwo = (pipeline: (Integer) => Integer) => pipeline[1..](1)
 
 ### Middlewares
 
-Composition is a natural fit for middlewares, especially when each middleware enriches a context object with new properties. With [generic functions](/types/generics), each middleware keeps the properties added by the previous ones:
+A middleware can enrich a request before handing it to the next function. Here `log` accepts only requests that already have a timestamp. Specialize each [generic function](/types/generics) with the type it will receive.
 
 ```fa
-type Timestamp = { timestamp: Integer }
-type Auth = { auth: String }
-type Logged = { logged: Boolean }
+type Request = { path: String }
+type Timed = { ...Request, timestamp: Integer }
 
--- Each middleware returns its input enriched with new properties
-function addTimestamp = <Context: Request>(request: Context): { ...Context, ...Timestamp } => {
-	{
-		...copy request
-		timestamp = getCurrentTime()
-	}
+function timestamp = <C: Request>(
+	request: C
+): { ...C, timestamp: Integer } => {
+	{ ...request, timestamp = 42 }
 }
 
-function addAuthHeader = <Context: Request>(request: Context): { ...Context, ...Auth } => {
-	{
-		...copy request
-		auth = getAuthToken()
-	}
+function log = <C: Timed>(request: C): C => {
+	console.log("Logging {request.path} at {request.timestamp}")
+	request
 }
 
-function logRequest = <Context: { ...Request, ...Timestamp }>(request: Context): { ...Context, ...Logged } => {
-	console.log("Logging request at {request.timestamp}")
-	{
-		...copy request
-		logged = true
-	}
-}
-
--- Each middleware can rely on the properties added by the previous ones
-function requestMiddleware = addTimestamp then addAuthHeader then logRequest
-
--- The composition is generic, like its first step, and its type is inferred through the whole chain:
--- (Context: Request) => (request: Context) => { ...Context, ...Timestamp, ...Auth, ...Logged }
-
-function processRequest = (request: Request): Response => {
-	let enrichedRequest = requestMiddleware(request)
-	console.log(enrichedRequest.timestamp)
-	console.log(enrichedRequest.auth)
-	console.log(enrichedRequest.logged)
-	handleRequest(enrichedRequest)
-}
+function handle = timestamp<Request> then log<Timed>
+let result = handle({ path = "/users" })
+console.log(result.timestamp) -- 42
 ```
 
-A composition whose first step is generic is generic over the same parameters: at each call, the type parameters of the following steps are inferred along the chain, from the result of the previous step. The type system ensures that the middlewares are composed in the correct order: a middleware requiring a property must come after the middleware that adds it. Putting `logRequest` before `addTimestamp` is a compile error, because its constraint would not be satisfied.
+The compiler currently needs concrete steps. In the planned generic form, a composition whose first step is generic keeps its type parameters. At each call the compiler infers the type arguments of later steps from the previous result. A step requiring a field must follow the step that adds it.
+
+```fa planned
+function handle = timestamp then log
+```
 
 ### Plugins
 
-The same pattern can be used to build plugin systems, where each plugin extends the application:
+A plugin can add a field required by a later plugin. For example, `addRoute` takes the configured application.
 
 ```fa
+type App = { name: String }
+type Configured = { ...App, port: Integer }
+type Routed = { ...Configured, route: String }
+
+function configure = (app: App) => Configured { ...app, port = 8000 }
+function addRoute = (app: Configured) => Routed { ...app, route = "/home" }
+
+function createApp = configure then addRoute
+let app = createApp({ name = "MyApp" })
+console.log(app.port, app.route) -- 8000 /home
+```
+
+The next example combines the planned generic form with ownership and synchronization. Each plugin extends the application it receives.
+
+```fa planned
 type App = { name: String, version: String }
 type Config = { config: AppConfig }
 type Router = { router: AppRouter }
@@ -193,7 +205,9 @@ use { Mutex } = std.concurrency
 type Database = { database: Mutex<DatabaseConnection> }
 
 -- Core application setup
-function setupConfig = <Application: App>(app: Application): { ...Application, ...Config } => {
+function setupConfig = <Application: App>(
+	app: Application
+): { ...Application, ...Config } => {
 	{
 		...copy app
 		config = loadConfiguration()
@@ -201,15 +215,21 @@ function setupConfig = <Application: App>(app: Application): { ...Application, .
 }
 
 -- Database plugin
-function addDatabase = <Application: { ...App, ...Config }>(app: Application): { ...Application, ...Database } => {
+function addDatabase = <Application: { ...App, ...Config }>(
+	app: Application
+): { ...Application, ...Database } => {
 	{
 		...copy app
-		database = Mutex<DatabaseConnection> { value = connectToDatabase(app.config.databaseUrl) }
+		database = Mutex<DatabaseConnection> {
+			value = connectToDatabase(app.config.databaseUrl)
+		}
 	}
 }
 
 -- Router plugin
-function addRouter = <Application: { ...App, ...Config }>(app: Application): { ...Application, ...Router } => {
+function addRouter = <Application: { ...App, ...Config }>(
+	app: Application
+): { ...Application, ...Router } => {
 	{
 		...copy app
 		router = createRouter(app.config.routes)
@@ -224,7 +244,7 @@ let app = createApp(App { name = "MyApp", version = "1.0.0" })
 -- app now has the `config`, `database` and `router` properties
 ```
 
-Plugins can be added, removed or reordered while the whole chain stays type-safe. The explicit source copies preserve independent copyable structure fields; generic copy conditions reject unique fields. A database connection has one lifetime owner behind the shared Mutex, so extending the application copies its handle rather than the connection.
+In this planned form, plugins can be added, removed or reordered as long as each receives the fields it needs. Explicit copies preserve independent structure fields. A unique field prevents copying. The shared `Mutex` owns the connection, so extending the application copies its handle.
 
 ### Data migrations
 
@@ -233,7 +253,7 @@ Composition can describe the successive versions of a data structure:
 ```fa
 type DataV1 = { foo: String }
 type DataV2 = { ...DataV1, bar: String }
-type DataV3 = { ...Omit(DataV2, { bar }), baz: String }
+type DataV3 = { ...DataV1, baz: String }
 
 function migrateToV1 = () => DataV1 { foo = "foo" }
 
@@ -251,6 +271,7 @@ function migrate = migrateToV1 then migrateToV2 then migrateToV3
 
 -- Upgrade a v1 object to the latest version
 function migrateFromV1 = migrate[1..] -- (v1: DataV1) => DataV3
+console.log(migrateFromV1({ foo = "hello" }).baz) -- baz
 ```
 
 ### Data pipelines
@@ -258,9 +279,11 @@ function migrateFromV1 = migrate[1..] -- (v1: DataV1) => DataV3
 Create data processing pipelines by composing transformation functions:
 
 ```fa
-function filterEven = (numbers: Array<Integer>) => numbers.filter((n) => n %% 2 == 0)
+function filterEven = (numbers: Array<Integer>) =>
+	numbers.filter((n) => n %% 2 == 0)
 function multiplyByTwo = (numbers: Array<Integer>) => numbers.map((n) => n * 2)
-function sum = (numbers: Array<Integer>) => numbers.reduce((total, n) => total + n, 0)
+function sum = (numbers: Array<Integer>) =>
+	numbers.reduce((total, n) => total + n, 0)
 
 function processNumbers = filterEven then multiplyByTwo then sum
 
@@ -272,7 +295,8 @@ let result = processNumbers([1, 2, 3, 4, 5, 6]) -- [2, 4, 6] -> [4, 8, 12] -> 24
 Composition works with any function known at compile time, including functions created by a factory or by a [partial application](/functions/defining-functions#function-expressions):
 
 ```fa
-function makeGreeter = (greeting: String) => (name: String) => "{greeting}, {name}!"
+function makeGreeter = (greeting: String) =>
+	(name: String) => "{greeting}, {name}!"
 
 function helloGreeter = makeGreeter("Hello")
 function hiGreeter = makeGreeter("Hi")

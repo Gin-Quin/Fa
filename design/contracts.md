@@ -1,13 +1,13 @@
 # Contracts in Fa
 
-**Single-file contracts · 21 December 2026**
+**Contracts across files and function values · 22 December 2026**
 
 The [language specification](../documentation/functions/contracts.md) defines the rules. The [checker design](checker.md#6-facts-and-contracts) gives the implemented representation and algorithms. This page follows a proof through the [compiler](compiler-architecture.md) and records how later levels extend it.
 
 | Level | Scope |
 | --- | --- |
 | 1 · Implemented | Direct calls, named predicates and their defaults, `where`, `ensures`, optional presence, integer bounds, array and string lengths |
-| 2 · Planned | Module interfaces, generic predicates, methods, function types and adapters |
+| 2 · Implemented | Exported, local and generic predicates, clauses on methods and function types, lambdas, compositions and partial applications |
 | 3 · Planned | Effects, aliasing, mutable paths and their `old` and `new` observations |
 
 ## Decision
@@ -20,7 +20,7 @@ Three choices determine the rest of the design.
 2. Effects say which previous facts can survive a call. A guarantee supplies facts about the resulting state. The rules for invalidating references still have the final word on whether a place exists.
 3. Everything needed to prove a clause belongs in `fa-checker`. Lowering receives the same kinds of decisions it already receives for overflow. Engines gain no contract machinery.
 
-Extract the condition from an `if` and the access from its branch. The [lowered example](../packages/lowering/tests/programs/position.ir) contains one predicate call and a plain load. Moving the definitions across files at level 2 must preserve that result.
+Extract the condition from an `if` and the access from its branch. The [lowered example](../packages/lowering/tests/programs/position.ir) contains one predicate call and a plain load. The [three-file program](../conformance/modules/level-2/predicate/) uses the same proof at the call and in the body.
 
 ## One example through the pipeline
 
@@ -54,6 +54,8 @@ Replace `predicate` with `function` and the last call in `get` fails to check. T
 
 ## What crosses a boundary
 
+Levels 1 and 2 check parameter and result types, `throws`, `where` and `ensures`. The rows for requirements, mutations and invalidations describe later work.
+
 | Part of the contract | Checked at the call | Checked in the body |
 | --- | --- | --- |
 | Parameter types and `where` | Supply compatible values and establish each fact | Start with those types and facts |
@@ -62,7 +64,15 @@ Replace `predicate` with `function` and the last call in `get` fails to check. T
 | `throws` | Handle or propagate errors | Account for escaping errors |
 | Result type and `ensures` | Learn them on **success** | Prove them on every successful exit |
 
-Three mechanisms already fit this model. A ranged result is a guarantee about one value. A guard on an optional is a local fact about its tag. A precise write effect promises that unrelated locations are untouched. They need a shared notion of place, control flow and dependency. They can keep their specialized representations.
+A ranged result supplies a guarantee about one value. A guard on an optional establishes a local fact about its tag. At level 2, a method can require a bound on an ordinary [argument](../conformance/level-2/methods/receiver.fa). Clauses can observe `length` on an array or string and `size` on a set or map. The checker still rejects a field path such as `self.n` in a clause.
+
+[Functions in other files](../conformance/modules/level-2/contract/) share the checked signatures of one program. A predicate call in a clause resolves in the declaration's scope, including a [namespace](../conformance/modules/level-2/namespaced-contract/). A [generic predicate](../conformance/modules/level-2/generic-predicate/) uses its selected type arguments. The condition refers to the slots of the signature, so substituting the caller's observations works across parameter renamings.
+
+**Function values.** The checker [tests a conversion](../packages/checker/src/functions/values.rs) in a fresh body. Start with the target parameter types and preconditions. Check a call to the source with those arguments, then prove the target guarantees from the result and the facts that hold on success. A [narrower parameter type](../conformance/level-2/function-adapters.fa) can supply a missing proof. The checker can change the visible clauses alone without adding a call. A change of parameter, result or error types can require a generated adapter.
+
+- A [stored function](../conformance/level-2/stored-contract.fa) uses its visible contract. A lambda checked against that type starts with its preconditions and proves its guarantees. A predicate stored as a Boolean function loses the refinement of its definition.
+- A [composition](../conformance/level-2/composition.fa) assumes the first preconditions and checks each subsequent call using the previous result. Only final guarantees independent of the intermediate argument survive. Slicing checks the selected steps again.
+- A [partial application](../conformance/level-2/partial-application.fa) substitutes bound literals, proves clauses on bound inputs and renumbers the remaining parameters. It drops a guarantee that needs a hidden capture and rejects an outstanding precondition that needs one.
 
 The distinction between an obligation and a check is deliberate.
 
@@ -79,7 +89,7 @@ An explicit `assert` remains executable in all builds. Reaching the statement af
 
 ### Identity comes before logic
 
-Level 1 tracks local values, [field paths and tuple positions](checker.md#518-types-and-objects), lengths and union alternatives within a body. The table also describes later work on references, effects and suspension.
+Local flow tracks [field paths and tuple positions](checker.md#518-types-and-objects), lengths and union alternatives within a body. The table also gives the intended rules for references, effects and suspension.
 
 Use the [reference checker's paths and alias rules](../documentation/advanced/reference-checking.md#places-and-paths). A path identifies storage. A fact is about an observation of that storage at a particular point. For instance, the presence of `order.lines`, its length and its first element can change independently.
 
@@ -97,7 +107,7 @@ Compute the affected observations once, including implied effects. For example, 
 
 A local `let` saving a condition in the contract language records the dependencies of its test, whether written inline or as a predicate. Drop its connection on the first possible change to any of them, including through a callback. Reaching the old numeric length again does not restore an expired connection. The reference checker also never revalidates an old alias on the strength of a new equality.
 
-The body of a borrowing closure starts with facts stable across **all** possible invocations. For instance, a local function reading `items[i]` cannot use `i = 0` from its declaration if the caller might assign `i = 100` before invoking it. Join the possible entry states as for a loop, including earlier callbacks, effects before consumption of a lazy iterator and earlier invocations. An escaping closure has its own immutable snapshots.
+A [nonescaping function](../conformance/level-2/borrowed-callbacks.fa) can read a changed local at the call. For instance, a function reading `items[i]` cannot assume `i = 0` from the declaration if the caller might assign `i = 100` before invoking it. An [escaping closure](../conformance/level-2/closures.fa) has its own immutable snapshots. With future write effects, a borrowing closure will need facts stable across all invocations, including earlier callbacks and writes before a lazy iterator runs.
 
 ### A small proof procedure
 
@@ -116,9 +126,11 @@ Join a loop's entry with all back edges including `continue`. Reuse one identity
 
 The graph describes mathematical offsets in erased clauses. Executable offsets, including those in predicates, must be proved exact before they can supply a mathematical relation. In particular, keep the interval used to decide whether to emit an overflow stop separate from the facts safe to publish. For `n: Integer<min = 0>`, a body returning `n + 1` cannot guarantee `result >= 1` from the interval after a development stop. The largest input wraps on an unchecked native build. Adding `where n < Integer.maxValue` makes the proof valid. The same restriction applies to removing an index check.
 
-The closed graph defines the answer. Store sparse edges per body, query requested pairs on demand and avoid materializing a dense closure for the package. At a join even a derived bound counts. Differential tests against a dense implementation on small graphs should cover joins, projections and widening. Measure the worst case on a single large body against the rebuild's memory target before committing to a storage layout.
+The closed graph defines the intended answer. The checker [stores sparse edges](checker.md#69-storage-and-cost) per body and searches on demand. A copy with an exact offset can reuse the same value identity. Joins can lose an unstated relation. For example, two locals both assigned `1` on one branch and `2` on the other retain the interval but can lose their equality. The storage measurements and this difference from the full rule are recorded in the checker design.
 
 ### A call in evaluation order
+
+At level 2 the checker binds arguments, proves preconditions and learns guarantees on success. The full sequence below includes effects and observations needed at level 3.
 
 1. Evaluate receiver, arguments and defaults in Fa order. Record evaluated values and borrowed places. For a loaded scalar, a later argument writing its source cannot change what was passed. For a borrower, respect the lifetime and read rules of [evaluated operands](../documentation/advanced/reference-checking.md#evaluated-before-used-after).
 2. At body entry, use the final binding, check preconditions and resolve effect paths. Record the entry observations mentioned by `old`. If binding fails, only effects already incurred apply. There is no body exit.
@@ -158,13 +170,11 @@ Requiring both `old` and `new` on changeable observations makes a review mechani
 | [Checked program](../packages/checker/src/checked.rs) | Record what operations need a check, following `Overflow`. Keep calls to executable predicates as ordinary Boolean calls. Erase specification-only expressions. |
 | [Lowering](lowering.md), IR and engines | Lower checked operations once in source order. No predicate expansion at runtime, contract instruction, snapshot, additional argument or new engine dependency. |
 
-For a package interface, serialize typed conditions over parameter positions, visible fields, entry and exit observations and the result. Include the definitions of predicates referenced by that interface, transitively. A predicate edit can change the meaning of unchanged clause text. Key later incremental checks on this interface, target and arithmetic policy. A failed implementation cannot supply a usable package. Discard local states after checking a body. Share predicate definitions by identity with parameter substitutions to avoid expanding a tree of repeated calls.
-
-Call through the visible contract. A stored function cannot ask for more or promise less than its type. Check it as a [wrapper](../documentation/functions/contracts.md#passing-functions) using the same learn and prove operations as for a lambda. A parameter type can establish a precondition. A narrower write effect can prove that a field stays unchanged. For `first then second`, check the second call using the first result and its guarantees. A higher-order adapter that cannot express its obligations must fail at construction. No obligation may disappear into an implicit callback, generic instance or foreign boundary.
+A separate package interface will need typed conditions over parameter positions, visible fields, entry and exit observations and the result. Include the definitions of predicates referenced by that interface, transitively. A predicate edit can change the meaning of unchanged clause text. Key later incremental checks on this interface, target and arithmetic policy.
 
 ## Integration and acceptance
 
-The [level 1 tests](tasks/Implement%20language%20level%201.md) cover the single-file examples. Extend the same flow operations to field paths in signatures and writes through references. The ownership pass in the level 3 IR still decides moves, copies and destruction. Any exit effect needed for a source proof must be covered before lowering. An unknown effect costs the affected fact.
+The [level 1 tests](tasks/Implement%20language%20level%201.md) cover the single-file examples. Level 2 adds [multi-file programs](../conformance/modules/level-2/) and [checker refusals](../packages/checker/tests/cases/function_values/contracts.fa). Level 3 needs ownership and write effects before it can prove changes through references.
 
 | Earliest dependency | Acceptance test |
 | --- | --- |
@@ -176,9 +186,9 @@ The [level 1 tests](tasks/Implement%20language%20level%201.md) cover the single-
 | Level 3, effects, references, `old` and `new` | `takeOne` exports the new count. Test a sibling write, an alias, an invalidated reference, an error after a write and an ineligible `old`. |
 | Later levels | Suspension and callbacks discard unstable dependencies. Validate data at foreign boundaries before exporting a guarantee. |
 
-Start with parser and formatter fixtures, [checker cases](../packages/checker/tests/cases/), then [lowering goldens](../packages/lowering/tests/programs/) and [conformance programs](../conformance/README.md) on every active engine. Refuse later-level constructs with `E-LEVEL-1` until their complete behavior lands.
+The [checker cases](../packages/checker/tests/cases/contracts/) check diagnostic codes, [lowering examples](../packages/lowering/tests/programs/) show which operations remain and [conformance programs](../conformance/README.md) run on every active engine.
 
-Check the checker's decisions independently. The [interpreter already checks arithmetic promises](journal.md). Have it report an invalid IR execution on an out-of-range plain load, even when the generated program has no check. In conformance cases, write executable assertions for the intended postconditions, keeping the input values needed by the test. This tests examples of the promises without making the interpreter a second evaluator of clause syntax. Include failed defaults, a second callback invocation, different overflow modes and a foreign entry point lacking a Fa caller.
+The interpreter checks arithmetic promises and the bounds of plain indexed loads. A broken promise is an internal error. Executable assertions in conformance programs can check examples of postconditions without making the interpreter evaluate clause syntax.
 
 For the [missing upper bound case](../packages/checker/tests/program.rs), replace the guard in `get` with `if index < 0 { return none }`. The checked lower bound alone cannot prove the predicate. The checker points to `read(values, index)` and issues `E-CONTRACT-1`.
 

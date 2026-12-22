@@ -55,6 +55,25 @@ impl Validator<'_, '_> {
 				}
 				Type::Void
 			}
+			Callee::Indirect(local) => {
+				let value_type = self.place(&local.into(), false);
+				let Some(Type::Function(signature)) = value_type else {
+					if value_type.is_some() {
+						self.report(Rule::KnownCallee, "an indirect call requires a function");
+					}
+					self.check_operands(&call.arguments);
+					return None;
+				};
+				self.arguments(
+					&call.arguments,
+					signature.parameters.iter().map(|ty| ("parameter", ty)),
+					Rule::CallArguments,
+				);
+				if let Some(errors) = &signature.errors {
+					self.failure(errors, None);
+				}
+				signature.result
+			}
 			Callee::Function(identifier) => {
 				let Some(function) = self.program.functions.get(identifier.index()) else {
 					self.report(
@@ -240,6 +259,33 @@ impl Validator<'_, '_> {
 		}
 	}
 
+	fn closure(&mut self, id: FunctionId, captures: &[Operand]) -> Option<Type> {
+		let Some(function) = self.program.functions.get(id.index()) else {
+			self.report(Rule::KnownCallee, format!("missing function {}", id.0));
+			self.check_operands(captures);
+			return None;
+		};
+		let parameters = function.locals.get(..function.parameter_count)?;
+		self.arguments(
+			captures,
+			parameters
+				.iter()
+				.take(captures.len())
+				.map(|local| (local.name.as_str(), &local.value_type)),
+			Rule::CallArguments,
+		);
+		let parameters = parameters
+			.get(captures.len()..)?
+			.iter()
+			.map(|local| local.value_type.clone())
+			.collect();
+		Some(Type::Function(Box::new(FunctionType {
+			parameters,
+			result: function.result.clone(),
+			errors: function.errors.clone(),
+		})))
+	}
+
 	pub(super) fn value(&mut self, value: &Value, target: Option<Type>) {
 		let result = match value {
 			Value::Is(operand, member) => {
@@ -273,6 +319,7 @@ impl Validator<'_, '_> {
 				}
 				return;
 			}
+			Value::Closure(id, captures) => self.closure(*id, captures),
 			Value::Use(operand) => {
 				let given = self.operand(operand);
 				if let Some(given) = given.as_ref().filter(|given| !given.has_values()) {

@@ -83,6 +83,13 @@ impl Function {
 		&self.locals[local.index()]
 	}
 
+	pub fn signature(&self, local: LocalId) -> &FunctionType {
+		let Type::Function(signature) = &self.local(local).value_type else {
+			unreachable!("validated indirect call")
+		};
+		signature
+	}
+
 	pub fn parameters(&self) -> &[Local] {
 		&self.locals[..self.parameter_count]
 	}
@@ -194,6 +201,14 @@ impl Tagged {
 	}
 }
 
+/// The signature after the captured parameters have been bound.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FunctionType {
+	pub parameters: Vec<Type>,
+	pub result: Type,
+	pub errors: Option<Type>,
+}
+
 /// A type is a tree: it prints without its program, and two types are equal when they are
 /// written alike.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -217,6 +232,7 @@ pub enum Type {
 	Set(Box<Type>),
 	/// A map item is a pair of its key and its value.
 	Map(Box<Type>),
+	Function(Box<FunctionType>),
 	Tagged(Tagged),
 	/// The type whose only value is `none`.
 	None,
@@ -238,6 +254,7 @@ pub enum Kind<'a> {
 	String,
 	Bytes,
 	Tuple,
+	Function,
 	Object,
 	Tagged(&'a str),
 	None,
@@ -316,6 +333,7 @@ impl Type {
 			Type::String => Kind::String,
 			Type::Bytes => Kind::Bytes,
 			Type::Array(_) | Type::Map(_) | Type::Set(_) => Kind::Tuple,
+			Type::Function(_) => Kind::Function,
 			Type::Record(fields) if is_tuple(field_names(fields)) => Kind::Tuple,
 			Type::Record(_) => Kind::Object,
 			Type::Tagged(member) => Kind::Tagged(&member.tag),
@@ -568,7 +586,7 @@ impl Type {
 	/// A record comparison follows one direction through all of its fields.
 	pub fn accepts_for_equality(&self, other: &Type) -> bool {
 		self.compare_alternatives(other, |left, right| {
-			left.compatible(right, Type::accepts_for_equality)
+			!matches!(left, Type::Function(_)) && left.compatible(right, Type::accepts_for_equality)
 		})
 	}
 
@@ -866,6 +884,8 @@ impl Float64 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
 	Use(Operand),
+	/// Bind a prefix of the function parameters once, in order.
+	Closure(FunctionId, Vec<Operand>),
 	Is(Operand, Type),
 	Record(Vec<Operand>),
 	Array(Vec<Operand>),
@@ -1082,7 +1102,19 @@ pub struct Call {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Callee {
 	Function(FunctionId),
+	Indirect(LocalId),
 	Builtin(Builtin),
+}
+
+impl Callee {
+	/// The result of a direct or indirect user call in a validated program.
+	pub fn result<'a>(self, program: &'a Program, caller: &'a Function) -> &'a Type {
+		match self {
+			Callee::Function(id) => &program.function(id).result,
+			Callee::Indirect(local) => &caller.signature(local).result,
+			Callee::Builtin(_) => unreachable!("user call"),
+		}
+	}
 }
 
 /// The functions every engine provides. The list is closed: an engine matches on it.

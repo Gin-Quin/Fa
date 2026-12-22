@@ -1,0 +1,23 @@
+-- prints: 15
+file "main.fa"
+entry main
+
+function main(): Void {
+	local base: Int53 = 7
+	local add: Function<(Int53): Int53> = closure plus(base)
+	base = 1
+	local twice: Function<(Function<(Int53): Int53>, Int53): Int53> = closure applyTwice()
+	local result: Int53 = call @twice(add, base)
+	call console.log(result)
+}
+
+function applyTwice(operation: Function<(Int53): Int53>, value: Int53): Int53 {
+	local first: Int53 = call @operation(value)
+	local second: Int53 = call @operation(first)
+	return second
+}
+
+function plus(left: Int53, right: Int53): Int53 {
+	local result: Int53 = add(left, right) or stop "Integer" at 1:1
+	return result
+}

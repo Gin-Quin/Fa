@@ -125,7 +125,7 @@ pub enum Expression {
 	},
 	/// Convert fields in a returned aggregate after evaluating the call once.
 	ProjectCall {
-		function: FunctionId,
+		callee: fa_ir::Callee,
 		target: Type,
 		value: Box<Expression>,
 	},
@@ -188,6 +188,8 @@ pub enum Operator {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Callee {
 	Function(FunctionId),
+	Indirect(LocalId),
+	Bind(FunctionId),
 	Builtin(Builtin),
 	Transform(fa_ir::StringOperation),
 	Helper {
@@ -601,6 +603,13 @@ impl Expression {
 
 	/// Every local the expression reads, each time it appears.
 	pub fn reads(&self, found: &mut Vec<LocalId>) {
+		if let Expression::Call {
+			callee: Callee::Indirect(local),
+			..
+		} = self
+		{
+			found.push(*local);
+		}
 		if let Expression::Place(place)
 		| Expression::Slice { place, .. }
 		| Expression::Iterate { place, .. }
@@ -650,7 +659,8 @@ impl Expression {
 	pub fn is_seen_call(&self) -> bool {
 		match self {
 			Expression::Call { callee, .. } => match callee {
-				Callee::String
+				Callee::Bind(_)
+				| Callee::String
 				| Callee::Number
 				| Callee::BigInt
 				| Callee::AsIntN

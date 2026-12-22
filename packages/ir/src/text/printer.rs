@@ -6,6 +6,20 @@ use crate::*;
 impl Display for Type {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		match self {
+			Type::Function(signature) => {
+				output.write_str("Function<(")?;
+				for (position, parameter) in signature.parameters.iter().enumerate() {
+					if position > 0 {
+						output.write_str(", ")?;
+					}
+					write!(output, "{parameter}")?;
+				}
+				write!(output, "): {}", signature.result)?;
+				if let Some(errors) = &signature.errors {
+					write!(output, " throws {errors}")?;
+				}
+				output.write_str(">")
+			}
 			Type::Array(item) => write!(output, "Array<{item}>"),
 			Type::Set(item) => write!(output, "Set<{item}>"),
 			Type::Map(item) => match item.fields() {
@@ -348,6 +362,7 @@ impl Printer<'_> {
 	fn call(&self, call: &Call) -> String {
 		let name = match call.callee {
 			Callee::Function(identifier) => self.program.function_name(identifier),
+			Callee::Indirect(local) => format!("@{}", self.name(local)),
 			Callee::Builtin(builtin) => builtin.to_string(),
 		};
 		format!("call {name}({})", self.arguments(&call.arguments))
@@ -364,6 +379,11 @@ impl Printer<'_> {
 	fn value(&self, value: &Value) -> String {
 		match value {
 			Value::Use(operand) => self.operand(operand),
+			Value::Closure(id, captures) => format!(
+				"closure {}({})",
+				self.program.function_name(*id),
+				self.arguments(captures)
+			),
 			Value::Is(operand, member) => format!("is({}, {member})", self.operand(operand)),
 			Value::Tag(tag, Some(data)) => format!("tag({tag}, {})", self.operand(data)),
 			Value::Tag(tag, None) => format!("tag({tag})"),

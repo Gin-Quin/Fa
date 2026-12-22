@@ -229,6 +229,7 @@ enum Datum<'run> {
 	/// The UTF-16 code units of a string, which may hold a lone surrogate.
 	Text(Rc<Metered<'run, Vec<u16>>>),
 	Record(&'run Type, Rc<Metered<'run, Vec<Datum<'run>>>>),
+	Closure(fa_ir::FunctionId, Rc<Metered<'run, Vec<Datum<'run>>>>),
 	None,
 }
 
@@ -540,6 +541,7 @@ impl Datum<'_> {
 			Self::Boolean(_) => Kind::Boolean,
 			Self::Text(_) => Kind::String,
 			Self::Record(shape, _) => shape.kind().expect("record kind"),
+			Self::Closure(..) => Kind::Function,
 			Self::None => Kind::None,
 		}
 	}
@@ -575,6 +577,7 @@ impl Datum<'_> {
 			Self::Boolean(boolean) => write!(output, "{boolean}"),
 			Self::Text(text) => output.write_units(&text.value),
 			Self::Record(..) => value.show(output),
+			Self::Closure(..) => output.write_str("<function>"),
 			Self::None => output.write_str("none"),
 		}
 	}
@@ -797,7 +800,8 @@ impl<'run> Frame<'run, '_> {
 			(Datum::Float(number, _), Some(Type::Float64)) => {
 				return Ok(Datum::Float(*number, FloatFormat::Double));
 			}
-			(Datum::Big(_), Some(Type::BigInt))
+			(Datum::Closure(..), Some(Type::Function(_)))
+			| (Datum::Big(_), Some(Type::BigInt))
 			| (Datum::Boolean(_), Some(Type::Boolean))
 			| (Datum::Text(_), Some(Type::String))
 			| (Datum::None, Some(Type::None)) => (),
@@ -1042,6 +1046,14 @@ impl<'run> Frame<'run, '_> {
 		shape: &'run Type,
 		values: impl ExactSizeIterator<Item = Result<Datum<'run>, i32>>,
 	) -> Result<Datum<'run>, i32> {
+		Ok(Datum::Record(shape, self.stored(Some(shape), values)?))
+	}
+
+	fn stored(
+		&self,
+		shape: Option<&Type>,
+		values: impl ExactSizeIterator<Item = Result<Datum<'run>, i32>>,
+	) -> Result<Rc<Metered<'run, Vec<Datum<'run>>>>, i32> {
 		let bytes = values
 			.len()
 			.checked_mul(size_of::<Datum>())
@@ -1049,7 +1061,7 @@ impl<'run> Frame<'run, '_> {
 		let mut fields = self.run.hold(bytes, || Vec::with_capacity(values.len()))?;
 		for value in values {
 			let value = value?;
-			if shape.key().is_some()
+			if let Some(shape) = shape.filter(|ty| ty.key().is_some())
 				&& let Some(index) = value.key(shape).key_index(shape, &fields.value)
 			{
 				if matches!(shape, Type::Map(_)) {
@@ -1059,7 +1071,7 @@ impl<'run> Frame<'run, '_> {
 				fields.value.push(value);
 			}
 		}
-		Ok(Datum::Record(shape, Rc::new(fields)))
+		Ok(Rc::new(fields))
 	}
 
 	fn read_as(&self, operand: &Operand, target: &'run Type) -> Result<Datum<'run>, i32> {
@@ -1082,10 +1094,22 @@ impl<'run> Frame<'run, '_> {
 		if let Some(change) = call.array_change() {
 			return self.change_array(change);
 		}
-		let arguments = (call.arguments.iter())
-			.map(|operand| self.read(operand).map(Some))
-			.collect::<Result<Vec<_>, _>>()?;
-		match call.callee {
+		let mut arguments = Vec::new();
+		let callee = match call.callee {
+			Callee::Indirect(local) => {
+				let Some(Datum::Closure(function, captures)) = &self.locals[local.index()] else {
+					unreachable!("validated indirect call")
+				};
+				arguments.extend(captures.value.iter().cloned().map(Some));
+				Callee::Function(*function)
+			}
+			other => other,
+		};
+		for argument in &call.arguments {
+			arguments.push(Some(self.read(argument)?));
+		}
+		match callee {
+			Callee::Indirect(_) => unreachable!("resolved indirect call"),
 			Callee::Function(identifier) => {
 				let function = self.program.function(identifier);
 				let mut frame = Frame {
@@ -1214,6 +1238,14 @@ impl<'run> Frame<'run, '_> {
 				Boolean(Some(self.read(operand)?.kind()) == member.kind())
 			}
 			Value::Use(operand) => self.read_as(operand, target)?,
+			Value::Closure(id, captures) => {
+				let parameters = self.program.function(*id).parameters();
+				let captured = captures
+					.iter()
+					.zip(parameters)
+					.map(|(operand, parameter)| self.read_as(operand, &parameter.value_type));
+				Closure(*id, self.stored(Option::None, captured)?)
+			}
 			Value::Slice(operands) => self.slice(target, operands)?,
 			Value::Transform(operation, operands) => {
 				self.transform(target, *operation, operands)?

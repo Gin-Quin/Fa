@@ -288,6 +288,32 @@ impl<'text> Parser<'text> {
 				self.require(")")?;
 				Ok(Type::Record(fields))
 			}
+			"Function" => {
+				self.require("<")?;
+				self.require("(")?;
+				let mut parameters = Vec::new();
+				if !self.consume(")") {
+					loop {
+						parameters.push(self.value_type()?);
+						if !self.consume(",") {
+							break;
+						}
+					}
+					self.require(")")?;
+				}
+				self.require(":")?;
+				let result = self.value_type()?;
+				let errors = self
+					.consume("throws")
+					.then(|| self.value_type())
+					.transpose()?;
+				self.require(">")?;
+				Ok(Type::Function(Box::new(FunctionType {
+					parameters,
+					result,
+					errors,
+				})))
+			}
 			"Array" | "Set" | "Map" => {
 				self.require("<")?;
 				let item = self.value_type()?;
@@ -651,10 +677,19 @@ impl<'text> Parser<'text> {
 	}
 
 	fn call(&mut self) -> Parsed<Call> {
-		let name = self.take();
-		let callee = match Builtin::named(name.text) {
-			Some(builtin) => Callee::Builtin(builtin),
-			None => Callee::Function(self.function_reference(name, "callee")?),
+		let callee = if self.consume("@") {
+			let name = self.name()?;
+			let (local, _) = self
+				.locals
+				.get(name.text)
+				.ok_or_else(|| name.error(format!("unknown local {:?}", name.text)))?;
+			Callee::Indirect(*local)
+		} else {
+			let name = self.take();
+			match Builtin::named(name.text) {
+				Some(builtin) => Callee::Builtin(builtin),
+				None => Callee::Function(self.function_reference(name, "callee")?),
+			}
 		};
 		let arguments = self.arguments()?;
 		self.reject_stop("a call")?;
@@ -674,7 +709,13 @@ impl<'text> Parser<'text> {
 		if self.second() == "(" {
 			return self.operation();
 		}
-		if self.tokens.get(2).is_some_and(|token| token.text == "(") && self.consume("call") {
+		let arguments = self.tokens.get(2).is_some_and(|token| token.text == "(");
+		if arguments && self.consume("closure") {
+			let name = self.function_name()?;
+			let function = self.function_reference(name, "function")?;
+			return Ok(Value::Closure(function, self.arguments()?));
+		}
+		if (arguments || self.second() == "@") && self.consume("call") {
 			return Ok(Value::Call(self.call()?));
 		}
 		let operand = self.operand()?;

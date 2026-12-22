@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local closure: Function<(): Void> = closure write(42)
+}
+
+function write(value: Boolean): Void {
+	call console.log(value)
+}

@@ -499,13 +499,13 @@ impl<'program> Printer<'program> {
 			Expression::TagIdentifier(name) => (self.names.tag(name).to_string(), PRIMARY),
 			Expression::Copy { place, target } => self.copy(place, target),
 			Expression::ProjectCall {
-				function,
+				callee,
 				target,
 				value,
 			} => {
 				let argument = self.expression(value, CONDITIONAL);
 				let parameter = self.parameter("result");
-				let source = &self.program.function(*function).result;
+				let source = callee.result(self.program, self.program.function(self.function));
 				self.callbacks.push(vec![(parameter.clone(), source)]);
 				let (converted, _) = self.copy(&crate::tree::ITEM.into(), target);
 				self.callbacks.pop();
@@ -668,6 +668,22 @@ impl<'program> Printer<'program> {
 	fn call(&mut self, callee: Callee, arguments: &[Expression]) -> String {
 		let callee = match callee {
 			Callee::Function(function) => self.names.function(function),
+			Callee::Indirect(local) => self.names.local(self.function, local),
+			Callee::Bind(function) => {
+				let name = self.names.function(function);
+				if arguments.is_empty() {
+					return name.to_owned();
+				}
+				let mut captures = vec!["undefined".to_owned()];
+				for argument in arguments {
+					captures.push(self.expression(argument, CONDITIONAL));
+				}
+				return format!(
+					"{}.bind({})",
+					self.names.function(function),
+					captures.join(", ")
+				);
+			}
 			Callee::Transform(operation) => return self.transform(operation, arguments),
 			Callee::Builtin(Builtin::ConsoleLog) => "console.log",
 			Callee::Builtin(Builtin::ConsoleError) => "console.error",

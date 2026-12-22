@@ -24,6 +24,7 @@ pub enum Rule {
 	ValidTag,
 	ValidRecord,
 	ValidArray,
+	ValidFunction,
 	ValidPath,
 	ReadOnlyParameterFields,
 	DeclaredInOrder,
@@ -259,6 +260,18 @@ impl<'program> Validator<'program, '_> {
 			if let Some(data) = member.data() {
 				self.written_type(data);
 			}
+		}
+		if let Type::Function(signature) = value_type {
+			for input in signature.parameters.iter().chain(&signature.errors) {
+				if !input.has_values() {
+					self.report(
+						Rule::ValidFunction,
+						format!("invalid parameter or error type {input}"),
+					);
+				}
+				self.written_type(input);
+			}
+			self.written_type(&signature.result);
 		}
 		if let Type::Map(item) = value_type
 			&& !matches!(item.as_ref(), Type::Record(fields) if fields.len() == 2 && is_tuple(field_names(fields)))

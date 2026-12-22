@@ -377,6 +377,27 @@ impl<'program> Translator<'program> {
 				)
 			}
 			Value::Use(operand) => self.store(receiver, target, operand),
+			Value::Closure(id, captures) => {
+				self.calls.push(id.index());
+				let parameters = self.program.function(*id).parameters();
+				let arguments = captures
+					.iter()
+					.zip(parameters)
+					.map(|(operand, parameter)| {
+						let ty = &parameter.value_type;
+						let value = self.argument(operand, ty);
+						if ty.records().next().is_some() {
+							tree::copied(value, ty)
+						} else {
+							value
+						}
+					})
+					.collect();
+				Expression::Call {
+					callee: tree::Callee::Bind(*id),
+					arguments,
+				}
+			}
 			Value::Array(_) | Value::Record(_) | Value::Tag(..) => {
 				let (record, arguments) = value.constructor(target).expect("validated constructor");
 				let fields = record
@@ -414,11 +435,11 @@ impl<'program> Translator<'program> {
 			Value::Call(call) => {
 				let value = self.call(call);
 				match call.callee {
-					Callee::Function(id) => {
-						let result = &self.program.function(id).result;
+					Callee::Function(_) | Callee::Indirect(_) => {
+						let result = call.callee.result(self.program, self.function);
 						if converts_fields(result, target) {
 							return Expression::ProjectCall {
-								function: id,
+								callee: call.callee,
 								target: target.clone(),
 								value: Box::new(value),
 							};
@@ -1114,6 +1135,16 @@ impl<'program> Translator<'program> {
 		}
 		let operands = &call.arguments;
 		let (callee, arguments) = match call.callee {
+			Callee::Indirect(local) => {
+				self.may_exceed_limit = true;
+				let parameters = &self.function.signature(local).parameters;
+				let arguments = operands
+					.iter()
+					.zip(parameters)
+					.map(|(operand, parameter)| self.argument(operand, parameter))
+					.collect();
+				(tree::Callee::Indirect(local), arguments)
+			}
 			Callee::Function(function) => {
 				self.calls.push(function.index());
 				let arguments = operands
@@ -1607,6 +1638,7 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 		Kind::Number => type_of("number"),
 		Kind::Wide => type_of("bigint"),
 		Kind::String => type_of("string"),
+		Kind::Function => type_of("function"),
 		Kind::Boolean => type_of("boolean"),
 		Kind::None => test_none(place, Operator::Equal),
 		Kind::Bytes => bytes(),
@@ -1699,7 +1731,8 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 	};
 	let plain = *value_type == Type::None
 		|| value_type.alternatives().iter().any(|member| match member {
-			Type::Fields(_)
+			Type::Function(_)
+			| Type::Fields(_)
 			| Type::Enumeration(_)
 			| Type::Float32
 			| Type::Percentage
@@ -1723,6 +1756,7 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 	};
 	for number in value_type.alternatives() {
 		match number {
+			Type::Function(_) => branch(Kind::Function, Expression::String("<function>".into())),
 			flags @ Type::Fields(paths) => branch(
 				flags.kind().unwrap(),
 				helper_call(

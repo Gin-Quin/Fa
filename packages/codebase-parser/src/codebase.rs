@@ -550,6 +550,20 @@ impl Codebase {
 	/// mention, transitively (a folder mentioned: all its files). A large
 	/// folder, or one holding other projects, is not read whole.
 	pub fn scan_standalone_reached(file: &Path) -> io::Result<(Codebase, usize)> {
+		Self::scan_standalone_with(file, |text| {
+			text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+				.filter(|word| !word.is_empty())
+				.map(str::to_owned)
+				.collect()
+		})
+	}
+
+	/// A caller that has a parser can exclude comments, strings and field
+	/// names from the set of names that can reach a neighbouring file.
+	pub fn scan_standalone_with(
+		file: &Path,
+		mentions: impl Fn(&str) -> std::collections::HashSet<String>,
+	) -> io::Result<(Codebase, usize)> {
 		let directory = match file.parent() {
 			Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
 			_ => PathBuf::from("."),
@@ -561,29 +575,13 @@ impl Codebase {
 		// the entries of the folder by the name a file mentions them with
 		// (`api.foreign.fa`: `api`), not yet reached
 		let mut entries: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
-		for entry in fs::read_dir(&directory)?.filter_map(Result::ok) {
-			let name = entry.file_name().to_string_lossy().to_string();
-			let Ok(kind) = entry.file_type() else {
-				continue;
-			};
-			if name.starts_with('.') || name == file_name {
-				continue;
-			}
-			let folder = kind.is_dir() && !SKIPPED_FOLDERS.contains(&name.as_str());
-			if folder || (kind.is_file() && name.ends_with(".fa")) {
-				let key = name.split('.').next().unwrap_or_default().to_string();
-				entries.entry(key).or_default().push((name, folder));
-			}
-		}
+		standalone_entries(&directory, "", &file_name, &mut entries)?;
 		let mut paths = vec![file_name.clone()];
 		let mut next = 0;
 		while next < paths.len() && !entries.is_empty() && paths.len() < STANDALONE_LIMIT {
 			let text = fs::read_to_string(directory.join(&paths[next])).unwrap_or_default();
 			next += 1;
-			let words: std::collections::HashSet<&str> = text
-				.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-				.filter(|word| !word.is_empty())
-				.collect();
+			let words = mentions(&text);
 			let reached: Vec<String> = entries
 				.keys()
 				.filter(|key| words.contains(key.as_str()))
@@ -592,12 +590,15 @@ impl Codebase {
 			for key in reached {
 				for (name, folder) in entries.remove(&key).unwrap_or_default() {
 					if folder {
+						let first = paths.len();
 						let _ = collect_fa_files(
 							&directory.join(&name),
 							&name,
 							&mut paths,
 							STANDALONE_LIMIT,
 						);
+						let names = paths.split_off(first);
+						paths.extend(names.into_iter().filter(|name| !name.ends_with(".test.fa")));
 					} else {
 						paths.push(name);
 					}
@@ -725,6 +726,41 @@ fn suggest_identifier(name: &str) -> String {
 		out.insert(0, '_');
 	}
 	out
+}
+
+/// Merge groups without visiting the contents of ordinary namespaces
+/// until a file uses their name.
+fn standalone_entries(
+	directory: &Path,
+	prefix: &str,
+	entry_file: &str,
+	entries: &mut BTreeMap<String, Vec<(String, bool)>>,
+) -> io::Result<()> {
+	for entry in fs::read_dir(directory)? {
+		let entry = entry?;
+		let name = entry.file_name().to_string_lossy().into_owned();
+		let path = format!("{prefix}{name}");
+		if name.starts_with('.') || path == entry_file {
+			continue;
+		}
+		let kind = entry.file_type()?;
+		if kind.is_dir() {
+			if is_group(&name) {
+				standalone_entries(&entry.path(), &format!("{path}/"), entry_file, entries)?;
+			} else if !SKIPPED_FOLDERS.contains(&name.as_str()) {
+				entries.entry(name).or_default().push((path, true));
+			}
+		} else if kind.is_file()
+			&& let Some((kind, key)) = classify(&name)
+			&& kind != FileKind::Test
+		{
+			entries
+				.entry(key.to_owned())
+				.or_default()
+				.push((path, false));
+		}
+	}
+	Ok(())
 }
 
 /// Collects the relative paths of the `.fa` files under a folder (skipping

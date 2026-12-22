@@ -941,3 +941,26 @@ fn a_runtime_stop_names_the_file_that_contains_the_operation() {
 		);
 	}
 }
+
+#[test]
+fn standalone_names_include_groups_and_ignore_unrelated_files() {
+	let folder = folder(
+		"standalone-groups",
+		&[
+			("main.fa", "console.log(greet(), \"unused\") -- broken\n"),
+			(
+				"(helpers)/(nested)/greet.fa",
+				"export function = (): String => message\n",
+			),
+			("(helpers)/message.fa", "export = \"Hello\"\n"),
+			("unused.fa", "not valid\n"),
+			("broken.fa", "invalid\n"),
+			("greet.test.fa", "invalid\n"),
+			("log.fa", "invalid\n"),
+		],
+	);
+	assert_eq!(
+		fa(&folder, &["run", "main.fa"]),
+		outcome(0, "Hello unused\n", "")
+	);
+}

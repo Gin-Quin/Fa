@@ -19,7 +19,7 @@ use crate::modules::Modules;
 use crate::modules::Reference;
 use crate::objects::DeclaredType;
 use crate::scopes::{Body, LocalKind, LocalState, LoopPass, Rehearsal, ReturnRule};
-use crate::syntax::{self, Later, View, later};
+use crate::syntax::{self, Later, View};
 use crate::{Checked, statements};
 
 pub struct Checker<'tree> {

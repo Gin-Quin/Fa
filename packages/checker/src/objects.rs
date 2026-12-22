@@ -168,7 +168,16 @@ impl<'tree> Checker<'tree> {
 				None => valid = false,
 			}
 		}
-		let identity = owner.filter(|_| !methods.is_empty());
+		let private = fields.iter().any(|field| field.name.starts_with('#'));
+		let identity = owner.filter(|_| !methods.is_empty() || private);
+		if private && owner.is_none() {
+			self.error(
+				codes::PRIVATE_MEMBER,
+				"Declare private fields inside a named type",
+				self.span(members[0]),
+			);
+			valid = false;
+		}
 		for method in methods {
 			let name = self.text(method);
 			if Field::find(&fields, name).is_some() {
@@ -373,7 +382,7 @@ impl<'tree> Checker<'tree> {
 			None => self.expected_object(wants, members),
 		};
 		let fields = expected.map(|object| self.types.fields(object).to_vec());
-		let mut literal = Literal::new(fields, members.len());
+		let mut literal = Literal::new(expected, fields, members.len());
 		for &member in members {
 			let given = match syntax::member(self.tree, member) {
 				_ if matches!(syntax::view(self.tree, member), View::Function { .. }) => {
@@ -476,6 +485,9 @@ impl<'tree> Checker<'tree> {
 		let mut valid = true;
 		for (from, field) in self.types.fields(object).to_vec().into_iter().enumerate() {
 			let name = field.name;
+			if name.starts_with('#') {
+				continue;
+			}
 			if literal.names.iter().any(|written| *written == name) {
 				self.error(
 					codes::WRITTEN_BEFORE_SPREAD,
@@ -557,7 +569,7 @@ impl<'tree> Checker<'tree> {
 		members: &'tree [usize],
 	) -> Option<Vec<(usize, Value)>> {
 		let fields = self.types.fields(object).to_vec();
-		let mut literal = Literal::new(Some(fields), members.len());
+		let mut literal = Literal::new(Some(object), Some(fields), members.len());
 		let mut updated = Some(Vec::with_capacity(members.len()));
 		for &member in members {
 			let given = match syntax::member(self.tree, member) {
@@ -641,6 +653,13 @@ impl<'tree> Checker<'tree> {
 			Member::Spread(_) | Member::Invalid => return None,
 		};
 		let text = self.text(name);
+		let owner = literal.object.and_then(|id| self.types.object_owner(id));
+		if self.require_access(owner, text, span).is_none() {
+			if let Some((position, _)) = Field::find(literal.known(), text) {
+				literal.positions.push(position);
+			}
+			return None;
+		}
 		let is_repeated = literal.names.contains(&text);
 		literal.names.push(text);
 		// the position and the type of the field, if the type or an earlier spread has it
@@ -705,6 +724,7 @@ impl<'tree> Checker<'tree> {
 			} else if field.value_type.may_be_none() {
 				Value::new(ExpressionKind::None, Type::None, span)
 			} else {
+				self.require_access(self.types.object_owner(object), &field.name, span)?;
 				missing.push(format!("`{}`", field.name));
 				continue;
 			};
@@ -942,6 +962,8 @@ impl<'tree> Checker<'tree> {
 				let member_span = SourceSpan::new(span.start, name.span().end);
 				let value = match qualifier {
 					ty if let Some(function) = checker.method_id(ty, checker.text(name)) => {
+						let owner = checker.functions[function.0 as usize].owner;
+						checker.require_access(owner, checker.text(name), member_span)?;
 						checker.function_value(function, member_span)?
 					}
 					Type::Fields(id) => return checker.qualified_flags(id, names, span),
@@ -1064,8 +1086,34 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
+	pub fn require_access(
+		&mut self,
+		owner: Option<usize>,
+		text: &str,
+		span: SourceSpan,
+	) -> Option<()> {
+		if text.starts_with('#') && (owner.is_none() || owner != self.method_owner) {
+			self.error(
+				codes::PRIVATE_MEMBER,
+				format!("Only functions of the declaring type can use `{text}`"),
+				span,
+			);
+			return None;
+		}
+		Some(())
+	}
+
+	pub fn field_access(&mut self, ty: Type, name: Name) -> Option<()> {
+		let owner = match ty {
+			Type::Object(id) => self.types.object_owner(id),
+			_ => None,
+		};
+		self.require_access(owner, self.text(name), name.span())
+	}
+
 	/// The field `name` of an object, with the facts of its place when it has one.
 	fn field(&mut self, body: &mut Body<'tree>, object: Value, name: Name) -> Option<Value> {
+		self.field_access(object.value_type(), name)?;
 		if self
 			.method_id(object.value_type(), self.text(name))
 			.is_some()
@@ -1130,6 +1178,7 @@ impl Value {
 
 /// What an object literal has gathered so far.
 struct Literal<'tree> {
+	object: Option<ObjectId>,
 	/// The names given, in the written order.
 	names: Vec<&'tree str>,
 	/// The fields of the type, when it is known.
@@ -1144,8 +1193,9 @@ struct Literal<'tree> {
 }
 
 impl Literal<'_> {
-	fn new(expected: Option<Vec<Field>>, capacity: usize) -> Self {
+	fn new(object: Option<ObjectId>, expected: Option<Vec<Field>>, capacity: usize) -> Self {
 		Literal {
+			object,
 			names: Vec::with_capacity(capacity),
 			expected,
 			positions: Vec::with_capacity(capacity),

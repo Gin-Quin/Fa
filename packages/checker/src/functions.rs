@@ -207,7 +207,9 @@ impl<'tree> Checker<'tree> {
 		let entry = &self.functions[function];
 		let span = entry.declaration.span();
 		let is_predicate = entry.is_predicate;
-		let refused = self.refused_name(entry.declaration, false);
+		let refused = self
+			.refused_name(entry.declaration, false)
+			.filter(|_| !(entry.owner.is_some() && entry.name.starts_with('#')));
 		if let Some(later) = refused {
 			self.later(later, span);
 		}

@@ -207,6 +207,7 @@ impl<'tree> Checker<'tree> {
 						if let Some((position, _)) =
 							crate::checked::Field::find(self.types.fields(id), field) =>
 					{
+						self.field_access(value.value_type(), *name)?;
 						let field_span = SourceSpan::new(value.span().start, name.span().end);
 						let function =
 							self.field_at(value.as_ref().clone(), id, position, field_span);

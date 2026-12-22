@@ -4,7 +4,7 @@ let x = 3
 type Child = { ...Point, z: Integer } -- error: E-LEVEL-1
 type Shorthand = { x }
 type Walker = { x: Integer, function walk = (self) => 1 }
-type Secret = { #x: Integer } -- error: E-LEVEL-1
+type Secret = { #x: Integer }
 function positive = (point: Point) where point.x > 0 => point -- error: E-CONTRACT-2
 console.log(point.x, x)
 let marked = { readonly x = 1 } -- error: E-OBJ-10

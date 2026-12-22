@@ -1,0 +1,22 @@
+type Secret = {
+	#key: String
+	function #make = (): Self => Self { #key = "hidden" }
+	function create = () => Self.#make()
+	function #read = (self) => self.#key
+}
+type Other = {
+	#key: String = "default"
+	function steal = (other: Secret) => other.#key -- error: E-OBJ-4
+}
+let one = Secret.create()
+console.log(one.#key) -- error: E-OBJ-4
+let hidden = Secret { #key = "hidden" } -- error: E-OBJ-4
+let bad = Secret {} -- error: E-OBJ-4
+let read = one.#read() -- error: E-OBJ-4
+let reference = Secret.#read -- error: E-OBJ-4
+let forged = Secret.#make() -- error: E-OBJ-4
+let incorrect: Secret = Other {} -- error: E-TYPE-1
+let { #key as key } = one -- error: E-OBJ-4
+mutable item = Secret.create()
+item.#key = "new" -- error: E-OBJ-4
+item .= { #key = "new" } -- error: E-OBJ-4

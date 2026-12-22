@@ -390,6 +390,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
+		self.field_access(source.value_type(), field.name)?;
 		let span = field.name.span();
 		let text = self.text(field.name);
 		let read = if let Type::Object(id) = source.value_type() {
@@ -457,9 +458,10 @@ impl<'tree> Checker<'tree> {
 		let mut remaining = Vec::new();
 		let mut parts = Vec::new();
 		for (position, field) in self.types.fields(id).iter().enumerate() {
-			if fields
-				.iter()
-				.any(|bound| self.text(bound.name) == field.name)
+			if field.name.starts_with('#')
+				|| fields
+					.iter()
+					.any(|bound| self.text(bound.name) == field.name)
 			{
 				continue;
 			}

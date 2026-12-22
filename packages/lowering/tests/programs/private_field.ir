@@ -1,0 +1,12 @@
+file "private_field.fa"
+entry %entry
+
+function get(self: { #n: Int53 }): Int53 {
+	return self.#n
+}
+
+function %entry(): Void {
+	local %0: { #n: Int53 } = record(4)
+	local %1: Int53 = call get(%0)
+	call console.log(%1)
+}

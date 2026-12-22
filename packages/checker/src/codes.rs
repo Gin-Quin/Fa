@@ -263,6 +263,8 @@ pub const NOT_CALLABLE: &str = "FN064";
 pub const UNKNOWN_FIELD_GIVEN: &str = "E-OBJ-1";
 /// An object literal without a field of its type.
 pub const MISSING_FIELD: &str = "E-OBJ-2";
+/// A private member can only be used by functions of its declaring type.
+pub const PRIVATE_MEMBER: &str = "E-OBJ-4";
 /// A field given twice in an object literal.
 pub const FIELD_GIVEN_TWICE: &str = "E-OBJ-3";
 /// A field that an object does not have, a member that `console` does not have, or a member that

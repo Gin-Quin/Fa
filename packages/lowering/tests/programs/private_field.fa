@@ -1,0 +1,5 @@
+type Box = {
+	#n: Integer = 4
+	function get = (self) => self.#n
+}
+console.log(Box {}.get())

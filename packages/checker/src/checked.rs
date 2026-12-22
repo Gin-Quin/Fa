@@ -614,6 +614,9 @@ impl Types {
 					return false;
 				}
 				let expected = self.fields(expected);
+				if expected.iter().any(|field| field.name.starts_with('#')) {
+					return false;
+				}
 				let given = self.fields(given);
 				(!tuple || expected.len() == given.len())
 					&& expected.iter().all(|field| {

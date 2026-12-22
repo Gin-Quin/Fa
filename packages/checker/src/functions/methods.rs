@@ -87,6 +87,8 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
+		let entry = &self.functions[function.0 as usize];
+		self.require_access(entry.owner, entry.name, span)?;
 		let callee = self.record_call(function, span)?;
 		let entry = &self.functions[function.0 as usize];
 		if receiver.is_some()

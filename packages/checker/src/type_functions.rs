@@ -42,6 +42,7 @@ impl Checker<'_> {
 			(_, Type::Object(id)) if !self.types.is_tuple(id) && !self.is_range(subject) => {
 				if matches!(name, "Partial" | "Required") {
 					let mut fields = self.types.fields(id).to_vec();
+					fields.retain(|field| !field.name.starts_with('#'));
 					for field in &mut fields {
 						field.value_type = if name == "Partial" {
 							self.optional(field.value_type)
@@ -249,7 +250,8 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		let source = self.types.fields(id).to_vec();
+		let mut source = self.types.fields(id).to_vec();
+		source.retain(|field| !field.name.starts_with('#'));
 		let mut selected = vec![None; source.len()];
 		for &index in keys {
 			let (name, children) = self.selected_key(index)?;

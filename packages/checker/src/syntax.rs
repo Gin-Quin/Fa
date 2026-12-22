@@ -1149,7 +1149,7 @@ fn field(
 	type_expression: Option<usize>,
 	value: Option<usize>,
 ) -> Member {
-	match marked_name(tree.name(name)) {
+	match marked_name(tree.name(name)).filter(|_| !tree.name(name).starts_with('#')) {
 		Some(later) => Member::Later(later),
 		None => Member::Field {
 			readonly,

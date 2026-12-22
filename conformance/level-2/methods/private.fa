@@ -1,0 +1,23 @@
+type Counter = {
+	label: String
+	#count: Integer = 0
+	function #hidden = (self): Integer => self.#count
+	function #new = (n: Integer): Self => Self { label = "count", #count = n }
+	function create = (n: Integer) => Self.#new(n)
+	function current = (self) => self.#hidden()
+	function other = (self, right: Self) => right.#count - self.#count
+}
+function show = (value: { label: String }) => console.log(value.label)
+let empty = Counter { label = "count" }
+let seven = Counter.create(7)
+show(seven) -- prints: count
+console.log(empty.current(), seven.current(), empty.other(seven))
+-- prints: 0 7 7
+console.log(empty == seven, Counter { label = "other" } != seven)
+-- prints: true true
+let { label, ...rest } = seven
+console.log(label, rest, { ...seven })
+-- prints: count {} { label = "count" }
+console.log(seven) -- prints: { label = "count" }
+let clone = seven
+console.log(clone.current(), [seven] == [empty]) -- prints: 7 true

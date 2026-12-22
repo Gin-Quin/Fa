@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use fa_parser::Name;
 
-use super::{Argument, Declaration, Definition, Instance, Slots, Template, Usage};
+use super::{Argument, Context, Declaration, Definition, Instance, Slots, Template, Usage};
 use crate::check::Checker;
 use crate::checked::FunctionId;
 use crate::scopes::{Body, ReturnRule};
@@ -40,8 +40,9 @@ impl<'tree> Checker<'tree> {
 			View::Partial { function, .. } => function,
 			_ => return false,
 		};
+		let target = syntax::application(self.tree, first).map_or(first, |(target, _)| target);
 		if !matches!(
-			syntax::view(self.tree, first),
+			syntax::view(self.tree, target),
 			View::Name(_) | View::Access(_)
 		) {
 			return false;
@@ -61,7 +62,9 @@ impl<'tree> Checker<'tree> {
 		let mut ready = Vec::new();
 		for candidate in &candidates {
 			let Some(first) = self.in_scope(candidate.scope, |c| {
-				c.referenced_declaration(None, candidate.first)
+				let first = syntax::application(c.tree, candidate.first)
+					.map_or(candidate.first, |(target, _)| target);
+				c.referenced_declaration(None, first)
 			}) else {
 				continue;
 			};
@@ -113,6 +116,27 @@ impl<'tree> Checker<'tree> {
 			bound: source.map(|s| s.bound.clone()).unwrap_or_default(),
 			fixed: source.map(|s| s.fixed.clone()).unwrap_or_default(),
 		};
+		let span = self.span(expression);
+		if let Some((_, explicit)) = syntax::application(self.tree, candidate.first) {
+			adapter.fixed = self.explicit_arguments(first, explicit, span)?;
+			if adapter.fixed.iter().all(Option::is_some) {
+				return None;
+			}
+			// A fixed constant belongs to the adapter's definition. Resolve
+			// it now, while the caller still names that scope.
+			let caller = Context::capture(self);
+			self.in_scope(first.scope, |checker| {
+				for (&parameter, slot) in first.parameters.iter().zip(&mut adapter.fixed) {
+					let Some((argument, _)) = slot else { continue };
+					let (name, bound, _) = syntax::generic_parameter(checker.tree, parameter)?;
+					if let Argument::Supplied(node) = argument {
+						*argument = checker.constant_argument(name, *node, bound, Some(&caller))?;
+					}
+					checker.generics.active.0.push((name, argument.clone()));
+				}
+				Some(())
+			})?;
+		}
 		if let View::Partial { arguments, .. } = syntax::view(self.tree, expression) {
 			let names = arguments
 				.iter()
@@ -120,8 +144,9 @@ impl<'tree> Checker<'tree> {
 				.collect::<Option<Vec<_>>>()?;
 			adapter.bound.extend(names);
 			let body = Body::new(ReturnRule::FieldDefault);
-			let span = self.span(expression);
-			adapter.fixed = self.explicit_arguments(first, &[], span)?;
+			if adapter.fixed.is_empty() {
+				adapter.fixed = self.fixed_slots(first);
+			}
 			self.infer_arguments(
 				first,
 				Usage::Call(&body, arguments, 0, Wants::Value),

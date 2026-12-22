@@ -65,14 +65,6 @@ impl<'tree> Checker<'tree> {
 		slots: &mut Slots,
 		span: SourceSpan,
 	) -> Option<()> {
-		if let Usage::Partial(body, arguments, _) = usage {
-			self.infer_arguments(
-				template,
-				Usage::Call(body, arguments, 0, Wants::Value),
-				slots,
-				span,
-			)?;
-		}
 		let names = template
 			.parameters
 			.iter()
@@ -191,7 +183,7 @@ impl<'tree> Checker<'tree> {
 						}
 						state.infer_callbacks(self, template, body, deferred)?;
 					}
-					Usage::Partial(_, arguments, wants) => {
+					Usage::Partial(body, arguments, wants) => {
 						let mut bound = Vec::new();
 						for &node in arguments {
 							let Some((name, _)) = syntax::supplied_argument(self.tree, node) else {
@@ -216,6 +208,14 @@ impl<'tree> Checker<'tree> {
 							let expected = self.types.function(id).clone();
 							state.match_function(self, &signature, &expected, span)?;
 						}
+						// An expected function type fixes slots before the bound
+						// values, so literals can adapt to its input types.
+						return self.infer_arguments(
+							template,
+							Usage::Call(body, arguments, 0, Wants::Value),
+							state.slots,
+							span,
+						);
 					}
 					Usage::Reference(wants) => {
 						if let Wants::Type(Type::Function(id)) = wants.value() {

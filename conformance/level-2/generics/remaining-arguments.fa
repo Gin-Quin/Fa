@@ -27,3 +27,17 @@ function selected = (value: String): String => {
 }
 console.log(selected("start"))
 -- prints: done
+function explicitFirst = pair<Integer> with (x = 7)
+console.log(explicitFirst("yes"), explicitFirst<Boolean>(false))
+-- prints: (7, "yes") (7, false)
+function explicitStep = pair<String> then wrap
+console.log(explicitStep("x", 3), explicitStep<Boolean>("y", true))
+-- prints: [("x", 3)] [("y", true)]
+function same = <T>(_x: T, y: T): T => y
+let asFloat: (Float) => Float = same with (_x = 0)
+console.log(asFloat(1.5))
+-- prints: 1.5
+function styled = <prefix: String, T>(value: T) => "{prefix}{value}"
+function item = styled<"#"> then wrap
+console.log(item(3), item("four"))
+-- prints: ["#3"] ["#four"]

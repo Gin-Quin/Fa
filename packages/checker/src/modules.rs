@@ -85,6 +85,15 @@ impl<'tree> Modules<'tree> {
 			.unwrap_or("main")
 	}
 
+	pub fn in_configuration(&self) -> bool {
+		self.codebase.is_some_and(|codebase| {
+			matches!(
+				codebase.files[self.file()].root,
+				Root::Package | Root::Workspace
+			)
+		})
+	}
+
 	pub fn role(&self) -> Role {
 		let Some(codebase) = self.codebase else {
 			return Role::Standalone;

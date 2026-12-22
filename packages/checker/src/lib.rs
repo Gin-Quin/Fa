@@ -13,6 +13,7 @@ mod check;
 pub mod checked;
 mod codes;
 mod comparisons;
+pub mod configuration;
 mod constants;
 mod construction;
 mod contracts;

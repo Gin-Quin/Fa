@@ -347,14 +347,20 @@ impl ObjectId {
 	}
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum FieldDefault {
+	Expression(usize),
+	Configuration(crate::configuration::Initial),
+}
+
 /// A field of an object type: a name and a type that has values.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Field {
 	pub name: String,
 	pub value_type: Type,
 	pub readonly: bool,
-	/// The syntax node of the default expression, used only while checking literals.
-	pub(crate) default: Option<usize>,
+	/// Applied only while checking literals.
+	pub(crate) default: Option<FieldDefault>,
 }
 
 impl Field {

@@ -567,6 +567,11 @@ impl<'tree> Checker<'tree> {
 				if let Some(position) = self.declared_type(name) {
 					return self.resolved(position, span);
 				}
+				if self.modules.in_configuration()
+					&& let Some(ty) = self.configuration_type(name)
+				{
+					return Some(ty);
+				}
 				if let Some(id) = self.builtin_error(name) {
 					return Some(Type::Tagged(id));
 				}

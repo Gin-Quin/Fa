@@ -57,6 +57,11 @@ fn configuration_validates_nested_fields_targets_and_required_values() {
 	let root = project("configuration-errors", &[]);
 	for (text, code) in [
 		("export = { version = \"1\" }", "STR001"),
+		("export = { name = \"tool\", entry = none }", "E-TYPE-1"),
+		(
+			"export = { name = \"tool\", build = { cLibrary = { prefix = \"fa\" } } }",
+			"STR001",
+		),
 		(
 			"export = { name = \"tool\", target = [\"bun\"] }",
 			"E-OBJ-1",
@@ -199,4 +204,56 @@ fn package_settings_can_use_the_workspace_namespace_and_local_helpers() {
 	assert_eq!(config.targets, ["bun"]);
 	assert_eq!(config.output, "generated");
 	assert_eq!(config.name, "tool");
+}
+
+#[test]
+fn typed_configuration_helpers_get_defaults_and_target_literal_checks() {
+	let root = project(
+		"configuration-types",
+		&[(
+			"package.fa",
+			r#"function platforms = (name: Target): Array<Target> => [name, "bun"]
+let custom: BuildOptions = { overflowChecks = true }
+let settings: PackageConfiguration = {
+	name = "tool"
+	targets = platforms("web")
+	build = custom
+}
+export = settings
+"#,
+		)],
+	);
+	let config = Configuration::load(&root, None).unwrap();
+	assert_eq!(config.targets, ["web", "bun"]);
+	assert_eq!(config.output, "build");
+	assert_eq!(config.entry, "application/main.fa");
+	assert_eq!(config.overflow_checks, Some(true));
+	assert_eq!(config.include, ["**/*.test.fa"]);
+	assert_eq!(config.timeout_ms, 5000);
+	fs::write(
+		root.join("package.fa"),
+		"let bad: Target = \"invalid\"\nexport = { name = bad }",
+	)
+	.unwrap();
+	let error = Configuration::load(&root, None).unwrap_err();
+	assert!(error.contains("E-TYPE-1"), "{error}");
+}
+
+#[test]
+fn a_workspace_annotation_can_omit_fields_including_the_package_name() {
+	let root = project(
+		"configuration-optional",
+		&[
+			(
+				"workspace.fa",
+				"let common: WorkspaceConfiguration = { entry = \"application/task.fa\" }\nexport = common\n",
+			),
+			(
+				"packages/job/package.fa",
+				"export = { name = \"job\", description = none }\n",
+			),
+		],
+	);
+	let config = Configuration::load(&root.join("packages/job"), Some(&root)).unwrap();
+	assert_eq!(config.entry, "application/task.fa");
 }

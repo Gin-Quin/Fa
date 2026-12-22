@@ -5,8 +5,8 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, Field, FieldPath, Kind, MAXIMUM_DEPTH, ObjectId, ObjectPart,
-	PathStep, Statement, Type,
+	Expression, ExpressionKind, Field, FieldDefault, FieldPath, Kind, MAXIMUM_DEPTH, ObjectId,
+	ObjectPart, PathStep, Statement, Type,
 };
 use crate::codes;
 use crate::members::Receiver;
@@ -387,7 +387,7 @@ impl<'tree> Checker<'tree> {
 		Some(vec![Field {
 			name: text.to_string(),
 			value_type,
-			default,
+			default: default.map(FieldDefault::Expression),
 			readonly,
 		}])
 	}
@@ -417,6 +417,18 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		written: Option<Option<Type>>,
 	) -> Option<(Value, Type)> {
+		// In an unannotated configuration each written field participates in
+		// the merge. Preserve explicit none and empty string arrays as values.
+		let written = written.or_else(|| {
+			if !self.modules.in_configuration() {
+				return None;
+			}
+			match syntax::view(self.tree, index) {
+				View::None => Some(Some(Type::None)),
+				View::List([]) => Some(Some(self.types.array(Type::String))),
+				_ => None,
+			}
+		});
 		let wants = written.flatten().map_or(Wants::Value, Wants::Type);
 		let value = self.tail(body, index, wants)?;
 		self.written_twice(written, index, &value);
@@ -842,8 +854,15 @@ impl<'tree> Checker<'tree> {
 			if literal.positions.contains(&position) {
 				continue;
 			}
-			let value = if let Some(index) = field.default {
-				self.default_value(body, index, field.value_type)?
+			let value = if let Some(initial) = field.default {
+				match initial {
+					FieldDefault::Expression(index) => {
+						self.default_value(body, index, field.value_type)?
+					}
+					FieldDefault::Configuration(default) => {
+						self.configuration_default(default, field.value_type, span)
+					}
+				}
 			} else if field.value_type.may_be_none() {
 				Value::new(ExpressionKind::None, Type::None, span)
 			} else {

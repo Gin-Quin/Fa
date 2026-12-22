@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::Path;
 
+use fa_checker::configuration::{self as schema, Initial, Shape};
 use fa_codebase_parser::{Codebase, Layout};
 use fa_interpreter::Evaluated;
 
@@ -54,15 +55,15 @@ impl Configuration {
 		let targets = package
 			.targets
 			.or(defaults.targets)
-			.unwrap_or_else(|| ["web", "bun", "native"].map(str::to_owned).into());
+			.unwrap_or_else(|| strings(schema::DEFAULT_TARGETS));
 		let mut result = Self {
 			name,
 			targets,
-			entry: "application/main.fa".into(),
-			output: "build".into(),
+			entry: schema::ENTRY.into(),
+			output: schema::OUTPUT.into(),
 			overflow_checks: None,
-			include: vec!["**/*.test.fa".into()],
-			timeout_ms: 5000,
+			include: strings(schema::TESTS),
+			timeout_ms: schema::TIMEOUT,
 		};
 		for options in [defaults.base, package.base, defaults.bun, package.bun] {
 			if let Some(entry) = options.entry {
@@ -122,175 +123,119 @@ fn read(directory: &Path, file: &str, workspace: Option<&Path>) -> Result<File, 
 		return Err(compilation.rendered_diagnostics().trim_end().to_owned());
 	};
 	let mut errors = Vec::new();
-	fa_interpreter::evaluate(program, &mut errors, File::read)
-		.map_err(|_| {
-			format!(
-				"{}: error[CFG007]: {}",
-				path.display(),
-				String::from_utf8_lossy(&errors).trim_end()
-			)
-		})?
-		.map_err(|message| format!("{}: {message}", path.display()))
+	let shape = if file == "workspace.fa" {
+		"WorkspaceConfiguration"
+	} else {
+		"PackageConfiguration"
+	};
+	fa_interpreter::evaluate(program, &mut errors, |value| {
+		check_object(shape, value)?;
+		Ok::<_, String>(File::read(value))
+	})
+	.map_err(|_| {
+		format!(
+			"{}: error[CFG007]: {}",
+			path.display(),
+			String::from_utf8_lossy(&errors).trim_end()
+		)
+	})?
+	.map_err(|message| format!("{}: {message}", path.display()))
 }
 
-const TARGETS: &[&str] = &[
-	"web",
-	"bun",
-	"node",
-	"native",
-	"wasm",
-	"native-linux",
-	"native-windows",
-	"native-macos",
-	"native-linux-arm64",
-	"native-windows-arm64",
-	"native-macos-arm64",
-];
-
-fn expected(field: &str, ty: &str) -> String {
-	format!("error[E-TYPE-1]: expected {ty} for configuration field `{field}`")
+fn strings(values: &[&str]) -> Vec<String> {
+	values.iter().map(|value| (*value).to_owned()).collect()
 }
 
-fn unknown(field: &str) -> String {
-	format!("error[E-OBJ-1]: unknown configuration field `{field}`")
-}
-
-fn object<'a>(
-	name: &str,
-	value: Evaluated<'a>,
-) -> Result<impl Iterator<Item = (&'a str, Evaluated<'a>)>, String> {
-	value.fields().ok_or_else(|| expected(name, "an object"))
-}
-
-fn text(name: &str, value: Evaluated) -> Result<String, String> {
-	value.text().ok_or_else(|| expected(name, "a String"))
-}
-
-fn texts(name: &str, value: Evaluated) -> Result<Vec<String>, String> {
+fn field<'a>(value: Evaluated<'a>, name: &str) -> Option<Evaluated<'a>> {
 	value
-		.items()
-		.ok_or_else(|| expected(name, "an Array of strings"))?
-		.map(|item| text(name, item))
-		.collect()
+		.fields()?
+		.find(|(key, _)| *key == name)
+		.map(|(_, item)| item)
+		.filter(|item| !item.is_none())
 }
 
-fn boolean(name: &str, value: Evaluated) -> Result<bool, String> {
-	value.boolean().ok_or_else(|| expected(name, "a Boolean"))
+fn list(value: Evaluated) -> Option<Vec<String>> {
+	value.items()?.map(Evaluated::text).collect()
 }
 
-fn positive(name: &str, value: Evaluated, limit: u64) -> Result<u64, String> {
-	value
-		.integer()
-		.filter(|n| *n >= 1 && *n <= i128::from(limit))
-		.map(|n| n.as_u64())
-		.ok_or_else(|| expected(name, &format!("an Integer from 1 to {limit}")))
+fn check_object(shape: &str, value: Evaluated) -> Result<(), String> {
+	let settings = schema::settings(shape).expect("configuration schema");
+	let Some(fields) = value.fields() else {
+		return Err(format!("error[E-TYPE-1]: expected a {shape} object"));
+	};
+	let workspace = shape == "WorkspaceConfiguration";
+	for (name, value) in fields {
+		let Some(&(_, ty, initial)) = settings.iter().find(|(key, ..)| *key == name) else {
+			return Err(format!("error[E-OBJ-1]: unknown {shape} field `{name}`"));
+		};
+		if value.is_none() && (workspace || initial == Initial::Optional) {
+			continue;
+		}
+		let valid = match ty {
+			Shape::Text => value.text().is_some(),
+			Shape::Boolean => value.boolean().is_some(),
+			Shape::Positive(limit) => value
+				.integer()
+				.is_some_and(|n| n >= 1 && n <= i128::from(limit)),
+			Shape::Strings => value
+				.items()
+				.is_some_and(|mut items| items.all(|item| item.text().is_some())),
+			Shape::Targets => value.items().is_some_and(|mut items| {
+				items.all(|item| {
+					item.text()
+						.is_some_and(|text| schema::TARGETS.contains(&text.as_str()))
+				})
+			}),
+			Shape::Object(nested) => {
+				check_object(nested, value)?;
+				true
+			}
+		};
+		if !valid {
+			return Err(format!(
+				"error[E-TYPE-1]: invalid value for {shape} field `{name}`"
+			));
+		}
+	}
+	if !workspace {
+		for &(name, _, initial) in settings {
+			if initial == Initial::Required && field(value, name).is_none() {
+				return Err(format!("error[STR001]: {shape} needs a `{name}` field"));
+			}
+		}
+	}
+	Ok(())
 }
 
 impl File {
-	fn read(export: Evaluated) -> Result<Self, String> {
-		let mut file = File::default();
-		for (name, value) in object("configuration", export)? {
-			match name {
-				"name" => file.name = Some(text(name, value)?),
-				"targets" => {
-					let targets = texts(name, value)?;
-					if let Some(bad) = targets.iter().find(|t| !TARGETS.contains(&t.as_str())) {
-						return Err(format!("error[E-TYPE-1]: unknown target `{bad}`"));
-					}
-					file.targets = Some(targets);
-				}
-				"version" | "description" | "license" | "repository" => {
-					if !value.is_none() {
-						text(name, value)?;
-					}
-				}
-				"authors" => {
-					texts(name, value)?;
-				}
-				"overrides" => {
-					for (target, fields) in object(name, value)? {
-						if !TARGETS.contains(&target) {
-							return Err(unknown(target));
-						}
-						if fields.is_none() {
-							continue;
-						}
-						let mut options = Options::default();
-						for (option, value) in object(target, fields)? {
-							options.read(option, value)?;
-						}
-						if target == "bun" {
-							file.bun = options;
-						}
-					}
-				}
-				_ => file.base.read(name, value)?,
-			}
+	fn read(export: Evaluated) -> Self {
+		let bun = field(export, "overrides").and_then(|value| field(value, "bun"));
+		Self {
+			name: field(export, "name").and_then(Evaluated::text),
+			targets: field(export, "targets").and_then(list),
+			base: Options::read(export),
+			bun: bun.map(Options::read).unwrap_or_default(),
 		}
-		Ok(file)
 	}
 }
 
 impl Options {
-	fn read(&mut self, name: &str, value: Evaluated) -> Result<(), String> {
-		match name {
-			"entry" => self.entry = Some(text(name, value)?),
-			"build" => {
-				for (field, value) in object(name, value)? {
-					match field {
-						"output" => self.output = Some(text(field, value)?),
-						"overflowChecks" => {
-							if !value.is_none() {
-								self.overflow_checks = Some(boolean(field, value)?);
-							}
-						}
-						"asynchronous" if value.is_none() => {}
-						"optimize" | "sourceMaps" | "minify" | "asynchronous" => {
-							boolean(field, value)?;
-						}
-						"link" | "libraryPaths" => {
-							texts(field, value)?;
-						}
-						"cLibrary" => {
-							if !value.is_none() {
-								for (key, value) in object(field, value)? {
-									match key {
-										"header" | "prefix" | "api" => {
-											text(key, value)?;
-										}
-										_ => return Err(unknown(key)),
-									}
-								}
-							}
-						}
-						_ => return Err(unknown(field)),
-					}
-				}
-			}
-			"test" => {
-				for (field, value) in object(name, value)? {
-					match field {
-						"include" => self.include = Some(texts(field, value)?),
-						"timeout" => self.timeout_ms = Some(positive(field, value, (1 << 53) - 1)?),
-						_ => return Err(unknown(field)),
-					}
-				}
-			}
-			"develop" => {
-				for (field, value) in object(name, value)? {
-					match field {
-						"port" => {
-							positive(field, value, 65535)?;
-						}
-						"open" | "hotReload" => {
-							boolean(field, value)?;
-						}
-						_ => return Err(unknown(field)),
-					}
-				}
-			}
-			_ => return Err(unknown(name)),
+	fn read(value: Evaluated) -> Self {
+		let build = field(value, "build");
+		let test = field(value, "test");
+		Self {
+			entry: field(value, "entry").and_then(Evaluated::text),
+			output: build
+				.and_then(|v| field(v, "output"))
+				.and_then(Evaluated::text),
+			overflow_checks: build
+				.and_then(|v| field(v, "overflowChecks"))
+				.and_then(Evaluated::boolean),
+			include: test.and_then(|v| field(v, "include")).and_then(list),
+			timeout_ms: test
+				.and_then(|v| field(v, "timeout"))
+				.and_then(Evaluated::integer)
+				.map(|n| n.as_u64()),
 		}
-		Ok(())
 	}
 }

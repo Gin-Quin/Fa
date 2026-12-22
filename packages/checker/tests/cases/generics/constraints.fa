@@ -1,0 +1,18 @@
+type Named = { name: (self) => String }
+type Point = { x: Integer }
+type Other = {
+	x: Integer
+	function name = (self): Integer => self.x
+}
+function read = <Item: Named>(value: Item) => value.name()
+let a = read(Point { x = 1 }) -- error: GN013
+let b = read(Other { x = 1 }) -- error: GN013
+let c = read(2) -- error: GN013
+let d = read({ name = (): String => "not a method" }) -- error: GN013
+type Point2 = { x: Integer, y: Integer }
+function x = <Shape: Point | Point2>(shape: Shape): Integer => shape.x
+let ambiguous = x({ x = 1, y = 2 }) -- error: GN011
+let invalid = x({ name = "Ada" }) -- error: GN010
+function wrong = (named: Named) => 0 -- error: GN019
+type Stored = { item: Named } -- error: GN019
+let fake: Named = { name = () => "fake" } -- error: GN019

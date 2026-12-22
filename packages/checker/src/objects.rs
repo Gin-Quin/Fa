@@ -198,7 +198,7 @@ impl<'tree> Checker<'tree> {
 								members,
 								are_errors,
 							} => checker.named_union(name, members, are_errors),
-							_ => checker.written_type(value, false),
+							_ => checker.type_or_constraint(value, false),
 						})
 					})
 				});
@@ -309,7 +309,7 @@ impl<'tree> Checker<'tree> {
 				readonly,
 			} => (name, type_expression, value, readonly),
 			Member::Spread(source) => {
-				let ty = self.written_type(source, false)?;
+				let ty = self.type_or_constraint(source, false)?;
 				if let Type::Object(id) = ty
 					&& !self.types.is_tuple(id)
 					&& !self.is_range(ty)
@@ -354,7 +354,14 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		explicit.push(text);
-		let written = type_expression.map(|index| self.written_type(index, false));
+		let required_method = type_expression.is_some_and(|index| self.method_requirement(index));
+		let written = type_expression.map(|index| {
+			if required_method {
+				self.required_signature(index)
+			} else {
+				self.written_type(index, false)
+			}
+		});
 		let value_type = match default {
 			None => written??,
 			Some(index)
@@ -388,6 +395,7 @@ impl<'tree> Checker<'tree> {
 			}
 		};
 		Some(vec![Field {
+			required_method,
 			name: text.to_string(),
 			value_type,
 			default: default.map(|node| FieldDefault::Expression {

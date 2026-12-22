@@ -19,9 +19,20 @@ use crate::values::{CallFact, ConditionOf, Effects, Value, Wants};
 
 impl<'tree> Checker<'tree> {
 	pub fn function_type(&mut self, index: usize) -> Option<Type> {
-		let signature = syntax::signature(self.tree, index)
+		self.written_signature(index, 0)
+	}
+
+	pub fn required_signature(&mut self, index: usize) -> Option<Type> {
+		self.nested(self.span(index), 1, |checker| {
+			checker.written_signature(index, 1)
+		})
+	}
+
+	fn written_signature(&mut self, index: usize, skip: usize) -> Option<Type> {
+		let mut signature = syntax::signature(self.tree, index)
 			.map_err(|(later, span)| self.later(later, span))
 			.ok()?;
+		signature.parameters = signature.parameters.get(skip..)?;
 		let variadic = self.check_variadic(signature.parameters)?;
 		let mut start = Body::new(ReturnRule::NotWritten);
 		let mut parameters = Vec::new();

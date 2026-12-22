@@ -362,6 +362,8 @@ pub struct Field {
 	pub name: String,
 	pub value_type: Type,
 	pub readonly: bool,
+	/// A function signature starting with `self` is a constraint on a method.
+	pub(crate) required_method: bool,
 	/// Applied only while checking literals.
 	pub(crate) default: Option<FieldDefault>,
 }
@@ -381,6 +383,7 @@ impl Field {
 			name,
 			value_type,
 			readonly: false,
+			required_method: false,
 			default: None,
 		}
 	}

@@ -14,6 +14,7 @@ use crate::scopes::Body;
 use crate::syntax::{self, View};
 use crate::values::{Effects, Value};
 
+mod bounds;
 mod inference;
 
 pub use inference::Usage;
@@ -267,7 +268,7 @@ impl<'tree> Checker<'tree> {
 				let mut key = Vec::new();
 				for (&index, argument) in template.parameters.iter().zip(arguments) {
 					let (name, bound, default) = syntax::generic_parameter(checker.tree, index)?;
-					let (value, at) = match (argument, default) {
+					let (mut value, at) = match (argument, default) {
 						(Some(pair), _) => pair,
 						(None, Some(node)) => {
 							(checker.read_argument(name, node)?, checker.span(node))
@@ -282,7 +283,7 @@ impl<'tree> Checker<'tree> {
 						}
 					};
 					if let Some(bound) = bound {
-						checker.check_bound(name, &value, bound, at)?;
+						checker.check_bound(name, &mut value, bound, at)?;
 					}
 					key.push(value.clone());
 					checker.generics.active.0.push((name, value));
@@ -388,43 +389,6 @@ impl<'tree> Checker<'tree> {
 			codes::GENERIC_CONSTANT,
 			format!("`{}` needs a compile-time constant", self.text(name)),
 			self.span(index),
-		);
-		None
-	}
-
-	fn check_bound(
-		&mut self,
-		name: Name,
-		argument: &Argument,
-		bound: usize,
-		span: SourceSpan,
-	) -> Option<()> {
-		let one = [bound];
-		let bounds = match syntax::view(self.tree, bound) {
-			View::Union(types) => types,
-			_ => &one,
-		};
-		for &index in bounds {
-			let expected = self.written_type(index, false)?;
-			let valid = match argument {
-				Argument::Type(ty) => self.types.accepts(expected, *ty),
-				Argument::Integer(number) => {
-					matches!(expected,Type::Integer(range) if Interval::of(range).contains(Interval::exact(*number)))
-				}
-				Argument::String(_) => expected == Type::String,
-				Argument::Boolean(_) => expected == Type::Boolean,
-			};
-			if valid {
-				return Some(());
-			}
-		}
-		self.error(
-			codes::GENERIC_BOUND,
-			format!(
-				"The argument for `{}` does not satisfy its constraint",
-				self.text(name)
-			),
-			span,
 		);
 		None
 	}

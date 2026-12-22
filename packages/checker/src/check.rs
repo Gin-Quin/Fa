@@ -409,6 +409,21 @@ impl<'tree> Checker<'tree> {
 	/// The type written at `index`. `Void` and `Never` are accepted only as the result of a
 	/// function: elsewhere `Never` is refused with its level.
 	pub fn written_type(&mut self, index: usize, is_result: bool) -> Option<Type> {
+		let ty = self.type_or_constraint(index, is_result)?;
+		if let Type::Object(id) = ty
+			&& self
+				.types
+				.fields(id)
+				.iter()
+				.any(|field| field.required_method)
+		{
+			self.error(codes::GENERIC_CONSTRAINT_VALUE,"A required method belongs in a constraint. Give this value a type parameter with that constraint", self.span(index));
+			return None;
+		}
+		Some(ty)
+	}
+
+	pub fn type_or_constraint(&mut self, index: usize, is_result: bool) -> Option<Type> {
 		let span = self.span(index);
 		if let View::Name(name) = syntax::view(self.tree, index)
 			&& let Some(argument) = self.bound_type(self.text(name))

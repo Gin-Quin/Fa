@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+fa-codebase-parser = { path = "../codebase-parser" }
 ethnum = "1.5.3"
 fa-parser = { path = "../parser" }
 num-bigint = "0.4.6"

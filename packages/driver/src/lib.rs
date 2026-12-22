@@ -1,6 +1,10 @@
 //! The driver of Fa: chains the stages of the compiler for one source file.
 //! `design/driver.md` specifies it.
 
+mod project;
+
+pub use project::Project;
+
 use std::env;
 use std::fmt::{self, Display, Formatter, Write as _};
 use std::io::Write;
@@ -50,10 +54,20 @@ pub fn compile_with_overflow_checks(
 	overflow_checks: bool,
 ) -> Result<Compilation, InternalError> {
 	let tree = fa_parser::parse(source);
-	let mut diagnostics = tree.diagnostics.clone();
+	let checked = (!tree.has_errors()).then(|| fa_checker::check_file(&tree, target, file));
+	finish(tree, checked, file, overflow_checks)
+}
+
+/// One path from a checked program to executable IR, for any number of sources.
+fn finish(
+	tree: fa_parser::TypedSyntaxTree,
+	checked: Option<fa_checker::Checked>,
+	file: &str,
+	overflow_checks: bool,
+) -> Result<Compilation, InternalError> {
+	let mut diagnostics = tree.diagnostics;
 	let mut program = None;
-	if !tree.has_errors() {
-		let checked = fa_checker::check_file(&tree, target, file);
+	if let Some(checked) = checked {
 		diagnostics.extend(checked.diagnostics);
 		if let Some(checked) = &checked.program {
 			let lowered = fa_lowering::lower_with_overflow_checks(
@@ -106,7 +120,7 @@ pub fn render_diagnostics(
 	source_map: &SourceMap,
 ) -> String {
 	let place = |span: SourceSpan| {
-		let (line, column) = source_map.line_col(span.start).unwrap_or_default();
+		let (file, line, column) = source_map.file_position(file, span.start);
 		format!("{file}:{}:{}", line + 1, column + 1)
 	};
 	let mut text = String::new();

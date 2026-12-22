@@ -902,3 +902,55 @@ fn overflow_checks_takes_one_explicit_boolean() {
 		outcome(1, "", "fa: `--overflow-checks` is given twice\n")
 	);
 }
+
+#[test]
+fn a_predicate_proves_a_contract_across_files() {
+	let directory = folder(
+		"predicate",
+		&[
+			(
+				"isPosition.fa",
+				include_str!("../../../conformance/modules/level-2/predicate/isPosition.fa"),
+			),
+			(
+				"sampleAt.fa",
+				include_str!("../../../conformance/modules/level-2/predicate/sampleAt.fa"),
+			),
+			(
+				"main.fa",
+				include_str!("../../../conformance/modules/level-2/predicate/main.fa"),
+			),
+		],
+	);
+	for arguments in [
+		&["run", "main.fa"][..],
+		&["compiler", "interpret", "main.fa"],
+	] {
+		assert_eq!(fa(&directory, arguments), outcome(0, "8 none none\n", ""));
+	}
+}
+
+#[test]
+fn a_runtime_stop_names_the_file_that_contains_the_operation() {
+	let directory = folder(
+		"module-stop",
+		&[
+			(
+				"increment.fa",
+				"-- another file\nexport function = (n: Integer): Integer => n + 1\n",
+			),
+			("main.fa", "console.log(increment(Integer.maxValue))\n"),
+		],
+	);
+	for arguments in [
+		&["run", "main.fa"][..],
+		&["compiler", "interpret", "main.fa"],
+	] {
+		let result = fa(&directory, arguments);
+		assert_eq!(result.status, 101);
+		assert!(
+			result.errors.ends_with("  at increment.fa:2:44\n"),
+			"{result:?}"
+		);
+	}
+}

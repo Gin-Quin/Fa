@@ -1,0 +1,3 @@
+export function = (items: Array<Integer>, index: Integer): Integer
+	where isPosition(items, index)
+=> items[index]

@@ -57,6 +57,7 @@ impl<'tree> Checker<'tree> {
 		let side = Interval::of_type(result).map(|_| value.saved(self, &mut body.facts, result));
 		let function = FunctionId((self.functions.len() + self.defaults.len()) as u32);
 		self.defaults.push(Function {
+			span: self.span(index),
 			name: format!("%default{}", self.defaults.len()),
 			parameter_count,
 			result,

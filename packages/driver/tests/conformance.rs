@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use fa_codegen_js::Style;
 use fa_conformance::{Run, run_with_bun};
-use fa_driver::{Severity, Target, compile, interpret};
+use fa_driver::{Compilation, Project, Severity, Target, compile, interpret};
 
 #[test]
 fn every_program_does_what_it_announces_on_every_engine() {
@@ -38,6 +38,14 @@ fn check(path: &Path) -> Result<(), String> {
 	let expected = fa_conformance::expectations(&fa_parser::parse(&source))?;
 	let compilation =
 		compile(&source, &file, Target::JavaScript).map_err(|error| error.to_string())?;
+	check_execution(path, compilation, expected)
+}
+
+fn check_execution(
+	path: &Path,
+	compilation: Compilation,
+	expected: fa_conformance::Expectations,
+) -> Result<(), String> {
 	let announces_error = expected
 		.diagnostics
 		.iter()
@@ -97,4 +105,79 @@ fn module_path(program: &Path, style: &str) -> PathBuf {
 		name(program.parent()),
 		name(Some(program))
 	))
+}
+
+/// A directory holds one program, with expectations next to the source they describe.
+#[test]
+fn modules_keep_their_own_names_locations_and_expectations() {
+	let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/modules");
+	let mut count = 0;
+	for level in fs::read_dir(folder).unwrap() {
+		for case in fs::read_dir(level.unwrap().path()).unwrap() {
+			let folder = case.unwrap().path();
+			if folder.is_dir() {
+				count += 1;
+				check_modules(&folder)
+					.unwrap_or_else(|message| panic!("{}\n{message}", folder.display()));
+			}
+		}
+	}
+	assert_ne!(count, 0);
+}
+
+fn check_modules(folder: &Path) -> Result<(), String> {
+	let entry = folder.join("main.fa");
+	let project = Project::standalone(&entry).unwrap();
+	let compilation = project
+		.compile(Target::JavaScript, true)
+		.map_err(|error| error.to_string())?;
+	let mut expectations = fa_conformance::Expectations::default();
+	let mut expected = Vec::new();
+	for file in fa_conformance::programs(folder) {
+		let source = fs::read_to_string(&file).unwrap();
+		let mut case = fa_conformance::expectations(&fa_parser::parse(&source))?;
+		for diagnostic in &case.diagnostics {
+			expected.push((
+				file.clone(),
+				diagnostic.line,
+				diagnostic.severity,
+				diagnostic.code.clone(),
+			));
+		}
+		expectations.diagnostics.append(&mut case.diagnostics);
+		if file == entry {
+			expectations.prints = case.prints;
+			expectations.stderr = case.stderr;
+			expectations.exit = case.exit;
+		}
+	}
+	for diagnostic in &compilation.diagnostics {
+		let (file, line, _) = compilation
+			.source_map
+			.file_position(&compilation.file, diagnostic.span.start);
+		let found = (
+			PathBuf::from(file),
+			line + 1,
+			diagnostic.severity,
+			diagnostic.code.unwrap_or("syntax").to_owned(),
+		);
+		let Some(index) = expected.iter().position(|item| item == &found) else {
+			return Err(format!(
+				"Unexpected {found:?}\n{}",
+				compilation.rendered_diagnostics()
+			));
+		};
+		expected.remove(index);
+	}
+	if !expected.is_empty() {
+		return Err(format!(
+			"Missing {expected:?}\n{}",
+			compilation.rendered_diagnostics()
+		));
+	}
+	if let Some(program) = &compilation.program {
+		let text = program.to_string();
+		assert_eq!(fa_ir::parse(&text).unwrap(), *program, "{text}");
+	}
+	check_execution(&entry, compilation, expectations)
 }

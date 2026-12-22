@@ -71,6 +71,7 @@ pub struct LocalId(pub u32);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
 	pub name: String,
+	pub span: SourceSpan,
 	/// The parameters are the first locals of the body, in order.
 	pub parameter_count: usize,
 	/// `Never` when it is written, or when the body is an expression that never completes.

@@ -20,7 +20,7 @@ use arguments::DefaultArgument;
 
 pub struct FunctionEntry<'tree> {
 	pub name: &'tree str,
-	declaration: Name,
+	pub(crate) declaration: Name,
 	pub is_predicate: bool,
 	/// `None` when a part of it is refused: the error is reported, its body is not checked and
 	/// its calls report nothing more.
@@ -85,7 +85,7 @@ enum ResultState {
 impl<'tree> Checker<'tree> {
 	/// Reserve function numbers in file order. Read predicate signatures first for clauses.
 	/// A default can need another signature while resolving the types.
-	pub fn check_functions(&mut self, statements: &'tree [usize]) {
+	pub fn declare_functions(&mut self, statements: &'tree [usize]) {
 		for &statement in statements {
 			match syntax::view(self.tree, statement) {
 				View::Function { name, is_predicate } => {
@@ -102,6 +102,9 @@ impl<'tree> Checker<'tree> {
 				_ => {}
 			}
 		}
+	}
+
+	pub fn check_functions(&mut self) {
 		for function in 0..self.functions.len() {
 			if self.functions[function].is_predicate {
 				self.read_function(function);
@@ -148,7 +151,7 @@ impl<'tree> Checker<'tree> {
 
 	fn declare_function(&mut self, name: Name, is_predicate: bool, statement: usize) {
 		let text = self.text(name);
-		if self.function_named(text).is_some() || self.declared_type(text).is_some() {
+		if self.duplicate_declaration(text) {
 			self.error(
 				codes::DECLARED_TWICE,
 				format!("`{text}` is already declared: give this function another name"),
@@ -174,7 +177,10 @@ impl<'tree> Checker<'tree> {
 			return;
 		};
 		self.functions[function].result = ResultState::Pending;
-		self.once(None, |checker| checker.read_signature(function, statement));
+		let name = self.functions[function].declaration;
+		self.in_declaration(name, |checker| {
+			checker.once(None, |checker| checker.read_signature(function, statement))
+		});
 	}
 
 	fn read_signature(&mut self, function: usize, statement: usize) {
@@ -398,9 +404,10 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn function_named(&self, name: &str) -> Option<FunctionId> {
+		let declaration = self.modules.lookup(name)?;
 		self.functions
 			.iter()
-			.position(|function| function.name == name)
+			.position(|function| function.declaration == declaration)
 			.map(|position| FunctionId(position as u32))
 	}
 
@@ -413,7 +420,10 @@ impl<'tree> Checker<'tree> {
 		if std::mem::replace(&mut entry.is_checked, true) {
 			return;
 		}
-		self.once(Some(function), |checker| checker.check_body(function));
+		let name = entry.declaration;
+		self.in_declaration(name, |checker| {
+			checker.once(Some(function), |checker| checker.check_body(function))
+		});
 	}
 
 	fn check_body(&mut self, function: usize) {
@@ -480,7 +490,8 @@ impl<'tree> Checker<'tree> {
 		let checked = block.zip(result).and_then(|(block, result)| {
 			let body = checked_body(body, block.block)?;
 			Some(Function {
-				name: name.to_string(),
+				span: self.span(body_index),
+				name: self.function_label(function),
 				parameter_count,
 				result,
 				body,

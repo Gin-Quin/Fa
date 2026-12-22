@@ -49,6 +49,7 @@ name = "fa-checker"
 version = "0.1.0"
 dependencies = [
  "ethnum",
+ "fa-codebase-parser",
  "fa-conformance",
  "fa-parser",
  "num-bigint",
@@ -81,6 +82,7 @@ name = "fa-driver"
 version = "0.1.0"
 dependencies = [
  "fa-checker",
+ "fa-codebase-parser",
  "fa-codegen-js",
  "fa-conformance",
  "fa-interpreter",

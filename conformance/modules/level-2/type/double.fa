@@ -1,0 +1,1 @@
+export function = (p: Point): Point => Point { x = p.x * 2, y = p.y * 2 }

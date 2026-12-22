@@ -17,7 +17,7 @@ use crate::values::{Effects, Value, Wants};
 /// A type declared at the top level of the file, resolved once, whatever the order of the
 /// declarations.
 pub struct DeclaredType {
-	name: Name,
+	pub(crate) name: Name,
 	value: usize,
 	state: Resolution,
 }
@@ -45,7 +45,7 @@ impl<'tree> Checker<'tree> {
 			self.later(later("a generic type", 2), self.span(parameters[0]));
 			state = Resolution::Done(None);
 		}
-		if self.function_named(text).is_some() || self.declared_type(text).is_some() {
+		if self.duplicate_declaration(text) {
 			self.error(
 				codes::DECLARED_TWICE,
 				format!("`{text}` is already declared: give this type another name"),
@@ -68,9 +68,10 @@ impl<'tree> Checker<'tree> {
 
 	/// The position of the type declared with this name.
 	pub fn declared_type(&self, text: &str) -> Option<usize> {
+		let declaration = self.modules.lookup(text)?;
 		self.declared_types
 			.iter()
-			.position(|declared| self.text(declared.name) == text)
+			.position(|declared| declared.name == declaration)
 	}
 
 	/// All declarations have been registered before signatures and bodies are checked.
@@ -98,14 +99,16 @@ impl<'tree> Checker<'tree> {
 				declared.state = Resolution::Resolving;
 				let value = declared.value;
 				let name = declared.name;
-				let value_type = self.once(None, |checker| {
-					checker.nested(span, 1, |checker| match syntax::view(checker.tree, value) {
-						View::Enumeration(members) => checker.enumeration(name, members),
-						View::NamedUnion {
-							members,
-							are_errors,
-						} => checker.named_union(name, members, are_errors),
-						_ => checker.written_type(value, false),
+				let value_type = self.in_declaration(name, |checker| {
+					checker.once(None, |checker| {
+						checker.nested(span, 1, |checker| match syntax::view(checker.tree, value) {
+							View::Enumeration(members) => checker.enumeration(name, members),
+							View::NamedUnion {
+								members,
+								are_errors,
+							} => checker.named_union(name, members, are_errors),
+							_ => checker.written_type(value, false),
+						})
 					})
 				});
 				self.declared_types[position].state = Resolution::Done(value_type);

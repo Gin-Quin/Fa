@@ -1,0 +1,1 @@
+function outside = (index: Integer): Integer => sampleAt([3], index) -- error: E-CONTRACT-1

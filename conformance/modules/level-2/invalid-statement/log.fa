@@ -1,0 +1,2 @@
+export function = () => console.log("OK")
+console.log("unexpected") -- error: MOD006

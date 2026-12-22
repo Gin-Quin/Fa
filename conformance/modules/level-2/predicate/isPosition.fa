@@ -1,0 +1,2 @@
+export predicate = (items: Array<Integer>, index: Integer) =>
+	index >= 0 and index < items.length

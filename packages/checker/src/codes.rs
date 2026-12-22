@@ -5,6 +5,11 @@ pub const LATER_LEVEL: &str = "E-LEVEL-1";
 /// Code that nests deeper than `checked::MAXIMUM_DEPTH`.
 pub const DEPTH_LIMIT: &str = "E-LIMIT-1";
 
+/// A module lacks an export or declares several.
+pub const EXPORT_COUNT: &str = "MOD005";
+/// A module contains an executable statement.
+pub const MODULE_STATEMENT: &str = "MOD006";
+
 /// An empty list literal without an expected array type.
 pub const EMPTY_ARRAY: &str = "CL001";
 /// A list literal already has the type of the array expected here.

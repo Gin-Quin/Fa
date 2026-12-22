@@ -1,7 +1,8 @@
 //! The walk over one file: the state shared by every body, the diagnostics, the names the
 //! checker refuses, the types written in the source and the checked program at the end.
 
-use fa_parser::{Diagnostic, Name, Node, SourceSpan, TypedSyntaxTree};
+use fa_codebase_parser::Codebase;
+use fa_parser::{Diagnostic, Name, ParsedFiles, SourceSpan, TypedSyntaxTree};
 
 use crate::checked::{
 	ArrayStorage, Body as CheckedBody, IntegerBase, IntegerType, Kind, Local, MAXIMUM_DEPTH,
@@ -11,6 +12,7 @@ use crate::codes;
 use crate::constants::ConstantError;
 use crate::functions::FunctionEntry;
 use crate::intervals::Interval;
+use crate::modules::Modules;
 use crate::objects::DeclaredType;
 use crate::scopes::{Body, LocalKind, LocalState, LoopPass, Rehearsal, ReturnRule};
 use crate::syntax::{self, Later, View, later};
@@ -18,6 +20,7 @@ use crate::{Checked, statements};
 
 pub struct Checker<'tree> {
 	pub tree: &'tree TypedSyntaxTree,
+	pub modules: Modules<'tree>,
 	pub target: Target,
 	/// The definitions of compound and nominal types.
 	pub types: Types,
@@ -104,8 +107,31 @@ pub fn is_test_file(file: &str) -> bool {
 
 /// Only test files admit tests and forbid top-level statements.
 pub fn check_file(tree: &TypedSyntaxTree, target: Target, file: &str) -> Checked {
+	let modules = Modules::single(file);
+	check_sources(tree, modules, &[tree.root], 0, target)
+}
+
+/// Check independently parsed files in the order of the codebase.
+pub fn check_modules(
+	files: &ParsedFiles,
+	codebase: &Codebase,
+	entry: usize,
+	target: Target,
+) -> Checked {
+	let modules = Modules::project(codebase);
+	check_sources(&files.tree, modules, &files.roots, entry, target)
+}
+
+fn check_sources<'tree>(
+	tree: &'tree TypedSyntaxTree,
+	modules: Modules<'tree>,
+	roots: &[usize],
+	entry: usize,
+	target: Target,
+) -> Checked {
 	let mut checker = Checker {
 		tree,
+		modules,
 		target,
 		types: Types::default(),
 		declared_types: Vec::new(),
@@ -119,13 +145,14 @@ pub fn check_file(tree: &TypedSyntaxTree, target: Target, file: &str) -> Checked
 		caller: None,
 		inferring: None,
 	};
-	let statements = match syntax::node(tree, tree.root) {
-		Node::Module { statements } => statements.as_slice(),
-		_ => &[],
-	};
-	checker.check_functions(statements);
+	checker.declare_modules(roots, entry);
+	if checker.diagnostics.iter().any(Diagnostic::is_error) && roots.len() > 1 {
+		return checker.finish(None, vec![]);
+	}
+	checker.check_functions();
+	let statements = syntax::module(tree, roots[entry]);
 	let mut tests = Vec::new();
-	let entry = if is_test_file(file) {
+	let entry = if checker.modules.is_test() {
 		crate::testing::check(&mut checker, statements, &mut tests)
 	} else {
 		statements::top_level(&mut checker, statements)
@@ -135,7 +162,7 @@ pub fn check_file(tree: &TypedSyntaxTree, target: Target, file: &str) -> Checked
 
 impl<'tree> Checker<'tree> {
 	pub fn text(&self, name: Name) -> &'tree str {
-		self.tree.name(name)
+		self.modules.name(self.tree, name)
 	}
 
 	pub fn span(&self, index: usize) -> SourceSpan {
@@ -256,10 +283,8 @@ impl<'tree> Checker<'tree> {
 		}
 		let value_type = value_type.filter(|_| refused.is_none());
 		// a module value shares its scope with the functions and the types
-		let is_function = |local: &LocalState| {
-			local.is_module_value
-				&& (self.function_named(text).is_some() || self.declared_type(text).is_some())
-		};
+		let is_function =
+			|local: &LocalState| local.is_module_value && self.duplicate_declaration(text);
 		match body.declare(text, name.span(), kind, value_type) {
 			Ok(local) if !body.local(local).is_some_and(is_function) => {
 				return refused.is_none().then_some(local);
@@ -281,7 +306,7 @@ impl<'tree> Checker<'tree> {
 		self.top_level_values
 			.iter()
 			.copied()
-			.find(|name| self.text(*name) == text)
+			.find(|name| self.text(*name) == text && self.modules.owns(*name))
 	}
 
 	/// Reports a name that is neither a local nor a function.

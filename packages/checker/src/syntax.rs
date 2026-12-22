@@ -292,6 +292,29 @@ pub fn span(tree: &TypedSyntaxTree, index: usize) -> SourceSpan {
 		.unwrap_or(SourceSpan::new(0, 0))
 }
 
+/// Only a module, including a standalone program, can declare an export.
+pub fn module(tree: &TypedSyntaxTree, index: usize) -> &[usize] {
+	match node(tree, index) {
+		Node::Module { statements } => statements,
+		_ => &[],
+	}
+}
+
+/// The file provides the name. The keyword gives the declaration its location.
+pub fn export(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
+	match node(tree, index) {
+		Node::ExportValue { .. }
+		| Node::ExportFunction { .. }
+		| Node::ExportType { .. }
+		| Node::ExportNamespace { .. }
+		| Node::Predicate { name: None, .. } => {
+			let start = span(tree, index).start;
+			Some(Name::new(start, start + "export".len()))
+		}
+		_ => None,
+	}
+}
+
 /// A namespace grouping test declarations.
 pub fn test_group(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, &[usize])> {
 	let Node::Namespace { name, expression } = node(tree, index) else {
@@ -579,6 +602,19 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			parameters,
 			value: *expression,
 		},
+		Node::ExportFunction { .. } | Node::Predicate { name: None, .. } => View::Function {
+			name: export(tree, index).unwrap(),
+			is_predicate: matches!(node(tree, index), Node::Predicate { .. }),
+		},
+		Node::ExportType {
+			parameters,
+			expression,
+			..
+		} => View::TypeDeclaration {
+			name: export(tree, index).unwrap(),
+			parameters,
+			value: *expression,
+		},
 		Node::Function { name, .. } => View::Function {
 			name: *name,
 			is_predicate: false,
@@ -744,15 +780,25 @@ pub fn signature(
 ) -> Result<Signature<'_>, (Later, SourceSpan)> {
 	let refuse = |construct, level| Err((later(construct, level), span(tree, index)));
 	let expression = match node(tree, ungrouped(tree, index)) {
-		Node::Function { is_async: true, .. } => return refuse("an `async` function", 5),
-		Node::Function { parameters, .. } if !parameters.is_empty() => {
+		Node::Function { is_async: true, .. } | Node::ExportFunction { is_async: true, .. } => {
+			return refuse("an `async` function", 5);
+		}
+		Node::Function { parameters, .. } | Node::ExportFunction { parameters, .. }
+			if !parameters.is_empty() =>
+		{
 			return refuse("a generic function", 2);
 		}
 		Node::Function {
 			type_expression: Some(_),
 			..
+		}
+		| Node::ExportFunction {
+			type_expression: Some(_),
+			..
 		} => return refuse("a function declared with a function type", 2),
-		Node::Function { expression, .. } | Node::Predicate { expression, .. } => expression,
+		Node::Function { expression, .. }
+		| Node::ExportFunction { expression, .. }
+		| Node::Predicate { expression, .. } => expression,
 		_ => unreachable!("only a function or predicate declaration has a signature"),
 	};
 	let arrow = node(tree, ungrouped(tree, *expression));

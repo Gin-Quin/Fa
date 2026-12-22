@@ -1,0 +1,8 @@
+function read = (items: Array<Integer>, index: Integer): Integer? => {
+	if not isPosition(items, index) {
+		return none
+	}
+	sampleAt(items, index)
+}
+console.log(read([4, 8], 1), read([4], 1), read([], -1))
+-- prints: 8 none none

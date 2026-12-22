@@ -42,6 +42,7 @@ pub fn lower_with_overflow_checks(
 	for function in &program.functions {
 		functions.push(context.function(
 			&function.name,
+			source_map.file_position(file, function.span.start).0,
 			function.parameter_count,
 			function.result,
 			&function.body,
@@ -60,10 +61,10 @@ pub fn lower_with_overflow_checks(
 			location: context.location(test.span),
 			function: FunctionId(functions.len() as u32),
 		});
-		functions.push(context.function(&format!("%test{index}"), 0, Type::Void, &test.body));
+		functions.push(context.function(&format!("%test{index}"), file, 0, Type::Void, &test.body));
 	}
 	let entry = FunctionId(functions.len() as u32);
-	functions.push(context.function("%entry", 0, Type::Void, &program.entry));
+	functions.push(context.function("%entry", file, 0, Type::Void, &program.entry));
 	Program {
 		functions,
 		entry,
@@ -82,7 +83,7 @@ struct Context<'source> {
 impl Context<'_> {
 	/// The first character of the span, its line and its column counted from 1.
 	fn location(&self, span: SourceSpan) -> Location {
-		let (line, column) = self.source_map.line_col(span.start).unwrap_or_default();
+		let (_, line, column) = self.source_map.file_position(self.file, span.start);
 		Location {
 			line: (line + 1) as u32,
 			column: (column + 1) as u32,
@@ -92,6 +93,7 @@ impl Context<'_> {
 	fn function(
 		&self,
 		name: &str,
+		file: &str,
 		parameter_count: usize,
 		result: Type,
 		body: &checked::Body,
@@ -118,7 +120,7 @@ impl Context<'_> {
 		builder.statements(&body.block, None);
 		Function {
 			name: name.to_owned(),
-			file: self.file.to_owned(),
+			file: file.to_owned(),
 			parameter_count,
 			result: builder.value_type(result),
 			errors: body

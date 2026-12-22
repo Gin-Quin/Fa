@@ -1,0 +1,1 @@
+function privateHelper = () => 1 -- error: MOD005

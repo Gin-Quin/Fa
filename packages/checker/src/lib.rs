@@ -32,6 +32,7 @@ mod logic;
 mod math;
 mod members;
 mod membership;
+mod modules;
 mod named_unions;
 mod object_unions;
 mod objects;
@@ -48,7 +49,7 @@ mod tuples;
 mod values;
 mod when;
 
-pub use check::{check, check_file, is_test_file};
+pub use check::{check, check_file, check_modules, is_test_file};
 pub use checked::{Program, Target};
 pub use fa_parser::{Diagnostic, Severity, SourceMap, SourceSpan};
 

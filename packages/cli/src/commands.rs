@@ -121,13 +121,9 @@ fn write(path: &Path, text: &str) -> Result<(), Failure> {
 
 /// Compiles a file for JavaScript and writes its diagnostics on standard error.
 fn compile(file: &str, overflow_checks: bool) -> Result<Compilation, Failure> {
-	let source = read(file)?;
-	let compilation = fa_driver::compile_with_overflow_checks(
-		&source,
-		file,
-		Target::JavaScript,
-		overflow_checks,
-	)?;
+	let project = fa_driver::Project::standalone(Path::new(file))
+		.map_err(|error| Failure::Message(format!("cannot read {file}: {error}")))?;
+	let compilation = project.compile(Target::JavaScript, overflow_checks)?;
 	eprint!("{}", compilation.rendered_diagnostics());
 	Ok(compilation)
 }

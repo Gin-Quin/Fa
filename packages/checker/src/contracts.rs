@@ -42,6 +42,11 @@ impl<'tree> Checker<'tree> {
 			index,
 			|base, field| self.integer_constant(body, base, field),
 			|index| {
+				// Syntax accepts the predicate before its parameter types are
+				// known. The call checks them after substituting its arguments.
+				if self.generic_predicate(body, index) {
+					return Some(&[][..]);
+				}
 				let function = self.referenced_function(body, index)?;
 				let entry = &self.functions[function.0 as usize];
 				entry.is_predicate.then(|| entry.parameters())

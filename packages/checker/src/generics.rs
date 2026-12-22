@@ -174,6 +174,21 @@ impl<'tree> Checker<'tree> {
 		self.text(name).starts_with(char::is_uppercase)
 	}
 
+	pub fn generic_predicate(&self, body: &Body, index: usize) -> bool {
+		let callee = syntax::application(self.tree, index).map_or(index, |(target, _)| target);
+		self.referenced_declaration(Some(body), callee)
+			.and_then(|name| self.generics.templates.get(&(name, None)))
+			.is_some_and(|template| {
+				matches!(
+					template.definition,
+					Definition::Function {
+						is_predicate: true,
+						..
+					}
+				)
+			})
+	}
+
 	pub fn generic_declaration(&self, name: Name) -> bool {
 		self.generics.templates.contains_key(&(name, None))
 	}

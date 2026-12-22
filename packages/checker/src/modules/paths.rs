@@ -361,7 +361,7 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// Types and aliases in a block have lexical scope and do not allocate runtime locals.
+	/// Types, predicates and aliases in a block have lexical scope and do not allocate runtime locals.
 	pub fn with_declarations<T>(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -370,7 +370,7 @@ impl<'tree> Checker<'tree> {
 	) -> T {
 		let Some(&first) = statements.iter().find(|&&index| {
 			syntax::alias(self.tree, index).is_some()
-				|| matches!(syntax::view(self.tree, index), View::TypeDeclaration { .. })
+				|| syntax::block_declaration(self.tree, index).is_some()
 		}) else {
 			return check(self, body);
 		};
@@ -390,15 +390,9 @@ impl<'tree> Checker<'tree> {
 				let first_type = checker.declared_types.len();
 				let first_function = checker.functions.len();
 				for &index in statements {
-					if let View::TypeDeclaration {
-						name,
-						parameters,
-						value,
-					} = syntax::view(checker.tree, index)
-					{
-						checker.warn_shadow(name);
-						checker.declare_type(name, parameters, value);
-						checker.modules.bind(checker.text(name), name);
+					if let Some(name) = syntax::block_declaration(checker.tree, index) {
+						checker.bind_declaration(name);
+						checker.declare_functions(&[index]);
 					}
 				}
 				let pending = statements
@@ -419,7 +413,7 @@ impl<'tree> Checker<'tree> {
 		);
 		let result = check(self, body);
 		for &index in statements {
-			let names = if let View::TypeDeclaration { name, .. } = syntax::view(self.tree, index) {
+			let names = if let Some(name) = syntax::block_declaration(self.tree, index) {
 				vec![name]
 			} else if self.is_alias(index) {
 				match syntax::alias(self.tree, index) {

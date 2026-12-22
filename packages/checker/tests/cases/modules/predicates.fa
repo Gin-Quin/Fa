@@ -1,0 +1,13 @@
+export predicate = (x: Integer) => x > 0
+predicate generic = <Item>(x: Item) => true -- warning: W-DECL-2
+function outer = () => {
+	predicate positive = (x: Integer) => x > 0
+}
+function invalid = (flag: Boolean) => {
+	predicate captured = (x: Integer) => flag and x > 0 -- error: E-DECL-1
+	console.log(flag)
+}
+function circular = () => {
+	predicate again = (n: Integer) => again(n) -- error: E-CONTRACT-5
+}
+console.log(positive(2)) -- error: E-DECL-1

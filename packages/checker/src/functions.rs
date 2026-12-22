@@ -118,7 +118,7 @@ enum ResultState {
 impl<'tree> Checker<'tree> {
 	/// Reserve function numbers in file order. Read predicate signatures first for clauses.
 	/// A default can need another signature while resolving the types.
-	pub fn declare_functions(&mut self, statements: &'tree [usize]) {
+	pub fn declare_functions(&mut self, statements: &[usize]) {
 		for &statement in statements {
 			match syntax::view(self.tree, statement) {
 				View::Function { name, is_predicate } => {

@@ -1,0 +1,17 @@
+function at = (items: Array<Integer>, index: Integer): Integer? => {
+	predicate present = (array: Array<Integer>, i: Integer) => i >= 0 and i < array.length
+	if present(items, index) {
+		return items[index]
+	}
+	none
+}
+function nested = (n: Integer): Boolean => {
+	predicate allowed = (x: Integer) => x > 0
+	if n <= 0 {
+		predicate allowed = (x: Integer) => x < 0
+		return allowed(n)
+	}
+	allowed(n)
+}
+console.log(at([6, 8], 1), at([], 1), nested(-1), nested(0), nested(1))
+-- prints: 8 none true false true

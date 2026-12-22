@@ -364,6 +364,18 @@ pub fn identifiers(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
 	result
 }
 
+/// These declarations share a block's lexical names but do not allocate locals.
+pub fn block_declaration(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
+	match view(tree, index) {
+		View::TypeDeclaration { name, .. }
+		| View::Function {
+			name,
+			is_predicate: true,
+		} => Some(name),
+		_ => None,
+	}
+}
+
 pub enum Alias {
 	Name(Name),
 	Pattern(usize),

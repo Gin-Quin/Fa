@@ -1,0 +1,7 @@
+function at = <Item>(items: Array<Item>, index: Integer): Item
+	where isPosition(items, index)
+=> items[index]
+function read = (items: Array<String>, index: Integer): String
+	where isPosition<String>(items, index)
+=> at(items, index)
+console.log(at([2, 4], 1), read(["yes"], 0)) -- prints: 4 yes

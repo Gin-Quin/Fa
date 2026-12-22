@@ -17,7 +17,7 @@ use crate::intervals::Interval;
 use crate::iteration::{Counter, Source};
 use crate::modules::Reference;
 use crate::scopes::{Body, BreakValue, Cover, Jumps, LocalKind, Rehearsal, ReturnRule, gather};
-use crate::syntax::{self, View, later};
+use crate::syntax::{self, View};
 use crate::values::{BlockValue, ConditionOf, Effects, Value, Wants, Way};
 
 /// A checked statement, and what running it may do.
@@ -230,11 +230,7 @@ fn check_statements<'tree>(
 	let mut is_valid = true;
 	let mut warned = false;
 	for &index in leading {
-		if checker.is_alias(index)
-			|| matches!(
-				syntax::view(checker.tree, index),
-				View::TypeDeclaration { .. }
-			) {
+		if checker.is_alias(index) || syntax::block_declaration(checker.tree, index).is_some() {
 			continue;
 		}
 		warn_never_runs(checker, index, &result, &mut warned);
@@ -385,11 +381,6 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 			name,
 			is_predicate: false,
 		} => checker.local_function(body, index, name),
-		View::Function { name, .. } => {
-			checker.later(later("a predicate declared inside a block", 2), span);
-			let _ = checker.declare(body, name, LocalKind::Let, None);
-			None
-		}
 		View::Later(construct, Some(name)) => {
 			checker.later(construct, span);
 			let _ = checker.declare(body, name, LocalKind::Let, None);

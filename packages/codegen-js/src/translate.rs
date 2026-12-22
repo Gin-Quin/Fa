@@ -448,9 +448,12 @@ impl<'program> Translator<'program> {
 					}
 					Callee::Builtin(_) => {
 						let change = call.array_change().expect("value-producing builtin");
+						if change.method == fa_ir::Builtin::TablePut {
+							return value;
+						}
 						let (_, item) = self
 							.place_type(change.place)
-							.array()
+							.sequence()
 							.expect("validated array");
 						if change.method == fa_ir::Builtin::ArrayPop
 							&& !matches!(item, Type::Union(_))
@@ -1125,7 +1128,10 @@ impl<'program> Translator<'program> {
 				arguments.push(self.index(index));
 			}
 			if let Some(value) = change.value {
-				let (_, item) = self.place_type(place).array().expect("validated array");
+				let (_, item) = self
+					.place_type(place)
+					.sequence()
+					.expect("validated sequence");
 				arguments.push(self.store(Receiver::Local(place.local), item, value));
 			}
 			return Expression::Call {

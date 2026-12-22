@@ -3,9 +3,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{
-	ComparisonOperator, Expression, ExpressionKind, Integer, ObjectPart, TableId, TableKind, Type,
-};
+use crate::checked::{Expression, ExpressionKind, ObjectPart, TableId, TableKind, Type};
 use crate::codes;
 use crate::values::Value;
 
@@ -85,15 +83,16 @@ impl Checker<'_> {
 			return Some(key.after(table).at(span));
 		}
 		let index = self.key_index(table, key, key_first, span);
-		let zero = Value::integer(Integer::ZERO, Type::Integer(self.integer()), span);
-		self.compared(
-			vec![index, zero],
-			&[ComparisonOperator::GreaterOrEqual],
-			span,
-		)
+		self.key_found(index, span)
 	}
 
-	fn key_index(&self, table: Value, key: Value, key_first: bool, span: SourceSpan) -> Value {
+	pub(crate) fn key_index(
+		&self,
+		table: Value,
+		key: Value,
+		key_first: bool,
+		span: SourceSpan,
+	) -> Value {
 		let effects = if key_first {
 			key.effects.then(table.effects)
 		} else {

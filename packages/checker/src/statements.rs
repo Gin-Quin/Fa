@@ -913,7 +913,7 @@ fn assignment<'tree>(
 	body.selecting(|body, mark| {
 		let is_update = operator == Some(CompoundOperator::Update);
 		let mut declarations = Vec::new();
-		let place = assigned_place(checker, body, target, is_update, &mut declarations);
+		let place = assigned_place(checker, body, target, operator, &mut declarations);
 		let selected = place
 			.as_ref()
 			.filter(|place| !place.path.is_empty())
@@ -937,7 +937,7 @@ fn assignment<'tree>(
 		let (statement, assigned) = if is_update {
 			update(checker, body, place?, value, span)?
 		} else {
-			assign_value(checker, body, place, target, operator, value, needs_failure)?
+			assign_value(checker, body, place, (target, mark), operator, value, needs_failure)?
 		};
 		// A proof belongs to the place read before the rest of the assignment.
 		if let Some((local, path)) = selected
@@ -974,7 +974,7 @@ fn assign_value<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
 	mut place: Option<AssignedPlace>,
-	target: usize,
+	(target, mark): (usize, usize),
 	operator: Option<CompoundOperator>,
 	value: usize,
 	needs_failure: Option<SourceSpan>,
@@ -1011,8 +1011,23 @@ fn assign_value<'tree>(
 		local,
 		path,
 		value_type,
-		..
+		read,
+		map_key,
 	} = place?;
+	if let Some(key) = map_key {
+		let map = read?;
+		let span = checker.span(target);
+		if body.invalidated(mark, local, &path, true) {
+			checker.error(
+				codes::CONFLICTING_CHANGE,
+				"An operand changes the receiving map",
+				span,
+			);
+			return None;
+		}
+		checker.table_write(body, local, &path, map.value_type(), span)?;
+		return Some(checker.map_put(map, key, value?, span).into_statement());
+	}
 	if value.as_ref().is_some_and(|value| !value.effects.completes) {
 		return Some(value?.into_statement());
 	}
@@ -1130,6 +1145,8 @@ struct AssignedPlace {
 	value_type: Type,
 	/// A compound assignment reads the place before evaluating its right side.
 	read: Option<Value>,
+	/// A plain store through the last map index adds or replaces an entry.
+	map_key: Option<Value>,
 }
 
 /// The operation of `a op= b`. `.=` is an update, which `assignment` checks first.
@@ -1154,14 +1171,15 @@ fn assignment_read<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
 	target: usize,
-) -> Option<Value> {
+	plain: bool,
+) -> Option<(Value, Option<Value>)> {
 	let span = checker.span(target);
 	let View::Index {
 		target: sequence,
 		index,
 	} = syntax::view(checker.tree, target)
 	else {
-		return checker.value(body, target, Wants::Operand);
+		return Some((checker.value(body, target, Wants::Operand)?, None));
 	};
 	checker.nested(span, 1, |checker| {
 		let value = checker.value(body, sequence, Wants::Operand)?;
@@ -1169,7 +1187,14 @@ fn assignment_read<'tree>(
 			checker.error(codes::NOT_MUTABLE, IMMUTABLE_TEXT, span);
 			return None;
 		}
-		checker.item_of(body, value, index, span, true)
+		if plain
+			&& let Type::Table(id) = value.value_type()
+			&& let Some((key, _)) = checker.types.map_pair(id)
+		{
+			let key = checker.value(body, index, Wants::Type(key))?;
+			return Some((value, Some(key)));
+		}
+		Some((checker.item_of(body, value, index, span, true)?, None))
 	})
 }
 
@@ -1180,9 +1205,10 @@ fn assigned_place<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
 	target: usize,
-	is_update: bool,
+	operator: Option<CompoundOperator>,
 	declarations: &mut Vec<Statement>,
 ) -> Option<AssignedPlace> {
+	let is_update = operator == Some(CompoundOperator::Update);
 	let span = checker.span(target);
 	let root = syntax::place_root(checker.tree, target);
 	let is_field = is_update || root != syntax::ungrouped(checker.tree, target);
@@ -1236,10 +1262,11 @@ fn assigned_place<'tree>(
 				path: Vec::new(),
 				value_type,
 				read: None,
+				map_key: None,
 			});
 		}
 		(LocalKind::Mutable, true) => {
-			let mut read = assignment_read(checker, body, target)?;
+			let (mut read, map_key) = assignment_read(checker, body, target, operator.is_none())?;
 			let path = if read.effects.completes {
 				if is_update {
 					read = checker.object_of(read, ".=")?.0;
@@ -1248,7 +1275,11 @@ fn assigned_place<'tree>(
 			} else {
 				Vec::new()
 			};
-			let value_type = if is_update {
+			let value_type = if map_key.is_some()
+				&& let Type::Table(id) = read.value_type()
+			{
+				checker.types.map_pair(id)?.1
+			} else if is_update {
 				read.value_type()
 			} else {
 				checker.field_type(&path).unwrap_or(read.value_type())
@@ -1258,6 +1289,7 @@ fn assigned_place<'tree>(
 				path,
 				value_type,
 				read: Some(read),
+				map_key,
 			});
 		}
 		(LocalKind::Let | LocalKind::Binding, false) => (

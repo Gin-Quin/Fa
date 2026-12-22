@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 50] = [
+pub const NAMES: [&str; 51] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -48,6 +48,7 @@ pub const NAMES: [&str; 50] = [
 	"$filledBytes",
 	"$equalBytes",
 	"$table",
+	"$tablePut",
 	"$tableEqual",
 	"$keyIndex",
 	"$bytesText",
@@ -106,12 +107,15 @@ const FILLED_BYTES: &str = r#"function $filledBytes(length, value) {
 const TABLE: &str = r#"function $table(items, map) {
 	const entries = [];
 	entries.$map = map;
-	for (const item of items) {
-		const index = $keyIndex(entries, map ? item[0] : item);
-		if (index < 0) entries.push(item);
-		else if (map) entries[index] = item;
-	}
+	for (const item of items) $tablePut(entries, item);
 	return entries;
+}"#;
+
+const TABLE_PUT: &str = r#"function $tablePut(entries, item) {
+	const index = $keyIndex(entries, entries.$map ? item[0] : item);
+	if (index < 0) entries.push(item);
+	else if (entries.$map) entries[index] = item;
+	return index < 0;
 }"#;
 
 const KEY_INDEX: &str = r#"function $keyIndex(entries, key) {
@@ -471,6 +475,7 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::Replacement => return REPLACEMENT.to_string(),
 		Helper::FilledBytes => return FILLED_BYTES.to_string(),
 		Helper::Table => return TABLE.to_string(),
+		Helper::TablePut => return TABLE_PUT.to_string(),
 		Helper::TableEqual => return TABLE_EQUAL.to_string(),
 		Helper::KeyIndex => return KEY_INDEX.to_string(),
 		Helper::EqualBytes => return EQUAL_BYTES.to_string(),

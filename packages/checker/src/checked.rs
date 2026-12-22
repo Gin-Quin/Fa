@@ -1541,6 +1541,8 @@ pub enum Builtin {
 	ArrayPop,
 	ArraySort,
 	ArrayReverse,
+	TablePut,
+	TableTake,
 }
 
 impl Builtin {

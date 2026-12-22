@@ -1,0 +1,21 @@
+type Person = { age: Integer }
+type Group = { members: GrowingMap<String, Person>, tags: GrowingSet<String> }
+mutable group: Group = { members = [], tags = [] }
+group.members.reserve(4)
+group.tags.reserve(7)
+mutable ana = Person { age = 3 }
+group.members["Ana"] = ana
+ana.age = 4
+let old = group
+group.members["Bao"] = ana
+group.tags.add("test")
+console.log(group.members.get("Ana")?.age, old.members.size, group.members.size) -- prints: 3 1 2
+console.log(group.tags.includes("test"), old.tags.isEmpty()) -- prints: true true
+function hint = (name: String): Integer => {
+	console.log(name)
+	10
+}
+mutable scores: GrowingMap<String, Integer> = [("ana", 3)]
+let anaScore = scores.getOrInsert("ana", hint("existing")) -- prints: existing
+let baoScore = scores.getOrInsert("bao", hint("absent")) -- prints: absent
+console.log(anaScore, baoScore, scores.size) -- prints: 3 10 2

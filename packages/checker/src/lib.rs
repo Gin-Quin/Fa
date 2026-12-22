@@ -45,6 +45,7 @@ mod slices;
 mod statements;
 mod strings;
 mod syntax;
+mod table_methods;
 mod tables;
 mod testing;
 mod tuples;

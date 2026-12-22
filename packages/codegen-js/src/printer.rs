@@ -75,9 +75,12 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	if printer.helpers.keys().any(|helper| {
 		matches!(
 			helper,
-			Helper::Table | Helper::TableEqual | Helper::KeyIndex
+			Helper::Table | Helper::TablePut | Helper::TableEqual | Helper::KeyIndex
 		)
 	}) {
+		if printer.helpers.contains_key(&Helper::Table) {
+			printer.helpers.entry(Helper::TablePut).or_default();
+		}
 		printer.helpers.entry(Helper::TableEqual).or_default();
 		printer.helpers.entry(Helper::KeyIndex).or_default();
 	}
@@ -687,6 +690,10 @@ impl<'program> Printer<'program> {
 			Callee::Transform(operation) => return self.transform(operation, arguments),
 			Callee::Builtin(Builtin::ConsoleLog) => "console.log",
 			Callee::Builtin(Builtin::ConsoleError) => "console.error",
+			Callee::Builtin(Builtin::TablePut) => {
+				self.helpers.entry(Helper::TablePut).or_default();
+				helpers::name(Helper::TablePut)
+			}
 			Callee::Builtin(method) => {
 				let receiver = self.expression(&arguments[0], PRIMARY);
 				let mut argument = |index| self.expression(&arguments[index], CONDITIONAL);
@@ -696,7 +703,9 @@ impl<'program> Printer<'program> {
 						format!("{receiver}.splice({}, 0, {})", argument(1), argument(2))
 					}
 					Builtin::ArrayDelete => format!("{receiver}.splice({}, 1)", argument(1)),
-					Builtin::ArrayTake => format!("{receiver}.splice({}, 1)[0]", argument(1)),
+					Builtin::ArrayTake | Builtin::TableTake => {
+						format!("{receiver}.splice({}, 1)[0]", argument(1))
+					}
 					Builtin::ArrayPop => format!("{receiver}.pop()"),
 					Builtin::ArrayReverse => format!("{receiver}.reverse()"),
 					// Relational comparisons cover exact integers and UTF-16

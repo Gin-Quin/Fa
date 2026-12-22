@@ -244,6 +244,21 @@ impl<'tree> Checker<'tree> {
 						self.argument_count("toArray", span, arguments, std::iter::empty())?;
 						return Some(self.bytes_to_array(value.as_ref().clone(), span));
 					}
+					(Type::Table(id), name)
+						if matches!(
+							name,
+							"reserve" | "delete" | "take" | "clear" | "deleteWhere"
+						) || (id.is_map() && matches!(name, "get" | "getOrInsert"))
+							|| (!id.is_map() && name == "add") =>
+					{
+						return self.table_method(
+							body,
+							value.as_ref().clone(),
+							(name, mark),
+							arguments,
+							span,
+						);
+					}
 					(Type::Table(id), "includes") => {
 						self.argument_count("includes", span, arguments, ["key"].into_iter())?;
 						let key = self.value(

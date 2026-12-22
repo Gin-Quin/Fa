@@ -1146,7 +1146,7 @@ impl<'run> Frame<'run, '_> {
 		} = change;
 		let (shape, item) = place
 			.value_type(self.function)
-			.and_then(Type::array)
+			.and_then(Type::sequence)
 			.expect("validated array");
 		let (array, positions) = self.positions(place)?;
 		let length = self.aggregate(array, shape.value_type)?.len();
@@ -1167,7 +1167,7 @@ impl<'run> Frame<'run, '_> {
 		}
 		let index = match index {
 			Some(index) => self.array_index(index, length, method == ArrayInsert)?,
-			None if method == ArrayPush => length,
+			None if matches!(method, ArrayPush | TablePut) => length,
 			None if length == 0 => return Ok(Flow::Return(Some(Datum::None))),
 			None => length - 1,
 		};
@@ -1179,6 +1179,17 @@ impl<'run> Frame<'run, '_> {
 			unreachable!("verified array")
 		};
 		let items = run.make_mut(record)?;
+		if method == TablePut
+			&& let Some(entry) = &value
+			&& let Some(index) = entry
+				.key(shape.value_type)
+				.key_index(shape.value_type, &items.value)
+		{
+			if matches!(shape.value_type, Type::Map(_)) {
+				items.value[index] = entry.clone();
+			}
+			return Ok(Flow::Return(Some(Datum::Boolean(false))));
+		}
 		let count = if value.is_some() {
 			length + 1
 		} else {
@@ -1191,6 +1202,9 @@ impl<'run> Frame<'run, '_> {
 		items.bytes = bytes;
 		if let Some(value) = value {
 			items.value.insert(index, value);
+			if method == TablePut {
+				return Ok(Flow::Return(Some(Datum::Boolean(true))));
+			}
 		} else {
 			let removed = items.value.remove(index);
 			// Release unused storage geometrically as the live slot count falls.

@@ -1,0 +1,19 @@
+let tags: Set<Integer> = []
+tags.add(1) -- error: EFF007
+tags.clear() -- error: EFF007
+let rows: Map<Integer, String> = []
+rows[1] = "one" -- error: E-DECL-4
+rows.take(1) -- error: EFF007
+mutable growing: GrowingSet<Integer> = []
+growing.clear() -- error: CL040
+growing.take(1) -- error: CL040
+mutable map: GrowingMap<String, Integer> = []
+map.delete("hello") -- error: CL040
+map["hello"] = true -- error: E-TYPE-1
+map[1] = 4 -- error: E-TYPE-1
+map.reserve(-3) -- error: E-NUM-6
+mutable numbers: Map<String, Integer> = []
+numbers["a"] = do { -- error: EFF001
+	numbers.clear()
+	2
+}

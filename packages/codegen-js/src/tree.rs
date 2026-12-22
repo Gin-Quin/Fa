@@ -272,6 +272,7 @@ pub enum Helper {
 	FilledBytes,
 	EqualBytes,
 	Table,
+	TablePut,
 	TableEqual,
 	KeyIndex,
 	BytesText,
@@ -316,6 +317,7 @@ impl Helper {
 				| Self::FilledBytes
 				| Self::EqualBytes
 				| Self::Table
+				| Self::TablePut
 				| Self::TableEqual
 				| Self::KeyIndex
 				| Self::BytesText

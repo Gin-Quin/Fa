@@ -129,14 +129,22 @@ impl Validator<'_, '_> {
 		if let Some(index) = change.index {
 			self.index(index, Rule::CallArguments);
 		}
-		let Some((_, item)) = array.as_ref().and_then(Type::array) else {
+		let table = matches!(method, TablePut | TableTake);
+		let Some((_, item)) = array
+			.as_ref()
+			.and_then(Type::sequence)
+			.filter(|(shape, _)| shape.value_type.key().is_some() == table)
+		else {
 			if let Some(value) = change.value {
 				self.operand(value);
 			}
 			if array.is_some() {
 				self.report(
 					Rule::CallArguments,
-					format!("{method} requires an array place"),
+					format!(
+						"{method} requires {} place",
+						if table { "a table" } else { "an array" }
+					),
 				);
 			}
 			return None;
@@ -158,7 +166,8 @@ impl Validator<'_, '_> {
 		}
 		Some(match method {
 			ArrayPop if !item.has_none() => Type::union([item.clone(), Type::None]),
-			ArrayTake | ArrayPop => item.clone(),
+			TablePut => Type::Boolean,
+			TableTake | ArrayTake | ArrayPop => item.clone(),
 			_ => Type::Void,
 		})
 	}

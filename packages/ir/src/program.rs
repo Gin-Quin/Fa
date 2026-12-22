@@ -1129,6 +1129,8 @@ pub enum Builtin {
 	ArrayPop,
 	ArraySort,
 	ArrayReverse,
+	TablePut,
+	TableTake,
 }
 
 impl Builtin {
@@ -1142,7 +1144,9 @@ impl Builtin {
 			| Self::ArrayTake
 			| Self::ArrayPop
 			| Self::ArraySort
-			| Self::ArrayReverse => true,
+			| Self::ArrayReverse
+			| Self::TablePut
+			| Self::TableTake => true,
 		}
 	}
 }
@@ -1168,9 +1172,9 @@ impl Call {
 			return None;
 		};
 		let (index, value) = match (method, arguments) {
-			(ArrayPush, [value]) => (None, Some(value)),
+			(ArrayPush | TablePut, [value]) => (None, Some(value)),
 			(ArrayInsert, [index, value]) => (Some(index), Some(value)),
-			(ArrayDelete | ArrayTake, [index]) => (Some(index), None),
+			(ArrayDelete | ArrayTake | TableTake, [index]) => (Some(index), None),
 			(ArrayPop | ArraySort | ArrayReverse, []) => (None, None),
 			_ => return None,
 		};

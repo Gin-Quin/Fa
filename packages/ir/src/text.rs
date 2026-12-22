@@ -46,6 +46,8 @@ macro_rules! OperationNames {
 OperationNames!(Builtin,
 	ConsoleLog => "console.log",
 	ConsoleError => "console.error",
+	TablePut => "table.put",
+	TableTake => "table.take",
 	ArrayPush => "array.push",
 	ArrayInsert => "array.insert",
 	ArrayDelete => "array.delete",

@@ -1414,11 +1414,16 @@ impl Builder<'_> {
 					ArrayPop => fa_ir::Builtin::ArrayPop,
 					ArraySort => fa_ir::Builtin::ArraySort,
 					ArrayReverse => fa_ir::Builtin::ArrayReverse,
+					TablePut => fa_ir::Builtin::TablePut,
+					TableTake => fa_ir::Builtin::TableTake,
 				});
 				if builtin.changes_array() {
 					let (receiver, rest) = arguments.split_first().expect("array receiver");
 					let place = self.project(receiver, true);
-					let item = self.context.types.array_item(receiver.value_type);
+					let item = match receiver.value_type {
+						Type::Table(id) => Some(self.context.types.table_item(id)),
+						ty => self.context.types.array_item(ty),
+					};
 					let mut arguments = vec![Operand::Place(place)];
 					arguments.extend(self.operands(rest, false, item));
 					return Call { callee, arguments };

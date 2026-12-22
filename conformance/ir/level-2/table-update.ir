@@ -1,0 +1,20 @@
+-- prints: false true 1 [2] [1]
+-- prints: false [("a", 9)] [("a", 1)]
+file "main.fa"
+entry main
+
+function main(): Void {
+	local tags: Set<Int53> = array(1)
+	local before: Set<Int53> = tags
+	local first: Boolean = call table.put(tags, 1)
+	local second: Boolean = call table.put(tags, 2)
+	local removed: Int53 = call table.take(tags, 0)
+	call console.log(first, second, removed, tags, before)
+	local entry: (String, Int53) = record("a", 1)
+	local scores: Map<String, Int53> = array(entry)
+	local copy: Map<String, Int53> = scores
+	entry[1] = 9
+	local fresh: Boolean = call table.put(scores, entry)
+	entry[1] = 10
+	call console.log(fresh, scores, copy)
+}

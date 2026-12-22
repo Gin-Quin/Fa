@@ -1,10 +1,13 @@
 //! Package boundaries, source selection and test discovery. Only the
 //! selected script or test joins the importable modules of its roots.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use fa_codebase_parser::{Codebase, FileKind, Layout, Root, SourceFile, discover, scan_workspace};
+use fa_codebase_parser::{
+	Codebase, Entry, FileKind, Layout, Root, SourceFile, discover, scan_workspace,
+};
 
 use crate::{Configuration, Project};
 
@@ -182,19 +185,66 @@ impl Package {
 			.collect())
 	}
 
+	/// Scripts are independent programs. A referenced sibling contributes its
+	/// export, while unmentioned programs keep their own top-level statements.
+	fn script_imports(&self, path: &str) -> Result<HashSet<usize>, String> {
+		let mut selected = HashSet::new();
+		let mut pending = vec![Entry::File(
+			self.codebase.file_by_path(path).expect("known script"),
+		)];
+		while let Some(entry) = pending.pop() {
+			match entry {
+				Entry::Folder(id) => {
+					pending.extend(self.codebase.folders[id.index()].entries.values().copied())
+				}
+				Entry::File(index)
+					if self.codebase.files[index].root == Root::Scripts
+						&& selected.insert(index) =>
+				{
+					let file = self.directory.join(&self.codebase.files[index].path);
+					let text = fs::read_to_string(&file)
+						.map_err(|error| format!("cannot read {}: {error}", file.display()))?;
+					for name in crate::project::mentioned_names(&text) {
+						if let Some(entry) = self.codebase.lookup(index, &name) {
+							pending.push(entry);
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+		Ok(selected)
+	}
+
 	pub fn project(&self, path: &str) -> Result<Project, String> {
 		let source = self.file(path)?;
-		let modules = self.codebase.files.iter().filter(|file| {
-			file.path == path
-				|| (file.kind == FileKind::Module
-					&& (file.root == Root::Library || file.root == source.root))
-		});
+		let scripts = if source.root == Root::Scripts {
+			self.script_imports(path)?
+		} else {
+			HashSet::new()
+		};
+		let modules = self
+			.codebase
+			.files
+			.iter()
+			.enumerate()
+			.filter(|(index, file)| {
+				file.path == path
+					|| scripts.contains(index)
+					|| (file.kind == FileKind::Module
+						&& (file.root == Root::Library || file.root == source.root))
+			});
 		let mut codebase = Codebase::from_paths(
 			Layout::Package,
-			modules.map(|file| file.path.as_str()),
+			modules.map(|(_, file)| file.path.as_str()),
 			None,
 		);
 		let entry = codebase.file_by_path(path).expect("selected source");
+		for file in &mut codebase.files {
+			if file.path != path && file.kind == FileKind::Program {
+				file.kind = FileKind::Module;
+			}
+		}
 		if source.root == Root::Application && path == self.config.entry {
 			codebase.files[entry].kind = FileKind::Program;
 		}

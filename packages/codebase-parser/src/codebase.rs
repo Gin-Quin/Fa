@@ -45,6 +45,8 @@ pub enum Root {
 	/// The folder of a package itself: its configuration files and the `.fa`
 	/// files next to them.
 	Package,
+	/// Shared configuration helpers in the workspace folder.
+	Workspace,
 	/// The folder of a standalone file.
 	Standalone,
 }
@@ -56,6 +58,7 @@ impl Root {
 			Root::Library => Some("library"),
 			Root::Application => Some("application"),
 			Root::Scripts => Some("scripts"),
+			Root::Workspace => Some("workspace"),
 			Root::Package | Root::Standalone => None,
 		}
 	}
@@ -291,6 +294,7 @@ impl Codebase {
 					Some(&"library") => Root::Library,
 					Some(&"application") => Root::Application,
 					Some(&"scripts") => Root::Scripts,
+					Some(&"workspace") => Root::Workspace,
 					Some(_) => continue,
 				},
 			};
@@ -654,6 +658,9 @@ impl Codebase {
 		{
 			return Some(entry);
 		}
+		if name == "workspace" && file.root == Root::Package {
+			return self.root_folder(Root::Workspace).map(Entry::Folder);
+		}
 		if name == "library" && matches!(file.root, Root::Application | Root::Scripts) {
 			return self.root_folder(Root::Library).map(Entry::Folder);
 		}
@@ -678,6 +685,9 @@ impl Codebase {
 			.collect();
 		if let Some(root) = self.root_folder(file.root) {
 			names.extend(self.folders[root.index()].entries.keys().cloned());
+		}
+		if file.root == Root::Package && self.root_folder(Root::Workspace).is_some() {
+			names.push("workspace".to_string());
 		}
 		if matches!(file.root, Root::Application | Root::Scripts)
 			&& self.root_folder(Root::Library).is_some()

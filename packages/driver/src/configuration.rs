@@ -41,10 +41,10 @@ impl Configuration {
 	/// The settings used by the current JavaScript command-line target.
 	pub fn load(directory: &Path, workspace: Option<&Path>) -> Result<Self, String> {
 		let defaults = workspace
-			.map(|root| read(root, "workspace.fa"))
+			.map(|root| read(root, "workspace.fa", None))
 			.transpose()?
 			.unwrap_or_default();
-		let package = read(directory, "package.fa")?;
+		let package = read(directory, "package.fa", workspace)?;
 		let Some(name) = package.name else {
 			return Err(format!(
 				"{}: error[STR001]: the package needs a name",
@@ -85,26 +85,36 @@ impl Configuration {
 	}
 }
 
-fn read(directory: &Path, file: &str) -> Result<File, String> {
+fn read(directory: &Path, file: &str, workspace: Option<&Path>) -> Result<File, String> {
 	let path = directory.join(file);
 	let error = |error: std::io::Error| format!("cannot read {}: {error}", path.display());
 	let mut paths = vec![file.to_owned()];
-	for entry in fs::read_dir(directory).map_err(error)? {
-		let entry = entry.map_err(error)?;
-		let name = entry.file_name().to_string_lossy().into_owned();
-		if entry.file_type().map_err(error)?.is_file()
-			&& name.ends_with(".fa")
-			&& !name.ends_with(".test.fa")
-			&& !matches!(
-				name.as_str(),
-				"package.fa" | "workspace.fa" | "dependencies.fa"
-			) {
-			paths.push(name);
+	for (prefix, folder) in
+		std::iter::once(("", directory)).chain(workspace.map(|path| ("workspace/", path)))
+	{
+		for entry in fs::read_dir(folder).map_err(error)? {
+			let entry = entry.map_err(error)?;
+			let name = entry.file_name().to_string_lossy().into_owned();
+			if entry.file_type().map_err(error)?.is_file()
+				&& name.ends_with(".fa")
+				&& !name.ends_with(".test.fa")
+				&& !matches!(
+					name.as_str(),
+					"package.fa" | "workspace.fa" | "dependencies.fa"
+				) {
+				paths.push(format!("{prefix}{name}"));
+			}
 		}
 	}
 	let codebase = Codebase::from_paths(Layout::Package, paths.iter().map(String::as_str), None);
 	let entry = codebase.file_by_path(file).expect("configuration file");
-	let project = Project::load(directory, codebase, entry).map_err(error)?;
+	let project = Project::load_from(codebase, entry, |name| {
+		match (workspace, name.strip_prefix("workspace/")) {
+			(Some(path), Some(relative)) => path.join(relative),
+			_ => directory.join(name),
+		}
+	})
+	.map_err(error)?;
 	let compilation = project
 		.compile(Target::JavaScript, true)
 		.map_err(|error| error.to_string())?;

@@ -25,9 +25,17 @@ impl Project {
 	}
 
 	pub(crate) fn load(directory: &Path, codebase: Codebase, entry: usize) -> io::Result<Self> {
+		Self::load_from(codebase, entry, |path| directory.join(path))
+	}
+
+	pub(crate) fn load_from(
+		codebase: Codebase,
+		entry: usize,
+		resolve: impl Fn(&str) -> std::path::PathBuf,
+	) -> io::Result<Self> {
 		let mut sources = Vec::with_capacity(codebase.files.len());
 		for file in &codebase.files {
-			let path = directory.join(&file.path);
+			let path = resolve(&file.path);
 			sources.push((
 				path.to_string_lossy().into_owned(),
 				fs::read_to_string(path)?,
@@ -67,7 +75,7 @@ impl Project {
 
 /// Names after the first component of an access are looked up on their
 /// receiver. Only the first component can name a sibling or a root.
-fn mentioned_names(source: &str) -> HashSet<String> {
+pub(super) fn mentioned_names(source: &str) -> HashSet<String> {
 	use fa_parser::Node;
 	let tree = fa_parser::parse(source);
 	let mut members = HashSet::new();

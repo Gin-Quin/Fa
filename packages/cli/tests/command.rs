@@ -1163,3 +1163,59 @@ fn package_check_includes_tests_but_build_excludes_them() {
 	);
 	assert_eq!(fa(&root, &["build"]), outcome(0, "", ""));
 }
+
+#[test]
+fn package_test_helpers_see_neighbouring_values_from_their_namespace() {
+	let root = folder(
+		"package-namespace-tests",
+		&[
+			("package.fa", "export = { name = \"tool\" }\n"),
+			(
+				"library/nested/(shared)/start.fa",
+				"function begin = (): Integer => { console.log(\"init\")\n3 }\nexport = begin()\n",
+			),
+			(
+				"library/nested/suite.test.fa",
+				r#"namespace numbers = {
+	function add = (n: Integer) => start + n
+	test "first" { assert add(2) == 4 }
+	test "second" { assert add(2) == 5 }
+}
+"#,
+			),
+		],
+	);
+	for args in [
+		&["test"][..],
+		&["compiler", "interpret", "library/nested/suite.test.fa"],
+	] {
+		let result = fa(&root, args);
+		assert_eq!(result.status, 1, "{result:?}");
+		assert_eq!(
+			result.output,
+			"init\nfail library/nested/suite.test.fa:3:2 numbers.first\ninit\npass library/nested/suite.test.fa:4:2 numbers.second\n",
+			"{result:?}"
+		);
+	}
+}
+
+#[test]
+fn a_nested_script_sees_siblings_and_the_scripts_root() {
+	let root = folder(
+		"script-siblings",
+		&[
+			("package.fa", "export = { name = \"tool\" }\n"),
+			(
+				"scripts/nested/hello.fa",
+				"console.log(message, punctuation)\n",
+			),
+			("scripts/nested/message.fa", "export = \"Hello\"\n"),
+			("scripts/punctuation.fa", "export = \"!\"\n"),
+			("scripts/ignored.fa", "console.log(\"other\")\n"),
+		],
+	);
+	assert_eq!(
+		fa(&root, &["run", "scripts/nested/hello.fa"]),
+		outcome(0, "Hello !\n", "")
+	);
+}

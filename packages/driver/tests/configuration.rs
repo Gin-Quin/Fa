@@ -177,3 +177,26 @@ fn duplicate_names_and_nested_packages_are_rejected() {
 			.contains("CFG006")
 	);
 }
+
+#[test]
+fn package_settings_can_use_the_workspace_namespace_and_local_helpers() {
+	let root = project(
+		"configuration-workspace-namespace",
+		&[
+			("workspace.fa", "export = { targets = shared.targets }\n"),
+			(
+				"shared.fa",
+				"export = { targets = [\"bun\"], output = \"generated\" }\n",
+			),
+			(
+				"packages/tool/package.fa",
+				"export = { name = label, build = { output = workspace.shared.output } }\n",
+			),
+			("packages/tool/label.fa", "export = \"tool\"\n"),
+		],
+	);
+	let config = Configuration::load(&root.join("packages/tool"), Some(&root)).unwrap();
+	assert_eq!(config.targets, ["bun"]);
+	assert_eq!(config.output, "generated");
+	assert_eq!(config.name, "tool");
+}

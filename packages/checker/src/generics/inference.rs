@@ -201,7 +201,7 @@ impl<'tree> Checker<'tree> {
 
 	/// The speculative expression and its flow facts are discarded. Keep a
 	/// short-lived memo for nested applications like id(id(id(value))).
-	fn probe_type(&mut self, body: &Body<'tree>, node: usize) -> Option<Type> {
+	pub(super) fn probe_type(&mut self, body: &Body<'tree>, node: usize) -> Option<Type> {
 		match syntax::view(self.tree, node) {
 			View::Integer(_) => return Some(Type::Integer(self.integer())),
 			View::Boolean(_) => return Some(Type::Boolean),

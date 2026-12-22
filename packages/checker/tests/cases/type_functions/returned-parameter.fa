@@ -1,0 +1,13 @@
+type Human = { name: String }
+type Locked = { name: "Ana" | "Bao", id: Integer }
+function renamed = (human: Human, name: String): Type<human> => {
+	mutable duplicate = human
+	duplicate.name = name
+	duplicate
+}
+let locked: Locked = { name = "Ana", id = 4 }
+let rejected = renamed(locked, "Leo") -- error: EF004
+function invalid = (human: Human): Type<human> => {
+	console.log(human.id) -- error: E-OBJ-5
+	human
+}

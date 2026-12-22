@@ -1,0 +1,8 @@
+export namespace = {
+	type Member = { name: String }
+	function renamed = (member: Member, title: String): Type<member> => {
+		mutable renamedMember = member
+		renamedMember.name = title
+		renamedMember
+	}
+}

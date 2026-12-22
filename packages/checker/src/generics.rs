@@ -18,6 +18,7 @@ mod constants;
 mod declarations;
 mod inference;
 mod methods;
+mod returned;
 
 pub use inference::Usage;
 
@@ -105,6 +106,7 @@ type Declaration = (Name, Option<usize>);
 #[derive(Default)]
 pub struct Generics<'tree> {
 	templates: HashMap<Declaration, Template<'tree>>,
+	returned: HashMap<usize, returned::Returned<'tree>>,
 	instances: HashMap<(Declaration, Vec<Argument>), Instance>,
 	bindings: HashMap<Instance, Bindings>,
 	pub active: Bindings,

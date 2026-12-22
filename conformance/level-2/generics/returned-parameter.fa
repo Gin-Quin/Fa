@@ -1,0 +1,21 @@
+type Human = { name: String }
+type Hero = { ...Human, powers: Array<String> }
+function renamed = (human: Human, name: String): Type<human> => {
+	mutable duplicate = human
+	duplicate.name = name
+	duplicate
+}
+function same = (human: Human) => human
+function plain = (human: Human): Human => human
+function source = (): Hero => {
+	console.log("once")
+	{ name = "Ada", powers = ["fly"] }
+}
+let renamedHero = renamed(name = "Bo", human = source())
+-- prints: once
+console.log(renamedHero.name, renamedHero.powers) -- prints: Bo ["fly"]
+let again = same(renamedHero)
+let basic = renamed(Human { name = "Ada" }, "Clark")
+console.log(again.powers, basic, plain(again)) -- prints: ["fly"] { name = "Clark" } { name = "Bo" }
+let guest = same({ name = "Guest", level = 5 })
+console.log(guest.level) -- prints: 5

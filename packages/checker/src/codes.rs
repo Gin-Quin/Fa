@@ -25,6 +25,9 @@ pub const TYPE_FUNCTION_DEPTH: &str = "TF001";
 /// No type pattern accepts the argument of a type function.
 pub const TYPE_FUNCTION_BRANCH: &str = "TF007";
 
+/// A returned copy must still satisfy the actual argument's narrower fields.
+pub const NARROWER_WRITE: &str = "EF004";
+
 /// A receiver belongs at the start of a method signature.
 pub const MISPLACED_SELF: &str = "FN040";
 /// A receiver always has its enclosing type.

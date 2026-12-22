@@ -236,6 +236,9 @@ impl<'tree> Checker<'tree> {
 			);
 			return;
 		}
+		if !is_predicate {
+			self.register_returned_parameter(name, statement, owner);
+		}
 		self.reserve_function(name, is_predicate, statement, owner);
 	}
 
@@ -527,6 +530,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let value_type = self
 			.callback_parameter(name)
+			.or_else(|| self.returned_binding(name))
 			.or_else(|| type_expression.and_then(|written| self.written_in(body, written, false)));
 		if let Some(later) = self.refused_name(name, true) {
 			self.later(later, name.span());
@@ -887,6 +891,18 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
+		let callee = match callee {
+			Some(Callee::Function(function)) => {
+				let target =
+					self.returned_instance(function, body, arguments, receiver.is_some(), span);
+				if target != function {
+					self.record_call(target, span)
+				} else {
+					callee
+				}
+			}
+			_ => callee,
+		};
 		let entry = match callee {
 			Some(Callee::Function(function)) => self.functions.get(function.0 as usize),
 			_ => None,

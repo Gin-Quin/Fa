@@ -1,0 +1,8 @@
+use { Member, renamed as rename } = team
+type Input = Parameters<Type<rename>>
+function wrapper = (member: Member): Type<member> => rename(member, "Kate")
+let user = { name = "Ada", id = 4 }
+let result = wrapper(user)
+let parameters: Input = { member = { name = "Tim" }, title = "Bo" }
+console.log(result.id, result.name, user.name, rename(parameters.member, parameters.title))
+-- prints: 4 Kate Ada { name = "Bo" }

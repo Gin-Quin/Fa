@@ -1,7 +1,7 @@
 //! An annotated declaration gets its public names and contract from the written
 //! type. An alias without an annotation preserves the original defaults too.
 
-use fa_parser::SourceSpan;
+use fa_parser::{Name, SourceSpan};
 
 use super::{DefaultArgument, ResultState, Signature};
 use crate::check::{Checker, checked_body};
@@ -15,6 +15,7 @@ pub(super) struct Forward {
 	pub ty: Type,
 	pub value: Option<Value>,
 	pub steps: Vec<FunctionId>,
+	pub bound: Vec<Name>,
 }
 
 impl<'tree> Checker<'tree> {
@@ -28,6 +29,7 @@ impl<'tree> Checker<'tree> {
 		let mut inherited = None;
 		let mut steps = Vec::new();
 		let mut ready = None;
+		let mut bound = Vec::new();
 		let written = match annotation {
 			Some(index) => Some(self.written_type(index, false)?),
 			None => None,
@@ -38,6 +40,15 @@ impl<'tree> Checker<'tree> {
 			ty
 		} else {
 			let (value, chain) = match syntax::view(self.tree, expression) {
+				View::Partial {
+					function,
+					arguments,
+				} => {
+					let partial = self.partial(&mut scope, function, arguments, span, true)?;
+					inherited = Some(partial.defaults);
+					bound = partial.bound;
+					(partial.value, Vec::new())
+				}
 				View::Compose(operands) => self.composition(&mut scope, operands, span)?,
 				View::Index { target, index } => {
 					let owner = self.value(&mut scope, target, Wants::Value)?;
@@ -53,7 +64,10 @@ impl<'tree> Checker<'tree> {
 					return None;
 				}
 			};
-			if chain.is_empty() && matches!(value.value_type(), Type::Function(_)) {
+			if chain.is_empty()
+				&& inherited.is_none()
+				&& matches!(value.value_type(), Type::Function(_))
+			{
 				self.error(
 					codes::DYNAMIC_FUNCTION,
 					"This function is known only at runtime. Store it with `let`",
@@ -78,6 +92,9 @@ impl<'tree> Checker<'tree> {
 					return None;
 				}
 				inherited = Some(signature.defaults.clone());
+				if let Some(forward) = &signature.forward {
+					bound = forward.bound.clone();
+				}
 			}
 			let value = if let Some(ty) = written {
 				inherited = None;
@@ -121,6 +138,7 @@ impl<'tree> Checker<'tree> {
 				forward: Some(Box::new(Forward {
 					ty,
 					value: ready,
+					bound,
 					steps,
 				})),
 			},

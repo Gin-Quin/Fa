@@ -20,6 +20,7 @@ mod composition;
 mod declarations;
 mod lambdas;
 mod methods;
+mod partial;
 mod values;
 
 pub(crate) use arguments::DefaultArgument;

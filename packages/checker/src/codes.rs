@@ -17,7 +17,7 @@ pub const UNQUALIFIED_METHOD: &str = "FN043";
 pub const BOUND_METHOD: &str = "FN044";
 
 /// A namespace only exposes public members.
-pub const PRIVATE_MEMBER: &str = "MOD009";
+pub const PRIVATE_NAMESPACE_MEMBER: &str = "MOD009";
 /// A namespace has no runtime value.
 pub const NAMESPACE_VALUE: &str = "TY008";
 /// A mutable namespace member can be written only from its file.
@@ -378,3 +378,5 @@ pub const COMPOSITION_TYPE: &str = "FN091";
 pub const COMPOSITION_INDEX: &str = "FN093";
 pub const UNKNOWN_CHAIN: &str = "FN095";
 pub const DYNAMIC_FUNCTION: &str = "FN110";
+pub const PARTIAL_NAME: &str = "FN100";
+pub const BOUND_ARGUMENT: &str = "FN102";

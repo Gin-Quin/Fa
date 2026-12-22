@@ -1,0 +1,12 @@
+function xyz = (x: Integer, y: Integer, z: Integer) => x + y + z
+function invalid = xyz with (1) -- error: FN100
+function xz = xyz with (y = 0)
+xz(1, 2, y = 3) -- error: FN102
+let wrong = xyz with (z = false) -- error: E-TYPE-1
+let same = xyz with (z = 1, z = 2) -- error: FN022
+let unknown = xyz with (other = 3) -- error: FN023
+function positive = (n: Integer): Integer where n > 0 => n
+let bad = positive with (n = 0) -- error: E-CONTRACT-1
+function atLeast = (n: Integer, floor: Integer): Integer where n >= floor => n
+function aboveOne = atLeast with (floor = 1)
+aboveOne(0) -- error: E-CONTRACT-1

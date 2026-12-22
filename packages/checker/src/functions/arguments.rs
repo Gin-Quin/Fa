@@ -176,7 +176,28 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let entry = &self.functions[function.0 as usize];
 		let name = entry.name;
-		let defaults = entry.signature.as_ref()?.defaults.clone();
+		if let Some(forward) = entry
+			.signature
+			.as_ref()
+			.and_then(|signature| signature.forward.as_ref())
+		{
+			for &argument in arguments {
+				if let Some((key, _)) = syntax::supplied_argument(self.tree, argument)
+					&& forward
+						.bound
+						.iter()
+						.any(|&bound| self.text(bound) == self.text(key))
+				{
+					self.error(
+						codes::BOUND_ARGUMENT,
+						"This parameter is already bound",
+						key.span(),
+					);
+					return None;
+				}
+			}
+		}
+				let defaults = entry.signature.as_ref()?.defaults.clone();
 		let first = usize::from(receiver.is_some());
 		let positions = self.positions(name, span, arguments, &parameters[first..], |i| {
 			defaults[first + i].is_some()

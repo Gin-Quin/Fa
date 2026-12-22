@@ -32,7 +32,7 @@ impl Modules<'_> {
 
 	fn member(&self, symbol: Symbol, name: &str) -> Option<Symbol> {
 		match symbol {
-			Symbol::Folder(folder) => self.from_entry(self.codebase?.member(folder, name)?),
+			Symbol::Folder(folder) => self.entry_symbol(self.codebase?.member(folder, name)?),
 			Symbol::Declaration(namespace) => {
 				let scope = *self.namespaces.get(&namespace)?;
 				self.scopes[scope].names.get(name).copied()
@@ -94,7 +94,7 @@ impl<'tree> Checker<'tree> {
 		let text = self.text(name);
 		let (code, message) = if text.starts_with('#') {
 			(
-				codes::PRIVATE_MEMBER,
+				codes::PRIVATE_NAMESPACE_MEMBER,
 				format!("The member `{text}` is private to its namespace"),
 			)
 		} else {

@@ -117,7 +117,7 @@ impl<'tree> Modules<'tree> {
 		self.scopes[self.current].file
 	}
 
-	fn from_entry(&self, entry: Entry) -> Option<Symbol> {
+	fn entry_symbol(&self, entry: Entry) -> Option<Symbol> {
 		match entry {
 			Entry::File(file) => self.exports[file].map(Symbol::Declaration),
 			Entry::Folder(folder) => Some(Symbol::Folder(folder)),
@@ -132,7 +132,7 @@ impl<'tree> Modules<'tree> {
 			}
 			scope = self.scopes[index].parent;
 		}
-		self.from_entry(self.codebase?.lookup(self.file(), name)?)
+		self.entry_symbol(self.codebase?.lookup(self.file(), name)?)
 	}
 
 	pub fn lookup(&self, name: &str) -> Option<Name> {

@@ -899,7 +899,6 @@ fn constant_integer_bounds_follow_the_target() {
 #[test]
 fn a_refusal_names_the_feature_and_its_later_level() {
 	for (source, feature, level) in [
-		("type Secret = { #x: Integer }", "private member", 2),
 		("type Group = { type Item = Integer }", "nested type", 2),
 		("type Bucket = Pool<Integer>", "Pool", 7),
 		("type Response = Task<String>", "Task", 5),

@@ -1,0 +1,27 @@
+function xyz = (x: Integer, y: Integer, z: Integer = x + y) => x + y + z
+function xz = xyz with (y = 3)
+console.log(xz(1, 2), xz(2), xz(z = 8, x = 1))
+-- prints: 6 10 12
+type Bound = () => Integer
+function increment = (value: Integer): Integer => value + 1
+function bind = (operation: (amount: Integer) => Integer): Bound => operation with (amount = 2)
+let bound = bind(increment)
+console.log(bound())
+-- prints: 3
+function show = (n: Integer) => {
+	console.log(n)
+}
+function describe = (n: Integer): Integer => {
+	show(n)
+	n
+}
+let oneLeft = xyz with (z = describe(3), x = describe(1))
+console.log(oneLeft(4), oneLeft(6))
+-- prints: 3
+-- prints: 1
+-- prints: 8 10
+function atLeast = (n: Integer, floor: Integer): Integer where n >= floor ensures result >= floor => n
+function positive = atLeast with (floor = 1)
+function needsOne = (n: Integer): Integer where n >= 1 => n
+console.log(needsOne(positive(3)))
+-- prints: 3

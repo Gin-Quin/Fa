@@ -26,7 +26,7 @@ source ──parse──▶ syntax tree ──check──▶ checked program ─
 
 A stage is a function from its input to its output. It keeps no state between two calls, and it never changes its input.
 
-The [contracts design](contracts.md) traces a single proof through the checker and lowering, and describes how modules and effects will extend it.
+The [contracts design](contracts.md) traces a single proof through the checker and lowering, and shows how proofs cross files and how effects will change them.
 
 ## Crates
 
@@ -36,14 +36,14 @@ The [contracts design](contracts.md) traces a single proof through the checker a
 | `fa-formatter` | `packages/formatter` | `fa format` | Kept |
 | `fa-codebase-parser` | `packages/codebase-parser` | The files and folders of a package or a workspace | Kept |
 | `fa-native-api` | `packages/native-api` | Targets and options shared with the native helper | Kept |
-| `fa-ir` | `packages/ir` | IR types, text format and validation | Level 1 |
-| `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 1 |
-| `fa-lowering` | `packages/lowering` | Checked program to IR | Level 1 |
-| `fa-interpreter` | `packages/interpreter` | Reference execution of the IR and, later, compile-time evaluation | Level 1 |
-| `fa-codegen-js` | `packages/codegen-js` | IR to JavaScript | Level 1 |
-| `fa-driver` | `packages/driver` | Chains the stages and runs the conformance programs | Level 1 |
-| `fa-conformance` | `packages/conformance` | Reads the expectations a test program announces and compares a run with them | Level 1 |
-| `fa` | `packages/cli` | The `fa` command and the standalone test runner | Level 1 |
+| `fa-ir` | `packages/ir` | IR types, text format and validation | Level 2 |
+| `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 2 |
+| `fa-lowering` | `packages/lowering` | Checked program to IR | Level 2 |
+| `fa-interpreter` | `packages/interpreter` | Reference execution of the IR and, later, compile-time evaluation | Level 2 |
+| `fa-codegen-js` | `packages/codegen-js` | IR to JavaScript | Level 2 |
+| `fa-driver` | `packages/driver` | Loads reachable files, chains the stages and runs the conformance programs | Level 2 |
+| `fa-conformance` | `packages/conformance` | Discovers single-file and multi-file cases and compares runs with their expectations | Level 2 |
+| `fa` | `packages/cli` | The `fa` command, workspace selection, build output and test discovery | Level 2 |
 | `website` | `packages/website` | The documentation site | Kept |
 
 An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read the syntax tree, so it cannot decide the meaning of a program again. The dependencies between crates enforce it.
@@ -65,8 +65,8 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 | --- | --- | --- |
 | 0 | Integers, booleans, strings and templates, `let`, `mutable`, assignment, functions and calls, `if`, `while`, `loop`, `break`, `continue`, `return`, `console.log` | [Runs on both engines](tasks/Run%20the%20conformance%20programs%20of%20level%200%20on%20every%20engine.md) |
 | 1 | Numbers, ranges, objects, tuples, unions, enumerations, `Fields`, `when`, optionals, errors, contracts, arrays, strings, bytes, `for`, tests | [Runs on both engines](tasks/Implement%20language%20level%201.md) |
-| 2 | Generics, methods, destructuring, maps and sets, function values, modules of several files | [In progress](tasks/Implement%20language%20level%202.md) |
-| 3 | Ownership, references, destructors, effects | [Backlog](tasks/Implement%20language%20level%203.md) |
+| 2 | Generics, methods, destructuring, maps and sets, function values, modules of several files | [Runs on both engines](tasks/Implement%20language%20level%202.md) |
+| 3 | Ownership, references, destructors, effects | [Ready to start](tasks/Implement%20language%20level%203.md) |
 | 4 | Native engine for levels 1 to 3 | [Backlog](tasks/Implement%20language%20level%204.md) |
 | 5 | Tasks and cancellation | [Backlog](tasks/Implement%20language%20level%205.md) |
 | 6 | Reactivity and components | [Backlog](tasks/Implement%20language%20level%206.md) |
@@ -75,7 +75,7 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 
 The [journal](journal.md) records integrated work and dated checks. The [task views](tasks.base) track individual changes and their prerequisites.
 
-The [level 1 review](tasks/Review%20the%20level%201%20implementation%20notes.md) aligns the `:::implementation` notes for single-file programs with the active engines. [Later notes](tasks/Revise%20the%20implementation%20notes%20of%20the%20documentation.md) are reviewed as each level opens.
+The [level 1 review](tasks/Review%20the%20level%201%20implementation%20notes.md) covers single-file programs. The [level 2 review](tasks/Review%20level%202%20diagnostics%20and%20implementation%20notes.md) covers modules, generics, function values, patterns, collections and project commands. [Later implementation notes](tasks/Revise%20the%20implementation%20notes%20of%20the%20documentation.md) are reviewed as each level opens.
 
 ## Requirements kept for later
 
@@ -99,9 +99,9 @@ Run these from the repository root.
 | The lowering | `cargo test -p fa-lowering`. An example is a program of `packages/lowering/tests/programs/` beside the IR text expected for it (`UPDATE_GOLDEN=1` rewrites the texts: read every change). Every program the checker accepts must also lower to valid IR. |
 | The interpreter | `cargo test -p fa-interpreter` runs every program of `conformance/ir/level-*/` and compares its output, its exit status and its standard error with what the program announces. |
 | The JavaScript generator | `cargo test -p fa-codegen-js` needs Bun. An example is an IR program of `packages/codegen-js/tests/programs/` beside the JavaScript expected for it (`UPDATE_GOLDEN=1` rewrites the files: read every change). Every program of `conformance/ir/level-*/` is also generated in both styles and run. |
-| The driver, or any stage of the chain | `cargo test -p fa-driver` needs Bun. It compiles every program of `conformance/level-*/` and runs it on the interpreter and, as JavaScript of both styles, on Bun: each run does what the program announces. |
-| The command line | `cargo test -p fa` needs Bun. Each test runs the built `fa` on small files and compares its standard output, its standard error, its exit status and the files it writes. |
-| The conformance programs or their expectations | `cargo test -p fa-conformance` checks that every program of `conformance/level-*/` parses and announces what it expects. |
+| The driver, or any stage of the chain | `cargo test -p fa-driver` needs Bun. It checks [single-file programs](../conformance/level-2/) and [projects](../conformance/modules/level-2/), including the source file of each project diagnostic. Each accepted case runs on the interpreter and on Bun in both JavaScript styles. |
+| The command line | `cargo test -p fa` needs Bun. Each test runs the built `fa` on files, packages or workspaces and compares its output, exit status and written files. The [guides](../packages/cli/tests/command/guides.rs) supply two of the test projects. |
+| The conformance programs or their expectations | `cargo test -p fa-conformance` verifies that every case in `conformance/level-*/` and `conformance/modules/level-*/` parses and [announces its expectations](../conformance/README.md#expectations). |
 | Anything | `just test` runs every test of the workspace. |
 
 A crate adds its row here when it lands.

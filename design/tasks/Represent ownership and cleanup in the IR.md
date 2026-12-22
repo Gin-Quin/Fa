@@ -1,0 +1,17 @@
+---
+status: todo
+priority: P1
+milestone: alpha
+area: Compiler
+tags: [compiler, level-3, ir, ownership, interpreter, javascript]
+ids: []
+depends-on:
+  - "[[Implement language level 2]]"
+---
+
+# Represent ownership and cleanup in the IR
+
+## Acceptance
+
+- Add the [level 3 operands and statements](../intermediate-representation.md#6-what-the-later-levels-add) for copies, moves, borrows and destruction. Make parameter ownership, reference owners and conditional cleanup explicit.
+- Round-trip valid programs through the text format. Reject invalid uses in the validator. Exercise the same hand-written IR in the interpreter and both JavaScript styles.

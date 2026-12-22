@@ -1,10 +1,39 @@
 # Compiler journal
 
-[Level 2 plan](tasks/Implement%20language%20level%202.md) · [Level 1 results](tasks/Implement%20language%20level%201.md) · [Task views](tasks.base) · [Architecture](compiler-architecture.md) · [Language decisions](decisions.md)
+[Level 3 plan](tasks/Implement%20language%20level%203.md) · [Level 2 results](tasks/Implement%20language%20level%202.md) · [Level 1 results](tasks/Implement%20language%20level%201.md) · [Task views](tasks.base) · [Architecture](compiler-architecture.md) · [Language decisions](decisions.md)
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
 
 ## 2026-12-22
+
+### Level 2 complete
+
+**Checkpoint** `6906fe8a5` · Rust formatting and Clippy passed · 880 tests passed · the optional parser stress test passed separately
+
+The [level 2 record](tasks/Implement%20language%20level%202.md) groups the completed work by feature. The [scoreboard](../conformance/modules/level-2/scoreboard/main.fa) prints the same winner and loads its scores once through `fa compiler interpret`, `fa run` and the output of `fa build` on Bun.
+
+| Suite | Verified at this checkpoint |
+| --- | --- |
+| [Fa conformance](../conformance/README.md) | Level 2 adds 138 single-file programs and 45 projects. Of these, 165 run on the interpreter and both JavaScript styles on Bun. The other 18 check errors at the expected file and line. Levels 0 and 1 retain 71 and 591 cases. |
+| [CLI](driver.md#project-compilation) | The CLI checked all 183 cases in place with their neighboring files present. `fa run` and the output of `fa build` matched the interpreter. All 255 Fa files in the new cases pass `fa format --check`. |
+| [IR conformance](../conformance/ir/) | The 8 new programs bring the total to 217. The [driver](../packages/driver/tests/conformance.rs) also checks the IR text round trip for accepted projects on both target layouts. |
+| [Documentation](tasks/Review%20level%202%20diagnostics%20and%20implementation%20notes.md) | The two [introductory projects](../packages/cli/tests/command/guides.rs) build and run. The website passed type, snippet and article checks. Its 79 pages have 6,168 internal links with no missing destinations. |
+| [Legacy review](../conformance/README.md#admitting-a-legacy-program) | `fa check` completed on all 5,030 remaining files. The 945 accepted inputs produced IR and completed a build or test run. The other 4,085 reported errors. These files remain outside the conformance counts. |
+
+A separate run with [overflow checks](driver.md#arithmetic-overflow) disabled compared both JavaScript styles with the interpreter. All three agreed. The [field default](../conformance/modules/level-2/field-location) and [parameter default](../conformance/modules/level-2/parameter-location) then print `9007199254740992`. With checks enabled they stop at the line that defines the default.
+
+The interpreter and `fa run` agreed on output, errors and exit status for all 429 legacy examples compared. Of those, 416 matched their historical output. Ten expect different string or number formatting and three assume native capacity for [arrays](../documentation/collections/arrays.md#capacity-and-reservation) or [strings](../documentation/values/strings.md#capacity-and-reservation).
+
+The level 1 fixtures dropped four `E-LEVEL-1` expectations when [comparators](../conformance/level-1/array-methods/order-refusals.fa), [stored parsers](../conformance/level-1/enumerations/member-operation-errors.fa) and [destructuring](../conformance/level-1/when/binding-errors.fa) became available. The Fa code in those cases is unchanged. All 662 cases from levels 0 and 1 give the same diagnostics in isolation and with their neighboring files present.
+
+| Final checks | Result |
+| --- | --- |
+| Name lookup | Running the examples in place exposed seven accidental imports. [Local names and aliases](tasks/Resolve%20namespace%20members%20and%20aliases.md) now take precedence over other scripts and neighboring programs. This also let 16 more legacy examples compile. |
+| Diagnostics | The checker reports [inference cycles across files](../conformance/modules/level-2/inferred-callback-cycle) and identifies [destructors](../packages/checker/tests/cases/later-levels/destructors.foreign.fa) as level 3. The driver fails the build if the checker produces neither a program nor an error. |
+| Calls | A method preserves [both integer kinds](../conformance/level-2/methods/integer-alternatives.fa). Direct and stored [console calls](../conformance/level-2/console-spreads.fa) expand collections in order and [check earlier arguments](../packages/checker/tests/cases/function_values/console.fa) even when a later argument never returns. |
+| Test discovery | The [test harness](../packages/conformance/src/lib.rs) reports unreadable files and directories. All six [task tests](../scripts/tests/) pass. |
+
+[Level 3](tasks/Implement%20language%20level%203.md) can start with the IR representation of ownership and the resolution of reference paths. The CLI target remains Bun. Native execution belongs to [level 4](tasks/Implement%20language%20level%204.md).
 
 ### Generic applications and type differences
 

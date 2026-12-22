@@ -13,7 +13,9 @@ Review each `:::implementation` section as its [language level](../compiler-arch
 
 ## Progress
 
-The [level 1 review](Review%20the%20level%201%20implementation%20notes.md) covers single-file programs and the two active engines. Continue with module boundaries, name lookup and function values when [level 2](Implement%20language%20level%202.md) adds them.
+- [Level 1](Review%20the%20level%201%20implementation%20notes.md) covers single-file programs and the two active engines.
+- [Level 2](Review%20level%202%20diagnostics%20and%20implementation%20notes.md) covers modules, generics, methods, function values, patterns, collections and project commands.
+- [Level 3](Review%20level%203%20diagnostics%20and%20implementation%20notes.md) will cover ownership, reference paths, effects and destruction.
 
 ## Acceptance
 

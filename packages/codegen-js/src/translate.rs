@@ -323,7 +323,7 @@ impl<'program> Translator<'program> {
 			Statement::AssertionFailed(assertion) => self.assertion_failed(assertion),
 			Statement::Stop { reason, location } => tree::Statement::Expression(Expression::Call {
 				callee: tree::Callee::Stop,
-				arguments: vec![Expression::String(reason.clone()), self.place(*location)],
+				arguments: vec![Expression::String(reason.clone()), self.place(location)],
 			}),
 			// The error is stored as a `return` stores its value: into the error of the innermost
 			// handler, else into the caller.
@@ -368,7 +368,7 @@ impl<'program> Translator<'program> {
 			};
 			tree::push_value(&mut text, value);
 		}
-		let mut arguments = vec![Expression::Template(text), self.place(assertion.location)];
+		let mut arguments = vec![Expression::Template(text), self.place(&assertion.location)];
 		if self.testing {
 			arguments.push(Expression::Integer(1));
 		}
@@ -378,8 +378,8 @@ impl<'program> Translator<'program> {
 		})
 	}
 
-	fn place(&self, location: Location) -> Expression {
-		Expression::String(format!("{}:{location}", self.function.file))
+	fn place(&self, location: &Location) -> Expression {
+		Expression::String(location.in_file(&self.function.file).to_string())
 	}
 
 	fn value(&mut self, receiver: Receiver, target: &Type, value: &Value) -> Expression {
@@ -599,7 +599,7 @@ impl<'program> Translator<'program> {
 				Overflow::Stop {
 					type_name,
 					location,
-				} => self.checked(target, Helper::Negate, vec![value], type_name, *location),
+				} => self.checked(target, Helper::Negate, vec![value], type_name, location),
 			},
 			UnaryOperator::EncodeUtf8 => helper_call(Helper::EncodeUtf8, vec![value], false),
 			UnaryOperator::DecodeUtf8 => helper_call(Helper::DecodeUtf8, vec![value], false),
@@ -816,11 +816,11 @@ impl<'program> Translator<'program> {
 			// A quotient or remainder is exact even when it leaves the destination.
 			BinaryOperator::FloorDivide | BinaryOperator::FloorRemainder => {
 				let result = self.unchecked_binary(target, operator, left, right);
-				return self.checked(target, Helper::Check, vec![result], type_name, *location);
+				return self.checked(target, Helper::Check, vec![result], type_name, location);
 			}
 			_ => unreachable!("only arithmetic can overflow"),
 		};
-		self.checked(target, helper, vec![left, right], type_name, *location)
+		self.checked(target, helper, vec![left, right], type_name, location)
 	}
 
 	/// BigInt operations stay exact up to the destination check, including a store
@@ -866,7 +866,7 @@ impl<'program> Translator<'program> {
 						Helper::CheckedBigPower,
 						vec![left, right],
 						type_name,
-						*location,
+						location,
 					);
 					return from_big(checked, target);
 				}
@@ -902,7 +902,7 @@ impl<'program> Translator<'program> {
 			Overflow::Stop {
 				type_name,
 				location,
-			} => self.checked(target, Helper::Check, vec![result], type_name, *location),
+			} => self.checked(target, Helper::Check, vec![result], type_name, location),
 		};
 		if *overflow == Overflow::None && !wide(target) {
 			// Number(undefined) would turn a missing result into NaN.
@@ -1146,7 +1146,7 @@ impl<'program> Translator<'program> {
 		helper: Helper,
 		mut arguments: Vec<Expression>,
 		type_name: &str,
-		location: Location,
+		location: &Location,
 	) -> Expression {
 		arguments.push(Expression::String(type_name.to_string()));
 		arguments.push(self.place(location));

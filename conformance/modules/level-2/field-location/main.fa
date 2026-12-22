@@ -1,0 +1,5 @@
+let box = Box {}
+console.log(box.value)
+-- exit: 101
+-- stderr: stop: integer overflow: 9007199254740992 doesn't fit in Integer
+-- stderr:   at Box.fa:4:19

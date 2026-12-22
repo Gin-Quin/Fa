@@ -1,0 +1,4 @@
+console.log(example.add(9007199254740991))
+-- exit: 101
+-- stderr: stop: integer overflow: 9007199254740992 doesn't fit in Integer
+-- stderr:   at example.fa:4:16

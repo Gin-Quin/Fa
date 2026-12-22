@@ -1,0 +1,9 @@
+-- exit: 101
+-- stderr: stop: missing field
+-- stderr:   at data/Row.fa:8:12
+file "main.fa"
+entry main
+
+function main(): Void {
+	stop "missing field" at "data/Row.fa" 8:12
+}

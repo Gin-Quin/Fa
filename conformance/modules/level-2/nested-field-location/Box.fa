@@ -1,0 +1,9 @@
+function load = (): Integer => 42
+
+export type = {
+	value: Integer = do {
+		let n = load()
+		assert n < 20
+		n
+	}
+}

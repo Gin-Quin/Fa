@@ -147,6 +147,12 @@ fn check_modules(folder: &Path) -> Result<(), String> {
 		expectations.diagnostics.append(&mut case.diagnostics);
 		if file == entry {
 			expectations.prints = case.prints;
+			// A stop names its file relative to the program directory in the fixture.
+			for line in &mut case.stderr {
+				if let Some(location) = line.strip_prefix("  at ") {
+					*line = format!("  at {}", folder.join(location).display());
+				}
+			}
 			expectations.stderr = case.stderr;
 			expectations.exit = case.exit;
 		}

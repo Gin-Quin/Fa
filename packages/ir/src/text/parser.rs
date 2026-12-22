@@ -879,10 +879,15 @@ impl<'text> Parser<'text> {
 
 	fn location(&mut self) -> Parsed<Location> {
 		self.require("at")?;
+		let file = if self.current().text.starts_with('"') {
+			Some(self.take().string()?.into_boxed_str())
+		} else {
+			None
+		};
 		let line = self.number()?;
 		self.require(":")?;
 		let column = self.number()?;
-		Ok(Location { line, column })
+		Ok(Location { file, line, column })
 	}
 }
 

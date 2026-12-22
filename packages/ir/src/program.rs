@@ -1127,11 +1127,20 @@ pub enum Overflow {
 	},
 }
 
-/// A place of the source file of the function, both counted from 1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// A source position, with both coordinates counted from 1.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Location {
+	/// Set for code expanded from another file, such as a field default.
+	pub file: Option<Box<str>>,
 	pub line: u32,
 	pub column: u32,
+}
+
+impl Location {
+	pub fn in_file<'a>(&'a self, function_file: &'a str) -> impl std::fmt::Display + 'a {
+		let file = self.file.as_deref().unwrap_or(function_file);
+		std::fmt::from_fn(move |f| write!(f, "{file}:{}:{}", self.line, self.column))
+	}
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

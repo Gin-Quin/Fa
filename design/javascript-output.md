@@ -61,7 +61,7 @@ Both stops write one line to standard error and exit with status 101. The handle
 | `name` | `name` |
 | `name.1` | `name$1` |
 | `%0`, `%entry` | `$0`, `$entry` |
-| A name that JavaScript reserves or refuses as a binding in strict code (`new`, `eval`, `arguments`, …), a global the output uses (`console`, `process`, `BigInt`, `String`, `Number`, `Array`, `RangeError`) or should never hide (`undefined`, `NaN`, `Infinity`), `$modules`, a helper, or a local that has the name of a function of the program | The name followed by `$`, as many times as it takes to be free |
+| A name that JavaScript reserves or refuses as a binding in strict code (`new`, `eval`, `arguments`, …), a global the output uses (`console`, `process`, `BigInt`, `String`, `Number`, `Array`, `Object`, `RangeError`) or should never hide (`undefined`, `NaN`, `Infinity`), `$modules`, a helper, or a local that has the name of a function of the program | The name followed by `$`, as many times as it takes to be free |
 
 No identifier of Fa contains `$`, so these names and the helpers never meet a source name. A local that has the name of a function is renamed because JavaScript hides the function in the whole block, the initializer of the local included.
 
@@ -303,7 +303,7 @@ function $float32Text(value) {
 
 ### 3.4 Checks and stops
 
-A `stop` statement calls `$stop` with the reason as written and the place in the source file of the function. Like a `return`, it ends its block. The call can stand at the top level. Checks use the same source convention. The printer combines the file of the IR function with the line and column of the operation. Presentation preserves this location when it folds a check into an expression.
+A `stop` statement calls `$stop` with the reason as written and the source location. Like a `return`, it ends its block. The call can stand at the top level. For checks and stops the translator takes the file from the [location](../conformance/ir/level-2/location.ir) when present and from the IR function otherwise. Presentation preserves the file, line and column when it folds a check into an expression.
 
 ```js
 function $stop(reason, place) {

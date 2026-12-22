@@ -1,13 +1,18 @@
 use std::str::Chars;
 
 use super::ParseError;
-use crate::Location;
 use crate::names::is_local_name;
+
+#[derive(Clone, Copy)]
+pub(super) struct Position {
+	pub line: u32,
+	pub column: u32,
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Token<'text> {
 	pub text: &'text str,
-	pub position: Location,
+	pub position: Position,
 }
 
 impl Token<'_> {
@@ -107,7 +112,7 @@ impl Token<'_> {
 
 pub(super) fn tokenize(text: &str) -> Vec<Token<'_>> {
 	let mut tokens = Vec::new();
-	let mut position = Location { line: 1, column: 1 };
+	let mut position = Position { line: 1, column: 1 };
 	let mut characters = text.chars();
 	while !characters.as_str().is_empty() {
 		let start = characters.as_str();

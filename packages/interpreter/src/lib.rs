@@ -947,7 +947,7 @@ impl<'run> Frame<'run, '_, '_> {
 					.map(|operand| self.read_as(operand, &self.function.result));
 				return Ok(Flow::Return(value.transpose()?));
 			}
-			Statement::Stop { reason, location } => return Err(self.stop(reason, *location)),
+			Statement::Stop { reason, location } => return Err(self.stop(reason, location)),
 			Statement::AssertionFailed(assertion) => return self.assertion_failed(assertion),
 			Statement::Throw(operand) => return Ok(Flow::Throw(self.read(operand)?)),
 			Statement::Catch {
@@ -1790,7 +1790,7 @@ impl<'run> Frame<'run, '_, '_> {
 				location,
 			} => self.stop(
 				format_args!("integer overflow: {result} doesn't fit in {type_name}"),
-				*location,
+				location,
 			),
 			Overflow::Impossible
 			| Overflow::Wrap
@@ -1812,14 +1812,14 @@ impl<'run> Frame<'run, '_, '_> {
 			}
 			Ok(())
 		});
-		let status = self.stop(reason, assertion.location);
+		let status = self.stop(reason, &assertion.location);
 		Err(if self.run.testing { 1 } else { status })
 	}
 
-	fn stop(&self, reason: impl Display, location: Location) -> i32 {
+	fn stop(&self, reason: impl Display, location: &Location) -> i32 {
 		self.run.stop(format_args!(
-			"{reason}\n  at {}:{location}",
-			self.function.file
+			"{reason}\n  at {}",
+			location.in_file(&self.function.file)
 		))
 	}
 }

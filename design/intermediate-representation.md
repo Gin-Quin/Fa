@@ -64,7 +64,7 @@ Function names are unique in a program. A source identifier starts with an ASCII
 
 A name is never one of the words the text form reserves: `if`, `else`, `loop`, `break`, `continue`, `return`, `function`, `or`, `true`, `false`, `none`, `throw`, `throws`, `do`, `catch`. Fa reserves them too, so no name of the source is lost.
 
-Each function records one source **file**. Runtime checks and assertions carry a line and character column counted from one within that file. A test location belongs to its test function's file.
+Each function records one source **file**. Runtime checks, assertions and test declarations carry a line and character column counted from one. A location normally uses the function's file, as in `at 4:19`. A location in a different file names it explicitly, as in [`at "data/Row.fa" 8:12`](../conformance/ir/level-2/location.ir). The override applies only to this operation.
 
 ### 2.2 Function
 
@@ -272,7 +272,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Text form | Outside the range |
 | --- | --- |
 | `add(a, b)` | Cannot happen: the checker proved it. No check is generated. The result goes to its place like any [integer value](#23-types): the interpreter verifies it there and writes, for example, `internal error: 128 is outside Int8 (function main of main.fa)`. |
-| `add(a, b) or stop "Integer" at 5:6` | The program [stops](#33-stops). The text is the name of the type in the source, then the line and the column of the operation. |
+| `add(a, b) or stop "Integer" at 5:6` | The program [stops](#33-stops). The text names the source type and gives the location of the operation. |
 | `add(a, b) or wrap` | For destination `[lo, hi]` store `lo + (result − lo) mod (hi − lo + 1)` with a nonnegative remainder. This includes singletons and intervals that exclude zero. |
 | `add(a, b) or saturate` | Clamp to the nearer endpoint of the destination range. |
 | `add(a, b) or none` | An optional integer destination receives `none` on overflow and the exact integer otherwise. |
@@ -409,7 +409,7 @@ The text form is the language of the tests, of the dumps and of the bug reports.
 
 ```
 program    = { "file" string | "entry" function_name | test | function }
-test       = "test" [ "only" | "skip" ] string function_name "at" number ":" number
+test       = "test" [ "only" | "skip" ] string function_name location
 function   = "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type [ "throws" type ] block
 parameter  = name ":" type
 block      = "{" { statement } "}"
@@ -421,8 +421,8 @@ statement  = "expose" name "as" function_name
            | "loop" label block
            | "break" label | "continue" label
            | "return" [ operand ]
-           | "assertion_failed" string "(" operand [ "," operand ] ")" "at" number ":" number
-           | "stop" string "at" number ":" number
+           | "assertion_failed" string "(" operand [ "," operand ] ")" location
+           | "stop" string location
            | "throw" operand
            | "do" block "catch" name ":" type block
 value      = operand
@@ -438,7 +438,8 @@ value      = operand
            | "record" "(" [ operand { "," operand } ] ")"
            | operation "(" operand { "," operand } ")" [ overflow ]
            | "call" callee "(" [ operand { "," operand } ] ")"
-overflow   = "or" ( "stop" string "at" number ":" number | "wrap" | "saturate" | "none" | "round" )
+overflow   = "or" ( "stop" string location | "wrap" | "saturate" | "none" | "round" )
+location   = "at" [ string ] number ":" number
 place      = name { "." field_name | "[" ( index | "byte:" index | tag ) "]" | shared
                   | "[as:array]" | "[as:set]" | "[as:map]" }
 index      = integer | [ "@" ] name
@@ -509,7 +510,7 @@ stop: integer overflow: 9007199254740992 doesn't fit in Integer
   at main.fa:5:6
 ```
 
-The first line holds the exact mathematical result and the type name of the operation. The second holds the file of the function, then the line and the column of the operation. An engine that computes with rounded numbers computes this result again exactly to print it. For a power outside signed 128 bits, both engines print the exact expression with the values of the operands, such as `2 ** 9007199254740991`. Its decimal expansion could exceed the memory of the engine.
+The first line holds the exact mathematical result and the type name of the operation. The second holds the file, line and column of the operation. An engine that computes with rounded numbers computes this result again exactly to print it. For a power outside signed 128 bits, both engines print the exact expression with the values of the operands, such as `2 ** 9007199254740991`. Its decimal expansion could exceed the memory of the engine.
 
 A `stop` statement writes its reason as it is, then its place:
 

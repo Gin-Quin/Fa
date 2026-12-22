@@ -150,6 +150,9 @@ pub fn escape(character: char) -> Option<&'static str> {
 
 impl Display for Location {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		if let Some(file) = &self.file {
+			write!(output, "{} ", Quoted(file))?;
+		}
 		write!(output, "{}:{}", self.line, self.column)
 	}
 }

@@ -1,0 +1,7 @@
+function open = () => Envelope {}
+console.log(open().box.value)
+-- exit: 101
+-- stderr: stop: assertion failed: n < 20
+-- stderr:   left: 42
+-- stderr:   right: 20
+-- stderr:   at Box.fa:6:3

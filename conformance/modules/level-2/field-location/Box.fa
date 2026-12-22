@@ -1,0 +1,5 @@
+function load = (): Integer => 9007199254740991
+
+export type = {
+	value: Integer = load() + 1
+}

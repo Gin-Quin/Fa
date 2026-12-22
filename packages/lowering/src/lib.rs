@@ -97,8 +97,9 @@ struct Context<'source> {
 impl Context<'_> {
 	/// The first character of the span, its line and its column counted from 1.
 	fn location(&self, span: SourceSpan) -> Location {
-		let (_, line, column) = self.source_map.file_position(self.file, span.start);
+		let (file, line, column) = self.source_map.file_position(self.file, span.start);
 		Location {
+			file: (file != self.file).then(|| file.into()),
 			line: (line + 1) as u32,
 			column: (column + 1) as u32,
 		}
@@ -114,7 +115,7 @@ impl Context<'_> {
 		root: bool,
 	) -> Function {
 		let mut builder = Builder {
-			context: self,
+			context: &Context { file, ..*self },
 			source: &body.locals,
 			names: HashMap::new(),
 			locals: Vec::new(),
@@ -1712,7 +1713,7 @@ impl Builder<'_> {
 				self.assertion(result, text, location);
 			}
 			ExpressionKind::And { left, right } => {
-				self.assertion(left, text, location);
+				self.assertion(left, text, location.clone());
 				self.assertion(right, text, location);
 			}
 			ExpressionKind::Comparison { first, rest } => {
@@ -1771,7 +1772,7 @@ impl Builder<'_> {
 					builder.printed(left_type, first),
 					builder.printed(expression.value_type, right.clone()),
 				];
-				builder.assertion_failed(text, location, operands);
+				builder.assertion_failed(text, location.clone(), operands);
 			});
 			left = right;
 			left_type = expression.value_type;

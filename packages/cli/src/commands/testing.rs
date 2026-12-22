@@ -68,8 +68,8 @@ pub fn run(
 			focused = true;
 			if let Some(reason) = refused_focus(&file) {
 				eprintln!(
-					"fa: {file}:{}: remove `only` before running tests {reason}",
-					test.location
+					"fa: {}: remove `only` before running tests {reason}",
+					test.location.in_file(&file)
 				);
 				errors = true;
 			}
@@ -188,7 +188,7 @@ fn run_file(
 		} else {
 			test.name.clone()
 		};
-		println!("{outcome} {file}:{} {name}", test.location);
+		println!("{outcome} {} {name}", test.location.in_file(file));
 	}
 	Ok(i32::from(failed))
 }

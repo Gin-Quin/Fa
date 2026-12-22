@@ -47,7 +47,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 
 The checked top-level statements precede a source entry call. The operation `arguments()` supplies an `Array<String>` when needed. The generated `%entry` itself takes no parameters and returns `Void` or the integer status.
 
-**Source locations.** The source map resolves a checked function's declaration span to its file. The lowering resolves the start of each check, assertion and test span to a file-relative line and character column, both counted from one. The IR stores the file on the function.
+**Source locations.** The source map resolves a checked function's declaration span to its file. The lowering resolves the start of each check, assertion and test span to a file-relative line and character column, both counted from one. A [parameter default](../conformance/modules/level-2/parameter-location/example.fa) checked as a helper uses its declaration file for that function. A [field default](../conformance/modules/level-2/field-location/Box.fa) expands in the body that constructs the object. When the span belongs to another file, the location names that file explicitly, as in `at "Box.fa" 4:19`. [Nested defaults](../conformance/modules/level-2/nested-field-location/main.fa) follow the same rule for each operation.
 
 **Specialization.** Only concrete types and implementations reach lowering. A [generic callback parameter](../conformance/level-2/generics/callbacks.fa) used at several types becomes a record of closures. Each call reads the field for its signature. Checking an [unused generic body](../packages/lowering/tests/programs/unused_generic_callback.ir) contributes no runtime function.
 

@@ -114,11 +114,14 @@ pub struct Generics<'tree> {
 	pub active: Bindings,
 	pub(crate) type_calls: Vec<usize>,
 	callbacks: HashMap<crate::checked::ObjectId, callables::Callback<'tree>>,
-	probing: bool,
+	pub(crate) probing: bool,
 	probes: HashMap<(Option<usize>, usize), Option<Type>>,
 	abstract_parameters: HashMap<Type, Name>,
 	keys: HashMap<(FieldsId, u128), usize>,
 	pending: Vec<Template<'tree>>,
+	/// Members wait for validation of their enclosing declaration. Concrete
+	/// calls can instantiate the owner at indefinitely many different types.
+	members: HashMap<usize, Vec<Template<'tree>>>,
 }
 
 impl<'tree> Checker<'tree> {
@@ -136,7 +139,15 @@ impl<'tree> Checker<'tree> {
 			definition,
 		};
 		self.generics.templates.insert((name, owner), template);
-		self.generics.pending.push(template);
+		if let Some(owner) = owner.and_then(|owner| self.specialized_owner(owner)) {
+			self.generics
+				.members
+				.entry(owner)
+				.or_default()
+				.push(template);
+		} else {
+			self.generics.pending.push(template);
+		}
 		let mut names = Vec::new();
 		for &index in parameters {
 			let Some((parameter, _, _)) = syntax::generic_parameter(self.tree, index) else {
@@ -218,16 +229,16 @@ impl<'tree> Checker<'tree> {
 		self.generics.bindings.contains_key(&Instance::Type(owner))
 	}
 
-	pub fn activate_type(&mut self, mut owner: usize) {
-		loop {
-			if let Some(bindings) = self.generics.bindings.get(&Instance::Type(owner)) {
-				self.generics.active = bindings.clone();
-				break;
-			}
-			let Some(parent) = self.declared_types[owner].parent else {
-				break;
-			};
-			owner = parent;
+	pub(crate) fn specialized_owner(&self, mut owner: usize) -> Option<usize> {
+		while !self.is_specialization(owner) {
+			owner = self.declared_types[owner].parent?;
+		}
+		Some(owner)
+	}
+
+	pub fn activate_type(&mut self, owner: usize) {
+		if let Some(owner) = self.specialized_owner(owner) {
+			self.generics.active = self.generics.bindings[&Instance::Type(owner)].clone();
 		}
 	}
 
@@ -309,7 +320,11 @@ impl<'tree> Checker<'tree> {
 			let mut arguments = checker.explicit_arguments(template, explicit, span)?;
 			let callbacks = checker.callback_arguments(template, &usage, span)?;
 			if arguments.iter().any(Option::is_none) {
+				let before = checker.depth_errors;
 				checker.infer_arguments(template, usage, &mut arguments, span)?;
+				if checker.depth_errors != before {
+					return None;
+				}
 			}
 			let caller = arguments
 				.iter()
@@ -326,7 +341,7 @@ impl<'tree> Checker<'tree> {
 				let mut key =
 					checker.bind_from(template.parameters, arguments, span, caller.as_ref())?;
 				checker.bind_callbacks(callbacks, &mut key)?;
-				Some(checker.specialize(template, key))
+				checker.specialize(template, key)
 			})
 		})
 	}
@@ -378,17 +393,36 @@ impl<'tree> Checker<'tree> {
 		Some(key)
 	}
 
-	fn specialize(&mut self, template: Template<'tree>, arguments: Vec<Argument>) -> Instance {
+	fn specialize(
+		&mut self,
+		template: Template<'tree>,
+		arguments: Vec<Argument>,
+	) -> Option<Instance> {
+		let key = ((template.name, template.owner), arguments);
+		if let Some(&instance) = self.generics.instances.get(&key) {
+			return Some(instance);
+		}
+		// A type counts its depth during resolution, after reserving its
+		// members. A new function enters its declaration and body now.
+		if !template.is_function() {
+			return Some(self.instantiate(template, key));
+		}
+		self.nested(template.name.span(), 2, |checker| {
+			Some(checker.instantiate(template, key))
+		})
+	}
+
+	fn instantiate(
+		&mut self,
+		template: Template<'tree>,
+		key: (Declaration, Vec<Argument>),
+	) -> Instance {
 		let Template {
 			name,
 			owner,
 			definition,
 			..
 		} = template;
-		let key = ((name, owner), arguments);
-		if let Some(&instance) = self.generics.instances.get(&key) {
-			return instance;
-		}
 		let instance = match definition {
 			Definition::Type { value } => {
 				let position = self.declared_types.len();
@@ -400,6 +434,13 @@ impl<'tree> Checker<'tree> {
 				is_predicate,
 			} => {
 				let position = self.functions.len();
+				if !is_predicate
+					&& owner.is_some()
+					&& template.parameters.is_empty()
+					&& key.1.is_empty()
+				{
+					self.register_returned_parameter(name, statement, owner);
+				}
 				self.reserve_function(name, is_predicate, statement, owner);
 				Instance::Function(position)
 			}

@@ -648,7 +648,7 @@ impl<'tree> Checker<'tree> {
 			Source::Local(_) => unreachable!("local slots have a declared signature"),
 			Source::Named(template) => self.in_declaration(template.name, |checker| {
 				let key = checker.bind_generic_arguments(template.parameters, slots(), span)?;
-				let Instance::Function(index) = checker.specialize(template, key) else {
+				let Instance::Function(index) = checker.specialize(template, key)? else {
 					return None;
 				};
 				checker.function_value(FunctionId(index as u32), span)

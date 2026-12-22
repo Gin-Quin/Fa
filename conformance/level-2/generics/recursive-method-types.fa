@@ -1,0 +1,14 @@
+-- Every call adds a layer. No call needs the next method's body.
+type Holder<T> = {
+	value: T
+	function nested = (self) => Holder<Array<T>> { value = [self.value] }
+	function add = <U>(self, other: U) => Holder<Tuple<T, U>> { value = (self.value, other) }
+	function current = (self): T => self.value
+}
+let one = Holder { value = 2 }
+let two = one.nested().nested()
+console.log(two.current()) -- prints: [[2]]
+let three = one.add(true).add("yes")
+console.log(three.current()) -- prints: ((2, true), "yes")
+let read = Holder<Integer>.current
+console.log(read(one)) -- prints: 2

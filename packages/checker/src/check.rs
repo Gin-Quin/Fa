@@ -45,8 +45,9 @@ pub struct Checker<'tree> {
 	pub reflected_locals: Vec<(Name, Type)>,
 	/// How deep the code being checked nests: see [`Checker::nested`].
 	pub depth: usize,
-	/// Whether `E-LIMIT-1` is reported: code beyond the limit is not checked, and reports once.
-	limit_reported: bool,
+	/// Only the first exhausted check reports `E-LIMIT-1`. A probe can
+	/// distinguish a depth refusal from an argument with no inferred type.
+	pub(crate) depth_errors: usize,
 	/// A rehearsal of a loop reports nothing and records no calls.
 	pub loops: LoopPass,
 	/// The function whose body is being checked, which makes the calls.
@@ -157,7 +158,7 @@ fn check_sources<'tree>(
 		globals: Default::default(),
 		field_defaults: Vec::new(),
 		depth: 0,
-		limit_reported: false,
+		depth_errors: 0,
 		loops: LoopPass::default(),
 		caller: None,
 		inferring: None,
@@ -190,7 +191,9 @@ impl<'tree> Checker<'tree> {
 
 	pub fn error(&mut self, code: &'static str, message: impl Into<String>, span: SourceSpan) {
 		match self.loops.rehearsing {
-			Some(Rehearsal::Loop) => return,
+			// A generic argument probe can be the only check of an expression
+			// when inference fails. Preserve a depth refusal in that case.
+			Some(Rehearsal::Loop) if !self.generics.probing || code != codes::DEPTH_LIMIT => return,
 			Some(Rehearsal::Default) if code != codes::DEPTH_LIMIT => return,
 			_ => {}
 		}
@@ -204,8 +207,11 @@ impl<'tree> Checker<'tree> {
 			}) {
 			return;
 		}
-		if code == codes::DEPTH_LIMIT && std::mem::replace(&mut self.limit_reported, true) {
-			return;
+		if code == codes::DEPTH_LIMIT {
+			self.depth_errors += 1;
+			if self.depth_errors > 1 {
+				return;
+			}
 		}
 		self.diagnostics
 			.push(Diagnostic::error(message, span).with_code(code));

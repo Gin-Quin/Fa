@@ -1,0 +1,11 @@
+type Box<Item> = {
+	value: Item
+	function bad = (self) => self.value + 1 -- error: GN016
+	function nested = <Other>(self, _other: Other) => self.value - 1 -- error: GN016
+}
+type Outer<T: Integer | String> = {
+	type Inner = {
+		item: T
+		function broken = (self) => self.item + 1 -- error: E-STR-7
+	}
+}

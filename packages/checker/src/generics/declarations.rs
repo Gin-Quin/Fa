@@ -5,7 +5,7 @@
 
 use fa_parser::{Name, SourceSpan};
 
-use super::{Argument, Definition, Template};
+use super::{Argument, Definition, Instance, Template};
 use crate::check::Checker;
 use crate::checked::{Field, MAXIMUM_DEPTH, Type};
 use crate::codes;
@@ -84,7 +84,14 @@ impl<'tree> Checker<'tree> {
 			}
 			let first_type = self.declared_types.len();
 			let first_function = self.functions.len();
-			self.specialize(template, key);
+			if let Instance::Type(owner) = self.specialize(template, key)? {
+				let _ = self.resolved(owner, template.name.span());
+				// Visit the members of this symbolic owner once. Applications
+				// inside a body do not schedule another copy of every member.
+				if let Some(members) = self.generics.members.remove(&owner) {
+					self.generics.pending.extend(members);
+				}
+			}
 			self.check_declarations(first_type, first_function);
 		}
 		Some(())

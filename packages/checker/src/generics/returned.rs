@@ -134,7 +134,7 @@ impl<'tree> Checker<'tree> {
 				}
 				let bound = Argument::Type(actual);
 				checker.generics.active.0.push((parameter, bound.clone()));
-				Some(checker.specialize(template, vec![bound]))
+				checker.specialize(template, vec![bound])
 			})
 		});
 		for error in &mut self.diagnostics[start..] {

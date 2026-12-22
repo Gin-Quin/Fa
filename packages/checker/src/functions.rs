@@ -223,8 +223,14 @@ impl<'tree> Checker<'tree> {
 			);
 		}
 		let parameters = syntax::function_generics(self.tree, statement);
-		if (!parameters.is_empty() || self.has_generic_callbacks(statement))
-			&& syntax::function_expression(self.tree, statement).is_none()
+		// A member of Box<T> depends on T even if it has no parameters
+		// of its own. Reserve its body when the concrete member is used.
+		let specialized = owner
+			.and_then(|owner| self.specialized_owner(owner))
+			.is_some();
+		if specialized
+			|| ((!parameters.is_empty() || self.has_generic_callbacks(statement))
+				&& syntax::function_expression(self.tree, statement).is_none())
 		{
 			self.register_generic(
 				name,
@@ -1143,7 +1149,10 @@ impl<'tree> Checker<'tree> {
 					return self.record_call(function, span);
 				}
 				if let Some(owner) = self.method_owner
-					&& self.owned_function(owner, text).is_some()
+					&& (self.owned_function(owner, text).is_some()
+						|| self
+							.owned_template(owner, text)
+							.is_some_and(|template| template.is_function()))
 				{
 					self.error(
 						codes::UNQUALIFIED_METHOD,

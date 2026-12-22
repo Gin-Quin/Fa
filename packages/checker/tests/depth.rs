@@ -466,3 +466,13 @@ fn constant_expressions_share_the_depth_limit() {
 		"p[0 + 1])",
 	));
 }
+
+#[test]
+fn recursion_with_an_ever_larger_type_counts_towards_the_limit() {
+	assert_refused(
+		"function grow = <T>(value: T): Integer => grow([value])\nconsole.log(grow(1))\n",
+	);
+	assert_refused(
+		"type Cell<T> = { value: T, function grow = (self): Integer => Cell { value = [self.value] }.grow() }\nconsole.log(Cell { value = 0 }.grow())\n",
+	);
+}

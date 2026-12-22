@@ -1,0 +1,22 @@
+function square = (n: Integer) => n * n
+use #hidden = square -- error: MOD009
+namespace math = {
+	function add = (n: Integer) => n + 1
+}
+use { add as #increase } = math -- error: MOD009
+function local = () => {
+	use #inside = square -- error: MOD009
+	console.log(#inside(2))
+}
+type Person = {
+	#key: Integer = 0
+	function get = (self): Integer => {
+		let { #key } = self -- error: MOD009
+		#key
+	}
+}
+namespace adjusted = {
+	use #add = math.add
+	function read = (n: Integer) => #add(n)
+}
+console.log(adjusted.#add(5)) -- error: MOD009

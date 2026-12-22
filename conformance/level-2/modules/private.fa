@@ -12,3 +12,8 @@ namespace math = {
 }
 console.log(math.plus(3), math.inner.double())
 -- prints: 7 8
+namespace adjusted = {
+	use #add = math.plus
+	function read = (n: Integer) => #add(n)
+}
+console.log(adjusted.read(5)) -- prints: 9

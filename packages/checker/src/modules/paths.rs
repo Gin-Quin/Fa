@@ -327,6 +327,13 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn alias_symbol(&mut self, name: Name, symbol: Symbol) {
+		// The alias has its own visibility. The symbol it names keeps
+		// the declaration scope used to check its definition.
+		let owner = self.modules.current;
+		if self.modules.scopes[owner].block.is_none() {
+			self.modules.owners.insert(name, owner);
+		}
+		self.valid_name(name);
 		self.warn_shadow(name);
 		let text = self.text(name);
 		let scope = &mut self.modules.scopes[self.modules.current];

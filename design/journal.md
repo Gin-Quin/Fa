@@ -6,6 +6,14 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-22
 
+### Generic applications and type differences
+
+**Checkpoint** `86c25ce86` · Rust formatting and Clippy passed · 868 tests passed · one optional parser stress test
+
+- [Generic functions](tasks/Check%20generic%20declarations%20and%20applications.md) keep their unbound parameters through [partial application](../conformance/level-2/generics/remaining-arguments.fa) and [composition](../conformance/level-2/generics/middleware.fa). Expected function types guide literal arguments.
+- [Type differences](../conformance/level-2/type-difference) resolve in the checker. A split integer range retains its storage width, and a remaining member of a named union retains its declaration.
+- The [generic examples](../documentation/types/generics.md) and [type functions](../documentation/types/type-functions.md) run independently. The examples marked as errors demonstrate the intended refusals.
+
 ### Project configuration, entry points and generic arguments
 
 **Checkpoint** `b56de2d67` · Rust formatting and Clippy passed · 865 tests passed · one optional parser stress test

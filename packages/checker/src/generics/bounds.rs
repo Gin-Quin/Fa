@@ -101,7 +101,8 @@ impl Checker<'_> {
 		if !fields.iter().any(|field| field.required_method) {
 			return Some(self.types.accepts(expected, ty));
 		}
-		for field in fields.to_vec() {
+		for index in 0..fields.len() {
+			let field = self.types.fields(id)[index].clone();
 			if !field.required_method {
 				if let Type::Object(object) = ty
 					&& let Some((_, actual)) = Field::find(self.types.fields(object), &field.name)

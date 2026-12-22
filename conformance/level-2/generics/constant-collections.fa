@@ -15,3 +15,13 @@ console.log(numbers, empty.length) -- prints: [1, 2, 3] 0
 function coordinates = <point: { x: Integer, y: Integer }>() => point.x + point.y
 function label = <pair: Tuple<String, Integer>>() => pair[0]
 console.log(coordinates<{ y = 2, x = 1 }>(), label<("label", 5)>()) -- prints: 3 label
+function shifted = <offset: Integer>() => list<[offset - 1, offset, offset + 1]>()
+console.log(shifted<5>(), coordinates<{ x = 2 * 3, y = 9 - 5 }>()) -- prints: [4, 5, 6] 10
+function getLimit = <pair: Tuple<String, UInt8>>() => pair[1]
+console.log(getLimit<("maximum", 256 - 1)>()) -- prints: 255
+type Dimensions<axes: Array<Integer>> = {
+	function points = (self) => axes
+}
+let grid: Dimensions<[2 * 3, 5]> = {}
+let sameGrid: Dimensions<[6, 5]> = grid
+console.log(sameGrid.points()) -- prints: [6, 5]

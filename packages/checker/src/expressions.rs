@@ -11,7 +11,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::intervals::Interval;
-use crate::scopes::{Body, OffsetRule};
+use crate::scopes::{Body, OffsetRule, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants, known};
@@ -521,6 +521,27 @@ impl<'tree> Checker<'tree> {
 	/// nesting, and it stays small only that way.
 	fn expression(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
 		let span = self.span(index);
+		// In a composite generic argument, each closed arithmetic expression
+		// is an integer constant just as it would be in a separate argument.
+		if body.return_rule == ReturnRule::Constant
+			&& matches!(
+				syntax::view(self.tree, index),
+				View::Arithmetic { .. } | View::Negate(_)
+			) {
+			let ty = match wants.value() {
+				Wants::Type(Type::Integer(ty)) => ty,
+				_ => self.integer(),
+			};
+			if let Ok(number) = self.constant_integer(index, ty.base) {
+				let literal = if ty.base.is_wide() {
+					ty
+				} else {
+					self.default_integer(number, span)?;
+					self.integer()
+				};
+				return Some(Value::integer_literal(number, Type::Integer(literal), span));
+			}
+		}
 		if let Wants::Type(Type::Object(id)) = wants.value()
 			&& self.is_callback_table(id)
 		{

@@ -8,3 +8,6 @@ let duplicate = select<User, { name, name }>(user) -- error: TY090
 mutable n = 1
 function size = <items: Array<Integer>>() => items.length
 let extra = size<[n]>() -- error: GN008
+let dynamic = size<[n + 1]>() -- error: GN008
+function bytes = <items: Array<UInt8>>() => items
+let tooLarge = bytes<[128 + 128]>() -- error: E-NUM-6

@@ -66,6 +66,8 @@ pub enum ReturnRule {
 	TopLevel,
 	/// A field default has no enclosing function or module values.
 	FieldDefault,
+	/// An exact generic argument, including all its fields and elements.
+	Constant,
 	/// A function with a written result type or a predicate with its fixed Boolean result.
 	Written(Type),
 	/// A function whose result type is not written: `return` has no value.

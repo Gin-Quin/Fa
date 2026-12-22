@@ -186,6 +186,9 @@ impl Checker<'_> {
 			IntegerBase::Integer
 		};
 		if let Ok(number) = self.constant_integer(index, hint) {
+			if expected.is_none() {
+				self.default_integer(number, span)?;
+			}
 			let ty = Type::Integer(hint.whole(self.target));
 			return Some(Argument::Constant(Constant {
 				ty,
@@ -208,7 +211,7 @@ impl Checker<'_> {
 				| View::TypedObject { .. }
 		) {
 			let start = self.diagnostics.len();
-			let mut body = Body::new(ReturnRule::FieldDefault);
+			let mut body = Body::new(ReturnRule::Constant);
 			let wants = expected.map_or(Wants::Value, Wants::Type);
 			if let Some(value) = self.value(&mut body, index, wants)
 				&& let Some(literal) = Constant::read(&value.expression)

@@ -5,12 +5,56 @@ use fa_parser::SourceSpan;
 
 use crate::array_methods::Change;
 use crate::check::Checker;
-use crate::checked::{ArrayId, Block, ExpressionKind, FunctionType, LocalId, Statement, Type};
+use crate::checked::{
+	Block, ExpressionKind, Field, FunctionType, LocalId, Statement, TableKind, Type,
+};
 use crate::codes;
 use crate::contracts::Contract;
 use crate::scopes::Body;
 use crate::syntax;
 use crate::values::{Effects, Value, Wants};
+
+/// An entry is one value in storage, but map callbacks see two parameters.
+#[derive(Clone, Copy)]
+enum Inputs {
+	Array(Type, Type),
+	Set(Type),
+	Map(Type, Type),
+}
+
+impl Inputs {
+	fn new(checker: &Checker, source: Type) -> Self {
+		match source {
+			Type::Array(id) => {
+				let mut index = checker.integer();
+				index.minimum = 0.into();
+				Self::Array(checker.types.item_type(id), Type::Integer(index))
+			}
+			Type::Table(id) if let Some((key, value)) = checker.types.map_pair(id) => {
+				Self::Map(key, value)
+			}
+			Type::Table(id) => Self::Set(checker.types.table_item(id)),
+			_ => unreachable!("collection callback"),
+		}
+	}
+
+	fn parameters(self, parameters: &mut Vec<Type>) {
+		match self {
+			Self::Array(item, index) | Self::Map(item, index) => parameters.extend([item, index]),
+			Self::Set(item) => parameters.push(item),
+		}
+	}
+
+	fn arguments(self, args: &mut Vec<Value>, item: Value, index: Value) {
+		match self {
+			Self::Array(..) => args.extend([item, index]),
+			Self::Set(_) => args.push(item),
+			Self::Map(key, value) => {
+				args.extend([item.clone().field(0, key), item.field(1, value)])
+			}
+		}
+	}
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Traversal {
@@ -43,12 +87,29 @@ impl Traversal {
 		}
 	}
 
-	fn initial(self, checker: &mut Checker, item: Type, mapped: Type, span: SourceSpan) -> Value {
+	fn initial(
+		self,
+		checker: &mut Checker,
+		inputs: Inputs,
+		item: Type,
+		mapped: Type,
+		span: SourceSpan,
+	) -> Value {
 		match self {
 			Self::Map | Self::Filter => {
-				let ty = checker
-					.types
-					.array(if self == Self::Map { mapped } else { item });
+				let ty = match (self, inputs) {
+					(Self::Map, Inputs::Map(key, _)) => {
+						let fields =
+							vec![Field::new("0".into(), key), Field::new("1".into(), mapped)];
+						let pair = Type::Object(checker.types.add_object(fields));
+						checker.types.table(pair, TableKind::Map)
+					}
+					(Self::Filter, Inputs::Map(..)) => checker.types.table(item, TableKind::Map),
+					(Self::Filter, Inputs::Set(_)) => checker.types.table(item, TableKind::Set),
+					_ => checker
+						.types
+						.array(if self == Self::Map { mapped } else { item }),
+				};
 				Value::new(ExpressionKind::Array(Vec::new()), ty, span)
 			}
 			Self::Find => Value::new(ExpressionKind::None, checker.optional(item), span),
@@ -59,6 +120,7 @@ impl Traversal {
 
 	fn step(
 		self,
+		checker: &Checker,
 		local: LocalId,
 		current: Value,
 		item: Value,
@@ -71,18 +133,23 @@ impl Traversal {
 			path: Vec::new(),
 			value: value.expression,
 		};
-		let push = |item: Value| {
-			Change::Push
-				.call(vec![current, item], Type::Void, span)
-				.into_statement()
-				.0
+		let push = |value: Value| {
+			let insert = match current.value_type() {
+				Type::Table(id) if self == Self::Map => {
+					let key = item.clone().field(0, checker.types.table_key(id));
+					checker.map_put(current, key, value, span)
+				}
+				Type::Table(_) => crate::table_methods::table_put(current, value, span),
+				_ => Change::Push.call(vec![current, value], Type::Void, span),
+			};
+			insert.into_statement().0
 		};
 		match self {
 			Self::Map => statements.push(push(call)),
 			Self::Reduce => statements.push(assign(call)),
 			_ => {
 				let mut matched = match self {
-					Self::Filter => vec![push(item)],
+					Self::Filter => vec![push(item.clone())],
 					Self::Find => vec![assign(item)],
 					_ => vec![assign(Value::boolean(self == Self::Some, span))],
 				};
@@ -119,16 +186,17 @@ impl Traversal {
 }
 
 impl<'tree> Checker<'tree> {
-	pub fn traverse_array(
+	pub fn traverse_collection(
 		&mut self,
 		body: &mut Body<'tree>,
-		array: Value,
-		id: ArrayId,
+		collection: Value,
 		method: Traversal,
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		self.inferred_type(array.value_type(), array.span())?;
+		let ty = self.inferred_type(collection.value_type(), collection.span())?;
+		let inputs = Inputs::new(self, ty);
+		let item = self.types.collection_item(ty)?;
 		if method == Traversal::Reduce {
 			self.argument_count(
 				"reduce",
@@ -144,10 +212,9 @@ impl<'tree> Checker<'tree> {
 				["callback"].into_iter(),
 			)?;
 		}
-		let length = array.side();
-		let mut result = self.capture(body, array, span, true, |checker, body, source| {
-			let array = checker.local_value(body, source, span)?;
-			let item = checker.types.item_type(id);
+		let length = collection.side();
+		let mut result = self.capture(body, collection, span, true, |checker, body, source| {
+			let collection = checker.local_value(body, source, span)?;
 			// A lambda cannot change facts in its enclosing scope. Other
 			// expressions must be checked before the seed, in evaluation order.
 			let supplied = if syntax::lambda(checker.tree, arguments[0]) {
@@ -166,8 +233,6 @@ impl<'tree> Checker<'tree> {
 			} else {
 				None
 			};
-			let mut index = checker.integer();
-			index.minimum = 0.into();
 			let mut parameters: Vec<_> = seed
 				.iter()
 				.map(|seed| {
@@ -178,7 +243,7 @@ impl<'tree> Checker<'tree> {
 					}
 				})
 				.collect();
-			parameters.extend([item, Type::Integer(index)]);
+			inputs.parameters(&mut parameters);
 			let expected = method.callback_result(seed.as_ref().filter(|v| v.effects.completes));
 			let callback = if let Some(value) = supplied {
 				checker.adapt_callback(body, value, parameters, expected)?
@@ -196,7 +261,8 @@ impl<'tree> Checker<'tree> {
 					signature.result,
 					signature.errors,
 				);
-				let initial = seed.unwrap_or_else(|| method.initial(checker, item, output, span));
+				let initial =
+					seed.unwrap_or_else(|| method.initial(checker, inputs, item, output, span));
 				if !initial.effects.completes {
 					return Some(initial.at(span));
 				}
@@ -206,16 +272,16 @@ impl<'tree> Checker<'tree> {
 				let effects = initial.effects.then(Effects::effect(false, true));
 				let mut folded = checker.fold_collection(
 					body,
-					array,
+					collection,
 					initial,
-					|_, _, local, current, item, position| {
+					|checker, _, local, current, item, position| {
 						let mut args = Vec::new();
 						if method == Traversal::Reduce {
 							args.push(current.clone());
 						}
-						args.extend([item.clone(), position]);
+						inputs.arguments(&mut args, item.clone(), position);
 						let called = function.invoke_callback(args, count, output, span);
-						Some(method.step(local, current, item, called, span))
+						Some(method.step(checker, local, current, item, called, span))
 					},
 				)?;
 				folded.effects = effects;

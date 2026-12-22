@@ -1,0 +1,7 @@
+let scores: Map<String, Integer> = [("a", 1)]
+scores.filter((key, value) => value) -- error: E-TYPE-1
+scores.every((_key: Integer) => true) -- error: E-TYPE-1
+scores.find(1) -- error: E-TYPE-1
+let marks: Set<Integer> = [1]
+marks.map((n, index) => n) -- error: FN062
+marks.reduce((total, n) => true, 1) -- error: E-TYPE-1

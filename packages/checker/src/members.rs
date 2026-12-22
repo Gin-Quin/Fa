@@ -293,11 +293,12 @@ impl<'tree> Checker<'tree> {
 						);
 						return None;
 					}
-					(Type::Array(id), name) if let Some(method) = Traversal::named(name) => {
-						return self.traverse_array(
+					(Type::Array(_) | Type::Table(_), name)
+						if let Some(method) = Traversal::named(name) =>
+					{
+						return self.traverse_collection(
 							body,
 							value.as_ref().clone(),
-							id,
 							method,
 							arguments,
 							span,

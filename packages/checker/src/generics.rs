@@ -175,6 +175,12 @@ impl<'tree> Checker<'tree> {
 		}
 		let (target, explicit) = syntax::application(self.tree, index)
 			.map_or((index, None), |(node, args)| (node, Some(args)));
+		if let Some(name) = syntax::identifier(self.tree, target)
+			&& !body.is_some_and(|b| b.lookup(self.text(name)).is_some())
+			&& let Some(template) = self.lexical_template(self.text(name))
+		{
+			return Some((template, explicit));
+		}
 		let template = self
 			.referenced_declaration(body, target)
 			.and_then(|name| self.generics.templates.get(&(name, None)).copied())

@@ -1,0 +1,43 @@
+type Outer<Item> = {
+	type Row = {
+		item: Item
+		function get = (self): Item => self.item
+	}
+	type Pair<Other> = {
+		item: Item
+		other: Other
+		function get = (self): Item => self.item
+		function second = (self): Other => self.other
+		function pick = <Extra>(self, extra: Extra) => extra
+	}
+	item: Item
+	function row = (self): Self.Row => Self.Row { item = self.item }
+	function pair = <Other>(self, other: Other): Pair<Other> => Self.Pair<Other> { item = self.item, other }
+}
+let outer = Outer<Integer> { item = 9 }
+let row: Outer<Integer>.Row = outer.row()
+let pair: Outer<Integer>.Pair<String> = outer.pair("ok")
+let text = Outer<String>.Pair<Integer> { item = "word", other = 10 }
+console.log(row.get(), pair.get(), pair.second(), text.get(), text.second())
+-- prints: 9 9 ok word 10
+let pick = Outer<String>.Pair<Integer>.pick<Boolean>
+console.log(pick(text, false), pair.pick("yes"))
+-- prints: false yes
+type Table = {
+	type Entry<T> = { value: T, function get = (self): T => self.value }
+	function make = <T>(value: T): Self.Entry<T> => Entry<T> { value }
+}
+let n: Table.Entry<Integer> = Table.make(3)
+console.log(n.get(), Table.Entry<String> { value = "text" }.get())
+-- prints: 3 text
+function unpack = <T, U>(value: Outer<T>.Pair<U>): Tuple<T, U> => (value.item, value.other)
+function unbox = <T>(value: Outer<T>.Row): T => value.item
+console.log(unpack(pair), unpack(text), unbox(row))
+-- prints: (9, "ok") ("word", 10) 9
+type Option<T> = Union { Present = T, Empty }
+function read = <T>(value: Option<T>): T? => when value is {
+	Option<T>.Present as present => present
+	Option<T>.Empty => none
+}
+console.log(read(Option<String>.Present("ready")), read(Option<Integer>.Empty))
+-- prints: ready none

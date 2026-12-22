@@ -24,8 +24,38 @@ impl<'tree> Checker<'tree> {
 			.filter(|template| template.is_function())
 	}
 
-	/// Resolve the type qualifier of an associated function or an unbound
-	/// method. A receiver value is resolved later by ordinary expression checking.
+	/// A nested type can also be named inside the owner of its declaration.
+	pub(super) fn lexical_template(&self, name: &str) -> Option<Template<'tree>> {
+		let mut scope = self.method_owner.or(self.type_scope);
+		while let Some(owner) = scope {
+			if let Some(template) = self.owned_template(owner, name) {
+				return (!template.is_function()).then_some(template);
+			}
+			if self.nested_type(owner, name).is_some() {
+				break;
+			}
+			scope = self.declared_types[owner].parent;
+		}
+		None
+	}
+
+	/// A qualifier such as Outer<Integer> can itself start with an applied
+	/// type. Each step resolves a smaller expression within the depth limit.
+	pub fn applied_owner(&mut self, body: Option<&Body>, index: usize) -> Option<usize> {
+		syntax::application(self.tree, index)?;
+		let span = self.span(index);
+		self.nested(span, 1, |checker| {
+			let (template, arguments) = checker.generic_at(body, index)?;
+			if template.is_function() {
+				return None;
+			}
+			let ty = checker.applied_type(template, arguments.unwrap_or_default(), span)?;
+			checker.method_owner_for(ty)
+		})
+	}
+
+	/// Resolve the type qualifier of a generic declaration. A receiver value
+	/// is resolved later by ordinary expression checking.
 	pub(super) fn member_template(
 		&mut self,
 		body: Option<&Body>,
@@ -36,25 +66,23 @@ impl<'tree> Checker<'tree> {
 		};
 		let (&last, prefix) = operands.split_last()?;
 		let name = self.text(syntax::identifier(self.tree, last)?);
-		let &first = prefix.first()?;
-		let owner = if syntax::application(self.tree, first).is_some() {
-			let span = self.span(first);
-			let ty = self.nested(span, 1, |checker| {
-				let (template, arguments) = checker.generic_at(body, first)?;
-				if template.is_function() {
+		let owner = match *prefix {
+			[first] if syntax::application(self.tree, first).is_some() => {
+				self.applied_owner(body, first)?
+			}
+			[first] => {
+				let text = self.text(syntax::identifier(self.tree, first)?);
+				if body.is_some_and(|body| body.lookup(text).is_some()) {
 					return None;
 				}
-				checker.applied_type(template, arguments.unwrap_or_default(), span)
-			})?;
-			self.method_owner_for(ty)?
-		} else {
-			let text = self.text(syntax::identifier(self.tree, first)?);
-			if body.is_some_and(|body| body.lookup(text).is_some()) {
-				return None;
-			}
-			if prefix.len() == 1 {
+				if text == "Self"
+					&& let Some(nested) = self.lexical_template(name)
+				{
+					return Some(nested);
+				}
 				self.declared_type(text)?
-			} else {
+			}
+			_ => {
 				let Some((Reference::Type(owner), len)) = self.qualified(body, operands)? else {
 					return None;
 				};

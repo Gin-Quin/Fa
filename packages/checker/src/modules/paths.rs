@@ -115,6 +115,10 @@ impl<'tree> Checker<'tree> {
 		let Some(&first) = operands.first() else {
 			return Some(None);
 		};
+		if let Some(owner) = self.applied_owner(body, first) {
+			let (ty, len) = self.nested_path(owner, operands, 1, false);
+			return Some(Some((Reference::Type(ty), len)));
+		}
 		let Some(name) = syntax::identifier(self.tree, first) else {
 			return Some(None);
 		};

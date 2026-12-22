@@ -1,0 +1,6 @@
+function suffix = () => "?"
+let box = model.Box<Integer> { key = 7 }
+let row: model.Box<Integer>.Row<String> = box.row("item")
+let label = model.Box<Integer>.Row<String>.label<String>
+console.log(row.get(), row.label("#"), label(row, "row "))
+-- prints: item #7! row 7!

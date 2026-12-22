@@ -140,7 +140,12 @@ impl<'tree> Checker<'tree> {
 	pub fn nested_type(&self, owner: usize, text: &str) -> Option<usize> {
 		self.declared_types
 			.iter()
-			.position(|ty| ty.parent == Some(owner) && self.text(ty.name) == text)
+			.enumerate()
+			.position(|(index, ty)| {
+				ty.parent == Some(owner)
+					&& self.text(ty.name) == text
+					&& !self.is_specialization(index)
+			})
 	}
 
 	/// Follow an alias back to the type which owns a union's or enumeration's methods.

@@ -1,0 +1,7 @@
+type Items<T> = {
+	type Pair<U> = { first: T, second: U }
+}
+let pair = Items<Integer>.Pair<String> { first = 5, second = "five" }
+let bad: Items<String>.Pair<Integer> = pair -- error: E-TYPE-1
+let wrong = Items<String>.Pair<Boolean> { first = "text", second = 1 } -- error: E-TYPE-1
+type Missing = Items<Integer>.Pair -- error: GN015

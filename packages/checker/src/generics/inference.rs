@@ -426,6 +426,9 @@ impl Inference<'_> {
 						self.match_function(checker, &signature, &function, span)?;
 					}
 				}
+				View::Access(_) if let Some(owner) = checker.method_owner_for(ty) => {
+					self.match_instance(checker, pattern, owner, span)?;
+				}
 				_ if let Some((target, args)) = syntax::application(checker.tree, pattern) => {
 					let name = syntax::identifier(checker.tree, target)
 						.map_or("", |name| checker.text(name));
@@ -454,19 +457,8 @@ impl Inference<'_> {
 							self.match_type(checker, *key, k, span)?;
 							self.match_type(checker, *value, v, span)?;
 						}
-						(_, _, Type::Object(id))
-							if let Some(owner) = checker.types.object_owner(id)
-								&& let Some(bindings) = checker
-									.generics
-									.bindings
-									.get(&Instance::Type(owner))
-									.cloned() =>
-						{
-							for (&arg, (_, binding)) in args.iter().zip(bindings.0) {
-								if let Argument::Type(ty) = binding {
-									self.match_type(checker, arg, ty, span)?;
-								}
-							}
+						_ if let Some(owner) = checker.method_owner_for(ty) => {
+							self.match_instance(checker, pattern, owner, span)?;
 						}
 						_ => {}
 					}
@@ -475,6 +467,56 @@ impl Inference<'_> {
 			}
 			Some(())
 		})
+	}
+
+	/// Bind each argument list to its own declaration. The bindings of
+	/// Outer<A>.Inner<B> contain A before B even when only Inner<B> is written.
+	fn match_instance(
+		&mut self,
+		checker: &mut Checker,
+		mut pattern: usize,
+		mut owner: usize,
+		span: SourceSpan,
+	) -> Option<()> {
+		loop {
+			let (target, args) =
+				syntax::application(checker.tree, pattern).unwrap_or((pattern, &[]));
+			let declaration = &checker.declared_types[owner];
+			let key = (declaration.name, declaration.parent);
+			if !args.is_empty()
+				&& let Some(template) = checker.generics.templates.get(&key).copied()
+				&& let Some(bindings) = checker
+					.generics
+					.bindings
+					.get(&Instance::Type(owner))
+					.cloned()
+			{
+				for (&arg, &parameter) in args.iter().zip(template.parameters) {
+					let (name, _, _) = syntax::generic_parameter(checker.tree, parameter)?;
+					if let Some((_, Argument::Type(ty))) =
+						bindings.0.iter().find(|(key, _)| *key == name)
+					{
+						self.match_type(checker, arg, *ty, span)?;
+					}
+				}
+			}
+			let View::Access(operands) = syntax::view(checker.tree, target) else {
+				break;
+			};
+			let Some((&first, names)) = operands.split_first() else {
+				break;
+			};
+			if syntax::application(checker.tree, first).is_none() {
+				break;
+			}
+			for _ in names {
+				if let Some(parent) = checker.declared_types[owner].parent {
+					owner = parent;
+				}
+			}
+			pattern = first;
+		}
+		Some(())
 	}
 
 	fn match_optional(

@@ -1,0 +1,14 @@
+function suffix = () => "!"
+export namespace = {
+	type Box<T> = {
+		type Row<U> = {
+			key: T
+			value: U
+			ending: String = suffix()
+			function get = (self): U => self.value
+			function label = <Prefix>(self, prefix: Prefix) => "{prefix}{self.key}{self.ending}"
+		}
+		key: T
+		function row = <U>(self, value: U): Row<U> => Row<U> { key = self.key, value }
+	}
+}

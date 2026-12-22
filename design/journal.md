@@ -6,6 +6,14 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-22
 
+### Project configuration, entry points and generic arguments
+
+**Checkpoint** `b56de2d67` · Rust formatting and Clippy passed · 865 tests passed · one optional parser stress test
+
+- [Generic arguments](../conformance/level-2/generics) include exact composite values and `Void` in result positions. Empty parameterized ranges become `Never`. The checker also validates independent bounds and defaults of an unused declaration.
+- [Literal types](../conformance/level-2/literal-types) distinguish Boolean and floating-point values in alternatives, fields and patterns. Assigning a new value clears the corresponding proof.
+- After this checkpoint, `0cd223c18` kept the [file of a default expression](../conformance/modules/level-2/nested-field-location) in runtime diagnostics. `467c42d4a` shared [module pattern bindings](../conformance/modules/level-2/pattern-values) across functions. `984047cab` and `bbb7902bd` completed the [configuration inheritance checks](tasks/Run%20packages%2C%20scripts%20and%20tests.md).
+
 ### Namespace lookup and generic calls
 
 **Checkpoint** `e483097bb` · Rust formatting and Clippy passed · 852 tests passed · one optional parser stress test

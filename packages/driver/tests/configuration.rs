@@ -212,11 +212,11 @@ fn typed_configuration_helpers_get_defaults_and_target_literal_checks() {
 		"configuration-types",
 		&[(
 			"package.fa",
-			r#"function platforms = (name: Target): Array<Target> => [name, "bun"]
+			r#"function platforms = (names: Array<Target>): Array<Target> => [...names, "bun"]
 let custom: BuildOptions = { overflowChecks = true }
 let settings: PackageConfiguration = {
 	name = "tool"
-	targets = platforms("web")
+	targets = platforms(["web"])
 	build = custom
 }
 export = settings

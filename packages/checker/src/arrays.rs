@@ -2,13 +2,17 @@
 
 use fa_parser::SourceSpan;
 
+use crate::array_methods::Change;
 use crate::check::Checker;
-use crate::checked::{ArrayId, ArrayStorage, ExpressionKind, IntegerBase, LocalId, Type};
+use crate::checked::{
+	ArrayId, ArrayStorage, Block, ExpressionKind, IntegerBase, LocalId, Statement, TableKind, Type,
+};
 use crate::codes;
 use crate::constants::ConstantError;
 use crate::indices::Bounds;
 use crate::intervals::Interval;
 use crate::scopes::Body;
+use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants, Way};
 
 impl<'tree> Checker<'tree> {
@@ -49,61 +53,100 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
-		if let Wants::Type(Type::Table(id)) = self.wanted(wants, crate::checked::Kind::Tuple) {
-			let array = self.types.array(self.types.table_item(id));
-			let literal = self.array_literal(body, items, span, Wants::Type(array))?;
-			return self.table_literal(body, literal, id);
-		}
-		let target = match wants.value() {
-			Wants::Type(expected) | Wants::ArraySource(expected) => self.types.array_id(expected),
+		let target = match self.wanted(wants, crate::checked::Kind::Tuple) {
+			Wants::Type(Type::Array(id)) if !id.is_bytes() => Some(Type::Array(id)),
+			Wants::Type(ty @ Type::Table(_)) => Some(ty),
+			Wants::ArraySource(ty) => Some(ty),
 			_ => None,
 		};
-		let storage = target.map_or(ArrayStorage::Dynamic, |id| id.storage);
-		if let ArrayStorage::Inline(limit) = storage
-			&& items.len() > limit as usize
-		{
-			self.error(
-				codes::INLINE_FULL,
-				format!(
-					"This literal has {} items but its inline array holds at most {limit}",
-					items.len()
-				),
-				span,
-			);
-			return None;
-		}
-		let expected = target.map(|id| self.types.item_type(id));
+		self.list_literal(body, items, span, target, None)
+	}
+
+	pub(crate) fn list_literal(
+		&mut self,
+		body: &mut Body<'tree>,
+		items: &[usize],
+		span: SourceSpan,
+		target: Option<Type>,
+		infer: Option<TableKind>,
+	) -> Option<Value> {
+		let expected = target.and_then(|ty| self.types.collection_item(ty));
 		let wants = expected.map_or(Wants::Value, Wants::Type);
 		let mut joined = None;
 		let mut values = Vec::with_capacity(items.len());
+		let mut length = Interval::exact(0);
 		let mut effects = Effects::NONE;
-		for &item in items {
-			let value = self.value(body, item, wants)?;
-			if !value.effects.completes {
-				values.push(value.expression);
+		for &index in items {
+			let spread = syntax::spread(self.tree, index);
+			let value = match spread {
+				Some(index) => {
+					let source = match expected {
+						Some(ty) if matches!(syntax::view(self.tree, index), View::List(_)) => {
+							Wants::Type(self.types.array(ty))
+						}
+						_ => Wants::Value,
+					};
+					self.value(body, index, source)?
+				}
+				None => self.value(body, index, wants)?,
+			};
+			effects = effects.then(value.effects);
+			if !effects.completes {
+				values.push((false, value));
 				return Some(Value::stopped_operands(
-					values,
-					effects.then(value.effects),
+					values.into_iter().map(|(_, value)| value.expression),
+					effects,
 					span,
 				));
 			}
-			if value.value_type() == Type::Void {
-				self.error(
-					codes::VOID_VALUE,
-					"This expression gives no value for the array item",
-					value.span(),
-				);
-				return None;
-			}
-			if expected.is_none() {
-				let way = Way::of_value(&value);
+			let way = if spread.is_some() {
+				let Some(ty) = self.types.collection_item(value.value_type()) else {
+					self.error(
+						codes::INVALID_SPREAD,
+						"A spread requires a collection",
+						value.span(),
+					);
+					return None;
+				};
+				let size = value.side().interval;
+				length.minimum += size.minimum;
+				length.maximum += size.maximum;
+				Way {
+					value_type: (ty != Type::Never).then_some(ty),
+					is_literal: false,
+					interval: Interval::of_type(ty),
+					span: value.span(),
+				}
+			} else {
+				if value.value_type() == Type::Void {
+					self.error(
+						codes::VOID_VALUE,
+						"This expression gives no value for the array item",
+						value.span(),
+					);
+					return None;
+				}
+				length = length.plus(1);
+				Way::of_value(&value)
+			};
+			if expected.is_none() && way.value_type.is_some() {
 				joined = Some(match joined {
 					None => way,
 					Some(previous) => self.join(previous, way, wants)?,
 				});
 			}
-			effects = effects.then(value.effects);
-			values.push(value.expression);
+			values.push((spread.is_some(), value));
+		}
+		if let Some(Type::Array(id)) = target
+			&& let ArrayStorage::Inline(limit) = id.storage
+			&& length.maximum > i128::from(limit)
+		{
+			self.error(
+				codes::INLINE_FULL,
+				format!("The items of this literal must fit the inline capacity of {limit}"),
+				span,
+			);
+			return None;
 		}
 		let item = expected
 			.or_else(|| joined?.value_type)
@@ -111,15 +154,89 @@ impl<'tree> Checker<'tree> {
 		if expected.is_none() {
 			values = values
 				.into_iter()
-				.map(|value| self.joined_record(body, value, item))
+				.map(|(spread, mut value)| {
+					if !spread {
+						value.expression = self.joined_record(body, value.expression, item)?;
+					}
+					Some((spread, value))
+				})
 				.collect::<Option<_>>()?;
 		}
-		let kind = ExpressionKind::Array(values);
-		let length = Interval::exact(items.len() as i128);
-		Some(
-			Value::new(kind, self.types.array_with_storage(item, storage), span)
-				.with(Some(length), effects),
-		)
+		let ty = match (target, infer) {
+			(Some(ty), _) => ty,
+			(None, Some(kind)) => {
+				let array = self.types.array(item);
+				self.inferred_type(array, span)?;
+				self.checked_table(item, kind, span)?
+			}
+			_ => self.types.array(item),
+		};
+		let origin = if let Type::Table(id) = ty
+			&& id.is_map()
+		{
+			let entries = values
+				.iter()
+				.filter(|(spread, _)| !spread)
+				.map(|(_, v)| &v.expression);
+			Some(self.map_literal_keys(body, entries, id)?)
+		} else {
+			None
+		};
+		let kind = if values.iter().any(|(spread, _)| *spread) {
+			self.spread_items(body, values, ty, span)?
+		} else {
+			ExpressionKind::Array(
+				values
+					.into_iter()
+					.map(|(_, value)| value.expression)
+					.collect(),
+			)
+		};
+		// Even distinct expressions can evaluate to the same table key.
+		let length = matches!(ty, Type::Array(_)).then_some(length);
+		let mut result = Value::new(kind, ty, span).with(length, effects);
+		result.origin = origin;
+		Some(result)
+	}
+
+	/// Spreads in both list literals and variadic calls snapshot each source once,
+	/// before evaluating the next item.
+	fn spread_items(
+		&mut self,
+		body: &mut Body<'tree>,
+		items: Vec<(bool, Value)>,
+		ty: Type,
+		span: SourceSpan,
+	) -> Option<ExpressionKind> {
+		let local = body.temporary(span, ty)?;
+		let array = Value::new(ExpressionKind::Local(local), ty, span);
+		let empty = Value::new(ExpressionKind::Array(Vec::new()), ty, span);
+		let mut statements = vec![Statement::Declare {
+			local,
+			value: empty.expression,
+		}];
+		for (spread, value) in items {
+			if !spread {
+				let push = match ty {
+					Type::Table(_) => crate::table_methods::table_put(array.clone(), value, span),
+					_ => Change::Push.call(vec![array.clone(), value], Type::Void, span),
+				};
+				statements.push(Statement::Expression(push.expression));
+			} else if self.types.collection_item(value.value_type()) == Some(Type::Never) {
+				statements.push(Statement::Expression(value.expression));
+			} else {
+				let folded = self.append_items(body, value, array.clone())?;
+				statements.push(Statement::Assign {
+					local,
+					path: Vec::new(),
+					value: folded.expression,
+				});
+			}
+		}
+		Some(ExpressionKind::Do(Block {
+			statements,
+			result: Some(Box::new(array.expression)),
+		}))
 	}
 
 	/// A declaration must give every array a known item type after joining its ways.

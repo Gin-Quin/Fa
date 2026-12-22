@@ -15,7 +15,7 @@ use crate::facts::Side;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind, LocalState, ReturnRule};
 use crate::syntax::{self, Parameter};
-use crate::values::{CallFact, ConditionOf, Effects, Value};
+use crate::values::{CallFact, ConditionOf, Effects, Value, Wants};
 
 impl<'tree> Checker<'tree> {
 	pub fn function_type(&mut self, index: usize) -> Option<Type> {
@@ -246,7 +246,7 @@ impl<'tree> Checker<'tree> {
 		)?;
 		let mut values = values?;
 		if signature.variadic && effects.completes {
-			let array = self.variadic_array(body, tail, parameters[fixed].1, span)?;
+			let array = self.array_literal(body, tail, span, Wants::Type(parameters[fixed].1))?;
 			effects = effects.then(array.effects);
 			values.push(array);
 		}

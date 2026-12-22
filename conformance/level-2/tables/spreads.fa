@@ -1,0 +1,23 @@
+function one = (n: Integer): Integer => {
+	console.log(n)
+	n
+}
+function pair = (): Array<Integer> => {
+	console.log("pair")
+	[2, 3]
+}
+let numbers = [one(1), ...pair(), one(4), ...[], ...[5]]
+-- prints: 1
+-- prints: pair
+-- prints: 4
+console.log(numbers) -- prints: [1, 2, 3, 4, 5]
+let source = [3, 2, 3]
+let fixed: InlineArray<Integer, 4> = [1, ...source]
+console.log(fixed[3]) -- prints: 3
+let labels: Set<Integer> = [0, ...source, 2]
+let labels2 = GrowingSet.from([1, ...labels])
+console.log(labels.size, labels2.size, [...labels2].sum()) -- prints: 3 4 6
+let scores: Map<String, Integer> = [("a", 1), ("b", 2)]
+let replaced: GrowingMap<String, Integer> = [...scores, ("a", 3)]
+let copied = Map.from([...replaced, ...scores])
+console.log(replaced["a"], copied.get("a"), copied.size) -- prints: 3 1 2

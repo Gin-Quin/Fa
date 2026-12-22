@@ -56,6 +56,16 @@ impl Checker<'_> {
 	}
 
 	pub fn checked_table(&mut self, item: Type, kind: TableKind, span: SourceSpan) -> Option<Type> {
+		if matches!(kind, TableKind::Map | TableKind::GrowingMap)
+			&& !matches!(item, Type::Object(id) if self.types.is_tuple(id) && self.types.fields(id).len() == 2)
+		{
+			self.error(
+				codes::TYPE_MISMATCH,
+				"A map needs a collection of (key, value) pairs",
+				span,
+			);
+			return None;
+		}
 		let ty = self.types.table(item, kind);
 		let Type::Table(id) = ty else { unreachable!() };
 		let key = self.types.table_key(id);
@@ -73,47 +83,36 @@ impl Checker<'_> {
 		Some(ty)
 	}
 
-	pub fn table_literal(
+	pub(crate) fn map_literal_keys<'a>(
 		&mut self,
 		body: &mut Body,
-		mut value: Value,
+		entries: impl Iterator<Item = &'a Expression>,
 		id: TableId,
-	) -> Option<Value> {
-		if !value.effects.completes {
-			return Some(value);
-		}
-		let ExpressionKind::Array(entries) = &value.expression.kind else {
-			unreachable!("list literal")
-		};
-		if id.is_map() {
-			let mut keys = Vec::new();
-			for key in entries.iter().filter_map(entry_key) {
-				if keys.iter().any(|&previous| same_literal(previous, key)) {
-					self.error(
-						codes::DUPLICATE_KEY,
-						"This key already has a value in the map literal",
-						key.span,
-					);
-					return None;
-				}
-				keys.push(key);
+	) -> Option<Origin> {
+		let mut keys = Vec::new();
+		for key in entries.filter_map(entry_key) {
+			if keys.iter().any(|&previous| same_literal(previous, key)) {
+				self.error(
+					codes::DUPLICATE_KEY,
+					"This key already has a value in the map literal",
+					key.span,
+				);
+				return None;
 			}
-			let side = body.facts.new_value(Interval::of_type(Type::Table(id))?);
-			value.origin = side.origin;
-			for key in keys {
-				if same_literal(key, key) {
-					body.map_tests.push(MapTest {
-						source: side.origin?,
-						guard: None,
-						key: key.clone(),
-					});
-				}
+			keys.push(key);
+		}
+		let side = body.facts.new_value(Interval::of_type(Type::Table(id))?);
+
+		for key in keys {
+			if same_literal(key, key) {
+				body.map_tests.push(MapTest {
+					source: side.origin?,
+					guard: None,
+					key: key.clone(),
+				});
 			}
 		}
-		value.expression.value_type = Type::Table(id);
-		// Different expressions can evaluate to the same key.
-		value.interval = None;
-		Some(value)
+		side.origin
 	}
 
 	pub fn table_membership(

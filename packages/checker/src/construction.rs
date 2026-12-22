@@ -260,12 +260,11 @@ impl<'tree> Checker<'tree> {
 		kind: TableKind,
 		expected: Option<Type>,
 	) -> Option<Value> {
-		let literal = matches!(syntax::view(self.tree, index), View::List(_));
-		let wants = expected
-			.filter(|_| literal)
-			.map_or(Wants::Value, Wants::Type);
-		let source = self.value(body, index, wants)?;
-		if !source.effects.completes || (literal && expected.is_some()) {
+		if let View::List(items) = syntax::view(self.tree, index) {
+			return self.list_literal(body, items, self.span(index), expected, Some(kind));
+		}
+		let source = self.value(body, index, Wants::Value)?;
+		if !source.effects.completes {
 			return Some(source);
 		}
 		let ty = self.inferred_type(source.value_type(), source.span())?;
@@ -277,23 +276,10 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		};
-		if matches!(kind, TableKind::Map | TableKind::GrowingMap)
-			&& !matches!(item, Type::Object(id) if self.types.is_tuple(id) && self.types.fields(id).len() == 2)
-		{
-			self.error(
-				codes::TYPE_MISMATCH,
-				"A map needs a collection of (key, value) pairs",
-				source.span(),
-			);
-			return None;
-		}
 		let target = match expected {
 			Some(target) => target,
 			None => self.checked_table(item, kind, source.span())?,
 		};
-		if literal && let Type::Table(id) = target {
-			return self.table_literal(body, source, id);
-		}
 		self.collect_items(body, source, target)
 	}
 
@@ -304,19 +290,34 @@ impl<'tree> Checker<'tree> {
 		source: Value,
 		target: Type,
 	) -> Option<Value> {
+		let empty = Value::new(ExpressionKind::Array(Vec::new()), target, source.span());
+		self.append_items(body, source, empty)
+	}
+
+	pub(crate) fn append_items(
+		&mut self,
+		body: &mut Body<'tree>,
+		source: Value,
+		initial: Value,
+	) -> Option<Value> {
 		let span = source.span();
+		let target = initial.value_type();
 		let expected = self.types.collection_item(target)?;
-		let empty = Value::new(ExpressionKind::Array(Vec::new()), target, span);
-		self.fold_collection(body, source, empty, |checker, body, _, result, item, _| {
-			let converted = checker.typed(body, item, Wants::Type(expected), false)?;
-			let insert = match target {
-				Type::Table(_) => crate::table_methods::table_put(result, converted, span),
-				_ => Change::Push.call(vec![result, converted], Type::Void, span),
-			};
-			Some(Block {
-				statements: vec![Statement::Expression(insert.expression)],
-				result: None,
-			})
-		})
+		self.fold_collection(
+			body,
+			source,
+			initial,
+			|checker, body, _, result, item, _| {
+				let converted = checker.typed(body, item, Wants::Type(expected), false)?;
+				let insert = match target {
+					Type::Table(_) => crate::table_methods::table_put(result, converted, span),
+					_ => Change::Push.call(vec![result, converted], Type::Void, span),
+				};
+				Some(Block {
+					statements: vec![Statement::Expression(insert.expression)],
+					result: None,
+				})
+			},
+		)
 	}
 }

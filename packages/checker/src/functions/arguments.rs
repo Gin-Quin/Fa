@@ -276,7 +276,7 @@ impl<'tree> Checker<'tree> {
 		{
 			let fixed = parameters.len() - 1;
 			let expected = parameters[fixed].1;
-			let array = self.variadic_array(body, tail, expected, span)?;
+			let array = self.array_literal(body, tail, span, Wants::Type(expected))?;
 			effects = effects.then(array.effects);
 			if !effects.completes {
 				statements.push(Statement::Expression(array.expression));

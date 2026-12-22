@@ -1,0 +1,7 @@
+let numbers = [1, 2]
+let wrong: Array<String> = [...numbers] -- error: E-TYPE-1
+let bad = [1, ...2] -- error: FN029
+let tooMany: InlineArray<Integer, 2> = [1, ...numbers] -- error: CL062
+let empty: Array<Integer> = [...[]]
+let base: Map<Integer, Integer> = []
+let duplicate: Map<Integer, Integer> = [(0,1), ...base, (0,2)] -- error: CL006

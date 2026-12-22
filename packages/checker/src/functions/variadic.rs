@@ -1,16 +1,7 @@
-//! A variadic formal is one array in the checked body. The caller collects
-//! positional arguments and splices each spread in evaluation order.
-
-use fa_parser::SourceSpan;
-
-use crate::array_methods::Change;
 use crate::check::Checker;
-use crate::checked::{Block, ExpressionKind, Statement, Type};
+use crate::checked::Type;
 use crate::codes;
-use crate::intervals::Interval;
-use crate::scopes::Body;
-use crate::syntax::{self, Parameter, View};
-use crate::values::{Effects, Value, Wants};
+use crate::syntax::{self, Parameter};
 
 impl<'tree> Checker<'tree> {
 	pub(super) fn check_variadic(&mut self, parameters: &[usize]) -> Option<bool> {
@@ -78,89 +69,5 @@ impl<'tree> Checker<'tree> {
 			arguments.len().min(fixed)
 		};
 		Some(arguments.split_at(count))
-	}
-
-	pub(super) fn variadic_array(
-		&mut self,
-		body: &mut Body<'tree>,
-		arguments: &[usize],
-		ty: Type,
-		span: SourceSpan,
-	) -> Option<Value> {
-		if !arguments
-			.iter()
-			.any(|&i| syntax::spread(self.tree, i).is_some())
-		{
-			return self.array_literal(body, arguments, span, Wants::Type(ty));
-		}
-		let item = self.types.array_item(ty)?;
-		let local = body.temporary(span, ty)?;
-		let array = Value::new(ExpressionKind::Local(local), ty, span);
-		let empty = Value::new(ExpressionKind::Array(Vec::new()), ty, span);
-		let mut statements = vec![Statement::Declare {
-			local,
-			value: empty.expression,
-		}];
-		let mut length = Interval::exact(0);
-		let mut effects = Effects::NONE;
-		for &index in arguments {
-			let spread = syntax::spread(self.tree, index);
-			let value = match spread {
-				Some(index) => {
-					let wants = if matches!(syntax::view(self.tree, index), View::List(_)) {
-						Wants::Type(ty)
-					} else {
-						Wants::Value
-					};
-					self.value(body, index, wants)?
-				}
-				None => self.value(body, index, Wants::Type(item))?,
-			};
-			effects = effects.then(value.effects);
-			if !effects.completes {
-				statements.push(Statement::Expression(value.expression));
-				return Some(Value::stopped(statements, effects, span));
-			}
-			if spread.is_some() {
-				if self.types.collection_item(value.value_type()).is_none() {
-					self.error(
-						codes::INVALID_SPREAD,
-						"A spread requires a collection",
-						value.span(),
-					);
-					return None;
-				}
-				let size = value.side().interval;
-				length.minimum += size.minimum;
-				length.maximum += size.maximum;
-				let folded = self.fold_collection(
-					body,
-					value,
-					array.clone(),
-					|checker, body, _, output, element, _| {
-						let element = checker.typed(body, element, Wants::Type(item), false)?;
-						let push = Change::Push.call(vec![output, element], Type::Void, span);
-						Some(Block {
-							statements: vec![Statement::Expression(push.expression)],
-							result: None,
-						})
-					},
-				)?;
-				statements.push(Statement::Assign {
-					local,
-					path: Vec::new(),
-					value: folded.expression,
-				});
-			} else {
-				length = length.plus(1);
-				let push = Change::Push.call(vec![array.clone(), value], Type::Void, span);
-				statements.push(Statement::Expression(push.expression));
-			}
-		}
-		let block = Block {
-			statements,
-			result: Some(Box::new(array.expression)),
-		};
-		Some(Value::new(ExpressionKind::Do(block), ty, span).with(Some(length), effects))
 	}
 }

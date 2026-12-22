@@ -1053,7 +1053,10 @@ impl<'tree> Checker<'tree> {
 				checker.bound_call(body, function, span, arguments, &parameters, receiver)
 			});
 		}
-		let (values, effects) = self.arguments(body, arguments, &parameters, callee);
+		let (values, effects) = match callee {
+			Some(Callee::Builtin(_)) => self.console_arguments(body, arguments, callee, span),
+			_ => self.arguments(body, arguments, &parameters, callee),
+		};
 		let callee = callee?;
 		if let Callee::Function(_) = callee {
 			let names = parameters.iter().map(|&(name, _)| name);

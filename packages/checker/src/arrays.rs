@@ -117,14 +117,7 @@ impl<'tree> Checker<'tree> {
 				));
 			}
 			let way = if spread.is_some() {
-				let Some(ty) = self.types.collection_item(value.value_type()) else {
-					self.error(
-						codes::INVALID_SPREAD,
-						"A spread requires a collection",
-						value.span(),
-					);
-					return None;
-				};
+				let ty = self.spread_type(&value)?;
 				let size = value.side().interval;
 				length.minimum += size.minimum;
 				length.maximum += size.maximum;
@@ -200,7 +193,7 @@ impl<'tree> Checker<'tree> {
 			None
 		};
 		let kind = if values.iter().any(|(spread, _)| *spread) {
-			self.spread_items(body, values, ty, span)?
+			self.spread_items(body, values, ty, span, Self::append_items)?
 		} else {
 			ExpressionKind::Array(
 				values
@@ -216,14 +209,27 @@ impl<'tree> Checker<'tree> {
 		Some(result)
 	}
 
-	/// Spreads in both list literals and variadic calls snapshot each source once,
-	/// before evaluating the next item.
-	fn spread_items(
+	pub(crate) fn spread_type(&mut self, value: &Value) -> Option<Type> {
+		let item = self.types.collection_item(value.value_type());
+		if item.is_none() {
+			self.error(
+				codes::INVALID_SPREAD,
+				"A spread requires a collection",
+				value.span(),
+			);
+		}
+		item
+	}
+
+	/// List literals, variadic calls and the console snapshot each spread
+	/// before evaluating the next argument. The destination converts each item.
+	pub(crate) fn spread_items(
 		&mut self,
 		body: &mut Body<'tree>,
 		items: Vec<(bool, Value)>,
 		ty: Type,
 		span: SourceSpan,
+		append: impl Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Value>,
 	) -> Option<ExpressionKind> {
 		let local = body.temporary(span, ty)?;
 		let array = Value::new(ExpressionKind::Local(local), ty, span);
@@ -242,7 +248,7 @@ impl<'tree> Checker<'tree> {
 			} else if self.types.collection_item(value.value_type()) == Some(Type::Never) {
 				statements.push(Statement::Expression(value.expression));
 			} else {
-				let folded = self.append_items(body, value, array.clone())?;
+				let folded = append(self, body, value, array.clone())?;
 				statements.push(Statement::Assign {
 					local,
 					path: Vec::new(),

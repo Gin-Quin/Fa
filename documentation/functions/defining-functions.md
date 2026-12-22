@@ -176,6 +176,16 @@ sum(0, ...numbers, 4)
 
 Inside `sum`, `values` is an `Array<Integer>`. Any collection whose elements have the type of the variadic parameter can be spread, in the positional arguments that fill the variadic parameter only. A variadic parameter is never passed by name.
 
+`console.log` and `console.error` take any number of printable arguments. Spread a collection to print its items on the same line. The call evaluates each argument once, from left to right. An empty collection contributes no arguments.
+
+```fa
+let scores = [7, 5]
+console.log("scores", ...scores) -- scores 7 5
+
+let write: (String, ...Integer) => Void = console.log
+write("final", ...scores, 9) -- final 7 5 9
+```
+
 With the planned mutation effects, a function that [mutates](#mutating-parameters) its variadic parameter changes the caller's individual arguments. The collected array belongs to the call. Changing its length, reordering it or replacing an item is an error (`EFF016`). To change an array, take an `Array` parameter.
 
 ```fa planned

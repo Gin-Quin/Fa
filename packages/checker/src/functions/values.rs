@@ -209,7 +209,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let signature = self.types.function(id).clone();
 		if signature.prints_arguments {
-			let (values, effects) = self.arguments(body, arguments, &[], None);
+			let (values, effects) = self.console_arguments(body, arguments, None, span);
 			let effects = function.effects.then(effects);
 			if !effects.completes {
 				let prefix = std::iter::once(function.expression)
@@ -330,15 +330,16 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let source = self.types.function(given).clone();
 		let target = self.types.function(expected).clone();
-		if source.variadic != target.variadic
-			|| source.variadic && source.parameters.last() != target.parameters.last()
-			|| !source.prints_arguments
-				&& (source.parameters.len() != target.parameters.len()
-					|| !source
-						.parameters
-						.iter()
-						.zip(&target.parameters)
-						.all(|(&takes, &offered)| self.types.accepts(takes, offered)))
+		let compatible = source.prints_arguments
+			|| (source.variadic == target.variadic
+				&& (!source.variadic || source.parameters.last() == target.parameters.last())
+				&& source.parameters.len() == target.parameters.len()
+				&& source
+					.parameters
+					.iter()
+					.zip(&target.parameters)
+					.all(|(&takes, &offered)| self.types.accepts(takes, offered)));
+		if !compatible
 			|| target.result != Type::Void && !self.types.accepts(target.result, source.result)
 			|| !self.types.accepts(target.errors, source.errors)
 		{
@@ -362,6 +363,14 @@ impl<'tree> Checker<'tree> {
 			} else {
 				self.record_store(&mut body, local, source.parameters[i])?
 			});
+		}
+		if source.prints_arguments && target.variadic {
+			let tail = args.len() - 1;
+			let parts = args
+				.into_iter()
+				.enumerate()
+				.map(|(i, value)| (i == tail, value));
+			args = vec![self.spread_line(&mut body, parts, span)?];
 		}
 		let function = self.local_value(&mut body, LocalId(0), span)?;
 		let result = self.invoke(&mut body, &source, function, args, Effects::NONE, span)?;

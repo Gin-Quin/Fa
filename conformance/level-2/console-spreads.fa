@@ -1,0 +1,58 @@
+let values = [1, 2, 3]
+console.log(...values)                  -- prints: 1 2 3
+console.log("a", ...[true, false], "z") -- prints: a true false z
+console.log(...Array<Integer>.from([])) -- prints:
+type Color = Enum { red, blue }
+console.log(...Array<Color>.from([.red, .blue])) -- prints: red blue
+console.log(...["a", "b"])                       -- prints: a b
+
+let emit = console.log
+function report = console.error
+let labels: Set<String> = ["name", "city", "name"]
+let pairs: Map<String, Integer> = [("a", 3), ("b", 7)]
+emit("keys", ...labels, ...[], ...pairs)
+-- prints: keys name city ("a", 3) ("b", 7)
+report(...[], "before", ...values, ...[], "after", ...[])
+-- stderr: before 1 2 3 after
+
+function input = (): Array<Integer> => {
+	console.log("read")
+	[1, 2]
+}
+function last = (): Integer => {
+	console.log("last")
+	3
+}
+console.log(...input(), last(), ...input())
+-- prints: read
+-- prints: last
+-- prints: read
+-- prints: 1 2 3 1 2
+function snapshot = () => {
+	mutable items = [1]
+	emit(
+		...items
+		do {
+			items.push(2)
+			"then"
+		}
+		...items
+	)
+}
+snapshot() -- prints: 1 then 1 2
+
+type Failure = Errors { missing }
+function fail = (): Array<Integer> throws Failure => throw Failure.missing
+console.log("hidden", ...fail(), last()) catch _ => console.log("caught")
+-- prints: caught
+
+let list: (String, ...Integer) => Void = emit
+list("empty")                -- prints: empty
+list("values", ...values, 4) -- prints: values 1 2 3 4
+function write = (sink: (...String) => Void) => sink("a", "b")
+write(console.log) -- prints: a b
+
+function stop = (): Never throws Failure => throw Failure.missing
+emit(...input(), stop(), last()) catch _ => console.log("stopped")
+-- prints: read
+-- prints: stopped

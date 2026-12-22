@@ -1,0 +1,14 @@
+function read = () => 1
+let calls: Array<() => Integer> = [read]
+let emit = console.log
+console.log(...calls) -- error: E-STR-12
+emit(...calls)        -- error: E-STR-12
+console.log(...3)     -- error: FN029
+emit(...(1, 2))       -- error: FN029
+let typed: (Integer) => Void = console.log
+typed(...[1]) -- error: FN029
+
+function stop = (): Never => loop {}
+function beforeStop = () => console.log(...calls, stop()) -- error: E-STR-12
+type Read = () => Integer
+let bad: (...Read) => Void = console.log -- error: E-STR-12

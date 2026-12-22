@@ -7,8 +7,8 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 ## 1. The checked program
 
 1. **One shape per meaning.** `a += 1` is an assignment of `a + 1`. `a == b` is a chain of one comparison. A group `(a)` disappears. The lowering never sees two forms of the same thing.
-2. **Every name is an identifier.** A use of a value holds a `LocalId`, a call holds a `FunctionId` or a built-in. No later stage looks a name up.
-3. **Every expression has its type**, and every arithmetic operation says whether its result can overflow. The program's store, `Types`, holds each string of a [literal type](#520-unions), each [union](#520-unions) by its alternatives, each [object](#518-types-and-objects) by its fields, each [array](#524-arrays) by its item type and each [named union member](#523-named-unions) by its declaration, once. The lowering reads the store to write the type. A name given by `type` stands for the type it names.
+2. **Uses refer to resolved declarations.** Values use `LocalId`. Module locals refer to the `FunctionId` of their initializer. A direct call names a `FunctionId` or a built-in, an indirect call holds a function expression, and a closure lists its captures. Lowering receives every destination and projection already chosen.
+3. **Every expression has its type**, and every arithmetic operation says whether its result can overflow. The program's store, `Types`, holds each string of a [literal type](#520-unions), each [union](#520-unions) by its alternatives, each [object](#518-types-and-objects) by its fields, each [array](#524-arrays) by its item type and storage, each [table](#76-maps-and-sets) by its kind and item, each function by its signature and each [named union member](#523-named-unions) by its declaration, once. The lowering reads the store to write the type. A name given by `type` stands for the type it names.
 4. **No dead code.** A block holds no statement after one that never completes by its kind (`return`, `break`, `continue`, a `loop` without `break`, a call of a function of type `Never`, a `throw`, an `if` or a `do` whose blocks never complete). The checker checks such a statement, warns `W-DO-2` on the first one of the block, then leaves it out.
 5. **A program with an error has no checked program.** The lowering never has to doubt its input.
 6. **Bounded depth.** No block and no expression nests deeper than `MAXIMUM_DEPTH` (256). A chain of operands, of comparisons or of `else if` counts one level per link, as the checked program nests it: `n` operands are `n − 1` levels, and the operands one more. Code beyond the bound gets `E-LIMIT-1`, which asks to split it. Every later stage walks the checked program with plain recursion and relies on this bound, and the checker respects it in its own walk.
@@ -35,9 +35,9 @@ The crate is `fa-checker` (`packages/checker`). The language is specified in [`d
 
 The checker reports a construct outside the current [language level](compiler-architecture.md#language-levels) once, with its level. It gives the refused expression no type and avoids cascading errors at its uses. [Section 5](#5-level-1) describes the additions to the original level 0 subset.
 
-Level 2 introduces generics, user methods, private members, destructuring, function values, lambdas, declarations inside a block, access to module values in functions, imports and exports. The checker already distinguishes a call of a built-in method from the use of that method as a value.
+[Section 7](#7-level-2) describes the additional scopes, generic declarations, methods, function values, patterns, maps and sets. The level tables describe successive additions. A restriction that a later section lifts applies only to the earlier subset.
 
-References, `use` and `copy` belong to level 3. Tasks, `await` and `start` belong to level 5. Compile-time forms starting with `@` belong to level 7.
+A `use` alias can select a namespace or a declaration. A binding that borrows storage, `mutable use`, `copy`, recursive ownership, destructors and effect declarations require level 3. Tasks, `await` and `start` require level 5. Reactive constructs require level 6. Pools, foreign declarations, `static` and general compile-time calls with `@` require level 7.
 
 ### 2.3 Range analysis
 
@@ -57,33 +57,33 @@ The intervals through a loop (rule 4) are those of [section 5.3](#53-facts-in-lo
 
 ### 2.4 Decided for level 0
 
-Decided by Fable on 2026-12-20. Each of these narrows the language for now, and none changes it.
+The following decisions describe the original subset on 2026-12-20. The notes indicate where the checker has since extended it.
 
-- **A function body reads its parameters and its own values only.** Top-level values that functions share are module values, which level 2 brings with their initialization order.
-- **Functions are declared at the top level.** A function inside a block can capture values, so it comes with function values at level 2.
+- **Function bodies initially had only parameters and locals.** Level 2 adds [module values](#71-files-and-startup) and captures.
+- **Functions initially appeared only at the top level.** A block can now declare a function and give it access to its enclosing values.
 - **`console.log()` without argument writes an empty line**, as in JavaScript. The documentation does not say it.
-- **A declaration cannot take a name of the [prelude](../documentation/architecture/modules.md#prelude)** (`console`, `Integer`, `Math`, …). The documentation allows it with a warning. Level 0 refuses it with `E-LEVEL-1`, so that `console.log` and the written types always mean the prelude. Shadowing arrives with the name lookup of level 2.
-- **A top-level value used above its declaration is refused with `E-LEVEL-1`.** The documentation initializes module values in the order of their dependencies, which level 2 brings.
+- **Lookup now tries the [prelude](../documentation/architecture/modules.md#prelude) last.** A declaration that hides one of its names gives `W-DECL-1`.
+- **Forward references to module values** now participate in dependency ordering.
 - **Only a `loop` without `break` never completes.** The documentation gives it the type `Never` and says nothing of `while true`, which completes: the code after a `while true` is kept, and the code after a `loop` without `break` warns `W-DO-2`.
 - **A function whose body never completes has no result**: its inferred type was `Void` at level 0. Since level 1 a body written as an expression that never completes, and holds no `return`, gives `Never`. A block without a written type stays `Void` ([section 5.13](#513-never)).
 - **`return` takes no value in a function that gives none**, not even a call without result: `return console.log(text)` is refused like `return 1`. The documentation says that `return` has no value there.
-- **A name marked with `@` or `#` is refused where the checker meets it**, at its declaration and at its uses. Under a refused construct nothing is visited, as for any refusal: a function whose parameter is marked is refused once, at the parameter.
+- **A `#` name is private** to a namespace or type. A name marked with `@` still requires level 7.
 - **A recursive procedure needs no written result.** The documentation asks a function that calls itself, directly or through other functions, to declare its return type, and says that `Void` is not written on a declaration, since a block without a return type already returns nothing. So a block body without a written result has a known result, and a call of it has no value, even from its own body. `EFF020` goes to the functions whose result is inferred from an expression body.
 
 ### 2.5 Reference rules
 
-The documentation forbids assigning a value while an expression still holds it: `x = if ready { x = 1; 2 } else { 3 }`, or a string read on the left of a `+` whose right side assigns it. These are rules of [reference checking](../documentation/advanced/reference-checking.md), which arrives at level 3. Until then, level 0 accepts these programs, and the [lowering](lowering.md) gives them one meaning: operands are evaluated from left to right, and a value read before an assignment keeps what it read.
+The documentation forbids assigning a value while an expression still holds it: `x = if ready { x = 1; 2 } else { 3 }`, or a string read on the left of a `+` whose right side assigns it. These are rules of [reference checking](../documentation/advanced/reference-checking.md), which arrives at level 3. Until then, the checker accepts these programs, and the [lowering](lowering.md) gives them one meaning: operands are evaluated from left to right, and a value read before an assignment keeps what it read.
 
 ## 3. Structure
 
-The checker finds the types and functions of the file, reads the predicate signatures, resolves the declared types and reads the remaining signatures. A default can need a signature or an inferred result earlier, just as a signature can need a type declared later ([section 5.18](#518-types-and-objects)). A declaration is checked once, even when a loop rehearsal needs it first. The checker reads each body once, in the order of the file, or earlier: a call of a function without a written result, or of a predicate, whose body is not checked yet checks that body there, one level deeper (a long chain of such functions ends with `E-LIMIT-1`, which tells to write a result type). A call of a function whose inferred result is still being checked has no type and reports nothing; a call of a function with a known result (written, or `Void` for a block body) always has its type. Every resolved call is recorded, dead code included, and at the end every function with an inferred result that reaches itself through these calls gets `EFF020`, even when its inference succeeded through a written result. Each call met without a result while its body is checked lies on such a cycle, so no result is lost silently. The errors of a function whose body is an expression without `throws` are inferred by the same walk: a call checks that body first, a call met while they are still inferred reads none, and the function gets `EFF020` when it reaches itself and its errors are not none ([section 5.25](#525-errors)). Last, the checker checks the top-level statements.
+The checker registers the declarations of all supplied files, resolves aliases, reads predicate signatures, resolves declared types and reads the remaining signatures. A default can need a signature or an inferred result earlier, just as a signature can need a type declared later ([section 5.18](#518-types-and-objects)). A declaration is checked once, even when a loop rehearsal needs it first. The checker reads each body once, in the order of the file, or earlier: a call of a function without a written result, or of a predicate, whose body is not checked yet checks that body there, one level deeper (a long chain of such functions ends with `E-LIMIT-1`, which tells to write a result type). A call of a function whose inferred result is still being checked has no type and reports nothing; a call of a function with a known result (written, or `Void` for a block body) always has its type. Every resolved call is recorded, dead code included, and at the end every function with an inferred result that reaches itself through these calls gets `EFF020`, even when its inference succeeded through a written result. Each call met without a result while its body is checked lies on such a cycle, so no result is lost silently. The errors of a function whose body is an expression without `throws` are inferred by the same walk: a call checks that body first, a call met while they are still inferred reads none, and the function gets `EFF020` when it reaches itself and its errors are not none ([section 5.25](#525-errors)). It checks module initializers and top-level statements, finishes the referenced functions, chooses the startup order and checks generic declarations under their constraints.
 
 | Module | Decides |
 | --- | --- |
-| `syntax.rs` | The shape of each node, after removing its groups, a chain of fields and items that a `?.` starts as one safe access, and the construct and level of every node and name that level 0 refuses (`@` and `#` names included). The only module that matches on `fa_parser::Node`. |
+| `syntax.rs` | The only module that matches `fa_parser::Node`. Exposes declarations, paths, patterns, function signatures, expressions and the level of a later construct. |
 | `lib.rs` | Public entry points, targets and check results. |
-| `checked.rs` | The checked program and its store of literals, unions, objects, arrays, enumerations and named union members. |
-| `check.rs` | The entry point, the state shared by all bodies (functions, declared types, top-level names, diagnostics, depth), the prelude and its levels, the names a declaration can't take, the written types (ranged integers, unions, object, tuple and array types and declared names included), the optional of a type, and the checked program at the end. |
+| `checked.rs` | The checked program, its tables of types and its walk over statements and expressions. |
+| `check.rs` | Shared checker state, entry points, diagnostics, depth, prelude availability, type expressions and assembly of a complete program. |
 | `objects.rs` | The types declared with `type` and their resolution, object types, object literals and their spreads, the fields an update assigns, the read of a field (a member of another type goes to `members.rs`), the safe access `?.`, the call of an object type, defaults and writable paths. |
 | `record_stores.rs` | Preservation of record alternatives across stores, nested conversions and joins. |
 | `object_unions.rs` | Object alternatives, the choice of a literal’s destination, shared fields and discriminants. |
@@ -102,12 +102,12 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `indices.rs` | Signed positions, bounds proofs, failure paths and optional reads. |
 | `testing.rs` | Declarations of a test file, namespace groups, names and the initial state of each test. |
 | `errors.rs` | The type after `throws`, `throw`, the code that `try` or `catch` covers, a call that can fail, the errors that leave a body and their comparison with the declared ones. |
-| `membership.rs` | Membership in a stored range, a flag set or an array. Literal lists, equality and patterns share proofs about the contents of strings. |
+| `membership.rs` | Membership in a stored range, a flag set, an array, a set or the keys of a map. |
 | `members.rs` | The members of the built-in types, in one table: a property (`items.length`), a method (`ratio.round()`) and a constant of a type (`Float.nan`), with the refusal of each wrong form. |
 | `tuples.rs` | The written forms of tuples: the type `Tuple<…>`, the literal `(a, b)`, commas without parentheses, and the read of an item `pair[0]`. |
 | `functions/arguments.rs` | Direct calls with named or omitted arguments, including the internal functions that evaluate defaults. |
-| `functions.rs` | Signatures, the bodies and when they are checked, the result of each function (written, `Void` for a block, or inferred), calls of functions and of `console`, and the cycles of calls. |
-| `contracts.rs` | The conditions a signature learns from its `where` clauses and a call proves with its arguments. |
+| `functions.rs` | Function signatures, bodies and calls. Its submodules handle local functions, lambdas, methods, function values, factories, partial application, composition, console functions and variadic parameters. |
+| `contracts.rs` | Conditions published by a signature, checks at calls and returns, field inputs and predicate expansion. |
 | `statements.rs` | Blocks, declarations, the type that a value gives to a name or a field, assignments of a local, of a field or of an item, updates (`.=`), loops (a `loop` as a statement or as a value), `break`, `continue`, `return`, `assert`, and the statements a block never reaches, which are checked, warned about and left out. |
 | `values.rs` | What checking an expression gives: its type, its interval, its condition and its effects, a block as a value, one way to a joined value, and what the place of an expression wants of it. |
 | `expressions.rs` | The dispatch over the kinds of expression, whether a value goes where a type is expected (an integer: whether it fits), literals, templates, names, and the read of a local narrowed by the facts. |
@@ -127,6 +127,18 @@ The checker finds the types and functions of the file, reads the predicate signa
 | `scopes.rs` | The state of one body: locals, scopes, the facts at the point reached, the rule of its `return`, the errors it may let leave and those that leave so far, what covers a failure at the point reached (`Cover`), the number of loops around the code. |
 | `facts.rs` | The facts of section 6: the value that each place names, the interval of each value and the bounds stated between two values, conditions, and the operations learn, prove, write and join, the two outcomes of a condition and what a loop keeps from one rehearsal to the next. |
 | `intervals.rs` | Interval arithmetic and the overflow verdict of each operation against a range. |
+| `modules.rs` | File and namespace scopes, exports, local declarations, aliases, qualified paths, privacy and names of requested dependencies. |
+| `startup.rs` | Module values, pattern groups, initializer dependencies, cycles and the startup order for each entry or test. |
+| `entry.rs` | The role of the entry file, program arguments, the permitted entry signature and the exported configuration value. |
+| `configuration.rs` | The built-in configuration types seen in project files. |
+| `generics.rs` | Templates, bindings, inference and specialization. Its submodules handle constraints, arguments, declaration checks, methods, generic callbacks, partial applications and composition. |
+| `type_functions.rs` | Type-level decisions, reflection over checked signatures, key sets, collection items, record transformations and string operations. |
+| `type_difference.rs` | Subtraction of alternatives, integer ranges and enumeration members. |
+| `destructuring.rs` | Source evaluation, nested bindings, defaults, rest values and pattern diagnostics. |
+| `literal_parts.rs` | Intervals retained for parts of immutable literals, including nested fields and items. |
+| `tables.rs` | Set and map types, key compatibility, duplicate keys, lookups, map targets and membership facts. |
+| `table_methods.rs` | Table operations, changes in size and restrictions on growing tables. |
+| `callbacks.rs` | The types and effects of collection callbacks, their arguments, accumulators and result construction. |
 | `codes.rs` | The diagnostic codes, one line each. |
 
 Every checked expression comes with its effects: whether it has an effect, whether it can reach a `break` of the innermost loop, and whether it completes. A block adds up the effects of the statements it reaches, so that a `loop` completes only when its body reaches a `break`, and a dropped value without effect gets `W-DO-1`. Where the type is expected (a written type, a parameter, a result), it is passed down, and each branch of an `if` is checked against it.
@@ -139,9 +151,13 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 
 | Code | Condition | Origin |
 | --- | --- | --- |
-| `CL001` | An inferred declaration or result leaves an array item type unknown (section 5.24). | Legacy |
+| `CL001` | An inferred declaration or result leaves a collection item type unknown. | Legacy |
+| `CL006` | A map literal repeats a known key, even across a spread. | Level 2 |
+| `CL010` | A set item or map key would change type on assignment. Rebuild the collection to change the keys. | Level 2 |
+| `CL020` | A set item or map key lacks equality, possibly through a nested field. | Level 2 |
 | `CL024` | `sum()` on an array with nonnumeric items. | Legacy |
 | `CL025` | `sort()` or `sortInPlace()` on items with no natural order. | Legacy |
+| `CL026` | More than one collection type can receive a list literal. Specify its kind. | Level 2 |
 | `CL040` | A method can move or remove an existing item of a growing array. | Legacy |
 | `CL060` | The facts exclude an index or a required slice endpoint. | Legacy |
 | `CL061` | A fixed capacity must be a closed integer expression within `UInt32`. | Level 1 |
@@ -169,6 +185,11 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-DECL-15` | A `try` precedes an assignment whose target and operation are safe. | Documented |
 | `E-DO-1` | A `do` block without a value where a value is wanted. | Documented |
 | `E-DO-2` | `return` at the top level. | Documented |
+| `E-DST-2` | A pattern needs another kind of source. | Level 2 |
+| `E-DST-3` | An object pattern selects an absent field. | Level 2 |
+| `E-DST-4` | A pattern outside a declaration or parameter supplies a default. | Level 2 |
+| `E-DST-5` | A tuple and its binding pattern have different lengths. | Level 2 |
+| `E-DST-7` | Two bindings of the same pattern introduce the same name. | Level 2 |
 | `E-ERR-1` | `throw` of a value whose type is not errors only. | Documented |
 | `E-ERR-2` | `throw` of an error that the function does not declare: “`saveScore` does not declare `ApiError.TimeoutError`”. | Documented |
 | `E-ERR-3` | A checked operation or a call can fail and has no handler or propagation. The diagnostic names the possible errors. | Documented |
@@ -176,11 +197,14 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-ERR-6` | A `try` in the left operand of a `catch`. | Parser for a direct `try`, checker otherwise |
 | `E-ERR-7` | An error is a direct alternative of a written or inferred return type. | Documented |
 | `E-ERR-10` | A declared error that never leaves the body, at the `throws`: the message names each one, or says that the function never fails. | Documented |
+| `E-GEN-1` | A generic callback accepts fewer types than its parameter promises. | Level 2 |
+| `E-GEN-2` | A parameter needs a generic callback and receives an ordinary function or one of the wrong generic shape. | Level 2 |
 | `E-IF-1` | An `if` used as a value without `else`. | Documented |
 | `E-IF-3` | A branch without a value where the other one has one. | Documented |
 | `E-LEVEL-1` | The construct depends on a later language level. The message names the construct and that level. | Architecture rule 5 |
 | `E-LIMIT-1` | Code that nests deeper than `MAXIMUM_DEPTH` (rule 6): “This code nests deeper than 256 levels: split it into smaller parts”, followed, inside a chain of inferred results, by “or write the result type of `f`”. Expanding more than 256 defaults for one omitted field also reaches this limit. Reported once per file. | New |
 | `E-LOOP-1` | `for` over a value that cannot be iterated. | Documented |
+| `E-LOOP-2` | An iteration uses an array pattern. | Level 2 |
 | `E-LOOP-3` | A second name in a `for` over a range. A range has no index. | Decided |
 | `E-LOOP-4` | A write can change the structure of the array being iterated. | Documented |
 | `E-LOOP-6` | A `for` or a `while` used as a value. | Documented |
@@ -207,6 +231,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-OBJ-1` | A field of an object literal that its type does not have, written or given by a spread, or a field of an update (`.=`) that its target does not have. | Documented |
 | `E-OBJ-2` | An object literal omits a required field with no default. | Documented |
 | `E-OBJ-3` | A field given twice in an object literal or an update. | Documented |
+| `E-OBJ-4` | An access would expose a private member outside its owner. | Level 2 |
 | `E-OBJ-5` | A missing object field, a field read on an enumeration value or a union member without object data, a member of `console` other than `log` and `error`, or a member that a built-in type does not have ([section 5.26](#526-built-in-members)). | Documented |
 | `E-OBJ-6` | An object type called like a function: `Point(3, 4)`, or a tuple type: `Pair(3, 4)`. | Documented |
 | `E-OBJ-8` | A field written before a spread that gives it again: `{ port = 2, ...defaults }`. | Documented |
@@ -223,7 +248,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-RNG-3` | A range without a start as the iterable of a `for`. | Decided |
 | `E-STR-7` | `+` between a string and a value that is not a string. | Documented |
 | `E-STR-11` | An interpolated expression without a value. | Documented |
-| `E-STR-12` | A printed expression without a value. | Documented |
+| `E-STR-12` | A printed expression has no printable value, for example a function. | Documented |
 | `E-TEST-1` | An export or an executable top-level statement occurs in a test file. | Level 1 |
 | `E-TUP-1` | `()` used as a value, or a tuple type of fewer than two items: `Tuple<Integer>`. | Documented |
 | `E-TUP-2` | An index of a tuple that is not an integer literal. | Documented |
@@ -238,11 +263,14 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-WHEN-6` | A binding on `else`. | Parser |
 | `E-WHEN-7` | A `when` without a subject. | Parser |
 | `E-WHEN-8` | An `else` before another branch. | Documented |
+| `EF004` | An update would break the type of the original argument that a generic function must return. | Level 2 |
 | `EF020` | A type after `throws` that is not errors only. | Documented |
 | `EF030` | A place passed as an argument overlaps the collection a method changes. | Documented |
 | `EFF001` | Overlapping accesses would invalidate a place during an operation. | Level 1 |
 | `EFF007` | A mutating method needs a writable receiver. | Level 1 |
+| `EFF013` | A write to a namespace member comes from outside its declaring file. | Level 2 |
 | `EFF020` | A function with an inferred result (expression body, no written result), or with inferred errors that are not none (expression body, no `throws`), that calls itself, directly or through other functions, at its name. | Documented |
+| `FN001` | A lambda introduces a function without `function`. | Level 2 |
 | `FN011` | A function with a result type whose end, or a `return`, gives no value. | Documented |
 | `FN012` | A function of type `Never` whose end can be reached, or that holds a `return`. | Documented |
 | `FN013` | `return` with a value in a function without a written result type. | Documented |
@@ -252,12 +280,56 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `FN023` | A named argument refers to an unknown parameter. | Legacy |
 | `FN024` | A required parameter has no argument. | Documented |
 | `FN025` | A call with more arguments than parameters, a method of a float included. | Documented |
+| `FN026` | A variadic parameter is supplied by name or bound with `with`. | Level 2 |
+| `FN027` | A call through a function value uses a named argument. | Level 2 |
+| `FN028` | A variadic parameter is out of position, has a default or uses a binding pattern. | Level 2 |
+| `FN029` | A spread has the wrong source or no collection or variadic parameter to receive its items. | Level 2 |
+| `FN030` | A function type declares a default. | Level 2 |
+| `FN040` | A `self` parameter is misplaced, variadic or has a default. | Level 2 |
+| `FN041` | A method annotates `self` with an explicit type. | Level 2 |
+| `FN042` | A method is declared on an anonymous object. | Level 2 |
+| `FN043` | A method name needs its receiver or type qualifier. | Level 2 |
 | `FN061` | A parameter without a type. | Documented |
+| `FN062` | A lambda gives more parameters than the expected function type. | Level 2 |
 | `FN064` | A call of a value that is not a function, or of a built-in property or constant: `items.length()`, `Float.nan()`. | New |
+| `FN070` | An assignment would change a captured value. | Level 2 |
+| `FN090` | A step after the first in a `then` chain cannot take a single argument. | Level 2 |
+| `FN091` | The previous step returns a type that the next step cannot accept. | Level 2 |
+| `FN093` | A step index or slice selects an empty or out-of-bounds part of a composition. | Level 2 |
+| `FN095` | A step or slice needs a known composition chain. | Level 2 |
+| `FN100` | A partial application supplies an argument without its name. | Level 2 |
+| `FN102` | A previously bound argument is supplied again. | Level 2 |
+| `FN110` | A named function definition needs a runtime value. Use `let` to store the result. | Level 2 |
+| `GN006` | A generic declaration or application mixes up the kind of parameter, argument or declaration. | Level 2 |
+| `GN007` | An application has the wrong number of arguments or targets a declaration without generic parameters. | Level 2 |
+| `GN008` | A compile-time value argument cannot be read as a constant. | Level 2 |
+| `GN010` | The argument does not satisfy its constraint. | Level 2 |
+| `GN011` | More than one alternative of a constraint accepts the argument. | Level 2 |
+| `GN013` | A required method is missing or has an incompatible signature. | Level 2 |
+| `GN014` | Different occurrences of a parameter infer conflicting types. | Level 2 |
+| `GN015` | The application leaves a parameter undetermined. | Level 2 |
+| `GN016` | The generic body requires an operation that its unconstrained parameter cannot promise. | Level 2 |
+| `GN019` | A type describing method requirements is used as a value type. | Level 2 |
+| `GN030` | A generic function would escape the declaration or callback positions where its parameters can be resolved. | Level 2 |
+| `MOD004` | A declaration conflicts with the file name reserved for its export. | Level 2 |
+| `MOD005` | A module has no export, a file has several or a configuration lacks an exported value. | Level 2 |
+| `MOD006` | A statement appears in a scope that accepts only declarations. | Level 2 |
+| `MOD007` | A module initializer depends on itself, directly or through other values or calls. | Level 2 |
+| `MOD008` | An error escapes a module initializer. | Level 2 |
+| `MOD009` | A private namespace name is declared or accessed outside its permitted scope. | Level 2 |
 | `MOD014` | A test occurs outside the top level or namespace of a test file. | Level 1 |
+| `MOD015` | An application lacks an entry function or an entry has an invalid signature. | Level 2 |
 | `TEST001` | A test name must be a string literal. | Level 1 |
 | `TEST002` | A namespace contains two tests with the same name. | Level 1 |
+| `TF001` | Type function evaluation exhausts its depth allowance. | Level 2 |
+| `TF007` | No branch of a type function selects a result for the given argument. | Level 2 |
+| `TF010` | A key set contains an invalid path, a repeated field or a field absent from its subject. | Level 2 |
+| `TF021` | A built-in type function receives an incompatible subject. | Level 2 |
+| `TF024` | `Required` would remove the only alternative of a field of type `None`. | Level 2 |
+| `TF026` | `Parameters` needs a name for each parameter. | Level 2 |
+| `TF028` | A string transformation receives an alternative outside its string domain. | Level 2 |
 | `TY007` | An unknown type, a value name in type position, or a built-in array or optional type missing its single item type. | Documented |
+| `TY008` | A type or namespace appears in a value position or a value appears where a type is required. | Level 2 |
 | `TY040` | Two remaining alternatives of a written or inferred union cannot be distinguished. The message explains why and suggests a named union. | Documented |
 | `TY041` | A store into an object union matches more than one alternative. | Level 1 |
 | `TY051` | Two members of a named union declare the same literal value. | Level 1 |
@@ -272,8 +344,13 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `TY090` | A repeated or malformed flag, or an empty group in a declaration. | Legacy |
 | `TY091` | A Fields declaration with more than 128 leaves. | Legacy |
 | `TY092` | A flag or group absent from the Fields type. | Legacy |
+| `TY100` | A type spread needs an object type. | Level 2 |
+| `TY101` | Two declarations of a field in a type spread disagree. | Level 2 |
+| `TY110` | A type difference would have to split an indivisible alternative. | Level 2 |
+| `TY111` | A type difference tries to remove an alternative absent from the source. | Level 2 |
 | `W-BOOL-1` | A condition of `if`, `while`, `assert`, `where` or `ensures` that the facts decide, a literal `true` or `false` included ([section 5.2](#52-facts-in-branches)). | Documented |
 | `W-CMP-1` | An `is` test that the type of its subject decides as always true: `is not none` on a value that is never `none`, `is none` on a `None`, `count is not "yes"` on an integer, `flag is true \| false`. | Documented |
+| `W-DECL-1` | A declaration hides a name from the prelude. | Level 2 |
 | `W-DECL-2` | A parameter or a local value never read, unless its name starts with `_` or it is the error of a handler. A top-level value is a module value, never reported. | Documented |
 | `W-DO-1` | A value computed without effect, then dropped: an expression statement, or the end of a block whose value is dropped. | Documented |
 | `W-DO-2` | The first statement of a block after one that never completes by its kind: it never runs. | Documented |
@@ -285,7 +362,8 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `W-RNG-1` | `is in` or `is not in` on a literal range. Remove `in`. | Documented |
 | `W-WHEN-1` | Earlier branches cover every alternative of this branch. | Documented |
 | `W-WHEN-2` | Earlier branches cover the whole type before `else`. | Documented, extended to integers |
-| `WCL001` | A list literal already gets its array type from the destination and needs no `.from` wrapper. | Level 1 |
+| `WCL001` | The destination of a list literal supplies its collection type and makes a `.from` wrapper redundant. | Level 1 |
+| `WFN002` | A destructured parameter repeats the shape of an inline record type. Put the annotations in the pattern. | Level 2 |
 
 "Documented" means the code of the previous implementation's registry, for a condition the documentation states. The parser reports the lexical codes (`E-LEX-*`, `E-NUM-1` to `E-NUM-5`, `E-STR-1` to `E-STR-6`, `E-DECL-8`) itself.
 
@@ -295,8 +373,8 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 
 Three decisions define which calls, membership tests and numbers belong to level 1.
 
-- **Direct calls** include named arguments and defaults. Evaluate written arguments once in source order, then missing defaults in parameter order, then the preconditions. A default can use earlier parameters. A supplied argument skips its default. Calls through function values and user methods come with level 2.
-- **Membership** uses the right operand. Ranges, `Fields` and arrays belong to level 1. `score is in passing` reads a range. `score is 0..60` matches a pattern. [Writing `in` before a literal range](../packages/checker/tests/cases/ranges/membership.fa) gives `W-RNG-1`. Sets and map keys follow their collections at level 2. Pools and columnars follow at level 7. A string search uses `includes`.
+- **Direct calls** include named arguments and defaults. Evaluate written arguments once in source order, then missing defaults in parameter order, then the preconditions. A default can use earlier parameters. A supplied argument skips its default. [Section 7](#7-level-2) extends calls to function values and user methods.
+- **Membership** uses the right operand. Ranges, `Fields` and arrays belong to level 1. `score is in passing` reads a range. `score is 0..60` matches a pattern. [Writing `in` before a literal range](../packages/checker/tests/cases/ranges/membership.fa) gives `W-RNG-1`. Level 2 extends membership to sets and map keys. Pools and columnars follow at level 7. A string search uses `includes`.
 - **Numbers** include both arbitrary precision integers and percentages. `12n + BigInt(5)` must stay exact and `Integer(big)` checks the destination bounds. The percentage in `40.0 * 50%` represents a fraction and gives the float `20.0`. Adding `20% + 30%` gives a percentage. `Float(50%)` explicitly reads the fraction.
 
 The [level record](tasks/Implement%20language%20level%201.md) links each group to the programs that exercise it.
@@ -339,7 +417,7 @@ The [interval model](../packages/checker/src/big_integers.rs) tracks each litera
 **Decided for this slice.** Decided by Fable on 2026-12-20.
 
 - **An ordinary intermediate result is checked against the `Integer` of the target.** The documentation says that an intermediate result only has to fit in an `Int64`. On JavaScript a number is exact up to 2^53 − 1 only, so the product of two `Int32` is checked against that bound and stops with the name `Integer`.
-- **An invalid range is an error** (`E-NUM-13`): a minimum above the maximum, or a bound outside the type refined. The documentation makes an empty range the type `Never` where a bound is computed from a generic parameter, which level 2 brings.
+- **An invalid literal range gives `E-NUM-13`.** This includes a minimum above the maximum and a bound outside the refined type. An empty range computed from a generic parameter becomes [`Never`](../conformance/level-2/generics/empty-ranges.fa).
 - **A guard proves a range.** The [facts of the true branch](#52-facts-in-branches) justify a store such as `if a >= 0 and a <= 255 { let positive: UInt8 = a }`.
 - **A value that goes to no place of its own uses the exact result.** The documentation says it of a comparison. A printed value, a part of a template and a dropped value are the same case: `console.log(a + b)` with two `Int8` writes 200 and does not stop, because no `Int8` receives the sum. Only a value that gets a name, a parameter or a result has a type to fit.
 - **The base type comes from every value of the expression.** `a + b + c` with an `Int8`, a `UInt8` and an `Int16` is an `Int16`: the intermediate results are exact, so only the type of the whole expression is chosen. Folding from the left would refuse it at `a + b`.
@@ -420,7 +498,7 @@ The design is the use of **learn** in [section 6.2](#62-four-operations). The do
 
 `check_file` recognizes `*.test.fa`. The ordinary `check` entry checks a standalone program. A test file allows top-level values, functions and types alongside [tests](../documentation/architecture/testing.md#writing-a-test) and nested namespace groups. An export or an executable top-level statement gets `E-TEST-1`. A test in a block or an ordinary program gets `MOD014`. A name must be a string literal (`TEST001`), unique in its namespace (`TEST002`, pointing at both names).
 
-The checker visits the initializers once. Each test starts from a copy of the locals and facts at their end, with its own scope, and can propagate errors. It becomes a checked body with the initializers followed by the test statements. The checker keeps the declaration span, qualified name and mode (`test`, `test skip`, `test only`) of every test. Selection happens after checking. Helper declarations inside a namespace and access to neighboring modules wait for level 2, `await` for level 5 and `@test` for level 7.
+The checker visits the initializers once. Each test starts from a copy of the locals and facts at their end, with its own scope, and can propagate errors. It becomes a checked body with the initializers followed by the test statements. The checker keeps the declaration span, qualified name and mode (`test`, `test skip`, `test only`) of every test. Selection happens after checking. Namespace helpers and neighboring modules use the [same lookup rules as a program](#71-files-and-startup). `await` and `@test` require levels 5 and 7 respectively.
 
 ### 5.5 Relations
 
@@ -470,7 +548,7 @@ With `length: Integer<min = 0>`, the test `i < length - 1` proves `where i + 1 <
 
 **Decided for this slice.** The signature keeps the body with its parameters declared and its clauses learned. Checking the function starts from a copy. At a call the offset of an argument adds to the offset in the clause. An argument without a value in the facts contributes its interval alone. A Boolean comparison is a remembered test ([section 5.9](#59-a-test-that-the-facts-remember)). A later argument that writes a place leaves the earlier read intact.
 
-**Proof limits.** A recorded disjunction proves a repeated clause in the same order. Reordering its terms can lose the proof ([section 5.9](#59-a-test-that-the-facts-remember)). Clauses on function values, user fields, named constants and additional patterns extend the [condition language](contracts.md) at later levels.
+**Proof limits.** A recorded disjunction proves a repeated clause in the same order. Reordering its terms can lose the proof ([section 5.9](#59-a-test-that-the-facts-remember)). The [condition language](contracts.md) now includes stored functions and stable public paths from parameters. Static constants and additional patterns remain later work.
 
 ### 5.7 `ensures`
 
@@ -498,7 +576,7 @@ With `maximum` of the documentation, `let count: Integer<min = 0> = maximum(0, i
 - **The messages mirror `E-CONTRACT-1`.** “This return does not prove `ensures result >= 0`, which `natural` guarantees: test it first or `assert` it”, and “This return breaks …: it is always false here”. The end of a body without value points at its closing brace.
 - **A call that guarantees nothing makes no value**, and a call of a function whose result is inferred learns its guarantees about the arguments only: it has no `result`.
 
-**Proof limits.** Forwarding `ensures result == a or result == b` uses the recorded order of the alternatives. Clauses on function values follow at level 2. `old`, `new` and `mutates` follow at level 3.
+**Proof limits.** Forwarding `ensures result == a or result == b` uses the recorded order of the alternatives. A stored function carries its guarantees with its signature. `old`, `new` and `mutates` follow at level 3.
 
 ### 5.8 `predicate`
 
@@ -521,7 +599,7 @@ With `length: Integer<min = 0>`, the body `i >= 0 and i < length - 1` of `hasNex
 
 **Decided for this slice.** Reserve the function numbers in file order and read the predicate signatures first. Check each body once, as early as the first call that needs its condition or inferred result. A loop rehearsal can be that first caller. A call of a predicate nests its condition in the caller, one level for each of its tests and combinations, whether its predicate was checked earlier or not: a chain of predicates stays within the depth that the facts walk, and a predicate that calls another twice cannot double its condition at each step. The call that passes the limit gets `E-LIMIT-1` (Decided by Fable on 2026-12-20: 18 predicates that each call the one before twice took all the memory of the checker).
 
-**Predicate arguments.** A Boolean expression passed within a clause or predicate contributes only its interval. A Boolean passed in ordinary code can name a [remembered test](#59-a-test-that-the-facts-remember). Generic and exported predicates need level 2.
+**Predicate arguments.** A Boolean expression passed within a clause or predicate contributes only its interval. A Boolean passed in ordinary code can name a [remembered test](#59-a-test-that-the-facts-remember). Generic and exported predicates publish the same conditions as ordinary predicates.
 
 ### 5.9 A test that the facts remember
 
@@ -571,7 +649,7 @@ The design is [section 6.5](#65-loops). The documentation is [`for`](../document
 - **The passes.** The variable is the counter. Join the end of the body and every `continue` before advancing it. The usual loop facts keep `low <= i` and the test gives `i < high`, enough to prove a callee's `where`. A write to `high` leaves the counter below the value read on entry. The new value needs its own proof.
 - **The statement.** Keep the `for` intact until lowering. It gives no value. A range without an end completes only through a `break`, as for `loop`.
 - **The increment.** Lower to one loop, the one of a `while` on the counter. The counter advances at the end of the body and before each `continue`. A bounded increment needs no check. Leave after the last included value, even at the maximum. An open range uses the ordinary integer overflow stop at the range.
-- **Refusals.** A missing start gives `E-RNG-3`. A second name on a range loop gives `E-LOOP-3`. A source outside ranges, arrays, byte sequences and strings must be iterable (`E-LOOP-1`). Destructuring follows at level 2. Parallel and compile-time loops follow at level 7.
+- **Refusals.** A missing start gives `E-RNG-3`. A second name on a range loop gives `E-LOOP-3`. A source outside ranges, arrays, byte sequences and strings must be iterable (`E-LOOP-1`). Level 2 adds destructuring and iteration over maps and sets. Parallel and compile-time loops follow at level 7.
 - **An empty range.** Check the body as code never reached. There is no written condition to warn about.
 - **Rehearsals.** Walk the same code as on the last pass, silently.
 
@@ -579,7 +657,7 @@ The design is [section 6.5](#65-loops). The documentation is [`for`](../document
 
 **Membership.** `i is in span` and `i is not in span` accept an integer and a stored range. A missing endpoint imposes no constraint. The checked program holds both operands of `InRange` and negates the result of the latter test. A range written in place is a pattern. A redundant `in` warns and follows the same pattern and narrowing rules as `is`. [Array membership](#524-arrays) compares the value with each element. Strings do not support membership.
 
-[Section 5.24](#524-arrays) covers arrays, strings, byte sequences and slices. Destructuring and additional collections follow at [level 2](tasks/Implement%20language%20level%202.md).
+[Section 5.24](#524-arrays) covers arrays, strings, byte sequences and slices. [Section 7](#7-level-2) covers patterns and additional collections.
 
 ### 5.11 `do` blocks and `loop` as a value
 
@@ -669,7 +747,7 @@ The documentation is [special types](../documentation/types/operations.md) ("`Ne
 | A branch, a block or a body that ends with such a call | It contributes no value. An `if` gets its type and interval from the branches that complete. |
 | `1 + return`, `1 + fail()`, `console.log(fail())`, `let x = fail()`, `return fail()` | The operand leaves. The enclosing operation never runs. A `return` that runs must still give the result expected by its function. |
 | `value ?? return`, `ready or return`, `skip and continue` | The right side leaves only on the path that evaluates it. The path that skips it supplies the result and the facts after the operation. |
-| `Never` as the type of a parameter or a value | `E-LEVEL-1`, as before. |
+| `Never` as the type of a parameter or a value | It has no inhabitants. No expression that completes can supply it. |
 
 With `fail` of type `Never`, `if i < 0 { fail() }` leaves `i >= 0` to the code after it, and `let value = if ready { level } else { fail() }` is an `Int8` with the interval of `level`.
 
@@ -677,7 +755,7 @@ With `fail` of type `Never`, `if i < 0 { fail() }` leaves `i >= 0` to the code a
 
 **Decided by Fable on 2026-12-20.**
 
-- **`Never` is written as the result type of a function, and nowhere else at this level.** As the type of a parameter or of a declaration it keeps `E-LEVEL-1`.
+- **Level 1 introduced `Never` as a result.** Level 2 also needs it in storage positions after specialization or type subtraction.
 - **A function declared `Never` must never complete.** A body that can reach its end, and a `return` in it, are `FN012`: the message names what completes and says that a function of type `Never` always stops the program or loops forever.
 - **A function without a written result type is `Never` only when its body is an expression that never completes and holds no `return`.** A block without a written type is `Void` whatever it holds. The documentation asks a block to declare what it does (“A block without a return type returns nothing”), and reading `Never` from a block would check every block body when a call needs it, with a result that a cycle of calls reads too early. A function that calls itself still needs a written type.
 - **A call of a `Never` function never completes**: the code after it is never reached, and a branch that ends with it adds nothing to the value of its `if`, like a branch that ends with `return`.
@@ -696,7 +774,7 @@ With `fail` of type `Never`, `if i < 0 { fail() }` leaves `i >= 0` to the code a
 - **Short circuits** split the facts before checking the right operand. If it leaves, the other path survives alone. An [`and` or `or`](../conformance/level-1/never/short-circuit.fa) with a terminating right operand becomes an `if` with one constant arm. A comparison chain can similarly reach a third operand only after a true first comparison. For `??`, the result comes from the present alternative. A possible `break` counts on either path.
 - **Guarantees** are proved where the source gives its result. Written branches, blocks and loop exits pass that obligation to their results. An operation implemented internally as an `if` or a `do` block still owes a proof at the operation itself ([cases](../packages/checker/tests/cases/never/jump-errors.fa)).
 
-**Stored types.** `Never` describes a path that cannot complete, including a call in operand position. Explicit `Never` in a storage position waits for the type rules of [level 2](tasks/Implement%20language%20level%202.md).
+**Stored types.** An empty [type difference](../conformance/level-2/type-difference/ranges.fa) or a specialized range can appear as an item type. `Never?` reduces to `None`. Lowering preserves the effects of reading an impossible item, including a possible bounds failure. An impossible storage slot uses the representation of `None`. A function without a returning path still has the IR result `Never`.
 
 ### 5.14 Floats
 
@@ -893,7 +971,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 | A tuple pattern, an `else` before another branch | `E-WHEN-5`, `E-WHEN-8` |
 | A guard, `else as`, a missing subject | The parser reports `E-WHEN-4`, `E-WHEN-6`, `E-WHEN-7` |
 | `none` on a subject whose type on entry excludes it, or a value pattern on `None` | `E-WHEN-3` |
-| Destructuring after `as` | `E-LEVEL-1` (level 2) |
+| Destructuring after `as` | The branch binds a [pattern](#75-binding-patterns) on the narrowed value or its payload. |
 | A `when` in a clause or predicate | `E-CONTRACT-2` |
 
 **The checked program.** [A statement on a local](../packages/lowering/tests/programs/when_statement.ir) is an `If` chain. [A value on a call](../packages/lowering/tests/programs/when_value.ir) is a `Do` block with a declaration and the chain as its result. A branch without braces goes through the same block checker as a block of one item. Nothing changes in the lowering, the IR or the engines.
@@ -1000,7 +1078,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 | `{ ...defaults, port = 8080 }` | The spread gives every field of its source by name, a copy as any store makes. The source is any expression of an object type, evaluated once at its place in the written order; an optional is `E-OPT-1` until the facts prove it present, any other value, a tuple included, `E-TYPE-1`. A field written after it, or a later spread, replaces what it gives; a field written before a spread that gives it again is `E-OBJ-8`. With an expected type, each field it gives must be a field of that type (`E-OBJ-1`) and goes there as any value does (`E-TYPE-1`); the others take their default, `none`, or `E-OBJ-2`. Without one, the literal has the fields in the order each first appears, and a value or a spread that replaces a field goes where its type is expected and keeps it. |
 | `settings .= { port = 8080, secure = true }` | On the place that `settings.port = …` accepts: a `mutable` local or a path below one, of an object type that is not a tuple (`E-TYPE-1`), never through a `readonly` field (`E-OBJ-10`), present by the facts (`E-OPT-1`); a `let` or a parameter is `E-DECL-4`. The right side is a literal written in place, the shorthand included: each field of the target (`E-OBJ-1`), once (`E-OBJ-3`), not `readonly` (`E-OBJ-10`), with a value that goes into it; another right side is `E-OBJ-13` from the parser, a spread `E-OBJ-13`. Every value is evaluated first, then the fields are assigned in the written order, so `point .= { x = point.y, y = point.x }` swaps. `{}` does nothing. An update is a statement. |
 
-**Later levels.** A generic type, a nested or block-local type, user methods, private fields, type spreads and a type used as a value belong to level 2. A recursive declaration waits for the ownership rules of level 3. A field in a clause gives `E-CONTRACT-2`.
+**Extensions.** [Level 2](#7-level-2) adds generic, nested and block-local types, methods, private fields and type spreads. Using a type as a value gives `TY008`. Recursive declarations wait for level 3. A clause can read [stable public fields](contracts.md).
 
 **Refused.** A missing or incompatible field in an existing value gives `E-TYPE-1`. A literal with an extra field gives `E-OBJ-1`, and `readonly` in a value literal gives `E-OBJ-10`. Equality requires one type to accept the other. An incompatible comparison gives `E-CMP-1`. Ordering objects gives `E-CMP-2`. A join can keep distinguishable [object alternatives](#520-unions).
 
@@ -1018,7 +1096,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 
 **Decided by Fable on 2026-12-20.**
 
-- **`type Name = T` names `T`**, at the top level of a file, in any order. A name is declared once among the types, the functions and the top-level values (`E-DECL-2`), and is not a name of the prelude (`E-LEVEL-1`). A type that holds itself is a recursive type, level 3. Generic parameters and a `type` in a block keep their refusal.
+- **`type Name = T` names `T`.** Types, functions and values share a scope. A duplicate gives `E-DECL-2`. A declaration can hide a prelude name with `W-DECL-1`. A type that holds itself requires level 3.
 - **An object type is its fields in the written order.** `Type` stays `Copy`: its fields live in the store, which holds each list once, so `Human` and `Animal` are one type. Messages name it by its fields.
 - **Literals** give exactly the fields of their type (`E-OBJ-1`, `E-OBJ-2`, `E-OBJ-3`). Each value goes into its field as an argument into its parameter. Without a type, a literal has the types of its values. The values run in the written order. The type written twice is `W-OBJ-1`, a call of the type `E-OBJ-6`.
 - **A field is read with `.`**, at any depth, through an optional only once a test proves it present. A method keeps its refusal.
@@ -1062,7 +1140,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 - **`==` and `!=` require one direction for the whole comparison.** Either operand's type can accept the other. The direction cannot change between fields.
 - **Two ways take the expected type when supplied.** Otherwise use the accepting object type, preferring the first in a tie. The same join serves `if`, `loop` and `??`.
 - **Name a missing field** in `E-TYPE-1`, for example “Expected a `{ name: String, age: Integer }` here, but this `{ name: String }` has no `age`”.
-- **Unions of objects, generic constraints, `use`, references and methods** remain outside this slice.
+- **Object alternatives** use [union rules](#520-unions). [Section 7](#7-level-2) covers constraints and methods. Storage references require level 3.
 
 **Spreads and updates (10b). Decided by Fable on 2026-12-20.**
 
@@ -1115,7 +1193,7 @@ The documentation is [tuples](../documentation/values/tuples.md) (the top, "Acce
 | `=> { x = 0, y = 0 }` | `E-OBJ-14`: braces after `=>` are a block, whose statement is `x = 0, y = 0`. The message asks for the type before the braces, like `Point { x = 0, y = 0 }` |
 | A tuple where an object is expected, an object where a tuple is expected, a tuple compared with an object | `E-TYPE-1`, `E-CMP-1`: the names of their fields differ |
 | `Pair { … }`, `Pair(1, 2)` for `type Pair = Tuple<…>` | `E-TYPE-1` (not an object type), `E-OBJ-6`, which shows the parentheses |
-| `let (a, b) = pair`, `for (a, b) in` | `E-LEVEL-1` (destructuring, level 2) |
+| `let (a, b) = pair`, `for (a, b) in` | [Binding patterns](#75-binding-patterns) select tuple positions. |
 | A tuple pattern in `when` | `E-WHEN-5` |
 | An index of a scalar such as an integer | `E-TYPE-1`. Strings, arrays and byte sequences use [sequence indexing](#524-arrays). |
 
@@ -1129,7 +1207,7 @@ The documentation is [tuples](../documentation/values/tuples.md) (the top, "Acce
 
 - **A tuple type is an object type whose fields are named by their positions**, `0`, `1`, … in order, held by `Types` like any object type. Everything an object does, a tuple does by the same code. A tuple is never an object and two tuples of different lengths are different types: the names differ. The lowering gives the IR the record with those names.
 - **Only the written forms are new**, each where the form of an object is written or read: the type `Tuple<…>` with at least two items and its name in messages; the value `(…)`, each item checked like a field of an object literal, in the written order, with the number of items expected; `()` keeps its diagnostic and `(value)` stays a parenthesized expression; an item `pair[0]` with a constant integer index, at any depth and mixed with fields; `pair[0] = 2` and `pair[0] += 1` on a `mutable` local.
-- **Not in this slice**: destructuring (level 2), `for (a, b) in`, a tuple pattern in `when`, the orders on tuples, a tuple where an object is expected and the reverse.
+- **Tuple patterns in tests** remain distinct from bindings. The checker also keeps tuple and ordinary object types separate.
 
 **Decided while building it.**
 
@@ -1139,7 +1217,7 @@ The documentation is [tuples](../documentation/values/tuples.md) (the top, "Acce
 - **[Tuple positions](../conformance/level-1/tuples/constant-positions.fa)** use the [closed integer expressions](#51-sized-and-ranged-integers) of type bounds. A read and a write select the same field at check time. The receiver still runs once. A call in the index is refused even when its declared result range contains a single integer.
 - **`E-DECL-4` keeps its message**, which speaks of fields, for an item of a `let` too.
 
-**Patterns.** A tuple pattern in `when` or `is` gives `E-WHEN-5`. Destructuring in a binding or a loop belongs to level 2.
+**Patterns.** A tuple pattern in `when` or `is` gives `E-WHEN-5`. Destructuring in a binding or a loop uses [section 7.5](#75-binding-patterns).
 
 ### 5.20 Unions
 
@@ -1227,7 +1305,7 @@ The documentation is [optionals](../documentation/values/optionals.md) ("Safe ac
 | An optional step without `?.`: `user?.address.city` with `address: Address?`, `(user?.address).city` | `E-OPT-1`, whose message proposes `?.` (parentheses end a chain, as in JavaScript) |
 | A field that the object does not have | `E-OBJ-5` |
 | `user?.name = "x"` | `E-DECL-3`: `?.` gives a value, not a place |
-| `user?.greet()` | `E-LEVEL-1` (a method, level 2) |
+| `user?.greet()` | Check the method on a present receiver. Skip the arguments when absent. |
 | `?.` in a clause or a predicate | `E-CONTRACT-2`, as any field |
 | `user?.name` as a statement | `W-DO-1` |
 
@@ -1243,16 +1321,16 @@ The documentation is [optionals](../documentation/values/optionals.md) ("Safe ac
 - **`left` is evaluated once. A safe access is a value and never a place.**
 - **A safe access teaches nothing** and has no fact of its own: its value is known by its type. Reading `user` in the chain is a read of the local.
 - **The checked program is an `if` on `left == none`** with `left` held once as the subject of `when` is held, so the lowering does not change and the IR has no new operation.
-- **Not in this task**: a call in a chain (methods are level 2), and a `?.` that JavaScript writes as its own `?.`.
+- **Lowering** records the conditional evaluation of all remaining accesses and calls in the chain.
 
 **Decided while building it.**
 
 - **The second `?.` of a chain tests the step before it, not the optional result of the first.** `user?.home?.city` is `E-OPT-3` when `home` is not optional, as the decision on two `?.` asks, so a second `?.` is checked inside the first one, on the value of the step it follows, and nests one level deeper.
 - **Parentheses end a chain**, as in JavaScript: `(user?.address).city` reads `city` on an optional and is `E-OPT-1`.
 - **The message of `E-OPT-1` on `.` proposes `?.`** wherever `.` reads a value that may be `none`, not only after a `?.`: the advice holds for `user.name` too.
-- **A call through `?.`** (`user?.greet()`) is refused as a method, level 2, rather than as a call of a function value.
+- **A call through `?.`** resolves against the present receiver. See the [safe-access cases](../conformance/level-2/methods/safe-access.fa).
 
-**Limits.** A test of `user?.name` does not establish a fact about a later field read. Method calls through `?.` require level 2. The [JavaScript presentation](javascript-output.md#4-presentation) can fold a guarded read back into optional access when its operands permit it.
+**Limits.** A test of `user?.name` does not establish a fact about a later field read. The [JavaScript presentation](javascript-output.md#4-presentation) can fold a guarded read back into optional access when its operands permit it.
 
 ### 5.22 Enumerations
 
@@ -1294,15 +1372,15 @@ The documentation covers [named unions](../documentation/types/unions.md#named-u
 6. **An inferred declaration takes the union.** The initializer supplies the exact position, so a read still sees the member until a write or join changes the facts. An explicit union annotation starts with the whole range as in section 5.20.
 7. **A member goes into every union containing it.** When an object is expected instead, an object-bearing member supplies its data for the usual structural check. The same selection precedes field access. Neither a plain object nor other data supplies a member. A member carrying other data cannot supply that type directly.
 8. **A member pattern tests its alternative.** The type pattern of section 5.20 gives both outcomes of `is`, alternatives with `|`, coverage and the first missing member of a `when`. A foreign member or an unqualified member name that names no type cannot match.
-9. **A binding is a branch-local `let`.** After one qualified member pattern, `Shape.Circle as circle` gives `circle` the member type when its data is an object. For all other data, `Shape.Labelled as text` gives the data itself, here a `String`. Only a binding can read such data. A member without data gives `E-TYPE-1`. Bindings after other patterns follow [section 5.17](#517-when). Destructuring gives `E-LEVEL-1` until level 2. `as` after `is`: `E-CMP-10`, from the parser. The parser also refuses a guard (`E-WHEN-4`) and `else as` (`E-WHEN-6`).
+9. **A binding is a branch-local `let`.** After one qualified member pattern, `Shape.Circle as circle` gives `circle` the member type when its data is an object. For all other data, `Shape.Labelled as text` gives the data itself, here a `String`. Only a binding can read such data. A member without data gives `E-TYPE-1`. Bindings after other patterns follow [section 5.17](#517-when). A destructuring pattern reads the same narrowed value. `as` after `is`: `E-CMP-10`, from the parser. The parser also refuses a guard (`E-WHEN-4`) and `else as` (`E-WHEN-6`).
 10. **Equality requires one type to accept the other.** Projection to an object is a store, so a member cannot compare with its data. A member without data or with a literal definition has one value, so equality tests its position exactly by the rule of [section 5.20](#520-unions). A pattern tests the tag directly. This avoids constructing a value for the comparison. Members have no order.
 11. **A field of a narrowed mutable member is writable** under the same rules as an object field, including `readonly`.
 12. **The [lowering](lowering.md#3-expressions)** writes the qualified tag, tests the tagged alternative and selects its data in place. Printing keeps the full tag except for literal members.
-13. **Common fields** follow [section 5.20](#520-unions). Generics, user methods and destructuring wait for level 2, recursive types for level 3. Testing a member in a clause or predicate gives `E-CONTRACT-2`.
+13. **Common fields** follow [section 5.20](#520-unions). Generics, user methods and destructuring retain the identity of each alternative. Recursive types require level 3. Testing a member in a clause or predicate gives `E-CONTRACT-2`.
 
 **Decided while building it.** An empty or anonymous definition gives `E-TYPE-1`. Except for a literal, construction needs the qualified member name even for a single alternative. Object aliases take braces like inline objects. Tuples take parentheses. An exact tagged alternative wins over a possible object projection. A spread keeps a path per supplied field so that the field can itself supply its data. A branch binding uses the matched place directly unless the branch can write the subject. In that case the usual declaration saves its initial value. A failed store to a union local leaves every position possible. Otherwise the first pass of `shape = when shape is { … }` in a loop could reject the later rounds' members and keep the starting position forever. Every pass uses the same rule.
 
-**Literal members.** The checker checks the declaration’s literal once, using the target’s usual bounds. Its [runtime value](../documentation/types/types-at-runtime.md#javascript) prints as the literal itself. Two members of one declaration cannot share a literal (`TY051`). The check compares values within each literal kind, so `0x1` and `1` coincide, as do the floating zeros and equivalent percentages.
+**Literal members.** The checker checks the declaration’s literal once, using the target’s usual bounds. Its [runtime value](../documentation/types/types-at-runtime.md#union-tests) prints as the literal itself. Two members of one declaration cannot share a literal (`TY051`). The check compares values within each literal kind, so `0x1` and `1` coincide, as do the floating zeros and equivalent percentages.
 
 - `Hello = "hello"` supplies the data when writing `Greeting.Hello`. Extra arguments give `TY054`. In a store or comparison the literal can select the same member when the surrounding type expects it. A plain alternative accepting the literal wins. When two different unions accept the literal, qualify the member. A computed `String` cannot supply a literal member.
 - A literal pattern selects the same alternative as its qualified name. Both share the tag test, coverage, narrowing and the data available to `as`. An explicit string literal type keeps its exact text. An integer payload keeps its exact range.
@@ -1357,7 +1435,7 @@ An oversized literal or a push to a certainly full array gives `CL062`. A succes
 
 **[Array sums](../conformance/level-1/array-methods/sum.fa).** `sum()` reads the array once. It uses the [same loop](../packages/checker/src/array_methods.rs) as an array of converted records, with a private total instead of an output array. Zero and each addition have the item's base type. Each step therefore honors the build's overflow policy and the rounding of a `Float32`, even if the caller accepts a wider result. A typed empty array returns its zero. A bare `[].sum()` needs a declared array type (`CL001`). A union of integer ranges uses the base of its numeric hull. When that hull includes negative numbers and values beyond `Int128`, no fixed base covers it (`E-NUM-15`).
 
-**[Array order](../conformance/level-1/array-methods/order.fa).** `reverse()` and `sort()` hold a [private copy](../packages/lowering/tests/programs/array_reordering.ir) of the receiver and apply the corresponding in-place method to that local. The copy keeps the receiver's length fact and inline capacity. `reverseInPlace()` and `sortInPlace()` require a mutable place, obey the same [write restrictions](../conformance/level-1/array-methods/order-refusals.fa) as structural changes and preserve the length. Reversal works for every item type. Natural sorting accepts numbers or strings, including integer ranges and literal strings. Custom comparators require function values at level 2.
+**[Array order](../conformance/level-1/array-methods/order.fa).** `reverse()` and `sort()` hold a [private copy](../packages/lowering/tests/programs/array_reordering.ir) of the receiver and apply the corresponding in-place method to that local. The copy keeps the receiver's length fact and inline capacity. `reverseInPlace()` and `sortInPlace()` require a mutable place, obey the same [write restrictions](../conformance/level-1/array-methods/order-refusals.fa) as structural changes and preserve the length. Reversal works for every item type. Natural sorting accepts numbers or strings, including integer ranges and literal strings. [Custom comparators](../conformance/level-2/sort-callbacks.fa) are checked as function values.
 
 The [language](../documentation/collections/arrays.md#common-methods) requires a stable sort. Integers compare exactly across the two storage kinds. Strings follow UTF-16 code unit order. Signed zeros are equivalent. The language leaves the position of NaN unspecified. The two engines place all NaNs last and keep their input order, so the remaining items are ordered regardless of where a NaN appeared.
 
@@ -1441,7 +1519,7 @@ The documentation is [numbers](../documentation/values/numbers.md#constants) and
 
 **Decided by Fable on 2026-12-20.**
 
-1. **Calling a member of a built-in type belongs to its level.** User methods on objects, enumerations and named union members enter at level 2. A built-in method used as a value needs function values at that level.
+1. **Members of built-in types** are available with their type. Level 2 adds [method references](../conformance/level-2/builtin-functions.fa) and methods on user types.
 2. **Member lookup** in `members.rs` uses the receiver type, name and form. Methods that need places, checked arguments or bounds dispatch from `Checker::method_call`. Other members use `member_of`. Three forms reach it: a property read without parentheses (`items.length`, from the read of a field), a method called with its arguments (`ratio.isNaN()`, from a call whose callee is `receiver.name`), and a constant read from the name of a type (`Float.infinity`, from a path whose first name is a number type of the prelude that no local hides). `items.length` moved there: the read of a field no longer tests the name `length`.
 3. **The members.**
 
@@ -1679,4 +1757,67 @@ Each slice is one task and lands green. The relations between two places arrive 
 | Contracts | Section 6.7 for the functions of a file, on integers and Booleans. |
 | Remembered tests | The end of section 6.1: a saved test narrows where it is tested, and an outcome that is a join keeps its condition as written. |
 
-Conditions in a body can read [fields](#518-types-and-objects), [array lengths](#524-arrays) and string lengths. The contract language admits parameter lengths. General field paths in signatures follow with effects. `is none` tests the position of a union alternative ([section 5.16](#516-narrowing-and-)). `export predicate`, generics, methods and function types are level 2. `mutates`, `old` and `new` are level 3.
+Conditions in a body can read [fields](#518-types-and-objects), [array lengths](#524-arrays), string lengths and table sizes. The [contract checker](contracts.md) publishes these observations for parameters and stable public paths. `is none` tests the position of a union alternative ([section 5.16](#516-narrowing-and-)). `mutates`, `old` and `new` require level 3.
+
+## 7. Level 2
+
+The [level 2 programs](../conformance/level-2) and the [projects with several files](../conformance/modules/level-2) exercise the same checker. The [driver](driver.md) supplies the file table, the parsed sources and the entry file. By the time the checker returns, every executable function has a concrete signature, every qualified reference has a destination and every entry has an initialization order.
+
+### 7.1 Files and startup
+
+[Lookup](../packages/checker/src/modules.rs) starts in the current lexical scope. A block can declare types, aliases and functions. A namespace has its own declarations and a link to its parent. A file sees the public declarations selected by its folder, package and dependency paths. A prelude name wins only when those lookups find nothing. The driver can provide the name of a dependency before parsing its source. If lookup needs the declaration, the driver loads the requested file and checks the expanded source set.
+
+A module exports one declaration. The file name designates that export. [Paths](../packages/checker/src/modules/paths.rs) follow folders, namespace members and aliases until a type, function or value takes over the remaining selectors. A `use` alias resolves in the original scope of its right side and keeps the selected declaration's identity. This also applies to a [generic export](../conformance/modules/level-2/generic-exports). Access to a private name is checked where the path crosses the namespace or type boundary. Only the declaring file can change a mutable namespace member.
+
+[Initializers](../packages/checker/src/startup.rs) have two separate checks.
+
+1. Check the declaration in its own scope, even when it has no readers. A read can require the type of another declaration before its turn. The active stack detects a cycle that prevents inference. A [pattern](../conformance/modules/level-2/pattern-values) has one source function and one projection per name. A pattern with no names still needs a valid source. An initializer handles any error before publishing its value.
+2. Walk the checked bodies to find reads, following calls, generated defaults and closures. A dependency must be ready before its reader. Source order breaks ties among ready initializers. A cycle gives `MOD007` on the participating declarations, leaving a [dependent outside the cycle](../conformance/modules/level-2/unrelated-cycle) unmarked. Keep the reachable part of the order for each entry or test. Lowering exposes each value once and reads of that binding see subsequent writes.
+
+In a standalone file an ordinary statement keeps its place. A forward reference or a use from a function can promote a top-level declaration to shared storage. A test starts with fresh state. The [entry role](../packages/checker/src/entry.rs) determines whether to run statements, call an application function, return a configuration value or just check a module. An application accepts no parameters or one `Array<String>` and returns `Void`, an exit status of type `Integer` or `Never`. The configuration schema supplies typed defaults. Field origins distinguish a supplied option from an omitted one as the value passes through a spread, call or binding.
+
+### 7.2 Generic declarations and applications
+
+A [template](../packages/checker/src/generics.rs) records its declaration scope, enclosing type when present, ordered parameters and body. A specialization uses the declaration identity and its arguments. The checker reserves the concrete type or function before checking its body. A recursive call with the same arguments reuses it. Two instantiations of a block can bind the same spelling to different types. The scope and owner in the key keep their nested declarations separate.
+
+- **Inference** starts with explicit arguments. The [inference pass](../packages/checker/src/generics/inference.rs) relates the result to its expected type and the parameters to supplied arguments, including a receiver or a union payload. A callback can wait until the other arguments fix its expected signature. A contextual type can thus determine the type of a literal. After inference, read defaults and check constraints in declaration order. A union constraint must select one alternative. An object constraint can require public fields and methods.
+- **Value arguments** are closed expressions of an exact type. The [constant reader](../packages/checker/src/generics/constants.rs) keeps the contents of tuples, records and collections. Dependent bounds use the earlier arguments. The [empty-range cases](../conformance/level-2/generics/empty-ranges.fa) cover a zero capacity and the resulting uninhabited type.
+- **Unused declarations** still undergo [checks under their constraints](../packages/checker/src/generics/declarations.rs). Each unconstrained type receives its own opaque identity. A union bound contributes one choice per member, subject to the depth limit. The checker validates independent bounds and defaults even after a value parameter. It defers a body that needs a concrete constant and evaluates a type function at its application. The abstract instances used for declaration checks stay out of the executable program.
+- **Callbacks with their own type parameters** are accepted on named function parameters. The [callback checker](../packages/checker/src/generics/callables.rs) checks the required constraints and records the concrete calls made by the recipient. Each call receives a matching function, including any captures from the caller. A general-purpose stored function needs a concrete signature.
+- **Named partial applications and compositions** inherit the [remaining parameters](../conformance/level-2/generics/remaining-arguments.fa) of their first function. Explicit arguments and bound values fix some positions. The next call sees only the open positions. A chain checks later steps against the preceding result in the scope that declared the chain.
+
+[Type functions](../packages/checker/src/type_functions.rs) compute types during checking. The built-ins inspect collections, public record fields and keys, literal strings, parameter names and results. A direct call returning [`Type<parameter>`](../conformance/level-2/generics/returned-parameter.fa) can preserve the full type of the argument. Its written parameter still determines which fields the body can read. A second check with the supplied type detects a write that would invalidate the promised result.
+
+### 7.3 Methods, alternatives and literals
+
+An [instance method](../packages/checker/src/functions/methods.rs) has an unannotated `self` first. A method without `self` is selected on the type. The declaring type supplies the scope for `Self`, nested types, private members and the bindings of a generic owner. A [common method](../conformance/level-2/methods/common.fa) on a union resolves separately on each alternative. The checked expression holds the receiver once, selects its branch, checks the call with that branch's defaults and joins the results. Safe access skips the remaining work on the absent path.
+
+Named union members retain a declaration identity through aliases, subsets and generics. Two declarations can present the same printed name and still require different tags. A [type difference](../conformance/level-2/type-difference) selects existing alternatives, restricts enumeration members or cuts integer intervals without changing the representation of the surviving integers. Removing every alternative yields `Never`.
+
+[Boolean and floating-point literal types](../conformance/level-2/literal-types) distinguish alternatives by value. Comparisons, branches, field reads and stores share the same interpretation. The two floating-point zeros compare equal. A record field can distinguish alternatives even if their other fields agree. A write invalidates facts about the replaced path.
+
+### 7.4 Calling and storing functions
+
+The [signature of a function value](../packages/checker/src/checked.rs) gives its parameters, result, errors, variadic convention and contract. A direct call can also use names and defaults. An indirect call takes positional arguments. A variadic call collects its trailing arguments and spreads into the final array. A lambda uses its expected signature to fill in omitted types and can ignore trailing parameters. A generated adapter converts inputs and results when their representations differ and checks the preconditions and guarantees of the destination signature.
+
+A [local declaration](../conformance/level-2/local-functions.fa) can read current bindings on a direct call. Storing a closure saves its captured values. Each evaluation gets its own environment, including each iteration of a loop. A callback that is [only called or forwarded](../conformance/level-2/borrowed-callbacks.fa) can see current values. A parameter that can escape needs the stored form. The checker records the function and the values to capture in both cases. The engines see only the resulting IR operations.
+
+[Partial application](../packages/checker/src/functions/partial.rs) saves the supplied arguments in source order. The wrapper supplies those values in parameter order and exposes the remaining inputs. [Composition](../packages/checker/src/functions/composition.rs) checks each following step against the preceding successful result. Errors leave the chain immediately. A named chain retains the step list used for indexing and slicing. A function read through an ordinary signature can run without this list.
+
+A [contract](contracts.md) identifies each observed public field by parameter position and a path of names. The checker saves its identity when it checks the argument. Reordering fields or [narrowing map values](../conformance/level-2/tables/projected-contract.fa) preserves the corresponding observation. A write in a later argument replaces only the caller's current identity. The contract still describes the argument already evaluated. Proofs of postconditions use a separate copy of the facts. These checks do not add runtime assertions.
+
+### 7.5 Binding patterns
+
+[Destructuring](../packages/checker/src/destructuring.rs) holds the source once and produces ordinary bindings. It selects tuple positions, public object fields or array items in pattern order. A nested pattern receives the selected part. Rest bindings receive the remaining fields or items. A default is available in declarations and parameters and runs only when needed. Names introduced by the same pattern must be distinct.
+
+[Array patterns](../conformance/level-2/destructuring/arrays.fa) need the same bounds proofs as individual reads. A checked failure can propagate with `try let` or `try mutable`. An iteration accepts object and tuple bindings. A branch binds the narrowed subject or the payload of the selected member. Bindings keep known intervals for parts of [immutable literals](../conformance/level-2/destructuring/literal-facts.fa). A module pattern shares its source across the names read by an entry.
+
+### 7.6 Maps and sets
+
+A table type pairs its collection kind with the type of an entry. A set stores items. A map stores key and value pairs. The key must support equality. [Known duplicate map keys](../packages/checker/tests/cases/tables) in a literal produce `CL006`. At run time a repeated key replaces its value in place and a set keeps one occurrence of an item. Membership and equality follow the key rules, while iteration follows insertion order.
+
+The key type and collection kind must agree on assignment. [Map values](../conformance/level-2/tables/value-narrowing.fa) can narrow structurally under that condition. The checker emits a collection conversion when the entry types require it. The number of entries stays the same. A conversion that deliberately changes keys must rebuild the collection with `from`.
+
+A successful membership test can prove that [a lookup](../conformance/level-2/tables/map-index.fa) of the same stable key will succeed. Without proof a missing key can raise `KeyNotFound`. A change to the key or the table can invalidate the proof. A map iteration exposes the value for writes when its source is writable. The key stays fixed.
+
+[Callbacks](../packages/checker/src/callbacks.rs) receive the inputs of the selected collection operation. A map supplies the key and value as separate parameters. The checker chooses the result collection or accumulator and accounts for errors from the callback. Lowering receives the order of the operands and the checked operation, including the distinction between replacing a collection and editing it in place.

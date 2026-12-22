@@ -118,7 +118,16 @@ impl<'tree> Checker<'tree> {
 		let Some(name) = syntax::identifier(self.tree, first) else {
 			return Some(None);
 		};
-		if !self.modules.names_namespace(self.text(name)) {
+		let text = self.text(name);
+		if !self.modules.names_namespace(text) {
+			if !body.is_some_and(|body| body.lookup(text).is_some())
+				&& let Some(owner) = self.declared_type(text)
+			{
+				let (ty, len) = self.nested_path(owner, operands, 1, text == "Self");
+				if len > 1 {
+					return Some(Some((Reference::Type(ty), len)));
+				}
+			}
 			return Some(None);
 		}
 		let path = match self.path(body, operands) {
@@ -134,7 +143,12 @@ impl<'tree> Checker<'tree> {
 		if let Symbol::Declaration(declaration) = symbol
 			&& !self.modules.namespace(symbol)
 		{
-			return Some(Some((self.reference(declaration), len)));
+			let reference = self.reference(declaration);
+			if let Reference::Type(owner) = reference {
+				let (ty, len) = self.nested_path(owner, operands, len, false);
+				return Some(Some((Reference::Type(ty), len)));
+			}
+			return Some(Some((reference, len)));
 		}
 		self.error(
 			codes::NAMESPACE_VALUE,
@@ -142,6 +156,35 @@ impl<'tree> Checker<'tree> {
 			self.span(operands[len - 1]),
 		);
 		None
+	}
+
+	/// Consume the nested types after a module or type name. A remaining
+	/// suffix can be an enumeration member, function, or ordinary field.
+	fn nested_path(
+		&self,
+		mut owner: usize,
+		operands: &[usize],
+		mut len: usize,
+		mut lexical: bool,
+	) -> (usize, usize) {
+		while let Some(&index) = operands.get(len)
+			&& let Some(name) = syntax::identifier(self.tree, index)
+		{
+			let text = self.text(name);
+			let next = self.nested_type(owner, text).or_else(|| {
+				if lexical {
+					self.declared_type(text)
+						.filter(|&id| self.declared_types[id].parent.is_some())
+				} else {
+					None
+				}
+			});
+			let Some(next) = next else { break };
+			owner = next;
+			len += 1;
+			lexical = false;
+		}
+		(owner, len)
 	}
 
 	pub fn referenced_function(&self, body: &Body, index: usize) -> Option<FunctionId> {

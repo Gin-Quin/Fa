@@ -1,0 +1,11 @@
+function suffix = (): String => "!"
+export namespace = {
+	type Library = {
+		type Status = Enum { open, closed }
+		type Entry = {
+			text: String
+			function create = (text: String): Self => Self { text }
+			function label = (self) => self.text + suffix()
+		}
+	}
+}

@@ -1,0 +1,42 @@
+type Color = String
+type Palette = {
+	type Color = Enum { red, green, blue }
+	type Shade = Union { Light, Dark = { depth: Integer } }
+	type Error = Errors { Empty, TooDark = { depth: Integer } }
+	type Swatch = {
+		color: Self.Color
+		function make = (color: Palette.Color): Self => Self { color }
+		function get = (self): Color => self.color
+	}
+	color: Color = Self.Color.blue
+	function current = (self): Self.Color => self.color
+	function dark = (self, depth: Integer): Shade => Self.Shade.Dark { depth }
+	function check = (self, n: Integer): Integer throws Self.Error => {
+		if n < 0 { throw Self.Error.Empty }
+		if n > 5 { throw Palette.Error.TooDark { depth = n } }
+		n
+	}
+}
+let text: Color = "color"
+let palette = Palette { color = Palette.Color.green }
+let shade: Palette.Shade = palette.dark(4)
+let make = Palette.Swatch.make
+let swatch: Palette.Swatch = make(Palette.Color.red)
+console.log(text, palette.current(), Palette.Color.members, swatch.get())
+-- prints: color green [red, green, blue] red
+console.log(when shade is {
+	Palette.Shade.Light => "light"
+	Palette.Shade.Dark as { depth } => "dark {depth}"
+}) -- prints: dark 4
+function describe = (n: Integer): String => {
+	let value = Palette { color = Palette.Color.red }.check(n) catch error => return when error is {
+		Palette.Error.Empty => "empty"
+		Palette.Error.TooDark as { depth } => "too dark {depth}"
+	}
+	"{value}"
+}
+console.log(describe(3), describe(-1), describe(9))
+-- prints: 3 empty too dark 9
+let error: Palette.Error = Palette.Error.Empty
+console.log(error) -- prints: Error.Empty
+console.log(Palette {}.current()) -- prints: blue

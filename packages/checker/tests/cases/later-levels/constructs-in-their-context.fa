@@ -1,9 +1,9 @@
 type Palette = {
 	name: String
-	type Shade = Enum { Red, Blue } -- error: E-LEVEL-1
+	type Shade = Enum { Red, Blue }
 }
 type Request = Task<Integer> throws ParseError -- error: E-LEVEL-1
 type Pending = Array<Task<String> throws ParseError> -- error: E-LEVEL-1
 type Model = Pool<Integer> -- error: E-LEVEL-1
 type Child = { name: String }
-function nested = (v: Child | String) => v is Child.Shade.Red -- error: E-LEVEL-1
+function nested = (v: Child | String) => v is Child.Shade.Red -- error: TY007

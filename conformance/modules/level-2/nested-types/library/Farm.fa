@@ -1,0 +1,10 @@
+export type = {
+	type Error = Errors { Empty, TooMany = { count: Integer } }
+	animals: Integer
+
+	function count = (self): Integer throws Self.Error => {
+		if self.animals == 0 { throw Self.Error.Empty }
+		if self.animals > 10 { throw Self.Error.TooMany { count = self.animals } }
+		self.animals
+	}
+}

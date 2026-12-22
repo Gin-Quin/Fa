@@ -1434,7 +1434,7 @@ pub fn pattern(tree: &TypedSyntaxTree, index: usize) -> Pattern {
 		Node::Tuple { .. } | Node::Parameters { .. } => Pattern::Tuple,
 		Node::None => Pattern::None,
 		Node::ImplicitMember { name } => Pattern::ImplicitMember(*name),
-		Node::Access { operands } if let &[first, _] = operands.as_slice() => {
+		Node::Access { operands } if let &[first, _, ..] = operands.as_slice() => {
 			Pattern::Member(first)
 		}
 		Node::Identifier { .. }
@@ -1442,7 +1442,7 @@ pub fn pattern(tree: &TypedSyntaxTree, index: usize) -> Pattern {
 		| Node::Optional { .. }
 		| Node::Error
 		| Node::Members { .. } => Pattern::Type,
-		Node::Access { .. } => Pattern::Later(later("a nested member pattern", 2)),
+		Node::Access { .. } => Pattern::Invalid,
 		other => later_construct(tree, other).map_or(Pattern::Invalid, Pattern::Later),
 	}
 }

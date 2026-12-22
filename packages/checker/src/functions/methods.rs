@@ -74,7 +74,7 @@ impl<'tree> Checker<'tree> {
 	) -> T {
 		let entry = &self.functions[function];
 		let owner = entry.owner;
-		let name = owner.map_or(entry.declaration, |owner| self.declared_types[owner].name);
+		let name = owner.map_or(entry.declaration, |owner| self.type_root(owner));
 		self.in_declaration(name, |checker| {
 			checker.method_owner = owner;
 			check(checker)

@@ -1,0 +1,6 @@
+type Outer = {
+	type Inner = { size: Integer }
+	type Inner = String -- error: E-DECL-2
+}
+let unqualified: Inner = "text" -- error: TY007
+type Clash = { type Item = Integer, function Item = () => 1 } -- error: E-DECL-2

@@ -669,7 +669,20 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 			Pattern::Member(first) => {
-				let Some(qualifier) = self.type_qualifier(body, first) else {
+				let syntax::View::Access(operands) = syntax::view(self.tree, index) else {
+					return None;
+				};
+				let qualifier = match self.qualified(Some(body), operands)? {
+					Some((crate::modules::Reference::Type(owner), len))
+						if len == operands.len() =>
+					{
+						let ty = self.resolved(owner, span)?;
+						return self.type_pattern(body, patterns, ty, span);
+					}
+					Some((crate::modules::Reference::Type(owner), _)) => self.resolved(owner, span),
+					_ => self.type_qualifier(body, first),
+				};
+				let Some(qualifier) = qualifier else {
 					if let syntax::View::Name(name) = syntax::view(self.tree, first) {
 						let name = self.text(name);
 						if body.lookup(name).is_none() {

@@ -33,6 +33,8 @@ pub struct Checker<'tree> {
 	pub method_owner: Option<usize>,
 	/// Number used only to label helpers in readable IR.
 	pub generated_count: usize,
+	/// Type declaration containing the field type or default being read.
+	pub type_scope: Option<usize>,
 	pub globals: crate::startup::Globals,
 	/// Typed field defaults wait until their owning type is known.
 	pub field_defaults: Vec<(Name, usize, Type)>,
@@ -145,6 +147,7 @@ fn check_sources<'tree>(
 		functions: Vec::new(),
 		method_owner: None,
 		generated_count: 0,
+		type_scope: None,
 		top_level_values: Vec::new(),
 		globals: Default::default(),
 		field_defaults: Vec::new(),

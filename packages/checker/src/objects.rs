@@ -15,10 +15,11 @@ use crate::scopes::{Body, LocalKind, Rehearsal, ReturnRule};
 use crate::syntax::{self, Member, Step, View, later};
 use crate::values::{Effects, Value, Wants};
 
-/// A type declared at the top level of the file, resolved once, whatever the order of the
-/// declarations.
+/// A type declaration, including those nested inside a type. Each has one
+/// identity regardless of the path used to name it.
 pub struct DeclaredType {
 	pub(crate) name: Name,
+	pub(crate) parent: Option<usize>,
 	value: usize,
 	state: Resolution,
 }
@@ -43,16 +44,58 @@ impl<'tree> Checker<'tree> {
 	/// refusal, and a refused name declares a type without value, so that its uses report
 	/// nothing more.
 	pub fn declare_type(&mut self, name: Name, parameters: &[usize], value: usize) {
+		let mut owner = self.declared_types.len();
+		self.register_type(name, parameters, value, None);
+		// Reserve all nested functions before checking any declaration. Walk
+		// the growing table instead of recursing on deeply nested syntax.
+		while owner < self.declared_types.len() {
+			let declaration = &self.declared_types[owner];
+			if declaration.state == Resolution::Pending {
+				let value = declaration.value;
+				self.declare_methods(owner, value);
+				if let View::Object(members) = syntax::view(self.tree, value) {
+					for &member in members {
+						if let View::TypeDeclaration {
+							name,
+							parameters,
+							value,
+						} = syntax::view(self.tree, member)
+						{
+							self.register_type(name, parameters, value, Some(owner));
+						}
+					}
+				}
+			}
+			owner += 1;
+		}
+	}
+
+	fn register_type(
+		&mut self,
+		name: Name,
+		parameters: &[usize],
+		value: usize,
+		parent: Option<usize>,
+	) {
 		let text = self.text(name);
 		let mut state = Resolution::Pending;
-		if let Some(refused) = self.refused_name(name, false) {
+		if let Some(refused) = self.refused_name(name, false)
+			&& !(parent.is_some() && text == "Error")
+		{
 			self.later(refused, name.span());
 			state = Resolution::Done(None);
 		} else if !parameters.is_empty() {
 			self.later(later("a generic type", 2), self.span(parameters[0]));
 			state = Resolution::Done(None);
 		}
-		if self.duplicate_declaration(text) {
+		let duplicate = match parent {
+			Some(owner) => {
+				self.nested_type(owner, text).is_some()
+					|| self.owned_function(owner, text).is_some()
+			}
+			None => self.duplicate_declaration(text),
+		};
+		if duplicate {
 			self.error(
 				codes::DECLARED_TWICE,
 				format!("`{text}` is already declared: give this type another name"),
@@ -60,12 +103,33 @@ impl<'tree> Checker<'tree> {
 			);
 			return;
 		}
-		let owner = self.declared_types.len();
-		self.declared_types
-			.push(DeclaredType { name, value, state });
-		if state == Resolution::Pending {
-			self.declare_methods(owner, value);
+		self.declared_types.push(DeclaredType {
+			name,
+			parent,
+			value,
+			state,
+		});
+	}
+
+	/// A nested declaration and its functions inherit the module of their root.
+	pub fn type_root(&self, mut owner: usize) -> Name {
+		while let Some(parent) = self.declared_types[owner].parent {
+			owner = parent;
 		}
+		self.declared_types[owner].name
+	}
+
+	pub fn nested_type(&self, owner: usize, text: &str) -> Option<usize> {
+		self.declared_types
+			.iter()
+			.position(|ty| ty.parent == Some(owner) && self.text(ty.name) == text)
+	}
+
+	pub fn enclosing_type(&self, span: SourceSpan) -> Option<usize> {
+		self.declared_types.iter().rposition(|ty| {
+			let bounds = self.span(ty.value);
+			bounds.start <= span.start && span.end <= bounds.end
+		})
 	}
 
 	/// Resolves every declared type, in the order of the file, so that each error is reported
@@ -79,8 +143,15 @@ impl<'tree> Checker<'tree> {
 
 	/// The position of the type declared with this name.
 	pub fn declared_type(&self, text: &str) -> Option<usize> {
+		let mut scope = self.method_owner.or(self.type_scope);
 		if text == "Self" {
-			return self.method_owner;
+			return scope;
+		}
+		while let Some(owner) = scope {
+			if let Some(position) = self.nested_type(owner, text) {
+				return Some(position);
+			}
+			scope = self.declared_types[owner].parent;
 		}
 		let declaration = self.modules.lookup(text)?;
 		self.declared_types
@@ -113,7 +184,8 @@ impl<'tree> Checker<'tree> {
 				declared.state = Resolution::Resolving;
 				let value = declared.value;
 				let name = declared.name;
-				let value_type = self.in_declaration(name, |checker| {
+				let value_type = self.in_declaration(self.type_root(position), |checker| {
+					checker.type_scope = Some(position);
 					checker.once(None, |checker| {
 						checker.nested(span, 1, |checker| match syntax::view(checker.tree, value) {
 							View::Object(members) => {
@@ -152,6 +224,13 @@ impl<'tree> Checker<'tree> {
 		let mut explicit = Vec::new();
 		let mut methods = Vec::new();
 		for &member in members {
+			if owner.is_some()
+				&& matches!(
+					syntax::view(self.tree, member),
+					View::TypeDeclaration { .. }
+				) {
+				continue;
+			}
 			if let View::Function { name, .. } = syntax::view(self.tree, member) {
 				if owner.is_none() {
 					self.error(

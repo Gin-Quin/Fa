@@ -1,0 +1,16 @@
+function suffix = () => "?"
+let entry: model.Library.Entry = model.Library.Entry.create("Hello")
+let status: model.Library.Status = model.Library.Status.open
+console.log(entry.label(), model.Library.Entry.label(entry), status)
+-- prints: Hello! Hello! open
+
+function describe = (error: library.Farm.Error) => when error is {
+	library.Farm.Error.Empty => "empty"
+	library.Farm.Error.TooMany as { count } => "too many {count}"
+}
+function report = (farm: library.Farm): String => {
+	let count = farm.count() catch error => return describe(error)
+	"{count}"
+}
+console.log(report({ animals = 0 }), report({ animals = 2 }), report({ animals = 12 }))
+-- prints: empty 2 too many 12

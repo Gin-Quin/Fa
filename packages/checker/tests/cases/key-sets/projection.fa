@@ -1,0 +1,9 @@
+type Person = { name: String, nested: { score: Integer } }
+type Missing = Pick<Person, { absent }> -- error: TF010
+type Unknown = Omit<Person, { nested { bad } }> -- error: TF010
+type Invalid = Pick<Person, { name { part } }> -- error: TF010
+type Wrong = Record<String, Integer> -- error: TF010
+let person: Person = { name = "Ada", nested = { score = 2 } }
+let wrong = pick(person, { nope }) -- error: TF010
+let valid = omit(person, { nested })
+console.log(valid.nested) -- error: E-OBJ-5

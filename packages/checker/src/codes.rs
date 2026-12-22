@@ -10,6 +10,8 @@ pub const EXPORT_COUNT: &str = "MOD005";
 /// A module contains an executable statement.
 pub const MODULE_STATEMENT: &str = "MOD006";
 
+/// A key set refers to a missing field or has the wrong shape.
+pub const INVALID_KEY_SET: &str = "TF010";
 /// A type function received an incompatible subject.
 pub const TYPE_FUNCTION_SUBJECT: &str = "TF021";
 /// A map literal gives two values for the same literal key.

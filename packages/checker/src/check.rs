@@ -399,7 +399,10 @@ impl<'tree> Checker<'tree> {
 			if let ("Optional", [inner]) = (name, arguments) {
 				return self.written_optional(*inner, span);
 			}
-			if matches!(name, "Keys" | "DeepKeys" | "KeyType" | "Values") {
+			if matches!(
+				name,
+				"Keys" | "DeepKeys" | "KeyType" | "Values" | "Pick" | "Omit" | "Record"
+			) {
 				return self.nested(span, 1, |checker| {
 					checker.collection_type_function(name, arguments, span)
 				});

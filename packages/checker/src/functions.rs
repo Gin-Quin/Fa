@@ -611,6 +611,13 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		let span = self.span(index);
+		if let View::Name(name) = syntax::view(self.tree, callee)
+			&& let name @ ("pick" | "omit") = self.text(name)
+			&& body.lookup(name).is_none()
+			&& self.function_named(name).is_none()
+		{
+			return self.select_fields(body, name, arguments, span);
+		}
 		if let Some(constructor) = self.collection_constructor(body, callee) {
 			return self.construct_collection(body, constructor, arguments, span, wants);
 		}

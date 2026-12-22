@@ -1,0 +1,17 @@
+type Person = { name: String, scores: { wins: Integer, draws: Integer }, active: Boolean }
+type Printed = Pick<Person, { name, scores { wins } }>
+type Public = Omit<Person, { scores { wins, draws } }>
+type Labels = Record<{ first, nested { second } }, String>
+let fields: Printed = { name = "Ada", scores = { wins = 3 } }
+let visible: Public = { name = "Ada", active = true }
+let labels: Labels = { first = "a", nested = { second = "b" } }
+console.log(fields.scores.wins, visible.active, labels.nested.second) -- prints: 3 true b
+function person = (): Person => {
+	console.log("read")
+	{ name = "Ada", scores = { wins = 3, draws = 1 }, active = true }
+}
+let selected = pick(person(), { scores { wins }, name }) -- prints: read
+let public = omit(person(), { scores }) -- prints: read
+console.log(selected == fields, public == visible) -- prints: true true
+console.log(selected) -- prints: { name = "Ada", scores = { wins = 3 } }
+console.log(public) -- prints: { name = "Ada", active = true }

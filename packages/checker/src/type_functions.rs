@@ -3,8 +3,11 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ObjectId, Type};
+use crate::checked::{ExpressionKind, Field, ObjectId, ObjectPart, Type};
 use crate::codes;
+use crate::scopes::Body;
+use crate::syntax::{self, View};
+use crate::values::{Value, Wants};
 
 impl Checker<'_> {
 	pub fn collection_type_function(
@@ -13,6 +16,9 @@ impl Checker<'_> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Type> {
+		if matches!(name, "Pick" | "Omit" | "Record") {
+			return self.key_set_type(name, arguments, span);
+		}
 		let [argument] = arguments else {
 			self.error(
 				codes::UNKNOWN_TYPE,
@@ -81,5 +87,190 @@ impl Checker<'_> {
 			}
 		}
 		Some(())
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	fn key_set_type(&mut self, name: &str, arguments: &[usize], span: SourceSpan) -> Option<Type> {
+		let [first, second] = arguments else {
+			self.error(
+				codes::UNKNOWN_TYPE,
+				format!("`{name}` takes two parameters"),
+				span,
+			);
+			return None;
+		};
+		if name == "Record" {
+			let keys = self.selected_keys(*first)?;
+			let item = self.written_type(*second, false)?;
+			return self.record_keys(keys, item);
+		}
+		let subject = self.written_type(*first, false)?;
+		let selected = self.selected_keys(*second)?;
+		self.selected_type(subject, selected, name == "Pick", span)
+	}
+
+	fn selected_keys(&mut self, index: usize) -> Option<&'tree [usize]> {
+		if let View::Object(keys) = syntax::view(self.tree, index) {
+			return Some(keys);
+		}
+		self.error(
+			codes::INVALID_KEY_SET,
+			"Write a key set in braces",
+			self.span(index),
+		);
+		None
+	}
+
+	fn selected_key(&mut self, index: usize) -> Option<(&'tree str, Option<&'tree [usize]>)> {
+		if let Some((name, children)) = syntax::flag(self.tree, index) {
+			let text = self.text(name);
+			if let Some(later) = syntax::marked_name(text) {
+				self.later(later, name.span());
+				return None;
+			}
+			return Some((text, children));
+		}
+		self.error(
+			codes::INVALID_KEY_SET,
+			"Expected a field name or a group of fields",
+			self.span(index),
+		);
+		None
+	}
+
+	fn record_keys(&mut self, keys: &[usize], item: Type) -> Option<Type> {
+		let mut fields = Vec::new();
+		for &index in keys {
+			let (name, children) = self.selected_key(index)?;
+			if Field::find(&fields, name).is_some() {
+				self.error(
+					codes::INVALID_KEY_SET,
+					format!("Repeated key `{name}`"),
+					self.span(index),
+				);
+				return None;
+			}
+			let ty = match children {
+				None => item,
+				Some(children) => self.nested(self.span(index), 1, |checker| {
+					checker.record_keys(children, item)
+				})?,
+			};
+			fields.push(Field::new(name.into(), ty));
+		}
+		Some(Type::Object(self.types.add_object(fields)))
+	}
+
+	/// Iterate fields in declaration order. A nested omission of every
+	/// member removes the enclosing group as well.
+	fn selected_type(
+		&mut self,
+		subject: Type,
+		keys: &[usize],
+		pick: bool,
+		span: SourceSpan,
+	) -> Option<Type> {
+		let Type::Object(id) = subject else {
+			self.error(
+				codes::INVALID_KEY_SET,
+				"Only an object has named fields",
+				span,
+			);
+			return None;
+		};
+		if self.types.is_tuple(id) || self.is_range(subject) {
+			self.error(
+				codes::INVALID_KEY_SET,
+				"Select the fields of an object",
+				span,
+			);
+			return None;
+		}
+		let source = self.types.fields(id).to_vec();
+		let mut selected = vec![None; source.len()];
+		for &index in keys {
+			let (name, children) = self.selected_key(index)?;
+			let Some((position, _)) = Field::find(&source, name) else {
+				self.error(
+					codes::INVALID_KEY_SET,
+					format!("Unknown field `{name}`"),
+					self.span(index),
+				);
+				return None;
+			};
+			if selected[position]
+				.replace((children, self.span(index)))
+				.is_some()
+			{
+				self.error(
+					codes::INVALID_KEY_SET,
+					format!("Repeated key `{name}`"),
+					self.span(index),
+				);
+				return None;
+			}
+		}
+		let mut fields = Vec::new();
+		for (mut field, selection) in source.into_iter().zip(selected) {
+			if let Some((Some(children), span)) = selection {
+				field.value_type = self.nested(span, 1, |checker| {
+					checker.selected_type(field.value_type, children, pick, span)
+				})?;
+				if matches!(field.value_type, Type::Object(group) if self.types.fields(group).is_empty())
+				{
+					continue;
+				}
+			} else if selection.is_some() != pick {
+				continue;
+			}
+			fields.push(field);
+		}
+		Some(Type::Object(self.types.add_object(fields)))
+	}
+
+	pub fn select_fields(
+		&mut self,
+		body: &mut Body<'tree>,
+		name: &str,
+		arguments: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		self.argument_count(name, span, arguments, ["object", "keys"].into_iter())?;
+		let source = self.value(body, arguments[0], Wants::Value)?;
+		if !source.effects.completes {
+			return Some(source.at(span));
+		}
+		let keys = self.selected_keys(arguments[1])?;
+		let from = source.value_type();
+		let target = self.selected_type(from, keys, name == "pick", span)?;
+		self.held(body, source, span, |checker, _, local| {
+			let source = Value::new(ExpressionKind::Local(local), from, span);
+			Some(checker.selected_value(source, target))
+		})
+	}
+
+	fn selected_value(&self, source: Value, target: Type) -> Value {
+		if source.value_type() == target {
+			return source;
+		}
+		let (Type::Object(from), Type::Object(to)) = (source.value_type(), target) else {
+			unreachable!("only nested objects are projected")
+		};
+		let span = source.span();
+		let parts = self
+			.types
+			.fields(to)
+			.iter()
+			.enumerate()
+			.map(|(position, field)| {
+				let (index, _) =
+					Field::find(self.types.fields(from), &field.name).expect("selected field");
+				let item = self.field_at(source.clone(), from, index, span);
+				let value = self.selected_value(item, field.value_type);
+				ObjectPart::Value(position, value.expression)
+			})
+			.collect();
+		Value::new(ExpressionKind::Object(parts), target, span)
 	}
 }

@@ -115,9 +115,7 @@ impl<'tree> Checker<'tree> {
 				}
 			}
 			(Definition::Function { statement, .. }, usage) => {
-				let signature = syntax::specialized_signature(self.tree, statement)
-					.map_err(|(later, span)| self.later(later, span))
-					.ok()?;
+				let signature = self.arrow_signature(statement)?;
 				match usage {
 					Usage::Call(body, arguments, offset, wants) => {
 						if let (Some(result), Wants::Type(ty)) =
@@ -328,7 +326,7 @@ impl Inference<'_> {
 		template: Template<'tree>,
 		pattern: usize,
 	) -> Option<Vec<Type>> {
-		let signature = syntax::signature(checker.tree, pattern).ok()?;
+		let signature = syntax::plain_signature(checker.tree, pattern)?;
 		checker.in_scope(template.scope, |checker| {
 			if let Some(owner) = template.owner {
 				checker.type_scope = Some(owner);
@@ -462,7 +460,7 @@ impl Inference<'_> {
 				}
 				_ if syntax::is_arrow(checker.tree, pattern) => {
 					if let Type::Function(id) = ty
-						&& let Ok(signature) = syntax::signature(checker.tree, pattern)
+						&& let Some(signature) = syntax::plain_signature(checker.tree, pattern)
 					{
 						let function = checker.types.function(id).clone();
 						self.match_function(checker, &signature, &function, span)?;

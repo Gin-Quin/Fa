@@ -10,7 +10,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::scopes::{Body, ReturnRule};
-use crate::syntax::{self, View, later};
+use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants};
 
 impl Checker<'_> {
@@ -39,8 +39,16 @@ impl Checker<'_> {
 					operator: None,
 					value,
 				} if let View::Name(member) = syntax::view(self.tree, target) => (member, Some(value)),
+				View::Later(later, _) => {
+					self.later(later, span);
+					return None;
+				}
 				_ => {
-					self.later(later("this union member", 2), span);
+					self.error(
+						codes::TYPE_MISMATCH,
+						"Write a union member as a name or give its payload with `=`, as in `Found = String`",
+						span,
+					);
 					return None;
 				}
 			};

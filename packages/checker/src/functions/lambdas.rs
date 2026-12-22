@@ -135,9 +135,7 @@ impl<'tree> Checker<'tree> {
 		declaration: &mut Option<LocalFunction>,
 	) -> Option<Value> {
 		let span = self.span(index);
-		let signature = syntax::specialized_signature(self.tree, index)
-			.map_err(|(later, span)| self.later(later, span))
-			.ok()?;
+		let signature = self.arrow_signature(index)?;
 		let name = match syntax::view(self.tree, index) {
 			syntax::View::Function { name, .. } => Some(name),
 			_ => None,

@@ -1003,41 +1003,31 @@ pub fn function_expression(tree: &TypedSyntaxTree, index: usize) -> Option<(Opti
 	Some((annotation, expression))
 }
 
-/// The signature of the function declared at `index`, or the construct of a later level that
-/// it uses, with the span to show.
-pub fn signature(
-	tree: &TypedSyntaxTree,
-	index: usize,
-) -> Result<Signature<'_>, (Later, SourceSpan)> {
+/// A declaration with a fixed, directly written signature.
+pub fn plain_signature(tree: &TypedSyntaxTree, index: usize) -> Option<Signature<'_>> {
 	if !function_generics(tree, index).is_empty() {
-		return Err((later("a generic function", 2), span(tree, index)));
+		return None;
 	}
-	specialized_signature(tree, index)
+	specialized_signature(tree, index).ok()
+}
+
+pub enum SignatureError {
+	/// The right side needs checking as a function value.
+	Expression,
+	Later(Later),
 }
 
 pub fn specialized_signature(
 	tree: &TypedSyntaxTree,
 	index: usize,
-) -> Result<Signature<'_>, (Later, SourceSpan)> {
-	let refuse = |construct, level| Err((later(construct, level), span(tree, index)));
+) -> Result<Signature<'_>, SignatureError> {
+	let refuse = |construct, level| Err(SignatureError::Later(later(construct, level)));
 	let expression = match node(tree, ungrouped(tree, index)) {
 		Node::ArrowFunction { .. } => &index,
 		Node::Function { is_async: true, .. } | Node::ExportFunction { is_async: true, .. } => {
 			return refuse("an `async` function", 5);
 		}
-		Node::Function { parameters, .. } | Node::ExportFunction { parameters, .. }
-			if !parameters.is_empty() =>
-		{
-			return refuse("a generic function", 2);
-		}
-		Node::Function {
-			type_expression: Some(_),
-			..
-		}
-		| Node::ExportFunction {
-			type_expression: Some(_),
-			..
-		} => return refuse("a function declared with a function type", 2),
+		_ if function_expression(tree, index).is_some() => return Err(SignatureError::Expression),
 		Node::Function { expression, .. }
 		| Node::ExportFunction { expression, .. }
 		| Node::Predicate { expression, .. } => expression,
@@ -1045,7 +1035,7 @@ pub fn specialized_signature(
 	};
 	let arrow = node(tree, ungrouped(tree, *expression));
 	let Node::ArrowFunction { signature, body } = arrow else {
-		return refuse("a function declared with another function", 2);
+		return Err(SignatureError::Expression);
 	};
 	let (mut preconditions, mut postconditions) = (Vec::new(), Vec::new());
 	for &clause in &signature.clauses {

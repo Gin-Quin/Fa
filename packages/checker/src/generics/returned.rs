@@ -25,7 +25,7 @@ impl<'tree> Checker<'tree> {
 		statement: usize,
 		owner: Option<usize>,
 	) {
-		let Ok(signature) = syntax::signature(self.tree, statement) else {
+		let Some(signature) = syntax::plain_signature(self.tree, statement) else {
 			return;
 		};
 		let result = match signature.result_type {

@@ -309,6 +309,19 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
+	pub(crate) fn arrow_signature(&mut self, index: usize) -> Option<syntax::Signature<'tree>> {
+		match syntax::specialized_signature(self.tree, index) {
+			Ok(signature) => return Some(signature),
+			Err(syntax::SignatureError::Later(later)) => self.later(later, self.span(index)),
+			Err(syntax::SignatureError::Expression) => self.error(
+				codes::TYPE_MISMATCH,
+				"Write the function signature with parameters followed by `=>`",
+				self.span(index),
+			),
+		}
+		None
+	}
+
 	/// The signature of the function declared at `index` and its result, or `None` after
 	/// reporting what it refuses.
 	fn signature(
@@ -320,13 +333,7 @@ impl<'tree> Checker<'tree> {
 		if let Some((annotation, expression)) = syntax::function_expression(self.tree, index) {
 			return self.expression_signature(annotation, expression);
 		}
-		let signature = match syntax::specialized_signature(self.tree, index) {
-			Ok(signature) => signature,
-			Err((later, span)) => {
-				self.later(later, span);
-				return None;
-			}
-		};
+		let signature = self.arrow_signature(index)?;
 		let variadic = self.check_variadic(signature.parameters)?;
 		let mut start = Body::new(ReturnRule::NotWritten);
 		let is_block = matches!(syntax::view(self.tree, signature.body), View::Block(_));

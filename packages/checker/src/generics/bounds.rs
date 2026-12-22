@@ -12,7 +12,7 @@ use crate::syntax::{self, View};
 impl Checker<'_> {
 	pub fn method_requirement(&self, index: usize) -> bool {
 		syntax::is_arrow(self.tree, index)
-			&& syntax::signature(self.tree, index).is_ok_and(|signature| {
+			&& syntax::plain_signature(self.tree, index).is_some_and(|signature| {
 				signature.parameters.first().is_some_and(|&first| {
 					syntax::identifier(self.tree, first)
 						.is_some_and(|name| self.text(name) == "self")

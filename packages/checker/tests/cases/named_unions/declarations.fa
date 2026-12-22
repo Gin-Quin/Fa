@@ -8,3 +8,6 @@ type Tree = Union { Leaf, Branch = { child: Tree } } -- error: E-LEVEL-1
 type Shape = Union { Circle = { radius: Float }, Point }
 predicate point = (shape: Shape) => shape is Shape.Point -- error: E-CONTRACT-2
 function read = (shape: Shape) where shape is Shape.Circle => shape -- error: E-CONTRACT-2
+type FieldInsteadOfMember = Union { Still, Named: String } -- error: E-TYPE-1
+type SpreadMembers = Union { First, ...Shape } -- error: E-TYPE-1
+type ValueInsteadOfMember = Errors { Failed, let code = 1 } -- error: E-TYPE-1

@@ -37,9 +37,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn written_signature(&mut self, index: usize, skip: usize) -> Option<Type> {
-		let mut signature = syntax::specialized_signature(self.tree, index)
-			.map_err(|(later, span)| self.later(later, span))
-			.ok()?;
+		let mut signature = self.arrow_signature(index)?;
 		signature.parameters = signature.parameters.get(skip..)?;
 		let variadic = self.check_variadic(signature.parameters)?;
 		let mut start = Body::new(ReturnRule::NotWritten);

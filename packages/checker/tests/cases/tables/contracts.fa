@@ -1,0 +1,12 @@
+function count = (values: Set<String>): Integer where values.size > 0 => values.size
+function read = (items: Set<String>) => count(items) -- error: E-CONTRACT-1
+function wrong = (scores: Map<String, Integer>): Integer
+	ensures result > scores.size
+=> scores.size -- error: E-CONTRACT-3
+function clear = (items: Set<String>) => {
+	mutable copyOfItems = items
+	if copyOfItems.size > 0 {
+		copyOfItems.clear()
+		console.log(count(copyOfItems)) -- error: E-CONTRACT-1
+	}
+}

@@ -299,7 +299,7 @@ impl<'tree> Checker<'tree> {
 		let inputs: Vec<_> = values
 			.iter()
 			.zip(signature.parameters.iter().copied())
-			.filter(|(_, ty)| Interval::of_type(*ty).is_some())
+			.filter(|(_, ty)| Interval::tracked(*ty).is_some())
 			.collect();
 		let sides = inputs
 			.iter()

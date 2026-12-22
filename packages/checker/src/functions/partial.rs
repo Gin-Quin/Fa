@@ -234,7 +234,7 @@ impl<'tree> Checker<'tree> {
 		let mut sides = Vec::new();
 		let mut inputs = Vec::new();
 		for (i, &ty) in source.parameters.iter().enumerate() {
-			let Some(range) = Interval::of_type(ty) else {
+			let Some(range) = Interval::tracked(ty) else {
 				continue;
 			};
 			if let Some(index) = positions[i] {
@@ -306,7 +306,7 @@ impl<'tree> Checker<'tree> {
 			let ty = source.parameters[i];
 			if let Some(index) = positions[i] {
 				let value = &values[index];
-				if Interval::of_type(ty).is_some() {
+				if Interval::tracked(ty).is_some() {
 					sides.push(Side::within(value.side().interval));
 				}
 				arguments.push(match default {

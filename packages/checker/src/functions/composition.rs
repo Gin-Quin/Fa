@@ -349,7 +349,7 @@ impl<'tree> Checker<'tree> {
 				// Export only guarantees independent of the private
 				// intermediate value. Rebase the final result as well.
 				let mut sides = Vec::new();
-				if Interval::of_type(expected).is_some() {
+				if Interval::tracked(expected).is_some() {
 					sides.push(Side::within(argument.side().interval));
 				}
 				sides.extend(result_side);
@@ -357,7 +357,7 @@ impl<'tree> Checker<'tree> {
 					.contract
 					.guarantees
 					.iter()
-					.filter(|clause| Interval::of_type(expected).is_none() || !clause.mentions(0))
+					.filter(|clause| Interval::tracked(expected).is_none() || !clause.mentions(0))
 					.map(|clause| clause.substitute(&sides))
 					.collect();
 			}

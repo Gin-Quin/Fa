@@ -1,0 +1,8 @@
+function bounded = (_scale: Float, low: Integer, high: Integer): Integer
+	where low >= 0
+=> low + high
+let direct = bounded(1.0, -1, 2) -- error: E-CONTRACT-1
+let stored = bounded
+let indirect = stored(1.0, -1, 2) -- error: E-CONTRACT-1
+function noScale = bounded with (_scale = 0.25)
+let partial = noScale(-1, 2) -- error: E-CONTRACT-1

@@ -1391,7 +1391,7 @@ impl<'tree> Checker<'tree> {
 			.zip(signature.parameters())
 			.filter_map(|(value, parameter)| {
 				let parameter = parameter.value_type?;
-				Interval::of_type(parameter)?;
+				Interval::tracked(parameter)?;
 				Some((value, parameter))
 			});
 		let sides: Vec<_> = inputs

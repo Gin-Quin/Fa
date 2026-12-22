@@ -1,0 +1,19 @@
+function bounded = (_scale: Float, low: Integer, high: Integer): Integer
+	where low >= 0
+	ensures result == low
+=> {
+	console.log(high)
+	low
+}
+function forward = (n: Integer): Integer where n >= 0 ensures result == n => bounded(0.5, n, -1)
+console.log(forward(42))
+-- prints: -1
+-- prints: 42
+predicate positive = (_weight: Float, value: Integer) => value > 0
+function useProof = (weight: Float, amount: Integer): Integer => {
+	if positive(weight, amount) { return forward(amount) }
+	0
+}
+console.log(useProof(3.0, 7))
+-- prints: -1
+-- prints: 7

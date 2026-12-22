@@ -404,7 +404,10 @@ impl Validator<'_, '_> {
 			),
 			UnaryOperator::Length => (
 				given.is_none_or(|given| {
-					matches!(given, Type::Array(_) | Type::Bytes | Type::String)
+					matches!(
+						given,
+						Type::Array(_) | Type::Map(_) | Type::Set(_) | Type::Bytes | Type::String
+					)
 				}),
 				Output::Exact(Type::Integer(Range::new(0, 1_i64 << 48))),
 			),
@@ -506,6 +509,15 @@ impl Validator<'_, '_> {
 		{
 			self.report(Rule::OperandTypes, format!("shift outside 0..{width}"));
 		}
+		if operator == KeyIndex {
+			let receiver = self.operand(left);
+			let key = receiver.as_ref().and_then(Type::key);
+			if receiver.is_some() && key.is_none() {
+				self.report(Rule::OperandTypes, "key_index requires a set or map");
+			}
+			self.argument(right, key.map(|ty| ("key", ty)), Rule::OperandTypes);
+			return Output::Exact(Type::Integer(Range::new(-1, 1_i64 << 48)));
+		}
 		if operator == FilledBytes
 			&& (matches!(left, Operand::Constant(Constant::Integer(n)) if *n < 0)
 				|| matches!(right, Operand::Constant(Constant::Integer(n)) if !(0..=255).contains(n)))
@@ -524,6 +536,7 @@ impl Validator<'_, '_> {
 		let floats = float.is_some_and(|float| both(left, right, float));
 		let percentages = both(left, right, &Type::Percentage);
 		let (valid, output) = match operator {
+			KeyIndex => unreachable!("checked above"),
 			FilledBytes => (integers(left, right), Output::Exact(Type::Bytes)),
 			Add | Subtract | Multiply | Minimum | Maximum if percentages => {
 				(true, Output::Exact(Type::Percentage))

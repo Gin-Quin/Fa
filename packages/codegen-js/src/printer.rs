@@ -72,6 +72,15 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	{
 		printer.helpers.entry(Helper::Power).or_default();
 	}
+	if printer.helpers.keys().any(|helper| {
+		matches!(
+			helper,
+			Helper::Table | Helper::TableEqual | Helper::KeyIndex
+		)
+	}) {
+		printer.helpers.entry(Helper::TableEqual).or_default();
+		printer.helpers.entry(Helper::KeyIndex).or_default();
+	}
 	for (&helper, &bounded) in &printer.helpers {
 		sections.push(helpers::text(helper, bounded));
 	}
@@ -234,7 +243,7 @@ impl<'program> Printer<'program> {
 		method: &Iteration,
 		body: &Expression,
 	) -> String {
-		let item = self.place_type(place).array().unwrap().1;
+		let item = self.place_type(place).sequence().unwrap().1;
 		if matches!(method, Iteration::Join) && matches!(body, Expression::Place(_)) {
 			return format!(r#"{source}.join(", ")"#);
 		}
@@ -510,7 +519,13 @@ impl<'program> Printer<'program> {
 					.iter()
 					.map(|value| self.expression(value, CONDITIONAL))
 					.collect();
-				(format!("[{}]", items.join(", ")), PRIMARY)
+				let array = format!("[{}]", items.join(", "));
+				if shape.key().is_some() {
+					self.helpers.entry(Helper::Table).or_default();
+					let map = matches!(shape, Type::Map(_));
+					return format!("$table({array}, {map})");
+				}
+				(array, PRIMARY)
 			}
 			Expression::Object(shape, values) => {
 				let fields = self.properties(shape, values);
@@ -815,7 +830,7 @@ impl<'program> Printer<'program> {
 	}
 
 	fn copy_array(&mut self, place: &Place, slice: Option<String>, target: &Type) -> String {
-		let (_, item) = self.place_type(place).array().unwrap();
+		let (_, item) = self.place_type(place).sequence().unwrap();
 		if crate::tree::copied_records(item, target).next().is_none()
 			&& !crate::translate::converts_number(item, target)
 		{
@@ -843,8 +858,13 @@ impl<'program> Printer<'program> {
 		if *expected.value_type == Type::Bytes {
 			return format!("{}.slice()", self.place(place));
 		}
-		if let Type::Array(target) = expected.value_type {
-			return self.copy_array(place, None, target);
+		if let Some(target) = expected.value_type.sequence_item() {
+			let copy = self.copy_array(place, None, target);
+			if expected.value_type.key().is_some() {
+				let map = matches!(expected.value_type, Type::Map(_));
+				return format!("Object.assign({copy}, {{ $map: {map} }})");
+			}
+			return copy;
 		}
 		let mut data;
 		let tag = given.value_type.kind();

@@ -7,6 +7,13 @@ impl Display for Type {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		match self {
 			Type::Array(item) => write!(output, "Array<{item}>"),
+			Type::Set(item) => write!(output, "Set<{item}>"),
+			Type::Map(item) => match item.fields() {
+				Some([key, value]) => {
+					write!(output, "Map<{}, {}>", key.value_type, value.value_type)
+				}
+				_ => write!(output, "Map<{item}>"),
+			},
 			Type::BigInt => output.write_str("BigInt"),
 			Type::Float32 => output.write_str("Float32"),
 			Type::Float64 => output.write_str("Float64"),

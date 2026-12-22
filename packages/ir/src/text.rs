@@ -104,6 +104,7 @@ OperationNames!(UnaryOperator,
 );
 
 OperationNames!(BinaryOperator,
+	KeyIndex => "key_index",
 	Add => "add",
 	FilledBytes => "filled_bytes",
 	Subtract => "subtract",

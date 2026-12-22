@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local tags: Set<String> = array("fa")
+	tags[0] = "rust"
+}

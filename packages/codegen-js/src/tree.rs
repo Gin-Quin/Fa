@@ -269,6 +269,9 @@ pub enum Helper {
 	Replacement,
 	FilledBytes,
 	EqualBytes,
+	Table,
+	TableEqual,
+	KeyIndex,
 	BytesText,
 	EncodeUtf8,
 	DecodeUtf8,
@@ -310,6 +313,9 @@ impl Helper {
 				| Self::Replacement
 				| Self::FilledBytes
 				| Self::EqualBytes
+				| Self::Table
+				| Self::TableEqual
+				| Self::KeyIndex
 				| Self::BytesText
 				| Self::EncodeUtf8
 				| Self::DecodeUtf8

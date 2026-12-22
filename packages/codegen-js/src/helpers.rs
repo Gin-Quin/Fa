@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 47] = [
+pub const NAMES: [&str; 50] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -47,6 +47,9 @@ pub const NAMES: [&str; 47] = [
 	"$replacement",
 	"$filledBytes",
 	"$equalBytes",
+	"$table",
+	"$tableEqual",
+	"$keyIndex",
 	"$bytesText",
 	"$encodeUtf8",
 	"$decodeUtf8",
@@ -98,6 +101,41 @@ const FILLED_BYTES: &str = r#"function $filledBytes(length, value) {
 	const bytes = new Uint8Array(length);
 	if (value !== 0) bytes.fill(value);
 	return bytes;
+}"#;
+
+const TABLE: &str = r#"function $table(items, map) {
+	const entries = [];
+	entries.$map = map;
+	for (const item of items) {
+		const index = $keyIndex(entries, map ? item[0] : item);
+		if (index < 0) entries.push(item);
+		else if (map) entries[index] = item;
+	}
+	return entries;
+}"#;
+
+const KEY_INDEX: &str = r#"function $keyIndex(entries, key) {
+	return entries.findIndex(item => $tableEqual(entries.$map ? item[0] : item, key, true));
+}"#;
+
+// Keys compare recursively by SameValueZero. For ordinary map equality
+// the values retain IEEE comparison, including through nested records.
+const TABLE_EQUAL: &str = r#"function $tableEqual(left, right, key = false) {
+	if (left == null || right == null || typeof left !== "object" || typeof right !== "object") {
+		return left === right || (key && Number.isNaN(left) && Number.isNaN(right));
+	}
+	if (Array.isArray(left) !== Array.isArray(right) || ArrayBuffer.isView(left) !== ArrayBuffer.isView(right)) return false;
+	if (left.$map !== right.$map) return false;
+	if (left.$map !== undefined) {
+		return left.length === right.length && left.every(item => {
+			const index = $keyIndex(right, left.$map ? item[0] : item);
+			return index >= 0 && (!left.$map || $tableEqual(item[1], right[index][1], key));
+		});
+	}
+	const fields = Object.keys(left);
+	return fields.length === Object.keys(right).length && fields.every(field =>
+		Object.hasOwn(right, field) && $tableEqual(left[field], right[field], key)
+	);
 }"#;
 
 const EQUAL_BYTES: &str = r#"function $equalBytes(left, right) {
@@ -432,6 +470,9 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::Utf8Length => return UTF8_LENGTH.to_string(),
 		Helper::Replacement => return REPLACEMENT.to_string(),
 		Helper::FilledBytes => return FILLED_BYTES.to_string(),
+		Helper::Table => return TABLE.to_string(),
+		Helper::TableEqual => return TABLE_EQUAL.to_string(),
+		Helper::KeyIndex => return KEY_INDEX.to_string(),
 		Helper::EqualBytes => return EQUAL_BYTES.to_string(),
 		Helper::BytesText => return BYTES_TEXT.to_string(),
 		Helper::EncodeUtf8 => return ENCODE_UTF8.to_string(),

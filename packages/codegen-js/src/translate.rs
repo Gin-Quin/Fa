@@ -631,6 +631,12 @@ impl<'program> Translator<'program> {
 		right: &Operand,
 		overflow: &Overflow,
 	) -> Expression {
+		if operator == BinaryOperator::KeyIndex {
+			let ty = self.value_type(left);
+			let key = self.argument(right, ty.key().expect("validated table"));
+			let index = helper_call(Helper::KeyIndex, vec![self.operand(left), key], false);
+			return represent(index, &Type::Integer(Range::INT53), wide(target));
+		}
 		if operator == BinaryOperator::FilledBytes {
 			self.may_exceed_limit = true;
 			return helper_call(
@@ -925,7 +931,9 @@ impl<'program> Translator<'program> {
 			BinaryOperator::IndexOf | BinaryOperator::LastIndexOf => {
 				unreachable!("handled with the optional integer representation")
 			}
-			BinaryOperator::FilledBytes => unreachable!("handled as a construction"),
+			BinaryOperator::KeyIndex | BinaryOperator::FilledBytes => {
+				unreachable!("handled as a construction")
+			}
 			BinaryOperator::UnitAt => return read_string(Read::Unit, left, right),
 			BinaryOperator::CodeUnitAt => return read_string(Read::CodeUnit, left, right),
 			BinaryOperator::CodePointAt => {
@@ -996,9 +1004,13 @@ impl<'program> Translator<'program> {
 		if left != right {
 			tests.extend(record_guard(right, right_type, kind, equal));
 		}
-		if *first.value_type == Type::Bytes {
+		if *first.value_type == Type::Bytes || first.value_type.key().is_some() {
 			let test = helper_call(
-				Helper::EqualBytes,
+				if *first.value_type == Type::Bytes {
+					Helper::EqualBytes
+				} else {
+					Helper::TableEqual
+				},
 				vec![
 					Expression::Place(left.clone()),
 					Expression::Place(right.clone()),
@@ -1654,7 +1666,7 @@ fn combine(mut tests: Vec<Expression>, equal: bool) -> Expression {
 fn contains_string(value_type: &Type) -> bool {
 	value_type.alternatives().iter().any(|member| match member {
 		Type::String => true,
-		Type::Array(item) => contains_string(item),
+		Type::Array(item) | Type::Set(item) | Type::Map(item) => contains_string(item),
 		_ if let Some(fields) = member.fields() => fields
 			.iter()
 			.any(|field| contains_string(&field.value_type)),
@@ -1784,7 +1796,7 @@ fn record_text(place: &Place, record: fa_ir::Record, inside_record: bool) -> Exp
 			false,
 		);
 	}
-	if let Type::Array(item) = record.value_type {
+	if let Some(item) = record.value_type.sequence_item() {
 		let body = shown(
 			Expression::Place(tree::ITEM.into()),
 			item,

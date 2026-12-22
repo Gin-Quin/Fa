@@ -260,7 +260,12 @@ impl<'program> Validator<'program, '_> {
 				self.written_type(data);
 			}
 		}
-		if let Type::Array(item) = value_type {
+		if let Type::Map(item) = value_type
+			&& !matches!(item.as_ref(), Type::Record(fields) if fields.len() == 2 && is_tuple(field_names(fields)))
+		{
+			self.report(Rule::ValidArray, format!("invalid map entry type {item}"));
+		}
+		if let Some(item) = value_type.sequence_item() {
 			if !item.has_values() {
 				self.report(Rule::ValidArray, format!("invalid array item type {item}"));
 			}
@@ -530,6 +535,19 @@ impl<'program> Validator<'program, '_> {
 	}
 
 	fn write_through(&mut self, place: &Place) {
+		let mut path = place.path.iter();
+		let mut readonly = false;
+		place.resolve(self.function, |record, _| {
+			path.next();
+			readonly |= match record.value_type {
+				Type::Set(_) => true,
+				Type::Map(_) => !matches!(path.as_slice().first(), Some(PathStep::Position(1))),
+				_ => false,
+			};
+		});
+		if readonly {
+			self.report(Rule::ValidPath, "cannot change a key in place");
+		}
 		if place.local.index() < self.function.parameter_count
 			&& let Some(local) = self.function.locals.get(place.local.index())
 		{

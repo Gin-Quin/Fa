@@ -234,6 +234,35 @@ enum Datum<'run> {
 
 impl PartialEq for Datum<'_> {
 	fn eq(&self, other: &Self) -> bool {
+		self.equal(other, false)
+	}
+}
+
+impl Datum<'_> {
+	fn pair(&self) -> (&Self, &Self) {
+		let Self::Record(_, fields) = self else {
+			unreachable!("validated map entry")
+		};
+		(&fields.value[0], &fields.value[1])
+	}
+
+	fn key(&self, shape: &Type) -> &Self {
+		if matches!(shape, Type::Map(_)) {
+			self.pair().0
+		} else {
+			self
+		}
+	}
+
+	fn key_index(&self, shape: &Type, entries: &[Self]) -> Option<usize> {
+		entries
+			.iter()
+			.position(|entry| self.equal(entry.key(shape), true))
+	}
+
+	/// Set items and map keys compare by SameValueZero at every depth.
+	/// A map value inherits the mode of the enclosing comparison.
+	fn equal(&self, other: &Self, key: bool) -> bool {
 		match (self, other) {
 			(
 				Self::Integer(_, Some(Type::Enumeration(_))),
@@ -249,7 +278,9 @@ impl PartialEq for Datum<'_> {
 			(Self::Rounded(left), Self::Rounded(right)) => left == right,
 			(Self::Rounded(number), Self::Integer(exact, _))
 			| (Self::Integer(exact, _), Self::Rounded(number)) => rounded_integer(*number) == *exact,
-			(Self::Float(left, _), Self::Float(right, _)) => left == right,
+			(Self::Float(left, _), Self::Float(right, _)) => {
+				left == right || key && left.is_nan() && right.is_nan()
+			}
 			(Self::Boolean(left), Self::Boolean(right)) => left == right,
 			(Self::Text(left), Self::Text(right)) => left.value == right.value,
 			(Self::None, Self::None) => true,
@@ -257,7 +288,26 @@ impl PartialEq for Datum<'_> {
 				if self.kind() == other.kind() =>
 			{
 				if matches!(left, Type::Array(_) | Type::Bytes) {
-					return first.value == second.value;
+					return first.value.len() == second.value.len()
+						&& first
+							.value
+							.iter()
+							.zip(&second.value)
+							.all(|(a, b)| a.equal(b, key));
+				}
+				if left.key().is_some() {
+					return first.value.len() == second.value.len()
+						&& first.value.iter().all(|entry| {
+							entry.key(left).key_index(right, &second.value).is_some_and(
+								|position| {
+									!matches!(left, Type::Map(_))
+										|| entry
+											.pair()
+											.1
+											.equal(second.value[position].pair().1, key)
+								},
+							)
+						});
 				}
 				let (left, right, first, second) = if left.accepts_for_equality(right) {
 					(left, right, first, second)
@@ -268,7 +318,7 @@ impl PartialEq for Datum<'_> {
 				let given = right.fields().unwrap();
 				fields.iter().enumerate().all(|(index, field)| {
 					let position = field.position_in(given, index).expect("validated field");
-					first.value[index] == second.value[position]
+					first.value[index].equal(&second.value[position], key)
 				})
 			}
 			_ => false,
@@ -587,7 +637,7 @@ impl Datum<'_> {
 			return Ok(());
 		}
 		let (open, close, names) = match shape {
-			Type::Array(_) | Type::Bytes => ("[", "]", None),
+			Type::Array(_) | Type::Set(_) | Type::Map(_) | Type::Bytes => ("[", "]", None),
 			Type::Record(fields) if fields.is_empty() => return output.write_str("{}"),
 			Type::Record(fields) if fa_ir::is_tuple(fa_ir::field_names(fields)) => ("(", ")", None),
 			_ => ("{ ", " }", shape.fields()),
@@ -998,7 +1048,16 @@ impl<'run> Frame<'run, '_> {
 			.ok_or_else(|| self.run.stop("out of memory"))?;
 		let mut fields = self.run.hold(bytes, || Vec::with_capacity(values.len()))?;
 		for value in values {
-			fields.value.push(value?);
+			let value = value?;
+			if shape.key().is_some()
+				&& let Some(index) = value.key(shape).key_index(shape, &fields.value)
+			{
+				if matches!(shape, Type::Map(_)) {
+					fields.value[index] = value;
+				}
+			} else {
+				fields.value.push(value);
+			}
 		}
 		Ok(Datum::Record(shape, Rc::new(fields)))
 	}
@@ -1267,6 +1326,16 @@ impl<'run> Frame<'run, '_> {
 				overflow,
 			} => {
 				let wide = *overflow == Overflow::Round && (self.wide(left) || self.wide(right));
+				if *operator == KeyIndex {
+					let Record(shape, entries) = self.read(left)? else {
+						unreachable!("validated table")
+					};
+					let key = self.read_as(right, shape.key().expect("validated key"))?;
+					let position = key
+						.key_index(shape, &entries.value)
+						.map_or(-1, |i| i as i128);
+					return self.integer_result(target, position.into(), overflow);
+				}
 				let (left, right) = (self.read(left)?, self.read(right)?);
 				match (operator, left, right) {
 					(FlagUnion, Flags(left, paths), Flags(right, _)) => Flags(left | right, paths),

@@ -214,6 +214,9 @@ pub enum Type {
 	/// An object, or a tuple when the fields are named by their positions: see [`is_tuple`].
 	Record(Vec<Field>),
 	Array(Box<Type>),
+	Set(Box<Type>),
+	/// A map item is a pair of its key and its value.
+	Map(Box<Type>),
 	Tagged(Tagged),
 	/// The type whose only value is `none`.
 	None,
@@ -271,13 +274,13 @@ impl<'a> Record<'a> {
 
 	/// The destinations of a constructor, one per fixed field or array item.
 	pub fn slots(self, count: usize) -> impl ExactSizeIterator<Item = (&'a str, &'a Type)> {
-		let length = if matches!(self.value_type, Type::Array(_)) {
+		let length = if self.value_type.sequence_item().is_some() {
 			count
 		} else {
 			self.fields.len()
 		};
 		(0..length).map(move |index| match self.value_type {
-			Type::Array(item) => ("item", item.as_ref()),
+			Type::Array(item) | Type::Set(item) | Type::Map(item) => ("item", item.as_ref()),
 			_ => {
 				let field = &self.fields[index];
 				(field.name.as_str(), &field.value_type)
@@ -312,7 +315,7 @@ impl Type {
 			Type::Boolean => Kind::Boolean,
 			Type::String => Kind::String,
 			Type::Bytes => Kind::Bytes,
-			Type::Array(_) => Kind::Tuple,
+			Type::Array(_) | Type::Map(_) | Type::Set(_) => Kind::Tuple,
 			Type::Record(fields) if is_tuple(field_names(fields)) => Kind::Tuple,
 			Type::Record(_) => Kind::Object,
 			Type::Tagged(member) => Kind::Tagged(&member.tag),
@@ -421,7 +424,7 @@ impl Type {
 	pub fn fields(&self) -> Option<&[Field]> {
 		match self {
 			Type::Record(fields) => Some(fields),
-			Type::Array(_) | Type::Bytes => Some(&[]),
+			Type::Array(_) | Type::Set(_) | Type::Map(_) | Type::Bytes => Some(&[]),
 			Type::Tagged(member) => Some(member.data.as_deref().map_or(&[], std::slice::from_ref)),
 			_ => None,
 		}
@@ -432,6 +435,26 @@ impl Type {
 		self.records()
 			.find(|r| *r.value_type == Type::Bytes)
 			.map(|r| (r, &BYTE))
+	}
+
+	pub fn sequence_item(&self) -> Option<&Type> {
+		match self {
+			Type::Array(item) | Type::Set(item) | Type::Map(item) => Some(item),
+			_ => None,
+		}
+	}
+
+	pub fn sequence(&self) -> Option<(Record<'_>, &Type)> {
+		self.records()
+			.find_map(|record| Some((record, record.value_type.sequence_item()?)))
+	}
+
+	pub fn key(&self) -> Option<&Type> {
+		match self {
+			Type::Set(item) => Some(item),
+			Type::Map(item) => Some(&item.fields()?.first()?.value_type),
+			_ => None,
+		}
 	}
 
 	pub fn array(&self) -> Option<(Record<'_>, &Type)> {
@@ -567,6 +590,7 @@ impl Type {
 			}
 			(Type::Array(left), Type::Array(right)) => accepts(left, right),
 			(Type::Array(_), _) | (_, Type::Array(_)) => false,
+			(Type::Map(_) | Type::Set(_), _) | (_, Type::Map(_) | Type::Set(_)) => self == other,
 			(Type::Integer(_), Type::Integer(_) | Type::Enumeration(_))
 			| (Type::Enumeration(_), Type::Integer(_)) => true,
 			(left, right)
@@ -712,7 +736,7 @@ impl PathStep {
 				}
 				Some((record, selected))
 			}
-			Self::Index(_) => current.array().or_else(|| current.bytes()),
+			Self::Index(_) => current.sequence().or_else(|| current.bytes()),
 			Self::Byte(_) => current.bytes(),
 		}
 	}
@@ -869,7 +893,7 @@ impl Value {
 	/// The destination supplies the layout of an aggregate.
 	pub fn constructor<'a>(&self, target: &'a Type) -> Option<(Record<'a>, &[Operand])> {
 		match self {
-			Value::Array(items) => Some((target.array()?.0, items)),
+			Value::Array(items) => Some((target.sequence()?.0, items)),
 			Value::Record(fields) => Some((target.record()?, fields)),
 			Value::Tag(tag, data) => Some((target.tagged(tag)?, data.as_slice())),
 			_ => None,
@@ -961,6 +985,8 @@ impl FloatFunction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BinaryOperator {
+	/// The position of a key under structural SameValueZero, or -1 on a miss.
+	KeyIndex,
 	FilledBytes,
 	Add,
 	Subtract,

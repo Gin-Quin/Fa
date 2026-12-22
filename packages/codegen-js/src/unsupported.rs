@@ -75,7 +75,7 @@ fn refused(function: &Function) -> Option<Refused> {
 
 fn outside_int53(value_type: &Type) -> bool {
 	match value_type {
-		Type::Array(item) => outside_int53(item),
+		Type::Array(item) | Type::Set(item) | Type::Map(item) => outside_int53(item),
 		Type::Union(types) => types.iter().any(outside_int53),
 		Type::Integer(range) => !range.wide && !Range::INT53.includes(*range),
 		Type::Enumeration(members) => members

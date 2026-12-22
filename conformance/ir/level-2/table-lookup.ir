@@ -1,0 +1,20 @@
+-- prints: 2 0 -1 true
+-- prints: 1 0 [("a", 2)]
+file "main.fa"
+entry main
+
+function main(): Void {
+	local a: Set<Float64> = array(NaN, NaN, 0.0)
+	local b: Set<Float64> = array(0.0, NaN)
+	local size: Int53 = length(a)
+	local present: Int53 = key_index(a, NaN)
+	local absent: Int53 = key_index(a, 1.0)
+	local same: Boolean = equal(a, b)
+	call console.log(size, present, absent, same)
+	local first: (String, Int53) = record("a", 1)
+	local last: (String, Int53) = record("a", 2)
+	local entries: Map<String, Int53> = array(first, last)
+	local count: Int53 = length(entries)
+	local position: Int53 = key_index(entries, "a")
+	call console.log(count, position, entries)
+}

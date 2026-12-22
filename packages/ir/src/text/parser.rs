@@ -288,11 +288,29 @@ impl<'text> Parser<'text> {
 				self.require(")")?;
 				Ok(Type::Record(fields))
 			}
-			"Array" => {
+			"Array" | "Set" | "Map" => {
 				self.require("<")?;
 				let item = self.value_type()?;
+				let sequence = match token.text {
+					"Set" => Type::Set(Box::new(item)),
+					"Map" => {
+						self.require(",")?;
+						let value = self.value_type()?;
+						Type::Map(Box::new(Type::Record(vec![
+							Field {
+								name: "0".into(),
+								value_type: item,
+							},
+							Field {
+								name: "1".into(),
+								value_type: value,
+							},
+						])))
+					}
+					_ => Type::Array(Box::new(item)),
+				};
 				self.require(">")?;
-				Ok(Type::Array(Box::new(item)))
+				Ok(sequence)
 			}
 			"Float32" => Ok(Type::Float32),
 			"Float64" => Ok(Type::Float64),
@@ -557,7 +575,7 @@ impl<'text> Parser<'text> {
 				&& !is_tag(index)
 			{
 				place.path.push(PathStep::Index(self.index(token, index)?));
-				if let Some((_, item)) = current.array().or_else(|| current.bytes()) {
+				if let Some((_, item)) = current.sequence().or_else(|| current.bytes()) {
 					current = item;
 				}
 			} else {

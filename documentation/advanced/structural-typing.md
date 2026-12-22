@@ -1,305 +1,315 @@
 # Structural typing
 
-Like TypeScript, Fa has a **structural** type system. This is unlike Rust or Haskell, whose type systems are **nominal**.
-
-In a structural type system, the type of a value is determined by the fields it has. In a nominal one, it is determined by the name the type was declared with.
-
-So in Fa, two types with the same fields are interchangeable, whatever they are called. This is valid in Fa (as well as in TypeScript), but would be invalid in Rust:
+Like TypeScript, Fa compares ordinary object types by **structure**. An object satisfies a type if it has all the required fields with compatible types. Two types can have different names and still accept the same values. A **nominal** type system also takes the identity of the declared type into account.
 
 ```fa
-type Human = {
-	name: String
-}
-
-type Animal = {
-	name: String
-}
+type Human = { name: String }
+type Animal = { name: String }
 
 let animal = Animal { name = "Zeus" }
+let human: Human = animal
 
-let human: Human = animal -- valid: an Animal has every field of a Human
-
-function logAnimalName = (animal: Animal) => {
-	console.log(animal.name)
-}
-
-logAnimalName(human) -- valid: Human and Animal have the same fields
+function logAnimalName = (animal: Animal) => console.log(animal.name)
+logAnimalName(human) -- Zeus
 ```
+
+:::note
+Level 2 checks structural assignments, calls and generic constraints. It supports value copies and writes to mutable variables. References to values with `use`, explicit `copy`, ownership checks and `mutates` effects are planned for level 3. Reactive `state` fields come later.
+:::
 
 ## Types are constraints
 
-In Fa, a type annotation is a **constraint**: writing `value: Type` means that `value` **satisfies** `Type`, that is, it has at least the fields of `Type`, with compatible types. See [generics](/types/generics#a-type-is-a-constraint).
+Writing `value: Type` means that `value` **satisfies** `Type`. See [generics](/types/generics#a-type-is-a-constraint).
 
-No conversion happens when a value satisfies a type. And the `as` keyword never converts a value to another type: it only gives a name (when [destructuring](/operations/destructuring), or in the branches of a [`when`](/control-flow/conditionals)). Conversions between different types are always explicit calls, like `Float(count)`. See [type conversion](/types/type-conversion).
+A compatible value needs no explicit conversion. The `as` keyword gives a name when [destructuring](/operations/destructuring) or in a branch of a [`when`](/control-flow/conditionals). To convert between different types, use a call like `Float(count)`. See [type conversion](/types/type-conversion).
 
 ## Supersets
 
-A type with *more* fields can be used wherever a type with fewer fields is expected:
+An existing value can have more fields than a function requires. Here `logName` can read `name`, and the caller can still read `powers` after the call.
 
 ```fa
-type Human = {
-	name: String
-}
+type Human = { name: String }
+type SuperHuman = { ...Human, powers: String }
 
-type SuperHuman = {
-	...Human
-	powers: String
-}
-
-let superHuman = SuperHuman {
-	name = "John"
-	powers = "unlimited"
-}
-
+let superHuman = SuperHuman { name = "John", powers = "unlimited" }
 function logName = (human: Human) => console.log(human.name)
 
-logName(superHuman) -- valid: every field of Human is present in SuperHuman, with the same type
+logName(superHuman) -- John
+console.log(superHuman.powers) -- unlimited
 ```
 
 ## What is compared
 
-Two object types are compared by their **public data fields**: their names and their types. Methods and defaults belong to the type written at the use site; an inferred union preserves distinct written alternatives when their methods or finalizers differ (see [written alternatives](/types/unions#written-alternatives-with-identical-fields)):
+The checker compares the names and types of **public data fields**. A field and a method can't share a name in a type.
 
-- **Methods** are not compared. A method call is resolved from the type written at the use site: after `let human: Human = animal`, `human.describe()` calls the `describe` of `Human`. In [generic code](/types/generics#checking-generic-code), it is resolved on the actual type; a type that requires a method, `{ describe: (self) => String }`, is only the constraint of a generic parameter (`GN019` elsewhere). A union exposes compatible common members and dispatches to its actual alternative, preserving distinct written method/finalizer origins.
-- **Default values** are not compared either: they are used when an object literal of that type leaves the field out.
-- **`readonly`** is part of the field: a `readonly` field can't be passed where a writable field is mutated (see [mutating through a narrower type](#mutating-through-a-narrower-type)).
-- **`state`** is part of the field too: a value with [`state`](/advanced/reactivity#state-fields) fields is still accepted through a narrower type, and writes through it notify the watchers.
-- A type with **`#private` fields** is not structural: it is distinct from every other type, since only its own methods can use its private fields.
+- **Methods** belong to the type written at the use site. After `let human: Human = animal`, `human.describe()` calls the method of `Human`.
+- **Defaults** supply omitted fields in literals. Two types can have different defaults and still accept each other's values.
+- **`readonly`** restricts writes. A function that writes a field from outside its type must receive a writable field. See [mutating through a narrower type](#mutating-through-a-narrower-type).
+- A type with **`#private` fields** can only receive values of its own type. Its public fields can still satisfy a narrower type.
+- With [reactive `state` fields](/advanced/reactivity#state-fields), writes through a narrower view must still notify the watchers.
 
 ```fa
 type Human = {
 	name: String
-
 	function describe = (self): String => "a human named {self.name}"
 }
 
 type Animal = {
 	name: String
-
 	function describe = (self): String => "an animal named {self.name}"
 }
 
 let animal = Animal { name = "Zeus" }
-let human: Human = animal -- valid: same fields
+let human: Human = animal
 
-console.log(human.describe()) -- "a human named Zeus"
-console.log(animal.describe()) -- "an animal named Zeus"
+console.log(human.describe()) -- a human named Zeus
+console.log(animal.describe()) -- an animal named Zeus
 ```
 
-A field and a method can't have the same name in a type.
+[Generic code](/types/generics#checking-generic-code) resolves a required method on the actual type. A type requiring a method, such as `{ describe: (self) => String }`, can only be used as a generic constraint (`GN019` elsewhere).
+
+A union exposes compatible common members and calls the method of its actual alternative. Inferred unions preserve [written alternatives](/types/unions#written-alternatives-with-identical-fields) with different methods, even when their fields match. The same distinction applies to finalizers once ownership checks are available.
 
 ## Copying narrows, referencing does not
 
-This is the one place where structural typing meets Fa's [memory model](/advanced/memory-management), and it is worth being precise about it.
-
-**Storing** in a narrower type keeps only its fields. The [ownership rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles) still apply: ordinary fields copy, owned collections move at last use or require `copy`, and unique fields cannot be duplicated:
+**Storing** a value in a narrower type keeps only the destination fields. Printing and equality see those fields. For example, two `Human` parameters compare equal when their names match, whatever other fields the original arguments have.
 
 ```fa
+type Human = { name: String }
+type SuperHuman = { ...Human, powers: String }
+
+let superHuman = SuperHuman { name = "John", powers = "unlimited" }
 let human: Human = superHuman
-console.log(human) -- { name = "John" }: `powers` is gone
+console.log(human) -- { name = "John" }
 ```
 
-**Aliasing** it with `use` does not copy, and nothing is dropped: the value is only *viewed* through the narrower type:
+**Aliasing** a value with `use` will give a view of the same value. Its annotation limits which fields can be read through the alias. This example requires level 3.
 
-```fa
+```fa planned
+type Human = { name: String }
+type SuperHuman = { ...Human, powers: String }
+
+let superHuman = SuperHuman { name = "John", powers = "unlimited" }
 use human: Human = superHuman
-console.log(human.name) -- "John"
-console.log(human.powers) -- error: `powers` is not part of Human
+console.log(human.name) -- John
+console.log(human.powers) -- error (Human has no powers field)
 ```
 
-Function parameters are references, so passing a `SuperHuman` to a function taking a `Human` costs nothing and truncates nothing:
+Under the [ownership rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles), parameters borrow their arguments. A narrower view leaves the whole argument alive for the call. A synchronous call can borrow a fresh record selected by a conditional. If its branches require incompatible resource owners, call the function in each branch (`MEM003`).
 
-```fa
-logName(superHuman) -- no copy, no truncation
-```
+Narrowing still follows the rules for each field. Ordinary fields copy. Owned collections move at last use or require `copy`. Unique fields cannot be duplicated. At a proven last use of a data record, the retained fields can transfer and unused fields are destroyed.
 
-The narrowed view is a compile-time restriction. A synchronous call borrowing a fresh record selected by a conditional keeps the whole selected record alive through the call. If the branches require incompatible resource owners, call the function in each branch (`MEM003`).
-
-Narrowing selects the destination fields; it does not authorize a hidden collection copy. At a proven last use of a data record the retained fields can transfer and unused fields are destroyed. A resource retains all its fields for `destroy`, so narrowing an owned resource result cannot silently move them or copy a collection. This also applies to a retained field nested in a data record. Reading ordinary data from the field leaves the original resource with its owner. Write an explicit data projection and the required `copy` at a visible site; implicit function adapters that would duplicate resource-owned data are rejected.
+A resource retains all its fields for `destroy`, even when nested in a data record. Reading ordinary data leaves the resource with its owner. To keep data from an owned resource result, select the fields explicitly and write any required `copy` at that site. Implicit function adapters that would duplicate resource-owned data are rejected.
 
 ## Object literals have exactly the expected fields
 
-An object literal written where a type is expected must have exactly the fields of that type. An extra field could never be read, so it is an error rather than a silent drop:
+When a type is expected, an object literal with an extra field is an error. The extra field could never be read.
 
 ```fa
 type Point = { x: Integer, y: Integer }
 
-let point: Point = { x = 12, y = 13, z = 14 } -- error: `z` is not a field of Point
+let point: Point = { x = 12, y = 13, z = 14 } -- error (unexpected field z)
 ```
 
-Only an existing value with more fields is narrowed:
+An existing value can be narrowed.
 
 ```fa
-type Point3d = { x: Integer, y: Integer, z: Integer }
+type Point = { x: Integer, y: Integer }
+type Point3d = { ...Point, z: Integer }
 
 let point3d = Point3d { x = 12, y = 13, z = 14 }
-let point: Point = point3d -- valid: a copy, `z` is dropped
+let point: Point = point3d
+console.log(point) -- { x = 12, y = 13 }
 ```
 
-The same rule applies to an object literal passed to a function or added to a collection: `points.add({ x = 1, y = 2, z = 3 })` is an error when `points` holds `Point` values.
+The same rule applies to calls and collections. For an `Array<Point>`, `points.push({ x = 1, y = 2, z = 3 })` is an error.
 
-A literal can leave out a field that has a default value, or whose type accepts `none` (see [objects](/values/objects)). An existing value can't: a value without a field is never accepted where the field is expected, even an optional one.
+A literal can leave out a field that has a default or whose type accepts `none` (see [objects](/values/objects)). An existing value must already have the field, even when it is optional.
 
 ```fa
+type Human = { name: String }
 type Contact = { name: String, email: String? }
 
-let contact: Contact = { name = "Ana" } -- valid: `email` is none
+let contact: Contact = { name = "Ana" } -- email is none
 let human = Human { name = "Bao" }
-let other: Contact = human -- error: a `Human` has no `email` field
+let other: Contact = human -- error (Human has no email field)
 ```
 
-Where the expected type is a union, a literal must have exactly the fields of one of its members. Where it is a generic parameter, the literal gives the parameter its type, with all of its fields: `findById([{ id = 1, name = "Ana" }], 1)` infers `Entity` as `{ id: Integer, name: String }`.
+If a union is expected, a literal must match one of its members. If a generic parameter is expected, the literal gives it the type of all the supplied fields. For instance, passing `{ id = 1, name = "Ana" }` to `readId` [below](#structural-constraints) infers `Item` as `{ id: Integer, name: String }`.
 
 ## Collections of supersets
 
-A collection stores its elements with the layout of its element type, so a value added to it is narrowed, like any copy:
+Storing an element narrows it to the collection's item type. Storing a whole array in a narrower array type applies the same rule to every element.
 
 ```fa
+type Human = { name: String }
+type Hero = { ...Human, powers: String }
+
+let hero = Hero { name = "John", powers = "unlimited" }
 mutable humans: Array<Human> = []
+humans.push(hero)
+console.log(humans) -- [{ name = "John" }]
 
-humans.push(superHuman) -- a copy: the stored Human has no `powers`
-
-let copiedHumans: Array<Human> = copy superHumans -- copies every element, without `powers`
+let heroes = [hero]
+let people: Array<Human> = heroes
+console.log(people) -- [{ name = "John" }]
 ```
 
-A collection of supersets can be passed to a function that only reads it:
+A function that reads an `Array<Human>` can receive an `Array<Hero>`. The same rule applies to the **values** of a `Map` or `GrowingMap`.
 
 ```fa
-function logNames = (humans: Array<Human>) => {
-	for human in humans {
-		console.log(human.name)
+type Human = { name: String }
+type Hero = { ...Human, powers: String }
+
+let hero = Hero { name = "John", powers = "unlimited" }
+let team: Map<Integer, Hero> = [(7, hero)]
+
+function logNames = (people: Map<Integer, Human>) => {
+	for (id, person) in people {
+		console.log(id, person.name)
 	}
 }
 
-logNames(superHumans) -- valid: no copy, no truncation
+logNames(team) -- 7 John
+let people: Map<Integer, Human> = team
+console.log(people.get(7)) -- { name = "John" }
 ```
 
-The elements of a `Set` and the keys of a `Map` are the exception: they are placed by their hash and compared with `==`, which depend on all of their fields. A `Set<Hero>` is never a `Set<Human>`, and a `Map<Hero, Integer>` is never a `Map<Human, Integer>`, even when they are only read. For the same reason, a reference to a `Set` element or a `Map` key is read-only (see [reference checking](/advanced/reference-checking#use-and-mutable-use)). The values of a `Map` follow the general rule.
+**Map keys and set elements must match exactly**, even for reads. Dropping fields can change the hash or make two keys equal. A `Map<Hero, Integer>` cannot stand in for a `Map<Human, Integer>`, and a `Set<Hero>` cannot stand in for a `Set<Human>`. The growing variants follow the same rule. A reference to a set element or map key is [read-only](/advanced/reference-checking#use-and-mutable-use).
 
-Comparing two values with `==` compares the fields of their declared type: two `Human` parameters are equal when their `name` is, whatever the arguments hold beyond it.
+With level 3 ownership checks, a function can borrow a collection for reading without copying its elements. Storing a narrower copy while keeping the original requires `copy`. A function that mutates the collection must accept its actual element type. Otherwise it could add a `Human` without `powers` to an `Array<Hero>`. A generic parameter preserves the full element type.
 
-A function that mutates the collection can't receive a collection of supersets: it could add a `Human`, which has no `powers`, to an `Array<SuperHuman>`. Make the function generic instead. Its element type is then the full type of the argument, and only values of that type can be added:
+```fa planned
+type Human = { name: String }
+type Hero = { ...Human, powers: String }
+mutable heroes = [Hero { name = "John", powers = "unlimited" }]
 
-```fa
 function addJohn = (humans: Array<Human>) mutates humans => {
 	humans.push({ name = "John" })
 }
 
-addJohn(superHumans) -- error: `addJohn` mutates `humans`, so it needs an `Array<Human>`: make it generic
+addJohn(heroes) -- error (addJohn could insert a Human into an Array<Hero>)
 
 function keepNamed = <Item: Human>(items: Array<Item>) mutates items => {
 	items.deleteWhere((item) => item.name == "")
 }
 
-keepNamed(superHumans) -- valid: `Item` is SuperHuman
+keepNamed(heroes) -- Item is Hero
 ```
 
 ## Mutating through a narrower type
 
-A value whose fields are more precise satisfies a type when it is read: an `Integer<min = 0, max = 10>` is an `Integer`. Writing goes the other way, so a function that mutates a parameter can only receive a value whose written fields have **exactly** the type it writes:
+A field can have a more precise type when read. For example, an `Integer<min = 0, max = 10>` is an `Integer`. With `mutates` at level 3, a function can only receive a value whose written fields have **exactly** the types it writes.
 
-```fa
+```fa planned
 type Scored = { score: Integer }
 type Player = { name: String, score: Integer<min = 0, max = 10> }
 
 function penalize = (scored: Scored) mutates scored => {
-	scored.score = -5 -- valid for a Scored
+	scored.score = -5
 }
 
 mutable player = Player { name = "Ana", score = 3 }
-penalize(player) -- error: `penalize` writes `score: Integer` into `player.score`, an `Integer<min = 0, max = 10>`
+penalize(player) -- error (-5 is outside the range of player.score)
 ```
 
-Otherwise, `player.score` would hold `-5`, outside of its range. The same applies to a field that is a union (writing a `String` into a `"ready" | "done"` field) or an object (writing a `Human` into a `SuperHuman` field, which has more fields).
+The same rule prevents writing a `String` into a `"ready" | "done"` field or a `Human` into a `SuperHuman` field.
 
-Only the places named by the `mutates` effect count, down to the fields actually written: a function declared with `mutates scored.name` can receive a `Player`, since it never writes `score`, and a function that writes `contact.address.city` only needs `city` to have exactly its type, not the whole `address`.
-
-A `readonly` field can't be written from outside its type, so it is never accepted where a function writes that field.
+Only the places named by `mutates` count, down to the fields actually written. A function that writes `player.name` can accept a `Player` with a narrower `score`. A function that writes `contact.address.city` needs an exact match for `city` alone. A `readonly` field cannot be written from outside its type.
 
 ## Structural constraints
 
-Because types are structural, a [generic constraint](/types/generics#constraints) is just a shape. Any type with the required fields satisfies it, with no declaration of intent (no `implements`, no trait):
+A [generic constraint](/types/generics#constraints) can describe a shape that any type with the required fields satisfies.
 
 ```fa
+type User = { id: Integer, name: String }
+type Product = { id: Integer, price: Integer }
+type Comment = { text: String }
+
 function readId = <Item: { id: Integer }>(item: Item): Integer => item.id
 
-readId(User { id = 1, name = "Ana" }) -- fine
-readId(Product { id = 7, price = 12 }) -- also fine
-readId(Comment { text = "Hello" }) -- error: `Comment` has no field `id: Integer`
+readId(User { id = 1, name = "Ana" }) -- 1
+readId(Product { id = 7, price = 12 }) -- 7
+readId(Comment { text = "Hello" }) -- error (Comment has no id field)
 ```
 
-The generic parameter `Item` is inferred from the argument, and names its full type: a function returning `Item` returns a `User` when given a `User`. A plain parameter gives the same result with `Type<parameter>`, see [keeping the type of the argument](#keeping-the-type-of-the-argument).
+`Item` is inferred from the argument and names its full type. A function returning `Item` returns a `User` when given a `User`.
 
 ## Keeping the type of the argument
 
-A parameter is a reference to the argument, which can have more fields than the declared type. Inside the function, only the fields of the declared type can be used, but the value keeps its own type, [`Type<parameter>`](/types/type-functions#typevalue). A copy without annotation keeps it too, with every field of the argument:
+Inside a function, only the fields of the declared parameter type are available. For a direct call, a result written [`Type<parameter>`](/types/type-functions#typevalue) keeps the full object type of the argument. An unannotated copy of the parameter can keep those extra fields.
 
 ```fa
+type Human = { name: String }
+type SuperHuman = { ...Human, powers: String }
+
 function renamed = (human: Human, name: String): Type<human> => {
-	mutable duplicate = copy human -- an explicit copy of the argument, of type Type<human>
+	mutable duplicate = human
 	duplicate.name = name
 	duplicate
 }
 
-let clark = renamed(superHuman, "Clark") -- a SuperHuman: `powers` is kept
+let superHuman = SuperHuman { name = "John", powers = "unlimited" }
+let clark = renamed(superHuman, "Clark")
+console.log(clark.powers) -- unlimited
 let john = renamed(Human { name = "Ana" }, "John") -- a Human
 ```
 
-A `use` alias and the loop variable of a `for` keep the type of the value they designate in the same way, whatever their annotation.
+Each call must respect the actual type of the field being written. Here `duplicate.name = name` writes a `String`, so `renamed` cannot accept an object whose `name` is limited to `"Ana" | "Bao"` (`EF004`).
 
-`duplicate.name = name` writes a `String` into a value whose actual `name` field may be narrower, so each call is checked as in [mutating through a narrower type](#mutating-through-a-narrower-type): `renamed` can't be given a value whose `name` is `"Ana" | "Bao"`.
-
-This check also applies when `renamed` is imported, called through an import alias, or called by a wrapper (`EF004`). Its interface records the written paths and types, so the caller can check them without the function's source tree.
-
-A function whose single-expression body returns a parameter returns its full type: `function same = (human: Human) => human` returns `Type<human>`.
-
-Only an annotation narrows the copy, as everywhere else:
+A single-expression body returning the parameter itself also preserves its type. An explicit `Human` result or a local copy annotated `Human` drops `powers`.
 
 ```fa
+type Human = { name: String }
+type SuperHuman = { ...Human, powers: String }
+
+function same = (human: Human) => human
 function nameOnly = (human: Human): Human => {
-	let duplicate: Human = copy human -- `powers` is dropped
+	let duplicate: Human = human
 	duplicate
 }
+
+let hero = SuperHuman { name = "John", powers = "unlimited" }
+console.log(same(hero).powers) -- unlimited
+console.log(nameOnly(hero)) -- { name = "John" }
 ```
 
-`Type<human>` is a shorthand for a generic parameter: `renamed` above is the same as `function renamed = <Item: Human>(human: Item, name: String): Item`. Use a generic parameter when the type must appear inside another type, as in `Array<Item>`.
+`Type<human>` is shorthand for a generic parameter. The signature of `renamed` could also be written `<Item: Human>(human: Item, name: String): Item`. Use an explicit generic parameter to keep the type through a wrapper or inside a type such as `Array<Item>`. A function value with a fixed `Human` result exposes only that result.
+
+With reference checking, a `use` alias and the variable of a `for` loop must also retain the full type of the value they designate, whatever their annotation. Checks on written fields must apply through imports, aliases and wrappers.
 
 ## When you want types to be distinct
 
-Sometimes two types have the same shape but must not be interchangeable: a `UserId` and a `ProductId`, both integers.
-
-Structural typing will happily mix them:
+Two names for `Integer` are interchangeable.
 
 ```fa
 type UserId = Integer
 type ProductId = Integer
 
 let userId: UserId = 12
-let productId: ProductId = userId -- valid: they are the same type
+let productId: ProductId = userId -- valid
 ```
 
-To keep them apart, give them different shapes. A single-field object is the usual way:
+Give the types different shapes to keep them apart.
 
 ```fa
 type UserId = { user: Integer }
 type ProductId = { product: Integer }
 
 let userId = UserId { user = 12 }
-let productId: ProductId = userId -- error: different fields
+let productId: ProductId = userId -- error (different fields)
 ```
 
-Or use a single-member union, which is distinct by name:
+A single-member named union also gives each type its own identity.
 
 ```fa
 type UserId = Union { User = Integer }
 type ProductId = Union { Product = Integer }
 ```
 
-Both cost nothing at runtime: a single-field object has exactly the layout of the field it holds.
-
 ## Structural typing and unions
 
-Membership in an anonymous union is structural too. A value belongs to `String | Integer` when it is a string or an integer, and nothing has to be declared. The members of a union must be [distinguishable at runtime](/types/unions#members-must-be-distinguishable):
+A value belongs to the anonymous union `String | Integer` when it is a string or an integer. The members must be [distinguishable at runtime](/types/unions#members-must-be-distinguishable).
 
 ```fa
 function describe = (value: String | Integer): String => when value is {
@@ -311,18 +321,18 @@ describe("hello") -- "a string"
 describe(42) -- "an integer"
 ```
 
-Named unions behave differently on purpose: their members are distinguished by name, so `MyUnion.Car` and `MyUnion.House` stay distinct even if their fields match. See [unions](/types/unions).
+Named unions distinguish members by name. `MyUnion.Car` and `MyUnion.House` stay distinct even if their fields match. See [unions](/types/unions).
 
 :::implementation
 ## Implementation details
 
-### Level 1
+### Level 2
 
-The [checker](../../design/checker.md#518-types-and-objects) compares an existing object with the destination by field name, recursively. A literal must supply exactly the expected fields after spreads, defaults and implicit `none` values. A copy can drop extra fields or restore the destination order. The definition of a field keeps its default and its `readonly` flag.
+The [checker](../../design/checker.md#518-types-and-objects) compares an existing object with the destination recursively by field name. A literal must supply exactly the expected fields after spreads, defaults and implicit `none` values. A copy can drop extra fields or restore the destination order. [Direct calls returning a parameter](../../packages/checker/src/generics/returned.rs) can specialize the function on the argument's object type and check writes again.
 
-[Structural records](../../design/intermediate-representation.md#structural-records) describe the destination shape. A value that enters a union of several object shapes also needs the right alternative tag. The [store check](../../packages/checker/src/record_stores.rs) handles this change even in nested fields and arrays. Both engines read the checked destination, so an extra field of the source cannot leak into printing or equality.
+[Structural records](../../design/intermediate-representation.md#structural-records) describe the destination shape. The [store check](../../packages/checker/src/record_stores.rs) adds or removes object alternative tags in nested fields and collections. When a map value type changes, it builds the destination in iteration order with the same keys. Generated function adapters apply the same check to arguments and results. Both engines use the checked destination for printing and equality.
 
 ### Later work
 
-A borrowed view must preserve the owner's identity and expose only the permitted fields. Level 3 needs to check live references and destructor obligations before narrowing. Native layout can specialize a direct call on the field offsets and element stride. An indirect call will need access to the actual layout.
+A borrowed view must preserve the owner's identity and expose only the permitted fields. Level 3 needs to check live references and destructor obligations before narrowing. A function interface must record written paths and types for callers that cannot inspect its source. Native layout can represent a single-field object with the layout of its field and specialize a direct call on field offsets and element stride. An indirect call will need access to the actual layout.
 :::

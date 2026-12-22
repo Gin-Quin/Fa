@@ -1,338 +1,321 @@
 # Objects
 
-Objects are containers that associate named fields with values. They can be mutable or immutable.
-
-An object is stored inline: on the stack, or inside the value that contains it (another object, a collection). Ordinary objects keep value semantics:
+An object groups named fields. Ordinary objects have value semantics. Changing a mutable copy leaves the original alone.
 
 ```fa
 let original = { count = 1 }
 mutable duplicate = original
 
 duplicate.count = 2
-console.log(original.count) -- 1: `duplicate` is a separate object
+console.log(original.count) -- 1
 ```
 
-A structure (a recursive object, or an object owning a collection or recursive value) instead moves at last use, or requires `copy object` to keep both owners (`MEM004`); one owning a Task or resource is unique (`MEM003`). To refer to an existing object without copying it, use [`use`](/values/declaring-values#references-with-use). See [memory management](/advanced/memory-management).
+:::note
+Level 2 supports objects, methods, function fields, private members, type spreads and updates to mutable values. References to values with `use`, explicit `copy`, ownership checks and mutating methods are planned for level 3.
+:::
+
+Under the [ownership rules](/advanced/memory-management), a recursive object or one that owns a collection or recursive value moves at last use. Keeping both owners requires `copy object` (`MEM004`). An object owning a task or resource is unique (`MEM003`). To refer to the same object without copying it, use a [`use` reference](/values/declaring-values#references-with-use).
 
 ## Anonymous objects
 
+An object literal can contain inferred or annotated fields, nested objects and functions. Declare [methods](#methods-and-function-pointers) in a named type.
+
 ```fa
--- anonymous object
-let myObject = {
-	foo = 1
-	bar = 2
-}
+let example = {
+	message = "hello world"
+	label: String | Integer = "Hello"
+	note: String? = "Hello"
 
--- since immutability is deep, you cannot mutate the object
-myObject.foo += 1 -- error: myObject is immutable
+	nested = { count = 3 }
 
--- complex object
-let myComplexObject = {
-	-- value with inferred type
-	helloString = "hello world"
-
-	-- value with explicit type
-	withTypeInformation: String | Integer = "Hello"
-	optionalString: String? = "Hello"
-
-	-- nested object
-	nestedAnonymousObject = {
-		someNumber = 3
-	}
-
-	-- function pointer (a field that holds a function)
 	add = (a: Integer, b: Integer) => a + b
 }
+
+console.log(example.add(example.nested.count, 1)) -- 4
 ```
 
-Anonymous objects only contain data. They can contain function pointers, but no methods: methods are declared in [object types](#declaring-an-object-type).
+A field without an annotation has the [widened type](/values/declaring-values#inferred-types) of its value. Here `message` is a `String` and `count` is an `Integer`. Immutability applies to nested fields too.
 
-The type of a field without annotation is the widened type of its value (see [inferred types](/values/declaring-values#inferred-types)): `helloString` is a `String`, `someNumber` an `Integer`.
+```fa
+let example = { nested = { count = 3 } }
+example.nested.count += 1 -- error (example is immutable)
+```
 
 ### Field shorthand
 
-A field written alone in an object literal takes the value of the name with the same name: `{ id }` means `{ id = id }`.
+A field written alone uses the value of the same name. For instance, `{ id }` means `{ id = id }`.
 
 ```fa
+type Person = { name: String, age: Integer }
 let name = "Ana"
 let age = 30
 
-let person = Person { name, age } -- Person { name = name, age = age }
+let person = Person { name, age }
+let older = Person { name, age = 31 }
 ```
 
-Shorthand and regular fields can be mixed: `Person { name, age = 31 }`. Where a [key set](/types/fields#key-sets) is expected, as in `Pick<User, { name, email }>`, the same braces are a key set instead. See [braces](/getting-started/syntax-basics#braces) for where `{` opens an object and where it opens a block.
+Where a [key set](/types/fields#key-sets) is expected, as in `Pick<User, { name, email }>`, the braces select keys. See [braces](/getting-started/syntax-basics#braces) for where `{` opens an object and where it opens a block.
 
 ### Spreading a value
 
-`...` stores the fields of an existing object into a new one under the same [copy and move rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles): ordinary fields copy; structure owners require an explicit copy or proven transfer, and unique fields cannot be duplicated. A field written after the spread replaces the copied one, and must have the type of the field it replaces:
+A spread (`...`) puts the public fields of an existing object into a new one. A field written after a spread replaces the copied value and must fit its type.
 
 ```fa
+type Settings = { host: String, port: Integer, secure: Boolean }
+
 let defaults = Settings { host = "localhost", port = 80, secure = false }
 let custom: Settings = { ...defaults, port = 8080 }
+
+console.log(defaults.port, custom.port) -- 80 8080
 ```
 
-The literal still follows the rule of object literals: it can't have fields that the expected type lacks, even through the spread. To keep only some fields of a wider object, copy it into a value of the narrower type first (`let human: Human = hero`).
+A later spread can replace fields from an earlier spread. If a spread would overwrite a field written explicitly, put the spread first.
 
-A field written before a spread that provides it again is an error, since the spread would overwrite it: put the spread first. A later spread can replace the fields of an earlier one.
+A literal cannot introduce extra fields through a spread. To keep only some fields of a wider object, first store it in a value of the narrower type, as in `let human: Human = hero`. See [structural typing](/advanced/structural-typing#object-literals-have-exactly-the-expected-fields).
+
+The [copy and move rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles) also apply to spreads. Ordinary fields copy. Owned structures require an explicit copy or a proven transfer, and unique fields cannot be duplicated.
 
 ## Accessing object fields
 
-You can access the fields of an object using the `.` operator.
+Use `.` to read a field. Chain accesses to reach nested fields.
 
 ```fa
-myComplexObject.helloString
-myComplexObject.nestedAnonymousObject.someNumber
+let account = { name = "Ana", settings = { secure = true } }
+console.log(account.name, account.settings.secure) -- Ana true
 ```
 
 ## Updating several fields
 
-The `.=` operator assigns several fields of a `mutable` object at once:
+Use `.=` to assign several fields of a `mutable` object at once. Fa evaluates all the values from left to right before assigning the fields in the written order. This lets you swap two fields in one update.
 
 ```fa
-mutable settings = Settings { host = "example.com", port = 80, secure = false }
-
-settings .= { port = 8080, secure = true }
+mutable point = { x = 1, y = 2 }
+point .= { x = point.y, y = point.x }
+console.log(point) -- { x = 2, y = 1 }
 ```
 
-It is equivalent to evaluating every value first, from left to right, then assigning the fields in the order they are written:
-
-```fa
-settings.port = 8080
-settings.secure = true
-```
-
-Since the values are computed before any field changes, `point .= { x = point.y, y = point.x }` swaps the two coordinates, like `Object.assign(point, { x: point.y, y: point.x })` in JavaScript.
-
-- The object is updated in place: it is not recreated, so the references to it stay valid. This is the difference with `settings = { ...settings, port = 8080 }`, which creates a new object and assigns it.
-- The right side is an object literal written in place: no variable and no spread, but the [shorthand](#field-shorthand) is allowed. Only existing fields can be assigned, each once, with values of their type.
-- Only the assigned fields count as mutated: `settings .= { port = 8080 }` is a `mutates settings.port`, not a `mutates settings` (see [mutating parameters](/functions/defining-functions#mutating-parameters)).
-- The update is shallow: to update the fields of a nested object, use `.=` on it: `settings.build .= { minify = false }`.
+- Write an object literal on the right. [Shorthand](#field-shorthand) is allowed. A variable in place of the literal or a spread inside it is an error.
+- Each field must exist, appear once at most and receive a value of its type.
+- The update is shallow. To update a nested object, write `settings.build .= { minify = false }`.
+- `.=` updates the object in place. Assigning `settings = { ...settings, port = 8080 }` replaces it with a new object. Under the reference rules, references to the updated object stay valid.
+- With [mutating parameters](/functions/defining-functions#mutating-parameters), only the fields assigned count as mutated. For example, `settings .= { port = 8080 }` needs only `mutates settings.port`.
 
 ## Declaring an object type
 
-Most of the time, you will want to declare the type of an object. This is done with the `type` keyword.
+Use `type` to give an object type a name. Each field needs a type annotation, a default value or both.
 
 ```fa
-type MyObject = {
-	someString: String
-	someStringWithDefaultValue = "Hello"
+type Point = { x: Integer, y: Integer }
 
-	optionalString: String?
-	optionalStringWithDefaultValue: String? = "Hello"
-
-	point: Point
-	pointWithDefaultValue = Point { x = 3, y = 4 }
-
-	nestedAnonymousObject: {
-		someNumber: Integer
-	}
-
-	-- function pointer
-	someFunction: (a: Integer, b: Integer) => Integer
-
-	-- method
-	function someMethod = (self, a: Integer, b: Integer) => a + b
+type Marker = {
+	label = "Here"
+	position: Point
+	note: String?
+	color: String? = "red"
 }
+
+let marker = Marker { position = { x = 3, y = 4 } }
+console.log(marker.label, marker.note, marker.color) -- Here none red
 ```
 
-When creating an object, you must give a value to all the fields that do not have a default value and are not optional. An optional field without a default value is `none`.
+A literal must supply every required field without a default. Fa evaluates the written fields and spreads in source order. It then fills in missing values in the order of the field declarations.
 
-A default value is evaluated each time an object is created without this field. It can't refer to the other fields of the object. A field without a type annotation has the widened type of its default value: `someStringWithDefaultValue` is a `String`.
-
-A field and a method can't have the same name.
+- A default expression runs each time a literal omits that field. It cannot refer to other fields of the object.
+- A default without a type annotation gives the field the widened type of the default value. Here `label` is a `String`.
+- An optional field without a default receives `none`. Writing `color = none` explicitly overrides the default `"red"`.
 
 ## Creating an object
 
-An object is always created with braces. When the expected type is known from the context, write the literal directly:
+When the expected type is known, write the literal directly. A variable annotation, a function parameter or an enclosing field can supply the type.
+
+```fa
+type Point = { x: Integer, y: Integer }
+let origin: Point = { x = 0, y = 0 }
+
+function sum = (point: Point) => point.x + point.y
+console.log(sum({ x = 3, y = 4 })) -- 7
+```
+
+When there is no expected type, write the type before the literal. For a generic type, include the [type arguments](/types/generics) before the braces.
+
+```fa
+type Point<NumberType> = { x: NumberType, y: NumberType }
+
+let origin = Point<Integer> { x = 0, y = 0 }
+let center = Point<Float> { x = 1.5, y = 2.5 }
+```
+
+Use braces to create an object. Calls like `Point(3, 4)` and `Point(x = 3, y = 4)` are errors. To compute fields, declare an **associated function** inside the type. It takes no `self` parameter. `Self` names the enclosing type.
 
 ```fa
 type Point = {
 	x: Integer
 	y: Integer
+
+	function diagonal = (n: Integer): Self => Self { x = n, y = n }
 }
 
-let origin: Point = { x = 0, y = 0 }
-
-function distance = (from: Point, to: Point): Float => ...
-
-distance({ x = 0, y = 0 }, { x = 3, y = 4 }) -- the parameters give the type
-```
-
-When there is no context, write the type before the literal:
-
-```fa
 let origin = Point { x = 0, y = 0 }
-
-let myObject = MyObject {
-	someString = "hello"
-	point = { x = 3, y = 4 } -- the field type gives the type
-	someFunction = (a, b) => a * b
-}
+let start = Point.diagonal(3)
+console.log(start) -- { x = 3, y = 3 }
 ```
 
-For a generic type, the type arguments are written before the literal: `Point<Float> { x = 1, y = 2 }`. See [generics](/types/generics).
-
-There is no constructor call: `Point(3, 4)` and `Point(x = 3, y = 4)` do not create objects. Always write `Point { x = 3, y = 4 }`. A type that needs to compute its fields provides an [associated function](/functions/defining-functions), a function of the type without `self`, called as `Point.fromPolar(radius, angle)`.
-
-Writing the type twice is a warning:
+Writing the type twice produces a warning. Omit the second `Point` here.
 
 ```fa
-let origin: Point = Point { x = 0, y = 0 } -- warning: the type is already known, write `let origin: Point = { x = 0, y = 0 }`
+type Point = { x: Integer, y: Integer }
+let origin: Point = Point { x = 0, y = 0 } -- warning W-OBJ-1
 ```
 
 ## Methods and function pointers
 
-A **method** is a function that belongs to a type. It is declared with the `function` keyword inside the type, and its first parameter is `self`.
-
-A **function pointer** is a field that holds a function. It is declared like any other field, with a name and a function type.
+A **method** belongs to the type. Declare it with `function` and write `self` as its first parameter, without a type annotation. A **function pointer** is a field holding a function. Each instance can supply its own function and a mutable instance can replace it.
 
 ```fa
-type MyType = {
-	-- function pointer
+type Button = {
+	label: String
 	onClick: () => Void
 
-	-- method
-	function describe = (self): String => "I am a MyType"
-
-	-- mutating method (only callable on mutable instances)
-	function reset = (self) mutates self => {
-		self.onClick = () => console.log("clicked")
-	}
-}
-```
-
-`self` is an immutable reference, like every parameter. A method that changes its object declares it with the `mutates self` effect, and can only be called on a mutable value. The effect can be narrowed to a single field, like `mutates self.balance`. See [defining functions](/functions/defining-functions).
-
-A method call is resolved from the type written where the value is used: after `let human: Human = hero`, `human.describe()` calls the `describe` of `Human`, even if `Hero` declares its own (see [what is compared](/advanced/structural-typing#what-is-compared)). A field and a method of the same type can't have the same name.
-
-Methods and function pointers follow different rules:
-
-1. Methods are not stored in instances. Function pointers are stored in each instance.
-2. Methods cannot be replaced. Function pointers can be set when creating an object, and replaced on mutable instances.
-3. Methods can only be declared in `type` declarations.
-
-```fa
-mutable myObject = MyType {
-	onClick = () => console.log("hello") -- OK, function pointers are set per instance
+	function describe = (self): String => "Button {self.label}"
 }
 
-myObject.onClick = () => console.log("hello again") -- OK, myObject is mutable
+mutable button = Button {
+	label = "Save"
+	onClick = () => console.log("hello")
+}
 
-myObject.describe = () => "something else" -- error: `describe` is a method and cannot be replaced
+button.onClick() -- hello
+button.onClick = () => console.log("hello again")
+button.onClick() -- hello again
+console.log(button.describe()) -- Button Save
+
+let describe = Button.describe
+console.log(describe(button)) -- Button Save
 ```
 
-When possible, prefer methods over function pointers, as they take less memory. Only use function pointers if each instance needs its own function.
+Methods take no space in each instance and cannot be replaced. A field and a method cannot share a name. Use `Button.describe` to get a function that takes the instance first. On an instance, call the method with `button.describe()`. To keep that instance for later, write `() => button.describe()`.
+
+A method call uses the type written where the value is used. After `let human: Human = hero`, `human.describe()` calls the method of `Human`, even if `Hero` declares its own. See [what is compared](/advanced/structural-typing#what-is-compared).
+
+Like other parameters, `self` is read-only by default. A method that modifies its object must declare `mutates self` or a specific field, and can only be called on a mutable value. See [defining functions](/functions/defining-functions#methods-and-function-pointers).
 
 ## Readonly fields
 
-A `readonly` field cannot be modified from outside the type, even on a mutable instance. It can only be modified by the mutating methods of its type. Its value can still be given in the literal that creates the object, like any other field: `Account { balance = 100 }`.
+A `readonly` field can be supplied in a literal. Assigning it from outside the type is an error even on a mutable instance.
 
 ```fa
+type Account = { readonly balance: Integer = 0 }
+mutable account = Account { balance = 100 }
+account.balance = 1000 -- error (balance is readonly)
+```
+
+Only a mutating method of the declaring type can change such a field. This example requires level 3.
+
+```fa planned
 type Account = {
 	readonly balance: Integer = 0
 
-	function deposit = (self, amount: Integer<min = 0>) mutates self.balance => {
+	function deposit = (self, amount: Integer<min = 0>)
+		mutates self.balance
+	=> {
 		self.balance += amount
 	}
 }
 
 mutable account = Account {}
-
-account.deposit(100) -- OK
-account.balance = 1000 -- error: `balance` is readonly
+account.deposit(100)
 ```
 
 ## Private fields
 
-A field whose name starts with `#` is private: it can only be used by the functions of its type. Accessing it from outside is an error, and so is giving it a value in an object literal written outside the type: a private field takes its default value, and a type whose private fields have no default can only be created by its own functions.
-
-A type with private fields is nominal: another type with the same fields is not the same type. See [structural typing](/advanced/structural-typing).
+A field or method whose name starts with `#` is private. Only functions of its type can use it. A literal outside the type must omit private fields. Each must have a default or accept `none`, or only the type's own functions can construct the object.
 
 ```fa
 type Counter = {
 	#count: Integer = 0
 
-	function increment = (self) mutates self => {
-		self.#count += 1
-	}
-
+	function create = (n: Integer): Self => Self { #count = n }
 	function current = (self): Integer => self.#count
 }
 
-mutable counter = Counter {}
+let empty = Counter {}
+let seven = Counter.create(7)
+let duplicate = seven
 
-counter.increment()
-counter.current() -- 1
-counter.#count -- error: `#count` is private
+console.log(empty.current(), duplicate.current()) -- 0 7
+console.log(empty == seven) -- true
+console.log({ ...seven }) -- {}
 ```
+
+A copy of the same type keeps private data. Printing, comparing and spreading a value expose only public fields. A type with private fields is **nominal**. A value from a different declaration cannot satisfy that type by having the same fields. Its public fields can still be used through a [narrower type](/advanced/structural-typing).
 
 ## Object inheritance
 
-In Fa, inheritance is done with the `...` syntax. A spread copies the public data fields of the parent, with their defaults and `readonly`; its methods and `#private` fields are not copied (see [type operations](/types/operations)).
+A type spread (`...`) copies the public data fields of the parent in order, including their defaults and `readonly` flags. The child gets its own methods and private fields only.
 
 ```fa
 type Parent = {
-	fieldA: Integer
-	fieldB = 13
+	readonly id: Integer
+	size = 13
 }
 
 type Child = {
 	...Parent
-	fieldC: String
+	name: String
+}
+
+let child = Child { id = 4, name = "red" }
+console.log(child.size) -- 13
+```
+
+Use [`Pick` and `Omit`](/types/type-functions#built-in-type-functions) to include or exclude specific fields.
+
+```fa
+type Parent = { id: Integer, name: String, size: Integer }
+
+type Label = {
+	...Pick<Parent, { name }>
+	color: String
+}
+
+type Entry = {
+	...Omit<Parent, { size }>
+	active: Boolean
 }
 ```
 
-You can pick which fields you want to inherit from the parent using the `Pick` type function:
+A field given twice with the same type appears once. If the types differ, the declaration is ambiguous.
 
 ```fa
-type Child = {
-	...Pick(Parent, { fieldA })
-	fieldC = 13
-}
-```
-
-You can also use the `Omit` type function to exclude fields from the parent object:
-
-```fa
-type Child = {
-	...Omit(Parent, { fieldA })
-	fieldC = 13
-}
-```
-
-See [type operations](/types/operations) for more details.
-
-Fa does not allow ambiguous inheritance. If the same field is defined with different types in two spread types, it is a compile error:
-
-```fa
-type ParentA = {
-	foo: String
-}
-
-type ParentB = {
-	foo: Integer
-}
+type ParentA = { foo: String }
+type ParentB = { foo: Integer, bar: String }
 
 type Child = {
 	...ParentA
-	...ParentB -- error: the type of `foo` is ambiguous
+	...ParentB -- error (foo has two different types)
 }
 ```
 
-Resolve the conflict explicitly, by omitting the field from one of the parents:
+Resolve the conflict by omitting the field from one parent. See [type operations](/types/operations#spread).
 
 ```fa
+type ParentA = { foo: String }
+type ParentB = { foo: Integer, bar: String }
+
 type Child = {
 	...ParentA
-	...Omit(ParentB, { foo }) -- `foo` comes from ParentA
+	...Omit<ParentB, { foo }>
 }
+
+let child = Child { foo = "one", bar = "two" }
 ```
 
 ## Comparing objects
 
-`==` and `!=` compare objects **structurally**: two objects are equal when all their data fields are equal, deeply. Relation fields and `#private` fields are not compared, and objects whose type contains a function pointer can't be compared at all. Identity is not observable in Fa: there is no way to ask whether two values are "the same object". See [equality](/operations/logical#equality).
+`==` and `!=` compare objects [structurally](/advanced/structural-typing). They compare the public data fields of the accepting type, including nested values. Private fields and relation fields are excluded. Objects whose type contains a function pointer cannot be compared. Object identity is unobservable. See [equality](/operations/logical#equality).
 
 ```fa
+type Point = { x: Integer, y: Integer }
 let a = Point { x = 1, y = 2 }
 let b = Point { x = 1, y = 2 }
 
@@ -340,14 +323,18 @@ assert a == b
 assert a != Point { x = 2, y = 1 }
 ```
 
-See [structural typing](/advanced/structural-typing) for how object types relate to each other.
-
 :::implementation
 ## Implementation details
+
+### Level 2
 
 The [checker](../../design/checker.md#518-types-and-objects) records the declared field order, types, defaults and writability. A literal evaluates explicit values and spreads in source order, then supplies missing defaults. The IR builds a record in the destination order. A copy to a narrower type keeps only the destination fields.
 
 The [checker tracks field paths](../../packages/checker/src/field_facts.rs) rooted in a local or parameter. Narrowing changes the type of a read. A later assignment still uses the declared type of the field, so an optional field can receive `none` again.
 
-The [object programs](../../conformance/level-1/objects/) exercise construction, defaults, nested writes, value spreads and updates. Private members and type inheritance follow user-defined methods and type operations at level 2. Native code can construct a result in the caller's slot when this preserves evaluation order.
+The [object programs](../../conformance/level-1/objects/) exercise construction, defaults, nested writes, value spreads and updates. The [method programs](../../conformance/level-2/methods/) cover calls, references through types, private members and type inheritance. A private field has a slot in the record. A method is a function that takes the receiver first.
+
+### Later work
+
+Reference checking must track writes by mutating methods. Native code can store an object inline on the stack or inside its enclosing value and construct a result in the caller's slot when this preserves evaluation order.
 :::

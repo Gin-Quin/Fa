@@ -1,0 +1,7 @@
+type Settings = { readonly host = "localhost", port: Integer, nested: { path: String } }
+type Patch = Partial<Settings>
+type Complete = Required<Patch>
+let patch: Patch = { port = 80 }
+let full: Complete = { port = 443, nested = { path = "/" } }
+console.log(patch.host, patch.port, patch.nested) -- prints: localhost 80 none
+console.log(full.host, full.port + 1, full.nested.path) -- prints: localhost 444 /

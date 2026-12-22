@@ -14,6 +14,10 @@ pub const MODULE_STATEMENT: &str = "MOD006";
 pub const INVALID_KEY_SET: &str = "TF010";
 /// A type function received an incompatible subject.
 pub const TYPE_FUNCTION_SUBJECT: &str = "TF021";
+/// A required field must admit a value other than none.
+pub const REQUIRED_NONE: &str = "TF024";
+/// A string type function received a non-string member.
+pub const STRING_TYPE_SUBJECT: &str = "TF028";
 /// A map literal gives two values for the same literal key.
 pub const DUPLICATE_KEY: &str = "CL006";
 /// An empty list literal without an expected array type.

@@ -401,7 +401,18 @@ impl<'tree> Checker<'tree> {
 			}
 			if matches!(
 				name,
-				"Keys" | "DeepKeys" | "KeyType" | "Values" | "Pick" | "Omit" | "Record"
+				"Keys"
+					| "DeepKeys"
+					| "KeyType"
+					| "Values"
+					| "Pick"
+					| "Omit"
+					| "Record"
+					| "Partial"
+					| "Required"
+					| "Uppercase"
+					| "Lowercase"
+					| "Capitalize"
 			) {
 				return self.nested(span, 1, |checker| {
 					checker.collection_type_function(name, arguments, span)

@@ -1,4 +1,4 @@
-//! Type functions that inspect collection items and public object fields.
+//! Type functions for collections, object fields and string literals.
 
 use fa_parser::SourceSpan;
 
@@ -29,6 +29,9 @@ impl Checker<'_> {
 		};
 		let subject = self.written_type(*argument, false)?;
 		let expected = match (name, subject) {
+			("Uppercase" | "Lowercase" | "Capitalize", _) => {
+				return self.string_type(name, subject, span);
+			}
 			("KeyType", Type::Table(id)) if id.is_map() => return Some(self.types.table_key(id)),
 			("KeyType", _) => "a map",
 			("Values", Type::Table(id)) if id.is_map() => return Some(self.types.map_pair(id)?.1),
@@ -37,6 +40,27 @@ impl Checker<'_> {
 			}
 			("Values", _) => "a collection",
 			(_, Type::Object(id)) if !self.types.is_tuple(id) && !self.is_range(subject) => {
+				if matches!(name, "Partial" | "Required") {
+					let mut fields = self.types.fields(id).to_vec();
+					for field in &mut fields {
+						field.value_type = if name == "Partial" {
+							self.optional(field.value_type)
+						} else if let Some(inner) = self.without_none(field.value_type) {
+							inner
+						} else {
+							self.error(
+								codes::REQUIRED_NONE,
+								format!(
+									"Field `{}` has type `None` and cannot be required",
+									field.name
+								),
+								span,
+							);
+							return None;
+						};
+					}
+					return Some(Type::Object(self.types.add_object(fields)));
+				}
 				let mut paths = Vec::new();
 				self.object_keys(id, name == "DeepKeys", "", &mut paths, span)?;
 				return Some(self.types.add_flags(paths));
@@ -50,6 +74,44 @@ impl Checker<'_> {
 			span,
 		);
 		None
+	}
+
+	fn string_type(&mut self, name: &str, subject: Type, span: SourceSpan) -> Option<Type> {
+		let mut results = Vec::new();
+		for member in self.types.members(&subject).to_vec() {
+			match member {
+				Type::String => results.push(member),
+				Type::Literal(id) => {
+					let text = self.types.literal(id);
+					let result = match name {
+						"Uppercase" => text.to_uppercase(),
+						"Lowercase" => text.to_lowercase(),
+						_ => {
+							let mut chars = text.chars();
+							chars
+								.next()
+								.into_iter()
+								.flat_map(char::to_uppercase)
+								.chain(chars)
+								.collect()
+						}
+					};
+					results.push(self.types.add_literal(&result));
+				}
+				_ => {
+					self.error(
+						codes::STRING_TYPE_SUBJECT,
+						format!(
+							"`{name}` expects a string type, found {}",
+							self.describe(member)
+						),
+						span,
+					);
+					return None;
+				}
+			}
+		}
+		Some(self.types.union(results))
 	}
 
 	fn object_keys(

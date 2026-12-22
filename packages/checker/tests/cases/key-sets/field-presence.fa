@@ -1,0 +1,8 @@
+type Wrong = Required<{ value: None }> -- error: TF024
+type NotObject = Partial<Integer> -- error: TF021
+type NotString = Uppercase<"x" | Integer> -- error: TF028
+type Patch = Partial<{ readonly name: String, data: { id: Integer } }>
+mutable patch: Patch = {}
+patch.name = "a" -- error: E-OBJ-10
+let bad: Patch = { data = {} } -- error: E-OBJ-2
+let missing: Required<Patch> = { name = "a" } -- error: E-OBJ-2

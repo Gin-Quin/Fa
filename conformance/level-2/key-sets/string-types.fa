@@ -1,0 +1,8 @@
+type Direction = Uppercase<"north" | "NORTH" | "south">
+type Label = Capitalize<Lowercase<"ÉTÉ">>
+let north: Direction = "NORTH"
+let south: Direction = "SOUTH"
+let title: Label = "Été"
+let empty: Capitalize<""> = ""
+let broad: Lowercase<String> = "NO CHANGE"
+console.log(north, south, title, empty == "", broad) -- prints: NORTH SOUTH Été true NO CHANGE

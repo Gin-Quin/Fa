@@ -15,9 +15,12 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 
 | Source | IR |
 | --- | --- |
-| A function | A function of the same name, in the order of the source |
+| A function, method or specialization | A function at the same position in the checked table. The checker gives repeated or generated functions unique IR names. |
 | A [test declaration](../packages/lowering/tests/programs/tests.test.ir) | A parameterless function `%test0`, `%test1`, … in source order. The IR also records its mode, qualified name and declaration location. |
-| The top-level statements | The function `%entry`, last |
+| The top-level statements and any source entry call | The function `%entry`, last, with the result of its checked block |
+| A [module binding](../packages/lowering/tests/programs/module_values.ir) | A local initialized and exposed by the entry. A function using it initializes its own local with `module %init0()`. |
+| A function parameter or local of type `(Integer) => String` | `Function<(Int53): String>` for JavaScript, with `throws` when the checked type has errors |
+| `Set<T>`, `Map<K, V>` and their growing forms | `Set<T>` with item type `T` or `Map<K, V>` with item type `(K, V)` |
 | A parameter, a `let`, a `mutable` | A local of the same name and of the type of its declaration. When the function already has a local of this name, the next ones are `name.1`, `name.2`, … in the order of their declaration. |
 | An intermediate result | A temporary `%0`, `%1`, … of the type of its expression, numbered in the order of creation in the function, declared in the block that computes it |
 | A loop | A label `@0`, `@1`, … numbered in the order of the source in the function |
@@ -40,7 +43,15 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | Multiple object alternatives | One transparent tag per alternative, with the corresponding record as its data. |
 | An object type, and a name given by `type` | The record of its fields, in their order, read from the store: `{ x: Int53, y: Int53 }`. A name is the type it names. A tuple type is an object type whose fields are named by their positions, so the same code writes the tuple of the IR: `Tuple<Integer, String>` is `(Int53, String)`. |
 
-A local enters the IR when its declaration is lowered. A declaration that the checker removed because it can never run gives none.
+**Modules and entries.** The checker resolves imports and aliases and supplies the initialization order. Each [entry](../conformance/level-2/modules/entry.fa) calls its initializers in order and emits `expose count as %init0` immediately after declaring the local. Other functions read their required module values at function entry. Calling the same function again after an assignment reads the new value. Each test has its own initialization.
+
+The checked top-level statements precede a source entry call. The operation `arguments()` supplies an `Array<String>` when needed. The generated `%entry` itself takes no parameters and returns `Void` or the integer status.
+
+**Source locations.** The source map resolves a checked function's declaration span to its file. The lowering resolves the start of each check, assertion and test span to a file-relative line and character column, both counted from one. The IR stores the file on the function.
+
+**Specialization.** Only concrete types and implementations reach lowering. A [generic callback parameter](../conformance/level-2/generics/callbacks.fa) used at several types becomes a record of closures. Each call reads the field for its signature. Checking an [unused generic body](../packages/lowering/tests/programs/unused_generic_callback.ir) contributes no runtime function.
+
+An ordinary local enters the IR when its declaration is lowered. A declaration that the checker removed because it can never run gives none.
 
 The type of a declared local can differ from the range of its value: `let wide: Int16 = a`, with `a: Int8`, copies `a` into an `Int16`, and `let small: Integer<min = 0, max = 10> = five` copies an `Integer` that the checker knows to be 5. The IR accepts both: a narrower type holds the [proof of the checker](intermediate-representation.md#23-types), which the interpreter verifies. The type of an arithmetic expression is the type the checker checked its result against, so its temporary or the local that receives it has that range, and an intermediate result keeps its checked integer representation.
 
@@ -77,6 +88,9 @@ Each expression becomes statements, then an operand that holds its value.
 | `a + b` on strings | `local %0: String = concatenate(a, b)` | `%0` |
 | `a == b`, `a < b` | `local %0: Boolean = equal(a, b)` | `%0` |
 | `not a` | `local %0: Boolean = not(a)` | `%0` |
+| A reference to `f` | `local op: Function<(Int53): Int53> = closure f()` for an integer identity function | `op` |
+| A lambda capturing `n` | The operands of its captures in order, then `closure %lambda0(n)` | The closure local |
+| A [call through a function value](../packages/lowering/tests/programs/function_values.ir) | The callee in a local, the arguments in order, then `local %1: Int53 = call @%0(2)` for an integer result | `%1` |
 | `f(a, b)` with a result | `local %0: T = call f(a, b)` | `%0` |
 | `f(a, b)` without result, or of type `Never` | `call f(a, b)` | None |
 | `{ y = b, x = a }` | Each value in the written order, then `local %0: { x: Int53, y: Int53 } = record(a, b)` in the order of the type | `%0` |
@@ -87,6 +101,14 @@ Each expression becomes statements, then an operand that holds its value.
 | `throw error` | The statements of `error`, then `throw %0` | None |
 | `try f(a)` | Those of `f(a)`: `try` leaves no trace | That of `f(a)` |
 | `load() catch error => 0` | `local %0: Int53` then `do { %0 = call load() } catch error: Failure.Bad { %0 = 0 }` | `%0` |
+
+**[Closures](../conformance/level-2/closures.fa).** The implementation receives its captured locals first, followed by its visible parameters. A stored closure binds a snapshot of each capture at creation. For an indirect call, lowering saves the callee before the arguments, including when a field or indexed item supplied it.
+
+A [directly used local function](../conformance/level-2/local-functions.fa) can instead read the current locals. For a direct call the builder evaluates the arguments, then builds the closure with the current captures. If one local function uses another, the builder creates the required closures in declaration order, sharing common dependencies within that use. The checker selects which [callback uses](../conformance/level-2/borrowed-callbacks.fa) can keep these live reads.
+
+**Dispatch.** A method call supplies the receiver before the written arguments. A method reference through the type takes the instance as its first parameter. A [common method on a union](../conformance/level-2/methods/common.fa) uses ordinary tests and branches. The receiver and supplied arguments are evaluated once, then the selected implementation supplies its own omitted defaults. Method names need no runtime lookup.
+
+**Generated functions.** [Partial application](../conformance/level-2/partial-application.fa) captures bound values when the expression runs. A [composition](../conformance/level-2/composition.fa) calls its steps in order. The checker also supplies [adapters](../conformance/level-2/function-adapters.fa) when an argument or result needs a different representation. All three use ordinary closures and calls. The checker proves the contracts before lowering.
 
 A call of a function returning `Never` lowers to a statement with nothing following it in its block ([example](../packages/lowering/tests/programs/never_call.ir)). A branch of an `if` that ends with it assigns nothing ([example](../packages/lowering/tests/programs/never_branch.ir)). A [`throw`](../packages/lowering/tests/programs/throw.ir) ends its path the same way.
 
@@ -110,7 +132,7 @@ The [proof of the divisor or exponent](checker.md#512-integer-division-remainder
 
 **[Member bindings](../packages/lowering/tests/programs/member_bindings.ir).** A checked local names a place. A branch binding names the subject for object data and the data step for other data. The ordinary check for writes in a block decides whether the branch can change the subject. If so, a local saves the initial value at branch entry. Otherwise the reads use the place directly when its type suffices. A narrowed scalar binding on a wider union gets its own local, so operations on it receive the narrowed IR type. The exhaustive three-way match needs two tests and reads `shape[Shape.Circle].radius` or `shape[Shape.Labelled]` in place.
 
-**[Named and omitted arguments](checker.md#528-named-arguments-and-parameter-defaults).** The checker has already ordered the binding in a block. The ordinary lowering of declarations stores the written arguments first and calls the required defaults next. Each default is a [function of the earlier parameters](../packages/lowering/tests/programs/default_arguments.ir). Its arguments and those of the final call read the same locals.
+**[Named and omitted arguments](checker.md#528-named-arguments-and-parameter-defaults).** The checker supplies the bindings in evaluation order. The lowering saves the [written arguments](../packages/lowering/tests/programs/argument_order.ir) first, then calls [default helpers](../packages/lowering/tests/programs/default_arguments.ir) using earlier parameters. A [default that needs pattern bindings](../packages/lowering/tests/programs/argument_defaults.ir) runs inside a generated entry to the function. An optional record distinguishes an omitted argument from an explicitly supplied `none`. A [variadic call](../conformance/level-2/variadic.fa) assembles the trailing values and spreads into one array.
 
 **[Fields](checker.md#527-fields).** A [mask](../packages/lowering/tests/programs/flags.ir) enters a typed place even as an operand. This gives both engines the paths and width needed to print, compare and combine flags. Union, difference and subset preserve the left operand across any writes in the right one. `is not in` negates the subset test. `flag_names` produces the array of paths and `flag_bits` converts the set to an integer.
 
@@ -152,7 +174,15 @@ A [narrowed field](../packages/lowering/tests/programs/optional_field.ir) follow
 
 **[Array methods](../packages/lowering/tests/programs/array_methods.ir).** A mutating call keeps its receiver as a place. A previous argument observing that place or its parent is saved before the call. The checked program expresses `clear` as an empty array store and `reserve` as evaluation of its argument. Both preserve evaluation of the receiver's indices. There is no storage hint in the IR.
 
+**[Sets and maps](../packages/lowering/tests/programs/map_key.ir).** A literal lowers to `array` with the destination table type. A map entry first becomes a tuple. The order of `key_index(table, key)` operands is fixed in the IR. The source `key in table` evaluates the key first, while `table[key]` evaluates the table first. The builder saves an earlier operand when the later one might change it. A negative position means absence. The checked branch supplies `none` or throws `KeyNotFound` as required. A proven lookup can read `table[position][1]` directly.
+
+[Updates](../conformance/level-2/tables/mutation.fa) use `table.put`, `table.take` and ordinary writes through the value slot. A [narrowed collection](../conformance/level-2/tables/unions.fa) in a union keeps its original place with an explicit `[as:array]`, `[as:set]` or `[as:map]` step when needed. This keeps changes visible on the receiver without changing a key in place.
+
+**[Collection callbacks](../conformance/level-2/array-callbacks.fa).** The checker supplies loops, indexed reads, indirect calls and result updates. The callback expression runs once before traversal. Its checked signature determines which arguments to pass. A failure leaves the loop through the ordinary error path. [Deletion](../conformance/level-2/delete-where.fa) keeps earlier removals. A [custom sort](../conformance/level-2/sort-callbacks.fa) uses adjacent exchanges so that both engines compare the same items in the same order and retain completed exchanges on failure.
+
 **Empty arrays.** The IR requires an item type with values. A store supplies its destination type, including a temporary for an operand whose item type the join supplied. For example, both rows of `[[1], []]` use `Array<Int53>` on JavaScript. An empty array without a destination, as in `[].length` or an equality, uses `Array<None>` in the IR. No element can be observed there.
+
+**[Empty integer ranges](../packages/lowering/tests/programs/empty_range.ir).** A range whose bounds become reversed after generic substitution has type `Never`. An uninhabited parameter, field or item uses `None` storage. No source value can fill that slot. Reading such a place still evaluates the receiver and checks the index. The impossible success path ends in a defensive `stop`. A function result retains `Never` so the call ends its path.
 
 **[Array and string slices](../packages/lowering/tests/programs/slices.ir).** The checker supplies the saved source and two ordered, half-open endpoints. The lowering emits one `slice` for both sequence types. Assignment, argument passing and return use the same value semantics as other arrays and strings.
 
@@ -180,7 +210,7 @@ if %1 {
 }
 ```
 
-**[Safe access](checker.md#521-safe-access).** Nothing of its own: the checked program of `user?.name` is an `if` value on `user == none` whose first block gives `none` and whose second reads the path on `user`, proved present, so the IR declares the result without a value and assigns `none` or the place `user.name` ([example](../packages/lowering/tests/programs/safe_access.ir)). A left side that is not a local is held in an unnamed local first, as the subject of `when`. A second `?.` is the same `if` inside the second block, on the step it reads ([example](../packages/lowering/tests/programs/safe_access_twice.ir)). JavaScript writes each `if` as a conditional expression: `user === undefined ? undefined : user.name`.
+**[Safe access](checker.md#521-safe-access).** The checked program holds a receiver once and tests it against `none`. A [field read](../packages/lowering/tests/programs/safe_access.ir) assigns either `none` or the field to a result local. A [second guard](../packages/lowering/tests/programs/safe_access_twice.ir) nests inside the present branch. For a [safe call](../conformance/level-2/methods/safe-access.fa) this branch contains the arguments, defaults, call and following steps. A call returning `Void` needs no result local.
 
 **An operand that a later operand assigns** is read into a temporary first. Only an `if`, a `catch`, a `do` or a `loop` used as a value can hold an assignment ([example](../packages/lowering/tests/programs/do_order.ir)), so the case is rare.
 
@@ -266,9 +296,11 @@ if c {
 | `assert c` | On the false branch, `assertion_failed "c"(value) at line:column` at the first character of `assert`. A comparison supplies its left and right operands. |
 | The result of the body of a function | The same as `return value` |
 
-A function that returns nothing and the entry end without `return`.
+A function returning `Void` can reach the end of its block without `return`. An integer entry returns its status explicitly.
 
 A `break` or a `continue` in the condition of a `while` or the bounds of a `for` belongs to the surrounding loop.
+
+**[Destructuring](../packages/lowering/tests/programs/destructuring.ir).** The checked declarations save the source once and read fields or items from that value. A rest binding builds the remaining record or takes an array slice. A [parameter pattern](../packages/lowering/tests/programs/parameter_pattern.ir) reads the incoming local at function entry. In a [map loop](../packages/lowering/tests/programs/iteration_patterns.ir), a key and value can name the two tuple slots at the current position. A write through the value binding then updates the map.
 
 **[A `for` over an array](../packages/lowering/tests/programs/for_array.ir).** The checker supplies the counter and a binding to the indexed place. This binding always follows the item. The operand order check compares root locals, so a later write through the item preserves an earlier read of the array and vice versa.
 

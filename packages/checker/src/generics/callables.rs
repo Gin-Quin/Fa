@@ -322,23 +322,43 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			let id = self.types.callback_table();
-			self.generics.callbacks.insert(
-				id,
-				Callback {
-					formal,
-					source,
-					context,
-					entries: Vec::new(),
-					reads: Vec::new(),
-					escapes: false,
-				},
-			);
+			let id = self.reserve_callback(formal, source, context, span);
 			let value = Argument::Type(Type::Object(id));
 			self.generics.active.0.push((formal.name, value.clone()));
 			key.push(value);
 		}
 		Some(())
+	}
+
+	fn reserve_callback(
+		&mut self,
+		formal: Template<'tree>,
+		source: Source<'tree>,
+		context: Context,
+		span: SourceSpan,
+	) -> ObjectId {
+		let key = (formal.name, span.start);
+		if self.loops.is_walking()
+			&& let Some(&known) = self.loops.callbacks.get(&key)
+		{
+			return known;
+		}
+		let id = self.types.callback_table();
+		self.generics.callbacks.insert(
+			id,
+			Callback {
+				formal,
+				source,
+				context,
+				entries: Vec::new(),
+				reads: Vec::new(),
+				escapes: false,
+			},
+		);
+		if self.loops.is_walking() {
+			self.loops.callbacks.insert(key, id);
+		}
+		id
 	}
 
 	fn constraint_alternatives(&mut self, bound: usize) -> Option<Vec<Type>> {

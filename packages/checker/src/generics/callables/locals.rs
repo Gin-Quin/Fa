@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use fa_parser::{Name, SourceSpan};
 
-use super::{Argument, Callback, Context, Definition, Entry, Source, Template};
+use super::{Argument, Context, Definition, Entry, Source, Template};
 use crate::check::Checker;
 use crate::checked::{ExpressionKind, LocalId, ObjectId, Statement, Type};
 use crate::scopes::{Body, LocalKind};
@@ -29,19 +29,8 @@ impl<'tree> Checker<'tree> {
 				is_predicate: false,
 			},
 		};
-		let id = self.types.callback_table();
-		let context = Context::capture(self);
-		self.generics.callbacks.insert(
-			id,
-			Callback {
-				formal,
-				context,
-				source: Source::Local(Rc::new(body.clone())),
-				entries: Vec::new(),
-				reads: Vec::new(),
-				escapes: false,
-			},
-		);
+		let source = Source::Local(Rc::new(body.clone()));
+		let id = self.reserve_callback(formal, source, Context::capture(self), name.span());
 		let local = self.declare(body, name, LocalKind::Let, Some(Type::Object(id)))?;
 		let value = Value::new(
 			ExpressionKind::Object(Vec::new()),
@@ -66,7 +55,7 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		selected: &mut super::Selection,
 	) -> Option<()> {
-		if selected.declaration.is_none() || self.loops.rehearsing.is_some() {
+		if selected.declaration.is_none() {
 			return Some(());
 		}
 		let (source, id, _) = self.callback_at(body, index)?;
@@ -78,14 +67,17 @@ impl<'tree> Checker<'tree> {
 		let entry = &mut table.entries[selected.position];
 		let span = selected.value.span();
 		let ty = selected.value.value_type();
-		let local = match entry.direct {
-			Some(local) => local,
-			None => {
-				let local = body.temporary(span, ty)?;
-				entry.direct = Some(local);
-				local
-			}
+		let key = (id, selected.position);
+		let local = if let Some(&local) = body.direct_instances.get(&key) {
+			local
+		} else {
+			let local = body.temporary(span, ty)?;
+			body.direct_instances.insert(key, local);
+			local
 		};
+		if self.loops.rehearsing.is_none() {
+			entry.direct = Some(local);
+		}
 		selected.value = Value::new(ExpressionKind::Local(local), ty, span);
 		Some(())
 	}

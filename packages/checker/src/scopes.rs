@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use fa_parser::SourceSpan;
 
-use crate::checked::{FieldPath, FunctionId, LocalId, Type};
+use crate::checked::{FieldPath, FunctionId, LocalId, ObjectId, Type};
 use crate::facts::{Condition, Facts, LoopFacts, Origin, Side};
 use crate::field_facts::Observation;
 use crate::intervals::Interval;
@@ -111,6 +111,9 @@ pub struct LoopPass {
 	pub found: HashMap<usize, LoopFacts>,
 	/// Record alternatives need a tag only if another break introduces a second shape.
 	pub results: HashMap<usize, Type>,
+	/// A declaration or callback argument in a loop keeps one specialization
+	/// table through every rehearsal and the final pass.
+	pub callbacks: HashMap<(fa_parser::Name, usize), ObjectId>,
 	/// Whether the pass changed what the next one reads: loop facts changed or a result was inferred.
 	pub changed: bool,
 	pub rehearsing: Option<Rehearsal>,
@@ -140,6 +143,8 @@ pub struct Body<'tree> {
 	pub locals: Vec<LocalState<'tree>>,
 	/// The body reads a shared value through one local for the duration of a call.
 	pub modules: Vec<(LocalId, FunctionId)>,
+	/// Direct generic function slots allocated in this body's current pass.
+	pub direct_instances: HashMap<(ObjectId, usize), LocalId>,
 	scopes: Vec<Vec<LocalId>>,
 	/// Number of defaults expanded inside one omitted field, including nested literals.
 	pub expanded_defaults: usize,
@@ -195,6 +200,7 @@ impl<'tree> Body<'tree> {
 		Body {
 			locals: Vec::new(),
 			modules: Vec::new(),
+			direct_instances: HashMap::new(),
 			scopes: vec![Vec::new()],
 			expanded_defaults: 0,
 			pending_parameters: &[],

@@ -574,6 +574,7 @@ fn repeat<'tree>(
 		);
 		checker.loops.found.clear();
 		checker.loops.results.clear();
+		checker.loops.callbacks.clear();
 	}
 	result
 }

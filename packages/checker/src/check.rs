@@ -506,8 +506,7 @@ impl<'tree> Checker<'tree> {
 		true
 	}
 
-	/// The type written at `index`. `Void` and `Never` are accepted only as the result of a
-	/// function: elsewhere `Never` is refused with its level.
+	/// A written type can be uninhabited. A void result cannot be stored.
 	pub fn written_type(&mut self, index: usize, is_result: bool) -> Option<Type> {
 		let ty = self.type_or_constraint(index, is_result)?;
 		if let View::Name(name) = syntax::view(self.tree, index)
@@ -547,7 +546,7 @@ impl<'tree> Checker<'tree> {
 		{
 			let name = self.text(name);
 			if let Some(base) = integer_base(name) {
-				return self.ranged(base, arguments, span).map(Type::Integer);
+				return self.ranged(base, arguments, span);
 			}
 			if let ("Optional", [inner]) = (name, arguments) {
 				return self.written_optional(*inner, span);
@@ -556,7 +555,7 @@ impl<'tree> Checker<'tree> {
 				let result = self.nested(span, 1, |checker| {
 					checker.signature_type(name, arguments, span)
 				})?;
-				if !is_result && !result.has_values() {
+				if !is_result && result == Type::Void {
 					self.error(
 						codes::VOID_VALUE,
 						format!("A value cannot have type {}", self.type_name(result)),
@@ -675,7 +674,7 @@ impl<'tree> Checker<'tree> {
 				return self.union_member(union, *member, span).map(Type::Tagged);
 			}
 			View::Optional(inner) => return self.written_optional(inner, span),
-			View::Union(operands) => return self.written_union(operands, span, is_result),
+			View::Union(operands) => return self.written_union(operands, span),
 			View::Object(members) => {
 				return self.nested(span, 1, |checker| checker.object_type(members));
 			}
@@ -745,11 +744,7 @@ impl<'tree> Checker<'tree> {
 			"Range" => Some(self.range_type()),
 			"None" => Some(Type::None),
 			"Void" if is_result => Some(Type::Void),
-			"Never" if is_result => Some(Type::Never),
-			"Never" => {
-				self.later(later("`Never` as a stored type", 2), span);
-				None
-			}
+			"Never" => Some(Type::Never),
 			"Void" => {
 				self.error(
 					codes::VOID_VALUE,
@@ -792,12 +787,7 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	fn written_union(
-		&mut self,
-		operands: &[usize],
-		span: SourceSpan,
-		is_result: bool,
-	) -> Option<Type> {
+	fn written_union(&mut self, operands: &[usize], span: SourceSpan) -> Option<Type> {
 		let mut types = Vec::with_capacity(operands.len());
 		for &operand in operands {
 			let value_type = self.written_type(operand, true)?;
@@ -811,13 +801,7 @@ impl<'tree> Checker<'tree> {
 			}
 			types.push(value_type);
 		}
-		match self.union(types, UnionSource::Written, span)? {
-			Type::Never if !is_result => {
-				self.later(later("`Never` as a stored type", 2), span);
-				None
-			}
-			value_type => Some(value_type),
-		}
+		self.union(types, UnionSource::Written, span)
 	}
 
 	/// Written alternatives and inferred ones must be distinguishable after normalization. Two
@@ -872,10 +856,10 @@ impl<'tree> Checker<'tree> {
 		Some(value_type)
 	}
 
-	/// `T?` and `Optional<T>`, where `T` has values.
+	/// `T?` and `Optional<T>` both mean `T | None`, including for `Never`.
 	fn written_optional(&mut self, inner: usize, span: SourceSpan) -> Option<Type> {
 		let inner = self.written_type(inner, true)?;
-		if !inner.has_values() {
+		if inner == Type::Void {
 			let message = format!(
 				"`{}` has no value, so it can't be optional",
 				self.type_name(inner)
@@ -904,14 +888,10 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// `Base<min = a, max = b>`: each bound is an optional integer constant
-	/// inside the base range. The minimum cannot exceed the maximum.
-	fn ranged(
-		&mut self,
-		base: IntegerBase,
-		arguments: &[usize],
-		span: SourceSpan,
-	) -> Option<IntegerType> {
+	/// inside the base range. A parameter can make a range uninhabited.
+	fn ranged(&mut self, base: IntegerBase, arguments: &[usize], span: SourceSpan) -> Option<Type> {
 		let whole = base.whole(self.target);
+		let mut parameterized = false;
 		let (mut minimum, mut maximum) = (None, None);
 		for &index in arguments {
 			let argument = syntax::supplied_argument(self.tree, index);
@@ -929,8 +909,11 @@ impl<'tree> Checker<'tree> {
 				}
 			};
 			let (_, expression) = argument?;
-			let value = match self.constant_integer(expression, base) {
-				Ok(value) => value,
+			let value = match self.constant_expression(expression, base) {
+				Ok(bound) => {
+					parameterized |= bound.from_parameter;
+					bound.value
+				}
 				Err(ConstantError::Limit) => return None,
 				Err(ConstantError::Invalid) => {
 					self.error(
@@ -968,6 +951,9 @@ impl<'tree> Checker<'tree> {
 			maximum: maximum.unwrap_or(whole.maximum),
 		};
 		if ranged.minimum > ranged.maximum {
+			if parameterized {
+				return Some(Type::Never);
+			}
 			let message = format!(
 				"This range is empty: its minimum {} is above its maximum {}",
 				ranged.minimum, ranged.maximum
@@ -975,7 +961,7 @@ impl<'tree> Checker<'tree> {
 			self.error(codes::INVALID_RANGE, message, span);
 			return None;
 		}
-		Some(ranged)
+		Some(Type::Integer(ranged))
 	}
 
 	/// Reports the parameters and the local values never read. Called only for a body checked

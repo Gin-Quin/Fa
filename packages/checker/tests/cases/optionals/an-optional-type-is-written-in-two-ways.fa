@@ -9,4 +9,4 @@ let optionalNone: None? = absent
 let fromNone: Integer? = optionalNone
 console.log(back, fromNone)
 let empty: Void? = none -- error: E-OPT-9
-function never = (): Never? => none -- error: E-OPT-9
+function never = (): Never? => none

@@ -1,2 +1,0 @@
-function receive = (value: Never) => { } -- error: E-LEVEL-1
-let nothing: Never = 1 -- error: E-LEVEL-1

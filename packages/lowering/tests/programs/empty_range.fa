@@ -1,0 +1,4 @@
+type Index<length: Integer> = Integer<min = 0, max = length - 1>
+function read = (items: Array<Index<0>>, index: Integer): Integer => items[index] catch _ => 42
+function impossible = (value: Index<0>): String => value
+console.log(read([], 0))

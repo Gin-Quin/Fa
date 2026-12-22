@@ -1,0 +1,8 @@
+function receive = (_value: Never) => { }
+let nothing: Never = 1 -- error: E-TYPE-1
+receive(none) -- error: E-TYPE-1
+type Index<size: Integer> = Integer<min = 0, max = size - 1>
+function read = <rows: Integer>(row: Index<rows>) => row
+let item = read<0>(0) -- error: E-TYPE-1
+let invalid: Index<0> = -1 -- error: E-TYPE-1
+let notEmpty: Array<Index<0>> = [0] -- error: E-TYPE-1

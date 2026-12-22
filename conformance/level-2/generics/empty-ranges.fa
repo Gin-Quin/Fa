@@ -1,0 +1,19 @@
+type Index<size: Integer> = Integer<min = 0, max = size - 1>
+type Zero = Index<0>
+type One = Index<1>
+type Maybe = Zero | String
+let only: One = 0
+let absent: Zero? = none
+let text: Maybe = "ok"
+let other: Optional<Never> = none
+console.log(only, absent, other, text) -- prints: 0 none none ok
+function first = (_i: Zero) => 0
+function refuse = (i: Never): Integer => i
+function identity = <T>(x: T): T => x
+let unused: (Never) => Never = identity<Never>
+type Box<T> = { value: T }
+function unbox = (box: Box<Zero>): String => box.value
+let empty: Array<Zero> = []
+console.log(empty.length, empty.get(0)) -- prints: 0 none
+function read = (items: Array<Zero>, index: Integer): Integer => items[index] catch _ => 42
+console.log(read(empty, 0), read(empty, -1)) -- prints: 42 42

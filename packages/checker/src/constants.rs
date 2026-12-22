@@ -7,8 +7,9 @@ use crate::expressions::signed;
 use crate::intervals::{self, Interval};
 use crate::syntax::{self, View};
 
-struct Constant {
-	value: Integer,
+pub(crate) struct Constant {
+	pub value: Integer,
+	pub from_parameter: bool,
 	/// Literals adapt to a wide neighbour or destination.
 	base: Option<IntegerBase>,
 }
@@ -47,7 +48,7 @@ impl Checker<'_> {
 		Ok(self.constant_expression(index, hint)?.value)
 	}
 
-	fn constant_expression(
+	pub(crate) fn constant_expression(
 		&mut self,
 		index: usize,
 		hint: IntegerBase,
@@ -72,16 +73,19 @@ impl Checker<'_> {
 		Ok(match view {
 			View::Name(name) => Constant {
 				value: self.bound_integer(self.text(name)).ok_or(Invalid)?,
+				from_parameter: true,
 				base: None,
 			},
 			View::Integer(literal) => Constant {
 				value: signed(literal),
+				from_parameter: false,
 				base: None,
 			},
 			View::Access([receiver, field]) => {
 				let (base, value) = self.integer_property(*receiver, *field).ok_or(Invalid)?;
 				Constant {
 					value,
+					from_parameter: false,
 					base: Some(base),
 				}
 			}
@@ -91,6 +95,7 @@ impl Checker<'_> {
 				let value = -operand.operand(self.target, base).ok_or(Invalid)?.minimum;
 				Constant {
 					value,
+					from_parameter: operand.from_parameter,
 					base: Some(base),
 				}
 			}
@@ -108,6 +113,7 @@ impl Checker<'_> {
 					}
 					let base =
 						IntegerBase::intermediate(&[result.base(), right.base()], Some(hint));
+					let from_parameter = result.from_parameter || right.from_parameter;
 					let left = result.operand(self.target, base).ok_or(Invalid)?;
 					let right = right.operand(self.target, base).ok_or(Invalid)?;
 					let exact = intervals::arithmetic(operator, left, right);
@@ -116,6 +122,7 @@ impl Checker<'_> {
 					}
 					result = Constant {
 						value: exact.minimum,
+						from_parameter,
 						base: Some(base),
 					};
 				}

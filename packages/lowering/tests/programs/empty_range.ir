@@ -1,0 +1,45 @@
+file "empty_range.fa"
+entry %entry
+
+function read(items: Array<None>, index: Int53): Int53 {
+	local %0: Int53
+	do {
+		local %1: Int53 = length(items)
+		local %2: Int53 = negate(%1)
+		local %3: Boolean = less_or_equal(%2, index)
+		if %3 {
+			%3 = less(index, %1)
+		}
+		local %4: Int53
+		if %3 {
+			local %5: Boolean = less(index, 0)
+			local %6: Int53
+			if %5 {
+				%6 = add(%1, index)
+			} else {
+				%6 = index
+			}
+			%4 = %6
+		} else {
+			local %7: { index: Int53, length: Int53 } = record(index, %1)
+			local %8: .IndexError({ index: Int53, length: Int53 }) = tag(.IndexError, %7)
+			throw %8
+		}
+		local %9: None = items[%4]
+		stop "A place of type Never was read" at 2:70
+	} catch _: .IndexError({ index: Int53, length: Int53 }) {
+		%0 = 42
+	}
+	return %0
+}
+
+function impossible(value: None): String {
+	local %0: None = value
+	stop "A place of type Never was read" at 3:52
+}
+
+function %entry(): Void {
+	local %0: Array<None> = array()
+	local %1: Int53 = call read(%0, 0)
+	call console.log(%1)
+}

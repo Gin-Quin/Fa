@@ -224,8 +224,9 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 		accepts_void: bool,
 	) -> Option<Value> {
-		if !value.effects.completes {
+		if !value.effects.completes || value.value_type() == Type::Never {
 			let mut value = value;
+			value.effects.completes = false;
 			value.expression.value_type = Type::Never;
 			return Some(value);
 		}
@@ -348,6 +349,13 @@ impl<'tree> Checker<'tree> {
 			.alternative_for(expected, actual)
 			.unwrap_or(expected);
 		let (code, message) = match (target, actual) {
+			(Type::Never, _) => (
+				codes::TYPE_MISMATCH,
+				format!(
+					"No value satisfies `Never`. This expression produces {}",
+					self.describe(actual)
+				),
+			),
 			(Type::Enumeration(target), Type::Enumeration(id))
 				if target.same_declaration(id)
 					&& (self.types.accepts(Type::Enumeration(target), actual)

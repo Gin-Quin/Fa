@@ -229,6 +229,16 @@ impl Destination {
 }
 
 impl Builder<'_> {
+	/// `Never` can occur in an empty array, a parameter with no possible
+	/// argument, or an uninhabited field. These positions have no data.
+	/// A function result keeps `Never` to describe its control flow.
+	fn storage_type(&self, ty: Type) -> fa_ir::Type {
+		match ty {
+			Type::Never => fa_ir::Type::None,
+			_ => self.value_type(ty),
+		}
+	}
+
 	fn value_type(&self, value_type: Type) -> fa_ir::Type {
 		match value_type {
 			Type::Integer(integer) => {
@@ -261,7 +271,7 @@ impl Builder<'_> {
 					{
 						fa_ir::Tagged::transparent(tag, self.value_type(literal.value_type))
 					} else {
-						fa_ir::Tagged::new(tag, member.data().map(|data| self.value_type(data)))
+						fa_ir::Tagged::new(tag, member.data().map(|data| self.storage_type(data)))
 					},
 				)
 			}
@@ -307,7 +317,7 @@ impl Builder<'_> {
 				fa_ir::Type::union(alternatives)
 			}
 			Type::Table(id) => {
-				let item = Box::new(self.value_type(self.context.types.table_item(id)));
+				let item = Box::new(self.storage_type(self.context.types.table_item(id)));
 				if id.is_map() {
 					fa_ir::Type::Map(item)
 				} else {
@@ -320,7 +330,7 @@ impl Builder<'_> {
 					parameters: signature
 						.parameters
 						.iter()
-						.map(|&parameter| self.value_type(parameter))
+						.map(|&parameter| self.storage_type(parameter))
 						.collect(),
 					result: self.value_type(signature.result),
 					errors: signature
@@ -343,7 +353,7 @@ impl Builder<'_> {
 					fields
 						.map(|field| Field {
 							name: field.name.clone(),
-							value_type: self.value_type(field.value_type),
+							value_type: self.storage_type(field.value_type),
 						})
 						.collect(),
 				)
@@ -394,7 +404,7 @@ impl Builder<'_> {
 			}
 			_ => (self.temporary_name(), value_type),
 		};
-		let value_type = self.value_type(value_type);
+		let value_type = self.storage_type(value_type);
 		self.locals.push(Local { name, value_type });
 		local
 	}
@@ -798,6 +808,15 @@ impl Builder<'_> {
 			ExpressionKind::Throw(error) => {
 				let error = self.operand(error);
 				self.emit(Statement::Throw(error));
+			}
+			_ if expression.value_type == Type::Never => {
+				// A read still evaluates the receiver and any index checks.
+				// A successful read of an uninhabited place is impossible.
+				self.operand(expression);
+				self.emit(Statement::Stop {
+					reason: "A place of type Never was read".into(),
+					location: self.context.location(expression.span),
+				});
 			}
 			_ => {}
 		}

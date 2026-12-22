@@ -182,6 +182,7 @@ pub enum View<'tree> {
 		value: Option<usize>,
 	},
 	Destructuring {
+		try_span: Option<SourceSpan>,
 		kind: DeclarationKind,
 		pattern: usize,
 		value: usize,
@@ -496,6 +497,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			pattern,
 			expression,
 		} => View::Destructuring {
+			try_span: None,
 			kind: *kind,
 			pattern: *pattern,
 			value: *expression,
@@ -597,7 +599,19 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 				Some(TestModifier::Only) => TestMode::Only,
 			},
 		},
-		Node::Try { right } => View::Try(*right),
+		Node::Try { right } => match node(tree, *right) {
+			Node::Destructuring {
+				kind,
+				pattern,
+				expression,
+			} => View::Destructuring {
+				try_span: Some(span(tree, index)),
+				kind: *kind,
+				pattern: *pattern,
+				value: *expression,
+			},
+			_ => View::Try(*right),
+		},
 		Node::Catch {
 			expression,
 			error_name,

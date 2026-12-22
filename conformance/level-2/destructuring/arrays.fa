@@ -1,0 +1,35 @@
+let numbers = [2, 4, 6]
+mutable [head, ...tail] = numbers
+head += 1
+tail[0] = 9
+console.log(head, tail, numbers)
+-- prints: 3 [9, 6] [2, 4, 6]
+let [first, second] = numbers
+console.log(first, second)
+-- prints: 2 4
+
+function firstTwo = (values: Array<Integer>): Tuple<Integer, Integer> throws IndexError => {
+	try let [one, two] = values
+	(one, two)
+}
+console.log(firstTwo([4, 5, 6]) catch _error => (0, 0), firstTwo([4]) catch _error => (0, 0))
+-- prints: (4, 5) (0, 0)
+
+function sample = (pairs: Array<Tuple<String, Integer>>) => {
+	if pairs.length >= 2 {
+		let [(key, value), other, ...rest] = pairs
+		console.log(key, value, other, rest)
+	}
+}
+sample([("a", 1), ("b", 2)])
+-- prints: a 1 ("b", 2) []
+
+function select = (data: { items: Array<Integer> }): Integer throws IndexError => {
+	try mutable { items [item] } = data
+	item += 1
+	item
+}
+console.log(select({ items = [9] }) catch _error => 0)
+console.log(select({ items = [] }) catch _error => 0)
+-- prints: 10
+-- prints: 0

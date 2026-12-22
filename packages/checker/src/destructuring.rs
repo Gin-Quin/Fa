@@ -7,6 +7,9 @@ use fa_parser::{Name, SourceSpan};
 use crate::check::Checker;
 use crate::checked::{ExpressionKind, Field, ObjectId, ObjectPart, Statement, Type};
 use crate::codes;
+use crate::facts::Proof;
+use crate::indices::Bounds;
+use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind};
 use crate::statements::initialize;
 use crate::syntax::{self, BindingPattern, later};
@@ -17,6 +20,7 @@ pub struct Bindings {
 	pub effects: Effects,
 	kind: LocalKind,
 	names: Vec<Name>,
+	has_array: bool,
 }
 
 impl Bindings {
@@ -25,6 +29,7 @@ impl Bindings {
 			statements: Vec::new(),
 			effects: Effects::NONE,
 			names: Vec::new(),
+			has_array: false,
 			kind,
 		}
 	}
@@ -44,6 +49,7 @@ impl<'tree> Checker<'tree> {
 		kind: DeclarationKind,
 		pattern: usize,
 		source: usize,
+		try_span: Option<SourceSpan>,
 	) -> Option<Bindings> {
 		let kind = match kind {
 			DeclarationKind::Let => LocalKind::Let,
@@ -54,12 +60,22 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 		};
-		let value = self.tail(body, source, Wants::Value);
-		let result = value.and_then(|value| {
+		let check = |checker: &mut Self, body: &mut Body<'tree>| {
+			let value = checker.value(body, source, Wants::Value)?;
 			let mut bindings = Bindings::new(kind);
-			self.bind_pattern(body, &mut bindings, pattern, value)?;
+			checker.bind_pattern(body, &mut bindings, pattern, value)?;
+			if let Some(span) = try_span
+				&& !bindings.has_array
+			{
+				checker.misplaced_declaration_try(span);
+				return None;
+			}
 			Some(bindings)
-		});
+		};
+		let result = match try_span {
+			Some(span) => self.propagating(body, span, check),
+			None => check(self, body),
+		};
 		if result.is_none() {
 			self.recover_pattern(body, pattern);
 		}
@@ -176,9 +192,30 @@ impl<'tree> Checker<'tree> {
 				}
 				"an object"
 			}
-			BindingPattern::Array(..) => {
-				self.later(later("an array pattern", 2), span);
-				return None;
+			BindingPattern::Array(items, rest) => {
+				if let Type::Array(id) = actual
+					&& !id.is_bytes()
+				{
+					bindings.has_array = true;
+					self.check_pattern_length(body, bindings, &value, items.len())?;
+					let item_type = self.types.item_type(id);
+					for (position, &item) in items.iter().enumerate() {
+						let span = self.span(item);
+						let index = Value::integer(
+							(position as i128).into(),
+							Type::Integer(self.integer()),
+							span,
+						);
+						let part = Value::array_read(value.clone(), None, index, item_type, span);
+						self.bind_pattern(body, bindings, item, part)?;
+					}
+					if let Some(rest) = rest {
+						let tail = self.array_rest(value, items.len(), item_type, self.span(rest));
+						self.bind_pattern(body, bindings, rest, tail)?;
+					}
+					return Some(());
+				}
+				"an array"
 			}
 			_ => "an object, tuple or array",
 		};
@@ -199,6 +236,61 @@ impl<'tree> Checker<'tree> {
 			);
 		}
 		None
+	}
+
+	pub fn misplaced_declaration_try(&mut self, span: SourceSpan) {
+		self.error(
+			codes::TRY_ON_STORE,
+			"Only an array pattern can fail. Put `try` before the initializer if it can fail",
+			span,
+		);
+	}
+
+	/// If the last required position exists, all earlier ones and the slice
+	/// starting just after it exist. Check before running any nested defaults.
+	fn check_pattern_length(
+		&mut self,
+		body: &mut Body<'tree>,
+		bindings: &mut Bindings,
+		array: &Value,
+		count: usize,
+	) -> Option<()> {
+		let Some(last) = count.checked_sub(1) else {
+			return Some(());
+		};
+		let span = array.span();
+		let integer = Type::Integer(self.integer());
+		let index = Value::integer((last as i128).into(), integer, span);
+		let bounds = Bounds::new(body, array.side(), index.side(), false);
+		match bounds.proof() {
+			Proof::Always => return Some(()),
+			Proof::Unknown if body.cover.is_none() => {
+				self.error(codes::UNHANDLED_ERROR, format!("This pattern needs at least {count} items. Test the length first or prefix the declaration with `try` to propagate `IndexError`"), span);
+				return None;
+			}
+			_ => {}
+		}
+		let length = self.length(array.clone(), span);
+		let check = self.checked_position(body, length, index, bounds, "array pattern")?;
+		bindings.push(check.into_statement());
+		Some(())
+	}
+
+	fn array_rest(&mut self, source: Value, count: usize, item: Type, span: SourceSpan) -> Value {
+		let length = self.length(source.clone(), span);
+		let count = count as i128;
+		let known = length.side().interval.plus(-count);
+		let interval = Interval {
+			minimum: known.minimum.max(0.into()),
+			..known
+		};
+		let start = Value::integer(count.into(), Type::Integer(self.integer()), span);
+		let kind = ExpressionKind::Slice(Box::new([
+			source.expression,
+			start.expression,
+			length.expression,
+		]));
+		Value::new(kind, self.types.array(item), span).with(Some(interval), Effects::NONE)
 	}
 
 	fn bind_field(

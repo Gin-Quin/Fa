@@ -1,0 +1,14 @@
+let [a, b] = (1, 2) -- error: E-DST-2
+let [c, d] = [1] -- error: CL060
+try let { field } = { field = 1 } -- error: E-DECL-15
+try let (x, y) = (2, 3) -- error: E-DECL-15
+try let [first] = [4, 5] -- warning: W-ERR-1
+function unchecked = (values: Array<Integer>) => {
+	let [item, ...rest] = values -- error: E-ERR-3
+	console.log(item, rest)
+}
+function undeclared = (values: Array<Integer>) => {
+	try let [value] = values -- error: E-ERR-4
+	console.log(value)
+}
+try let invalid = 1 -- error: E-DECL-15

@@ -249,12 +249,13 @@ fn run<'tree>(
 		return dead_code(body, |body| statement(checker, body, index));
 	}
 	if let View::Destructuring {
+		try_span,
 		kind,
 		pattern,
 		value,
 	} = syntax::view(checker.tree, index)
 	{
-		let Some(bindings) = checker.destructuring(body, kind, pattern, value) else {
+		let Some(bindings) = checker.destructuring(body, kind, pattern, value, try_span) else {
 			return false;
 		};
 		block.block.statements.extend(bindings.statements);
@@ -308,11 +309,12 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 	let span = checker.span(index);
 	match syntax::view(checker.tree, index) {
 		View::Destructuring {
+			try_span,
 			kind,
 			pattern,
 			value,
 		} => {
-			let bindings = checker.destructuring(body, kind, pattern, value)?;
+			let bindings = checker.destructuring(body, kind, pattern, value, try_span)?;
 			Some((statement_block(bindings.statements, span), bindings.effects))
 		}
 		View::Declaration {
@@ -337,6 +339,13 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 		View::Continue => continue_statement(checker, body, span),
 		View::Return(value) => return_statement(checker, body, span, value),
 		View::Assert(condition) => assertion(checker, body, span, condition),
+		View::Try(covered)
+			if let View::Declaration { kind, name, .. } = syntax::view(checker.tree, covered) =>
+		{
+			checker.misplaced_declaration_try(span);
+			let _ = checker.declare(body, name, kind, None);
+			None
+		}
 		View::Try(covered)
 			if let View::Assignment {
 				target,

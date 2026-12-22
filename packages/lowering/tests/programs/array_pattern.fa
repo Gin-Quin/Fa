@@ -1,0 +1,6 @@
+function split = (items: Array<Integer>): Array<Integer> throws IndexError => {
+	try let [first, second, ...rest] = items
+	console.log(first, second)
+	rest
+}
+console.log(try split([1, 2, 3]))

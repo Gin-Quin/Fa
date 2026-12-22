@@ -310,19 +310,20 @@ impl<'tree> Checker<'tree> {
 		name: &str,
 		span: SourceSpan,
 	) -> Option<Value> {
+		let item = self.types.collection_item(first.value_type())?;
+		let result = self.types.table(item, TableKind::Set);
 		if name == "union" {
-			return self.fold_collection(body, second, first, |_, _, _, result, item, _| {
-				let insert = table_put(result, item, span);
-				Some(Block {
-					statements: vec![Statement::Expression(insert.expression)],
-					result: None,
-				})
-			});
+			let initial = if first.value_type() == result {
+				first
+			} else {
+				self.collect_items(body, first, result)?
+			};
+			return self.append_items(body, second, initial);
 		}
 		let initial = if name == "isSubsetOf" {
 			Value::boolean(true, span)
 		} else {
-			Value::new(ExpressionKind::Array(Vec::new()), first.value_type(), span)
+			Value::new(ExpressionKind::Array(Vec::new()), result, span)
 		};
 		self.fold_collection(
 			body,

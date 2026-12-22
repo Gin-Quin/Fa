@@ -384,6 +384,11 @@ impl<'tree> Checker<'tree> {
 							span,
 						);
 					}
+					(Type::Table(id), "values") if !id.is_map() => {
+						self.argument_count("values", span, arguments, std::iter::empty())?;
+						let array = self.types.array(self.types.table_item(id));
+						return self.collect_items(body, value.as_ref().clone(), array);
+					}
 					(Type::Table(id), name @ ("keys" | "values")) if id.is_map() => {
 						self.argument_count(name, span, arguments, std::iter::empty())?;
 						return self.map_column(body, value.as_ref().clone(), id, name, span);

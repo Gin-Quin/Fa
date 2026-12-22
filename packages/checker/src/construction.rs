@@ -290,7 +290,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// An explicit conversion copies and checks each item in the new storage.
-	fn collect_items(
+	pub(crate) fn collect_items(
 		&mut self,
 		body: &mut Body<'tree>,
 		source: Value,

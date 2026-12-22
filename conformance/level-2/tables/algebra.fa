@@ -17,3 +17,14 @@ for score in scores.values() {
 	total += score
 }
 console.log(total) -- prints: 9
+let growing: GrowingSet<Integer> = [2, 4]
+let more: GrowingSet<Integer> = [4, 6]
+let all: Set<Integer> = growing.union(more)
+let both: Set<Integer> = growing.intersection(more)
+let leftOnly: Set<Integer> = growing.difference(more)
+console.log(all.size, both.sum(), leftOnly.sum(), growing.size) -- prints: 3 4 2 2
+mutable valueTotal = 0
+for number in growing.values() {
+	valueTotal += number
+}
+console.log(valueTotal) -- prints: 6

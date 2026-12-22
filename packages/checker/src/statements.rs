@@ -1558,7 +1558,13 @@ fn return_statement<'tree>(
 	body.facts.never_reached();
 	let leaves = Effects::effect(false, false);
 	match (body.return_rule, checked) {
-		(ReturnRule::TopLevel | ReturnRule::FieldDefault | ReturnRule::Constant, _) => {
+		(
+			ReturnRule::TopLevel
+			| ReturnRule::Initializer
+			| ReturnRule::FieldDefault
+			| ReturnRule::Constant,
+			_,
+		) => {
 			checker.error(
 				codes::RETURN_OUTSIDE_FUNCTION,
 				"`return` is only valid in a function: the top level gives no result",

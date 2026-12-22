@@ -1,7 +1,7 @@
 //! Module initializers are ordinary checked functions. Check them in their own
 //! scope and decide once per entry point which ones to call, and in what order.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use fa_parser::Name;
 
@@ -26,6 +26,8 @@ pub struct Globals {
 	/// Every name of a pattern shares one initializer for the source and defaults.
 	pub(super) patterns: HashMap<usize, Vec<Name>>,
 	pattern_sources: Vec<(FunctionId, Name)>,
+	/// Empty patterns have no name that could demand their initializer.
+	pub(super) empty_patterns: BTreeMap<usize, usize>,
 	reading: Vec<(Name, Option<usize>)>,
 }
 
@@ -110,6 +112,9 @@ impl<'tree> Checker<'tree> {
 				}
 			}
 		}
+		for (index, scope) in self.globals.empty_patterns.clone() {
+			self.in_scope(scope, |checker| checker.read_initializers(index, &[]));
+		}
 		for name in self.globals.names.clone() {
 			if self.globals.values[&name].required {
 				self.initializer(name);
@@ -119,6 +124,9 @@ impl<'tree> Checker<'tree> {
 
 	/// A declaration already checked as an initializer is available at entry.
 	pub fn bind_module(&mut self, body: &mut Body<'tree>, index: usize) -> bool {
+		if self.globals.empty_patterns.contains_key(&index) {
+			return true;
+		}
 		if let Some(names) = self.globals.patterns.get(&index) {
 			let mut bound = false;
 			for name in names.clone() {
@@ -221,9 +229,12 @@ impl<'tree> Checker<'tree> {
 			try_span,
 		} = syntax::view(self.tree, index)
 		{
-			let mut body = Body::new(ReturnRule::FieldDefault);
+			let mut body = Body::new(ReturnRule::Initializer);
 			let bindings = self.destructuring(&mut body, kind, pattern, value, try_span)?;
 			self.check_initializer_errors(&body, value)?;
+			if names.is_empty() {
+				return Some(vec![]);
+			}
 			self.pattern_initializers(body, bindings, names, self.span(value))
 		} else {
 			Some(vec![self.check_initializer(index)?])
@@ -288,7 +299,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		};
-		let mut body = Body::new(ReturnRule::FieldDefault);
+		let mut body = Body::new(ReturnRule::Initializer);
 		let written = type_expression.map(|i| self.written_type(i, false));
 		let wants = written.flatten().map_or(Wants::Value, Wants::Type);
 		let result = self.tail(&mut body, value, wants)?;

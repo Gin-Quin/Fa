@@ -64,7 +64,9 @@ impl<'tree> LocalState<'tree> {
 pub enum ReturnRule {
 	/// The top level, which has no `return`.
 	TopLevel,
-	/// A field default has no enclosing function or module values.
+	/// A module initializer can refer to other declarations in any order.
+	Initializer,
+	/// A field default has no enclosing function.
 	FieldDefault,
 	/// An exact generic argument, including all its fields and elements.
 	Constant,

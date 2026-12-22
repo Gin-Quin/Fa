@@ -1,3 +1,8 @@
 function load = (): Array<Integer> => [1]
 try let [item] = load() -- error: MOD008
 export = item
+let {} = missing -- error: E-DECL-1
+let [] = 2 -- error: E-DST-2
+namespace Nested = {
+	let () = "text" -- error: E-DST-2
+}

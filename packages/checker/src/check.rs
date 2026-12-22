@@ -454,6 +454,8 @@ impl<'tree> Checker<'tree> {
 			None => {
 				let advice = if !body.pending_parameters.is_empty() {
 					"a default can read only parameters declared before it"
+				} else if body.return_rule == ReturnRule::Initializer {
+					"declare it in this scope or qualify it with its module"
 				} else if body.return_rule == ReturnRule::FieldDefault {
 					"a default value reads no local and no other field"
 				} else {

@@ -324,7 +324,13 @@ impl<'tree> Checker<'tree> {
 						self.bind_declaration(name);
 						self.globals.register(name, index, kind, module);
 					}
-					self.globals.patterns.insert(index, names);
+					if names.is_empty() && module {
+						self.globals
+							.empty_patterns
+							.insert(index, self.modules.current);
+					} else {
+						self.globals.patterns.insert(index, names);
+					}
 					continue;
 				}
 				View::Function { name, .. }

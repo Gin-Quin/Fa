@@ -7,3 +7,5 @@ export namespace = {
 	let { who as name, index as code } = source()
 	function read = () => "{name}{code}"
 }
+-- The pattern must be checked, but no name can demand a second call.
+let {} = source()

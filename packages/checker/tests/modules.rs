@@ -180,3 +180,25 @@ fn test_groups_can_have_private_helpers_and_both_see_the_same_outer_declaration(
 		(&"two.sum".to_string(), 2)
 	);
 }
+
+#[test]
+fn empty_patterns_are_checked_in_their_scope_without_becoming_statements() {
+	let path = "application/main.fa";
+	let checked = package(
+		&[(
+			path,
+			"let {} = source()\nfunction source = () => ({ n = 1 })\nexport function = () => 0",
+		)],
+		path,
+	);
+	assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+	let entry = checked.program.unwrap().entry;
+	assert!(entry.modules.is_empty() && entry.block.statements.is_empty());
+
+	let checked = package(
+		&[(path, "let {} = missing\nexport function = () => 0")],
+		path,
+	);
+	assert_eq!(errors(&checked), ["E-DECL-1"]);
+	assert!(!checked.diagnostics[0].message.contains("default"));
+}

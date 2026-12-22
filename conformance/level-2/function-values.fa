@@ -1,0 +1,24 @@
+type Operation = (value: Integer) => Integer
+
+function twice = (apply: Operation, value: Integer) => apply(apply(value))
+function choose = (doubleIt: Boolean): Operation => if doubleIt { double } else { addOne }
+function double = (x: Integer) => x * 2
+function addOne = (x: Integer = 0) => x + 1
+
+let saved = double
+let chosen: Operation = choose(false)
+console.log(saved(3), chosen(4), twice(choose(true), 2), choose(false)(8))
+-- prints: 6 5 8 9
+
+type Commands = { run: Operation }
+let commands = Commands { run = saved }
+let list: Array<Operation> = [double, addOne]
+console.log(commands.run(10), list[1](6), commands, list)
+-- prints: 20 7 { run = <function> } [<function>, <function>]
+
+mutable current = addOne
+console.log(current(do {
+	current = double
+	5
+}), current(5))
+-- prints: 6 10

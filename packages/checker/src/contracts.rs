@@ -14,6 +14,13 @@ use crate::scopes::{Body, OffsetRule};
 use crate::syntax;
 use crate::values::{ConditionOf, Value};
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contract {
+	pub preconditions: Vec<Clause>,
+	pub guarantees: Vec<Clause>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Clause {
 	condition: Condition,
 	span: SourceSpan,

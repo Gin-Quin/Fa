@@ -1,0 +1,16 @@
+type Failure = Errors { Bad }
+function plus = (x: Integer?): Integer => (x ?? 0) + 1
+function maybe = (callback: (Integer) => Integer? throws Failure): Integer => (callback(3) catch _ => none) ?? -1
+function log = (n: Integer): Integer => {
+	console.log(n)
+	n
+}
+let action: (Integer) => Void = log
+action(7)
+-- prints: 7
+console.log(maybe(plus))
+-- prints: 4
+function valid = (n: Integer): Integer where n >= 0 ensures result >= n => n
+let natural: (Integer<min = 0>) => Integer = valid
+console.log(natural(8))
+-- prints: 8

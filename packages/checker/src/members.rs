@@ -146,6 +146,7 @@ impl<'tree> Checker<'tree> {
 			if !value.effects.completes {
 				return Some(value.at(span));
 			}
+			self.printable(&value)?;
 			if value.value_type() == Type::Void {
 				self.error(
 					codes::INTERPOLATE_VOID,
@@ -187,6 +188,15 @@ impl<'tree> Checker<'tree> {
 					return Some(value.as_ref().clone().at(span));
 				}
 				match (value.value_type(), self.text(*name)) {
+					(Type::Object(id), field)
+						if let Some((position, _)) =
+							crate::checked::Field::find(self.types.fields(id), field) =>
+					{
+						let field_span = SourceSpan::new(value.span().start, name.span().end);
+						let function =
+							self.field_at(value.as_ref().clone(), id, position, field_span);
+						return self.indirect_call(body, function, arguments, span);
+					}
 					(number, "clamp")
 						if number.is_float() || matches!(number, Type::Integer(_)) =>
 					{
@@ -351,6 +361,12 @@ impl<'tree> Checker<'tree> {
 			// The arguments are checked for their own errors, even when the method is refused.
 			self.arguments(body, arguments, &[], None);
 			match (receiver?, member) {
+				(Some(Receiver::Value(value)), _)
+					if matches!(value.value_type(), Type::Object(_)) =>
+				{
+					self.later(later("a method", 2), span);
+					None
+				}
 				(Some(receiver), View::Name(name)) => {
 					self.builtin_member(receiver, name, Some(arguments), span)
 				}
@@ -363,7 +379,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The receiver of a method: the name of a number type, or a value. `Some(None)` for a value
-	/// whose methods come with level 2, an object or a member of an enumeration.
+	/// whose methods come with level 2, a member of an enumeration.
 	fn receiver(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -379,10 +395,7 @@ impl<'tree> Checker<'tree> {
 		let value = self.access(body, operands, SourceSpan::new(span.start, end))?;
 		let value = self.present(value, ".")?;
 		let value = self.object_data(value);
-		let has_own_methods = matches!(
-			value.value_type(),
-			Type::Object(_) | Type::Enumeration(_) | Type::Tagged(_)
-		);
+		let has_own_methods = matches!(value.value_type(), Type::Enumeration(_) | Type::Tagged(_));
 		Some((!has_own_methods).then_some(Receiver::Value(Box::new(value))))
 	}
 

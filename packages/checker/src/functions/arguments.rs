@@ -4,7 +4,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::{Checker, checked_body};
-use crate::checked::{Callee, ExpressionKind, Function, FunctionId, LocalId, Statement, Type};
+use crate::checked::{Callee, ExpressionKind, FunctionId, LocalId, Statement, Type};
 use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
@@ -55,14 +55,13 @@ impl<'tree> Checker<'tree> {
 			Type::Never
 		};
 		let side = Interval::of_type(result).map(|_| value.saved(self, &mut body.facts, result));
-		let function = FunctionId((self.functions.len() + self.defaults.len()) as u32);
-		self.defaults.push(Function {
-			span: self.span(index),
-			name: format!("%default{}", self.defaults.len()),
+		let function = self.generated_function(
+			"default",
+			self.span(index),
 			parameter_count,
 			result,
-			body: checked_body(body, value.into_block().block)?,
-		});
+			checked_body(body, value.into_block().block)?,
+		);
 		Some(DefaultArgument {
 			function,
 			result: side,

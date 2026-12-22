@@ -68,7 +68,10 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		} if builtin.changes_array() => {
 			depends_on(&arguments[0], &local) || arguments.iter().any(changes)
 		}
-		Call { arguments, .. } | Array(arguments) => arguments.iter().any(changes),
+		IndirectCall { callee, arguments } => changes(callee) || arguments.iter().any(changes),
+		Closure(_, arguments) | Call { arguments, .. } | Array(arguments) => {
+			arguments.iter().any(changes)
+		}
 		Template(parts) => parts
 			.iter()
 			.any(|part| matches!(part, TemplatePart::Expression(value) if changes(value))),

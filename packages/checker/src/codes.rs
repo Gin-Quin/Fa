@@ -321,3 +321,7 @@ pub const INVALID_FLAG: &str = "TY090";
 pub const TOO_MANY_FLAGS: &str = "TY091";
 /// Unknown flag or group in a field set.
 pub const UNKNOWN_FLAG: &str = "TY092";
+
+/// Only a declaration gives names and defaults to arguments.
+pub const NAMED_INDIRECT_ARGUMENT: &str = "FN027";
+pub const FUNCTION_TYPE_DEFAULT: &str = "FN030";

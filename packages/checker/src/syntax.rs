@@ -784,6 +784,13 @@ fn declared_name(node: &Node) -> Option<Name> {
 	}
 }
 
+pub fn is_arrow(tree: &TypedSyntaxTree, index: usize) -> bool {
+	matches!(
+		node(tree, ungrouped(tree, index)),
+		Node::ArrowFunction { .. }
+	)
+}
+
 /// A function declaration with its clauses, each kind in source order.
 pub struct Signature<'tree> {
 	pub parameters: &'tree [usize],
@@ -803,6 +810,7 @@ pub fn signature(
 ) -> Result<Signature<'_>, (Later, SourceSpan)> {
 	let refuse = |construct, level| Err((later(construct, level), span(tree, index)));
 	let expression = match node(tree, ungrouped(tree, index)) {
+		Node::ArrowFunction { .. } => &index,
 		Node::Function { is_async: true, .. } | Node::ExportFunction { is_async: true, .. } => {
 			return refuse("an `async` function", 5);
 		}
@@ -838,6 +846,17 @@ pub fn signature(
 			clauses.push((span(tree, clause), *condition));
 		}
 	}
+	let (result_type, errors) = if signature.is_type {
+		match node(tree, *body) {
+			Node::Throws { signature, errors } => (Some(*signature), Some(*errors)),
+			Node::Effect { .. } | Node::Requires { .. } => {
+				return refuse("a function type with effects", 3);
+			}
+			_ => (Some(*body), None),
+		}
+	} else {
+		(signature.return_type_expression, signature.errors)
+	};
 	if signature.is_async {
 		refuse("an `async` function", 5)
 	} else if !signature.generics.is_empty() {
@@ -851,8 +870,8 @@ pub fn signature(
 			parameters: &signature.parameters,
 			preconditions,
 			postconditions,
-			result_type: signature.return_type_expression,
-			errors: signature.errors,
+			result_type,
+			errors,
 			body: *body,
 		})
 	}

@@ -36,7 +36,7 @@ pub struct Program {
 	pub target: Target,
 	/// The definitions of compound and nominal types.
 	pub types: Types,
-	/// Functions in source order, followed by argument defaults.
+	/// Functions in source order, followed by generated functions.
 	pub functions: Vec<Function>,
 	/// The top-level statements, in the order of the source.
 	pub entry: Body,
@@ -126,6 +126,7 @@ pub enum Type {
 	Object(ObjectId),
 	Array(ArrayId),
 	Table(TableId),
+	Function(FunctionTypeId),
 	Tagged(TaggedId),
 	/// The type of an expression that gives no value.
 	Void,
@@ -366,6 +367,18 @@ impl Field {
 	}
 }
 
+/// Index of a function signature, including the obligations visible at a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FunctionTypeId(pub u32);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FunctionType {
+	pub parameters: Vec<Type>,
+	pub result: Type,
+	pub errors: Type,
+	pub(crate) contract: crate::contracts::Contract,
+}
+
 /// One entry per enumeration, literal, named union member, union, array or object type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Types {
@@ -378,6 +391,7 @@ pub struct Types {
 	unions: Vec<Vec<Type>>,
 	objects: Vec<Vec<Field>>,
 	arrays: Vec<Type>,
+	functions: Vec<FunctionType>,
 }
 
 /// Only a join can use structural acceptance to combine distinct records.
@@ -395,12 +409,21 @@ pub(crate) enum Kind {
 	String,
 	Bytes,
 	Tuple,
+	Function,
 	Object,
 	Tagged(TaggedId),
 	None,
 }
 
 impl Types {
+	pub fn function(&self, id: FunctionTypeId) -> &FunctionType {
+		&self.functions[id.0 as usize]
+	}
+
+	pub(crate) fn function_type(&mut self, signature: FunctionType) -> Type {
+		Type::Function(FunctionTypeId(position_of(&mut self.functions, signature)))
+	}
+
 	pub(crate) fn kind(&self, value_type: Type) -> Option<Kind> {
 		Some(match value_type {
 			Type::Integer(_)
@@ -414,6 +437,7 @@ impl Types {
 			Type::String | Type::Literal(_) => Kind::String,
 			Type::Array(id) if id.is_bytes() => Kind::Bytes,
 			Type::Array(_) | Type::Table(_) => Kind::Tuple,
+			Type::Function(_) => Kind::Function,
 			Type::Object(id) if self.is_tuple(id) => Kind::Tuple,
 			Type::Object(_) => Kind::Object,
 			Type::Tagged(id) => Kind::Tagged(id),
@@ -1390,6 +1414,11 @@ pub enum ExpressionKind {
 	Fallback {
 		left: Box<Expression>,
 		right: Box<Expression>,
+	},
+	Closure(FunctionId, Vec<Expression>),
+	IndirectCall {
+		callee: Box<Expression>,
+		arguments: Vec<Expression>,
 	},
 	Call {
 		callee: Callee,

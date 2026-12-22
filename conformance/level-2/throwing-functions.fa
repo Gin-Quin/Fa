@@ -1,0 +1,7 @@
+type Failure = Errors { Bad }
+type TaskResult = (Integer) => Integer throws Failure
+function load = (n: Integer): Integer throws Failure => if n == 0 { throw Failure.Bad } else { n }
+function run = (action: TaskResult, n: Integer) => action(n) catch _ => -1
+let operation = load
+console.log(run(operation, 0), run(load, 35))
+-- prints: -1 35

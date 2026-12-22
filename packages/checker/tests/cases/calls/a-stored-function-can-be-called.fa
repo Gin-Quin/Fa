@@ -1,0 +1,4 @@
+function answer = () => 42
+let stored = answer
+console.log(answer()(1)) -- error: FN064
+let printer = console.log -- error: E-LEVEL-1

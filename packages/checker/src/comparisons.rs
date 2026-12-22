@@ -134,6 +134,12 @@ impl<'tree> Checker<'tree> {
 	/// One type must accept the other. Integers of any ranges and
 	/// members of the same enumeration also compare.
 	pub fn comparable(&self, first: Type, second: Type) -> bool {
+		if first != Type::None
+			&& second != Type::None
+			&& (self.contains_function(first) || self.contains_function(second))
+		{
+			return false;
+		}
 		let numbers: fn(Type, Type) -> bool = |first, second| {
 			matches!(
 				(first, second),

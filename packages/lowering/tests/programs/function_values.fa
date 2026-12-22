@@ -1,0 +1,5 @@
+type Checked = (n: Integer) => Integer where n >= 0 ensures result >= n
+function identity = (value: Integer): Integer ensures result == value => value
+function run = (check: Checked): Integer<min = 2> => check(2)
+let saved: Checked = identity
+console.log(run(saved))

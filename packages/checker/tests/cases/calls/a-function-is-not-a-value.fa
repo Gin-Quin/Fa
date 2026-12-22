@@ -1,4 +1,0 @@
-function answer = () => 42
-let stored = answer -- error: E-LEVEL-1
-console.log(answer()(1)) -- error: E-LEVEL-1
-let printer = console.log -- error: E-LEVEL-1

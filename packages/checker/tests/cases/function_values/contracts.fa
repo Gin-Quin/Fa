@@ -1,0 +1,10 @@
+function increment = (n: Integer): Integer where n >= 0 ensures result >= n => n
+let saved = increment
+console.log(saved(-1)) -- error: E-CONTRACT-1
+let bad: (Integer) => Integer = increment -- error: E-CONTRACT-1
+let weakened: (v: Integer) => Integer where v >= 1 = increment
+console.log(weakened(0)) -- error: E-CONTRACT-1
+let strengthened: (v: Integer) => Integer where v > 1 ensures result > v = increment -- error: E-CONTRACT-3
+function natural = (n: Integer): Integer ensures result >= 0 => if n < 0 { 0 } else { n }
+function useNatural = (f: ((x: Integer) => Integer ensures result >= 0), n: Integer): Integer<min = 0> => f(n)
+console.log(useNatural(natural, -1))

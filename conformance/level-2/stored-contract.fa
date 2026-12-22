@@ -1,0 +1,17 @@
+type Reader = (items: Array<Integer>, i: Integer) => Integer
+	where i >= 0
+	where i < items.length
+
+function at = (data: Array<Integer>, index: Integer): Integer
+	where index >= 0
+	where index < data.length
+=> data[index]
+
+function forward = (reader: Reader, values: Array<Integer>): Integer
+	where values.length > 0
+=> reader(values, 0)
+
+let read: Reader = at
+let data = [13, 17]
+console.log(forward(read, data), read(data, 1))
+-- prints: 13 17

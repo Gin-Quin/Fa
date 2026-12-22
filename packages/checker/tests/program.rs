@@ -629,9 +629,12 @@ function get = (values: Array<Integer>, index: Integer): Integer? => {
 }
 
 #[test]
-fn clauses_on_function_types_wait_for_function_values() {
-	let (_, message) = pointed_text("type Positive = (n: Integer) => Integer where n > 0\n");
-	assert!(message.contains("level 2"), "{message}");
+fn clauses_on_function_types_apply_at_the_indirect_call() {
+	let (text, message) = pointed_text(
+		"type Positive = (n: Integer) => Integer where n > 0\nfunction useIt = (f: Positive) => f(0)\n",
+	);
+	assert_eq!(text, "f(0)");
+	assert!(message.contains("where n > 0"), "{message}");
 }
 
 #[test]

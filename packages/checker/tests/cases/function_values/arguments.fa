@@ -1,0 +1,12 @@
+function answer = (n: Integer = 42) => n
+let saved = answer
+console.log(saved()) -- error: FN024
+console.log(saved(n = 5)) -- error: FN027
+console.log(saved(true)) -- error: E-TYPE-1
+console.log(saved(1, 2)) -- error: FN025
+type Wrong = (n: Integer = 1) => Integer -- error: FN030
+let wrong: (String) => Integer = answer -- error: E-TYPE-1
+let tooMany: (Integer, Integer) => Integer = answer -- error: E-TYPE-1
+console.log(saved) -- error: E-STR-12
+console.log("{answer}") -- error: E-STR-12
+console.log(saved == saved) -- error: E-CMP-1

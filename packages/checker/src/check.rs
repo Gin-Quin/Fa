@@ -28,7 +28,7 @@ pub struct Checker<'tree> {
 	pub declared_types: Vec<DeclaredType>,
 	pub diagnostics: Vec<Diagnostic>,
 	pub functions: Vec<FunctionEntry<'tree>>,
-	/// Internal functions that evaluate omitted arguments, after the source functions.
+	/// Generated functions for omitted arguments, closures and adapters.
 	pub defaults: Vec<crate::checked::Function>,
 	/// The names of the values declared at the top level, which a function can't read yet.
 	pub top_level_values: Vec<Name>,
@@ -388,6 +388,9 @@ impl<'tree> Checker<'tree> {
 	/// function: elsewhere `Never` is refused with its level.
 	pub fn written_type(&mut self, index: usize, is_result: bool) -> Option<Type> {
 		let span = self.span(index);
+		if syntax::is_arrow(self.tree, index) {
+			return self.nested(span, 1, |checker| checker.function_type(index));
+		}
 		if let Some((name, arguments)) = syntax::generic_type(self.tree, index) {
 			let name = self.text(name);
 			if let Some(base) = integer_base(name) {

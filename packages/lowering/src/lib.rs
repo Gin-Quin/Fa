@@ -270,6 +270,21 @@ impl Builder<'_> {
 					fa_ir::Type::Set(item)
 				}
 			}
+			Type::Function(id) => {
+				let signature = self.context.types.function(id);
+				fa_ir::Type::Function(Box::new(fa_ir::FunctionType {
+					parameters: signature
+						.parameters
+						.iter()
+						.map(|&parameter| self.value_type(parameter))
+						.collect(),
+					result: self.value_type(signature.result),
+					errors: signature
+						.errors
+						.has_values()
+						.then(|| self.value_type(signature.errors)),
+				}))
+			}
 			Type::Array(id) if id.is_bytes() => fa_ir::Type::Bytes,
 			Type::Array(id) => {
 				let item = match self.context.types.item_type(id) {
@@ -688,6 +703,10 @@ impl Builder<'_> {
 			return Some(self.operand(expression));
 		}
 		match &expression.kind {
+			ExpressionKind::IndirectCall { callee, arguments } => {
+				let call = self.indirect_call(callee, arguments);
+				self.emit(Statement::Call(call));
+			}
 			ExpressionKind::Call { callee, arguments } => {
 				let call = self.call(*callee, arguments);
 				self.emit(Statement::Call(call));
@@ -1002,6 +1021,13 @@ impl Builder<'_> {
 			Field { .. } | SharedField { .. } | Index { .. } => {
 				let place = self.place(expression);
 				return self.read(place, expression.value_type, destination);
+			}
+			Closure(id, captures) => Value::Closure(
+				FunctionId(id.0),
+				self.operands(captures, false, Option::None),
+			),
+			IndirectCall { callee, arguments } => {
+				Value::Call(self.indirect_call(callee, arguments))
 			}
 			Call { callee, arguments } => Value::Call(self.call(*callee, arguments)),
 			Template(parts) => return self.template(parts, destination),
@@ -1359,6 +1385,17 @@ impl Builder<'_> {
 		Overflow::Stop {
 			type_name: integer.name(self.context.target),
 			location: self.context.location(expression.span),
+		}
+	}
+
+	fn indirect_call(&mut self, callee: &Expression, arguments: &[Expression]) -> Call {
+		let Operand::Place(place) = self.expression(callee, Destination::Temporary) else {
+			unreachable!("a function value always has storage")
+		};
+		debug_assert!(place.path.is_empty());
+		Call {
+			callee: Callee::Indirect(place.local),
+			arguments: self.operands(arguments, false, None),
 		}
 	}
 

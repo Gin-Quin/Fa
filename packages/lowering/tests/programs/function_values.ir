@@ -1,0 +1,18 @@
+file "function_values.fa"
+entry %entry
+
+function identity(value: Int53): Int53 {
+	return value
+}
+
+function run(check: Function<(Int53): Int53>): Integer<2, 9007199254740991> {
+	local %0: Function<(Int53): Int53> = check
+	local %1: Int53 = call @%0(2)
+	return %1
+}
+
+function %entry(): Void {
+	local saved: Function<(Int53): Int53> = closure identity()
+	local %0: Integer<2, 9007199254740991> = call run(saved)
+	call console.log(%0)
+}

@@ -87,6 +87,23 @@ impl<'tree> Checker<'tree> {
 					ArrayStorage::Dynamic => format!("Array<{item}>"),
 				}
 			}
+			Type::Function(id) => {
+				let signature = self.types.function(id);
+				let parameters = signature
+					.parameters
+					.iter()
+					.map(|&ty| self.type_name(ty))
+					.collect::<Vec<_>>()
+					.join(", ");
+				let errors = match signature.errors {
+					Type::Never => String::new(),
+					errors => format!(" throws {}", self.type_name(errors)),
+				};
+				format!(
+					"({parameters}) => {}{errors}",
+					self.type_name(signature.result)
+				)
+			}
 			Type::Void => "Void".to_string(),
 			Type::Never => "Never".to_string(),
 		}
@@ -221,6 +238,13 @@ impl<'tree> Checker<'tree> {
 				value.origin = None;
 			}
 			value = self.tagged_literal(value, expected);
+			if let Type::Function(given) = value.value_type()
+				&& let Some(Type::Function(target)) =
+					self.types.alternative(expected, Kind::Function)
+				&& given != target
+			{
+				value = self.adapt_function(value, given, target)?;
+			}
 			if self.types.alternative(expected, Kind::Object).is_some()
 				&& self
 					.types
@@ -842,6 +866,7 @@ impl<'tree> Checker<'tree> {
 
 	fn interpolated(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
 		let value = self.value(body, index, Wants::Operand)?;
+		self.printable(&value)?;
 		if value.value_type() == Type::Void {
 			self.error(
 				codes::INTERPOLATE_VOID,
@@ -861,8 +886,8 @@ impl<'tree> Checker<'tree> {
 			{
 				return self.bare_member(id, span);
 			}
-			if self.function_named(text).is_some() {
-				self.later(later("a function used as a value", 2), span);
+			if let Some(id) = self.function_named(text) {
+				return self.function_value(id, span);
 			} else if self.declared_type(text).is_some() {
 				self.later(later("a type used as a value", 2), span);
 			} else {

@@ -6,7 +6,7 @@ use fa_parser::{Name, SourceSpan};
 use crate::check::{Checker, checked_body};
 use crate::checked::{Builtin, Callee, ExpressionKind, Function, FunctionId, Type};
 use crate::codes;
-use crate::contracts::Clause;
+use crate::contracts::{Clause, Contract};
 use crate::facts::{Condition, Side};
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind, LocalState, OffsetRule, Rehearsal, ReturnRule};
@@ -15,6 +15,7 @@ use crate::syntax::{self, Parameter, View, later};
 use crate::values::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
 
 mod arguments;
+mod values;
 
 use arguments::DefaultArgument;
 
@@ -53,10 +54,7 @@ impl<'tree> FunctionEntry<'tree> {
 struct Signature<'tree> {
 	start: Body<'tree>,
 	defaults: Vec<Option<DefaultArgument>>,
-	preconditions: Vec<Clause>,
-	guarantees: Vec<Clause>,
-	/// The range of `result` when the guarantees can name it: a call makes a value for it.
-	result_range: Option<Interval>,
+	contract: Contract,
 	/// The condition of a predicate, once its body has been checked.
 	condition: Option<Condition>,
 	/// The type written after `throws`.
@@ -262,23 +260,46 @@ impl<'tree> Checker<'tree> {
 		if is_refused {
 			return None;
 		}
+		let contract = self.signature_contract(
+			&mut start,
+			result,
+			signature.preconditions,
+			signature.postconditions,
+		)?;
+		Some((
+			Signature {
+				start,
+				defaults,
+				contract,
+				condition: None,
+				errors: signature.errors,
+				body: signature.body,
+			},
+			result,
+		))
+	}
+
+	fn signature_contract(
+		&mut self,
+		start: &mut Body<'tree>,
+		result: ResultState,
+		preconditions: Vec<(SourceSpan, usize)>,
+		postconditions: Vec<(SourceSpan, usize)>,
+	) -> Option<Contract> {
 		// The value of `result` comes right after those of the parameters (section 6.7), before
 		// the value of a test that a clause remembers.
 		let result_range = match result {
-			ResultState::Known(result) if !signature.postconditions.is_empty() => {
-				Interval::of_type(result)
-			}
+			ResultState::Known(result) if !postconditions.is_empty() => Interval::of_type(result),
 			_ => None,
 		};
 		let result_value = result_range.map(|range| start.facts.new_value(range));
-		let preconditions =
-			self.clauses(&mut start, signature.preconditions, ConditionOf::Where)?;
-		let guarantees = match signature.postconditions.first() {
+		let preconditions = self.clauses(start, preconditions, ConditionOf::Where)?;
+		let guarantees = match postconditions.first() {
 			Some(&(span, _)) => {
 				let mut reading = start.clone();
 				self.declare_result(&mut reading, result, result_value, span)?;
 				let guarantees =
-					self.clauses(&mut reading, signature.postconditions, ConditionOf::Ensures)?;
+					self.clauses(&mut reading, postconditions, ConditionOf::Ensures)?;
 				// a parameter read only by a guarantee is used
 				for (parameter, read) in start.locals.iter_mut().zip(&reading.locals) {
 					parameter.is_read |= read.is_read;
@@ -287,19 +308,10 @@ impl<'tree> Checker<'tree> {
 			}
 			None => Vec::new(),
 		};
-		Some((
-			Signature {
-				start,
-				defaults,
-				preconditions,
-				guarantees,
-				result_range,
-				condition: None,
-				errors: signature.errors,
-				body: signature.body,
-			},
-			result,
-		))
+		Some(Contract {
+			preconditions,
+			guarantees,
+		})
 	}
 
 	/// Declares `result` after the parameters, for the guarantees of a function that returns a
@@ -345,7 +357,7 @@ impl<'tree> Checker<'tree> {
 		Some((
 			entry.name,
 			signature.parameters().len(),
-			&signature.guarantees,
+			&signature.contract.guarantees,
 		))
 	}
 
@@ -436,6 +448,7 @@ impl<'tree> Checker<'tree> {
 			return;
 		};
 		let (name, result, body_index) = (entry.name, entry.result, signature.body);
+		let span = entry.declaration.span();
 		let written_errors = signature.errors;
 		let mut body = signature.start.clone();
 		let parameter_count = signature.parameters().len();
@@ -494,7 +507,7 @@ impl<'tree> Checker<'tree> {
 		let checked = block.zip(result).and_then(|(block, result)| {
 			let body = checked_body(body, block.block)?;
 			Some(Function {
-				span: self.span(body_index),
+				span,
 				name: self.function_label(function),
 				parameter_count,
 				result,
@@ -604,6 +617,15 @@ impl<'tree> Checker<'tree> {
 		}
 		if let Some(operands) = self.method(callee) {
 			return self.method_call(body, operands, arguments, span);
+		}
+		let indirect = match syntax::view(self.tree, callee) {
+			View::Name(name) => body.lookup(self.text(name)).is_some(),
+			View::Access(_) | View::SafeAccess { .. } => false,
+			_ => true,
+		};
+		if indirect {
+			let function = self.value(body, callee, Wants::Operand)?;
+			return self.indirect_call(body, function, arguments, span);
 		}
 		let callee = self.callee(body, callee);
 		let entry = match callee {
@@ -765,6 +787,9 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let value = self.value(body, argument, wants)?;
+		if matches!(callee, Some(Callee::Builtin(_))) {
+			self.printable(&value)?;
+		}
 		if matches!(callee, Some(Callee::Builtin(_))) && value.value_type() == Type::Void {
 			self.error(
 				codes::PRINT_VOID,
@@ -782,17 +807,6 @@ impl<'tree> Checker<'tree> {
 		match syntax::view(self.tree, callee) {
 			View::Name(name) => {
 				let text = self.text(name);
-				if let Some(local) = body.lookup(text) {
-					body.mark_read(local);
-					if body.local(local)?.value_type.is_some() {
-						self.error(
-							codes::NOT_CALLABLE,
-							format!("`{text}` is a value, not a function: it can't be called"),
-							span,
-						);
-					}
-					return None;
-				}
 				if let Some(function) = self.function_named(text) {
 					let position = function.0 as usize;
 					self.read_function(position);
@@ -904,6 +918,18 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		body: &mut Body<'tree>,
 	) -> Option<()> {
+		self.infer_signature(function, span)?;
+		let name = self.functions[function.0 as usize].name;
+		// errors still inferred are on a cycle of calls, which gets `EFF020` unless they are none
+		match self.functions.get(function.0 as usize)?.errors {
+			ResultState::Known(Type::Never) | ResultState::Pending => {}
+			ResultState::Known(errors) => self.fails(body, errors, Some(name), span)?,
+			ResultState::Unread(_) | ResultState::Failed => return None,
+		}
+		Some(())
+	}
+
+	fn infer_signature(&mut self, function: FunctionId, span: SourceSpan) -> Option<()> {
 		let entry = self.functions.get(function.0 as usize)?;
 		let name = entry.name;
 		if (entry.is_inferred || entry.is_predicate || entry.infers_errors()) && !entry.is_checked {
@@ -918,12 +944,6 @@ impl<'tree> Checker<'tree> {
 				self.depth -= 1;
 			}
 			self.inferring = inferring;
-		}
-		// errors still inferred are on a cycle of calls, which gets `EFF020` unless they are none
-		match self.functions.get(function.0 as usize)?.errors {
-			ResultState::Known(Type::Never) | ResultState::Pending => {}
-			ResultState::Known(errors) => self.fails(body, errors, Some(name), span)?,
-			ResultState::Unread(_) | ResultState::Failed => return None,
 		}
 		Some(())
 	}
@@ -973,7 +993,7 @@ impl<'tree> Checker<'tree> {
 				Interval::of_type(parameter)?;
 				Some((value, parameter))
 			});
-		let mut sides: Vec<_> = inputs
+		let sides: Vec<_> = inputs
 			.clone()
 			.map(|(value, parameter)| {
 				if parameter == Type::Boolean && !is_code {
@@ -995,23 +1015,15 @@ impl<'tree> Checker<'tree> {
 				Some(CallFact::Predicate(condition))
 			});
 		}
-		let failures: Vec<_> = signature
-			.preconditions
-			.iter()
-			.filter_map(|clause| {
-				clause.failure(self.tree, facts, &sides, |i| inputs.clone().nth(i))
-			})
-			.collect();
-		if !failures.is_empty() {
-			self.report(failures, name, ConditionOf::Where, span);
-			return None;
-		}
-		let value = signature.result_range.map(|range| facts.new_value(range));
-		sides.extend(value);
-		for clause in &signature.guarantees {
-			*facts = clause.learned(facts, &sides);
-		}
-		Some(CallFact::Result(value.map(|side| facts.resolve(side))))
+		let result = match entry.result {
+			ResultState::Known(ty) => ty,
+			_ => Type::Never,
+		};
+		let outcome =
+			signature
+				.contract
+				.apply(self, body, &inputs.collect::<Vec<_>>(), sides, result);
+		self.report_call(outcome, name, span)
 	}
 }
 

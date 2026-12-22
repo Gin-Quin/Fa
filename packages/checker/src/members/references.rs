@@ -6,8 +6,8 @@ use fa_parser::SourceSpan;
 use super::{BuiltinMember, member_of};
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	ComparisonOperator, ExpressionKind, FloatFunction, FunctionType, StringOperation, TemplatePart,
-	Type,
+	ComparisonOperator, ExpressionKind, FloatFunction, FunctionType, StringOperation, StringSearch,
+	TemplatePart, Type,
 };
 use crate::contracts::Contract;
 use crate::scopes::{Body, LocalKind, ReturnRule};
@@ -19,6 +19,9 @@ pub(super) enum Method {
 	Float(FloatFunction),
 	Absolute,
 	Transform(StringOperation),
+	Search(StringSearch),
+	Item,
+	Clamp,
 	IsEmpty,
 	Encode,
 	ToString,
@@ -36,17 +39,16 @@ impl Method {
 		if let Some(BuiltinMember::Method(function)) = member_of(ty, false, name) {
 			return Some(Self::Float(function));
 		}
-		use StringOperation::*;
 		match (ty, name) {
 			(_, "toString") => Some(Self::ToString),
 			(Type::Integer(_) | Type::BigInt, "abs") => Some(Self::Absolute),
 			(Type::String, "isEmpty") => Some(Self::IsEmpty),
 			(Type::String, "toUtf8") => Some(Self::Encode),
-			(Type::String, _) => match StringOperation::named(ty, name)? {
-				op @ (UpperCase | LowerCase | Trim | TrimStart | TrimEnd | Utf8Length
-				| WellFormed | CodePoints | Characters) => Some(Self::Transform(op)),
-				_ => None,
-			},
+			(Type::String, "get" | "codeUnitAt") => Some(Self::Item),
+			(Type::String, _) => StringOperation::named(ty, name)
+				.map(Self::Transform)
+				.or_else(|| StringSearch::named(name).map(Self::Search)),
+			(ty, "clamp") if ty.is_float() || matches!(ty, Type::Integer(_)) => Some(Self::Clamp),
 			_ => None,
 		}
 	}
@@ -69,11 +71,29 @@ impl Checker<'_> {
 			Method::Round(_) => Type::Float,
 			_ => target,
 		};
+		let mut parameters = vec![parameter];
+		match method {
+			Method::Transform(operation) => {
+				parameters.extend(
+					self.string_parameters(operation, false)
+						.into_iter()
+						.map(|(_, ty)| ty),
+				);
+			}
+			Method::Search(_) => parameters.push(Type::String),
+			Method::Item => parameters.push(Type::Integer(self.integer())),
+			Method::Clamp => parameters.extend([target, target]),
+			_ => {}
+		}
 		let mut body = Body::new(ReturnRule::NotWritten);
-		let slot = body
-			.declare("", span, LocalKind::Parameter, Some(parameter))
-			.ok()?;
-		let input = self.local_value(&mut body, slot, span)?;
+		let mut inputs = Vec::new();
+		for &parameter in &parameters {
+			let slot = body
+				.declare("", span, LocalKind::Parameter, Some(parameter))
+				.ok()?;
+			inputs.push(self.local_value(&mut body, slot, span)?);
+		}
+		let input = inputs.remove(0);
 		let output = match method {
 			Method::Parse => self.propagating(&mut body, span, |checker, body| {
 				checker.parse_input(body, target, input, span)
@@ -90,7 +110,20 @@ impl Checker<'_> {
 			Method::Float(operation) => input.float_method(operation, span),
 			Method::Absolute => self.integer_absolute(&mut body, input, span)?,
 			Method::Transform(operation) => {
-				self.transform_string(&mut body, input, operation, name, &[], span)?
+				self.string_transformation(input, operation, inputs, span)
+			}
+			Method::Search(operation) => {
+				self.search_string(input, inputs.pop()?, operation, span)?
+			}
+			Method::Item if name == "get" => {
+				self.string_item(&mut body, input, inputs.pop()?, None, span)?
+			}
+			Method::Item => self.propagating(&mut body, span, |checker, body| {
+				checker.string_item(body, input, inputs.pop()?, Some(name), span)
+			})?,
+			Method::Clamp => {
+				let upper = inputs.pop()?;
+				self.clamped(&mut body, input, inputs.pop()?, upper, span)?
 			}
 			Method::Encode => self.encode_utf8(input, span),
 			Method::IsEmpty => {
@@ -107,10 +140,10 @@ impl Checker<'_> {
 		let result = output.value_type();
 		let errors = body.errors;
 		let checked = checked_body(body, output.into_block().block)?;
-		let id = self.generated_function("method", span, 1, result, checked);
+		let id = self.generated_function("method", span, parameters.len(), result, checked);
 		let ty = self.types.function_type(FunctionType {
 			prints_arguments: false,
-			parameters: vec![parameter],
+			parameters,
 			names: Vec::new(),
 			variadic: false,
 			result,

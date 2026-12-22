@@ -472,8 +472,8 @@ impl<'tree> Checker<'tree> {
 					}
 					(Type::String, name) if let Some(operation) = StringSearch::named(name) => {
 						let argument = self.single_argument(name, span, arguments, "search")?;
+						let argument = self.value(body, argument, Wants::Type(Type::String))?;
 						return self.search_string(
-							body,
 							value.as_ref().clone(),
 							argument,
 							operation,
@@ -483,6 +483,8 @@ impl<'tree> Checker<'tree> {
 					(Type::String, name @ ("get" | "codeUnitAt")) => {
 						let argument = self.single_argument(name, span, arguments, "index")?;
 						let operation = (name != "get").then_some(name);
+						let argument =
+							self.value(body, argument, Wants::Type(Type::Integer(self.integer())))?;
 						return self.string_item(
 							body,
 							value.as_ref().clone(),

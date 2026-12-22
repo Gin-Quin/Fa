@@ -71,23 +71,8 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		use StringOperation::*;
-		let mut size = self.integer();
-		size.minimum = Integer::ZERO;
-		let parameters: &[(&str, Type)] = match operation {
-			Replace | ReplaceAll => &[("search", Type::String), ("replacement", Type::String)],
-			Join | Split => &[("separator", Type::String)],
-			Repeat => &[("count", Type::Integer(size))],
-			PadStart | PadEnd if arguments.len() == 1 => {
-				&[("length", Type::Integer(self.integer()))]
-			}
-			PadStart | PadEnd => &[
-				("length", Type::Integer(self.integer())),
-				("filler", Type::String),
-			],
-			_ => &[],
-		};
-		if operation == Join
+		let parameters = self.string_parameters(operation, arguments.len() == 1);
+		if operation == StringOperation::Join
 			&& let Type::Array(id) = receiver.value_type()
 		{
 			let expected = self.types.array_with_storage(Type::String, id.storage);
@@ -97,12 +82,35 @@ impl<'tree> Checker<'tree> {
 			body,
 			receiver,
 			arguments,
-			(name, parameters),
+			(name, &parameters),
 			span,
 			|checker, _, receiver, values| {
 				Some(checker.string_transformation(receiver, operation, values, span))
 			},
 		)
+	}
+
+	pub(crate) fn string_parameters(
+		&self,
+		operation: StringOperation,
+		omit_filler: bool,
+	) -> Vec<(&'static str, Type)> {
+		use StringOperation::*;
+		let mut size = self.integer();
+		size.minimum = Integer::ZERO;
+		match operation {
+			Replace | ReplaceAll => vec![("search", Type::String), ("replacement", Type::String)],
+			Join | Split => vec![("separator", Type::String)],
+			Repeat => vec![("count", Type::Integer(size))],
+			PadStart | PadEnd if omit_filler => {
+				vec![("length", Type::Integer(self.integer()))]
+			}
+			PadStart | PadEnd => vec![
+				("length", Type::Integer(self.integer())),
+				("filler", Type::String),
+			],
+			_ => vec![],
+		}
 	}
 
 	pub(crate) fn string_transformation(
@@ -141,13 +149,11 @@ impl<'tree> Checker<'tree> {
 
 	pub fn search_string(
 		&mut self,
-		body: &mut Body<'tree>,
 		text: Value,
-		argument: usize,
+		search: Value,
 		operation: StringSearch,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let search = self.value(body, argument, Wants::Type(Type::String))?;
 		if !search.effects.completes {
 			return Some(search.after(text).at(span));
 		}
@@ -170,11 +176,10 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		text: Value,
-		index: usize,
+		index: Value,
 		operation: Option<&str>,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let index = self.value(body, index, Wants::Type(Type::Integer(self.integer())))?;
 		let read = match operation {
 			Some("codeUnitAt") => StringRead::CodeUnit,
 			_ => StringRead::Unit,

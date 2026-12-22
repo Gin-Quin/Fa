@@ -51,8 +51,12 @@ impl Module {
 		command
 	}
 
-	pub fn run(&self) -> Result<i32, Failure> {
-		let status = self.command().status().map_err(cannot_run)?;
+	pub fn run(&self, arguments: &[String]) -> Result<i32, Failure> {
+		let status = self
+			.command()
+			.args(arguments)
+			.status()
+			.map_err(cannot_run)?;
 		Ok(status.code().unwrap_or(1))
 	}
 

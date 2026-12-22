@@ -160,18 +160,6 @@ fn an_option_that_is_not_built_yet_is_unknown() {
 			"unknown option `--format=json` for `fa check`",
 		),
 		(
-			&["run", "--target=bun", "main.fa"],
-			"unknown option `--target=bun` for `fa run`",
-		),
-		(
-			&["build", "main.fa", "--target=bun"],
-			"unknown option `--target=bun` for `fa build`",
-		),
-		(
-			&["run", "main.fa", "--", "first"],
-			"unknown option `--` for `fa run`",
-		),
-		(
 			&["check", "main.fa", "--check"],
 			"unknown option `--check` for `fa check`",
 		),
@@ -203,16 +191,15 @@ fn a_command_without_its_file_is_refused() {
 }
 
 #[test]
-fn the_arguments_of_the_program_are_refused() {
+fn everything_after_the_file_is_a_program_argument() {
 	let folder = folder("program-arguments", &[("main.fa", HELLO)]);
-	assert_eq!(
-		fa(&folder, &["run", "main.fa", "first"]),
-		outcome(
-			1,
-			"",
-			"fa: `fa run` takes one file: `first` is one too many\n"
-		)
-	);
+	for command in [
+		&["run", "--target=bun", "main.fa", "first"][..],
+		&["run", "main.fa", "--", "--unknown"],
+		&["compiler", "interpret", "main.fa", "--overflow-checks=off"],
+	] {
+		assert_eq!(fa(&folder, command), outcome(0, "Hello\n", ""));
+	}
 }
 
 #[test]
@@ -832,7 +819,7 @@ fn build_uses_release_arithmetic_and_every_command_can_override_its_default() {
 	assert_eq!(fa(&folder, &["build", file]), outcome(0, "", ""));
 	assert_eq!(build(), rounded);
 	for arguments in [
-		&["run", file, "--overflow-checks=false"][..],
+		&["run", "--overflow-checks=false", file][..],
 		&["compiler", "interpret", "--overflow-checks=false", file],
 	] {
 		assert_eq!(fa(&folder, arguments), rounded);
@@ -881,7 +868,7 @@ fn overflow_checks_takes_one_explicit_boolean() {
 		"--overflow-checks=off",
 	] {
 		assert_eq!(
-			fa(&folder, &["run", "main.fa", option]),
+			fa(&folder, &["run", option, "main.fa"]),
 			outcome(
 				1,
 				"",

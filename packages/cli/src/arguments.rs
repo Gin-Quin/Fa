@@ -9,6 +9,7 @@ pub enum Command {
 	Check(String),
 	Run {
 		file: String,
+		arguments: Vec<String>,
 		overflow_checks: bool,
 	},
 	Test {
@@ -30,6 +31,7 @@ pub enum Command {
 	},
 	Interpret {
 		file: String,
+		arguments: Vec<String>,
 		overflow_checks: bool,
 	},
 }
@@ -44,7 +46,7 @@ Usage: fa <command> [arguments]
 
 Commands:
   check <file.fa>                           check a file and write its diagnostics
-  run <file.fa>                             compile a file and run it with Bun
+  run [--target=bun] <file.fa> [args...]    compile a file and run it with Bun
   test [<file.test.fa>...]                  run test files with Bun (the current directory
                                             by default)
   build <file.fa> [--output=<directory>]    compile a file into <directory>/bun/
@@ -61,7 +63,7 @@ Arithmetic:
 
 For the developers of the compiler:
   compiler ir <file.fa>                     write the intermediate representation of a file
-  compiler interpret <file.fa>              run a file on the reference interpreter
+  compiler interpret <file.fa> [args...]    run a file on the reference interpreter
 "
 );
 
@@ -93,12 +95,27 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 			));
 		}
 	}
+	let (rest, arguments) = if matches!(name.as_str(), "run" | "compiler interpret")
+		&& let Some(index) = rest.iter().position(|arg| !arg.starts_with('-'))
+		&& !fa_driver::is_test_file(&rest[index])
+	{
+		let (prefix, arguments) = rest.split_at(index + 1);
+		let arguments = if arguments.first().is_some_and(|arg| arg == "--") {
+			&arguments[1..]
+		} else {
+			arguments
+		};
+		(prefix, arguments.to_vec())
+	} else {
+		(rest, Vec::new())
+	};
 	let mut files = Vec::new();
 	let mut output = None;
 	let mut check = false;
 	let mut overflow_checks = None;
 	for argument in rest {
 		match argument.as_str() {
+			"--target=bun" if matches!(name.as_str(), "run" | "build" | "test") => {}
 			"--check" if name == "format" => check = true,
 			"--output" | "--output=" if name == "build" => {
 				return Err("`--output` needs a directory: `--output=<directory>`".to_owned());
@@ -170,6 +187,7 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 		"check" => Command::Check(file),
 		"run" => Command::Run {
 			file,
+			arguments,
 			overflow_checks,
 		},
 		"build" => Command::Build {
@@ -184,6 +202,7 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 		},
 		_ => Command::Interpret {
 			file,
+			arguments,
 			overflow_checks,
 		},
 	})

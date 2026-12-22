@@ -14,7 +14,9 @@ use fa_codegen_js::Style;
 use fa_parser::SourceSpan;
 
 pub use fa_checker::{Target, is_test_file};
-pub use fa_interpreter::run_test as interpret_test;
+pub use fa_interpreter::{
+	run_test as interpret_test, run_with_arguments as interpret_with_arguments,
+};
 pub use fa_ir::{Program, TestMode};
 pub use fa_parser::{Diagnostic, Severity, SourceMap};
 

@@ -60,8 +60,9 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 		}
 		Command::Run {
 			file,
+			arguments,
 			overflow_checks,
-		} => return bun::Module::new(&javascript(&file, overflow_checks)?, "run")?.run(),
+		} => return bun::Module::new(&javascript(&file, overflow_checks)?, "run")?.run(&arguments),
 		Command::Test {
 			files,
 			overflow_checks,
@@ -90,17 +91,20 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 		Command::Interpret {
 			file,
 			overflow_checks,
+			..
 		} if fa_driver::is_test_file(&file) => {
 			return testing::run(vec![file], testing::Engine::Interpreter, overflow_checks);
 		}
 		Command::Interpret {
 			file,
+			arguments,
 			overflow_checks,
 		} => {
 			let compilation = compile(&file, overflow_checks)?;
 			let program = compilation.program.ok_or(Failure::Reported)?;
-			return Ok(fa_driver::interpret(
+			return Ok(fa_driver::interpret_with_arguments(
 				&program,
+				&arguments,
 				&mut io::stdout(),
 				&mut io::stderr(),
 			));

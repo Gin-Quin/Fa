@@ -1,0 +1,20 @@
+type Base = { name: String }
+type Child = { ...Base, active: Boolean }
+type Teams = Map<String, Child>
+type Roster = { left: Map<String, Base>, right: Map<String, Base> }
+type Pair = { right: Teams, left: Teams }
+function read = (item: Roster): Integer
+	where item.left.size >= 1
+	ensures result == item.left.size
+=> item.left.size
+type Wrong = (item: Pair) => Integer where item.right.size >= 1
+let bad: Wrong = read -- error: E-CONTRACT-1
+function check = (item: Pair) => {
+	if item.right.size >= 1 {
+		read(item) -- error: E-CONTRACT-1
+	}
+	if item.left.size >= 1 {
+		let size = read(item)
+		assert size == item.left.size -- warning: W-BOOL-1
+	}
+}

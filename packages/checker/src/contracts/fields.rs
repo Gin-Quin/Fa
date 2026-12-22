@@ -8,7 +8,6 @@ use crate::check::Checker;
 use crate::checked::{ExpressionKind, Field, LocalId, ObjectPart, Type};
 use crate::facts::{Condition, Origin, Side};
 use crate::intervals::Interval;
-use crate::iteration::place;
 use crate::scopes::{Body, LocalKind};
 use crate::syntax;
 use crate::values::Value;
@@ -47,9 +46,7 @@ impl FieldInput {
 	/// Read the identity at argument evaluation. A narrower record may
 	/// present the fields in a different order from the written type.
 	fn read(&self, checker: &Checker, body: &mut Body, value: &Value) -> Option<Side> {
-		let mut path = Vec::new();
-		if let Some(root) = place(&value.expression, Some(&mut path)) {
-			let mut names = checker.field_names(&path)?;
+		if let Some((root, mut names)) = checker.field_source(value) {
 			names.extend_from_slice(&self.path);
 			let mut ty = body.local(root)?.value_type?;
 			let mut positions = Vec::with_capacity(names.len());

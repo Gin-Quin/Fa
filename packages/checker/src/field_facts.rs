@@ -101,6 +101,17 @@ impl Body<'_> {
 }
 
 impl<'tree> Checker<'tree> {
+	/// A projected argument still describes the fields of the original place.
+	/// The caller snapshots the fields it needs before checking the next argument.
+	pub(crate) fn field_source(&self, value: &Value) -> Option<(LocalId, Vec<String>)> {
+		if let Some(source) = value.projected_from.as_deref() {
+			return Some(source.clone());
+		}
+		let mut path = Vec::new();
+		let root = place(&value.expression, Some(&mut path))?;
+		Some((root, self.field_names(&path)?))
+	}
+
 	/// Use names across alternative records whose fields have different positions.
 	/// A tagged member's data projection has no source field of its own.
 	pub(crate) fn field_names(&self, path: &[PathStep]) -> Option<Vec<String>> {

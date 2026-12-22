@@ -6,8 +6,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	Block, Expression, ExpressionKind, FloatFunction, Integer, IntegerBase, ObjectPart, Statement,
-	Type, UnionId,
+	Block, Expression, ExpressionKind, FloatFunction, Integer, IntegerBase, LocalId, ObjectPart,
+	Statement, Type, UnionId,
 };
 use crate::facts::{Condition, Facts, Origin, Proof, Side};
 use crate::intervals::Interval;
@@ -74,6 +74,8 @@ pub enum CallFact {
 /// A checked expression, with its effects and what the facts need of it.
 #[derive(Clone)]
 pub struct Value {
+	/// A structural conversion preserves the source's public scalar fields and sizes.
+	pub(crate) projected_from: Option<Box<(LocalId, Vec<String>)>>,
 	/// The field observations required by a call, read before its next argument.
 	pub(crate) field_inputs: Vec<(crate::contracts::FieldInput, Side)>,
 	/// Only an unsuffixed literal can adapt to BigInt. A constant such as
@@ -167,6 +169,7 @@ impl Value {
 		Value {
 			integer_literal: false,
 			field_inputs: Vec::new(),
+			projected_from: None,
 			narrowed_from: None,
 			discriminant: None,
 			integer_payload: None,

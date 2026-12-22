@@ -1,0 +1,46 @@
+type Human = { name: String }
+type Hero = { ...Human, power: String }
+type People = Map<Integer, Human>
+type Players = Map<Integer, Hero>
+type Roster = { label: String, players: People }
+type Team = { players: Players, label: String }
+type Size = (team: Team) => Integer
+	where team.players.size > 0
+	ensures result == team.players.size
+function count = (roster: Roster): Integer
+	where roster.players.size > 0
+	ensures result == roster.players.size
+=> roster.players.size
+let measure: Size = count
+function show = (team: Team) => {
+	if team.players.size > 0 {
+		let direct = count(team)
+		let indirect = measure(team)
+		assert direct == indirect -- warning: W-BOOL-1
+		console.log(direct, indirect)
+	}
+}
+function wrapped = (group: { team: Team }) => {
+	if group.team.players.size > 0 {
+		console.log(count(roster = group.team))
+	}
+}
+let team: Team = { label = "A", players = [(1, { name = "Ada", power = "fly" })] }
+show(team) -- prints: 1 1
+wrapped({ team }) -- prints: 1
+
+function previous = (roster: Roster, _next: Integer): Integer
+	where roster.players.size > 0
+	ensures result == roster.players.size
+=> roster.players.size
+function change = (start: Team) => {
+	mutable current = start
+	if current.players.size > 0 {
+		let oldSize = previous(current, do {
+			current.players = []
+			0
+		})
+		console.log(oldSize, current.players.size)
+	}
+}
+change(team) -- prints: 1 0

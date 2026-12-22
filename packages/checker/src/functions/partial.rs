@@ -162,7 +162,8 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			let value = self.value(body, index, Wants::Type(source.parameters[position]))?;
+			let mut value = self.value(body, index, Wants::Type(source.parameters[position]))?;
+			source.contract.snapshot(self, body, position, &mut value);
 			if declared && !literal(&value) {
 				self.error(
 					codes::DYNAMIC_FUNCTION,
@@ -268,6 +269,24 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let mut result = Contract::default();
+		for field in &source.contract.fields {
+			if let Some(index) = positions[field.parameter] {
+				let side = field.argument(self, body, &values[index]);
+				hidden.push(sides.len());
+				sides.push(Side::within(side.interval));
+				inputs.push(side);
+			} else {
+				remaining.push(sides.len());
+				sides.push(signature.facts.new_value(field.range()));
+				inputs.push(Side::within(field.range()));
+				let mut field = field.clone();
+				field.parameter = positions[..field.parameter]
+					.iter()
+					.filter(|p| p.is_none())
+					.count();
+				result.fields.push(field);
+			}
+		}
 		for clause in &source.contract.preconditions {
 			if !remaining.iter().any(|&i| clause.mentions(i)) {
 				if let Some(failure) = clause.failure(self.tree, &body.facts, &inputs, |_| None) {

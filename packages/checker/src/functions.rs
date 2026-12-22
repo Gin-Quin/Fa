@@ -6,7 +6,7 @@ use fa_parser::{Name, SourceSpan};
 use crate::check::{Checker, checked_body};
 use crate::checked::{Builtin, Callee, ExpressionKind, Function, FunctionId, Type};
 use crate::codes;
-use crate::contracts::{Clause, Contract};
+use crate::contracts::Contract;
 use crate::facts::{Condition, Side};
 use crate::intervals::Interval;
 use crate::modules::Reference;
@@ -404,32 +404,44 @@ impl<'tree> Checker<'tree> {
 		preconditions: Vec<(SourceSpan, usize)>,
 		postconditions: Vec<(SourceSpan, usize)>,
 	) -> Option<Contract> {
-		// The value of `result` comes right after those of the parameters (section 6.7), before
-		// the value of a test that a clause remembers.
+		let parameters = start.locals.len();
+		let clause_span = preconditions
+			.first()
+			.or(postconditions.first())
+			.map(|&(span, _)| span);
 		let result_range = match result {
 			ResultState::Known(result) if !postconditions.is_empty() => Interval::of_type(result),
 			_ => None,
 		};
 		let result_value = result_range.map(|range| start.facts.new_value(range));
 		let preconditions = self.clauses(start, preconditions, ConditionOf::Where)?;
-		let guarantees = match postconditions.first() {
+		let mut contract = Contract {
+			preconditions,
+			..Contract::default()
+		};
+		let published = match postconditions.first() {
 			Some(&(span, _)) => {
 				let mut reading = start.clone();
 				self.declare_result(&mut reading, result, result_value, span)?;
-				let guarantees =
+				contract.guarantees =
 					self.clauses(&mut reading, postconditions, ConditionOf::Ensures)?;
 				// a parameter read only by a guarantee is used
 				for (parameter, read) in start.locals.iter_mut().zip(&reading.locals) {
 					parameter.is_read |= read.is_read;
 				}
-				guarantees
+				contract.publish(&reading, parameters, result_value, None)
 			}
-			None => Vec::new(),
+			None => clause_span.is_none() || contract.publish(start, parameters, None, None),
 		};
-		Some(Contract {
-			preconditions,
-			guarantees,
-		})
+		if !published {
+			self.error(
+				codes::INVALID_CLAUSE,
+				"A clause must refer only to stable parameter observations and the result",
+				clause_span?,
+			);
+			return None;
+		}
+		Some(contract)
 	}
 
 	/// Declares `result` after the parameters, for the guarantees of a function that returns a
@@ -469,13 +481,13 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The name, the number of parameters and the guarantees of the function being checked.
-	pub fn guarantees(&self) -> Option<(&'tree str, usize, &[Clause])> {
+	pub fn guarantees(&self) -> Option<(&'tree str, usize, &Contract)> {
 		let entry = self.functions.get(self.caller?)?;
 		let signature = entry.signature.as_ref()?;
 		Some((
 			entry.name,
 			signature.parameters().len(),
-			&signature.contract.guarantees,
+			&signature.contract,
 		))
 	}
 
@@ -774,7 +786,20 @@ impl<'tree> Checker<'tree> {
 		self.validate_condition(body, index)?;
 		body.offsets = OffsetRule::MustFit;
 		let value = self.boolean(body, index)?;
-		self.functions[function].signature.as_mut()?.condition = Some(value.condition());
+		let signature = self.functions[function].signature.as_mut()?;
+		let mut condition = value.condition();
+		if !signature
+			.contract
+			.publish(body, signature.defaults.len(), None, Some(&mut condition))
+		{
+			self.error(
+				codes::INVALID_CLAUSE,
+				"A predicate must refer only to stable parameter observations",
+				self.span(index),
+			);
+			return None;
+		}
+		signature.condition = Some(condition);
 		Some(value.into_block())
 	}
 
@@ -981,6 +1006,13 @@ impl<'tree> Checker<'tree> {
 			}
 			_ => callee,
 		};
+		// A predicate can first be needed here. Know which fields it reads
+		// before checking an argument that might replace an earlier one.
+		if let Some(Callee::Function(function)) = callee
+			&& self.functions[function.0 as usize].is_predicate
+		{
+			self.infer_signature(function, span)?;
+		}
 		let entry = match callee {
 			Some(Callee::Function(function)) => self.functions.get(function.0 as usize),
 			_ => None,
@@ -1056,6 +1088,17 @@ impl<'tree> Checker<'tree> {
 		parameters: &[(&str, Type)],
 		callee: Option<Callee>,
 	) -> (Option<Vec<Value>>, Effects) {
+		self.call_arguments(body, arguments, parameters, callee, None)
+	}
+
+	fn call_arguments(
+		&mut self,
+		body: &mut Body<'tree>,
+		arguments: &[usize],
+		parameters: &[(&str, Type)],
+		callee: Option<Callee>,
+		contract: Option<&Contract>,
+	) -> (Option<Vec<Value>>, Effects) {
 		let mut values = Some(Vec::with_capacity(arguments.len()));
 		let mut effects = Effects::NONE;
 		for (position, &argument) in arguments.iter().enumerate() {
@@ -1064,7 +1107,10 @@ impl<'tree> Checker<'tree> {
 				.map_or(Wants::Operand, |&(_, expected)| Wants::Type(expected));
 			let value = self.argument(body, argument, wants, callee, position);
 			match (value, &mut values) {
-				(Some(value), Some(values)) => {
+				(Some(mut value), Some(values)) => {
+					if let Some(contract) = contract {
+						contract.snapshot(self, body, position, &mut value);
+					}
 					effects = effects.then(value.effects);
 					values.push(value);
 					if !effects.completes {
@@ -1397,7 +1443,7 @@ impl<'tree> Checker<'tree> {
 				Interval::tracked(parameter)?;
 				Some((value, parameter))
 			});
-		let sides: Vec<_> = inputs
+		let mut sides: Vec<_> = inputs
 			.clone()
 			.map(|(value, parameter)| {
 				if parameter == Type::Boolean && !is_code {
@@ -1407,6 +1453,9 @@ impl<'tree> Checker<'tree> {
 				}
 			})
 			.collect();
+		signature
+			.contract
+			.append_fields(self, body, values, &mut sides)?;
 		if entry.is_predicate {
 			// On a cycle the condition is still unknown. Each participant gets its
 			// diagnostic once all calls have been seen.

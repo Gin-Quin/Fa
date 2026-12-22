@@ -14,8 +14,12 @@ use crate::scopes::{Body, OffsetRule};
 use crate::syntax;
 use crate::values::{ConditionOf, Value};
 
+mod fields;
+pub(crate) use fields::FieldInput;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contract {
+	pub(crate) fields: Vec<FieldInput>,
 	pub preconditions: Vec<Clause>,
 	pub guarantees: Vec<Clause>,
 }
@@ -41,6 +45,7 @@ impl<'tree> Checker<'tree> {
 			body,
 			index,
 			|base, field| self.integer_constant(body, base, field),
+			|path| self.contract_field(body, path),
 			|index| {
 				// Syntax accepts the predicate before its parameter types are
 				// known. The call checks them after substituting its arguments.
@@ -55,7 +60,7 @@ impl<'tree> Checker<'tree> {
 		if let Some(span) = refused {
 			self.error(
 				codes::INVALID_CLAUSE,
-				"A clause or predicate accepts integers, collection lengths, Booleans, comparisons, predicate calls, `not`, `and`, `or` and one constant offset per term. Test an optional against `none` or pass it to an optional predicate parameter",
+				"A clause or predicate accepts integers, collection lengths, Booleans, comparisons, predicate calls, `not`, `and`, `or` and one constant offset per term. Read only public fields of object parameters. Test an optional against `none` or pass it to an optional predicate parameter",
 				span,
 			);
 			return None;
@@ -95,17 +100,19 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) {
 		let visible = match body.lambda.as_deref() {
-			Some((count, contract)) => Some(("lambda", *count, contract.guarantees.as_slice())),
+			Some((count, contract)) => Some(("lambda", *count, contract)),
 			None => self.guarantees(),
 		};
-		let Some((name, parameters, guarantees)) = visible else {
+		let Some((name, parameters, contract)) = visible else {
 			return;
 		};
 		let sides: Vec<Side> = (0..parameters)
-			.filter_map(|local| body.facts.read(LocalId(local as u32)))
+			.filter_map(|local| body.parameter_side(LocalId(local as u32)))
+			.chain(contract.fields.iter().map(|field| field.at_return(body)))
 			.chain(returned)
 			.collect();
-		let failures = guarantees
+		let failures = contract
+			.guarantees
 			.iter()
 			.filter_map(|clause| clause.failure(self.tree, &body.facts, &sides, |_| None))
 			.collect();

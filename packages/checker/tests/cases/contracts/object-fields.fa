@@ -1,0 +1,72 @@
+type Item = { n: Integer }
+function positive = (item: Item): Integer
+	where item.n > 0
+=> item.n
+function missing = (item: Item) => positive(item) -- error: E-CONTRACT-1
+function noAssumption = (item: Item): Integer
+	ensures item.n > 0
+=> item.n -- error: E-CONTRACT-3
+function wrong = (item: Item, other: Integer): Integer
+	ensures result == item.n
+=> other                                 -- error: E-CONTRACT-3
+let hidden: (Item) => Integer = positive -- error: E-CONTRACT-1
+function check = (initial: Item) => {
+	mutable item = initial
+	if item.n > 0 {
+		item.n = 0
+		positive(item) -- error: E-CONTRACT-1
+	}
+}
+function unsafe = (_weight: Float, item: Item, _other: Integer): Integer
+	where item.n > 0
+=> item.n
+function later = (initial: Item) => {
+	mutable item = initial
+	unsafe(1.0, item, do { -- error: E-CONTRACT-1
+		item.n = 2
+		3
+	})
+}
+function bound = (x: Item, floor: Integer)
+	where x.n >= floor
+=> x.n
+function bind = (item: Item) => bound with (x = item) -- error: E-CONTRACT-1
+function fromOne = bound with (floor = 1)
+function withoutProof = (item: Item) => fromOne(item) -- error: E-CONTRACT-1
+function show = positive then Integer.toString
+function unchecked = (x: Item) => show(x)                            -- error: E-CONTRACT-1
+function wrongCallback = (items: Array<Item>) => items.map(positive) -- error: E-CONTRACT-1
+function failedAdaptation = (item: Item) => item.n
+let exact: (x: Item) => Integer ensures result == x.n = failedAdaptation -- error: E-CONTRACT-3
+predicate valid = (item: Item) => item.n > 0
+function stale = (initial: Item) => {
+	mutable item = initial
+	let saved = valid(item)
+	item.n = -1
+	if saved { positive(item) } -- error: E-CONTRACT-1
+}
+type Packet = { tags: Set<Integer> }
+predicate populated = (p: Packet) => p.tags.size > 0
+function size = (p: Packet): Integer
+	where populated(p)
+=> p.tags.size
+function emptied = (initial: Packet) => {
+	mutable p = initial
+	if populated(p) {
+		p.tags.clear()
+		size(p) -- error: E-CONTRACT-1
+	}
+}
+function validate = (item: Item, _extra: Integer)
+	ensures item.n > 0
+=> {
+	assert item.n > 0
+}
+function afterStore = (x: Item) => {
+	mutable local = x
+	validate(local, do {
+		local.n = -1
+		0
+	})
+	positive(local) -- error: E-CONTRACT-1
+}

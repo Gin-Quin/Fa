@@ -1,0 +1,55 @@
+type Counter = {
+	n: Integer
+	function checked = (self): Integer
+		where self.n >= 1
+		ensures result == self.n
+	=> self.n
+}
+type Row = { id: String, counter: Counter, items: Array<Integer> }
+predicate enough = (_scale: Float, row: Row, low: Integer) =>
+	row.counter.n >= low and row.items.length > 0
+function read = (_scale: Float, row: Row, low: Integer): Integer
+	where enough(_scale, row, low)
+	ensures result == row.counter.n
+=> row.counter.n
+function check = (row: Row): Integer => {
+	if not enough(2.0, row, 1) { return 0 }
+	let amount = read(row = row, low = 1, _scale = 0.1)
+	assert amount == row.counter.n -- warning: W-BOOL-1
+	row.counter.checked()
+}
+console.log(check({ id = "a", counter = { n = 7 }, items = [1] }))
+console.log(check({ id = "b", counter = { n = -3 }, items = [] }))
+-- prints: 7
+-- prints: 0
+
+function validate = (counter: Counter)
+	ensures counter.n >= 1
+=> {
+	assert counter.n >= 1
+}
+function after = (counter: Counter): Integer => {
+	validate(counter)
+	counter.checked()
+}
+console.log(after({ n = 4 })) -- prints: 4
+function literal = () => {
+	let saved = Counter { n = 8 }
+	console.log(saved.checked(), Counter { n = 1 }.checked()) -- prints: 8 1
+}
+literal()
+
+type Report = { enabled: Boolean, tags: Set<Integer>, name: String }
+predicate ready = (r: Report) => r.enabled and r.tags.size > 0 and r.name.length > 0
+function size = (r: Report): Integer
+	where ready(r)
+	ensures result >= 1
+=> r.tags.size
+function run = (r: Report): Integer => if ready(r) { size(r) } else { 0 }
+console.log(run({ enabled = true, tags = [1], name = "a" })) -- prints: 1
+
+predicate atLeast = (x: Counter, low: Integer = 0) => x.n >= low
+function take = (a: Counter): Integer
+	where atLeast(x = a)
+=> a.n
+console.log(take({ n = 2 })) -- prints: 2

@@ -78,7 +78,22 @@ impl LiteralParts {
 	/// A union uses its interval for the alternative's position. Never give it
 	/// the length or range of the payload.
 	pub fn interval(&self, value: &Expression) -> Option<Interval> {
-		match (&self.parts[self.projection(value)?], value.value_type) {
+		self.interval_of(self.projection(value)?, value.value_type)
+	}
+
+	pub fn field_interval(&self, local: LocalId, path: &[usize], ty: Type) -> Option<Interval> {
+		let mut part = *self.locals.get(&local)?;
+		for &position in path {
+			let Part::Fields(fields) = &self.parts[part] else {
+				return None;
+			};
+			part = (*fields.get(position)?)?;
+		}
+		self.interval_of(part, ty)
+	}
+
+	fn interval_of(&self, part: usize, ty: Type) -> Option<Interval> {
+		match (&self.parts[part], ty) {
 			(Part::Integer(value), Type::Integer(_)) => Some(Interval::exact(*value)),
 			(Part::Text(length), Type::String) => Some(*length),
 			(Part::Items(items), Type::Array(_)) => Some(Interval::exact(items.len() as i128)),

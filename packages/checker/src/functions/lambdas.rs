@@ -193,7 +193,7 @@ impl<'tree> Checker<'tree> {
 			&& parameters == expected.parameters
 			&& result == Some(expected.result)
 		{
-			let inputs = expected.inputs(&body, 0);
+			let inputs = expected.inputs(&mut body, 0)?;
 			expected.contract.assume(&mut body, &inputs);
 			expected.contract.clone()
 		} else {

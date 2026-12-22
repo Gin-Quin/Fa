@@ -242,7 +242,13 @@ impl<'tree> Checker<'tree> {
 		} else {
 			(arguments, &[][..])
 		};
-		let (values, mut effects) = self.arguments(body, prefix, &parameters[..fixed], None);
+		let (values, mut effects) = self.call_arguments(
+			body,
+			prefix,
+			&parameters[..fixed],
+			None,
+			Some(&signature.contract),
+		);
 		self.argument_count(
 			"function value",
 			span,
@@ -301,10 +307,13 @@ impl<'tree> Checker<'tree> {
 			.zip(signature.parameters.iter().copied())
 			.filter(|(_, ty)| Interval::tracked(*ty).is_some())
 			.collect();
-		let sides = inputs
+		let mut sides = inputs
 			.iter()
 			.map(|(value, ty)| value.saved(self, &mut body.facts, *ty))
 			.collect();
+		signature
+			.contract
+			.append_fields(self, body, values, &mut sides)?;
 		let outcome = signature
 			.contract
 			.apply(self, body, &inputs, sides, signature.result);
@@ -356,7 +365,7 @@ impl<'tree> Checker<'tree> {
 			body.declare("", span, LocalKind::Parameter, Some(ty))
 				.ok()?;
 		}
-		let mut sides = target.inputs(&body, 1);
+		let mut sides = target.inputs(&mut body, 1)?;
 		target.contract.assume(&mut body, &sides);
 		let args = (1..=target.parameters.len())
 			.map(|i| self.local_value(&mut body, LocalId(i as u32), span))
@@ -446,10 +455,14 @@ impl FunctionType {
 			.collect()
 	}
 
-	pub(crate) fn inputs(&self, body: &Body, start: usize) -> Vec<Side> {
-		(start..start + self.parameters.len())
-			.filter_map(|i| body.facts.read(LocalId(i as u32)))
-			.collect()
+	pub(crate) fn inputs(&self, body: &mut Body, start: usize) -> Option<Vec<Side>> {
+		let mut inputs: Vec<_> = (start..start + self.parameters.len())
+			.filter_map(|i| body.parameter_side(LocalId(i as u32)))
+			.collect();
+		for field in &self.contract.fields {
+			inputs.push(field.input(body, start)?);
+		}
+		Some(inputs)
 	}
 }
 

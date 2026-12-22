@@ -1,0 +1,32 @@
+type Item = { n: Integer }
+function resultField = (p: Item): Item
+	ensures result.n > 0 -- error: E-CONTRACT-2
+=> p
+function optional = (p: { n: Integer? }): Integer
+	where p.n > 0 -- error: E-CONTRACT-2
+=> 1
+type Hidden = {
+	#n: Integer
+	function useIt = (self): Integer
+		where self.#n > 0 -- error: E-CONTRACT-2
+	=> self.#n
+}
+function unsure = (p: Item?): Integer
+	where p.n >= 1 -- error: E-CONTRACT-2
+=> 1
+function sideEffect = (item: Item)
+	where item.n.toString() == "1" -- error: E-CONTRACT-2
+=> item
+function either = (p: { n: Integer | String }): Integer
+	where p.n > 0 -- error: E-CONTRACT-2
+=> 1
+predicate present = (p: Item) => p.n > 0
+function byPredicate = (p: Item): Item
+	ensures present(result) -- error: E-CONTRACT-2
+=> p
+function outer = (captured: Item) => {
+	function inner = (): Integer
+		where captured.n > 0 -- error: E-CONTRACT-2
+	=> captured.n
+	inner()
+}

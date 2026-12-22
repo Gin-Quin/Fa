@@ -11,7 +11,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::contracts::{Clause, Contract};
-use crate::facts::Side;
+use crate::facts::{Origin, Side};
 use crate::generics::Usage;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind, ReturnRule};
@@ -233,6 +233,7 @@ impl<'tree> Checker<'tree> {
 			result,
 			errors,
 			contract: Contract {
+				fields: first.contract.fields.clone(),
 				preconditions: first.contract.preconditions.clone(),
 				guarantees,
 			},
@@ -317,10 +318,12 @@ impl<'tree> Checker<'tree> {
 				.ok()?;
 			inputs.push(self.local_value(&mut body, local, span)?);
 		}
-		let sides = first.inputs(&body, offset);
+		let sides = first.inputs(&mut body, offset)?;
 		first.contract.assume(&mut body, &sides);
-		let result_side =
-			Interval::of_type(result).map(|range| body.facts.clone().new_value(range));
+		let result_side = Interval::of_type(result).map(|interval| Side {
+			interval,
+			origin: Some(Origin::parameter_at(sides.len())),
+		});
 		let mut statements = Vec::new();
 		let at = steps.first()?.span();
 		let mut output = if let Some((target, defaults)) = entry {
@@ -378,12 +381,19 @@ impl<'tree> Checker<'tree> {
 				if Interval::tracked(expected).is_some() {
 					sides.push(Side::within(argument.side().interval));
 				}
+				sides.extend(
+					step.contract
+						.fields
+						.iter()
+						.map(|field| Side::within(field.range())),
+				);
+				let hidden = sides.len();
 				sides.extend(result_side);
 				guarantees = step
 					.contract
 					.guarantees
 					.iter()
-					.filter(|clause| Interval::tracked(expected).is_none() || !clause.mentions(0))
+					.filter(|clause| !(0..hidden).any(|i| clause.mentions(i)))
 					.map(|clause| clause.substitute(&sides))
 					.collect();
 			}

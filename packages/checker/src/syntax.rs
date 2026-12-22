@@ -1083,6 +1083,7 @@ pub fn refused_in_contract<'signature>(
 	body: &Body,
 	index: usize,
 	integer_constant: impl Fn(usize, &str) -> bool,
+	observed_field: impl Fn(&[usize]) -> bool,
 	predicate_parameters: impl Fn(usize) -> Option<&'signature [LocalState<'signature>]>,
 ) -> Option<SourceSpan> {
 	let expression = |index| node(tree, ungrouped(tree, index));
@@ -1121,6 +1122,7 @@ pub fn refused_in_contract<'signature>(
 					return Some(span(tree, index));
 				}
 			}
+			Node::Access { operands } if observed_field(operands) => {}
 			Node::Access { operands }
 				if let &[base, field] = operands.as_slice()
 					&& let Node::Identifier { name } = expression(base)

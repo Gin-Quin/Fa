@@ -20,11 +20,11 @@ pub enum FieldChange<'a> {
 
 #[derive(Clone)]
 pub struct Observation {
-	root: LocalId,
-	fields: Vec<String>,
-	declared: Type,
-	slot: LocalId,
-	initial: Side,
+	pub(crate) root: LocalId,
+	pub(crate) fields: Vec<String>,
+	pub(crate) declared: Type,
+	pub(crate) slot: LocalId,
+	pub(crate) initial: Side,
 }
 
 impl Observation {
@@ -66,7 +66,7 @@ impl Body<'_> {
 
 	/// Allocate the fact slot lazily. Neither a declaration nor a copy is
 	/// emitted for it. A join can forget a slot observed on only one arm.
-	fn observe(
+	pub(crate) fn observe(
 		&mut self,
 		root: LocalId,
 		fields: Vec<String>,
@@ -103,7 +103,7 @@ impl Body<'_> {
 impl<'tree> Checker<'tree> {
 	/// Use names across alternative records whose fields have different positions.
 	/// A tagged member's data projection has no source field of its own.
-	fn field_names(&self, path: &[PathStep]) -> Option<Vec<String>> {
+	pub(crate) fn field_names(&self, path: &[PathStep]) -> Option<Vec<String>> {
 		let mut names = Vec::new();
 		for step in path {
 			match step {
@@ -203,7 +203,10 @@ impl<'tree> Checker<'tree> {
 			if let Some(prefix) = prefix
 				&& field.fields.starts_with(prefix)
 				&& (matches!(change, FieldChange::Store(_))
-					|| matches!(field.declared, Type::Array(_) | Type::String))
+					|| matches!(
+						field.declared,
+						Type::Array(_) | Type::String | Type::Table(_)
+					))
 				&& let Some(range) = Interval::tracked(field.declared)
 			{
 				body.facts.assign(field.slot, Side::within(range));

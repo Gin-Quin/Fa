@@ -27,6 +27,13 @@ pub struct Origin {
 }
 
 impl Origin {
+	pub fn parameter_at(value: usize) -> Self {
+		Self {
+			value,
+			offset: Integer::ZERO,
+		}
+	}
+
 	/// In a signature, the index among parameters with a side and its exact offset.
 	pub fn parameter(self) -> (usize, Integer) {
 		(self.value, self.offset)

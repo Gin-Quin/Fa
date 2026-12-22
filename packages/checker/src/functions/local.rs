@@ -88,7 +88,23 @@ impl<'tree> Checker<'tree> {
 				return self.borrowed_argument(body, index, wants);
 			}
 		}
-		self.value(body, index, wants)
+		let mut value = self.value(body, index, wants)?;
+		self.snapshot_argument(body, functions, position, &mut value);
+		Some(value)
+	}
+
+	pub(super) fn snapshot_argument(
+		&self,
+		body: &mut Body,
+		functions: &[FunctionId],
+		position: usize,
+		value: &mut Value,
+	) {
+		for id in functions {
+			if let Some(signature) = &self.functions[id.0 as usize].signature {
+				signature.contract.snapshot(self, body, position, value);
+			}
+		}
 	}
 
 	pub(super) fn callback_candidate(&self, body: &Body, index: usize) -> bool {
@@ -279,7 +295,7 @@ impl<'tree> Checker<'tree> {
 			.chain(interface.variadic.then_some((fixed, None)))
 		{
 			let ty = interface.parameters[position];
-			let value = match index {
+			let mut value = match index {
 				Some(index) if declaration.borrowed.get(position) == Some(&true) => {
 					self.borrowed_argument(body, index, Wants::Type(ty))?
 				}
@@ -291,6 +307,9 @@ impl<'tree> Checker<'tree> {
 				statements.push(Statement::Expression(value.expression));
 				return Some(Value::stopped(statements, effects, span));
 			}
+			interface
+				.contract
+				.snapshot(self, body, position, &mut value);
 			slots[position] = Some(self.call_input(
 				body,
 				ty,

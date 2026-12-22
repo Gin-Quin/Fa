@@ -345,7 +345,8 @@ impl<'tree> Checker<'tree> {
 		let mut statements = Vec::with_capacity(parameters.len());
 		let mut effects = Effects::NONE;
 		let mut valid = true;
-		if let Some(value) = receiver {
+		if let Some(mut value) = receiver {
+			self.snapshot_argument(body, functions, 0, &mut value);
 			effects = value.effects;
 			locals[0] = Some(self.bind_argument(body, parameters[0].1, value, &mut statements)?);
 		}
@@ -520,6 +521,10 @@ impl<'tree> Checker<'tree> {
 		statements: &mut Vec<Statement>,
 	) -> Option<LocalId> {
 		let local = body.temporary(value.span(), expected)?;
+		for (field, side) in &value.field_inputs {
+			let slot = body.observe(local, field.path.clone(), field.ty, value.span())?;
+			body.facts.assign(slot, *side);
+		}
 		let (declaration, _) = statements::initialize(self, body, local, value, None);
 		statements.push(declaration);
 		Some(local)

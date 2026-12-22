@@ -1,0 +1,41 @@
+type Item = { n: Integer }
+function read = (item: Item, _extra: Integer): Integer
+	where item.n >= 0
+	ensures result == item.n
+=> item.n
+function check = (initial: Item) => {
+	mutable item = initial
+	if item.n >= 0 {
+		console.log(
+			read(item, do {
+				item.n = -1
+				0
+			})
+			item.n
+		)
+	}
+	item.n = 6
+	let stored = read
+	console.log(
+		stored(item, do {
+			item.n = -2
+			0
+		})
+		item.n
+	)
+	item.n = 7
+	console.log(
+		read(
+			item = item
+			_extra = do {
+				item.n = -3
+				0
+			}
+		)
+		item.n
+	)
+}
+check({ n = 5 })
+-- prints: 5 -1
+-- prints: 6 -2
+-- prints: 7 -3

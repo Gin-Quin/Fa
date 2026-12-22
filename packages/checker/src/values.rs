@@ -74,6 +74,8 @@ pub enum CallFact {
 /// A checked expression, with its effects and what the facts need of it.
 #[derive(Clone)]
 pub struct Value {
+	/// The field observations required by a call, read before its next argument.
+	pub(crate) field_inputs: Vec<(crate::contracts::FieldInput, Side)>,
 	/// Only an unsuffixed literal can adapt to BigInt. A constant such as
 	/// `Int64.maxValue` retains its type even when its value is known.
 	pub integer_literal: bool,
@@ -164,6 +166,7 @@ impl Value {
 	pub fn new(kind: ExpressionKind, value_type: Type, span: SourceSpan) -> Self {
 		Value {
 			integer_literal: false,
+			field_inputs: Vec::new(),
 			narrowed_from: None,
 			discriminant: None,
 			integer_payload: None,

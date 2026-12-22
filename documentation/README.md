@@ -62,7 +62,7 @@ User interfaces are written with [components](/advanced/components), which are n
 
 ## For contributors
 
-See [repository conventions](../AGENTS.md), [build and test prerequisites](../README.md#testing-the-compiler) and the [parser guide](../packages/parser/README.md).
+See [repository conventions](../AGENTS.md), [build and test prerequisites](../README.md#building-and-testing) and the [parser guide](../packages/parser/README.md).
 
 When changing the language, change the documentation in this folder first, then the implementation.
 

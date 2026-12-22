@@ -4,11 +4,13 @@ Types live at compile time. To use type information at runtime, you have to turn
 
 They run at compile time, so they can only be applied to types the compiler knows, and the value they produce is baked into the output. Like every compile-time operation, they are deterministic.
 
+The current compiler supports [type functions](/types/type-functions) and [union tests](#keeping-type-information-at-runtime). Turning a type into a string or schema and rebuilding a type from a schema require compile-time evaluation, planned for level 7.
+
 ## `@typeToString(Type): String`
 
 Returns the name of a type as a string.
 
-```fa
+```fa planned
 let name = @typeToString(String)
 -- name is "String"
 
@@ -21,7 +23,7 @@ let itemType = @typeToString(Type<numbers[0]>)
 
 Since types are [structural](/advanced/structural-typing), two names can designate the same type. The name returned is the one written where the type is used:
 
-```fa
+```fa planned
 type UserId = Integer
 
 assert @typeToString(UserId) == "UserId"
@@ -37,7 +39,7 @@ An anonymous type is printed as it is spelled: the fields of an object in declar
 
 Returns a description of a type as an ordinary value, of the built-in type `Schema`.
 
-```fa
+```fa planned
 type MyType = { foo: String = "hello", bar: Integer? }
 
 let myTypeSchema = @typeToSchema(MyType)
@@ -46,8 +48,19 @@ assert myTypeSchema == Schema.Named {
 	name = "MyType"
 	definition = Schema.Object {
 		properties = [
-			{ name = "foo", definition = Schema.String, isReadonly = false, default = Schema.StringLiteral { value = "hello" } }
-			{ name = "bar", definition = Schema.Union { items = [Schema.Integer { bits = 64 }, Schema.None] }, isReadonly = false }
+			{
+				name = "foo"
+				definition = Schema.String
+				isReadonly = false
+				default = Schema.StringLiteral { value = "hello" }
+			}
+			{
+				name = "bar"
+				definition = Schema.Union {
+					items = [Schema.Integer { bits = 64 }, Schema.None]
+				}
+				isReadonly = false
+			}
 		]
 	}
 }
@@ -55,7 +68,7 @@ assert myTypeSchema == Schema.Named {
 
 Because the schema is a normal value, you can serialize it, send it over the network, or use it to drive validation:
 
-```fa
+```fa planned
 use { Json } = std.json
 
 let schema = @typeToSchema(User)
@@ -90,8 +103,13 @@ A `Schema.Function` describes the parameters, the result, the errors and `async`
 
 With:
 
-```fa
-type SchemaProperty = { name: String, definition: Schema, isReadonly: Boolean, default: Schema? }
+```fa planned
+type SchemaProperty = {
+	name: String
+	definition: Schema
+	isReadonly: Boolean
+	default: Schema?
+}
 type SchemaMember = { name: String, definition: Schema? }
 type SchemaFlag = { name: String, flags: Array<SchemaFlag> }
 ```
@@ -106,20 +124,33 @@ When known at compile time or reconstructed as a type, `Schema.StringLiteral` mu
 
 The inverse: a type function that builds a type from a schema known at compile time. A `Schema.Named` gives a type distinct from every other one, like any named type; applying the same declaration to equal schemas gives the same type, so builds stay deterministic. Combined with `@typeToSchema` and an ordinary function called at compile time, it lets you transform types programmatically.
 
-```fa
+```fa planned
 type SchemaError = Errors {
 	Unsupported = { message: String }
 }
 
-function capitalizeSecondLetter = (text: String): String throws IndexError => try "{text[0]}{text[1].toUpperCase()}{text[2..]}"
+function capitalizeSecondLetter = (
+	text: String
+): String throws IndexError =>
+	try "{text[0]}{text[1].toUpperCase()}{text[2..]}"
 
-function capitalizeLiterals = (schema: Schema): Schema throws SchemaError | IndexError => when schema is {
-	Schema.StringLiteral as { value } => Schema.StringLiteral { value = try capitalizeSecondLetter(value) }
-	Schema.Union as { items } => Schema.Union { items = try items.map(capitalizeLiterals) }
-	else => throw SchemaError.Unsupported { message = "Only string literals are supported" }
+function capitalizeLiterals = (
+	schema: Schema
+): Schema throws SchemaError | IndexError => when schema is {
+	Schema.StringLiteral as { value } => Schema.StringLiteral {
+		value = try capitalizeSecondLetter(value)
+	}
+	Schema.Union as { items } => Schema.Union {
+		items = try items.map(capitalizeLiterals)
+	}
+	else => throw SchemaError.Unsupported {
+		message = "Only string literals are supported"
+	}
 }
 
-type CapitalizeSecondLetter<Input> = TypeFromSchema<@capitalizeLiterals(@typeToSchema(Input))>
+type CapitalizeSecondLetter<Input> = TypeFromSchema<
+	@capitalizeLiterals(@typeToSchema(Input))
+>
 
 type Shouted = CapitalizeSecondLetter<"hello" | "world">
 -- Shouted is "hEllo" | "wOrld"
@@ -127,7 +158,7 @@ type Shouted = CapitalizeSecondLetter<"hello" | "world">
 
 `@capitalizeLiterals(...)` calls the function at compile time. If it throws, the error is reported as a compile error at the place where the type function was applied:
 
-```fa
+```fa planned
 type Invalid = CapitalizeSecondLetter<Integer>
 -- compile error: Only string literals are supported
 ```
@@ -137,10 +168,12 @@ type Invalid = CapitalizeSecondLetter<Integer>
 Fa erases types when it compiles. If you need to know at runtime which member of a union a value holds, the union itself carries that information, so `is` and `when` work without any reflection:
 
 ```fa
-when value is {
-	String => console.log("a string")
-	Integer => console.log("an integer")
+function describe = (value: String | Integer) => when value is {
+	String => "a string"
+	Integer => "an integer"
 }
+
+console.log(describe(1), describe("Fa")) -- an integer a string
 ```
 
 This works because the members of a union are always [distinguishable at runtime](/types/unions#members-must-be-distinguishable): by their kind of value, by their literal values, by their fields, or by the name of a named union member. On a value that is not a union, there is nothing to test at runtime: `is` with a type is decided while compiling.
@@ -158,24 +191,18 @@ You can build a complete immutable graph at compile time under the same rules as
 :::implementation
 ## Implementation details
 
-### JavaScript
+### Union tests
 
-- An anonymous union carries no tag: `is` tests the runtime kind (`typeof`, `Array.isArray`, `instanceof` for the other collections, `=== undefined` for `none` or a successful `Void` outcome), then the literal value, the range, the presence of a distinguishing field (`"age" in value`) or the value of the discriminant. The checker has proven that these tests decide the member. The kinds of [distinguishable members](/types/unions#members-must-be-distinguishable) are chosen so that each test is one `typeof`, `Array.isArray` or `instanceof`: enumerations and `Fields` of up to 32 flags are numbers; `Int64`, `UInt64`, the 128-bit integers and larger `Fields` are `bigint`s.
-- A named `Union` or `Errors` member carries a tag: an object member gets a hidden tag property (`$t`), and a member whose data is not an object is wrapped in a small object holding the tag and the value. Tags are global ids, one per member, assigned per program, so that members of different named unions in one anonymous union (`ApiError | StorageError`) never collide.
-- A member whose definition is a literal is the literal itself (`MyUnion.Hello` is `"hello"`): two members can't accept the same literal, so the literal decides the member, and the value stays readable in JSON.
+The checker accepts distinguishable alternatives. Lowering records each test and projection in the [IR](../../design/intermediate-representation.md). The interpreter uses the selected alternative and its value. [JavaScript](../../design/javascript-output.md#unions) can use the existing representation for an anonymous union, including the kind of a collection, literal values, integer bounds and object fields.
 
-### Native
+A `Union` or `Errors` member has a distinct tag even when its payload is a literal. JavaScript assigns a number to each full tag in the program and writes it in `$t`. The payload shares that object for record members and occupies `value` for other data. A member without data has only its tag. Declarations with the same spelling in different scopes have different identities.
 
-- Every union is a tag and a payload; see `design/compilation-with-llvm.md`. A member's tag is its index in its named union, so an anonymous union of several named unions adds its own tag around them.
+### Type reconstruction at level 7
 
-### Type reconstruction
+Reconstruction will need to preserve pinned enumeration values, flags and references to enclosing named schemas. Evaluate a generic schema at each application and report a failure there with the error message. A `Schema.StringLiteral` requires a well-formed string. Preserve lone surrogates in string values and reject them as literal types, including in nested schemas and static arguments. Lossy decoding would change the type.
 
-- `TypeFromSchema` builds every schema member except `Schema.Fields`; pinned enumeration values other than their positions remain unsupported. A named union or enumeration takes the enclosing `Schema.Named` name, or the name of the applying declaration. A reference to an enclosing named schema builds a recursive type. A schema that is the value of a generic type function is evaluated for each application; an error is `TF004` at that application, with its `message`.
-- `Schema.StringLiteral` requires a well-formed UTF-8 payload. A compile-time string containing a lone surrogate widens to `String`; when a literal type is required, reject it with the fix to use `String` or make the value well-formed. Check schema construction, reconstruction (including nested and generic schemas), and a static value used as a type. Never use lossy decoding to manufacture a literal type.
+### Link metadata and constants at level 7
 
-
-### Link metadata and constants
-
-Generated serializers and worker codecs use analyzed types at build time, rather than interpreting schemas at runtime. Graph constants export symbolic owner and element identities, never interpreter addresses. Keep storage kind, owner paths, capacity and Index in analyzed reflection metadata on every target. Reconstruction validates closed bindings before layout generation; Schema.Reference retains recursive-type semantics. Native/interpreter graph constants relocate symbolic owner/ordinal identities; JavaScript builds target objects before edges. Generated codecs/copy operations receive this metadata even in erased generic code. No runtime schema interpreter or accidental owning recursion is permitted.
+Generated serializers and worker codecs will need the storage kind, owner path, capacity and index of each field even after generic specialization. Resolve symbolic owner and element identities when loading a graph constant. In JavaScript, create the target objects before connecting them. Validate closed bindings before choosing a layout and keep recursive type references distinct from links.
 
 :::

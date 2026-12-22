@@ -127,7 +127,7 @@ impl<'tree> Checker<'tree> {
 	/// The type written after `throws`: errors only.
 	pub fn declared_errors(&mut self, index: usize) -> Option<Type> {
 		let errors = self.written_type(index, false)?;
-		if self.types.is_error(errors) {
+		if self.types.is_error(errors) || self.abstract_parameter(errors).is_some() {
 			return Some(errors);
 		}
 		let message = format!(

@@ -105,6 +105,7 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			fields.push(Field {
+				required_method: false,
 				name: self.text(name).to_string(),
 				value_type,
 				readonly: false,

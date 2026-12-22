@@ -26,6 +26,12 @@ pub enum Receiver {
 	Type(Type),
 }
 
+/// A safe call supplies its receiver from the branch where the value is present.
+pub enum MethodTarget<'a> {
+	Path(&'a [usize]),
+	Value(Box<Value>, usize),
+}
+
 /// A member that a built-in type has.
 enum BuiltinMember {
 	FlagNames,
@@ -137,13 +143,19 @@ impl<'tree> Checker<'tree> {
 	pub fn method_call(
 		&mut self,
 		body: &mut Body<'tree>,
-		operands: &[usize],
+		target: MethodTarget<'_>,
 		explicit: &[usize],
 		arguments: &[usize],
 		wants: Wants,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let (&member, receiver) = operands.split_last()?;
+		let (member, receiver, evaluated) = match target {
+			MethodTarget::Path(operands) => {
+				let (&member, path) = operands.split_last()?;
+				(member, path, None)
+			}
+			MethodTarget::Value(value, member) => (member, &[][..], Some(value)),
+		};
 		if let &[first] = receiver
 			&& let View::Name(qualifier) = syntax::view(self.tree, first)
 			&& self.text(qualifier) == "Math"
@@ -153,7 +165,10 @@ impl<'tree> Checker<'tree> {
 			return self.math(body, self.text(name), arguments, span);
 		}
 		body.selecting(|body, mark| {
-			let receiver = self.receiver(body, receiver, span);
+			let receiver = match evaluated {
+				Some(value) => Some(Receiver::Value(value)),
+				None => self.receiver(body, receiver, span),
+			};
 			let member = syntax::view(self.tree, member);
 			if let (Some(Receiver::Value(value)), View::Name(name)) = (&receiver, &member) {
 				if !value.effects.completes {

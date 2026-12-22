@@ -28,11 +28,11 @@ pub const fn later(construct: &'static str, level: u8) -> Later {
 	Later { construct, level }
 }
 
-/// A step of a path: the node of a field name, or of the index of an item with the node of its
-/// whole read `[…]`.
+/// A field name, an item read with its index, or the call after a member or function value.
 #[derive(Clone, Copy)]
 pub enum Step {
 	Field(usize),
+	Call(usize),
 	Item { index: usize, node: usize },
 }
 
@@ -40,7 +40,7 @@ impl Step {
 	/// The node whose span ends the step.
 	pub fn end(self) -> usize {
 		match self {
-			Step::Field(name) => name,
+			Step::Field(name) | Step::Call(name) => name,
 			Step::Item { node, .. } => node,
 		}
 	}
@@ -515,6 +515,14 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			function: *function,
 			arguments,
 		},
+		Node::FunctionCall { .. }
+		| Node::Access { .. }
+		| Node::Index { .. }
+		| Node::OptionalAccess { .. }
+			if let Some(view) = safe_access(tree, index) =>
+		{
+			view
+		}
 		Node::FunctionCall {
 			function,
 			parameters,
@@ -522,11 +530,6 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			callee: *function,
 			arguments: parameters,
 		},
-		Node::Access { .. } | Node::Index { .. } | Node::OptionalAccess { .. }
-			if let Some(view) = safe_access(tree, index) =>
-		{
-			view
-		}
 		Node::Access { operands } if !operands.is_empty() => View::Access(operands),
 		Node::List { items } => View::List(items),
 		Node::Tuple { items } => View::Tuple {
@@ -749,16 +752,21 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 	}
 }
 
-/// The chain of fields and items that ends at `index`, when a `?.` starts it: the parser nests
-/// `user?.address.city` as a read of `city` on `user?.address`, and `a?.b?.c` as one node. The
-/// steps start at the first `?.` of the node of `?.` nearest the end; the code before it is
-/// `left`, a safe access of its own when it holds a `?.`. Parentheses end a chain, as in
-/// JavaScript.
+/// Keep a chain together from its first safe access. A later guard applies to the actual
+/// return type of the preceding method. Parentheses end the chain.
 fn safe_access(tree: &TypedSyntaxTree, index: usize) -> Option<View<'_>> {
 	let mut steps = Vec::new();
 	let mut current = index;
+	let mut guarded = None;
 	loop {
 		match node(tree, current) {
+			Node::FunctionCall { function, .. } => {
+				steps.push((false, Step::Call(current)));
+				current = match node(tree, *function) {
+					Node::GenericApplication { target, .. } => *target,
+					_ => *function,
+				};
+			}
 			Node::Access { operands } if !operands.is_empty() => {
 				let names = operands[1..].iter().rev();
 				steps.extend(names.map(|&name| (false, Step::Field(name))));
@@ -778,13 +786,29 @@ fn safe_access(tree: &TypedSyntaxTree, index: usize) -> Option<View<'_>> {
 			Node::OptionalAccess { operands } if operands.len() >= 2 => {
 				let names = operands[1..].iter().rev();
 				steps.extend(names.map(|&name| (true, Step::Field(name))));
-				steps.reverse();
-				let left = operands[0];
-				return Some(View::SafeAccess { left, steps });
+				current = operands[0];
+				guarded = Some((current, steps.len()));
 			}
-			_ => return None,
+			_ => break,
 		}
 	}
+	let (left, length) = guarded?;
+	steps.truncate(length);
+	steps.reverse();
+	Some(View::SafeAccess { left, steps })
+}
+
+/// Explicit type arguments and ordinary arguments of a call in a guarded chain.
+pub fn step_arguments(tree: &TypedSyntaxTree, index: usize) -> Option<(&[usize], &[usize])> {
+	let Node::FunctionCall {
+		function,
+		parameters,
+	} = node(tree, index)
+	else {
+		return None;
+	};
+	let explicit = application(tree, *function).map_or(&[][..], |(_, args)| args);
+	Some((explicit, parameters))
 }
 
 /// The root of a place, before its first field or item: `line` in `line.ends[1].x`.

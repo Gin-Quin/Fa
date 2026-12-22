@@ -294,10 +294,20 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let first_type = values.first()?.value_type();
-		if let Some(position) = values.iter().position(|value| {
-			!self.comparable(value.value_type(), first_type) || first_type == Type::Void
-		}) {
-			let other = &values[position];
+		// An optional containing a function can be compared with none.
+		// Comparing the first operand with itself would reject that test.
+		if let Some((position, other)) =
+			values
+				.iter()
+				.enumerate()
+				.skip(1)
+				.find(|&(position, value)| {
+					!self.comparable(value.value_type(), first_type)
+						|| first_type == Type::Void
+						|| (first_type == Type::None
+							&& !self
+								.comparable(value.value_type(), values[position - 1].value_type()))
+				}) {
 			let mut is_number =
 				|value_type| self.without_none(value_type).is_some_and(Type::is_number);
 			if is_number(first_type) && is_number(other.value_type()) {

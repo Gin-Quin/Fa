@@ -9,7 +9,7 @@ use crate::checked::{
 	ObjectPart, PathStep, Statement, Type,
 };
 use crate::codes;
-use crate::members::Receiver;
+use crate::members::{MethodTarget, Receiver};
 use crate::modules::Reference;
 use crate::scopes::{Body, LocalKind, Rehearsal, ReturnRule};
 use crate::syntax::{self, Member, Step, View, later};
@@ -1236,16 +1236,31 @@ impl<'tree> Checker<'tree> {
 		let length = 1 + steps[1..].iter().take_while(|(safe, _)| !safe).count();
 		let (path, rest) = steps.split_at(length);
 		let read = |checker: &mut Self, body: &mut Body<'tree>, local| {
-			let value = checker.local_value(body, local, left_span)?;
-			let value = path
-				.iter()
-				.try_fold(value, |value, &(_, step)| checker.step(body, value, step))?;
+			let mut value = checker.local_value(body, local, left_span)?;
+			let mut steps = path.iter().peekable();
+			while let Some(&(_, step)) = steps.next() {
+				if !value.effects.completes {
+					return Some(value);
+				}
+				if let Step::Field(name) = step
+					&& let Some(&&(_, Step::Call(node))) = steps.peek()
+				{
+					steps.next();
+					let (explicit, arguments) = syntax::step_arguments(checker.tree, node)?;
+					let at = SourceSpan::new(value.span().start, checker.span(node).end);
+					let target = MethodTarget::Value(Box::new(value), name);
+					value =
+						checker.method_call(body, target, explicit, arguments, Wants::Any, at)?;
+				} else {
+					value = checker.step(body, value, step)?;
+				}
+			}
 			match rest {
 				[] => Some(value),
 				_ => checker.safe_read(body, value, rest),
 			}
 		};
-		self.nested(span, 1, |checker| {
+		self.nested(span, path.len(), |checker| {
 			checker.held(body, left, span, |checker, body, local| {
 				let test = checker.alternative_test(body, local, Type::None, left_span)?;
 				let mut leaving = None;
@@ -1253,12 +1268,16 @@ impl<'tree> Checker<'tree> {
 				let read = read(checker, body, local);
 				body.rejoin(leaving);
 				let read = read?;
-				let value_type = checker.optional(read.value_type());
+				let (value_type, then_block) = if read.value_type() == Type::Void {
+					(Type::Void, Default::default())
+				} else {
+					let none = Value::new(ExpressionKind::None, Type::None, span);
+					(checker.optional(read.value_type()), none.into_block().block)
+				};
 				let effects = test.effects.then(read.effects.optional());
-				let none = Value::new(ExpressionKind::None, Type::None, span);
 				let kind = ExpressionKind::If {
 					condition: Box::new(test.expression),
-					then_block: none.into_block().block,
+					then_block,
 					else_block: Some(read.into_block().block),
 				};
 				Some(Value::new(kind, value_type, span).with(None, effects))
@@ -1281,6 +1300,19 @@ impl<'tree> Checker<'tree> {
 				}
 				_ => None,
 			},
+			Step::Call(node) => {
+				let span = SourceSpan::new(value.span().start, self.span(node).end);
+				let (explicit, arguments) = syntax::step_arguments(self.tree, node)?;
+				if !explicit.is_empty() {
+					self.error(
+						codes::GENERIC_ARITY,
+						"This function value takes no generic arguments",
+						span,
+					);
+					return None;
+				}
+				self.indirect_call(body, value, arguments, span)
+			}
 			Step::Item { index, node } => {
 				let span = SourceSpan::new(value.span().start, self.span(node).end);
 				self.item_of(body, value, index, span, false)

@@ -1,0 +1,57 @@
+function note = (text: String): String => {
+	console.log(text)
+	text
+}
+type Address = { city: String }
+type User = {
+	name: String
+	address: Address?
+	suffix: (String) => String
+	function greet = (self, hello: String = note("Hello")) => "{hello} {self.name}"
+	function display = (self) => console.log(self.name)
+	function findAddress = (self): Address? => self.address
+	function choose = <Item>(self, item: Item): Item => item
+	function getSuffix = (self) => self.suffix
+}
+function find = (present: Boolean): User? => {
+	console.log("find", present)
+	if present {
+		User { name = "Ada", address = Address { city = "Lyon" }, suffix = (name) => "{name}!" }
+	} else { none }
+}
+console.log(find(false)?.greet(), find(true)?.greet())
+-- prints: find false
+-- prints: find true
+-- prints: Hello
+-- prints: none Hello Ada
+let absent = find(false)
+let user = find(true)
+-- prints: find false
+-- prints: find true
+absent?.display()
+user?.display()
+-- prints: Ada
+console.log(absent?.greet(note("skip")).length, user?.greet(hello = note("Hi")).length)
+-- prints: Hi
+-- prints: none 6
+console.log(absent?.findAddress()?.city, user?.findAddress()?.city.toUpperCase())
+-- prints: none LYON
+console.log(absent?.suffix("where"), user?.suffix("here"), user?.getSuffix()("ok"))
+-- prints: none here! ok!
+console.log(absent?.choose<String>("a"), user?.choose<Integer>(7))
+-- prints: none 7
+let callback = user?.suffix
+if callback is not none {
+	console.log(callback("bound"))
+}
+-- prints: bound!
+type Failure = Errors { missing }
+type Reader = { function read = (self): String throws Failure => throw Failure.missing }
+function read = (source: Reader?) => source?.read() catch _error => "failed"
+console.log(read(none), read(Reader {}))
+-- prints: none failed
+function items = (present: Boolean): Array<Integer>? => if present { [1] } else { none }
+mutable numbers = items(true)
+numbers?.push(2)
+console.log(numbers?.map((n) => n + 4), numbers)
+-- prints: [5, 6] [1, 2]

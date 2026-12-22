@@ -918,7 +918,14 @@ impl<'tree> Checker<'tree> {
 		}
 		let (target, explicit) = syntax::application(self.tree, callee).unwrap_or((callee, &[]));
 		if let Some(operands) = self.method(body, target) {
-			return self.method_call(body, operands, explicit, arguments, wants, span);
+			return self.method_call(
+				body,
+				crate::members::MethodTarget::Path(operands),
+				explicit,
+				arguments,
+				wants,
+				span,
+			);
 		}
 		let indirect = match syntax::view(self.tree, callee) {
 			View::Name(name) => {
@@ -933,7 +940,7 @@ impl<'tree> Checker<'tree> {
 				}
 				self.global_named(body, self.text(name)).is_some()
 			}
-			View::Access(_) | View::SafeAccess { .. } => false,
+			View::Access(_) => false,
 			_ => true,
 		};
 		if indirect {
@@ -1215,10 +1222,6 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 			View::Access(operands) => self.builtin(body, operands, span),
-			View::SafeAccess { .. } => {
-				self.later(later("a method", 2), span);
-				None
-			}
 			View::Invalid => None,
 			View::Later(later, _) => {
 				self.later(later, span);

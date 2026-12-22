@@ -1,5 +1,5 @@
 -- The steps after `?.` are the reads of a field and of an item. An optional step needs its own
--- `?.`, a field must exist, and a safe access is a value: never a place, never a method, never
+-- `?.`, a field must exist, and a safe access is a value: never a place, never
 -- part of a clause. A dropped safe access does nothing.
 type Address = { city: String }
 type User = { name: String, address: Address? }
@@ -10,6 +10,6 @@ console.log(user?.address.city) -- error: E-OPT-1
 console.log((user?.address).city) -- error: E-OPT-1
 console.log(user?.age) -- error: E-OBJ-5
 user?.name = "Bo" -- error: E-DECL-3
-user?.greet() -- error: E-LEVEL-1
+user?.greet() -- error: E-OBJ-5
 user?.name -- warning: W-DO-1
 console.log(user.name) -- error: E-OPT-1

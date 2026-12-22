@@ -74,6 +74,7 @@ pub struct Generics<'tree> {
 	instances: HashMap<(Declaration, Vec<Argument>), Instance>,
 	bindings: HashMap<Instance, Bindings>,
 	pub active: Bindings,
+	pub(crate) type_calls: Vec<usize>,
 	probing: bool,
 	probes: HashMap<(Option<usize>, usize), Option<Type>>,
 	abstract_parameters: HashMap<Type, Name>,
@@ -254,7 +255,30 @@ impl<'tree> Checker<'tree> {
 		let Instance::Type(index) = self.application(template, explicit, span, Usage::Type)? else {
 			return None;
 		};
+		if let Definition::Type { value } = template.definition
+			&& !matches!(
+				syntax::view(self.tree, value),
+				View::Object(_) | View::NamedUnion { .. } | View::Enumeration(_)
+			) {
+			return self.type_function_result(index, value, span);
+		}
 		self.resolved(index, span)
+	}
+
+	/// A local in a type-producing block uses the same constants and bounds as
+	/// a value parameter. Its caller restores the enclosing bindings.
+	pub(crate) fn bind_constant(
+		&mut self,
+		name: Name,
+		value: usize,
+		annotation: Option<usize>,
+	) -> Option<()> {
+		let argument = self.read_argument(name, value)?;
+		if let Some(bound) = annotation {
+			self.check_bound(name, &argument, bound, name.span())?;
+		}
+		self.generics.active.0.push((name, argument));
+		Some(())
 	}
 
 	fn application(

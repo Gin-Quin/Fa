@@ -1,0 +1,31 @@
+type Optionalize<Value> = when Value is {
+	None => None
+	else => Value?
+}
+type Name<Entity> = when Entity is {
+	{ name: String } => Pick<Entity, { name }>
+	else => String
+}
+type Storage<size: Integer<min = 0>> = if size <= 255 { UInt8 } else { UInt64 }
+type Choose<on: Boolean, label: String> = if on and label == "yes" { String } else { Integer }
+type Count<amount: Integer> = do {
+	let limit = amount + 1
+	Integer<min = 0, max = limit>
+}
+type Repeated<n: Integer, Item> = if n == 0 { Item } else { Repeated<n - 1, Array<Item>> }
+let optional: Optionalize<Integer> = none
+let absent: Optionalize<None> = none
+let already: Optionalize<Integer?> = 5
+let person: Name<{ name: String, age: Integer }> = { name = "Ada" }
+let guest: Name<None> = "guest"
+let small: Storage<255> = 255
+let wide: Storage<256> = 256
+let active: Choose<true, "yes"> = "active"
+let inactive: Choose<false, "yes"> = 7
+let next: Count<3> = 4
+let nested: Repeated<2, Integer> = [[5]]
+console.log(optional, absent, already, person.name, guest) -- prints: none none 5 Ada guest
+console.log(small, wide, active, inactive, next, nested) -- prints: 255 256 active 7 4 [[5]]
+type Unicode<value: String> = if value < "ﬀ" { Boolean } else { Integer }
+let comesFirst: Unicode<"😀"> = true
+console.log(comesFirst) -- prints: true

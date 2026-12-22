@@ -1,5 +1,7 @@
 //! Type functions for collections, object fields and string literals.
 
+mod logic;
+
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;

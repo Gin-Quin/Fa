@@ -18,6 +18,11 @@ pub const GENERIC_OPERATION: &str = "GN016";
 pub const GENERIC_CONSTRAINT_VALUE: &str = "GN019";
 pub const GENERIC_STORAGE: &str = "GN030";
 
+/// A type function recursively applies itself without reaching a result.
+pub const TYPE_FUNCTION_DEPTH: &str = "TF001";
+/// No type pattern accepts the argument of a type function.
+pub const TYPE_FUNCTION_BRANCH: &str = "TF007";
+
 /// A receiver belongs at the start of a method signature.
 pub const MISPLACED_SELF: &str = "FN040";
 /// A receiver always has its enclosing type.

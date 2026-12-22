@@ -1,0 +1,10 @@
+type TextOnly<Member> = when Member is { String => String }
+type Missing = TextOnly<Integer> -- error: TF007
+type Loop<Member> = Loop<Array<Member>>
+type Endless = Loop<Integer> -- error: TF001
+type Repeat<Item> = Repeat<Item>
+type Again = Repeat<String> -- error: TF001
+mutable live = true
+type Choice<Item> = if live { Item } else { None }
+type Late = Choice<Integer> -- error: GN008
+console.log(live)

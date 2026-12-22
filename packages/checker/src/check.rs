@@ -494,6 +494,9 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let name = match syntax::view(self.tree, index) {
+			View::If { .. } | View::When { .. } | View::Do(_) => {
+				return self.type_logic(index, is_result);
+			}
 			View::ErrorType => return self.error_type(span),
 			View::Fields(items) => return self.fields_type(items),
 			View::Enumeration(_) => return self.anonymous_enumeration(span),

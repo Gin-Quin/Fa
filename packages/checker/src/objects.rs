@@ -1221,7 +1221,7 @@ impl<'tree> Checker<'tree> {
 				)
 			} else {
 				if qualifier.is_some() && qualified.is_some() {
-					checker.later(later("a type used as a value", 2), span);
+					checker.type_as_value(span);
 					return None;
 				}
 				(checker.value(body, first, Wants::Operand)?, names)

@@ -1,2 +1,0 @@
-let x = console -- error: E-LEVEL-1
-let y = Integer -- error: E-LEVEL-1

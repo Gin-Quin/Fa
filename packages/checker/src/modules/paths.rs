@@ -171,7 +171,7 @@ impl<'tree> Checker<'tree> {
 			return Some(Some((reference, len)));
 		}
 		self.error(
-			codes::NAMESPACE_VALUE,
+			codes::TYPE_VALUE_CONTEXT,
 			"A namespace has no value. Select one of its members",
 			self.span(operands[len - 1]),
 		);

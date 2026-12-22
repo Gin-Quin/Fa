@@ -13,7 +13,7 @@ use crate::codes;
 use crate::intervals::Interval;
 use crate::scopes::{Body, OffsetRule};
 use crate::statements;
-use crate::syntax::{self, View, later};
+use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants, known};
 
 impl<'tree> Checker<'tree> {
@@ -520,9 +520,11 @@ impl<'tree> Checker<'tree> {
 		{
 			return self.bare_member(id, span);
 		}
-		if let Some((template, explicit)) = self.generic_at(Some(body), index)
-			&& template.is_function()
-		{
+		if let Some((template, explicit)) = self.generic_at(Some(body), index) {
+			if !template.is_function() {
+				self.type_as_value(span);
+				return None;
+			}
 			let id = self.applied_function(
 				template,
 				explicit.unwrap_or_default(),
@@ -530,6 +532,20 @@ impl<'tree> Checker<'tree> {
 				crate::generics::Usage::Reference(wants),
 			)?;
 			return self.function_value(id, span);
+		}
+		if let Some((target, _)) = syntax::application(self.tree, index) {
+			if syntax::identifier(self.tree, target)
+				.is_some_and(|name| body.lookup(self.text(name)).is_some())
+			{
+				self.error(
+					codes::GENERIC_ARITY,
+					"This value takes no generic arguments",
+					span,
+				);
+			} else if self.type_or_constraint(index, true).is_some() {
+				self.type_as_value(span);
+			}
+			return None;
 		}
 		if syntax::lambda(self.tree, index) {
 			let expected = match self.wanted(wants, Kind::Function) {
@@ -701,9 +717,9 @@ impl<'tree> Checker<'tree> {
 			}
 			View::Later(later, _) => later,
 			View::ErrorType | View::Optional(_) | View::Union(_) => {
-				later("a type used as a value", 2)
+				self.type_as_value(span);
+				return None;
 			}
-			View::Function { .. } => later("a function declared inside a block", 2),
 			View::For(_) | View::While { .. } => {
 				self.error(
 					codes::LOOP_WITHOUT_VALUE,
@@ -974,7 +990,7 @@ impl<'tree> Checker<'tree> {
 			}
 			if self.modules.names_namespace(text) {
 				self.error(
-					codes::NAMESPACE_VALUE,
+					codes::TYPE_VALUE_CONTEXT,
 					"A namespace has no value. Select one of its members",
 					span,
 				);
@@ -998,7 +1014,7 @@ impl<'tree> Checker<'tree> {
 			if let Some(id) = self.function_named(text) {
 				return self.function_value(id, span);
 			} else if self.declared_type(text).is_some() {
-				self.later(later("a type used as a value", 2), span);
+				self.type_as_value(span);
 			} else {
 				self.unknown_name(body, text, span);
 			}

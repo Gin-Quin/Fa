@@ -43,8 +43,8 @@ pub const FILE_NAME_CONFLICT: &str = "MOD004";
 pub const SHADOWED_PRELUDE: &str = "W-DECL-1";
 /// A namespace only exposes public members.
 pub const PRIVATE_NAMESPACE_MEMBER: &str = "MOD009";
-/// A namespace has no runtime value.
-pub const NAMESPACE_VALUE: &str = "TY008";
+/// A value used as a type, or a type or namespace used as a value.
+pub const TYPE_VALUE_CONTEXT: &str = "TY008";
 /// A mutable namespace member can be written only from its file.
 pub const PRIVATE_WRITE: &str = "EFF013";
 /// The program cannot invoke its exported function.

@@ -1,0 +1,17 @@
+let x = console -- error: TY008
+let y = Integer -- error: TY008
+type Box<T> = { item: T }
+let a = Box -- error: TY008
+let b = Box<Integer> -- error: TY008
+let c = Array<Integer> -- error: TY008
+let d = Map -- error: TY008
+let e = Math -- error: TY008
+function plain = (n: Integer) => n
+type Wrong = plain -- error: TY008
+type WrongValue = x -- error: TY008
+namespace library = {
+	type Point = { x: Integer }
+	let value = 42
+}
+let unbuilt = library.Point -- error: TY008
+type WrongPath = library.value -- error: TY008

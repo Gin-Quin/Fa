@@ -440,34 +440,18 @@ impl<'tree> Checker<'tree> {
             self.error(codes::LATER_PARAMETER, format!("A default can only use earlier parameters. Move `{name}` before this parameter or pass the argument explicitly."), span);
             return;
         }
-		let declaration = self
-			.top_level_value(name)
-			.filter(|_| body.return_rule != ReturnRule::FieldDefault)
-			.map(|declaration| declaration.span());
-		let is_top_level = body.return_rule == ReturnRule::TopLevel;
-		match (prelude_level(name), declaration) {
-			(Some(level), _) => {
-				let (use_of_name, level) = if level <= 1 {
-					(" used as a value", 2)
-				} else {
-					("", level)
-				};
+		let prelude =
+			prelude_level(name).filter(|_| name != "arguments" && self.sees_prelude(body, name));
+		match prelude {
+			Some(level @ 3..) => {
 				self.error(
 					codes::LATER_LEVEL,
-					format!("`{name}`{use_of_name} is not available yet (language level {level})"),
+					format!("`{name}` is not available yet (language level {level})"),
 					span,
 				);
 			}
-			(_, Some(declaration)) if is_top_level && span.end <= declaration.start => {
-				self.later(
-					later("a top-level value used above its declaration", 2),
-					span,
-				);
-			}
-			(_, Some(_)) if !is_top_level => {
-				self.later(later("reading a top-level value in a function", 2), span);
-			}
-			_ => {
+			Some(_) => self.type_as_value(span),
+			None => {
 				let advice = if !body.pending_parameters.is_empty() {
 					"a default can read only parameters declared before it"
 				} else if body.return_rule == ReturnRule::FieldDefault {
@@ -479,6 +463,14 @@ impl<'tree> Checker<'tree> {
 				self.error(codes::UNDECLARED, message, span);
 			}
 		}
+	}
+
+	pub fn type_as_value(&mut self, span: SourceSpan) {
+		self.error(
+			codes::TYPE_VALUE_CONTEXT,
+			"This name denotes a type or a namespace. Construct a value or select a member",
+			span,
+		);
 	}
 
 	/// A call can name a prelude conversion, a ranged integer or a declared type.
@@ -503,7 +495,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn later_type(&mut self, name: &str, span: SourceSpan) -> bool {
-		let Some(level @ 2..) = prelude_level(name) else {
+		let Some(level @ 3..) = prelude_level(name) else {
 			return false;
 		};
 		self.error(
@@ -549,7 +541,10 @@ impl<'tree> Checker<'tree> {
 		if syntax::is_arrow(self.tree, index) {
 			return self.nested(span, 1, |checker| checker.function_type(index));
 		}
-		if let Some((name, arguments)) = syntax::generic_type(self.tree, index) {
+		if let Some((name, arguments)) = syntax::generic_type(self.tree, index)
+			&& !self.modules.has_binding(self.text(name))
+			&& self.bound_type(self.text(name)).is_none()
+		{
 			let name = self.text(name);
 			if let Some(base) = integer_base(name) {
 				return self.ranged(base, arguments, span).map(Type::Integer);
@@ -615,6 +610,29 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 		}
+		if let Some((target, _)) = syntax::application(self.tree, index) {
+			let known = self.referenced_declaration(None, target).is_some()
+				|| syntax::identifier(self.tree, target).is_some_and(|name| {
+					let name = self.text(name);
+					prelude_level(name).is_some()
+						|| self.declared_type(name).is_some()
+						|| self.bound_type(name).is_some()
+				});
+			if known {
+				self.error(
+					codes::GENERIC_ARITY,
+					"This declaration takes no generic arguments",
+					span,
+				);
+			} else {
+				self.error(
+					codes::UNKNOWN_TYPE,
+					"This name does not identify a generic type",
+					self.span(target),
+				);
+			}
+			return None;
+		}
 		let name = match syntax::view(self.tree, index) {
 			View::If { .. } | View::When { .. } | View::Do(_) => {
 				return self.type_logic(index, is_result);
@@ -630,6 +648,16 @@ impl<'tree> Checker<'tree> {
 					}
 					Some((Reference::Type(position), len)) if operands.len() == len + 1 => {
 						(self.resolved(position, span)?, &operands[len])
+					}
+					Some((Reference::Function(_) | Reference::Value(_), len))
+						if len == operands.len() =>
+					{
+						self.error(
+							codes::TYPE_VALUE_CONTEXT,
+							"This member denotes a value. Write a type here",
+							span,
+						);
+						return None;
 					}
 					None if operands.len() == 2 => {
 						(self.written_type(operands[0], false)?, &operands[1])
@@ -696,10 +724,10 @@ impl<'tree> Checker<'tree> {
 		if let Some(position) = self.declared_type(name) {
 			return self.resolved(position, span);
 		}
-		if self.modules.has_binding(name) && prelude_level(name).is_some() {
+		if self.modules.has_binding(name) {
 			self.error(
-				codes::UNKNOWN_TYPE,
-				format!("`{name}` refers to a declaration in this scope. Write a type here"),
+				codes::TYPE_VALUE_CONTEXT,
+				format!("`{name}` does not denote a type. Write its type or use `Type<{name}>`"),
 				span,
 			);
 			return None;

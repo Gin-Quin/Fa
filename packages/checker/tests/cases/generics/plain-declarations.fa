@@ -1,0 +1,10 @@
+type Plain = { item: Integer }
+type Bad = Plain<Integer> -- error: GN007
+type Wrong = String<Integer> -- error: GN007
+type Missing = Unknown<Integer> -- error: TY007
+let value = Plain<Integer> { item = 3 } -- error: GN007
+function plain = (value: Integer) => value
+let f = plain<Integer> -- error: GN007
+namespace things = { type Item = Integer }
+type Path = things.Item<Integer> -- error: GN007
+type NotGeneric = Boolean<Integer> -- error: GN007

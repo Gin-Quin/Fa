@@ -1390,8 +1390,6 @@ pub fn parameter(tree: &TypedSyntaxTree, mut index: usize) -> Parameter {
 	}
 }
 
-const CONTRACT_CLAUSE: &str = "a contract on a function value";
-
 /// A disabled feature is separate from a recognized form in the wrong
 /// context, such as a statement between the fields of an object.
 fn later_construct(tree: &TypedSyntaxTree, node: &Node) -> Option<Later> {
@@ -1400,26 +1398,12 @@ fn later_construct(tree: &TypedSyntaxTree, node: &Node) -> Option<Later> {
 			is_compile_time: false,
 			..
 		} => later("a parallel `for`", 7),
-		Node::ContractClause { .. } => later(CONTRACT_CLAUSE, 2),
-		Node::Predicate { .. } => later("an exported predicate", 2),
 		Node::Throws { signature, .. }
 			if generic_type(tree, *signature)
 				.is_some_and(|(name, _)| tree.name(name) == "Task") =>
 		{
 			later("a `Task` type with `throws`", 5)
 		}
-		Node::Throws { .. } => later("a function type with `throws`", 2),
-		Node::GenericApplication { .. } => later("a generic application `<…>`", 2),
-		Node::ArrowFunction { signature, .. } if !signature.clauses.is_empty() => {
-			later(CONTRACT_CLAUSE, 2)
-		}
-		Node::ArrowFunction { .. } => later("a lambda", 2),
-		Node::Namespace { .. } => later("a namespace", 2),
-		Node::ExportValue { .. }
-		| Node::ExportFunction { .. }
-		| Node::ExportType { .. }
-		| Node::ExportNamespace { .. } => later("`export`", 2),
-		Node::Parameters { .. } => later("a function type", 2),
 		Node::Use { .. } => later("`use`", 3),
 		Node::Reuse { .. } => later("`reuse`", 3),
 		Node::Copy { .. } => later("`copy`", 3),

@@ -1,9 +1,9 @@
--- Type values come later. An integer alias converts normally.
+-- Integer aliases are types and convert normally.
 type Box<Item> = { item: Item }
 type Count = Integer
 function local = () => {
 	type Inner = Integer
 }
-let value = Count -- error: E-LEVEL-1
+let value = Count -- error: TY008
 console.log(Count(1))
 local()

@@ -303,6 +303,22 @@ impl<'tree> Checker<'tree> {
 			span,
 		} in callbacks
 		{
+			// A recursive call forwarding the same parameter under the same
+			// generic bindings already has the required callback table.
+			if let Source::Forward(_, id) = source
+				&& self.generics.callbacks.get(&id)?.formal.name == formal.name
+				&& self
+					.generics
+					.active
+					.0
+					.iter()
+					.all(|binding| context.bindings.0.contains(binding))
+			{
+				let value = Argument::Type(Type::Object(id));
+				self.generics.active.0.push((formal.name, value.clone()));
+				key.push(value);
+				continue;
+			}
 			let actual = match source {
 				Source::Abstract => &[][..],
 				Source::Local(_) => {
@@ -421,6 +437,11 @@ impl<'tree> Checker<'tree> {
 		id: ObjectId,
 		index: usize,
 	) -> Option<Value> {
+		if let Some((local, source, [])) = self.callback_at(body, index)
+			&& source == id
+		{
+			return self.local_value(body, local, self.span(index));
+		}
 		let callback = self.generics.callbacks.get(&id)?;
 		for &local in &callback.reads {
 			body.mark_read(local);

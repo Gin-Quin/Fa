@@ -1,0 +1,6 @@
+function repeat = (map: <T>(item: T) => T, n: Integer): Integer => {
+	if n <= 0 { map(7) } else { repeat(map, n - 1) }
+}
+function identity = <T>(item: T) => item
+console.log(repeat(identity, 3), repeat((x) => x, 2))
+-- prints: 7 7

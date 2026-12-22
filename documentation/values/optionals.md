@@ -2,7 +2,7 @@
 
 An **optional** value may hold either a value or `none`.
 
-`none` is the single value of the type `None`, and `T?` is shorthand for `Optional<T>`, which is the union `T | None`:
+`none` is the single value of the type `None`. Write `T?` for `Optional<T>`, the union `T | None`.
 
 ```fa
 type MaybeInteger = Integer?
@@ -14,13 +14,22 @@ All three declarations are the same type.
 
 ### Nested optionals
 
-`T??` is `T?`: an optional of an optional is the same optional, since `T | None | None` is `T | None`. There is a single `none`, which can't say which level is absent.
+`T??` is the same type as `T?` because `T | None | None` is `T | None`. There is only one `none`, so you cannot tell which level is absent.
 
-So `get` on a collection of optionals returns a single optional: with `let values: Array<Integer?> = [1, none]`, both `values.get(1)` (a stored `none`) and `values.get(5)` (no element) are `none`. When the difference matters, check the index first (`if index < values.length`), or use a union with a named member instead of `none`.
+On a collection of optionals, `get` returns a single optional. Both a stored `none` and an out-of-bounds index yield `none`.
+
+```fa
+let values: Array<Integer?> = [1, none]
+console.log(values.get(1), values.get(5)) -- none none
+```
+
+When the difference matters, check the index first with `if 0 <= index < values.length`, or store a union with a named member for the missing value.
 
 ## Declaring optionals
 
 ```fa
+type Dog = { name: String }
+
 -- an optional that holds none
 let missingDog: Dog? = none
 
@@ -28,15 +37,15 @@ let missingDog: Dog? = none
 let foundDog: Dog? = Dog { name = "Rex" }
 ```
 
-A value that is not optional can never be `none`: the compiler rejects `let dog: Dog = none`.
+The compiler rejects `let dog: Dog = none` because `Dog` requires a value.
 
 :::note
-`None` is the type of an absent value, not the return type of a function that returns nothing. In a function type, a function that returns nothing is written with `Void`: `(message: String) => Void`. `Void` is a unit type that can't hold a value you use; see [tuples](/values/tuples#no-unit-tuple) and [defining functions](/functions/defining-functions).
+`None` describes an absent value. Write `Void` in the type of a function that returns nothing, as in `(message: String) => Void`. See [tuples](/values/tuples#no-unit-tuple) and [defining functions](/functions/defining-functions).
 :::
 
 ## Testing for none
 
-Use `is none` and `is not none`:
+Use `is none` or `is not none` to test for absence.
 
 ```fa
 mutable sum: Integer? = none
@@ -48,132 +57,168 @@ if sum is none {
 console.log(sum) -- 0
 ```
 
-`none` is not `false`, and Fa has no truthiness: an optional cannot be used directly as a condition.
+An `if` condition requires a `Boolean`. An optional such as `Dog?` needs an explicit test.
 
 ```fa
-let dog: Dog? = findDog()
-
-if dog { -- error: expected a `Boolean`, found `Dog?`
-}
-
-if dog is not none { -- OK
-	dog.bark()
+type Dog = { name: String }
+function show = (dog: Dog?) => {
+	if dog { console.log(dog) } -- error: E-BOOL-1
 }
 ```
 
-This also means that `0`, `""` and an empty collection are never confused with `none`:
+Values such as `0`, `""` and an empty collection are present.
 
 ```fa
-let sum: Integer? = 0
-
-assert sum is 0        -- sum holds 0
-assert sum is not none -- sum is not none
+function show = (sum: Integer?) => console.log(sum is 0, sum is not none)
+show(0)    -- true true
+show(none) -- false false
 ```
 
 See [logical operators](/operations/logical).
 
 ## Narrowing
 
-Once you have tested an optional, with `is none`, `is not none`, `== none` or `!= none`, the compiler narrows its type for the rest of the branch (comparing it with a literal narrows too: after `if maybe == 42`, `maybe` is `42`):
+A test with `is none`, `is not none`, `== none` or `!= none` narrows an optional for the rest of the branch. Comparing with a literal narrows too. For example, inside `if maybe == 42`, `maybe` is `42`.
 
 ```fa
-let dog: Dog? = findDog()
-
-if dog is not none {
-	dog.bark() -- `dog` is a `Dog` here
+type Dog = {
+	name: String
+	function bark = (self) => console.log("{self.name} barks")
 }
+
+function greet = (dog: Dog?) => {
+	if dog is not none {
+		dog.bark() -- `dog` is a `Dog` here
+	}
+}
+
+greet({ name = "Rex" }) -- Rex barks
 ```
 
-Narrowing also works after an early return: if the `none` case leaves the function, the value is no longer optional for the rest of it.
+After an early return for `none`, the rest of the function can use the present value.
 
 ```fa
+type User = { name: String }
+
 function greet = (user: User?) => {
 	if user is none {
 		return
 	}
 
-	-- here `user` has type `User`, not `User?`
+	-- Here `user` has type `User`.
 	console.log(user.name)
 }
 ```
 
-The rules of narrowing (which places can be narrowed, and what ends a narrowing) are described in [narrowing](/control-flow/conditionals#narrowing). In short: local values, parameters and the paths of their fields are narrowed, and an assignment of the place or a call that may replace it ends the narrowing (mutating the narrowed value, like `items.push(1)`, keeps it).
+A local, a parameter or a path through their fields can narrow. Replacing the narrowed value by assignment or a call ends that narrowing. Mutating the value itself, as in `items.push(1)`, preserves its presence. See [narrowing](/control-flow/conditionals#narrowing) for the full rules.
 
-`when` narrows the same way, in each branch, when its subject is a plain name:
+When its subject is a plain name, `when` narrows it in each branch.
 
 ```fa
-when user is {
+type User = { name: String }
+function show = (user: User?) => when user is {
 	none => console.log("nobody")
 	User => console.log(user.name)
 }
+
+show(none)             -- nobody
+show({ name = "Ada" }) -- Ada
 ```
 
 ## Safe access
 
-The `?.` operator reads through an optional without narrowing it first. It evaluates to `none` when the left side is `none`:
+Use `?.` to read a field or call a method on an optional. Fa evaluates the receiver once. If it is `none`, the whole chain yields `none` and skips the call, including its arguments and defaults.
 
 ```fa
-user?.name    -- field access: String?
-user?.greet() -- method call: none if there is no user
-```
-
-`?.` short-circuits the whole chain on its right, like in JavaScript: when `user` is `none`, `user?.address.city` is `none`, and `.address.city` is not evaluated. The result is optional once, whatever the length of the chain. A `?.` is only needed where a value of the chain is itself optional:
-
-```fa
-let city = user?.address?.city -- String?: `user` and `address` are both optional
-```
-
-A method's own optional result needs another guard: `user?.findAddress()?.city`.
-The chain's short circuit does not remove absence from a method's result, an
-optional field, or a returned function pointer.
-
-Starting an optional call also short-circuits: `start user?.load()` has type
-`Task<Result>?`. When the receiver is `none`, it creates no task and evaluates
-neither arguments nor defaults. Handle the absent case before awaiting or using
-the task. A detached optional start does nothing when absent. `await user?.load()`
-awaits the call only when present and yields `Result?`.
-
-`?.` on a value that is not optional is an error. A `?.` call to a method that returns nothing can only be a statement: its value can't be used.
-
-`?.` is the only safe access operator: there is no `?[...]` or `?(...)`. To index an optional collection or to call an optional function pointer, narrow it first:
-
-```fa
-let scores: Array<Integer>? = loadScores()
-
-if scores is not none {
-	console.log(scores.get(0))
+type User = {
+	name: String
+	function greet = (self, hello: String = "Hello") =>
+		"{hello} {self.name}"
 }
+
+function greeting = (): String => {
+	console.log("called")
+	"Hi"
+}
+
+let missing: User? = none
+let found: User? = { name = "Ada" }
+console.log(missing?.greet(greeting()))   -- none
+console.log(found?.name, found?.greet()) -- Ada Hello Ada
+```
+
+The first call prints only `none` because `greeting()` never runs. A single `?.` protects all following reads of required fields. For example, `user?.address.city` works when every user has an address. Guard each additional optional in the chain with its own `?.`.
+
+```fa
+type Address = { city: String }
+type User = {
+	address: Address?
+	function findAddress = (self): Address? => self.address
+}
+
+function show = (user: User?) => {
+	console.log(user?.address?.city, user?.findAddress()?.city)
+}
+
+show({ address = { city = "Lyon" } }) -- Lyon Lyon
+show({ address = none })              -- none none
+show(none)                            -- none none
+```
+
+A method that can fail still needs `try` or `catch` when called through `?.`. Only a present receiver can trigger that failure. See [errors](/values/errors).
+
+With the planned [asynchronous calls](/advanced/concurrency), `start user?.load()` has type `Task<Result>?`. An absent receiver skips the task, arguments and defaults. Handle absence before using or awaiting that task. A detached optional start does nothing when absent. `await user?.load()` awaits the call only when present and yields `Result?`.
+
+Using `?.` on a required value is an error. A safe call to a method that returns nothing can only be a statement.
+
+Fa has no `?[...]` or `?(...)` operator. Narrow an optional collection before indexing it. Narrow an optional function value before calling it, including one returned by safe access.
+
+```fa
+type Labels = { format: (Integer) => String }
+function show = (labels: Labels?, scores: Array<Integer>?) => {
+	let format = labels?.format
+	if scores is not none and format is not none {
+		console.log(format(scores.get(0) ?? 0))
+	}
+}
+
+show({ format = (n) => "{n} points" }, [7]) -- 7 points
 ```
 
 ## Fallback values
 
-Use `??` to supply a fallback when an optional is `none`:
+Use `??` to supply a fallback when an optional is `none`.
 
 ```fa
-let city = user?.address?.city ?? "unknown" -- String
-let firstItem = items.get(0) ?? 0           -- Integer
+let items: Array<Integer> = []
+let firstItem = items.get(0) ?? 0
+console.log(firstItem) -- 0
 ```
 
-The right side is only evaluated when the left side is `none`. The result is optional only when the right side is optional. `??` on a value that is not optional is an error, including a second `??` in `a ?? b ?? c` when `b` is not optional. The right side can also leave: `let user = found ?? return none` exits the function when `found` is `none`. `??` binds looser than `and` and `or`: see [order of operations](/operations/arithmetic#order-of-operations).
+The right side runs only when the left side is `none`. The result is optional only when the right side is optional. Using `??` on a required value is an error, including a second `??` in `a ?? b ?? c` when `b` is required. The right side can also leave the function. For example, `let user = found ?? return none` exits when `found` is `none`. See [order of operations](/operations/arithmetic#order-of-operations) for how `??` binds more loosely than `and` and `or`.
 
-`??` only applies to optionals. It cannot be used on a call that can fail: errors are handled with `try` and `catch`. See [errors](/values/errors).
+If a call returns an optional and can also fail, handle the error with `try` or `catch` before using `??` on the optional. See [errors](/values/errors).
 
 ## Optionals and errors
 
-Optionals and errors are two separate mechanisms:
-
-- an **optional** (`User?`) represents **absence**, which is a normal, expected outcome: a lookup that found nothing,
-- an **error** (`throws NotFound`) means that the operation **failed**, and the caller may want to know why.
+A search can return `User?` when finding nobody is an expected outcome. An operation that requires a user can instead fail with an error that tells the caller what went wrong.
 
 ```fa
-function findUser = (id: Integer): User? => ...              -- may simply not exist
-function loadUser = (id: Integer): User throws ApiError => ... -- may fail, with a reason
+type User = { name: String }
+type Lookup = Errors { Missing }
 
-let name = findUser(12)?.name ?? "anonymous" -- absence: `?.` and `??`
-let user = try loadUser(12)                  -- failure: propagate the error to the caller
+function findUser = (id: Integer): User? =>
+	if id == 12 { User { name = "Ana" } } else { none }
+
+function loadUser = (id: Integer): User throws Lookup =>
+	findUser(id) ?? throw Lookup.Missing
+
+console.log(findUser(0)?.name ?? "anonymous") -- anonymous
+let user = try loadUser(12)
+console.log(user.name) -- Ana
 ```
 
-Many collection operations come in both forms: `items[index]` throws `IndexError` when the index cannot be proven in bounds (see [range analysis](/values/numbers#range-analysis)), while `items.get(index)` returns an optional. See [arrays](/collections/arrays).
+Many collection operations offer both forms. The compiler requires handling `IndexError` for `items[index]` unless it can prove the index is in bounds. The call `items.get(index)` returns an optional. See [range analysis](/values/numbers#range-analysis) and [arrays](/collections/arrays).
 
 :::implementation
 ## Implementation details
@@ -182,5 +227,5 @@ The [checker](../../design/checker.md#515-optionals) normalizes `T?` to a union 
 
 The [IR](../../design/intermediate-representation.md#optionals) makes this control flow explicit. JavaScript represents absence by `undefined`. The presentation pass can recover `?.` and `??` when the required evaluation order is unchanged. The [programs](../../conformance/level-1/optionals/) run both generated forms and the interpreter.
 
-Optional method calls need the method rules of level 2. A future ownership check must keep a temporary receiver alive through its final access and handle cleanup on both paths.
+[Safe calls](../../conformance/level-2/methods/safe-access.fa) put argument evaluation, default binding and the call on the present branch. That branch handles errors like an ordinary call. A returned optional starts a new test if the chain continues through `?.`. A future ownership check must keep a temporary receiver alive through its final access and handle cleanup on both paths.
 :::

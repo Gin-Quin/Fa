@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use fa_parser::SourceSpan;
+use fa_parser::{Name, SourceSpan};
 
 use crate::checked::{FieldPath, FunctionId, LocalId, ObjectId, Type};
 use crate::facts::{Condition, Facts, LoopFacts, Origin, Side};
@@ -22,6 +22,8 @@ pub enum LocalKind {
 	Let,
 	Binding,
 	Mutable,
+	/// The binding needs either access from the declaring file or a mutation effect.
+	ReadOnlyModule(Name),
 }
 
 #[derive(Clone)]

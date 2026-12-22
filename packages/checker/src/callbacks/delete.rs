@@ -9,8 +9,7 @@ use crate::checked::{
 	ArithmeticOperator, Block, Builtin, Callee, ExpressionKind, Statement, TableKind, Type,
 };
 use crate::codes;
-use crate::iteration::place_root;
-use crate::scopes::{Body, LocalKind};
+use crate::scopes::Body;
 use crate::values::{Effects, Value, Wants};
 
 use super::Inputs;
@@ -36,17 +35,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let argument = self.single_argument("deleteWhere", span, arguments, "callback")?;
-		let Some(root) = place_root(&collection.expression).filter(|local| {
-			body.local(*local)
-				.is_some_and(|state| state.kind == LocalKind::Mutable)
-		}) else {
-			self.error(
-				codes::MUTABLE_RECEIVER,
-				"deleteWhere needs a mutable receiver",
-				collection.span(),
-			);
-			return None;
-		};
+		let root = self.mutable_receiver(body, &collection, "deleteWhere")?;
 		let mut statements = Vec::new();
 		let path = self.writable_path(body, &mut collection.expression, &mut statements)?;
 		let inputs = Inputs::new(self, ty);

@@ -1,0 +1,13 @@
+namespace counter = {
+	mutable count = 0
+	mutable history: Array<Integer> = []
+	function read = () => count
+}
+use { count as visits, history } = counter
+let oldCount = counter.read()
+counter.count += 1
+history.push(visits)
+visits += 2
+counter.history.push(counter.read())
+console.log(oldCount, visits, counter.count, history)
+-- prints: 0 3 3 [1, 3]

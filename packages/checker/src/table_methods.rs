@@ -12,8 +12,7 @@ use crate::codes;
 use crate::facts::Side;
 use crate::field_facts::FieldChange;
 use crate::intervals::Interval;
-use crate::iteration::place_root;
-use crate::scopes::{Body, LocalKind};
+use crate::scopes::Body;
 use crate::values::{Effects, Value, Wants};
 
 impl<'tree> Checker<'tree> {
@@ -84,17 +83,7 @@ impl<'tree> Checker<'tree> {
 			table = Value::new(ExpressionKind::Local(receiver), ty, span);
 			None
 		} else {
-			let Some(root) = place_root(&table.expression).filter(|local| {
-				body.local(*local)
-					.is_some_and(|state| state.kind == LocalKind::Mutable)
-			}) else {
-				self.error(
-					codes::MUTABLE_RECEIVER,
-					format!("`{name}` needs a mutable receiver"),
-					table.span(),
-				);
-				return None;
-			};
+			let root = self.mutable_receiver(body, &table, name)?;
 			let path = self.writable_path(body, &mut table.expression, &mut prefix)?;
 			Some((root, path))
 		};

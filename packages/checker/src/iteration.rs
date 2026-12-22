@@ -340,14 +340,13 @@ impl<'tree> Checker<'tree> {
 				continue;
 			};
 			debug_assert_eq!(root, iteration.root);
-			let mutable = body
-				.local(root)
-				.is_some_and(|owner| owner.kind == LocalKind::Mutable)
-				&& self.mutable_path(&path);
+			let owner = body.local(root).map(|state| state.kind);
 			let state = &mut body.locals[local.0 as usize];
 			state.item_of = Some(root);
-			if mutable {
-				state.kind = LocalKind::Mutable;
+			if let Some(kind @ (LocalKind::Mutable | LocalKind::ReadOnlyModule(_))) = owner
+				&& self.mutable_path(&path)
+			{
+				state.kind = kind;
 			}
 			iteration.bindings.push((*local, path));
 		}
@@ -395,6 +394,31 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		Some(())
+	}
+
+	/// Mutating collection methods use the same permission as assignments,
+	/// including when the receiver is a field or an iteration binding.
+	pub fn mutable_receiver(
+		&mut self,
+		body: &Body,
+		receiver: &Value,
+		method: &str,
+	) -> Option<LocalId> {
+		if let Some(local) = place_root(&receiver.expression) {
+			match body.local(local)?.kind {
+				LocalKind::Mutable => return Some(local),
+				LocalKind::ReadOnlyModule(name) => {
+					return self.refuse_module_write(name, receiver.span());
+				}
+				_ => {}
+			}
+		}
+		self.error(
+			codes::MUTABLE_RECEIVER,
+			format!("`{method}` needs a mutable receiver"),
+			receiver.span(),
+		);
+		None
 	}
 
 	fn can_change(

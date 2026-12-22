@@ -15,8 +15,7 @@ use crate::facts::{Bound, Proof, Side};
 use crate::field_facts::FieldChange;
 use crate::indices::Bounds;
 use crate::intervals::Interval;
-use crate::iteration::place_root;
-use crate::scopes::{Body, LocalKind};
+use crate::scopes::Body;
 use crate::values::{Effects, Value, Wants};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -318,17 +317,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let arguments =
 			self.builtin_arguments(name, span, arguments, parameters.iter().copied())?;
-		let Some(local) = place_root(&array.expression).filter(|&local| {
-			body.local(local)
-				.is_some_and(|state| state.kind == LocalKind::Mutable)
-		}) else {
-			self.error(
-				codes::MUTABLE_RECEIVER,
-				format!("`{name}` needs a mutable receiver: declare it with `mutable`"),
-				array.span(),
-			);
-			return None;
-		};
+		let local = self.mutable_receiver(body, &array, name)?;
 		let mut statements = Vec::new();
 		let path = self.writable_path(body, &mut array.expression, &mut statements)?;
 		let mut effects = array.effects;

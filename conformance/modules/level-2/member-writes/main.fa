@@ -1,0 +1,8 @@
+use { count as visits, history, seen } = counter
+visits += 1 -- error: EFF013
+history.push(1) -- error: EFF013
+seen.add(2) -- error: EFF013
+counter.history.deleteWhere((n) => n == 1) -- error: EFF013
+for item in counter.history {
+	item = 0 -- error: EFF013
+}

@@ -1,0 +1,5 @@
+export namespace = {
+	mutable count = 0
+	mutable history: Array<Integer> = []
+	mutable seen: Set<Integer> = []
+}

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use fa_parser::Name;
+use fa_parser::{Name, SourceSpan};
 
 use crate::check::{Checker, checked_body};
 use crate::checked::{
@@ -161,11 +161,31 @@ impl<'tree> Checker<'tree> {
 			return Some(local);
 		}
 		let local = body.temporary(name.span(), init.ty)?;
-		if body.return_rule == ReturnRule::TopLevel && self.modules.can_write(name) {
-			body.locals[local.0 as usize].kind = self.globals.values[&name].kind;
-		}
+		let kind = self.globals.values[&name].kind;
+		let needs_effect = kind == LocalKind::Mutable && body.return_rule != ReturnRule::TopLevel;
+		body.locals[local.0 as usize].kind = if needs_effect || !self.modules.can_write(name) {
+			LocalKind::ReadOnlyModule(name)
+		} else {
+			kind
+		};
 		self.connect(body, local, init);
 		Some(local)
+	}
+
+	pub fn refuse_module_write<T>(&mut self, name: Name, span: SourceSpan) -> Option<T> {
+		if self.modules.can_write(name) {
+			self.later(
+				syntax::later("a mutation effect on a module value", 3),
+				span,
+			);
+		} else {
+			self.error(
+				codes::PRIVATE_WRITE,
+				"Only the declaring file can change a namespace member",
+				span,
+			);
+		}
+		None
 	}
 
 	fn connect(&self, body: &mut Body<'tree>, local: LocalId, init: Initializer) {

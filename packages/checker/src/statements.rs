@@ -1295,16 +1295,6 @@ fn assigned_place<'tree>(
 				_ => break,
 			}
 		}
-		if let Some(declaration) = global
-			&& !checker.modules.can_write(declaration)
-		{
-			checker.error(
-				codes::PRIVATE_WRITE,
-				"Only the declaring file can change a namespace member",
-				span,
-			);
-			return None;
-		}
 	}
 	let Some(local) = body
 		.lookup(name)
@@ -1337,6 +1327,9 @@ fn assigned_place<'tree>(
 		return None;
 	}
 	let (code, message) = match (state.kind, is_field) {
+		(LocalKind::ReadOnlyModule(declaration), _) => {
+			return checker.refuse_module_write(declaration, span);
+		}
 		(LocalKind::Mutable, false) => {
 			return Some(AssignedPlace {
 				local,

@@ -1,0 +1,19 @@
+namespace counter = {
+	mutable count = 0
+	mutable history: Array<Integer> = []
+	mutable seen: Set<Integer> = []
+	function increment = () => {
+		count += 1 -- error: E-LEVEL-1
+		history.push(count) -- error: E-LEVEL-1
+		seen.add(count) -- error: E-LEVEL-1
+		history.deleteWhere((n) => n == 0) -- error: E-LEVEL-1
+	}
+}
+function reset = () => {
+	counter.count = 0 -- error: E-LEVEL-1
+}
+function overwrite = () => {
+	for item in counter.history {
+		item = 0 -- error: E-LEVEL-1
+	}
+}

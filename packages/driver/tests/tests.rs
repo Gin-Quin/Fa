@@ -107,3 +107,31 @@ fn check_entries(file: &str, program: &fa_ir::Program, expected: &[(&str, i32, &
 		}
 	}
 }
+
+#[test]
+fn namespace_writes_are_visible_to_helpers_in_one_test_only() {
+	let source = r#"namespace counter = {
+	mutable count = 0
+	function read = () => count
+	test "write" {
+		count += 1
+		console.log(read())
+	}
+	test "read" { console.log(read()) }
+}"#;
+	let compilation = compile(source, "counter.test.fa", Target::JavaScript).unwrap();
+	assert!(
+		!compilation.has_errors(),
+		"{}",
+		compilation.rendered_diagnostics()
+	);
+	let expected = [
+		("counter.write", 0, "1\n", ""),
+		("counter.read", 0, "0\n", ""),
+	];
+	check_entries(
+		"test-namespace.js",
+		&compilation.program.unwrap(),
+		&expected,
+	);
+}

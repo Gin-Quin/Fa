@@ -475,6 +475,18 @@ impl<'text> Parser<'text> {
 
 	fn simple_statement(&mut self, keyword: Token<'_>) -> Parsed<Statement> {
 		match keyword.text {
+			"expose" => {
+				let name = self.name()?;
+				let local = self
+					.locals
+					.get(name.text)
+					.ok_or_else(|| name.error("unknown module local"))?
+					.0;
+				self.require("as")?;
+				let name = self.function_name()?;
+				let initializer = self.function_reference(name, "module initializer")?;
+				Ok(Statement::Expose { local, initializer })
+			}
 			"local" => {
 				let local = self.declaration()?;
 				let value = if self.consume("=") {
@@ -710,6 +722,13 @@ impl<'text> Parser<'text> {
 			return self.operation();
 		}
 		let arguments = self.tokens.get(2).is_some_and(|token| token.text == "(");
+		if arguments && self.consume("module") {
+			let name = self.function_name()?;
+			let id = self.function_reference(name, "module initializer")?;
+			self.require("(")?;
+			self.require(")")?;
+			return Ok(Value::Module(id));
+		}
 		if arguments && self.consume("closure") {
 			let name = self.function_name()?;
 			let function = self.function_reference(name, "function")?;

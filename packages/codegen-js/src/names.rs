@@ -105,6 +105,7 @@ impl Names {
 			.chain(&GLOBALS)
 			.map(|name| name.to_string())
 			.collect();
+		taken.insert("$modules".to_owned());
 		taken.extend(helpers::NAMES.iter().map(|name| name.to_string()));
 		let functions: Vec<String> = program
 			.functions

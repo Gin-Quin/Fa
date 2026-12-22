@@ -259,6 +259,12 @@ impl<'program> Translator<'program> {
 
 	fn statement(&mut self, statement: &Statement) -> tree::Statement {
 		match statement {
+			Statement::Expose { local, initializer } => {
+				tree::Statement::Expression(Expression::Call {
+					callee: tree::Callee::Expose(*initializer, *local),
+					arguments: Vec::new(),
+				})
+			}
 			Statement::Declare { local, value } => tree::Statement::Declare {
 				local: *local,
 				value: value.as_ref().map(|value| {
@@ -377,6 +383,21 @@ impl<'program> Translator<'program> {
 				)
 			}
 			Value::Use(operand) => self.store(receiver, target, operand),
+			Value::Module(id) => {
+				let result = &self.program.function(*id).result;
+				let value = Expression::Call {
+					callee: tree::Callee::Module(*id),
+					arguments: Vec::new(),
+				};
+				if converts_fields(result, target) {
+					return Expression::ProjectCall {
+						callee: Callee::Function(*id),
+						target: target.clone(),
+						value: Box::new(value),
+					};
+				}
+				assigned(value, result, target, self.rounds_integers)
+			}
 			Value::Closure(id, captures) => {
 				self.calls.push(id.index());
 				let parameters = self.program.function(*id).parameters();

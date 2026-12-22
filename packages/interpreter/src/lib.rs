@@ -87,6 +87,8 @@ fn execute(
 					function: program.function(function),
 					depth: 0,
 					locals: Vec::new(),
+					exposed: Vec::new(),
+					outer: None,
 				};
 				match entry.execute() {
 					Ok(Flow::Throw(error)) => {
@@ -689,7 +691,17 @@ impl Datum<'_> {
 	}
 }
 
-struct Frame<'run, 'writer> {
+/// Module storage stays in the root frame. A call borrows its current
+/// contents and descendants keep that borrow for the duration of the call.
+#[derive(Clone, Copy)]
+struct ModuleValues<'run, 'frame> {
+	exposed: &'frame [(fa_ir::FunctionId, fa_ir::LocalId)],
+	locals: &'frame [Option<Datum<'run>>],
+}
+
+struct Frame<'run, 'writer, 'frame> {
+	exposed: Vec<(fa_ir::FunctionId, fa_ir::LocalId)>,
+	outer: Option<ModuleValues<'run, 'frame>>,
 	program: &'run Program,
 	run: &'run Run<'writer>,
 	function: &'run Function,
@@ -707,7 +719,14 @@ enum Flow<'run> {
 	Throw(Datum<'run>),
 }
 
-impl<'run> Frame<'run, '_> {
+impl<'run> Frame<'run, '_, '_> {
+	fn module_values(&self) -> ModuleValues<'run, '_> {
+		self.outer.unwrap_or(ModuleValues {
+			exposed: &self.exposed,
+			locals: &self.locals,
+		})
+	}
+
 	/// The flow that ends the body: it completes, returns or fails, never breaks.
 	fn execute(mut self) -> Result<Flow<'run>, i32> {
 		// The locals are counted as long as the frame lives: deep calls of a function with many
@@ -840,6 +859,7 @@ impl<'run> Frame<'run, '_> {
 
 	fn statement(&mut self, statement: &Statement) -> Result<Flow<'run>, i32> {
 		match statement {
+			Statement::Expose { local, initializer } => self.exposed.push((*initializer, *local)),
 			Statement::Declare { local, value: None } => self.locals[local.index()] = None,
 			Statement::Declare {
 				local,
@@ -1114,6 +1134,8 @@ impl<'run> Frame<'run, '_> {
 				let function = self.program.function(identifier);
 				let mut frame = Frame {
 					locals: arguments,
+					exposed: Vec::new(),
+					outer: Some(self.module_values()),
 					program: self.program,
 					run: self.run,
 					function,
@@ -1252,6 +1274,16 @@ impl<'run> Frame<'run, '_> {
 				Boolean(Some(self.read(operand)?.kind()) == member.kind())
 			}
 			Value::Use(operand) => self.read_as(operand, target)?,
+			Value::Module(id) => {
+				let values = self.module_values();
+				let value = values
+					.exposed
+					.iter()
+					.find(|(key, _)| key == id)
+					.and_then(|(_, local)| values.locals[local.index()].as_ref())
+					.ok_or_else(|| self.run.stop("uninitialized module value"))?;
+				self.project(value.clone(), target)?
+			}
 			Value::Closure(id, captures) => {
 				let parameters = self.program.function(*id).parameters();
 				let captured = captures

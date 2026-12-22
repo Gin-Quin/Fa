@@ -49,6 +49,14 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		callbacks: Vec::new(),
 	};
 	let mut sections = Vec::new();
+	if program.functions.iter().any(|f| {
+		f.body
+			.statements
+			.iter()
+			.any(|s| matches!(s, fa_ir::Statement::Expose { .. }))
+	}) {
+		sections.push("const $modules = [];\n".to_string());
+	}
 	for function in &module.functions {
 		printer.function(function);
 		sections.push(std::mem::take(&mut printer.output));
@@ -672,6 +680,12 @@ impl<'program> Printer<'program> {
 		let callee = match callee {
 			Callee::Function(function) => self.names.function(function),
 			Callee::Indirect(local) => self.names.local(self.function, local),
+			Callee::Module(id) => return format!("$modules[{}]()", id.index()),
+			Callee::Expose(id, local) => {
+				let ty = &self.program.function(id).result;
+				let (snapshot, _) = self.copy(&local.into(), ty);
+				return format!("$modules[{}] = () => ({snapshot})", id.index());
+			}
 			Callee::Bind(function) => {
 				let name = self.names.function(function);
 				if arguments.is_empty() {

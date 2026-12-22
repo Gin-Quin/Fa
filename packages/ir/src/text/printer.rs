@@ -282,6 +282,12 @@ impl Printer<'_> {
 
 	fn statement(&self, output: &mut Formatter<'_>, statement: &Statement) -> fmt::Result {
 		match statement {
+			Statement::Expose { local, initializer } => write!(
+				output,
+				"expose {} as {}",
+				self.name(*local),
+				self.program.function_name(*initializer)
+			),
 			Statement::Declare { local, value } => {
 				write!(output, "local {}", self.name(*local))?;
 				if let Some(local) = self.function.locals.get(local.index()) {
@@ -379,6 +385,7 @@ impl Printer<'_> {
 	fn value(&self, value: &Value) -> String {
 		match value {
 			Value::Use(operand) => self.operand(operand),
+			Value::Module(id) => format!("module {}()", self.program.function_name(*id)),
 			Value::Closure(id, captures) => format!(
 				"closure {}({})",
 				self.program.function_name(*id),

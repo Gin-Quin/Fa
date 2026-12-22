@@ -143,41 +143,18 @@ fn call_to_a_missing_function() -> Program {
 fn every_rule_has_a_program_that_breaks_only_that_rule() {
 	use Rule::*;
 	let mut covered = HashSet::new();
-	for rule in [
-		UniqueFunctionNames,
-		EntryExists,
-		UniqueLocalNames,
-		NoVoidLocal,
-		ValidRange,
-		ValidEnumeration,
-		ValidFields,
-		ValidUnion,
-		ValidTag,
-		ValidPath,
-		ValidRecord,
-		ValidArray,
-		ReadOnlyParameterFields,
-		UsedInScope,
-		AssignedBeforeRead,
-		OperandTypes,
-		ResultType,
-		OverflowOnArithmeticOnly,
-		BooleanCondition,
-		CallArguments,
-		CallResult,
-		UniqueLabels,
-		LabelInScope,
-		NothingAfterExit,
-		ReturnValue,
-		AlwaysReturns,
-		ErrorTypes,
-	] {
-		for (path, text) in programs(&format!("invalid/{rule}")) {
+	for entry in fs::read_dir("tests/invalid").unwrap() {
+		let path = entry.unwrap().path();
+		if !path.is_dir() {
+			continue;
+		}
+		let name = path.file_name().unwrap().to_str().unwrap();
+		for (case, text) in programs(&format!("invalid/{name}")) {
 			let program =
-				parse(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-			let reported = only_error(&program);
-			assert_eq!(reported, rule, "{}", path.display());
-			covered.insert(reported);
+				parse(&text).unwrap_or_else(|error| panic!("{}: {error}", case.display()));
+			let rule = only_error(&program);
+			assert_eq!(rule.to_string(), name, "{}", case.display());
+			covered.insert(rule);
 		}
 	}
 	for (rule, program) in [
@@ -193,5 +170,5 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		assert_eq!(reported, rule);
 		covered.insert(reported);
 	}
-	assert_eq!(covered.len(), 31);
+	assert_eq!(covered.len(), 32);
 }

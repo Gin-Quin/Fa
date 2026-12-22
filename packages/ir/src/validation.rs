@@ -93,6 +93,7 @@ pub fn validate(program: &Program) -> Result<(), Vec<ValidationError>> {
 			identifier: FunctionId(index as u32),
 			errors: &mut errors,
 			declared: HashSet::new(),
+			exposed: HashSet::new(),
 			last_declared: None,
 			depth: 0,
 			names: HashSet::new(),
@@ -126,6 +127,7 @@ struct Validator<'program, 'errors> {
 	identifier: FunctionId,
 	errors: &'errors mut Vec<ValidationError>,
 	declared: HashSet<LocalId>,
+	exposed: HashSet<FunctionId>,
 	/// The local of the last `local` statement met: the next one comes after it in the table.
 	last_declared: Option<LocalId>,
 	/// The number of blocks around the current statement, the body not counted.
@@ -369,6 +371,29 @@ impl<'program> Validator<'program, '_> {
 			);
 		}
 		match statement {
+			Statement::Expose { local, initializer } => {
+				let entry = self.program.entry == self.identifier
+					|| self
+						.program
+						.tests
+						.iter()
+						.any(|test| test.function == self.identifier);
+				if self.depth != 0 || !entry || !self.exposed.insert(*initializer) {
+					self.report(
+						Rule::ValidFunction,
+						"expose a module binding once at the top of an entry",
+					);
+				}
+				let actual = self.operand(&Operand::Place((*local).into()));
+				if let Some(expected) = self.module_type(*initializer)
+					&& actual.is_some_and(|ty| ty != expected)
+				{
+					self.report(
+						Rule::ResultType,
+						"module binding and initializer have different types",
+					);
+				}
+			}
 			Statement::Declare { local, value } => {
 				let target = self.declare(*local);
 				if let Some(value) = value {

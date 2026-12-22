@@ -884,6 +884,8 @@ impl Float64 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
 	Use(Operand),
+	/// Read the live module binding identified by its initializer.
+	Module(FunctionId),
 	/// Bind a prefix of the function parameters once, in order.
 	Closure(FunctionId, Vec<Operand>),
 	Is(Operand, Type),
@@ -1195,6 +1197,11 @@ pub struct Block {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Statement {
+	/// The entry gives every called function access to the current value of this local.
+	Expose {
+		local: LocalId,
+		initializer: FunctionId,
+	},
 	/// The local starts to exist in the current block, with a value or without one.
 	Declare {
 		local: LocalId,

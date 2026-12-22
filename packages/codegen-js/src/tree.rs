@@ -190,6 +190,8 @@ pub enum Callee {
 	Function(FunctionId),
 	Indirect(LocalId),
 	Bind(FunctionId),
+	Expose(FunctionId, LocalId),
+	Module(FunctionId),
 	Builtin(Builtin),
 	Transform(fa_ir::StringOperation),
 	Helper {
@@ -606,7 +608,7 @@ impl Expression {
 	/// Every local the expression reads, each time it appears.
 	pub fn reads(&self, found: &mut Vec<LocalId>) {
 		if let Expression::Call {
-			callee: Callee::Indirect(local),
+			callee: Callee::Indirect(local) | Callee::Expose(_, local),
 			..
 		} = self
 		{

@@ -10,7 +10,13 @@ type WithTimestamps<Entity: { id: Integer }> = {
 }
 
 type Article = WithTimestamps<{ id: Integer, title: String }>
--- Article is { id: Integer, title: String, createdAt: Integer, updatedAt: Integer }
+let article: Article = {
+	id = 1
+	title = "Types"
+	createdAt = 10
+	updatedAt = 15
+}
+console.log(article.title, article.updatedAt) -- Types 15
 ```
 
 The right side is any expression that produces a type, evaluated at compile time: an object type, a union, a spread, the result of another type function... and also `if`, `when` and `do` expressions, to compute a type with logic (see [type functions with logic](#type-functions-with-logic)).
@@ -30,9 +36,9 @@ Type functions run at compile time only, so they cannot touch runtime values.
 
 A type function is checked when it is applied, with its actual parameters, and an error is reported where it is applied (see [checking generic code](/types/generics#checking-generic-code)). Applying it twice to the same parameters computes the result once.
 
-A type function can apply itself, but evaluation is bounded: more than 256 nested applications of type functions is a compile error, so a type function that never stops is reported instead of hanging the compiler.
+A type function can call itself with different arguments. The compiler rejects a cycle with unchanged arguments and limits nested applications to 256 levels.
 
-> **Warning:** deep or heavily recursive type functions slow compilation down. Keep them shallow.
+> Deeply recursive type functions can make compilation slow. Keep them shallow.
 
 ## Parameters
 
@@ -73,9 +79,21 @@ type Storage<size: Integer<min = 0>> = if size <= 255 { UInt8 } else { UInt64 }
 type Small = Storage<100> -- UInt8
 ```
 
-Use a `do` block for several steps. Its last expression is the resulting type:
+A `do` block can compute local constants before choosing its result type. The last expression gives that type.
 
 ```fa
+type Offset<size: Integer<min = 0>> = do {
+	let last = size - 1
+	Integer<min = 0, max = last>
+}
+
+let end: Offset<4> = 3
+console.log(end) -- 3
+```
+
+[Schema reflection](/types/types-at-runtime) and calls with `@` are planned for level 7. They will allow type functions to transform a schema before reconstructing the type.
+
+```fa planned
 type CapitalizeLiterals<Input> = do {
 	let schema = @typeToSchema(Input)
 	let capitalized = @capitalizeLiterals(schema)
@@ -103,9 +121,9 @@ For a function parameter, `Type<parameter>` is the type of the argument actually
 
 `Type<value>` gives the [inferred type](/types/declaring-types#inferred-types-and-known-values) of the value, without the facts known about it: after `let five = 5`, `Type<five>` is `Integer`, and inside `if value is String`, `Type<value>` is still the declared union. The expression is not evaluated: `Type<load()>` doesn't call `load`.
 
-Don't confuse it with using a compile-time value directly as a type. A [static](/values/declaring-values) value used as a type is its **literal type**, which only accepts this exact value:
+The planned [`static` declarations](/values/declaring-values) distinguish these uses. The value used directly as a type denotes a literal type. `Type<answer>` gives the inferred type of the declaration.
 
-```fa
+```fa planned
 static answer = 42
 
 type LiteralAnswer = answer
@@ -195,12 +213,12 @@ Builds an object with the keys of a key set, all holding the same type.
 type RecordMyType = Record<{ foo, bar }, Integer>
 -- RecordMyType is { foo: Integer, bar: Integer }
 
-type RecordMyType = Record<{ foo, bar, nested { baz } }, String>
--- RecordMyType is { foo: String, bar: String, nested: { baz: String } }
+type Nested = Record<{ foo, bar, nested { baz } }, String>
+-- Nested is { foo: String, bar: String, nested: { baz: String } }
 ```
 
 :::caution
-Unlike TypeScript, the keys must be a key set, not a type. To model TypeScript's `Record<string, T>`, use a `Map<String, T>` instead: that is a runtime collection, not an object.
+Supply a key set to `Record`. To store a changing collection of keys determined at runtime, use `Map<String, T>`.
 :::
 
 ### `Pick<ObjectType, keys: DeepKeys<ObjectType>>`
@@ -242,7 +260,7 @@ type OmittedType = Omit<MyType, { foo { baz } }>
 Returns the parameters of a function type, as an object. Use [`Type`](#typevalue) to get the type of a function:
 
 ```fa
-function someFunction = (foo: String, bar: Integer): String => ...
+function someFunction = (foo: String, bar: Integer): String => "{foo} {bar}"
 
 type MyType = Parameters<Type<someFunction>>
 -- MyType is { foo: String, bar: Integer }
@@ -255,7 +273,7 @@ A variadic parameter `...values: Integer` gives a field `values: Array<Integer>`
 Returns the return type of a function type.
 
 ```fa
-function someFunction = (foo: String, bar: Integer): String => ...
+function someFunction = (foo: String, bar: Integer): String => "{foo} {bar}"
 
 type MyType = Return<Type<someFunction>>
 -- MyType is String
@@ -289,3 +307,11 @@ let omitted = omit(myObject, { foo })
 They are the value-level counterparts of `Pick` and `Omit`. The key set is a compile-time value; the object can be a runtime value, or a `static` one, in which case the result is computed at compile time.
 
 A function can use a key-set parameter in both its result type and its body, as in `select` in [generics](/types/generics#type-parameters-and-compile-time-value-parameters). This also works when the function is imported, for both `Pick`/`pick` and `Omit`/`omit`.
+
+:::implementation
+## Implementation details
+
+The [checker](../../packages/checker/src/type_functions.rs) resolves key sets against the input type and produces ordinary field lists. A [type function body](../../packages/checker/src/type_functions/logic.rs) selects one branch for the whole argument. Closed integer arithmetic and comparisons use the same evaluator as compile-time generic arguments. A diagnostic from a selected branch points to the application and retains the source of the failing expression.
+
+[Signature queries](../../packages/checker/src/type_functions/signatures.rs) read the visible function type. [Returned parameters](../../packages/checker/src/generics/returned.rs) can specialize a result for the full input record. Neither engine evaluates a type expression.
+:::

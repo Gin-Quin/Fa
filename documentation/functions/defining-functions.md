@@ -641,7 +641,22 @@ function ascending: Comparator = (a, b) => a - b
 - the new function has the effects of the original one,
 - on a generic function, type parameters fixed by the bound arguments are specialized. Any remaining parameters can be used only in the permitted named-function or callback scope. Storing or returning the result as a generic function value is an error (`GN030`).
 
-With the current compiler, specify type arguments before binding. For example, write `pair<Integer> with (x = 0)`.
+The compiler infers a type argument from a bound value. For example, `pair with (x = 0)` fixes `Item` to `Integer`. You can also write `pair<Integer> with (x = 0)`.
+
+```fa
+function pair = <Item>(x: Item, y: Item) => (x, y)
+function fromZero = pair with (x = 0)
+console.log(fromZero(4)) -- (0, 4)
+```
+
+Binding `x` here leaves `Right` free. Each call to `fromStart` can choose its own type for `y`.
+
+```fa
+function join = <Left, Right>(x: Left, y: Right) => (x, y)
+function fromStart = join with (x = "start")
+console.log(fromStart(1), fromStart<Boolean>(true))
+-- ("start", 1) ("start", true)
+```
 
 In the next example the visible name is `amount`.
 

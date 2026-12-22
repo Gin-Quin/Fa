@@ -1,33 +1,34 @@
 # Generics
 
-Generics let types and functions work with any type that satisfies a constraint, instead of a single concrete type.
+Generics let a type or function work with any type that satisfies its constraints.
 
 ```fa
-Array<Integer>
-Map<String, User>
-Integer<min = 0, max = 200>
+type User = { name: String }
+let values: Array<Integer> = [2, 4]
+let users: Map<String, User> = [("ada", { name = "Ada" })]
+type Score = Integer<min = 0, max = 200>
 ```
 
-Generic parameters are written between angle brackets, `<` and `>`. Parentheses are only used for calls, so `first<Float>([1, 2])` reads at a glance: the generic parameters, then the call. How `<` and `>` are told apart from the comparison operators is explained in [angle brackets and comparisons](#angle-brackets-and-comparisons).
+In `first<Float>([1, 2])`, angle brackets supply a type and parentheses supply the values for the call. See [angle brackets and comparisons](#angle-brackets-and-comparisons) for the spacing rule.
 
 ## A type is a constraint
 
-In Fa, a type annotation is a **constraint**. Writing `value: Type` does not mean that `value` is exactly of type `Type`: it means that `value` **satisfies** the constraint `Type`.
+An annotation such as `someone: Named` places a **constraint** on the argument. A value of type `User` satisfies it because it has the required `name` field.
 
 ```fa
 type Named = { name: String }
 type User = { name: String, email: String }
-
 function greet = (someone: Named) => console.log("Hello, {someone.name}!")
 
-greet(User { name = "Ada", email = "ada@example.com" }) -- valid: a User satisfies `Named`
+let user = User { name = "Ada", email = "ada@example.com" }
+greet(user) -- Hello, Ada!
 ```
 
-Generic parameters follow the same rule: their annotation is the constraint that an argument must satisfy.
+A generic parameter can express the same constraint while keeping the full type of its argument.
 
 ## Generic parameters
 
-A type declares its generic parameters between angle brackets **right after its name**. A function declares them **at the start of its signature**, before its parameters:
+Write a type’s generic parameters immediately after its name. For a function, put them at the start of its signature.
 
 ```fa
 type Point<NumberType> = {
@@ -38,9 +39,9 @@ type Point<NumberType> = {
 function first = <Item>(items: Array<Item>): Item? => items.get(0)
 ```
 
-The generic parameters of a function are part of its signature, not of its name: this is why a lambda and a function type can have them too (see [generic lambdas and function types](#generic-lambdas-and-function-types)).
+The generic parameters belong to the signature. [Lambdas and function types](#generic-lambdas-and-function-types) can declare them too.
 
-Several parameters are separated by commas:
+Separate multiple parameters with commas.
 
 ```fa
 type Pair<Left, Right> = {
@@ -56,10 +57,10 @@ function swap = <Left, Right>(pair: Pair<Left, Right>) => Pair<Right, Left> {
 
 ### Type parameters and compile-time value parameters
 
-The capitalization of a generic parameter tells what it receives:
+The initial letter determines what a generic parameter receives.
 
-- a **capitalized** parameter is a **type parameter**: it receives a type,
-- a **lowercase** parameter is a **compile-time value parameter**: it receives a value known at compile time, and its annotation is the type of that value.
+- A **type parameter** starts with a capital letter and receives a type.
+- A **compile-time value parameter** starts with a lowercase letter. Its annotation describes the type of the value.
 
 ```fa
 type Matrix<Element, rows: Integer, columns: Integer> = {
@@ -69,17 +70,21 @@ type Matrix<Element, rows: Integer, columns: Integer> = {
 		self
 		row: Integer<min = 0, max = rows - 1>
 		column: Integer<min = 0, max = columns - 1>
-	) => self.values[row * columns + column]
+	) => self.values.get(row * columns + column)
 }
 
 type Transform = Matrix<Float, 4, 4>
+let matrix: Matrix<Integer, 2, 2> = { values = [10, 20, 30, 40] }
+console.log(matrix.get(1, 0)) -- 30
 ```
 
-Inside the declaration, a compile-time value parameter is used like any other value. Here, `rows` and `columns` bound the indices accepted by `get`, so `transform.get(4, 0)` is a compile error.
+`rows` and `columns` constrain the two arguments of `get`. With two rows the compiler rejects `matrix.get(2, 0)`. The array can contain fewer than four items, so `get` returns an optional element.
 
-A compile-time value parameter receives a value whose equality is exact: a boolean, an integer, a string, a character, an enumeration or `Fields` value (such as a [key set](/types/fields#key-sets)), or an array, a tuple or an object made of them. Floats and functions can't be compile-time parameters. Two applications with equal values give the same type: `Matrix<Float, 4, 4>` and `Matrix<Float, 2 + 2, 4>` are one type. A range whose minimum is greater than its maximum, like `Integer<min = 0, max = rows - 1>` when `rows` is 0, is the type `Never`, which no value satisfies.
+A compile-time value must support exact equality. The compiler accepts Booleans, integers, strings, enumeration members, `Fields` values such as [key sets](/types/fields#key-sets), and arrays, tuples or objects made of them. The language also allows characters once available. Floats and functions cannot be compile-time parameters.
 
-Ranged integers are a built-in example of compile-time value parameters: in `Integer<min = 0, max = 200>`, `min` and `max` are lowercase because they are values, not types.
+Equal values give the same type. For example, `Matrix<Float, 4, 4>` and `Matrix<Float, 2 + 2, 4>` denote the same type. If substitution makes the minimum of a range greater than its maximum, the result is `Never`. No value can satisfy the row parameter when `rows` is zero.
+
+[Ranged integers](/values/numbers) use this rule too. In `Integer<min = 0, max = 200>`, `min` and `max` receive values.
 
 Generic parameter lists are the only place where capitalization carries a meaning. Everywhere else, `PascalCase` for types and `camelCase` for values is a convention. See [naming](/types/declaring-types#naming).
 
@@ -107,14 +112,17 @@ function sum = <Value: Integer | Float>(values: Array<Value>): Value => {
 An **object type** means "has at least these fields", following [structural typing](/advanced/structural-typing):
 
 ```fa
-function findById = <Entity: { id: Integer }>(entities: Array<Entity>, id: Integer): Entity? => {
+function findById = <Entity: { id: Integer }>(
+	entities: Array<Entity>
+	id: Integer
+): Entity? => {
 	for entity in entities {
-		if entity.id == id {
-			return entity
-		}
+		if entity.id == id { return entity }
 	}
 	none
 }
+let users = [{ id = 1, name = "Ada" }]
+console.log(findById(users, 1)?.name) -- Ada
 ```
 
 Any type with an `id: Integer` field is accepted, with no declaration of intent.
@@ -122,11 +130,16 @@ Any type with an `id: Integer` field is accepted, with no declaration of intent.
 A constraint can also require a method, written like a function field whose first parameter is `self`:
 
 ```fa
-function describeAll = <Item: { describe: (self) => String }>(items: Array<Item>) => {
-	for item in items {
-		console.log(item.describe())
-	}
+function describeAll = <Item: { describe: (self) => String }>(
+	items: Array<Item>
+) => {
+	for item in items { console.log(item.describe()) }
 }
+type City = {
+	name: String
+	function describe = (self): String => self.name
+}
+describeAll([City { name = "Kyoto" }]) -- Kyoto
 ```
 
 Any type with a `describe` method returning a `String` is accepted, and `item.describe()` calls the method of the actual type: this is how Fa gets polymorphism without traits or interfaces. This includes the types with `#private` fields: they are distinct from every other type, but they satisfy an object constraint through their public fields and methods.
@@ -135,29 +148,29 @@ A type that requires a method is a constraint only, not the type of a value: it 
 
 ### Copy conditions
 
-Generic code is checked once with symbolic type parameters; storing or copying a parameter adds a semantic copy condition, checked at each instantiation and carried through imports, wrappers and permitted callbacks. No `Copyable` annotation is needed:
+The planned level 3 [ownership rules](/advanced/memory-management#explicit-copy) check whether each type argument supports the copies required by a generic body. These conditions follow the declaration across files, wrappers and callbacks.
 
-```fa
+```fa planned
 function duplicate = <Item>(value: Item): Item => copy value
 let values = [1, 2]
 let independent = duplicate(values)
 console.log(values, independent)
 ```
 
-An explicit copy accepts ordinary values and copyable structures; a unique Task/resource instantiation is `MEM003`. Returning a borrowed `Item` without `copy` works for ordinary types and is `MEM004` for a structure. Merely reading or passing a borrowed `Item` adds no copying requirement. Conditions depending on generic synchronized payloads and mutation are resolved at specialization; reject only the instantiation whose effects or transfer cannot be proven, never all generic uses. See [copies and moves](/advanced/memory-management#explicit-copy).
+With those rules, an explicit copy accepts ordinary values and copyable structures. Copying a unique resource gives `MEM003`. Returning a borrowed structure without `copy` gives `MEM004`. Reading or passing a borrowed parameter adds no copy requirement. When a condition depends on the type being synchronized or mutated, each instantiation must prove the transfer or effect it needs.
 
 ### Checking generic code
 
-A generic type or function is checked **once**, against the constraints of its parameters, not once per use. Inside it, only the operations allowed by the constraints can be used:
+A generic declaration must work under its declared constraints, even if it has no callers. For instance, removing the constraint on `Value` below would leave `*` undefined for some types and produce `GN016`.
 
 ```fa
-function double = <Value>(value: Value) => value * 2 -- error: `Value` has no constraint allowing `*`
-function double = <Value: Integer | Float>(value: Value) => value * 2 -- valid
+function double = <Value: Integer | Float>(value: Value) => value * 2
+console.log(double(2), double(1.25)) -- 4 2.5
 ```
 
 Under a union constraint, each operation is checked once per member, and must give the same kind of result for every member: in `double` above, `value * 2` is an `Integer` for `Integer` and a `Float` for `Float`, so it is a `Value`, while `value / 2` is a `Float` for both. An operation valid for one member only, like `value.shiftLeft(1)`, is an error.
 
-Code that depends on the value of a compile-time parameter is checked after the parameters are given, like in Zig: the body of an [`@for` or an `@if`](/advanced/metaprogramming) over a compile-time parameter, and the right side of a [type function](/types/type-functions). An error found there is reported where the parameters are given, with the declaration it comes from.
+Code that depends on a compile-time value is checked when the value is supplied. This includes the selected branch of a [type function](/types/type-functions). The planned [compile-time loops and conditionals](/advanced/metaprogramming) follow the same rule.
 
 Each use of a generic function is compiled for its actual parameters, so a method called on a type parameter is the method of the actual type.
 
@@ -166,12 +179,14 @@ Each use of a generic function is compiled for its actual parameters, so a metho
 A constraint can reference the parameters declared before it:
 
 ```fa
-function select = <Entity, keys: Keys<Entity>>(entity: Entity): Pick<Entity, keys> => pick(entity, keys)
+function select = <Entity, keys: Keys<Entity>>(
+	entity: Entity
+): Pick<Entity, keys> => pick(entity, keys)
 
 type User = { name: String, email: String, password: String }
-
-let user = User { name = "Ada", email = "ada@example.com", password = "secret" }
-let publicUser = select<User, { name, email }>(user) -- { name: String, email: String }
+let user = User { name = "Ada", email = "a@example.com", password = "secret" }
+let published = select<User, { name, email }>(user)
+console.log(published.name, published.email) -- Ada a@example.com
 ```
 
 Here, `keys` must be a [key set](/types/fields#key-sets) of `Entity`: `select<User, { age }>` is a compile error. See [type functions](/types/type-functions) for `Keys`, `Pick` and `pick`.
@@ -198,11 +213,18 @@ type NamesByKey = Collection<String, String> -- Index is String
 Generic parameters are inferred from the arguments, and from the expected type:
 
 ```fa
-let point = Point { x = 12, y = 13 } -- Point<Integer>
-let firstName = first(["Ada", "Alan"]) -- Item is String
-let total = sum([1, 2, 3]) -- Value is Integer
+type Point<Number> = { x: Number, y: Number }
+function first = <Item>(items: Array<Item>): Item? => items.get(0)
+function sum = <Value: Integer | Float>(values: Array<Value>): Value => {
+	mutable total: Value = 0
+	for value in values { total += value }
+	total
+}
 
-let ratio: Float = sum([1, 2, 3]) -- Value is Float, inferred from the expected type
+let point = Point { x = 12, y = 13 } -- Point<Integer>
+let firstName = first(["Ada", "Alan"]) -- String?
+let total = sum([1, 2, 3]) -- Integer
+let ratio: Float = sum([1, 2, 3]) -- Float from the expected type
 ```
 
 A parameter is found from, in this order:
@@ -214,13 +236,12 @@ A parameter is found from, in this order:
 
 A parameter can also be found from another one: in `select = <Entity, keys: Keys<Entity>>` above, `Entity` gives the type of `keys`. A generic function passed as a value is given its parameters by the expected function type, as in `["Ada", "Alan"].map(identity)`.
 
-Inference never guesses between two valid answers: when a parameter is ambiguous, or when nothing allows inferring it, it is a compile error, and you have to write it explicitly.
+If several choices remain or no argument fixes a type, write it explicitly. Here `let count = zero()` alone would give `GN015`.
 
 ```fa
-function parse = <Output: Integer | Float>(input: String): Output throws ParseError => ...
-
-let count: Integer = try parse("42") -- inferred from the expected type
-let count = try parse("42") -- error: `Output` is ambiguous
+function zero = <Output: Integer | Float>(): Output => 0
+let count: Integer = zero()
+let amount = zero<Float>()
 ```
 
 ### Explicit parameters
@@ -228,34 +249,42 @@ let count = try parse("42") -- error: `Output` is ambiguous
 To give the parameters explicitly, write them between angle brackets right after the name of the type or of the function:
 
 ```fa
+type Point<Number> = { x: Number, y: Number }
+function sum = <Value: Integer | Float>(values: Array<Value>): Value => {
+	mutable total: Value = 0
+	for value in values { total += value }
+	total
+}
 let point = Point<Float> { x = 12, y = 13 }
 let total = sum<Float>([1, 2, 3])
-let count = try parse<Integer>("42")
 let numbers = Set<Float>.from([1, 2, 3])
 ```
 
 `sum<Float>` is itself a function, which is then called with `([1, 2, 3])`. Since generic parameters have their own brackets, a chain of calls is never ambiguous, even when a generic function returns a function:
 
 ```fa
-function makeAdder = <Value: Integer | Float>(base: Value) => (value: Value) => base + value
+function makeAdder = <Value: Integer | Float>(base: Value) =>
+	(value: Value) => base + value
 
-makeAdder<Float>(5)(3) -- 8.0: the generic parameters, then two calls
-makeAdder(5)(3) -- 8: `Value` is inferred, then two calls
+console.log(makeAdder<Float>(5)(3), makeAdder(5)(3)) -- 8 8
 ```
 
-Compile-time value parameters are never inferred from the arguments of the call: they are always given, like in `repeatText<3>("ab")` or `select<User, { name, email }>(user)`.
+Supply compile-time values explicitly, as in `select<User, { name, email }>(user)`, or provide a default in the declaration.
 
 On a built-in scalar type, parentheses are a [conversion](/types/type-conversion) and angle brackets a refinement:
 
 ```fa
-let small = Int8(reading) catch error => 0 -- a conversion, which throws when `reading` may not fit
-type Small = Integer<min = 0, max = 100> -- a ranged type
+function narrow = (reading: Integer) => Int8(reading) catch _ => 0
+type Small = Integer<min = 0, max = 100>
+let small: Small = 5
+console.log(narrow(300), small) -- 0 5
 ```
 
-Giving an argument that doesn't satisfy the constraint is a compile error:
+A type outside the constraint gives `GN010`. Here `String` satisfies neither numeric alternative.
 
 ```fa
-let total = sum<String>(["a", "b"]) -- error: `String` doesn't satisfy the constraint `Integer | Float` of `Value`
+function double = <Value: Integer | Float>(value: Value) => value * 2
+let bad = double<String>("Ada") -- error: GN010
 ```
 
 ### Angle brackets and comparisons
@@ -268,18 +297,21 @@ let total = sum<String>(["a", "b"]) -- error: `String` doesn't satisfy the const
 4. `<=`, `>=`, `=>` and `->` are tokens of their own, so they are never generic brackets: in `Pool<people->bestFriend>`, `->` doesn't close the list.
 
 ```fa
-type Choose<condition: Boolean, Then, Else> = if condition { Then } else { Else }
-static count = 300
-
-if count < limit { ... } -- `<` followed by a space: a comparison
-let pairs: Array<Tuple<Integer, String>> = [] -- `>>` closes two generic lists
-let handlers: Array<(event: Event) => Void> = [] -- `=>` is its own token
-type Index = Choose<(count > 255), UInt16, UInt8> -- a comparison in a generic list, in parentheses: `UInt16`
-
-if count<limit { ... } -- error: `<limit` opens a generic list; write `count < limit`
+type Choose<condition: Boolean, Then, Else> =
+	if condition { Then } else { Else }
+type Width<count: Integer> = Choose<(count > 255), UInt16, UInt8>
+let index: Width<300> = 260
+let pairs: Array<Tuple<Integer, String>> = [] -- two closing brackets
+let handlers: Array<(event: String) => Void> = []
+function fits = (value: Integer) => value < 300
+console.log(fits(index)) -- true
 ```
 
-The mistake is reported once: the compiler then reads this `<` as a comparison, so the rest of the line and the block of the `if` are checked as usual.
+A missing space in a comparison changes how the next token is read. In this example the parser reports an unclosed generic list once, then recovers in time to check the block.
+
+```fa
+if count<limit { console.log(count) } -- error: write `count < limit`
+```
 
 So a comparison is always written with whitespace after `<`, which the formatter does anyway, and a generic list starts on the line of its `<`: a `<` at the end of a line is a comparison. Its closing `>` can be on its own line:
 
@@ -302,19 +334,17 @@ type Registry<Key: String | Integer,
 }
 ```
 
-Rust has the same ambiguity and solves it with the turbofish (`sum::<f64>(...)`) in expressions; TypeScript and C# guess by looking ahead. Fa decides from the character that follows `<`, and then from the open generic lists, with no lookahead.
+Fa can distinguish both forms using the character that follows `<` and the currently open brackets.
 
 ### Empty values
 
-An empty literal gives nothing to infer from. It needs a context, or explicit parameters:
+An empty literal gives nothing to infer from. The annotation on `numbers` and the explicit argument on `more` both fix `Item`. With neither, `let items = empty()` would give `GN015`.
 
 ```fa
 function empty = <Item>(): Array<Item> => []
 
-let numbers: Array<Integer> = empty() -- inferred from the expected type
-let numbers = empty<Integer>() -- explicit
-let numbers = empty() -- error: `Item` cannot be inferred
-
+let numbers: Array<Integer> = empty()
+let more = empty<Integer>()
 mutable names: Array<String> = []
 let scores = Array<Integer>.from([])
 ```
@@ -329,67 +359,71 @@ type Pair<Left, Right> = {
 	right: Right
 }
 
-type Entry = Pair<String, Integer> -- a type
-
-let entry = Pair<String, Integer> { left = "age", right = 42 } -- a value of that type
+type Entry = Pair<String, Integer>
+let entry = Pair<String, Integer> { left = "age", right = 42 }
 ```
 
 A generic type is a [type function](/types/type-functions): a function, evaluated at compile time, from its parameters to a type. Values are always created with braces: there is no positional constructor like `Pair("age", 42)`. See [creating values of a type](/types/declaring-types#creating-values-of-a-type).
 
 ## Generic methods
 
-Methods declared in a generic type can use the parameters of the type:
+A method can use the parameters of its enclosing type. A method that modifies `self`, such as a push onto this stack, also needs the [mutation effects](/functions/defining-functions) planned for level 3.
 
 ```fa
 type Stack<Item> = {
-	#items: Array<Item>
-
-	function push = (self, item: Item) mutates self => {
-		self.#items.push(item)
-	}
-
-	function pop = (self) => self.#items.pop() -- inferred: `invalidates self.#items[self.#items.length - 1]`
+	items: Array<Item>
+	function top = (self): Item? => self.items.get(-1)
 }
+let stack: Stack<Integer> = { items = [1, 2] }
+console.log(stack.top()) -- 2
 ```
 
-A method can also declare its own generic parameters, at the start of its signature:
+A method can declare its own parameters at the start of its signature. Here `Item` comes from the stack and `Result` comes from the callback.
 
 ```fa
 type Stack<Item> = {
-	#items: Array<Item>
-
-	function map = <Result>(self, transform: (item: Item) => Result) => Stack<Result> {
-		#items = self.#items.map(transform)
-	}
+	items: Array<Item>
+	function map = <Result>(
+		self
+		transform: (item: Item) => Result
+	) => Stack<Result> { items = self.items.map(transform) }
 }
+let stack: Stack<Integer> = { items = [1, 2] }
+console.log(stack.map((n) => "item {n}").items) -- ["item 1", "item 2"]
 ```
 
 ## Generic errors
 
-A generic function can be generic over the errors of the functions it receives. See [errors](/values/errors).
+A callback can determine which [errors](/values/errors) escape from the enclosing function. In this example the compiler infers `Failure` for `E` from `read`.
 
 ```fa
-function retry = <Result, Failure>(
-	attempts: Integer<min = 1>
-	action: () => Result throws Failure
-): Result throws Failure => ...
+type Failure = Errors { Empty }
+function read = (n: Integer): Integer throws Failure =>
+	if n == 0 { throw Failure.Empty } else { n }
+function checked = <A, B, E>(
+	input: A
+	transform: (A) => B throws E
+): B throws E => try transform(input)
+
+console.log(checked(1, read) catch _ => -1) -- 1
+console.log(checked(0, read) catch _ => -1) -- -1
 ```
 
 ## Generic lambdas and function types
 
-The generic parameters of a function are part of its signature. So a lambda can declare them too, and a function type can have them: `<Value>(value: Value) => Value` is the type of a function that works for any `Value`, given at each call.
+A lambda can declare generic parameters. A function accepting that lambda can require it to handle more than one type. In this example each call to `applyToBoth` applies the same argument to an integer and a string. A callback such as `(value: Integer) => value` would fail with `E-GEN-2`.
 
 ```fa
 function identity = <Value>(value: Value): Value => value
+function applyToBoth = (
+	transform: <Value>(value: Value) => Value
+	number: Integer
+	text: String
+) => (transform(number), transform(text))
 
-function applyToBoth = (transform: <Value>(value: Value) => Value, number: Integer, text: String) => {
-	(transform(number), transform(text)) -- `Value` is `Integer`, then `String`
-}
-
-applyToBoth(identity, 1, "one") -- (1, "one")
-applyToBoth(<Value>(value: Value) => value, 1, "one") -- a generic lambda
-applyToBoth((value) => value, 1, "one") -- valid: the lambda is generic, from its expected type
-applyToBoth((value: Integer) => value, 1, "one") -- error: the lambda isn't generic
+console.log(applyToBoth(identity, 1, "one"))
+console.log(applyToBoth(<V>(value: V) => value, 2, "two"))
+console.log(applyToBoth((value) => value, 3, "three"))
 ```
 
 - **A value of a generic function type is known at compile time.** It is a named function or a lambda, given directly as an argument (see [where a generic function type is written](#where-a-generic-function-type-is-written)). A function that receives one is compiled for each function it receives, like a generic function for each of its parameters, so `transform(number)` and `transform(text)` call two compiled versions of `identity`, without boxing.
@@ -405,30 +439,37 @@ A generic function type is written in one place: as the type of a parameter of a
 - a parameter of the calling function that has a generic function type itself.
 
 ```fa
-function applyTwice = (transform: <Value>(value: Value) => Value, number: Integer, text: String) => {
-	applyToBoth(transform, number, text) -- valid: `transform` is known wherever `applyTwice` is compiled
-}
+function applyToBoth = (
+	transform: <Value>(value: Value) => Value
+	number: Integer
+	text: String
+) => (transform(number), transform(text))
+function applyTwice = (transform: <T>(item: T) => T) =>
+	applyToBoth(transform, 1, "one")
+console.log(applyTwice((value) => value)) -- (1, "one")
 ```
 
-Everywhere else, a generic function type is an error: a `let`, `static` or `mutable` declaration, a return type, a field, an element of a collection, or a parameter of a lambda or of another function type.
+Storing a generic function type in a variable, return type, field, collection, lambda parameter or nested function type gives `GN030`. Name a generic lambda with `function`. A `let` binding may store a specific instance.
 
 ```fa
-let alias: <Value>(value: Value) => Value = identity -- error: use `identity` itself
-let same = <Value>(value: Value) => value -- error: use `function` to declare a function
-let numberIdentity: (value: Integer) => Integer = identity -- valid: not generic, `Value` is `Integer`
-
+function identity = <Value>(value: Value): Value => value
+let numberIdentity: (value: Integer) => Integer = identity
+console.log(numberIdentity(42)) -- 42
 ```
 
 A function is named by its `function` declaration only, generic or not, so there is nothing an alias could add. A function that would return a generic function is written as one generic function with more parameters.
 
 ### Async generic lambdas
 
-`async` comes first, then the generic parameters, as in a declaration, where `async` comes before `function` and the generic parameters start the signature. The same order is used for a function type:
+Async functions and tasks are planned for level 5. The `async` keyword precedes `function` in a declaration. It precedes the generic parameters in a lambda or function type.
 
-```fa
+```fa planned
 async function fetchAll = <Item>(urls: Array<String>): Array<Item> => ...
 
-function forEach = (urls: Array<String>, action: async <Item>(item: Item) => Void) => ...
+function forEach = (
+	urls: Array<String>
+	action: async <Item>(item: Item) => Void
+) => ...
 
 forEach(urls, async <Item>(item: Item) => {
 	console.log("received")
@@ -458,20 +499,15 @@ Generic types, generic functions, structural constraints, compile-time value par
 :::implementation
 ## Implementation details
 
-### JavaScript
+### Declaration checking
 
-- Generic functions are erased: one JavaScript function serves every use, without boxing.
-- A parameter bound to a union whose members behave differently at runtime (`Integer | Float` when the operations differ, an explicit `Int64` represented as a `BigInt`, overflow checks) gets one JavaScript instance per member actually used.
-- Operations that depend on the actual type of another parameter (static methods, copies, `==`, hashing, formatting) receive hidden dictionaries of functions.
-- Imported calls use the same published generic order and runtime requirements as local calls. Each erased type parameter also receives an object-versus-slot flag for references; primitive and mixed-union slots keep their cached carrier even when the current value is an object.
-- Explicit applications and implicit conversions to a concrete function type bind hidden arguments once when the function value is created. A written generic owner binds its own arguments while preserving a method's remaining generic list. The bound function preserves an asynchronous entry's task-first convention.
-- The checker and the JavaScript emitter share normalization of owner and function arguments for method dictionaries. A selected async-only method has a fresh unreachable blocking stub and its task-first async entry; it never imports a synchronous export absent on the target. Blocking capability is checked from the methods actually invoked by the generic body, through imported and forwarded applications.
+The [checker](../../packages/checker/src/generics.rs) registers a template in its declaring scope. [Abstract checks](../../packages/checker/src/generics/declarations.rs) use a distinct opaque type for each unconstrained parameter and visit the alternatives of a union constraint. The pass runs separately from the checked program. It validates independent bounds and defaults even when a value parameter delays the body.
 
-- A parameter of a generic function type receives the JavaScript function itself: the function that receives it is erased too, and needs one instance per argument only when the argument needs one of the instances or dictionaries above.
+### Application
 
-### Native
+The [inference pass](../../packages/checker/src/generics/inference.rs) considers supplied arguments, the expected result and the argument types. The checker reads parameter bounds in the defining scope and [constant values](../../packages/checker/src/generics/constants.rs) in the caller’s scope. The instance key includes the declaration, its scope and owner, and the bound arguments. Record constants use field order. An instance is reserved before its body so recursive calls can refer to it.
 
-- Every use is monomorphized for its actual parameters.
-- A generic function value is the ordinary function pair: a pointer to a constant table of its required instances and its closure environment. Whole-program compilation fills the table from the types at which the value is called; no box is allocated. A generic lambda, or a local generic function that captures locals or sits inside a generic function, makes its table under the bindings of the instance around it, and its entries read the environment of its captures: built in the frame where the value is made, or, when the function escapes, a copy of the one it took where it is declared (`copy_local_function`), as for its calls; a declaration that captures nothing has thunks that ignore a null environment. An instance set that keeps growing is polymorphic recursion, reported with its first types.
-- Tokenizer: a stack of the open brackets. `<` followed by a non-whitespace character pushes a generic list; `>` pops it when the top of the stack is a generic list, and is a comparison otherwise; `(`, `[` and `{` push, and their closing tokens pop. `<=`, `>=`, `=>` and `->` are matched first, as longer tokens.
+### Execution
+
+The checker sends concrete functions and types to lowering. A [generic callback](../../packages/checker/src/generics/callables.rs) supplies slots for the instances its receiver calls. Each instance retains its captures. The interpreter and both JavaScript styles consume the same calls, closures and table fields in the [IR](../../design/intermediate-representation.md).
 :::

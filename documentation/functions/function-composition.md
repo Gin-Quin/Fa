@@ -74,9 +74,19 @@ let score = loadUserScore(42) catch _ => 0
 console.log(score) -- 42
 ```
 
-A step receives only the successful result of the previous step. To recover in the middle of a chain, handle the error in a function of its own. With the declarations above, the following composition can still throw `DatabaseError`.
+A step receives only the successful result of the previous step. To recover in the middle of a chain, handle the error in a function of its own. Here `loadScoreOrZero` handles `ApiError`. The composition can still throw `DatabaseError`.
 
 ```fa
+type User = { score: Integer }
+type DatabaseError = Errors { missing }
+type ApiError = Errors { unavailable }
+
+function loadUser = (id: Integer): User throws DatabaseError =>
+	if id < 0 { throw DatabaseError.missing } else { User { score = id } }
+
+function loadScore = (user: User): Integer throws ApiError =>
+	if user.score == 0 { throw ApiError.unavailable } else { user.score }
+
 function loadScoreOrZero = (user: User) => loadScore(user) catch _ => 0
 function loadUserScoreOrZero = loadUser then loadScoreOrZero
 
@@ -150,7 +160,7 @@ function runFromTwo = (pipeline: (Integer) => Integer) => pipeline[1..](1)
 
 ### Middlewares
 
-A middleware can enrich a request before handing it to the next function. Here `log` accepts only requests that already have a timestamp. Specialize each [generic function](/types/generics) with the type it will receive.
+A middleware can enrich a request before handing it to the next function. Here `log` requires a timestamp. The [generic](/types/generics) composition keeps the fields of the caller’s request, including `user`.
 
 ```fa
 type Request = { path: String }
@@ -167,16 +177,12 @@ function log = <C: Timed>(request: C): C => {
 	request
 }
 
-function handle = timestamp<Request> then log<Timed>
-let result = handle({ path = "/users" })
-console.log(result.timestamp) -- 42
-```
-
-The compiler currently needs concrete steps. In the planned generic form, a composition whose first step is generic keeps its type parameters. At each call the compiler infers the type arguments of later steps from the previous result. A step requiring a field must follow the step that adds it.
-
-```fa planned
 function handle = timestamp then log
+let result = handle({ path = "/users", user = "Ada" })
+console.log(result.user, result.timestamp) -- Ada 42
 ```
+
+A named composition keeps the generic parameters of its first step. At each call the compiler uses the previous result to infer the next step’s type arguments. An explicit specialization such as `timestamp<Request> then log` fixes the first input in advance. A step requiring a field must follow the step that adds it.
 
 ### Plugins
 
@@ -195,7 +201,7 @@ let app = createApp({ name = "MyApp" })
 console.log(app.port, app.route) -- 8000 /home
 ```
 
-The next example combines the planned generic form with ownership and synchronization. Each plugin extends the application it receives.
+This planned example combines generic composition with ownership and synchronization. Each plugin extends the application it receives.
 
 ```fa planned
 type App = { name: String, version: String }

@@ -1,0 +1,8 @@
+function destroy = (count: Integer) => count + 1
+namespace helpers = {
+	function destroy = (name: String) => "remove {name}"
+}
+type Action = { destroy: (Integer) => Integer }
+let action = Action { destroy }
+console.log(action.destroy(1), helpers.destroy("draft"))
+-- prints: 2 remove draft

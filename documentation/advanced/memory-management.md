@@ -2,6 +2,8 @@
 
 Fa manages memory without a garbage collector on native and WebAssembly targets. Objects live inline, collections own their storage, and references name the places they designate. JavaScript has the same observable rules.
 
+The compiler through level 2 runs programs on the interpreter and Bun. It rejects `copy`, recursive ownership and `destroy` with `E-LEVEL-1`. Ownership analysis and destruction are planned for level 3.
+
 ## Copies, moves, unique values and shared handles
 
 Storing a value means initializing or replacing a local, a module value, a field or a collection element, returning an owned result, or putting a capture into an escaping closure. The same rules apply at every such site:
@@ -449,6 +451,8 @@ Local references name their owner and are checked statically. Stored references 
 :::implementation
 ## Implementation details
 
+The following notes describe the previous compiler through `bdd0f5c22`. The [rebuild plan](../../design/compiler-architecture.md#language-levels) tracks current support.
+
 ### Native and WebAssembly
 
 A move transfers headers/pointers or inline fields and clears the source's ownership/drop state; it never walks or duplicates a collection's payload. Returned fresh aggregates build into their final destination under the existing return ABI. A mutable or escaping collection starts in suitable storage: never construct in a frame and add a hidden deep copy to rescue its escape. Scope, replacement, error and cancellation cleanup agree on which path owns each value.
@@ -487,7 +491,7 @@ Copy/read/write/drop operations and binary worker codecs are generated at build 
 
 The values an iterator's `map` makes are owned by the chain (`made_items_drop`, `generate/resources.rs`, read back from the syntax through `filter`, `firstValues` and the locals naming a chain, as the native `iterator_plan`): a `for` loop, a later `map`, `some`, `every` or `reduce` reads them through `faHeld`, which destroys each one when the next is read or the consumer stops; a later `filter` is `faFilterMade`, which destroys those it refuses; `toArray`, and an array's `map` of values holding a resource, are `faToArray`, which destroys what it collected when a callback fails. A `for` loop over a temporary array destroys it in a `finally` after the loop (`temporary_resource_drop`).
 
-### Integration status
+### Integration in the previous compiler
 
 **Ownership categories.** `TypeStore::ownership` walks owned fields, items, keys, tuples, selected union payloads and recursive targets. It skips methods and relations. Tasks, resources, built-in lifetime owners, synchronization handles and type parameters determine their own category. An owned cycle is a structure. An unfinished declaration gives `Unresolved` unless the walk finds a unique value. The query is uncached.
 

@@ -106,7 +106,11 @@ impl<'tree> Checker<'tree> {
 		};
 		for &member in members {
 			if let View::Function { name, is_predicate } = syntax::view(self.tree, member) {
-				self.declare_function(name, is_predicate, member, Some(owner));
+				if self.text(name) == "destroy" {
+					self.later(syntax::later("a `destroy` method", 3), name.span());
+				} else {
+					self.declare_function(name, is_predicate, member, Some(owner));
+				}
 			}
 		}
 	}

@@ -900,6 +900,11 @@ fn constant_integer_bounds_follow_the_target() {
 fn a_refusal_names_the_feature_and_its_later_level() {
 	for (source, feature, level) in [
 		("let count = copy 42", "copy", 3),
+		(
+			"type File = { function destroy = (self) => {} }",
+			"destroy",
+			3,
+		),
 		("type Node = { next: Node? }", "recursive type", 3),
 		("function step = (x: Integer) mutates x => {}", "mutates", 3),
 		("start example()", "start", 5),

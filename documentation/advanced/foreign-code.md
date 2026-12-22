@@ -2,6 +2,8 @@
 
 Fa calls C libraries, [Rust code](#using-rust-code) and any code that exposes a C interface. It exposes Fa libraries to C, Python, Rust or any language that speaks the C ABI. A call between Fa and C is a direct call, with the C calling convention: it costs the same as a call between two C functions.
 
+Foreign calls and C types are planned for level 7. A `destroy` method requires the ownership analysis planned for [level 3](/advanced/memory-management#lifetimes-and-destruction). At level 2 the checker rejects the method even in a `.foreign.fa` file.
+
 The compiler can't check C code. So everything that touches C lives in **foreign files**, the only place where the compiler trusts declarations instead of proving them. A foreign file binds a library and exports a safe interface; the rest of the program uses that interface, and keeps every guarantee of Fa.
 
 ## Foreign files
@@ -351,6 +353,8 @@ A fixed inline `CArray` propagates the structure or unique category of its items
 :::implementation
 ## Implementation details
 
+The following notes describe the previous compiler through `bdd0f5c22`. The [rebuild plan](../../design/compiler-architecture.md#language-levels) tracks current support.
+
 ### Native
 
 - A call to an `@extern` function is a direct call with the C calling convention of the target. `CStruct` parameters and results are classified like clang does for System V x86-64, AAPCS64 and wasm32, in `fa-llvm`: LLVM doesn't lower C struct arguments by itself.
@@ -377,7 +381,7 @@ A fixed inline `CArray` propagates the structure or unique category of its items
 - `Pointer.allocate` uses C `malloc`, and `free` uses C `free`. C-compatible values use their C layout in the block. Other Fa values are rooted in a map keyed by the C address until freed; `read` copies them, `write` destroys the previous value, and `value` borrows it. A view of a C struct or fixed array uses getters and setters over its memory, including nested fields. A target that still contains an unresolved generic parameter is not compiled yet.
 - The analyzer rejects `Pointer.allocate` and `free` on `node` and `web` with `FFI008`, using the same target-dependence tracking and conditional-compilation guidance as an `@extern` call.
 
-### State of the implementation
+### Support in the previous compiler
 
 - Analyzer: C declarations, pointers, fixed arrays, resources and C-library APIs are checked. C unions, bit fields and variadic functions are rejected (`FFI007`).
 - Native: `@extern` calls, `CStruct` by value under x86-64 System V, AAPCS64 and wasm32 ABIs, `CString`, arrays and addresses, callbacks, resource destruction, `build.link`, and C libraries on Linux and macOS. Windows x64 struct classification and `DllMain` remain unimplemented. Multi-file programs are supported. A temporary C string is currently heap allocated.

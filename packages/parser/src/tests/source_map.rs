@@ -89,3 +89,46 @@ fn a_column_counts_characters_and_not_bytes() {
 	// the next line starts again at zero
 	assert_eq!(map.line_col("é = \"日本\" + x\nñ".len()), Some((1, 1)));
 }
+
+#[test]
+fn files_have_independent_roots_and_locations() {
+	let parsed = crate::parse_files(&[
+		("first.fa", "let broken = ("),
+		("empty.fa", ""),
+		("next.fa", "-- é\nlet word = \"été\""),
+	]);
+	assert_eq!(parsed.roots.len(), 3);
+	let tree = &parsed.tree;
+	assert!(tree.has_errors());
+	for diagnostic in &tree.diagnostics {
+		assert_eq!(
+			tree.source_map.file_position("", diagnostic.span.start).0,
+			"first.fa"
+		);
+	}
+	assert_eq!(tree.text(parsed.roots[1]), "");
+	assert_eq!(tree.text(parsed.roots[2]), "let word = \"été\"");
+	let offset = tree.span(parsed.roots[2]).end;
+	assert_eq!(
+		tree.source_map.file_position("", offset),
+		("next.fa", 1, 16)
+	);
+}
+
+#[test]
+fn a_token_cannot_continue_into_the_next_file() {
+	for broken in ["\"oops", "---unfinished", "1 +", "let"] {
+		let files = crate::parse_files(&[("a.fa", broken), ("b.fa", "let x = 1")]);
+		assert_eq!(files.tree.text(files.roots[1]), "let x = 1");
+		assert_eq!(
+			files.tree.source_map.file_position("", broken.len()),
+			("a.fa", 0, broken.len())
+		);
+	}
+}
+
+#[test]
+fn the_last_comment_of_a_file_stays_in_that_file() {
+	let parsed = crate::parse_files(&[("a.fa", "-- end"), ("b.fa", "export = 2")]);
+	assert_eq!(parsed.tree.documentation(parsed.roots[1]), None);
+}

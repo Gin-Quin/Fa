@@ -15,6 +15,8 @@ pub struct SourceMap {
 	pub line_starts: Vec<usize>,
 	/// The offset of each byte that continues a character of several bytes, in order.
 	continuations: Vec<usize>,
+	/// Start offset, first line in the shared text and file name.
+	files: Vec<(usize, usize, String)>,
 }
 
 impl SourceMap {
@@ -31,6 +33,28 @@ impl SourceMap {
 		SourceMap {
 			line_starts,
 			continuations,
+			files: Vec::new(),
+		}
+	}
+
+	pub(crate) fn add_file(&mut self, start: usize, file: &str) {
+		let (line, _) = self.line_col(start).unwrap_or_default();
+		self.files.push((start, line, file.to_owned()));
+	}
+
+	/// The file containing a byte offset. A single source is always file zero.
+	pub fn file_index(&self, offset: usize) -> usize {
+		self.files
+			.partition_point(|(start, _, _)| *start <= offset)
+			.saturating_sub(1)
+	}
+
+	/// The file and the zero-based line and character column within it.
+	pub fn file_position<'a>(&'a self, single: &'a str, offset: usize) -> (&'a str, usize, usize) {
+		let (line, column) = self.line_col(offset).unwrap_or_default();
+		match self.files.get(self.file_index(offset)) {
+			Some((_, first, name)) => (name, line - first, column),
+			None => (single, line, column),
 		}
 	}
 

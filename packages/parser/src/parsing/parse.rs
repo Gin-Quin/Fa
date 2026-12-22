@@ -16,12 +16,50 @@ pub fn parse(source: &str) -> TypedSyntaxTree {
 /// Parse a file whose text is shared, like a document of a language server: the tree keeps the
 /// `Arc` instead of a copy.
 pub fn parse_shared(source: Arc<str>) -> TypedSyntaxTree {
-	let mut context = Context::new(&source, source.clone());
+	let context = Context::new(&source, source.clone());
+	parse_module(context, 0)
+}
+
+/// Independent module roots in one node arena. Each token stream ends at
+/// the end of its own file. Names and spans stay valid across module calls.
+pub struct ParsedFiles {
+	pub tree: TypedSyntaxTree,
+	pub roots: Vec<usize>,
+}
+
+pub fn parse_files(files: &[(&str, &str)]) -> ParsedFiles {
+	if files.is_empty() {
+		return ParsedFiles {
+			tree: parse(""),
+			roots: Vec::new(),
+		};
+	}
+	// A separate byte for each end-of-file keeps even empty files distinct.
+	let mut text = String::new();
+	let mut ranges = Vec::with_capacity(files.len());
+	for &(file, source) in files {
+		let start = text.len();
+		text.push_str(source);
+		ranges.push((file, start, text.len()));
+		text.push('\n');
+	}
+	let shared: Arc<str> = text.into();
+	let mut tree = TypedSyntaxTree::new(shared.clone());
+	let mut roots = Vec::with_capacity(files.len());
+	for (file, start, end) in ranges {
+		tree.source_map.add_file(start, file);
+		tree = parse_module(Context::module(&shared[..end], tree, start), start);
+		roots.push(tree.root);
+	}
+	ParsedFiles { tree, roots }
+}
+
+fn parse_module(mut context: Context<'_>, start: usize) -> TypedSyntaxTree {
 	let statements = parse_statements(&mut context, TokenKind::End);
 
 	let (start, end) = match (statements.first(), statements.last()) {
 		(Some(first), Some(last)) => (context.span(*first).start, context.span(*last).end),
-		_ => (0, 0),
+		_ => (start, start),
 	};
 	let root = context.insert(Node::Module { statements }, start, end);
 

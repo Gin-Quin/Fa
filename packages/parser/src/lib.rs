@@ -10,7 +10,7 @@ pub mod typed_syntax_tree;
 
 pub use diagnostic::{Diagnostic, Severity};
 pub use nodes::{Name, Node};
-pub use parsing::parse::{parse, parse_shared};
+pub use parsing::parse::{ParsedFiles, parse, parse_files, parse_shared};
 pub use parsing::parse_single_statement::parse_single_statement;
 pub use source::{SourceMap, SourceSpan};
 pub use typed_syntax_tree::TypedSyntaxTree;

@@ -28,10 +28,15 @@ impl<'source> Context<'source> {
 	/// `shared` holds the same text as `source`: the tree keeps it.
 	pub fn new(source: &'source str, shared: Arc<str>) -> Self {
 		debug_assert_eq!(source, &*shared);
-		let mut tree = TypedSyntaxTree::new(shared);
+		Self::module(source, TypedSyntaxTree::new(shared), 0)
+	}
+
+	/// A fresh token stream and nesting budget for each file. The text is
+	/// limited to the end of this file, even when recovering a broken token.
+	pub(crate) fn module(source: &'source str, mut tree: TypedSyntaxTree, start: usize) -> Self {
 		let tokens = tokenize_range(
 			source,
-			0,
+			start,
 			source.len(),
 			false,
 			&mut tree.diagnostics,

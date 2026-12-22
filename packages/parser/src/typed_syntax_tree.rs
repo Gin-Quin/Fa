@@ -76,7 +76,11 @@ impl TypedSyntaxTree {
 			.partition_point(|comment| comment.start < start);
 		let mut expected_line = line;
 		let mut lines: Vec<&str> = Vec::new();
+		let file = self.source_map.file_index(start);
 		for comment in self.comments[..position].iter().rev() {
+			if self.source_map.file_index(comment.start) != file {
+				break;
+			}
 			let (end_line, _) = self.source_map.line_col(comment.end)?;
 			let (start_line, column) = self.source_map.line_col(comment.start)?;
 			let line_start = comment.start - column;

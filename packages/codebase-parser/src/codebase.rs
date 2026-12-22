@@ -116,6 +116,8 @@ pub enum Entry {
 /// A `.fa` file of the codebase.
 #[derive(Clone, Debug)]
 pub struct SourceFile {
+	/// Index of the package that owns this path. Zero denotes the entry package.
+	pub package: usize,
 	/// The path relative to the codebase, with `/` separators (`library/(utils)/format.fa`).
 	pub path: String,
 	/// The module path: the path without `.fa` (`library/(utils)/format`).
@@ -133,6 +135,8 @@ pub struct SourceFile {
 /// A folder namespace and its name table.
 #[derive(Clone, Debug)]
 pub struct Folder {
+	/// Paths of separate packages can have the same spelling.
+	pub package: usize,
 	/// The path relative to the codebase, groups included (`library/reports`); `""` at the top.
 	pub path: String,
 	/// Its name (`reports`).
@@ -170,6 +174,8 @@ pub struct Codebase {
 	pub diagnostics: Vec<ScanDiagnostic>,
 	/// The folder of each root.
 	roots: Vec<(Root, FolderId)>,
+	/// Names of the libraries directly visible from each package.
+	dependencies: Vec<BTreeMap<String, usize>>,
 }
 
 /// Whether a name is a valid identifier: an ASCII letter or `_`, then ASCII
@@ -251,16 +257,41 @@ impl Codebase {
 		paths: impl IntoIterator<Item = &'p str>,
 		entry: Option<&str>,
 	) -> Codebase {
-		let mut paths: Vec<&str> = paths
+		Self::build(
+			layout,
+			paths.into_iter().map(|path| (0, path)),
+			entry,
+			Vec::new(),
+		)
+	}
+
+	/// Package zero is the selected program. Each other package contributes
+	/// its own library and resolves names through its own dependencies.
+	pub fn from_packages<'p>(
+		paths: impl IntoIterator<Item = (usize, &'p str)>,
+		dependencies: Vec<BTreeMap<String, usize>>,
+	) -> Codebase {
+		Self::build(Layout::Package, paths, None, dependencies)
+	}
+
+	fn build<'p>(
+		layout: Layout,
+		paths: impl IntoIterator<Item = (usize, &'p str)>,
+		entry: Option<&str>,
+		dependencies: Vec<BTreeMap<String, usize>>,
+	) -> Codebase {
+		let mut paths: Vec<_> = paths
 			.into_iter()
-			.filter(|path| path.ends_with(".fa"))
+			.filter(|(_, path)| path.ends_with(".fa"))
 			.collect();
 		paths.sort_unstable();
 		paths.dedup();
 		let mut codebase = Codebase {
 			layout,
 			files: Vec::new(),
+			dependencies,
 			folders: vec![Folder {
+				package: 0,
 				path: String::new(),
 				name: String::new(),
 				entries: BTreeMap::new(),
@@ -273,11 +304,13 @@ impl Codebase {
 			codebase.roots.push((Root::Standalone, FolderId(0)));
 		}
 		// folders by their path without groups
-		let mut folder_ids: BTreeMap<String, FolderId> = BTreeMap::new();
-		folder_ids.insert(String::new(), FolderId(0));
+		let mut folder_ids: BTreeMap<(usize, String), FolderId> = BTreeMap::new();
 		// the entries added to each table, with the path that added them (collisions)
 		let mut added: BTreeMap<(FolderId, String), Vec<(String, Entry)>> = BTreeMap::new();
-		for path in paths {
+		for (package, path) in paths {
+			if package != 0 && (!path.starts_with("library/") || path.ends_with(".test.fa")) {
+				continue;
+			}
 			let parts: Vec<&str> = path.split('/').collect();
 			if parts
 				.iter()
@@ -330,17 +363,19 @@ impl Codebase {
 					stripped.push('/');
 				}
 				stripped.push_str(part);
-				let next = match folder_ids.get(&stripped) {
+				let key = (package, stripped.clone());
+				let next = match folder_ids.get(&key) {
 					Some(&next) => next,
 					None => {
 						let next = FolderId(codebase.folders.len() as u32);
 						codebase.folders.push(Folder {
+							package,
 							path: shown.clone(),
 							name: part.to_string(),
 							entries: BTreeMap::new(),
 							tests: Vec::new(),
 						});
-						folder_ids.insert(stripped.clone(), next);
+						folder_ids.insert(key, next);
 						let is_root = layout == Layout::Package && depth == 0;
 						if is_root {
 							codebase.roots.push((root, next));
@@ -357,6 +392,7 @@ impl Codebase {
 			}
 			let index = codebase.files.len();
 			codebase.files.push(SourceFile {
+				package,
 				path: path.to_string(),
 				module: path.strip_suffix(".fa").unwrap_or(path).to_string(),
 				name: name.to_string(),
@@ -474,7 +510,10 @@ impl Codebase {
 				let prefix = format!("{}/", self.folders[folder.index()].path);
 				self.files
 					.iter()
-					.position(|file| file.path.starts_with(&prefix))
+					.position(|file| {
+						file.package == self.folders[folder.index()].package
+							&& file.path.starts_with(&prefix)
+					})
 					.unwrap_or(0)
 			}
 		}
@@ -632,28 +671,36 @@ impl Codebase {
 
 	/// The folder of a root, if the codebase has it.
 	pub fn root_folder(&self, root: Root) -> Option<FolderId> {
+		self.package_root(0, root)
+	}
+
+	fn package_root(&self, package: usize, root: Root) -> Option<FolderId> {
 		self.roots
 			.iter()
-			.find(|&&(other, _)| other == root)
+			.find(|&&(other, folder)| {
+				other == root && self.folders[folder.index()].package == package
+			})
 			.map(|&(_, folder)| folder)
 	}
 
 	/// The roots of the codebase.
 	pub fn roots(&self) -> impl Iterator<Item = (Root, FolderId)> + '_ {
-		self.roots.iter().copied()
+		self.roots
+			.iter()
+			.copied()
+			.filter(|(_, folder)| self.folders[folder.index()].package == 0)
 	}
 
 	/// Resolves a name used in a file (advanced brief §15.3, levels 2 and 3):
 	/// a sibling (an entry of its folder, groups merged), then an entry of its
 	/// root, then the `library` namespace from `application/` and `scripts/`.
-	/// The file's own declarations and the dependencies and prelude are the
-	/// analyzer's.
+	/// Dependencies are visible only through the names of the current package.
 	pub fn lookup(&self, from: usize, name: &str) -> Option<Entry> {
 		let file = self.files.get(from)?;
 		if let Some(&entry) = self.folders[file.folder.index()].entries.get(name) {
 			return Some(entry);
 		}
-		if let Some(root) = self.root_folder(file.root)
+		if let Some(root) = self.package_root(file.package, file.root)
 			&& let Some(&entry) = self.folders[root.index()].entries.get(name)
 		{
 			return Some(entry);
@@ -664,7 +711,9 @@ impl Codebase {
 		if name == "library" && matches!(file.root, Root::Application | Root::Scripts) {
 			return self.root_folder(Root::Library).map(Entry::Folder);
 		}
-		None
+		let package = self.dependencies.get(file.package)?.get(name)?;
+		self.package_root(*package, Root::Library)
+			.map(Entry::Folder)
 	}
 
 	/// The entry named `name` of a folder namespace.
@@ -683,7 +732,7 @@ impl Codebase {
 			.keys()
 			.cloned()
 			.collect();
-		if let Some(root) = self.root_folder(file.root) {
+		if let Some(root) = self.package_root(file.package, file.root) {
 			names.extend(self.folders[root.index()].entries.keys().cloned());
 		}
 		if file.root == Root::Package && self.root_folder(Root::Workspace).is_some() {
@@ -693,6 +742,9 @@ impl Codebase {
 			&& self.root_folder(Root::Library).is_some()
 		{
 			names.push("library".to_string());
+		}
+		if let Some(dependencies) = self.dependencies.get(file.package) {
+			names.extend(dependencies.keys().cloned());
 		}
 		names.sort();
 		names.dedup();
@@ -850,6 +902,37 @@ mod tests {
 			.iter()
 			.map(|d| (d.code, d.path.clone()))
 			.collect()
+	}
+
+	#[test]
+	fn dependency_lookup_uses_the_package_of_the_mentioning_file() {
+		let codebase = Codebase::from_packages(
+			[
+				(0, "application/main.fa"),
+				(0, "library/local.fa"),
+				(1, "library/local.fa"),
+				(1, "library/nested/inner.fa"),
+				(2, "library/(utils)/local.fa"),
+			],
+			vec![
+				BTreeMap::from([("shared".into(), 1)]),
+				BTreeMap::from([("helpers".into(), 2)]),
+				BTreeMap::new(),
+			],
+		);
+		assert!(codebase.diagnostics.is_empty());
+		let Some(Entry::Folder(shared)) = codebase.lookup(0, "shared") else {
+			panic!("missing dependency")
+		};
+		assert_eq!(codebase.member(shared, "local"), Some(Entry::File(2)));
+		assert_eq!(codebase.lookup(3, "local"), Some(Entry::File(2)));
+		let Some(Entry::Folder(helpers)) = codebase.lookup(3, "helpers") else {
+			panic!("missing dependency")
+		};
+		assert_eq!(codebase.member(helpers, "local"), Some(Entry::File(4)));
+		assert_eq!(codebase.lookup(0, "helpers"), None);
+		assert_eq!(codebase.lookup(3, "shared"), None);
+		assert_eq!(codebase.visible_names(0), ["library", "main", "shared"]);
 	}
 
 	#[test]

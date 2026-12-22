@@ -53,7 +53,9 @@ Commands:
   check <file.fa>                           check a file and write its diagnostics
   check [<package>]                         check a package or workspace
   run <package> [args...]                   run the application with Bun
-  build [<package>]                         build package applications
+  build [<package>] [--output=<directory>]  build package applications
+                                            (relative output for several packages
+                                             starts at each package root)
   test [<package>]                          run package tests
   run [--target=bun] <file.fa> [args...]    compile a file and run it with Bun
   test [<file.test.fa>...]                  run test files with Bun (the current directory

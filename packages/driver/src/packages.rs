@@ -9,6 +9,7 @@ use fa_codebase_parser::{
 	Codebase, Entry, FileKind, Layout, Root, SourceFile, discover, scan_workspace,
 };
 
+use crate::configuration::Workspace;
 use crate::{Configuration, Project};
 
 #[derive(Debug)]
@@ -42,6 +43,7 @@ pub fn packages(start: &Path, selected: Option<&str>) -> Result<Option<Vec<Packa
 	let Some(workspace) = found.workspace else {
 		return Ok(None);
 	};
+	let defaults = Workspace::load(Some(&workspace))?;
 	let found = scan_workspace(&workspace).map_err(|error| error.to_string())?;
 	if let Some(path) = found.nested.first() {
 		return Err(format!(
@@ -51,7 +53,8 @@ pub fn packages(start: &Path, selected: Option<&str>) -> Result<Option<Vec<Packa
 	}
 	let mut all = BTreeMap::new();
 	for directory in found.packages {
-		let package = Package::load(directory, Some(&workspace))?;
+		let config = defaults.package(&directory)?;
+		let package = Package::configured(directory, config)?;
 		let name = package.config.name.clone();
 		if all.insert(name.clone(), package).is_some() {
 			return Err(format!(
@@ -73,6 +76,10 @@ pub fn packages(start: &Path, selected: Option<&str>) -> Result<Option<Vec<Packa
 impl Package {
 	fn load(directory: PathBuf, workspace: Option<&Path>) -> Result<Self, String> {
 		let config = Configuration::load(&directory, workspace)?;
+		Self::configured(directory, config)
+	}
+
+	fn configured(directory: PathBuf, config: Configuration) -> Result<Self, String> {
 		let codebase = Codebase::scan_package(&directory).map_err(|error| error.to_string())?;
 		Ok(Self {
 			directory,

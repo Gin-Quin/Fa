@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use fa_checker::configuration::{self as schema, Initial, Shape};
-use fa_codebase_parser::{Codebase, Layout};
+use fa_codebase_parser::{Codebase, Layout, find_workspace};
 use fa_interpreter::Evaluated;
 
 use crate::{Project, Target};
@@ -21,7 +21,7 @@ pub struct Configuration {
 	pub timeout_ms: u64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct File {
 	name: Option<String>,
 	targets: Option<Vec<String>>,
@@ -29,7 +29,7 @@ struct File {
 	bun: Options,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Options {
 	entry: Option<String>,
 	output: Option<String>,
@@ -38,14 +38,52 @@ struct Options {
 	timeout_ms: Option<u64>,
 }
 
-impl Configuration {
-	/// The settings used by the current JavaScript command-line target.
-	pub fn load(directory: &Path, workspace: Option<&Path>) -> Result<Self, String> {
-		let defaults = workspace
-			.map(|root| read(root, "workspace.fa", None))
+/// Evaluate workspace defaults once per command, even for an empty workspace.
+pub(crate) struct Workspace<'a> {
+	root: Option<&'a Path>,
+	defaults: File,
+}
+
+impl<'a> Workspace<'a> {
+	pub(crate) fn load(root: Option<&'a Path>) -> Result<Self, String> {
+		let defaults = root
+			.map(|path| read(path, "workspace.fa", None))
 			.transpose()?
 			.unwrap_or_default();
-		let package = read(directory, "package.fa", workspace)?;
+		Ok(Self { root, defaults })
+	}
+
+	pub(crate) fn package(&self, directory: &Path) -> Result<Configuration, String> {
+		let package = read(directory, "package.fa", self.root)?;
+		Configuration::merge(directory, self.defaults.clone(), package)
+	}
+}
+
+impl Configuration {
+	/// Check an explicitly named configuration in its own root. No package
+	/// application or script is involved in this check.
+	pub fn check_file(path: &Path) -> Result<bool, String> {
+		let Some(directory) = path.parent() else {
+			return Ok(false);
+		};
+		match path.file_name().and_then(|name| name.to_str()) {
+			Some("workspace.fa") => {
+				Workspace::load(Some(directory))?;
+			}
+			Some("package.fa") => {
+				Self::load(directory, find_workspace(directory).as_deref())?;
+			}
+			_ => return Ok(false),
+		}
+		Ok(true)
+	}
+
+	/// The settings used by the current JavaScript command-line target.
+	pub fn load(directory: &Path, workspace: Option<&Path>) -> Result<Self, String> {
+		Workspace::load(workspace)?.package(directory)
+	}
+
+	fn merge(directory: &Path, defaults: File, package: File) -> Result<Self, String> {
 		let Some(name) = package.name else {
 			return Err(format!(
 				"{}: error[STR001]: the package needs a name",

@@ -1219,3 +1219,110 @@ fn a_nested_script_sees_siblings_and_the_scripts_root() {
 		outcome(0, "Hello !\n", "")
 	);
 }
+
+#[test]
+fn checking_a_configuration_path_evaluates_its_fields_and_its_helpers() {
+	let root = folder(
+		"check-configuration-path",
+		&[
+			("workspace.fa", "export = { targets = [\"bun\"] }\n"),
+			("shared.fa", "export = \"shared\"\n"),
+			(
+				"packages/tool/package.fa",
+				"export = { name = workspace.shared, test = { timeout = 0 } }\n",
+			),
+			("packages/tool/application/main.fa", TYPE_ERROR),
+		],
+	);
+	let file = "packages/tool/package.fa";
+	let bad = fa(&root, &["check", file]);
+	assert_eq!(bad.status, 1, "{bad:?}");
+	assert!(
+		bad.errors.contains("E-TYPE-1") && bad.errors.contains("timeout"),
+		"{bad:?}"
+	);
+	fs::write(root.join(file), "export = { name = workspace.shared }\n").unwrap();
+	assert_eq!(fa(&root, &["check", file]), outcome(0, "", ""));
+	fs::write(root.join(file), "export = { targets = [\"bun\"] }\n").unwrap();
+	let missing = fa(&root.join("packages/tool"), &["check", "package.fa"]);
+	assert!(missing.errors.contains("STR001"), "{missing:?}");
+}
+
+#[test]
+fn even_an_empty_workspace_checks_its_configuration() {
+	let root = folder(
+		"empty-workspace",
+		&[("workspace.fa", "export = { targets = [\"no\"] }\n")],
+	);
+	fs::create_dir(root.join("packages")).unwrap();
+	for command in [
+		&["check"][..],
+		&["check", "workspace.fa"],
+		&["test"],
+		&["build"],
+	] {
+		let bad = fa(&root, command);
+		assert_eq!(bad.status, 1, "{bad:?}");
+		assert!(
+			bad.errors.contains("workspace.fa") && bad.errors.contains("E-TYPE-1"),
+			"{bad:?}"
+		);
+	}
+	fs::write(
+		root.join("workspace.fa"),
+		"export = { targets = [\"bun\"] }\n",
+	)
+	.unwrap();
+	for command in [
+		&["check"][..],
+		&["check", "workspace.fa"],
+		&["test"],
+		&["build"],
+	] {
+		assert_eq!(fa(&root, command), outcome(0, "", ""));
+	}
+}
+
+#[test]
+fn workspace_outputs_stay_distinct_even_with_an_override() {
+	let root = folder(
+		"workspace-outputs",
+		&[
+			("workspace.fa", "export = { targets = [\"bun\"] }\n"),
+			("packages/one/package.fa", "export = { name = \"alpha\" }\n"),
+			(
+				"packages/one/application/main.fa",
+				"export function = () => { console.log(\"alpha\") }\n",
+			),
+			(
+				"packages/group/two/package.fa",
+				"export = { name = \"beta\" }\n",
+			),
+			(
+				"packages/group/two/application/main.fa",
+				"export function = () => { console.log(\"beta\") }\n",
+			),
+		],
+	);
+	assert_eq!(fa(&root, &["build", "--output=out"]), outcome(0, "", ""));
+	for (member, name) in [("one", "alpha"), ("group/two", "beta")] {
+		let path = root.join("packages").join(member).join("out/bun/main.js");
+		let mut process = Command::new(fa_driver::bun().unwrap());
+		process.arg(path);
+		assert_eq!(finish(&mut process), outcome(0, &format!("{name}\n"), ""));
+	}
+	assert!(!root.join("out").exists());
+	let override_arg = format!("--output={}", root.join("shared").display());
+	let collision = fa(&root, &["build", &override_arg]);
+	assert_eq!(collision.status, 1, "{collision:?}");
+	assert!(
+		collision.errors.contains("alpha") && collision.errors.contains("beta"),
+		"{collision:?}"
+	);
+	assert!(!root.join("shared/bun/main.js").exists());
+	assert_eq!(
+		fa(&root, &["build", "alpha", &override_arg]),
+		outcome(0, "", "")
+	);
+	assert!(root.join("shared/bun/main.js").is_file());
+}

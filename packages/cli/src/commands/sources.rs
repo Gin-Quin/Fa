@@ -1,11 +1,12 @@
 //! Choose projects before compiling. Explicit files outside package roots
 //! keep their own standalone discovery, even inside a workspace.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fa_driver::{Compilation, Package, Project, Target};
+use fa_driver::{Compilation, Configuration, Package, Project, Target};
 
 use crate::arguments::Selection;
 
@@ -67,7 +68,11 @@ pub fn compile_member(
 pub fn check(selection: Selection) -> Result<(), Failure> {
 	let mut failed = false;
 	match selection {
-		Selection::File(file) => failed = compile_file(&file, None, true)?.0.has_errors(),
+		Selection::File(file) => {
+			if !Configuration::check_file(&cwd()?.join(&file)).map_err(Failure::Message)? {
+				failed = compile_file(&file, None, true)?.0.has_errors();
+			}
+		}
 		Selection::Packages(name) => {
 			for package in selected("check", name.as_deref())? {
 				for path in package.check_entries().map_err(Failure::Message)? {
@@ -119,40 +124,52 @@ pub fn build(
 		Selection::File(file) => {
 			let source = Path::new(&file);
 			let name = source.file_stem().unwrap_or_default().to_string_lossy();
-			emit(
-				compile_file(&file, checks, false)?.0,
-				&name,
-				output,
-				source.with_file_name("build"),
-			)?;
+			let module = javascript(compile_file(&file, checks, false)?.0)?;
+			let output = output.map_or_else(|| source.with_file_name("build"), PathBuf::from);
+			write(&directory(output)?.join(format!("{name}.js")), &module)?;
 		}
 		Selection::Packages(name) => {
-			for package in selected("build", name.as_deref())? {
-				if let Some(path) = package.application().map_err(Failure::Message)? {
-					let compiled = compile_member(&package, path, checks, false)?;
-					emit(
-						compiled,
-						"main",
-						output,
-						package.directory.join(package.config.output),
-					)?;
+			let packages = selected("build", name.as_deref())?;
+			let mut planned = BTreeMap::new();
+			for package in &packages {
+				let Some(path) = package.application().map_err(Failure::Message)? else {
+					continue;
+				};
+				let module = javascript(compile_member(package, path, checks, false)?)?;
+				let target = match output {
+					Some(path) if packages.len() == 1 => PathBuf::from(path),
+					Some(path) => package.directory.join(path),
+					None => package.directory.join(&package.config.output),
+				};
+				// Canonicalize after creating the directory so distinct relative
+				// paths to one destination are detected before writing any module.
+				let path = directory(target)?;
+				let path = path
+					.canonicalize()
+					.map_err(|error| {
+						Failure::Message(format!("cannot resolve {}: {error}", path.display()))
+					})?
+					.join("main.js");
+				let name = &package.config.name;
+				if let Some((other, _)) = planned.insert(path.clone(), (name, module)) {
+					return Err(Failure::Message(format!(
+						"packages {other} and {name} both write {}. Choose separate output directories or build one package at a time",
+						path.display()
+					)));
 				}
+			}
+			for (path, (_, module)) in planned {
+				write(&path, &module)?;
 			}
 		}
 	}
 	Ok(())
 }
 
-fn emit(
-	compiled: Compilation,
-	name: &str,
-	output: Option<&str>,
-	default: PathBuf,
-) -> Result<(), Failure> {
-	let module = javascript(compiled)?;
-	let directory = output.map_or(default, PathBuf::from).join("bun");
+fn directory(output: PathBuf) -> Result<PathBuf, Failure> {
+	let directory = output.join("bun");
 	fs::create_dir_all(&directory).map_err(|error| {
 		Failure::Message(format!("cannot create {}: {error}", directory.display()))
 	})?;
-	write(&directory.join(format!("{name}.js")), &module)
+	Ok(directory)
 }

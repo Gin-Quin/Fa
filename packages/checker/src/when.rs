@@ -669,6 +669,15 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 			Pattern::Member(first) => {
+				if let Some(id) = self.inferred_member(
+					body,
+					index,
+					crate::generics::MemberInput::Bare,
+					Wants::Type(patterns.subject_type),
+				)? {
+					patterns.member = Some(id);
+					return self.type_pattern(body, patterns, Type::Tagged(id), span);
+				}
 				let syntax::View::Access(operands) = syntax::view(self.tree, index) else {
 					return None;
 				};

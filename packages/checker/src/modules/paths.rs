@@ -198,6 +198,10 @@ impl<'tree> Checker<'tree> {
 			View::Name(_) => &single,
 			_ => return None,
 		};
+		self.referenced_path(body, operands)
+	}
+
+	pub fn referenced_path(&self, body: Option<&Body>, operands: &[usize]) -> Option<Name> {
 		let (Symbol::Declaration(name), len) = self.path(body, operands).ok()?? else {
 			return None;
 		};

@@ -764,6 +764,14 @@ impl<'tree> Checker<'tree> {
 		if self.callback_at(body, callee).is_some() {
 			return self.call_callback_instance(body, callee, arguments, wants, span);
 		}
+		if let Some(id) = self.inferred_member(
+			body,
+			callee,
+			crate::generics::MemberInput::Arguments(arguments),
+			wants,
+		)? {
+			return self.conversion(body, Type::Tagged(id), arguments, span);
+		}
 		if let Some((template, explicit)) = self.generic_at(Some(body), callee) {
 			if template.is_function() {
 				let function = self.applied_function(

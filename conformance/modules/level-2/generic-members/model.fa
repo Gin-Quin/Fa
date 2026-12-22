@@ -1,0 +1,4 @@
+export namespace = {
+	type Result<Item> = Union { Ok = Item, Empty }
+	type Problem<Item> = Errors { Missing = { key: Item } }
+}

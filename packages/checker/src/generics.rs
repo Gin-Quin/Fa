@@ -15,11 +15,13 @@ use crate::syntax::{self, View};
 mod bounds;
 mod callables;
 mod constants;
+mod constructors;
 mod declarations;
 mod inference;
 mod methods;
 mod returned;
 
+pub use constructors::MemberInput;
 pub use inference::Usage;
 
 type Slots = Vec<Option<(Argument, SourceSpan)>>;

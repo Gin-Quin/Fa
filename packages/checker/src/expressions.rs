@@ -515,6 +515,11 @@ impl<'tree> Checker<'tree> {
 			body.mark_read(local);
 			return Some(value);
 		}
+		if let Some(id) =
+			self.inferred_member(body, index, crate::generics::MemberInput::Bare, wants)?
+		{
+			return self.bare_member(id, span);
+		}
 		if let Some((template, explicit)) = self.generic_at(Some(body), index)
 			&& template.is_function()
 		{

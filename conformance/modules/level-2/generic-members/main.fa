@@ -1,0 +1,13 @@
+function read = (result: model.Result<String>) => when result is {
+	model.Result.Ok as item => item
+	model.Result.Empty => "empty"
+}
+console.log(read(model.Result.Ok("item")), read(model.Result.Empty))
+-- prints: item empty
+function fail = (key: Integer): Integer throws model.Problem<Integer> => {
+	throw model.Problem.Missing { key }
+}
+console.log(fail(4) catch error => when error is {
+	model.Problem.Missing as { key } => key
+})
+-- prints: 4

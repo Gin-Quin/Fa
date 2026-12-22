@@ -1,0 +1,50 @@
+type Result<Value, Failure> = Union { Ok = Value, Failed = Failure }
+function read = (result: Result<Integer, String>) => when result is {
+	Result.Ok as value => "ok {value}"
+	Result.Failed as reason => "failed {reason}"
+}
+let success: Result<Integer, String> = Result.Ok(3)
+console.log(read(success), read(Result.Failed("missing")))
+-- prints: ok 3 failed missing
+let word = Result<String, Boolean>.Ok("word")
+console.log(word) -- prints: Result.Ok("word")
+
+type Box<T: Integer | Float> = Union {
+	Full = T
+	Empty
+	function value = (self): T? => when self is {
+		Self.Full as item => item
+		Self.Empty => none
+	}
+}
+let number = Box.Full(4)
+let real: Box<Float> = Box.Full(3)
+let empty: Box<Integer> = Box.Empty
+console.log(number.value(), real.value(), empty.value())
+-- prints: 4 3 none
+
+type Event<Item> = Union { Added = { value: Item }, Reset }
+function show = <Item>(event: Event<Item>) => when event is {
+	Event.Added as { value } => "added {value}"
+	Event.Reset => "reset"
+}
+let value = "text"
+let added = Event.Added { value }
+let reset: Event<String> = Event.Reset
+console.log(show(added), show(reset), show(Event.Added { value = 5 }))
+-- prints: added text reset added 5
+
+type Fault<Item> = Errors { Missing = { key: Item }, Empty }
+function require = (key: Integer): Integer throws Fault<Integer> => {
+	if key == 0 { throw Fault.Missing { key } }
+	if key < 0 { throw Fault.Empty }
+	key
+}
+function report = (key: Integer) => require(key) catch error => when error is {
+	Fault.Missing => 0
+	Fault.Empty => -1
+}
+console.log(report(3), report(0), report(-2))
+-- prints: 3 0 -1
+let partial = Result<Integer>.Failed("late")
+console.log(read(partial)) -- prints: failed late

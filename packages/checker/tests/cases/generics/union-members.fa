@@ -1,0 +1,8 @@
+type Box<Value: Integer | Float> = Union { Full = Value, Empty }
+let good = Box.Full(2)
+let bad = Box.Full("x") -- error: GN010
+let missing = Box.Empty -- error: GN015
+type Result<Value, Failure> = Union { Ok = Value, Failed = Failure }
+let given: Result<Integer, String> = Result.Ok(3)
+let invalid = Result.Ok(3) -- error: GN015
+let mismatch: Result<Integer, String> = Result.Ok("bad") -- error: E-TYPE-1

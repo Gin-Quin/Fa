@@ -4,7 +4,7 @@
 
 use fa_parser::{Name, SourceSpan};
 
-use super::{Argument, Definition, Instance, Slots, Template};
+use super::{Argument, Definition, Instance, MemberInput, Slots, Template};
 use crate::check::Checker;
 use crate::checked::{ArrayStorage, Field, FunctionType, Type};
 use crate::codes;
@@ -15,6 +15,12 @@ use crate::values::Wants;
 pub enum Usage<'body, 'tree> {
 	Type,
 	Literal(&'body Body<'tree>, &'body [usize], Wants),
+	Member(
+		&'body Body<'tree>,
+		Option<usize>,
+		MemberInput<'body>,
+		Option<Type>,
+	),
 	Reference(Wants),
 	Callback(&'body [Type], Option<Type>),
 	/// The offset skips a receiver supplied separately from the written arguments.
@@ -78,34 +84,33 @@ impl<'tree> Checker<'tree> {
 					state.match_type(self, value, ty, span)?;
 					state.freeze();
 				}
-				if !state.complete()
-					&& let View::Object(fields) = syntax::view(self.tree, value)
+				state.match_fields(self, value, body, members)?;
+			}
+			(Definition::Type { .. }, Usage::Member(body, payload, input, expected)) => {
+				if let Some(owner) = expected.and_then(|ty| self.expected_instance(template, ty))
+					&& let Some(bindings) = self.generics.bindings.get(&Instance::Type(owner))
 				{
-					for &member in members {
-						let Member::Field {
-							name,
-							value: Some(expr),
-							..
-						} = syntax::member(self.tree, member)
-						else {
-							continue;
-						};
-						let field =
-							fields
-								.iter()
-								.find_map(|&node| match syntax::member(self.tree, node) {
-									Member::Field {
-										name: field,
-										type_expression,
-										..
-									} if self.text(field) == self.text(name) => type_expression,
-									_ => None,
-								});
-						if let Some(field) = field
-							&& let Some(ty) = self.probe_type(body, expr)
-						{
-							state.match_type(self, field, ty, self.span(expr))?;
+					for (slot, &node) in state.slots.iter_mut().zip(template.parameters) {
+						let (name, _, _) = syntax::generic_parameter(self.tree, node)?;
+						if let Some((_, value)) = bindings.0.iter().find(|(key, _)| *key == name) {
+							slot.get_or_insert_with(|| (value.clone(), span));
 						}
+					}
+					state.freeze();
+				}
+				if let Some(pattern) = payload
+					&& !state.complete()
+				{
+					match input {
+						MemberInput::Arguments([expr]) => {
+							if let Some(ty) = self.probe_type(body, *expr) {
+								state.match_type(self, pattern, ty, self.span(*expr))?;
+							}
+						}
+						MemberInput::Fields(members) => {
+							state.match_fields(self, pattern, body, members)?
+						}
+						_ => {}
 					}
 				}
 			}
@@ -244,6 +249,46 @@ impl<'tree> Checker<'tree> {
 }
 
 impl Inference<'_> {
+	fn match_fields<'tree>(
+		&mut self,
+		checker: &mut Checker<'tree>,
+		value: usize,
+		body: &Body<'tree>,
+		members: &[usize],
+	) -> Option<()> {
+		if !self.complete()
+			&& let View::Object(fields) = syntax::view(checker.tree, value)
+		{
+			for &member in members {
+				let Member::Field {
+					name,
+					value: Some(expr),
+					..
+				} = syntax::member(checker.tree, member)
+				else {
+					continue;
+				};
+				let field =
+					fields
+						.iter()
+						.find_map(|&node| match syntax::member(checker.tree, node) {
+							Member::Field {
+								name: field,
+								type_expression,
+								..
+							} if checker.text(field) == checker.text(name) => type_expression,
+							_ => None,
+						});
+				if let Some(field) = field
+					&& let Some(ty) = checker.probe_type(body, expr)
+				{
+					self.match_type(checker, field, ty, checker.span(expr))?;
+				}
+			}
+		}
+		Some(())
+	}
+
 	/// A callback can need type arguments learned from later arguments, even
 	/// from another callback. Each successful probe retires one expression.
 	fn infer_callbacks<'tree>(

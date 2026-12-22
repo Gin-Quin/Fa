@@ -528,6 +528,16 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let written = match written {
 			Some(index)
+				if let Some(id) = self.inferred_member(
+					body,
+					index,
+					crate::generics::MemberInput::Fields(members),
+					wants,
+				)? =>
+			{
+				Some(Type::Tagged(id))
+			}
+			Some(index)
 				if let Some((template, arguments)) = self.generic_at(Some(body), index)
 					&& !template.is_function() =>
 			{

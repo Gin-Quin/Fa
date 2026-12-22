@@ -62,6 +62,8 @@ impl Bindings {
 	}
 }
 
+pub(crate) const REFERENCE_BINDING: syntax::Later = later("a reference binding", 3);
+
 pub(crate) fn declaration_kind(kind: DeclarationKind) -> Option<LocalKind> {
 	match kind {
 		DeclarationKind::Let => Some(LocalKind::Let),
@@ -80,7 +82,7 @@ impl<'tree> Checker<'tree> {
 		try_span: Option<SourceSpan>,
 	) -> Option<Bindings> {
 		let Some(kind) = declaration_kind(kind) else {
-			self.later(later("a reference binding", 3), self.span(pattern));
+			self.later(REFERENCE_BINDING, self.span(pattern));
 			self.recover_pattern(body, pattern);
 			return None;
 		};

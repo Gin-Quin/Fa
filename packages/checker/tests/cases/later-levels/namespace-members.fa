@@ -1,0 +1,10 @@
+namespace store = {
+	mutable numbers = [1, 2]
+	mutable use cursor = numbers.get(0) -- error: E-LEVEL-1
+	mutable use { length } = numbers -- error: E-LEVEL-1
+	static limit = 3 -- error: E-LEVEL-1
+	state size = 0 -- error: E-LEVEL-1
+	derived total = size + 1 -- error: E-LEVEL-1
+}
+console.log([1, 2].map((value) => value + (store.cursor ?? 0)))
+console.log(store.limit)

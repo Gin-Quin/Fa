@@ -1,4 +1,4 @@
-//! The driver of Fa: chains the stages of the compiler for one source file.
+//! The driver of Fa chains the compiler stages for one entry and its sources.
 //! `design/driver.md` specifies it.
 
 mod configuration;
@@ -90,6 +90,11 @@ fn finish(
 			validate(&lowered, file, evaluating)?;
 			program = Some(lowered);
 		}
+	}
+	if program.is_none() && !diagnostics.iter().any(Diagnostic::is_error) {
+		return Err(InternalError(format!(
+			"checking {file} produced neither a program nor an error"
+		)));
 	}
 	diagnostics.sort_by_key(|diagnostic| diagnostic.span.start);
 	Ok(Compilation {
@@ -192,4 +197,25 @@ pub fn bun() -> Option<PathBuf> {
 		.chain(installed)
 		.map(|folder| folder.join(&name))
 		.find(|path| path.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::finish;
+
+	#[test]
+	fn a_missing_program_needs_an_error_even_when_there_are_warnings() {
+		let warning = fa_parser::Diagnostic::warning("unused", fa_parser::SourceSpan::new(4, 10));
+		for diagnostics in [vec![], vec![warning]] {
+			let tree = fa_parser::parse("let unused = 1");
+			let checked = fa_checker::Checked {
+				program: None,
+				diagnostics,
+			};
+			let Err(error) = finish(tree, Some(checked), "input.fa", true, false) else {
+				panic!("a missing program must fail the compilation");
+			};
+			assert!(error.to_string().contains("input.fa"));
+		}
+	}
 }

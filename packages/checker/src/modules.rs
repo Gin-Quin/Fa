@@ -11,6 +11,7 @@ use fa_parser::{Name, SourceSpan, TypedSyntaxTree};
 
 use crate::check::{Checker, is_test_file};
 use crate::codes;
+use crate::destructuring;
 use crate::entry::Role;
 use crate::generics::Bindings;
 use crate::syntax::{self, View};
@@ -321,8 +322,18 @@ impl<'tree> Checker<'tree> {
 			}
 			let name = match syntax::view(self.tree, index) {
 				View::Test { .. } if self.modules.is_test() => continue,
+				// Only the entry's top-level statements are visited again.
+				// A namespace or a sibling file can contain a refused declaration
+				// that nobody reads, or that a later alias would otherwise hide.
+				View::Later(feature, name) if module => {
+					self.later(feature, self.span(index));
+					if let Some(name) = name {
+						self.bind_declaration(name);
+					}
+					continue;
+				}
 				View::Destructuring { kind, pattern, .. }
-					if let Some(kind) = crate::destructuring::declaration_kind(kind) =>
+					if let Some(kind) = destructuring::declaration_kind(kind) =>
 				{
 					let mut names = syntax::binding_names(self.tree, pattern);
 					let mut seen = HashSet::new();
@@ -338,6 +349,13 @@ impl<'tree> Checker<'tree> {
 							.insert(index, self.modules.current);
 					} else {
 						self.globals.patterns.insert(index, names);
+					}
+					continue;
+				}
+				View::Destructuring { pattern, .. } if module => {
+					self.later(destructuring::REFERENCE_BINDING, self.span(pattern));
+					for name in syntax::binding_names(self.tree, pattern) {
+						self.bind_declaration(name);
 					}
 					continue;
 				}

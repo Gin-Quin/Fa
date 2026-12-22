@@ -119,9 +119,9 @@ impl<'tree> Checker<'tree> {
 			..LoopPass::default()
 		};
 		std::mem::swap(&mut self.loops, &mut loops);
-		let caller = self.caller.take();
+		// Its contract and control flow are local, but its result can depend
+		// on a call back into the enclosing declaration during inference.
 		let value = self.lambda_body(outer, index, expected, infer_result, declaration);
-		self.caller = caller;
 		self.loops = loops;
 		value
 	}

@@ -1,0 +1,2 @@
+function first = () => () => second() -- error: EFF020
+function second = () => first() -- error: EFF020

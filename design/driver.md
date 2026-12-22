@@ -62,7 +62,7 @@ pub fn bun() -> Option<PathBuf>;
 | Step of `compile` | Stops the chain when |
 | --- | --- |
 | Parse | A syntax error in the loaded files prevents checking |
-| Check | A diagnostic is an error: no program |
+| Check | An error prevents lowering. A missing program without an error is a compiler bug and fails the command. |
 | Lower | Never |
 | Validate | The program breaks a rule of the IR: an internal error |
 
@@ -115,7 +115,7 @@ A package selector can be a directory or a workspace member's declared name. Wit
 
 A relative `--output` starts in the working directory for a single selection and in each package directory for multiple selections. Before writing modules, the CLI checks for two packages targeting the same file. Formatting uses project markers without evaluating configuration and skips nested projects, dependency directories and symbolic links during discovery.
 
-The two `fa compiler` commands are tools for the people who work on the compiler. The documentation of the language does not list them.
+The [installation guide](../documentation/getting-started/installation.md#commands) introduces the two `fa compiler` commands for inspecting the IR and comparing the reference execution with Bun.
 
 | Exit status | When |
 | --- | --- |

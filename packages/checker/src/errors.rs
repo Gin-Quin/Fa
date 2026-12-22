@@ -476,7 +476,11 @@ impl<'tree> Checker<'tree> {
 				.collect();
 			if !undeclared.is_empty() {
 				let undeclared = self.types.union(undeclared);
-				let function = self.caller.map_or("", |caller| self.functions[caller].name);
+				let function = if body.lambda.is_some() {
+					"lambda"
+				} else {
+					self.caller.map_or("", |caller| self.functions[caller].name)
+				};
 				let message = format!(
 					"`{function}` does not declare `{}`: add it after `throws`",
 					self.type_name(undeclared)

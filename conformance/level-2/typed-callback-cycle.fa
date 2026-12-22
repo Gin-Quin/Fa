@@ -1,0 +1,7 @@
+function count = (n: Integer): Integer => {
+	if n <= 0 { return 0 }
+	function next = () => count(n - 1)
+	1 + next()
+}
+console.log(count(4))
+-- prints: 4

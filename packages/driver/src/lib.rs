@@ -28,7 +28,7 @@ pub use fa_interpreter::{
 pub use fa_ir::{Program, TestMode};
 pub use fa_parser::{Diagnostic, Severity, SourceMap};
 
-/// One source file compiled for one target.
+/// One entry and its loaded sources compiled for one target.
 pub struct Compilation {
 	/// The name of the file, as the diagnostics and the stops write it.
 	pub file: String,

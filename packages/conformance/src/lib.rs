@@ -107,6 +107,23 @@ pub fn levels() -> Vec<PathBuf> {
 	level_folders("../../conformance")
 }
 
+/// One folder per program with several sources, sorted by level and path.
+pub fn module_programs() -> Vec<PathBuf> {
+	let mut programs = Vec::new();
+	for level in level_folders("../../conformance/modules") {
+		let start = programs.len();
+		for entry in fs::read_dir(&level).unwrap() {
+			let path = entry.unwrap().path();
+			if path.is_dir() {
+				programs.push(path);
+			}
+		}
+		assert!(programs.len() > start, "no program in {}", level.display());
+	}
+	programs.sort();
+	programs
+}
+
 /// Every level of the shared IR corpus, sorted by path.
 pub fn ir_levels() -> Vec<PathBuf> {
 	level_folders("../../conformance/ir")

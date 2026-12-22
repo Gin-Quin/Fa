@@ -1,0 +1,21 @@
+use { Score } = records
+
+function load = (): Map<String, Integer> => {
+	console.log("load")
+	let player = "Ada"
+	[("Ada", 3), ("Sam", 5), (player, 7)]
+}
+
+export namespace = {
+	let scores = load()
+	function above = (minimum: Integer) =>
+		scores.filter((_name, points) => points >= minimum)
+
+	function best = (rows: Map<String, Integer>): Score<String>
+		where rows.size > 0
+	=> rows.reduce(
+		(current, player, points) =>
+			if points >= current.points { { player, points } } else { current }
+		Score<String> { player = "", points = Integer.minValue }
+	)
+}

@@ -1,6 +1,6 @@
-//! Every program of `conformance/level-N/` on every engine: the reference interpreter, and
-//! Bun for the JavaScript of both styles. The tests of the checker compare the diagnostics
-//! one by one; here a program that announces an error must only give no program.
+//! Single-file programs and projects on the reference interpreter and both
+//! JavaScript styles. The checker suite compares single-file diagnostics.
+//! A project's diagnostics must match by file, line, severity and code.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -110,19 +110,9 @@ fn module_path(program: &Path, style: &str) -> PathBuf {
 /// A directory holds one program, with expectations next to the source they describe.
 #[test]
 fn modules_keep_their_own_names_locations_and_expectations() {
-	let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/modules");
-	let mut count = 0;
-	for level in fs::read_dir(folder).unwrap() {
-		for case in fs::read_dir(level.unwrap().path()).unwrap() {
-			let folder = case.unwrap().path();
-			if folder.is_dir() {
-				count += 1;
-				check_modules(&folder)
-					.unwrap_or_else(|message| panic!("{}\n{message}", folder.display()));
-			}
-		}
+	for folder in fa_conformance::module_programs() {
+		check_modules(&folder).unwrap_or_else(|message| panic!("{}\n{message}", folder.display()));
 	}
-	assert_ne!(count, 0);
 }
 
 fn check_modules(folder: &Path) -> Result<(), String> {
@@ -182,8 +172,20 @@ fn check_modules(folder: &Path) -> Result<(), String> {
 		));
 	}
 	if let Some(program) = &compilation.program {
-		let text = program.to_string();
-		assert_eq!(fa_ir::parse(&text).unwrap(), *program, "{text}");
+		round_trip(program);
+		let native = project
+			.compile(Target::Native, true)
+			.map_err(|error| error.to_string())?;
+		let native_program = native
+			.program
+			.as_ref()
+			.ok_or_else(|| format!("no native IR:\n{}", native.rendered_diagnostics()))?;
+		round_trip(native_program);
 	}
 	check_execution(&entry, compilation, expectations)
+}
+
+fn round_trip(program: &fa_ir::Program) {
+	let text = program.to_string();
+	assert_eq!(fa_ir::parse(&text).unwrap(), *program, "{text}");
 }

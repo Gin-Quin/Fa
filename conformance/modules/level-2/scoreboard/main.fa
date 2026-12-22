@@ -1,0 +1,21 @@
+use { winner } = records
+use { above, best } = standings
+
+let formatLine: (records.Score<String>) => String = winner
+
+function report = (cutoff: Integer) => {
+	let selected = above(cutoff)
+	if selected.size > 0 {
+		let first = best(selected)
+		let { player, points } = first
+		let finalists: Set<String> = [player, "Sam", player]
+		console.log(formatLine(first), player is in finalists, finalists.size)
+		console.log(points, standings.scores.size)
+	}
+}
+
+report(6)
+report(10)
+-- prints: load
+-- prints: Winner Ada (7) true 2
+-- prints: 7 2

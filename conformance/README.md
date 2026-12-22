@@ -6,11 +6,20 @@ Fa programs with their expected behavior. Every engine must run an admitted prog
 
 | Folder | Content |
 | --- | --- |
-| `level-N/` | The programs admitted at language level N. All of them pass on every active engine. |
+| `level-N/` | One Fa file per case. The checker verifies the expected diagnostics. Each accepted program runs on every active engine. |
+| `modules/level-N/` | One directory per case, with `main.fa` and the files or folders it can name. |
 | `ir/level-N/` | Programs written in the [text form of the intermediate representation](../design/intermediate-representation.md#27-text-form). Every engine runs them, so that an engine is tested without the stages before it. |
-| `legacy/` | The programs of the previous implementation, not sorted and not run. |
+| `legacy/` | Programs awaiting individual review. Robustness tests can read their source without accepting their old expectations. |
 
 The [compiler architecture](../design/compiler-architecture.md#language-levels) lists the levels. A level folder appears when work on its level begins.
+
+## Programs with several files
+
+Start with the [scoreboard](modules/level-2/scoreboard/main.fa). Its [records](modules/level-2/scoreboard/records.fa) file exports a generic type and a partially applied function. Its [standings](modules/level-2/scoreboard/standings.fa) file loads a map once, filters it and finds a winner. Run it from the repository root with `cargo run -p fa -- run conformance/modules/level-2/scoreboard/main.fa`.
+
+Keep the output, standard error and exit status in `main.fa`. Put each diagnostic on the line that produces it in the file that owns that line. A [stop location](modules/level-2/field-location/main.fa) uses a path relative to the case directory. A [refusal](modules/level-2/pattern-error/first.fa) can come entirely from a neighboring file.
+
+The [corpus check](../packages/conformance/tests/levels.rs) reads the files and verifies that the case announces an expectation. The [driver](../packages/driver/tests/conformance.rs) compares diagnostics by file, line, severity and code. For each accepted project it reads back the IR text for both target layouts and runs the JavaScript-target program in the reference interpreter and on Bun with direct and presented output. Use `cargo test -p fa-driver --test conformance` for both single-file and multi-file cases.
 
 ## Admitting a legacy program
 

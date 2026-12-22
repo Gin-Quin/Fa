@@ -47,6 +47,24 @@ pub struct FunctionEntry<'tree> {
 }
 
 impl<'tree> FunctionEntry<'tree> {
+	/// Generated bodies occupy the same table as named declarations, so
+	/// checking a new specialization never moves an earlier call target.
+	fn generated(function: Function) -> Self {
+		Self {
+			name: "",
+			declaration: Name::default(),
+			owner: None,
+			is_predicate: false,
+			signature: None,
+			result: ResultState::Known(function.result),
+			errors: ResultState::Known(function.body.errors),
+			is_inferred: false,
+			is_checked: true,
+			callees: Vec::new(),
+			checked: Some(function),
+		}
+	}
+
 	pub fn parameters(&self) -> &[LocalState<'tree>] {
 		self.signature.as_ref().map_or(&[], Signature::parameters)
 	}

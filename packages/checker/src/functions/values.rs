@@ -3,7 +3,7 @@
 
 use fa_parser::{Name, SourceSpan};
 
-use super::ResultState;
+use super::{FunctionEntry, ResultState};
 use crate::check::{Checker, checked_body};
 use crate::checked::{
 	Block, ExpressionKind, Function, FunctionId, FunctionType, FunctionTypeId, Kind, LocalId,
@@ -366,18 +366,19 @@ impl<'tree> Checker<'tree> {
 		result: Type,
 		body: crate::checked::Body,
 	) -> FunctionId {
-		let id = FunctionId((self.functions.len() + self.defaults.len()) as u32);
+		let id = FunctionId(self.functions.len() as u32);
 		// The body of a loop rehearsal is discarded together with its closures.
 		if self.loops.rehearsing.is_some() {
 			return id;
 		}
-		self.defaults.push(Function {
-			name: format!("%{prefix}{}", self.defaults.len()),
+		self.functions.push(FunctionEntry::generated(Function {
+			name: format!("%{prefix}{}", self.generated_count),
 			span,
 			parameter_count,
 			result,
 			body,
-		});
+		}));
+		self.generated_count += 1;
 		id
 	}
 }

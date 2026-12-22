@@ -313,9 +313,7 @@ impl<'tree> Checker<'tree> {
 					return None;
 				}
 				Some(DefaultArgument::Helper { function, result }) => {
-					let helper = self
-						.defaults
-						.get(function.0 as usize - self.functions.len())?;
+					let helper = self.functions.get(function.0 as usize)?.checked.as_ref()?;
 					let mut wrapper = body.clone();
 					wrapper.errors = helper.body.errors;
 					let kind = ExpressionKind::Call {

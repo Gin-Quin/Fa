@@ -269,7 +269,7 @@ impl<'tree> Checker<'tree> {
 							.map(|value| value.expression.clone())
 							.collect(),
 					};
-					let helper = &self.defaults[helper.0 as usize - self.functions.len()];
+					let helper = self.functions.get(helper.0 as usize)?.checked.as_ref()?;
 					if helper.result == Type::Never {
 						self.call_errors(function, span, body)?;
 						body.facts.never_reached();
@@ -474,7 +474,10 @@ impl<'tree> Checker<'tree> {
 			block: value.into_block().block,
 			errors: function.body.errors,
 		};
-		let implementation = &mut self.defaults[target.0 as usize - self.functions.len()];
+		let implementation = self.functions[target.0 as usize]
+			.checked
+			.as_mut()
+			.expect("reserved pattern implementation");
 		implementation.span = span;
 		implementation.parameter_count = function.parameter_count;
 		implementation.result = result;

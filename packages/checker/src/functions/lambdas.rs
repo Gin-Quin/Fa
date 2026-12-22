@@ -199,7 +199,12 @@ impl<'tree> Checker<'tree> {
 		if let Some(local) = recursive
 			&& self.loops.rehearsing.is_none()
 		{
-			let checked = &mut self.defaults.last_mut()?.body;
+			let checked = &mut self
+				.functions
+				.get_mut(function.0 as usize)?
+				.checked
+				.as_mut()?
+				.body;
 			let inputs = checked
 				.locals
 				.iter()

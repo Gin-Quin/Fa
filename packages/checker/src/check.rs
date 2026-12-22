@@ -31,8 +31,8 @@ pub struct Checker<'tree> {
 	pub functions: Vec<FunctionEntry<'tree>>,
 	/// Lexical type of the current method, including nested closures.
 	pub method_owner: Option<usize>,
-	/// Generated functions for omitted arguments, closures and adapters.
-	pub defaults: Vec<crate::checked::Function>,
+	/// Number used only to label helpers in readable IR.
+	pub generated_count: usize,
 	pub globals: crate::startup::Globals,
 	/// Typed field defaults wait until their owning type is known.
 	pub field_defaults: Vec<(Name, usize, Type)>,
@@ -144,7 +144,7 @@ fn check_sources<'tree>(
 		diagnostics: Vec::new(),
 		functions: Vec::new(),
 		method_owner: None,
-		defaults: Vec::new(),
+		generated_count: 0,
 		top_level_values: Vec::new(),
 		globals: Default::default(),
 		field_defaults: Vec::new(),
@@ -797,7 +797,6 @@ impl<'tree> Checker<'tree> {
 			.functions
 			.iter_mut()
 			.map(|function| function.checked.take())
-			.chain(std::mem::take(&mut self.defaults).into_iter().map(Some))
 			.collect();
 		if let (Some(entry), Some(functions)) = (&mut entry, &mut functions) {
 			self.startup(functions, entry, &mut tests);

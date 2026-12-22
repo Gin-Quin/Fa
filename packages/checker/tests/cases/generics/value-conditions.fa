@@ -1,0 +1,6 @@
+function enabled = <on: Boolean>() => on
+mutable n = 1
+let runtime = enabled<(n > 0)>() -- error: GN008
+function always = <value: true>(): true => value
+let wrong = always<false>() -- error: E-TYPE-1
+let bad = enabled<(true < false)>() -- error: E-CMP-2

@@ -521,25 +521,17 @@ impl<'tree> Checker<'tree> {
 	/// nesting, and it stays small only that way.
 	fn expression(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
 		let span = self.span(index);
-		// In a composite generic argument, each closed arithmetic expression
-		// is an integer constant just as it would be in a separate argument.
-		if body.return_rule == ReturnRule::Constant
-			&& matches!(
-				syntax::view(self.tree, index),
-				View::Arithmetic { .. } | View::Negate(_)
-			) {
-			let ty = match wants.value() {
-				Wants::Type(Type::Integer(ty)) => ty,
-				_ => self.integer(),
-			};
-			if let Ok(number) = self.constant_integer(index, ty.base) {
-				let literal = if ty.base.is_wide() {
-					ty
-				} else {
-					self.default_integer(number, span)?;
-					self.integer()
-				};
-				return Some(Value::integer_literal(number, Type::Integer(literal), span));
+		if body.return_rule == ReturnRule::Constant {
+			match syntax::view(self.tree, index) {
+				View::Arithmetic { .. } | View::Negate(_) => {
+					return self.constant_number(index, wants);
+				}
+				View::Not(_) | View::Logic { .. } | View::Comparison { .. } | View::Is { .. } => {
+					return self
+						.type_condition(index)
+						.map(|result| Value::boolean(result, span));
+				}
+				_ => {}
 			}
 		}
 		if let Wants::Type(Type::Object(id)) = wants.value()

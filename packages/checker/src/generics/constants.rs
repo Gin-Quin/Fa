@@ -58,7 +58,8 @@ impl Constant {
 	fn value(&self, span: SourceSpan) -> Value {
 		match &self.data {
 			Data::Integer(number) => Value::integer(*number, self.ty, span),
-			Data::Boolean(value) => Value::boolean(*value, span),
+			Data::Boolean(value) => Value::new(ExpressionKind::Boolean(*value), self.ty, span)
+				.with(Some(Interval::exact(i128::from(*value))), Effects::NONE),
 			Data::String(text) => Value::new(ExpressionKind::String(text.clone()), self.ty, span)
 				.with(Some(Interval::units(text)), Effects::NONE),
 			Data::Flags(bits) => Value::new(ExpressionKind::Flags(*bits), self.ty, span),
@@ -123,6 +124,24 @@ impl Checker<'_> {
 		self.generics.keys.get(&(*id, *bits)).copied()
 	}
 
+	/// Arithmetic inside a composite argument follows the same rules as
+	/// an integer argument. Its destination still checks the final range.
+	pub(crate) fn constant_number(&mut self, index: usize, wants: Wants) -> Option<Value> {
+		let span = self.span(index);
+		let ty = match wants.value() {
+			Wants::Type(Type::Integer(ty)) => ty,
+			_ => self.integer(),
+		};
+		let number = self.constant_integer(index, ty.base).ok()?;
+		let literal = if ty.base.is_wide() {
+			ty
+		} else {
+			self.default_integer(number, span)?;
+			self.integer()
+		};
+		Some(Value::integer_literal(number, Type::Integer(literal), span))
+	}
+
 	pub(super) fn constant_type(&mut self, index: usize) -> Option<Type> {
 		let ty = self.written_type(index, false)?;
 		if self.exact_constant_type(ty) {
@@ -139,6 +158,7 @@ impl Checker<'_> {
 	fn exact_constant_type(&self, ty: Type) -> bool {
 		match ty {
 			Type::Boolean
+			| Type::BooleanLiteral(_)
 			| Type::Integer(_)
 			| Type::String
 			| Type::Literal(_)
@@ -203,6 +223,10 @@ impl Checker<'_> {
 		if matches!(
 			syntax::view(self.tree, index),
 			View::Boolean(_)
+				| View::Not(_)
+				| View::Logic { .. }
+				| View::Comparison { .. }
+				| View::Is { .. }
 				| View::String(_)
 				| View::Access(_)
 				| View::List(_)

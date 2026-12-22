@@ -128,7 +128,7 @@ impl Checker<'_> {
 		}
 	}
 
-	fn type_condition(&mut self, index: usize) -> Option<bool> {
+	pub(crate) fn type_condition(&mut self, index: usize) -> Option<bool> {
 		let span = self.span(index);
 		self.nested(span, 1, |checker| {
 			match syntax::view(checker.tree, index) {

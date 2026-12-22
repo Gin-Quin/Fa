@@ -1,0 +1,12 @@
+type Choose<condition: Boolean, Then, Else> = if condition { Then } else { Else }
+type Width<count: Integer> = Choose<(count > 255), UInt16, UInt8>
+let high: Width<300> = 300
+let low: Width<10> = 25
+console.log(high, low) -- prints: 300 25
+function enabled = <on: Boolean>() => on
+function option = <amount: Integer, active: Boolean = (amount > 1)>() => active
+console.log(enabled<(not false and 2 + 2 == 4)>(), option<2>(), option<0>()) -- prints: true true false
+function bits = <flags: Array<Boolean>>() => flags
+console.log(bits<[2 < 3, not true, "Ada" == "Ada"]>()) -- prints: [true, false, true]
+function always = <value: true>(): true => value
+console.log(always<true>()) -- prints: true

@@ -1,0 +1,8 @@
+type Pair = { left: Integer, right: Integer }
+function total = (base: Integer, { left }: Pair, n: Integer = left) => base + n
+function double = (n: Integer) => n * 2
+function composed = total then double
+function bound = composed with (base = 1)
+let pair = Pair { left = 2, right = 3 }
+bound(pair, base = 4) -- error: FN102
+composed(1, pair, n = false) -- error: E-TYPE-1

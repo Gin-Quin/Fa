@@ -43,6 +43,23 @@ pub(crate) struct EntryDefault {
 	pub(super) incoming: Type,
 }
 
+impl DefaultArgument {
+	pub(super) fn implementation(default: &Option<Self>) -> Option<FunctionId> {
+		match default {
+			Some(Self::Entry(default)) => default.implementation,
+			_ => None,
+		}
+	}
+
+	pub(super) fn redirect(defaults: &mut [Option<Self>], target: FunctionId) {
+		for default in defaults.iter_mut().flatten() {
+			if let Self::Entry(default) = default {
+				default.implementation = Some(target);
+			}
+		}
+	}
+}
+
 impl EntryDefault {
 	pub(super) fn supply(self, value: Expression) -> Expression {
 		let span = value.span;
@@ -519,10 +536,7 @@ impl<'tree> Checker<'tree> {
 		mut function: Function,
 		defaults: &[Option<DefaultArgument>],
 	) -> Function {
-		let Some(target) = defaults.iter().find_map(|default| match default {
-			Some(DefaultArgument::Entry(default)) => default.implementation,
-			_ => None,
-		}) else {
+		let Some(target) = defaults.iter().find_map(DefaultArgument::implementation) else {
 			return function;
 		};
 		let span = function.span;

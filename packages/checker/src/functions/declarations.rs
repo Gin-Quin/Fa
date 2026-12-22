@@ -3,7 +3,7 @@
 
 use fa_parser::{Name, SourceSpan};
 
-use super::{DefaultArgument, ResultState, Signature};
+use super::{ResultState, Signature};
 use crate::check::{Checker, checked_body};
 use crate::checked::{ExpressionKind, Function, FunctionId, LocalId, Type};
 use crate::codes;
@@ -87,22 +87,14 @@ impl<'tree> Checker<'tree> {
 				&& let Some(entry) = self.functions.get(first.0 as usize)
 				&& let Some(signature) = &entry.signature
 			{
-				if chain.len() > 1
-					&& signature
-						.defaults
-						.iter()
-						.any(|d| matches!(d, Some(DefaultArgument::Entry(_))))
-				{
-					self.later(
-						later("a composition with a default using a parameter pattern", 2),
-						span,
-					);
-					return None;
-				}
-				inherited = Some(signature.defaults.clone());
+				let mut defaults = signature.defaults.clone();
 				if let Some(forward) = &signature.forward {
 					bound = forward.bound.clone();
 				}
+				if chain.len() > 1 && written.is_none() {
+					self.composition_entry(&chain, &mut defaults, span)?;
+				}
+				inherited = Some(defaults);
 			}
 			let value = if let Some(ty) = written {
 				inherited = None;

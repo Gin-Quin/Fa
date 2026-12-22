@@ -3,12 +3,14 @@
 
 use fa_parser::SourceSpan;
 
+use super::DefaultArgument;
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	ExpressionKind, FunctionId, FunctionType, IntegerBase, LocalId, MAXIMUM_DEPTH, Type,
+	Body as CheckedBody, Callee, ExpressionKind, FunctionId, FunctionType, IntegerBase, LocalId,
+	MAXIMUM_DEPTH, Type,
 };
 use crate::codes;
-use crate::contracts::Contract;
+use crate::contracts::{Clause, Contract};
 use crate::facts::Side;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind, ReturnRule};
@@ -146,102 +148,18 @@ impl<'tree> Checker<'tree> {
 		effects: Effects,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let mut body = Body::new(ReturnRule::NotWritten);
-		let mut signatures = Vec::new();
-		for value in &steps {
-			let Type::Function(id) = value.value_type() else {
-				return None;
-			};
-			let step = self.types.function(id);
-			if !signatures.is_empty() && (step.parameters.len() != 1 || step.variadic) {
-				self.error(
-					codes::COMPOSITION_ARITY,
-					"Each following step must take one argument",
-					value.span(),
-				);
-				return None;
-			}
-			body.declare("", span, LocalKind::Parameter, Some(value.value_type()))
-				.ok()?;
-			signatures.push(step.clone());
-		}
+		let signatures = self.step_signatures(&steps)?;
 		let first = signatures.first()?;
 		let last = signatures.last()?;
 		let result = last.result;
 		let errors = self.types.union(signatures.iter().map(|step| step.errors));
-		body.errors = errors;
-		let mut inputs = Vec::new();
-		for &ty in &first.parameters {
-			let local = body
-				.declare("", span, LocalKind::Parameter, Some(ty))
-				.ok()?;
-			inputs.push(self.local_value(&mut body, local, span)?);
-		}
-		let sides = first.inputs(&body, steps.len());
-		first.contract.assume(&mut body, &sides);
-		let result_side =
-			Interval::of_type(result).map(|range| body.facts.clone().new_value(range));
-		let mut statements = Vec::new();
-		let mut output: Option<Value> = None;
-		let mut guarantees = Vec::new();
-		for (i, step) in signatures.iter().enumerate() {
-			let at = steps[i].span();
-			if let Some(previous) = output.take() {
-				let offered = previous.value_type();
-				let expected = step.parameters[0];
-				let fits = matches!((expected,offered),(Type::Integer(range),Type::Integer(_)) if Interval::of(range).contains(previous.side().interval));
-				if !fits && !self.types.accepts(expected, offered) {
-					self.error(
-						codes::COMPOSITION_TYPE,
-						format!(
-							"This step takes {}, but the previous step returns {}",
-							self.type_name(expected),
-							self.type_name(offered)
-						),
-						at,
-					);
-					return None;
-				}
-				let argument = self.typed(&mut body, previous, Wants::Type(expected), false)?;
-				if i + 1 == signatures.len() {
-					// Export only guarantees independent of the private
-					// intermediate value. Rebase the final result as well.
-					let mut sides = Vec::new();
-					if Interval::of_type(expected).is_some() {
-						sides.push(Side::within(argument.side().interval));
-					}
-					sides.extend(result_side);
-					guarantees = step
-						.contract
-						.guarantees
-						.iter()
-						.filter(|clause| {
-							Interval::of_type(expected).is_none() || !clause.mentions(0)
-						})
-						.map(|clause| clause.substitute(&sides))
-						.collect();
-				}
-				let local = self.bind_argument(&mut body, expected, argument, &mut statements)?;
-				inputs.push(self.local_value(&mut body, local, at)?);
-			}
-			let callee = self.local_value(&mut body, LocalId(i as u32), at)?;
-			output = Some(self.invoke(
-				&mut body,
-				step,
-				callee,
-				std::mem::take(&mut inputs),
-				Effects::NONE,
-				at,
-			)?);
-		}
-		let mut block = output?.into_block().block;
-		block.statements.splice(..0, statements);
+		let (checked, guarantees) = self.chain_body(&steps, &signatures, errors, span, None)?;
 		let id = self.generated_function(
 			"compose",
 			span,
 			steps.len() + first.parameters.len(),
 			result,
-			checked_body(body, block)?,
+			checked,
 		);
 		let ty = self.types.function_type(FunctionType {
 			variadic: first.variadic,
@@ -256,5 +174,161 @@ impl<'tree> Checker<'tree> {
 		});
 		let captures = steps.into_iter().map(|value| value.expression).collect();
 		Some(Value::new(ExpressionKind::Closure(id, captures), ty, span).with(None, effects))
+	}
+
+	/// Omitted arguments after a pattern use the first step's entry point.
+	/// A named chain knows each step and needs no captured functions here.
+	pub(super) fn composition_entry(
+		&mut self,
+		chain: &[FunctionId],
+		defaults: &mut [Option<DefaultArgument>],
+		span: SourceSpan,
+	) -> Option<()> {
+		let Some(target) = defaults.iter().find_map(DefaultArgument::implementation) else {
+			return Some(());
+		};
+		let steps = chain
+			.iter()
+			.map(|&id| self.function_value(id, span))
+			.collect::<Option<Vec<_>>>()?;
+		let signatures = self.step_signatures(&steps)?;
+		let errors = self.types.union(signatures.iter().map(|step| step.errors));
+		let (checked, _) =
+			self.chain_body(&steps, &signatures, errors, span, Some((target, defaults)))?;
+		let entry = self.generated_function(
+			"compose_entry",
+			span,
+			defaults.len(),
+			signatures.last()?.result,
+			checked,
+		);
+		DefaultArgument::redirect(defaults, entry);
+		Some(())
+	}
+
+	fn step_signatures(&mut self, steps: &[Value]) -> Option<Vec<FunctionType>> {
+		let mut signatures = Vec::new();
+		for value in steps {
+			let Type::Function(id) = value.value_type() else {
+				return None;
+			};
+			let step = self.types.function(id);
+			if !signatures.is_empty() && (step.parameters.len() != 1 || step.variadic) {
+				self.error(
+					codes::COMPOSITION_ARITY,
+					"Each following step must take one argument",
+					value.span(),
+				);
+				return None;
+			}
+			signatures.push(step.clone());
+		}
+		Some(signatures)
+	}
+
+	fn chain_body(
+		&mut self,
+		steps: &[Value],
+		signatures: &[FunctionType],
+		errors: Type,
+		span: SourceSpan,
+		entry: Option<(FunctionId, &[Option<DefaultArgument>])>,
+	) -> Option<(CheckedBody, Vec<Clause>)> {
+		let first = signatures.first()?;
+		let result = signatures.last()?.result;
+		let mut body = Body::new(ReturnRule::NotWritten);
+		if entry.is_none() {
+			for value in steps {
+				body.declare("", span, LocalKind::Parameter, Some(value.value_type()))
+					.ok()?;
+			}
+		}
+		let offset = body.locals.len();
+		body.errors = errors;
+		let mut inputs = Vec::new();
+		for &ty in &first.parameters {
+			let local = body
+				.declare("", span, LocalKind::Parameter, Some(ty))
+				.ok()?;
+			inputs.push(self.local_value(&mut body, local, span)?);
+		}
+		let sides = first.inputs(&body, offset);
+		first.contract.assume(&mut body, &sides);
+		let result_side =
+			Interval::of_type(result).map(|range| body.facts.clone().new_value(range));
+		let mut statements = Vec::new();
+		let at = steps.first()?.span();
+		let mut output = if let Some((target, defaults)) = entry {
+			// Prove the public contract against the declared types.
+			// The implementation accepts optional slots for omissions.
+			let fact = self.invocation_fact(&mut body, first, &inputs, at)?;
+			let mut arguments = Vec::new();
+			for (position, mut input) in inputs.into_iter().enumerate() {
+				if let Some(DefaultArgument::Entry(default)) = defaults[position] {
+					body.locals[position].value_type = Some(default.incoming);
+					input.expression.value_type = default.incoming;
+				}
+				arguments.push(input.expression);
+			}
+			let call = ExpressionKind::Call {
+				callee: Callee::Function(target),
+				arguments,
+			};
+			Value::new(call, first.result, at).called(fact, Effects::NONE)
+		} else {
+			let callee = self.local_value(&mut body, LocalId(0), at)?;
+			self.invoke(&mut body, first, callee, inputs, Effects::NONE, at)?
+		};
+		let mut guarantees = Vec::new();
+		for (i, step) in signatures.iter().enumerate().skip(1) {
+			let at = steps[i].span();
+			let offered = output.value_type();
+			let expected = step.parameters[0];
+			let fits = matches!(
+				(expected, offered),
+				(Type::Integer(range), Type::Integer(_))
+					if Interval::of(range).contains(output.side().interval)
+			);
+			if !fits && !self.types.accepts(expected, offered) {
+				self.error(
+					codes::COMPOSITION_TYPE,
+					format!(
+						"This step takes {}, but the previous step returns {}",
+						self.type_name(expected),
+						self.type_name(offered)
+					),
+					at,
+				);
+				return None;
+			}
+			let argument = self.typed(&mut body, output, Wants::Type(expected), false)?;
+			if i + 1 == signatures.len() {
+				// Export only guarantees independent of the private
+				// intermediate value. Rebase the final result as well.
+				let mut sides = Vec::new();
+				if Interval::of_type(expected).is_some() {
+					sides.push(Side::within(argument.side().interval));
+				}
+				sides.extend(result_side);
+				guarantees = step
+					.contract
+					.guarantees
+					.iter()
+					.filter(|clause| Interval::of_type(expected).is_none() || !clause.mentions(0))
+					.map(|clause| clause.substitute(&sides))
+					.collect();
+			}
+			let local = self.bind_argument(&mut body, expected, argument, &mut statements)?;
+			let input = self.local_value(&mut body, local, at)?;
+			let callee = if entry.is_some() {
+				steps[i].clone()
+			} else {
+				self.local_value(&mut body, LocalId(i as u32), at)?
+			};
+			output = self.invoke(&mut body, step, callee, vec![input], Effects::NONE, at)?;
+		}
+		let mut block = output.into_block().block;
+		block.statements.splice(..0, statements);
+		Some((checked_body(body, block)?, guarantees))
 	}
 }

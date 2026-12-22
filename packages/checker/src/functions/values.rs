@@ -271,6 +271,21 @@ impl<'tree> Checker<'tree> {
 		effects: Effects,
 		span: SourceSpan,
 	) -> Option<Value> {
+		let fact = self.invocation_fact(body, signature, &values, span)?;
+		let kind = ExpressionKind::IndirectCall {
+			callee: Box::new(function.expression),
+			arguments: values.into_iter().map(|value| value.expression).collect(),
+		};
+		Some(Value::new(kind, signature.result, span).called(fact, effects))
+	}
+
+	pub(super) fn invocation_fact(
+		&mut self,
+		body: &mut Body<'tree>,
+		signature: &FunctionType,
+		values: &[Value],
+		span: SourceSpan,
+	) -> Option<CallFact> {
 		let inputs: Vec<_> = values
 			.iter()
 			.zip(signature.parameters.iter().copied())
@@ -287,11 +302,7 @@ impl<'tree> Checker<'tree> {
 		if signature.result == Type::Never {
 			body.facts.never_reached();
 		}
-		let kind = ExpressionKind::IndirectCall {
-			callee: Box::new(function.expression),
-			arguments: values.into_iter().map(|value| value.expression).collect(),
-		};
-		Some(Value::new(kind, signature.result, span).called(fact, effects))
+		Some(fact)
 	}
 
 	pub(super) fn report_call(

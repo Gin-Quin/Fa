@@ -1,0 +1,28 @@
+type Pair = { left: Integer, right: Integer }
+function total = (
+	base: Integer
+	{ left, right }: Pair
+	x: Integer = base + left
+	y: Integer = x + right
+) => x + y
+function twice = (n: Integer) => n * 2
+function composed = total then twice then Integer.toString
+function subtotal = total with (base = 2, x = 4)
+function partial = composed with (base = 2)
+function extended = subtotal then twice
+let pair = Pair { left = 2, right = 3 }
+console.log(composed(2, pair), composed(1, pair, y = 10))
+-- prints: 22 26
+console.log(subtotal(pair), subtotal(pair, 1))
+-- prints: 11 5
+console.log(partial(pair), partial(pair, x = 6))
+-- prints: 22 30
+console.log(extended(pair), extended(pair, 2))
+-- prints: 22 12
+
+type Failure = Errors { missing }
+function missing = (): Integer throws Failure => throw Failure.missing
+function mayFail = ({ left }: Pair, n: Integer = try missing()): Integer throws Failure => left + n
+function doubled = mayFail then twice
+console.log(doubled(pair) catch _error => -1, doubled(pair, 3) catch _error => -1)
+-- prints: -1 10

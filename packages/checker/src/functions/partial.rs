@@ -11,8 +11,8 @@ use crate::contracts::Contract;
 use crate::facts::Side;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind, ReturnRule};
-use crate::syntax::{self, later};
-use crate::values::{ConditionOf, Value, Wants};
+use crate::syntax;
+use crate::values::{ConditionOf, Effects, Value, Wants};
 
 pub(crate) struct Partial {
 	pub value: Value,
@@ -298,20 +298,16 @@ impl<'tree> Checker<'tree> {
 				if Interval::of_type(ty).is_some() {
 					sides.push(Side::within(value.side().interval));
 				}
-				arguments.push(value.expression.clone());
+				arguments.push(match default {
+					Some(DefaultArgument::Entry(default)) => {
+						default.supply(value.expression.clone())
+					}
+					_ => value.expression.clone(),
+				});
 				continue;
 			}
 			result.push(match default {
-				Some(DefaultArgument::Entry(_)) => {
-					self.later(
-						later(
-							"a partial application with a default using a parameter pattern",
-							2,
-						),
-						span,
-					);
-					return None;
-				}
+				Some(DefaultArgument::Entry(_)) => default,
 				Some(DefaultArgument::Helper { function, result }) => {
 					let helper = self.functions.get(function.0 as usize)?.checked.as_ref()?;
 					let mut wrapper = body.clone();
@@ -336,11 +332,34 @@ impl<'tree> Checker<'tree> {
 				}
 				None => None,
 			});
+			let ty = match default {
+				Some(DefaultArgument::Entry(default)) => default.incoming,
+				_ => ty,
+			};
 			let local = body
 				.declare("", span, LocalKind::Parameter, Some(ty))
 				.ok()?;
 			sides.extend(body.facts.read(local));
 			arguments.push(Value::new(ExpressionKind::Local(local), ty, span).expression);
+		}
+		// When an argument is omitted after a pattern, the original
+		// implementation binds it. Its other inputs include bound literals.
+		if let Some(target) = result.iter().find_map(DefaultArgument::implementation) {
+			body.errors = source.errors;
+			let kind = ExpressionKind::Call {
+				callee: Callee::Function(target),
+				arguments,
+			};
+			let mut call = Value::new(kind, source.result, span);
+			call.effects = Effects::effect(false, source.result != Type::Never);
+			let function = self.generated_function(
+				"partial_entry",
+				span,
+				body.locals.len(),
+				source.result,
+				checked_body(body, call.into_block().block)?,
+			);
+			DefaultArgument::redirect(&mut result, function);
 		}
 		Some(result)
 	}

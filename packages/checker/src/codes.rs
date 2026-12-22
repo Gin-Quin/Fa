@@ -20,8 +20,6 @@ pub const TYPED_SELF: &str = "FN041";
 pub const ANONYMOUS_METHOD: &str = "FN042";
 /// Calls within a type also require a receiver.
 pub const UNQUALIFIED_METHOD: &str = "FN043";
-/// A method value needs its type as qualifier.
-pub const BOUND_METHOD: &str = "FN044";
 
 /// A namespace only exposes public members.
 pub const PRIVATE_NAMESPACE_MEMBER: &str = "MOD009";
@@ -287,7 +285,7 @@ pub const CONSTRUCTOR_CALL: &str = "E-OBJ-6";
 pub const WRITTEN_BEFORE_SPREAD: &str = "E-OBJ-8";
 /// An assignment to or through a readonly field.
 pub const READONLY_FIELD: &str = "E-OBJ-10";
-/// The length or capacity of a collection is computed by its operations.
+/// A method or computed property cannot be replaced on an instance.
 pub const COMPUTED_PROPERTY: &str = "E-OBJ-11";
 /// A mutating method needs a mutable receiver.
 pub const MUTABLE_RECEIVER: &str = "EFF007";

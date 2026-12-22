@@ -1281,11 +1281,19 @@ impl<'tree> Checker<'tree> {
 			.method_id(object.value_type(), self.text(name))
 			.is_some()
 		{
-			self.error(
-				codes::BOUND_METHOD,
-				"Call this method here, or read it through its type to pass it as a function",
-				name.span(),
-			);
+			if body.assigned_field == Some(name.span()) {
+				self.error(
+					codes::COMPUTED_PROPERTY,
+					"A method belongs to its type. Declare a function field to replace it on an instance",
+					name.span(),
+				);
+			} else {
+				self.error(
+					codes::UNKNOWN_MEMBER,
+					"Call this method here, or read it through its type to pass it as a function",
+					name.span(),
+				);
+			}
 			return None;
 		}
 		if let Some(field) = self.shared_field(object.value_type(), self.text(name)) {

@@ -163,6 +163,8 @@ pub struct Body<'tree> {
 	pub iterations: Vec<Iteration>,
 	/// Writes while evaluating a destination, its indices and the following operands.
 	pub selections: Option<Vec<(LocalId, FieldPath)>>,
+	/// The final field being assigned. Earlier steps through the place are reads.
+	pub assigned_field: Option<SourceSpan>,
 	/// The first `return` without a value, for a function whose result is inferred.
 	pub bare_return: Option<SourceSpan>,
 	/// The errors that may leave the body: those written after `throws`, `Never` for a block
@@ -208,6 +210,7 @@ impl<'tree> Body<'tree> {
 			jumps: None,
 			iterations: Vec::new(),
 			selections: None,
+			assigned_field: None,
 			bare_return: None,
 			declared_errors: None,
 			errors: Type::Never,

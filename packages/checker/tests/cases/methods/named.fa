@@ -2,4 +2,4 @@ type Red = Enum { red, function red = (self) => true } -- error: E-DECL-2
 type Missing = Union { function make = (): Integer => 1 } -- error: E-TYPE-1
 type Hit = Union { pick, function pick = (): Integer => 1 } -- error: E-DECL-2
 type Green = Enum { green, function active = (self): Boolean => true }
-let callback = Green.green.active -- error: FN044
+let callback = Green.green.active -- error: E-OBJ-5

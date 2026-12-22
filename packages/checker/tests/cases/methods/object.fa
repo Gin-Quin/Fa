@@ -9,5 +9,7 @@ type Later = { function invalid = (n: Integer, self) => n } -- error: FN040
 type Twice = { flag: Boolean, function flag = (self) => self.flag } -- error: E-DECL-2
 let bad = { value = 2, function get = (self) => self.value } -- error: FN042
 let counter = Counter.make(3)
-let missing = counter.add -- error: FN044
+let missing = counter.add -- error: E-OBJ-5
 let invalid = counter.add(0) -- error: E-CONTRACT-1
+mutable saved = Counter.make(4)
+saved.add = (n: Integer) => n -- error: E-OBJ-11

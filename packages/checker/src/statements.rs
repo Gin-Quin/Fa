@@ -1211,7 +1211,14 @@ fn assignment_read<'tree>(
 		index,
 	} = syntax::view(checker.tree, target)
 	else {
-		return Some((checker.value(body, target, Wants::Operand)?, None));
+		let field = match syntax::view(checker.tree, syntax::ungrouped(checker.tree, target)) {
+			View::Access(operands) => operands.last().map(|&name| checker.span(name)),
+			_ => None,
+		};
+		let saved = std::mem::replace(&mut body.assigned_field, field);
+		let value = checker.value(body, target, Wants::Operand);
+		body.assigned_field = saved;
+		return Some((value?, None));
 	};
 	checker.nested(span, 1, |checker| {
 		let value = checker.value(body, sequence, Wants::Operand)?;

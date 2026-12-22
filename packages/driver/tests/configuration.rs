@@ -350,6 +350,12 @@ export = config"#,
 export = rename({ name = "rest" })"#,
 			),
 			(
+				"packages/pattern/package.fa",
+				r#"let original: PackageConfiguration = { name = "pattern", build = { overflowChecks = false } }
+let { name as title, ...options } = original
+export = { name = title, ...options }"#,
+			),
+			(
 				"packages/project/package.fa",
 				r#"function keepOutput = (options: BuildOptions): { output: String } => options
 export = { name = "project", build = keepOutput({}) }"#,
@@ -375,6 +381,14 @@ export = edit({ name = "edit" })"#,
 	let rest = Configuration::load(&root.join("packages/rest"), Some(&root)).unwrap();
 	assert_eq!(rest.entry, "application/other.fa");
 	assert_eq!(rest.output, "dist");
+
+	let pattern = Configuration::load(&root.join("packages/pattern"), Some(&root)).unwrap();
+	assert_eq!(pattern.name, "pattern");
+	assert_eq!(pattern.entry, "application/other.fa");
+	assert_eq!(pattern.output, "dist");
+	assert_eq!(pattern.include, ["library/*.test.fa"]);
+	assert_eq!(pattern.overflow_checks, Some(false));
+	assert_eq!(pattern.timeout_ms, 60);
 
 	let projected = Configuration::load(&root.join("packages/project"), Some(&root)).unwrap();
 	assert_eq!(projected.output, "dist");

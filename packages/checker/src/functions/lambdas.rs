@@ -92,6 +92,7 @@ impl<'tree> Checker<'tree> {
 				syntax::View::Block(_)
 			);
 		let mut body = Body::new(ReturnRule::NotWritten);
+		let variadic = self.check_variadic(signature.parameters)?;
 		let parameters = self.lambda_parameters(&mut body, signature.parameters, expected, span)?;
 		let result = match signature.result_type {
 			Some(written) => {
@@ -136,6 +137,7 @@ impl<'tree> Checker<'tree> {
 		let own = if let Some(name) = name {
 			let ty = result.map(|result| {
 				self.types.function_type(FunctionType {
+					variadic,
 					names: names.clone(),
 					parameters: parameters.clone(),
 					result,
@@ -185,6 +187,7 @@ impl<'tree> Checker<'tree> {
 		let checked = checked_body(body, block.block)?;
 		let function = self.generated_function(label, span, parameters.len(), result, checked);
 		let ty = self.types.function_type(FunctionType {
+			variadic,
 			names,
 			parameters,
 			result,
@@ -246,7 +249,10 @@ impl<'tree> Checker<'tree> {
 					name,
 					type_expression,
 					default: None,
-				} => (name, self.written_type(type_expression, false)?),
+				} => {
+					let ty = self.written_type(type_expression, false)?;
+					(name, self.formal_type(index, ty))
+				}
 				Parameter::Destructured {
 					type_expression, ..
 				}

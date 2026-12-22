@@ -197,9 +197,16 @@ impl<'tree> Checker<'tree> {
 				}
 			}
 		}
-				let defaults = entry.signature.as_ref()?.defaults.clone();
+		let defaults = entry.signature.as_ref()?.defaults.clone();
 		let first = usize::from(receiver.is_some());
-		let positions = self.positions(name, span, arguments, &parameters[first..], |i| {
+		let variadic = entry.signature.as_ref()?.variadic;
+		let fixed = parameters.len() - usize::from(variadic);
+		let (prefix, tail) = if variadic {
+			self.variadic_arguments(arguments, fixed - first, parameters[fixed].0)?
+		} else {
+			(arguments, &[][..])
+		};
+		let positions = self.positions(name, span, prefix, &parameters[first..fixed], |i| {
 			defaults[first + i].is_some()
 		})?;
 		let mut locals = vec![None; parameters.len()];
@@ -226,6 +233,16 @@ impl<'tree> Checker<'tree> {
 		}
 		if !valid {
 			return None;
+		}
+		if variadic {
+			let expected = parameters[fixed].1;
+			let array = self.variadic_array(body, tail, expected, span)?;
+			effects = effects.then(array.effects);
+			if !effects.completes {
+				statements.push(Statement::Expression(array.expression));
+				return Some(Value::stopped(statements, effects, span));
+			}
+			locals[fixed] = Some(self.bind_argument(body, expected, array, &mut statements)?);
 		}
 		// Every default sees just the preceding parameters, all already bound.
 		let mut values: Vec<Value> = Vec::with_capacity(parameters.len());

@@ -1,0 +1,9 @@
+function sum = (...values: Integer) => values.sum()
+sum(values = [1]) -- error: FN026
+function bad = (...a: Integer, b: Integer) => b -- error: FN028
+let pair = (1, 2)
+sum(...pair) -- error: FN029
+let wrong: (Array<Integer>) => Integer = sum -- error: E-TYPE-1
+let bound = sum with (values = [1, 2]) -- error: FN026
+function add = (a: Integer, b: Integer) => a + b
+add(...[1, 2], 3) -- error: FN029

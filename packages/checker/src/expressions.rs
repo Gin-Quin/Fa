@@ -92,7 +92,17 @@ impl<'tree> Checker<'tree> {
 				let parameters = signature
 					.parameters
 					.iter()
-					.map(|&ty| self.type_name(ty))
+					.enumerate()
+					.map(|(i, &ty)| {
+						if signature.variadic
+							&& i + 1 == signature.parameters.len()
+							&& let Some(item) = self.types.array_item(ty)
+						{
+							format!("...{}", self.type_name(item))
+						} else {
+							self.type_name(ty)
+						}
+					})
 					.collect::<Vec<_>>()
 					.join(", ");
 				let errors = match signature.errors {

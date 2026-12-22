@@ -22,6 +22,7 @@ impl<'tree> Checker<'tree> {
 		let signature = syntax::signature(self.tree, index)
 			.map_err(|(later, span)| self.later(later, span))
 			.ok()?;
+		let variadic = self.check_variadic(signature.parameters)?;
 		let mut start = Body::new(ReturnRule::NotWritten);
 		let mut parameters = Vec::new();
 		for &index in signature.parameters {
@@ -41,9 +42,14 @@ impl<'tree> Checker<'tree> {
 					}
 					(self.text(name), name.span(), type_expression)
 				}
-				_ => ("", self.span(index), index),
+				_ => (
+					"",
+					self.span(index),
+					syntax::spread(self.tree, index).unwrap_or(index),
+				),
 			};
 			let parameter = self.written_type(written, false)?;
+			let parameter = self.formal_type(index, parameter);
 			if start
 				.declare(name, span, LocalKind::Parameter, Some(parameter))
 				.is_err()
@@ -71,6 +77,7 @@ impl<'tree> Checker<'tree> {
 			signature.postconditions,
 		)?;
 		Some(self.types.function_type(FunctionType {
+			variadic,
 			names: FunctionType::parameter_names(&start.locals[..parameters.len()]),
 			parameters,
 			result,
@@ -111,6 +118,7 @@ impl<'tree> Checker<'tree> {
 			.collect::<Option<_>>()?;
 		let contract = signature.contract.clone();
 		let ty = self.types.function_type(FunctionType {
+			variadic: signature.variadic,
 			names: FunctionType::parameter_names(signature.parameters()),
 			parameters,
 			result,
@@ -196,14 +204,25 @@ impl<'tree> Checker<'tree> {
 			.iter()
 			.map(|&ty| ("argument", ty))
 			.collect();
-		let (values, effects) = self.arguments(body, arguments, &parameters, None);
+		let fixed = parameters.len() - usize::from(signature.variadic);
+		let (prefix, tail) = if signature.variadic {
+			self.variadic_arguments(arguments, fixed, "")?
+		} else {
+			(arguments, &[][..])
+		};
+		let (values, mut effects) = self.arguments(body, prefix, &parameters[..fixed], None);
 		self.argument_count(
 			"function value",
 			span,
-			arguments,
-			parameters.iter().map(|(name, _)| *name),
+			prefix,
+			parameters[..fixed].iter().map(|(name, _)| *name),
 		)?;
-		let values = values?;
+		let mut values = values?;
+		if signature.variadic && effects.completes {
+			let array = self.variadic_array(body, tail, parameters[fixed].1, span)?;
+			effects = effects.then(array.effects);
+			values.push(array);
+		}
 		let effects = function.effects.then(effects);
 		if !effects.completes {
 			let prefix = std::iter::once(function.expression)
@@ -267,7 +286,9 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let source = self.types.function(given).clone();
 		let target = self.types.function(expected).clone();
-		if source.parameters.len() != target.parameters.len()
+		if source.variadic != target.variadic
+			|| source.variadic && source.parameters.last() != target.parameters.last()
+			|| source.parameters.len() != target.parameters.len()
 			|| !source
 				.parameters
 				.iter()

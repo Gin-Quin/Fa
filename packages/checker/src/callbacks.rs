@@ -320,6 +320,7 @@ impl<'tree> Checker<'tree> {
 		let span = self.span(index);
 		let value = if syntax::lambda(self.tree, index) {
 			let expected = FunctionType {
+				variadic: false,
 				names: Vec::new(),
 				parameters: parameters.clone(),
 				result: result.unwrap_or(Type::Never),
@@ -366,6 +367,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let target = self.types.function_type(FunctionType {
+			variadic: false,
 			names: Vec::new(),
 			parameters,
 			result,

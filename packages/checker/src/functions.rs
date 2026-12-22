@@ -22,6 +22,7 @@ mod lambdas;
 mod methods;
 mod partial;
 mod values;
+mod variadic;
 
 pub(crate) use arguments::DefaultArgument;
 
@@ -59,6 +60,7 @@ impl<'tree> FunctionEntry<'tree> {
 }
 
 struct Signature<'tree> {
+	variadic: bool,
 	parameter_nodes: &'tree [usize],
 	/// A declaration forwarding calls to a statically known function value.
 	forward: Option<Box<declarations::Forward>>,
@@ -249,6 +251,7 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 		};
+		let variadic = self.check_variadic(signature.parameters)?;
 		let mut start = Body::new(ReturnRule::NotWritten);
 		let is_block = matches!(syntax::view(self.tree, signature.body), View::Block(_));
 		start.declared_errors = match signature.errors {
@@ -293,6 +296,7 @@ impl<'tree> Checker<'tree> {
 		)?;
 		Some((
 			Signature {
+				variadic,
 				parameter_nodes: signature.parameters,
 				forward: None,
 				start,
@@ -460,7 +464,7 @@ impl<'tree> Checker<'tree> {
 			self.later(later, name.span());
 			return None;
 		}
-		let value_type = value_type?;
+		let value_type = self.formal_type(index, value_type?);
 		let default = match default {
 			Some(index) if body.locals.iter().any(|local| local.name.is_empty()) => {
 				Some(self.entry_default(entry, index, value_type))
@@ -793,6 +797,7 @@ impl<'tree> Checker<'tree> {
 		if let Some(Callee::Function(function)) = callee
 			&& let Some(signature) = entry.and_then(|entry| entry.signature.as_ref())
 			&& (receiver.is_some()
+				|| signature.variadic
 				|| arguments
 					.iter()
 					.any(|&index| syntax::supplied_argument(self.tree, index).is_some())
@@ -931,6 +936,14 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 		callee: Option<Callee>,
 	) -> Option<Value> {
+		if syntax::spread(self.tree, argument).is_some() {
+			self.error(
+				codes::INVALID_SPREAD,
+				"Spread a collection only into a variadic parameter",
+				self.span(argument),
+			);
+			return None;
+		}
 		if let View::Assignment { operator: None, .. } = syntax::view(self.tree, argument) {
 			let span = self.span(argument);
 			self.later(later("a named argument", 2), span);

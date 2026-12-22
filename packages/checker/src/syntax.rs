@@ -1245,7 +1245,25 @@ pub enum Parameter {
 	Invalid,
 }
 
-pub fn parameter(tree: &TypedSyntaxTree, index: usize) -> Parameter {
+pub fn spread(tree: &TypedSyntaxTree, index: usize) -> Option<usize> {
+	match node(tree, ungrouped(tree, index)) {
+		Node::Spread { right } => Some(*right),
+		_ => None,
+	}
+}
+
+pub fn variadic(tree: &TypedSyntaxTree, index: usize) -> bool {
+	match node(tree, index) {
+		Node::Assignment { name, .. } => spread(tree, *name).is_some(),
+		Node::Spread { .. } => true,
+		_ => false,
+	}
+}
+
+pub fn parameter(tree: &TypedSyntaxTree, mut index: usize) -> Parameter {
+	while let Node::Spread { right } = node(tree, index) {
+		index = *right;
+	}
 	match node(tree, index) {
 		Node::DestructuredParameter {
 			pattern,
@@ -1259,19 +1277,21 @@ pub fn parameter(tree: &TypedSyntaxTree, index: usize) -> Parameter {
 			name,
 			type_expression,
 			expression,
-		} => match (node(tree, *name), type_expression, expression) {
+		} => match (
+			node(tree, spread(tree, *name).unwrap_or(*name)),
+			type_expression,
+			expression,
+		) {
 			(Node::Identifier { name }, Some(type_expression), _) => Parameter::Typed {
 				name: *name,
 				type_expression: *type_expression,
 				default: *expression,
 			},
 			(Node::Identifier { name }, None, _) => Parameter::Untyped(*name),
-			(Node::Spread { .. }, _, _) => Parameter::Later(later("a variadic parameter", 2)),
 			_ => Parameter::Later(later("a destructured parameter", 2)),
 		},
 		Node::Identifier { name } => Parameter::Untyped(*name),
 		Node::Invalid => Parameter::Invalid,
-		Node::Spread { .. } => Parameter::Later(later("a variadic parameter", 2)),
 		_ => Parameter::Later(later("a destructured parameter", 2)),
 	}
 }

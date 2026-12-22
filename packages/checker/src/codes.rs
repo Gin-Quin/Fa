@@ -380,3 +380,6 @@ pub const UNKNOWN_CHAIN: &str = "FN095";
 pub const DYNAMIC_FUNCTION: &str = "FN110";
 pub const PARTIAL_NAME: &str = "FN100";
 pub const BOUND_ARGUMENT: &str = "FN102";
+pub const NAMED_VARIADIC: &str = "FN026";
+pub const VARIADIC_POSITION: &str = "FN028";
+pub const INVALID_SPREAD: &str = "FN029";

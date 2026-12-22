@@ -121,6 +121,14 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			};
+			if source.variadic && position + 1 == source.parameters.len() {
+				self.error(
+					codes::NAMED_VARIADIC,
+					"A variadic parameter cannot be bound",
+					name.span(),
+				);
+				return None;
+			}
 			if positions[position].replace(values.len()).is_some() {
 				self.error(
 					codes::ARGUMENT_GIVEN_TWICE,
@@ -183,6 +191,7 @@ impl<'tree> Checker<'tree> {
 			checked,
 		);
 		let ty = self.types.function_type(FunctionType {
+			variadic: source.variadic,
 			names,
 			parameters: remaining,
 			contract,

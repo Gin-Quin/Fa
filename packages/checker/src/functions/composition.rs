@@ -153,7 +153,7 @@ impl<'tree> Checker<'tree> {
 				return None;
 			};
 			let step = self.types.function(id);
-			if !signatures.is_empty() && step.parameters.len() != 1 {
+			if !signatures.is_empty() && (step.parameters.len() != 1 || step.variadic) {
 				self.error(
 					codes::COMPOSITION_ARITY,
 					"Each following step must take one argument",
@@ -244,6 +244,7 @@ impl<'tree> Checker<'tree> {
 			checked_body(body, block)?,
 		);
 		let ty = self.types.function_type(FunctionType {
+			variadic: first.variadic,
 			names: first.names.clone(),
 			parameters: first.parameters.clone(),
 			result,

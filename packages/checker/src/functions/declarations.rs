@@ -133,6 +133,7 @@ impl<'tree> Checker<'tree> {
 				contract: interface.contract.clone(),
 				condition: None,
 				errors: None,
+				variadic: interface.variadic,
 				parameter_nodes: &[],
 				body: expression,
 				forward: Some(Box::new(Forward {

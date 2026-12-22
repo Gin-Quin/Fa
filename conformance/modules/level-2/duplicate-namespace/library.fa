@@ -1,0 +1,4 @@
+export namespace = {
+	let total = 1
+	let total = 2 -- error: E-DECL-2
+}

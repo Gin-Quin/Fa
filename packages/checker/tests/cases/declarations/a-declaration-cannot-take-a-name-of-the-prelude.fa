@@ -1,8 +1,0 @@
-let console = 0 -- error: E-LEVEL-1
-function Integer = () => 1 -- error: E-LEVEL-1
-let Math = 1 -- error: E-LEVEL-1
-function show = (String: Integer) => String -- error: E-LEVEL-1
-function print = () => console.log(1)
-let a: Integer = 1
-console.log(a)
-print()

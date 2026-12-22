@@ -1,0 +1,2 @@
+let result = tools.reader()
+console.log(result, count()) -- prints: 5 11

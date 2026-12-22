@@ -1,0 +1,20 @@
+function convert = (Integer: (value: String) => Integer): Integer => Integer("five") -- warning: W-DECL-1
+function size = (value: String) => value.length
+function custom = (): Integer => {
+	let console = { log = (n: Integer) => n + 1 } -- warning: W-DECL-1
+	console.log(4)
+}
+function localType = (): Integer => {
+	type String = { value: Integer } -- warning: W-DECL-1
+	let message: String = { value = 6 }
+	message.value
+}
+console.log(convert(size), custom(), localType()) -- prints: 4 5 6
+namespace values = {
+	function format = (n: Integer) => n * 2
+}
+function aliased = (): Integer => {
+	use Float = values.format -- warning: W-DECL-1
+	Float(3)
+}
+console.log(aliased()) -- prints: 6

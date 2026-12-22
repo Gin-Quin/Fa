@@ -148,6 +148,10 @@ impl<'tree> Modules<'tree> {
 		self.entry_symbol(self.codebase?.lookup(self.file(), name)?)
 	}
 
+	pub fn has_binding(&self, name: &str) -> bool {
+		self.resolve(name).is_some()
+	}
+
 	pub fn lookup(&self, name: &str) -> Option<Name> {
 		match self.resolve(name)? {
 			Symbol::Declaration(name) => Some(name),
@@ -235,16 +239,8 @@ impl<'tree> Checker<'tree> {
 				self.modules.exports[file] = Some(name);
 			}
 			if let Some((name, members)) = syntax::namespace(self.tree, index) {
-				let text = self.text(name);
 				let parent = self.modules.current;
-				if self.modules.scopes[parent].names.contains_key(text) {
-					self.error(
-						codes::DECLARED_TWICE,
-						format!("Namespace `{text}` is already declared"),
-						name.span(),
-					);
-				}
-				self.modules.bind(text, name);
+				self.bind_declaration(name);
 				let span = self.span(index);
 				let child = self.modules.child(Some(span));
 				self.modules.namespaces.insert(name, child);
@@ -277,13 +273,39 @@ impl<'tree> Checker<'tree> {
 					continue;
 				}
 			};
-			self.modules.bind(self.text(name), name);
+			self.bind_declaration(name);
 			if let View::Declaration { kind, .. } = syntax::view(self.tree, index) {
 				let required = module || syntax::export(self.tree, index).is_some();
 				self.globals.register(name, index, kind, required);
 			}
 		}
 		self.declare_functions(statements);
+	}
+
+	fn bind_declaration(&mut self, name: Name) {
+		let text = self.text(name);
+		self.warn_shadow(name);
+		let scope = &self.modules.scopes[self.modules.current];
+		if let Some(&Symbol::Declaration(previous)) = scope.names.get(text) {
+			let export = self.modules.exported();
+			if scope.parent.is_none() && (export == Some(previous) || export == Some(name)) {
+				let conflict = if export == Some(name) { previous } else { name };
+				self.error(
+					codes::FILE_NAME_CONFLICT,
+					format!(
+						"`{text}` is the name of this file and refers to its export. Choose another declaration name"
+					),
+					conflict.span(),
+				);
+			} else {
+				self.error(
+					codes::DECLARED_TWICE,
+					format!("`{text}` is already declared in this scope"),
+					name.span(),
+				);
+			}
+		}
+		self.modules.bind(text, name);
 	}
 
 	pub fn duplicate_declaration(&self, text: &str) -> bool {

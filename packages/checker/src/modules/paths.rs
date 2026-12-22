@@ -284,6 +284,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn alias_symbol(&mut self, name: Name, symbol: Symbol) {
+		self.warn_shadow(name);
 		let text = self.text(name);
 		let scope = &mut self.modules.scopes[self.modules.current];
 		if scope.names.insert(text, symbol).is_some() {
@@ -368,6 +369,7 @@ impl<'tree> Checker<'tree> {
 						value,
 					} = syntax::view(checker.tree, index)
 					{
+						checker.warn_shadow(name);
 						checker.declare_type(name, parameters, value);
 						checker.modules.bind(checker.text(name), name);
 					}

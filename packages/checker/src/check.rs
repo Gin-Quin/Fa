@@ -56,7 +56,7 @@ pub struct Checker<'tree> {
 }
 
 /// The names of the prelude (`documentation/architecture/modules.md#prelude`), by the level
-/// that brings them. Level 0 uses some of them, and no declaration can take any of them.
+/// that brings them. Lexical names have priority over every prelude name.
 const PRELUDE: &[(u8, &str)] = &[
 	(0, "Boolean Integer String Void console"),
 	(
@@ -194,6 +194,16 @@ impl<'tree> Checker<'tree> {
 			Some(Rehearsal::Default) if code != codes::DEPTH_LIMIT => return,
 			_ => {}
 		}
+		if code == codes::DECLARED_TWICE
+			&& self.diagnostics.iter().any(|d| {
+				d.span == span
+					&& matches!(
+						d.code,
+						Some(codes::FILE_NAME_CONFLICT | codes::DECLARED_TWICE)
+					)
+			}) {
+			return;
+		}
 		if code == codes::DEPTH_LIMIT && std::mem::replace(&mut self.limit_reported, true) {
 			return;
 		}
@@ -274,7 +284,29 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
-	/// The refusal of a name that a declaration can't take at level 0, if any.
+	/// Resolve built-ins last, after lexical declarations, aliases and files.
+	pub fn sees_prelude(&self, body: &Body, name: &str) -> bool {
+		body.lookup(name).is_none() && !self.modules.has_binding(name)
+	}
+
+	pub fn warn_shadow(&mut self, name: Name) {
+		let text = self.text(name);
+		if prelude_level(text).is_some()
+			&& (text != "arguments" || self.modules.role() == crate::entry::Role::Standalone)
+			&& !self
+				.diagnostics
+				.iter()
+				.any(|d| d.span == name.span() && d.code == Some(codes::SHADOWED_PRELUDE))
+		{
+			self.warning(
+				codes::SHADOWED_PRELUDE,
+				format!("This declaration hides `{text}` from the prelude"),
+				name.span(),
+			);
+		}
+	}
+
+	/// Check marked names and the position of a receiver.
 	pub fn refused_name(&self, name: Name, is_parameter: bool) -> Option<Later> {
 		let text = self.text(name);
 		if text.starts_with('#') && self.modules.is_member(name) {
@@ -283,13 +315,10 @@ impl<'tree> Checker<'tree> {
 		if let Some(later) = syntax::marked_name(text) {
 			return Some(later);
 		}
-		if is_parameter && text == "arguments" {
-			return None;
-		}
 		if is_parameter && text == "self" {
 			return Some(later("a method (`self`)", 2));
 		}
-		prelude_level(text).map(|_| later("a declaration that shadows a name of the prelude", 2))
+		None
 	}
 
 	/// Declares a local, after refusing its name or a second declaration in the same scope.
@@ -302,6 +331,7 @@ impl<'tree> Checker<'tree> {
 		value_type: Option<Type>,
 	) -> Option<crate::checked::LocalId> {
 		let text = self.text(name);
+		self.warn_shadow(name);
 		let refused = self.refused_name(name, kind == LocalKind::Parameter);
 		if let Some(later) = refused {
 			self.later(later, name.span());
@@ -384,17 +414,24 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// A call can name a prelude conversion, a ranged integer or a declared type.
-	pub fn called_type(&self, index: usize) -> Option<&'tree str> {
+	pub fn called_type(&self, body: &Body, index: usize) -> Option<&'tree str> {
 		if let Some((name, _)) = syntax::generic_type(self.tree, index) {
 			let name = self.text(name);
-			return integer_base(name).map(|_| name);
+			return self
+				.sees_prelude(body, name)
+				.then(|| integer_base(name))
+				.flatten()
+				.map(|_| name);
 		}
 		let View::Name(name) = syntax::view(self.tree, index) else {
 			return None;
 		};
 		let name = self.text(name);
-		(conversion_type(name, self.target).is_some() || self.declared_type(name).is_some())
-			.then_some(name)
+		(body.lookup(name).is_none()
+			&& (self.declared_type(name).is_some()
+				|| (!self.modules.has_binding(name)
+					&& conversion_type(name, self.target).is_some())))
+		.then_some(name)
 	}
 
 	fn later_type(&mut self, name: &str, span: SourceSpan) -> bool {
@@ -588,6 +625,17 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 		};
+		if let Some(position) = self.declared_type(name) {
+			return self.resolved(position, span);
+		}
+		if self.modules.has_binding(name) && prelude_level(name).is_some() {
+			self.error(
+				codes::UNKNOWN_TYPE,
+				format!("`{name}` refers to a declaration in this scope. Write a type here"),
+				span,
+			);
+			return None;
+		}
 		if let Some(value_type) = conversion_type(name, self.target) {
 			return Some(value_type);
 		}
@@ -615,9 +663,6 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 			_ => {
-				if let Some(position) = self.declared_type(name) {
-					return self.resolved(position, span);
-				}
 				if self.modules.in_configuration()
 					&& let Some(ty) = self.configuration_type(name)
 				{

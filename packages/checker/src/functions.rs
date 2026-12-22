@@ -532,6 +532,12 @@ impl<'tree> Checker<'tree> {
 			.callback_parameter(name)
 			.or_else(|| self.returned_binding(name))
 			.or_else(|| type_expression.and_then(|written| self.written_in(body, written, false)));
+		// An entry point receives the same `arguments` as its file.
+		if text != "arguments"
+			|| self.modules.exported() != Some(self.functions[function].declaration)
+		{
+			self.warn_shadow(name);
+		}
 		if let Some(later) = self.refused_name(name, true) {
 			self.later(later, name.span());
 			return None;
@@ -849,14 +855,14 @@ impl<'tree> Checker<'tree> {
 			let member = self.constructor_type(callee)?;
 			return self.conversion(body, member, arguments, span);
 		}
-		if let Some(name) = self.called_type(callee) {
+		if let Some(name) = self.called_type(body, callee) {
 			return match self.constructor_type(callee)? {
 				Type::Object(object) => self.constructor_call(name, object, span),
 				destination => self.conversion(body, destination, arguments, span),
 			};
 		}
 		let (target, explicit) = syntax::application(self.tree, callee).unwrap_or((callee, &[]));
-		if let Some(operands) = self.method(target) {
+		if let Some(operands) = self.method(body, target) {
 			return self.method_call(body, operands, explicit, arguments, wants, span);
 		}
 		let indirect = match syntax::view(self.tree, callee) {
@@ -1157,8 +1163,7 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// `console.log` or `console.error`. A local or a function named `console` is already
-	/// refused.
+	/// A call on `console` after resolving the receiver to the prelude.
 	fn builtin(
 		&mut self,
 		body: &Body<'tree>,
@@ -1176,9 +1181,7 @@ impl<'tree> Checker<'tree> {
 			self.later(later("a method", 2), span);
 			return None;
 		};
-		if body.lookup("console").is_some() || self.function_named("console").is_some() {
-			return None;
-		}
+		debug_assert!(self.sees_prelude(body, "console"));
 		match *member {
 			"log" => Some(Callee::Builtin(Builtin::ConsoleLog)),
 			"error" => Some(Callee::Builtin(Builtin::ConsoleError)),

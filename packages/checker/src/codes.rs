@@ -37,6 +37,10 @@ pub const ANONYMOUS_METHOD: &str = "FN042";
 /// Calls within a type also require a receiver.
 pub const UNQUALIFIED_METHOD: &str = "FN043";
 
+/// The file name already designates its export.
+pub const FILE_NAME_CONFLICT: &str = "MOD004";
+/// An inner declaration takes priority over a prelude name.
+pub const SHADOWED_PRELUDE: &str = "W-DECL-1";
 /// A namespace only exposes public members.
 pub const PRIVATE_NAMESPACE_MEMBER: &str = "MOD009";
 /// A namespace has no runtime value.

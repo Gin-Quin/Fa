@@ -1,0 +1,7 @@
+let console = 0 -- warning: W-DECL-1
+function Integer = () => 1 -- warning: W-DECL-1
+let Math = 1 -- warning: W-DECL-1
+function show = (String: Float) => String -- warning: W-DECL-1
+let a: Integer = 1 -- error: TY007
+let b = Integer() + console + Math
+let c = show(1.0)

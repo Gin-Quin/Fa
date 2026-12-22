@@ -1,0 +1,5 @@
+use sibling = count
+export function = (): Integer => {
+	let count = 1
+	sibling() + count
+}

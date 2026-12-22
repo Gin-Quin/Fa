@@ -41,7 +41,7 @@ impl<'tree> Checker<'tree> {
 			}
 		};
 		let name = self.text(name);
-		if body.lookup(name).is_some() {
+		if !self.sees_prelude(body, name) {
 			return None;
 		}
 		match (name, method) {

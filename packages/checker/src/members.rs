@@ -72,7 +72,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		let text = self.text(name);
-		if body.lookup(text).is_some() {
+		if !self.sees_prelude(body, text) {
 			return None;
 		}
 		match text {
@@ -83,7 +83,6 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// A constant expression can read only a named property of a prelude type.
-	/// A local cannot shadow one of these names at this language level.
 	pub fn integer_property(
 		&self,
 		receiver: usize,
@@ -95,6 +94,9 @@ impl<'tree> Checker<'tree> {
 		let View::Name(field) = syntax::view(self.tree, field) else {
 			return None;
 		};
+		if self.modules.has_binding(self.text(name)) {
+			return None;
+		}
 		let ty = conversion_type(self.text(name), self.target)?;
 		let Type::Integer(integer) = ty else {
 			return None;
@@ -116,12 +118,16 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The receiver and the name of a callee `receiver.name` other than `console.log`.
-	pub fn method(&self, callee: usize) -> Option<&'tree [usize]> {
+	pub fn method(&self, body: &Body, callee: usize) -> Option<&'tree [usize]> {
 		let View::Access(operands) = syntax::view(self.tree, callee) else {
 			return None;
 		};
 		match syntax::view(self.tree, operands[0]) {
-			View::Name(name) if self.text(name) == "console" => None,
+			View::Name(name)
+				if self.text(name) == "console" && self.sees_prelude(body, "console") =>
+			{
+				None
+			}
 			_ => Some(operands),
 		}
 	}
@@ -140,7 +146,7 @@ impl<'tree> Checker<'tree> {
 		if let &[first] = receiver
 			&& let View::Name(qualifier) = syntax::view(self.tree, first)
 			&& self.text(qualifier) == "Math"
-			&& body.lookup("Math").is_none()
+			&& self.sees_prelude(body, "Math")
 			&& let View::Name(name) = syntax::view(self.tree, member)
 		{
 			return self.math(body, self.text(name), arguments, span);

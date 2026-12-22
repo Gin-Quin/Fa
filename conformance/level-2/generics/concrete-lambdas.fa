@@ -1,0 +1,8 @@
+function apply = (transform: (value: Integer) => Integer): Integer => transform(7)
+console.log([1, 2].map(<T>(value: T) => value), apply(<T>(value: T): T => value))
+-- prints: [1, 2] 7
+function collect = <Item>(prefix: Item): Array<String> => {
+	["x", "y"].map(<Other>(other: Other) => "{prefix}:{other}")
+}
+console.log(collect(1), collect("ok"))
+-- prints: ["1:x", "1:y"] ["ok:x", "ok:y"]

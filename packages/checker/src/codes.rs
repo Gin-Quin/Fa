@@ -15,6 +15,7 @@ pub const GENERIC_METHOD: &str = "GN013";
 pub const GENERIC_CONFLICT: &str = "GN014";
 pub const GENERIC_MISSING: &str = "GN015";
 pub const GENERIC_CONSTRAINT_VALUE: &str = "GN019";
+pub const GENERIC_STORAGE: &str = "GN030";
 
 /// A receiver belongs at the start of a method signature.
 pub const MISPLACED_SELF: &str = "FN040";

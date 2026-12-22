@@ -15,6 +15,7 @@ use crate::syntax::{self, View};
 use crate::values::{Effects, Value};
 
 mod bounds;
+mod callables;
 mod inference;
 
 pub use inference::Usage;
@@ -265,32 +266,40 @@ impl<'tree> Checker<'tree> {
 					checker.type_scope = Some(owner);
 					checker.activate_type(owner);
 				}
-				let mut key = Vec::new();
-				for (&index, argument) in template.parameters.iter().zip(arguments) {
-					let (name, bound, default) = syntax::generic_parameter(checker.tree, index)?;
-					let (mut value, at) = match (argument, default) {
-						(Some(pair), _) => pair,
-						(None, Some(node)) => {
-							(checker.read_argument(name, node)?, checker.span(node))
-						}
-						_ => {
-							checker.error(
-								codes::GENERIC_MISSING,
-								format!("Supply an argument for `{}`", checker.text(name)),
-								span,
-							);
-							return None;
-						}
-					};
-					if let Some(bound) = bound {
-						checker.check_bound(name, &mut value, bound, at)?;
-					}
-					key.push(value.clone());
-					checker.generics.active.0.push((name, value));
-				}
+				let key = checker.bind_generic_arguments(template.parameters, arguments, span)?;
 				Some(checker.specialize(template, key))
 			})
 		})
+	}
+
+	fn bind_generic_arguments(
+		&mut self,
+		parameters: &[usize],
+		arguments: Slots,
+		span: SourceSpan,
+	) -> Option<Vec<Argument>> {
+		let mut key = Vec::new();
+		for (&index, argument) in parameters.iter().zip(arguments) {
+			let (name, bound, default) = syntax::generic_parameter(self.tree, index)?;
+			let (mut value, at) = match (argument, default) {
+				(Some(pair), _) => pair,
+				(None, Some(node)) => (self.read_argument(name, node)?, self.span(node)),
+				_ => {
+					self.error(
+						codes::GENERIC_MISSING,
+						format!("Supply an argument for `{}`", self.text(name)),
+						span,
+					);
+					return None;
+				}
+			};
+			if let Some(bound) = bound {
+				self.check_bound(name, &mut value, bound, at)?;
+			}
+			key.push(value.clone());
+			self.generics.active.0.push((name, value));
+		}
+		Some(key)
 	}
 
 	fn specialize(&mut self, template: Template<'tree>, arguments: Vec<Argument>) -> Instance {

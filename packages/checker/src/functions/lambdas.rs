@@ -93,10 +93,17 @@ impl<'tree> Checker<'tree> {
 		expected: Option<&FunctionType>,
 		infer_result: bool,
 	) -> Option<Value> {
+		if !syntax::function_generics(self.tree, index).is_empty() {
+			let Some(expected) = expected else {
+				self.generic_storage(index);
+				return None;
+			};
+			return self.generic_lambda(outer, index, expected, infer_result);
+		}
 		self.with_declaration(outer, index, expected, infer_result, &mut None)
 	}
 
-	fn with_declaration(
+	pub(crate) fn with_declaration(
 		&mut self,
 		outer: &mut Body<'tree>,
 		index: usize,
@@ -125,7 +132,7 @@ impl<'tree> Checker<'tree> {
 		declaration: &mut Option<LocalFunction>,
 	) -> Option<Value> {
 		let span = self.span(index);
-		let signature = syntax::signature(self.tree, index)
+		let signature = syntax::specialized_signature(self.tree, index)
 			.map_err(|(later, span)| self.later(later, span))
 			.ok()?;
 		let name = match syntax::view(self.tree, index) {

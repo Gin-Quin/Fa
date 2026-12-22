@@ -219,7 +219,7 @@ impl<'tree> Checker<'tree> {
 			);
 		}
 		let parameters = syntax::function_generics(self.tree, statement);
-		if !parameters.is_empty() {
+		if !parameters.is_empty() && syntax::function_expression(self.tree, statement).is_none() {
 			self.register_generic(
 				name,
 				owner,

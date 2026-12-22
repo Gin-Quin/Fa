@@ -19,6 +19,14 @@ use crate::values::{CallFact, ConditionOf, Effects, Value, Wants};
 
 impl<'tree> Checker<'tree> {
 	pub fn function_type(&mut self, index: usize) -> Option<Type> {
+		if !syntax::function_generics(self.tree, index).is_empty() {
+			self.generic_storage(index);
+			return None;
+		}
+		self.concrete_function_type(index)
+	}
+
+	pub(crate) fn concrete_function_type(&mut self, index: usize) -> Option<Type> {
 		self.written_signature(index, 0)
 	}
 
@@ -29,7 +37,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn written_signature(&mut self, index: usize, skip: usize) -> Option<Type> {
-		let mut signature = syntax::signature(self.tree, index)
+		let mut signature = syntax::specialized_signature(self.tree, index)
 			.map_err(|(later, span)| self.later(later, span))
 			.ok()?;
 		signature.parameters = signature.parameters.get(skip..)?;

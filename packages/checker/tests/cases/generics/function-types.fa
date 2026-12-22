@@ -1,0 +1,6 @@
+type Identity = <T>(value: T) => T -- error: GN030
+type Toolbox = { identity: <T>(value: T) => T } -- error: GN030
+let tools: Array<<T>(value: T) => T> = [] -- error: GN030
+function annotated: <T>(value: T) => T = <T>(value: T): T => value -- error: GN030
+let unfixed = [<T>(value: T) => value] -- error: GN030
+let wrong = ["a"].map(<T: Integer>(value: T) => value) -- error: GN010

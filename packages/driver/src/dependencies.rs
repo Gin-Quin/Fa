@@ -1,8 +1,7 @@
 //! Local dependencies are aliases for workspace libraries. Each package
 //! has its own aliases and one copy of its files, even in a diamond.
 
-use std::collections::{BTreeMap, HashSet};
-use std::fs;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use fa_codebase_parser::{Codebase, FileKind, Root, discover, find_workspace};
@@ -179,38 +178,16 @@ impl Libraries {
 		Ok(())
 	}
 
-	/// Test-only dependencies should not be compiled into an application.
-	/// Follow direct mentions from the selected files through their libraries.
-	pub fn codebase<'a>(
-		&'a self,
-		files: impl Iterator<Item = &'a str>,
-	) -> Result<Codebase, String> {
-		let mut paths: Vec<_> = files.map(|name| (0, name)).collect();
-		let mut reached = HashSet::from([0]);
-		let mut next = 0;
-		while next < paths.len() {
-			let (index, path) = paths[next];
-			next += 1;
-			let aliases = &self.aliases[index];
-			if aliases.is_empty() {
-				continue;
-			}
-			let file = self.directories[index].join(path);
-			let source = fs::read_to_string(&file)
-				.map_err(|error| format!("cannot read {}: {error}", file.display()))?;
-			for name in crate::project::mentioned_names(&source) {
-				if let Some(&target) = aliases.get(&name)
-					&& reached.insert(target)
-				{
-					paths.extend(
-						self.modules[target]
-							.iter()
-							.map(|name| (target, name.as_str())),
-					);
-				}
-			}
-		}
-		Ok(Codebase::from_packages(paths, self.aliases.clone()))
+	/// Supply the name tables of all dependencies. The checker requests
+	/// individual files when resolving a path through these tables.
+	pub fn codebase<'a>(&'a self, files: impl Iterator<Item = &'a str>) -> Codebase {
+		let main = files.map(|name| (0, name));
+		let libraries = self
+			.modules
+			.iter()
+			.enumerate()
+			.flat_map(|(index, paths)| paths.iter().map(move |name| (index, name.as_str())));
+		Codebase::from_packages(main.chain(libraries), self.aliases.clone())
 	}
 }
 

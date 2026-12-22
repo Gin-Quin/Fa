@@ -285,7 +285,7 @@ impl Package {
 			});
 		let mut codebase = self
 			.libraries
-			.codebase(modules.map(|(_, file)| file.path.as_str()))?;
+			.codebase(modules.map(|(_, file)| file.path.as_str()));
 		let entry = codebase.file_by_path(path).expect("selected source");
 		for file in &mut codebase.files {
 			if file.path != path && file.kind == FileKind::Program {

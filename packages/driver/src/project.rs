@@ -1,10 +1,10 @@
 //! Collect the sources visible from a program. The codebase owns folder
 //! lookup, the parser owns locations and the checker owns name resolution.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fa_codebase_parser::{Codebase, FileKind, Layout, SourceFile};
 
@@ -14,6 +14,7 @@ pub struct Project {
 	codebase: Codebase,
 	entry: usize,
 	sources: Vec<(String, String)>,
+	libraries: Vec<PathBuf>,
 }
 
 impl Project {
@@ -31,11 +32,16 @@ impl Project {
 	pub(crate) fn load_from(
 		codebase: Codebase,
 		entry: usize,
-		resolve: impl Fn(&SourceFile) -> std::path::PathBuf,
+		resolve: impl Fn(&SourceFile) -> PathBuf,
 	) -> io::Result<Self> {
-		let mut sources = Vec::with_capacity(codebase.files.len());
+		let mut sources = Vec::new();
+		let mut libraries = Vec::new();
 		for file in &codebase.files {
 			let path = resolve(file);
+			if file.package != 0 {
+				libraries.push(path);
+				continue;
+			}
 			sources.push((
 				path.to_string_lossy().into_owned(),
 				fs::read_to_string(path)?,
@@ -45,6 +51,7 @@ impl Project {
 			codebase,
 			entry,
 			sources,
+			libraries,
 		})
 	}
 
@@ -57,19 +64,60 @@ impl Project {
 		if self.codebase.layout == Layout::Standalone && self.sources.len() == 1 {
 			return crate::compile_with_overflow_checks(source, file, target, overflow_checks);
 		}
-		let inputs: Vec<_> = self
-			.sources
-			.iter()
-			.map(|(name, text)| (name.as_str(), text.as_str()))
-			.collect();
-		let files = fa_parser::parse_files(&inputs);
-		let checked = (!files.tree.has_errors())
-			.then(|| fa_checker::check_modules(&files, &self.codebase, self.entry, target));
 		let evaluating = matches!(
 			self.codebase.files[self.entry].kind,
 			FileKind::Configuration(_)
 		);
-		finish(files.tree, checked, file, overflow_checks, evaluating)
+		// Primary sources precede library files in codebase order. Each retry
+		// adds at least one previously unread dependency at its stable index.
+		let mut libraries = BTreeMap::<usize, (String, String)>::new();
+		loop {
+			let inputs: Vec<_> = self
+				.sources
+				.iter()
+				.chain(libraries.values())
+				.map(|(name, text)| (name.as_str(), text.as_str()))
+				.collect();
+			let files = fa_parser::parse_files(&inputs);
+			if files.tree.has_errors() {
+				return finish(files.tree, None, file, overflow_checks, evaluating);
+			}
+			let loaded: Vec<_> = (0..self.sources.len())
+				.chain(libraries.keys().copied())
+				.collect();
+			let requested = match fa_checker::check_loaded_modules(
+				&files,
+				&self.codebase,
+				&loaded,
+				self.entry,
+				target,
+			) {
+				Ok(checked) => {
+					return finish(files.tree, Some(checked), file, overflow_checks, evaluating);
+				}
+				Err(indices) => indices,
+			};
+			for index in requested {
+				let path = &self.libraries[index - self.sources.len()];
+				let text = match fs::read_to_string(path) {
+					Ok(text) => text,
+					Err(error) => return Ok(unreadable(path, error)),
+				};
+				libraries.insert(index, (path.display().to_string(), text));
+			}
+		}
+	}
+}
+
+fn unreadable(path: &Path, error: io::Error) -> Compilation {
+	Compilation {
+		file: path.display().to_string(),
+		diagnostics: vec![fa_parser::Diagnostic::error(
+			format!("cannot read dependency source: {error}"),
+			fa_parser::SourceSpan::new(0, 0),
+		)],
+		program: None,
+		source_map: fa_parser::SourceMap::new(""),
 	}
 }
 

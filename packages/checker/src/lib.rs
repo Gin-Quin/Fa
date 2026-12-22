@@ -59,7 +59,7 @@ mod type_functions;
 mod values;
 mod when;
 
-pub use check::{check, check_file, check_modules, is_test_file};
+pub use check::{check, check_file, check_loaded_modules, check_modules, is_test_file};
 pub use checked::{Program, Target};
 pub use fa_parser::{Diagnostic, Severity, SourceMap, SourceSpan};
 

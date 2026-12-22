@@ -1812,3 +1812,105 @@ fn a_package_cannot_contain_another_package_in_a_source_folder() {
 		);
 	}
 }
+
+#[test]
+fn checking_a_consumer_loads_only_dependencies_its_modules_actually_use() {
+	let root = folder(
+		"dependency-requests",
+		&[
+			("workspace.fa", "export = { targets = [\"bun\"] }\n"),
+			(
+				"packages/tools/package.fa",
+				"export = { name = \"tools\" }\n",
+			),
+			("packages/tools/library/unused.fa", SYNTAX_ERROR),
+			("packages/tools/library/math/broken.fa", TYPE_ERROR),
+			(
+				"packages/tools/library/math/(operations)/twice.fa",
+				"export function = (x: Integer): Integer => times(x, factor)\n",
+			),
+			("packages/tools/library/factor.fa", "export = 2\n"),
+			(
+				"packages/tools/library/math/times.fa",
+				"export function = (x: Integer, y: Integer): Integer => x * y\n",
+			),
+			(
+				"packages/ignored/package.fa",
+				"export = { name = \"ignored\" }\n",
+			),
+			("packages/ignored/library/bad.fa", SYNTAX_ERROR),
+			("packages/app/package.fa", "export = { name = \"app\" }\n"),
+			(
+				"packages/app/dependencies.fa",
+				"export = { tools = \"../tools\", shadow = \"../ignored\" }\n",
+			),
+			(
+				"packages/app/library/twice.fa",
+				"use { twice as double } = tools.math\nexport function = (value: Integer): Integer => double(value)\n",
+			),
+			(
+				"packages/app/application/main.fa",
+				"export function = () => { let shadow = { bad = 5 }\nconsole.log(library.twice(shadow.bad), tools.math.twice(7)) }\n",
+			),
+		],
+	);
+	for args in [&["check", "app"][..], &["build", "app"]] {
+		assert_eq!(fa(&root, args), outcome(0, "", ""));
+	}
+	assert_eq!(fa(&root, &["run", "app"]), outcome(0, "10 14\n", ""));
+	let all = fa(&root, &["check", "tools"]);
+	assert!(
+		all.status == 1 && all.errors.contains("unused.fa"),
+		"{all:?}"
+	);
+	fs::write(
+		root.join("packages/app/application/main.fa"),
+		"export function = () => { console.log(tools.math.broken) }\n",
+	)
+	.unwrap();
+	let bad = fa(&root, &["check", "app"]);
+	assert!(
+		bad.status == 1 && bad.errors.contains("broken.fa") && !bad.errors.contains("unused.fa"),
+		"{bad:?}"
+	);
+}
+
+#[test]
+fn a_new_dependency_request_keeps_independent_diagnostics() {
+	let root = folder(
+		"dependency-errors",
+		&[
+			("workspace.fa", "export = {}\n"),
+			(
+				"packages/tools/package.fa",
+				"export = { name = \"tools\" }\n",
+			),
+			(
+				"packages/tools/library/double.fa",
+				"export function = (value: Integer): Integer => 2 * value\n",
+			),
+			("packages/app/package.fa", "export = { name = \"app\" }\n"),
+			(
+				"packages/app/dependencies.fa",
+				"export = { tools = \"../tools\" }\n",
+			),
+			(
+				"packages/app/application/main.fa",
+				"export function = () => { let x: String = 3\nconsole.log(tools.double(\"bad\"), x) }\n",
+			),
+		],
+	);
+	let bad = fa(&root, &["check", "app"]);
+	assert!(
+		bad.status == 1 && bad.errors.matches("E-TYPE-1").count() == 2,
+		"{bad:?}"
+	);
+	fs::write(root.join("packages/tools/library/double.fa"), [0xff]).unwrap();
+	let unreadable = fa(&root, &["check", "app"]);
+	assert!(
+		unreadable.status == 1
+			&& unreadable.errors.contains("double.fa")
+			&& unreadable.errors.contains("UTF-8"),
+		"{unreadable:?}"
+	);
+}

@@ -2,10 +2,11 @@
 //! Each file has its own table. Looking through the folder tree only exposes
 //! the one declaration whose name is supplied by the file.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use fa_codebase_parser::{Codebase, Entry, FileKind, FolderId, Root};
+use fa_codebase_parser::{Codebase, Entry, FileKind, FolderId, Root, SourceFile};
 use fa_parser::{Name, SourceSpan, TypedSyntaxTree};
 
 use crate::check::{Checker, is_test_file};
@@ -42,6 +43,10 @@ struct Block {
 pub struct Modules<'tree> {
 	codebase: Option<&'tree Codebase>,
 	single: &'tree str,
+	/// Sorted codebase indices of parsed sources. A namespace can expose a
+	/// dependency file before the driver has read it.
+	loaded: &'tree [usize],
+	requested: &'tree [Cell<bool>],
 	exports: Vec<Option<Name>>,
 	scopes: Vec<Scope<'tree>>,
 	owners: HashMap<Name, usize>,
@@ -59,6 +64,8 @@ impl<'tree> Modules<'tree> {
 		Self {
 			codebase: None,
 			single: file,
+			loaded: &[],
+			requested: &[],
 			exports: vec![None],
 			scopes: vec![Scope::default()],
 			owners: HashMap::new(),
@@ -70,11 +77,17 @@ impl<'tree> Modules<'tree> {
 		}
 	}
 
-	pub fn project(codebase: &'tree Codebase) -> Self {
+	pub fn project(
+		codebase: &'tree Codebase,
+		loaded: &'tree [usize],
+		requested: &'tree [Cell<bool>],
+	) -> Self {
 		Self {
 			codebase: Some(codebase),
-			exports: vec![None; codebase.files.len()],
-			scopes: (0..codebase.files.len())
+			loaded,
+			requested,
+			exports: vec![None; loaded.len()],
+			scopes: (0..loaded.len())
 				.map(|file| Scope {
 					file,
 					..Scope::default()
@@ -90,7 +103,7 @@ impl<'tree> Modules<'tree> {
 			return tree.name(name);
 		}
 		if let Some(codebase) = self.codebase {
-			return &codebase.files[file].name;
+			return &codebase.files[self.loaded[file]].name;
 		}
 		Path::new(self.single)
 			.file_stem()
@@ -98,20 +111,19 @@ impl<'tree> Modules<'tree> {
 			.unwrap_or("main")
 	}
 
+	fn source(&self) -> Option<&SourceFile> {
+		Some(&self.codebase?.files[self.loaded[self.file()]])
+	}
+
 	pub fn in_configuration(&self) -> bool {
-		self.codebase.is_some_and(|codebase| {
-			matches!(
-				codebase.files[self.file()].root,
-				Root::Package | Root::Workspace
-			)
-		})
+		self.source()
+			.is_some_and(|file| matches!(file.root, Root::Package | Root::Workspace))
 	}
 
 	pub fn role(&self) -> Role {
-		let Some(codebase) = self.codebase else {
+		let Some(file) = self.source() else {
 			return Role::Standalone;
 		};
-		let file = &codebase.files[self.file()];
 		match file.kind {
 			FileKind::Program if file.root == Root::Application => Role::Application,
 			FileKind::Program => Role::Standalone,
@@ -125,8 +137,8 @@ impl<'tree> Modules<'tree> {
 	}
 
 	pub fn is_test(&self) -> bool {
-		match self.codebase {
-			Some(codebase) => codebase.files[self.file()].kind == FileKind::Test,
+		match self.source() {
+			Some(file) => file.kind == FileKind::Test,
 			None => is_test_file(self.single),
 		}
 	}
@@ -158,7 +170,13 @@ impl<'tree> Modules<'tree> {
 
 	fn entry_symbol(&self, entry: Entry) -> Option<Symbol> {
 		match entry {
-			Entry::File(file) => self.exports[file].map(Symbol::Declaration),
+			Entry::File(file) => {
+				let Ok(index) = self.loaded.binary_search(&file) else {
+					self.requested[file].set(true);
+					return None;
+				};
+				self.exports[index].map(Symbol::Declaration)
+			}
 			Entry::Folder(folder) => Some(Symbol::Folder(folder)),
 		}
 	}
@@ -171,7 +189,7 @@ impl<'tree> Modules<'tree> {
 			}
 			scope = self.scopes[index].parent;
 		}
-		self.entry_symbol(self.codebase?.lookup(self.file(), name)?)
+		self.entry_symbol(self.codebase?.lookup(self.loaded[self.file()], name)?)
 	}
 
 	pub fn has_binding(&self, name: &str) -> bool {
@@ -224,24 +242,29 @@ impl<'tree> Checker<'tree> {
 		let project = self.modules.codebase;
 		if let Some(project) = project {
 			for diagnostic in &project.diagnostics {
-				if diagnostic.file == entry
+				let Ok(index) = self.modules.loaded.binary_search(&diagnostic.file) else {
+					continue;
+				};
+				if index == entry
 					&& diagnostic.code == "MOD001"
-					&& project.files[entry].kind == FileKind::Program
+					&& project.files[diagnostic.file].kind == FileKind::Program
 				{
 					continue;
 				}
 				self.error(
 					diagnostic.code,
 					&diagnostic.message,
-					self.span(roots[diagnostic.file]),
+					self.span(roots[index]),
 				);
 			}
 		}
 		for (file, &root) in roots.iter().enumerate() {
 			self.modules.current = file;
 			let statements = syntax::module(self.tree, root);
-			let module =
-				project.is_some_and(|project| project.files[file].kind == FileKind::Module);
+			let module = self
+				.modules
+				.source()
+				.is_some_and(|source| source.kind == FileKind::Module);
 			self.declare_scope(
 				statements,
 				module || matches!(self.modules.role(), Role::Application | Role::Configuration),

@@ -2,6 +2,7 @@
 //! checker refuses, the types written in the source and the checked program at the end.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 
 use fa_codebase_parser::Codebase;
 use fa_parser::{Diagnostic, Name, ParsedFiles, SourceSpan, TypedSyntaxTree};
@@ -132,8 +133,33 @@ pub fn check_modules(
 	entry: usize,
 	target: Target,
 ) -> Checked {
-	let modules = Modules::project(codebase);
-	check_sources(&files.tree, modules, &files.roots, entry, target)
+	let loaded: Vec<_> = (0..codebase.files.len()).collect();
+	check_loaded_modules(files, codebase, &loaded, entry, target).expect("all files loaded")
+}
+
+/// Check the sources at the sorted codebase indices in loaded. When a
+/// namespace lookup needs another file, return the missing indices so the
+/// driver can retry before reporting any provisional errors.
+pub fn check_loaded_modules(
+	files: &ParsedFiles,
+	codebase: &Codebase,
+	loaded: &[usize],
+	entry: usize,
+	target: Target,
+) -> Result<Checked, Vec<usize>> {
+	let requested = vec![Cell::new(false); codebase.files.len()];
+	let modules = Modules::project(codebase, loaded, &requested);
+	let checked = check_sources(&files.tree, modules, &files.roots, entry, target);
+	let pending: Vec<_> = requested
+		.into_iter()
+		.enumerate()
+		.filter_map(|(index, needed)| needed.get().then_some(index))
+		.collect();
+	if pending.is_empty() {
+		Ok(checked)
+	} else {
+		Err(pending)
+	}
 }
 
 fn check_sources<'tree>(

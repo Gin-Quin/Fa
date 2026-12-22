@@ -325,6 +325,8 @@ pub const UNKNOWN_FLAG: &str = "TY092";
 /// Only a declaration gives names and defaults to arguments.
 pub const NAMED_INDIRECT_ARGUMENT: &str = "FN027";
 pub const FUNCTION_TYPE_DEFAULT: &str = "FN030";
+/// Inline fields can declare their types directly on the parameter.
+pub const INLINE_PATTERN_TYPE: &str = "WFN002";
 /// A declaration must use the function keyword to name a lambda.
 pub const LAMBDA_DECLARATION: &str = "FN001";
 pub const EXTRA_LAMBDA_PARAMETER: &str = "FN062";

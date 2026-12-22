@@ -1,0 +1,41 @@
+type User = { name: String, email: String, active: Boolean }
+function greet = (prefix: String, { name as person, email }: User) => {
+	console.log(prefix, person, email)
+}
+greet("Hello", { name = "Ada", email = "ada@example.com", active = true })
+-- prints: Hello Ada ada@example.com
+
+function anonymous = ({ name: String, greeting: String = "Hello" }) => {
+	console.log("{greeting}, {name}!")
+}
+anonymous({ name = "John" })
+anonymous({ name = "Jane", greeting = "Hi" })
+-- prints: Hello, John!
+-- prints: Hi, Jane!
+
+type Options = { retries: Integer?, settings: { limit: Integer? }, label: String }
+function attempts = (base: Integer, { retries = base, settings { limit = retries + 1 }, ...rest }: Options) => {
+	console.log(retries, limit, rest)
+}
+attempts(4, { retries = none, settings = { limit = none }, label = "A" })
+attempts(4, { retries = 2, settings = { limit = 7 }, label = "B" })
+-- prints: 4 5 { label = "A" }
+-- prints: 2 7 { label = "B" }
+
+function distance = ((start, end): Tuple<Integer, Integer>): Integer => end - start
+let stored = distance
+console.log(distance((2, 8)), stored((3, 10)))
+-- prints: 6 7
+
+function split = ([first, ...others]: Array<Integer>): Integer throws IndexError => {
+	first + others.length
+}
+console.log(split([5, 6, 7]) catch _error => -1, split([]) catch _error => -1)
+-- prints: 7 -1
+
+function apply = (read: (Options) => Integer): Integer => {
+	read({ retries = none, settings = { limit = 3 }, label = "C" })
+}
+let increment = 7
+console.log(apply(({ retries = increment }: Options) => retries + 1))
+-- prints: 8

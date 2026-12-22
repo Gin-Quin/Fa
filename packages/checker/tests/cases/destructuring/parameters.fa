@@ -1,0 +1,18 @@
+type Failure = Errors { missing }
+type Options = { count: Integer? }
+type Nested = { options: Options }
+function fail = (): Integer throws Failure => throw Failure.missing
+function missing = ({ absent = 1 }: Options) => absent -- error: E-DST-3
+function nested = ({ options { absent = 1 } }: Nested) => absent -- error: E-DST-3
+function undeclared = ({ count = try fail() }: Options): Integer => { -- error: E-ERR-4
+	count
+}
+function inferred = ({ count = try fail() }: Options): Integer => count
+let raised = inferred({ count = none }) -- error: E-ERR-3
+function laterParameter = ({ count = later }: Options, later: Integer) => count + later -- error: E-DECL-1
+function repeated = ({ count }: Options, count: Integer) => count -- error: E-DECL-2
+function invalid = ({ count }: Options) => {
+	count = 2 -- error: E-DECL-3
+}
+function inline = ({ x, y }: { x: Integer, y: Integer }) => x + y -- warning: WFN002
+function forgotten = ({ count }: Options) => 0 -- warning: W-DECL-2

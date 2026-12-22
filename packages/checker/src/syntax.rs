@@ -1118,8 +1118,13 @@ pub fn binding_names(tree: &TypedSyntaxTree, pattern: usize) -> Vec<Name> {
 	names
 }
 
-/// A parameter: `name: Type`, or a refusal.
+/// A named parameter, an anonymous object type, or a pattern with its type.
 pub enum Parameter {
+	Destructured {
+		pattern: usize,
+		type_expression: usize,
+	},
+	Anonymous(usize),
 	Typed {
 		name: Name,
 		type_expression: usize,
@@ -1132,6 +1137,14 @@ pub enum Parameter {
 
 pub fn parameter(tree: &TypedSyntaxTree, index: usize) -> Parameter {
 	match node(tree, index) {
+		Node::DestructuredParameter {
+			pattern,
+			type_expression,
+		} => Parameter::Destructured {
+			pattern: *pattern,
+			type_expression: *type_expression,
+		},
+		Node::Members { .. } => Parameter::Anonymous(index),
 		Node::Assignment {
 			name,
 			type_expression,

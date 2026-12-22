@@ -1,0 +1,21 @@
+file "parameter_pattern.fa"
+entry %entry
+
+function sum(start: Int53, %0: { count: Int53? }): Int53 {
+	local %1: { count: Int53? } = %0
+	local %2: Boolean = equal(%1.count, none)
+	local count: Int53
+	if %2 {
+		count = start
+	} else {
+		count = %1.count
+	}
+	local %3: Int53 = add(start, count) or stop "Integer" at 2:73
+	return %3
+}
+
+function %entry(): Void {
+	local %0: { count: Int53? } = record(none)
+	local %1: Int53 = call sum(3, %0)
+	call console.log(%1)
+}

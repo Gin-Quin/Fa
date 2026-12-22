@@ -5,19 +5,20 @@ use fa_parser::nodes::{DeclarationKind, PatternField};
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Field, ObjectId, ObjectPart, Statement, Type};
+use crate::checked::{ExpressionKind, Field, LocalId, ObjectId, ObjectPart, Statement, Type};
 use crate::codes;
 use crate::facts::Proof;
 use crate::indices::Bounds;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind};
 use crate::statements::initialize;
-use crate::syntax::{self, BindingPattern, later};
+use crate::syntax::{self, BindingPattern, Member, Parameter, View, later};
 use crate::values::{Effects, Value, Wants};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Context {
 	Declaration,
+	Parameter,
 	Iteration,
 	Branch,
 }
@@ -327,14 +328,21 @@ impl<'tree> Checker<'tree> {
 		let bounds = Bounds::new(body, array.side(), index.side(), false);
 		match bounds.proof() {
 			Proof::Always => return Some(()),
-			Proof::Unknown if body.cover.is_none() => {
+			Proof::Unknown if body.cover.is_none() && bindings.context != Context::Parameter => {
 				self.error(codes::UNHANDLED_ERROR, format!("This pattern needs at least {count} items. Test the length first or prefix the declaration with `try` to propagate `IndexError`"), span);
 				return None;
 			}
 			_ => {}
 		}
 		let length = self.length(array.clone(), span);
-		let check = self.checked_position(body, length, index, bounds, "array pattern")?;
+		let check = |checker: &mut Self, body: &mut Body<'tree>| {
+			checker.checked_position(body, length, index, bounds, "array pattern")
+		};
+		let check = if bindings.context == Context::Parameter {
+			self.propagating(body, span, check)?
+		} else {
+			check(self, body)?
+		};
 		bindings.push(check.into_statement());
 		Some(())
 	}
@@ -435,5 +443,86 @@ impl<'tree> Checker<'tree> {
 		}
 		let result = Type::Object(self.types.add_object(remaining));
 		Value::new(ExpressionKind::Object(parts), result, span)
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	/// Reserve the actual argument alongside the other formal parameters.
+	/// Bind its names only once all parameter slots have their positions.
+	pub fn pattern_parameter(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		written: usize,
+	) -> Option<Type> {
+		if index != written && matches!(syntax::view(self.tree, written), View::Object(_)) {
+			self.warning(
+				codes::INLINE_PATTERN_TYPE,
+				"Write each field's type in the parameter itself",
+				self.span(index),
+			);
+		}
+		let ty = self.written_type(written, false)?;
+		body.declare("", self.span(index), LocalKind::Parameter, Some(ty))
+			.ok()?;
+		Some(ty)
+	}
+
+	/// Parameter defaults can read previous names and can fail in the function.
+	/// The entry statements precede even a body made of a single expression.
+	pub fn parameter_bindings(
+		&mut self,
+		body: &mut Body<'tree>,
+		parameters: &[usize],
+	) -> Option<Vec<Statement>> {
+		let mut statements = Vec::new();
+		for (position, &index) in parameters.iter().enumerate() {
+			let parameter = syntax::parameter(self.tree, index);
+			if !matches!(
+				parameter,
+				Parameter::Destructured { .. } | Parameter::Anonymous(_)
+			) {
+				continue;
+			}
+			let value = self.local_value(body, LocalId(position as u32), self.span(index))?;
+			let mut bindings = Bindings::new(LocalKind::Let, Context::Parameter);
+			body.hidden_parameters = position + 1..parameters.len();
+			let bound = match parameter {
+				Parameter::Destructured { pattern, .. } => {
+					self.bind_pattern(body, &mut bindings, pattern, value)
+				}
+				Parameter::Anonymous(index) => {
+					self.anonymous_bindings(body, &mut bindings, index, value)
+				}
+				_ => unreachable!(),
+			};
+			body.hidden_parameters = 0..0;
+			bound?;
+			statements.extend(bindings.statements);
+		}
+		Some(statements)
+	}
+
+	fn anonymous_bindings(
+		&mut self,
+		body: &mut Body<'tree>,
+		bindings: &mut Bindings,
+		index: usize,
+		value: Value,
+	) -> Option<()> {
+		let View::Object(members) = syntax::view(self.tree, index) else {
+			return None;
+		};
+		let Type::Object(id) = value.value_type() else {
+			return None;
+		};
+		for (position, &member) in members.iter().enumerate() {
+			let Member::Field { name, .. } = syntax::member(self.tree, member) else {
+				return None;
+			};
+			let field = self.field_at(value.clone(), id, position, name.span());
+			self.bind_name(body, bindings, name, field)?;
+		}
+		Some(())
 	}
 }

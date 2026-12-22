@@ -139,6 +139,8 @@ pub struct Body<'tree> {
 	pub expanded_defaults: usize,
 	/// While checking a parameter default, its own parameter and those after it.
 	pub pending_parameters: &'tree [usize],
+	/// A pattern default can read only parameters bound before it.
+	pub hidden_parameters: std::ops::Range<usize>,
 	/// What is known of the integer and Boolean locals at the point reached.
 	pub facts: Facts,
 	pub observations: Vec<Observation>,
@@ -186,6 +188,7 @@ impl<'tree> Body<'tree> {
 			scopes: vec![Vec::new()],
 			expanded_defaults: 0,
 			pending_parameters: &[],
+			hidden_parameters: 0..0,
 			facts: Facts::new(),
 			observations: Vec::new(),
 			literal_tests: Vec::new(),
@@ -347,10 +350,10 @@ impl<'tree> Body<'tree> {
 
 	/// The innermost local of this name.
 	pub fn lookup(&self, name: &str) -> Option<LocalId> {
-		self.scopes
-			.iter()
-			.rev()
-			.find_map(|scope| self.find(scope, name))
+		self.scopes.iter().rev().find_map(|scope| {
+			self.find(scope, name)
+				.filter(|local| !self.hidden_parameters.contains(&(local.0 as usize)))
+		})
 	}
 
 	fn find(&self, scope: &[LocalId], name: &str) -> Option<LocalId> {

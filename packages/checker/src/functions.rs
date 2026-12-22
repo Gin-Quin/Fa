@@ -53,6 +53,7 @@ impl<'tree> FunctionEntry<'tree> {
 }
 
 struct Signature<'tree> {
+	parameter_nodes: &'tree [usize],
 	start: Body<'tree>,
 	defaults: Vec<Option<DefaultArgument>>,
 	contract: Contract,
@@ -269,6 +270,7 @@ impl<'tree> Checker<'tree> {
 		)?;
 		Some((
 			Signature {
+				parameter_nodes: signature.parameters,
 				start,
 				defaults,
 				contract,
@@ -371,6 +373,13 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Option<DefaultArgument>> {
 		let index = remaining[0];
 		let (name, type_expression, default) = match syntax::parameter(self.tree, index) {
+			Parameter::Destructured {
+				type_expression, ..
+			}
+			| Parameter::Anonymous(type_expression) => {
+				self.pattern_parameter(body, index, type_expression)?;
+				return Some(None);
+			}
 			Parameter::Typed {
 				name,
 				type_expression,
@@ -459,11 +468,18 @@ impl<'tree> Checker<'tree> {
 			ResultState::Known(result) if result.has_values() => Wants::Result(result),
 			_ => Wants::Any,
 		};
-		let block = if is_predicate {
-			self.predicate_body(function, &mut body, body_index)
-		} else {
-			statements::function_body(self, &mut body, body_index, wants)
-		};
+		let parameters = signature.parameter_nodes;
+		let block = self
+			.parameter_bindings(&mut body, parameters)
+			.and_then(|bindings| {
+				let mut block = if is_predicate {
+					self.predicate_body(function, &mut body, body_index)
+				} else {
+					statements::function_body(self, &mut body, body_index, wants)
+				}?;
+				block.block.statements.splice(..0, bindings);
+				Some(block)
+			});
 		let result = self.body_result(&body, body_index, result, wants, block.as_ref());
 		if result.is_some() {
 			self.report_unused(&body);

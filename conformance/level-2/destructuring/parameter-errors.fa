@@ -1,0 +1,18 @@
+type Failure = Errors { missing }
+type Options = { count: Integer? }
+function fail = (): Integer throws Failure => {
+	console.log("default")
+	throw Failure.missing
+}
+function required = ({ count = try fail() }: Options): Integer throws Failure => {
+	count
+}
+function inferred = ({ count = try fail() }: Options): Integer => count
+console.log(required({ count = 4 }) catch _error => -1)
+console.log(required({ count = none }) catch _error => -1)
+console.log(inferred({ count = none }) catch _error => -2)
+-- prints: 4
+-- prints: default
+-- prints: -1
+-- prints: default
+-- prints: -2

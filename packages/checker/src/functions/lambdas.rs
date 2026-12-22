@@ -74,13 +74,15 @@ impl<'tree> Checker<'tree> {
 			)?
 		};
 		body.lambda = Some(Box::new((parameters.len(), contract.clone())));
-		self.enclose(&mut body, outer, signature.body);
+		self.enclose(&mut body, outer, index);
 		let wants = match result {
 			Some(Type::Void) => Wants::Discard,
 			Some(ty) if ty.has_values() => Wants::Result(ty),
 			_ => Wants::Any,
 		};
-		let block = statements::function_body(self, &mut body, signature.body, wants)?;
+		let bindings = self.parameter_bindings(&mut body, signature.parameters)?;
+		let mut block = statements::function_body(self, &mut body, signature.body, wants)?;
+		block.block.statements.splice(..0, bindings);
 		let result = self.body_result(&body, signature.body, state, wants, Some(&block))?;
 		let errors = self.exact_errors("lambda", &body, signature.errors)?;
 		self.report_unused(&body);
@@ -124,6 +126,13 @@ impl<'tree> Checker<'tree> {
 					type_expression,
 					default: None,
 				} => (name, self.written_type(type_expression, false)?),
+				Parameter::Destructured {
+					type_expression, ..
+				}
+				| Parameter::Anonymous(type_expression) => {
+					parameters.push(self.pattern_parameter(body, index, type_expression)?);
+					continue;
+				}
 				Parameter::Untyped(name) => {
 					let Some(ty) = offered else {
 						self.error(

@@ -1,0 +1,4 @@
+use { User as Person, greet as welcome, version } = index
+let anna: Person = { name = "Anna" }
+console.log(welcome(anna), index.greet(index.User { name = "Ada" }), version)
+-- prints: hello Anna hello Ada 3

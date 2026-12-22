@@ -1,0 +1,10 @@
+let prefix = "A"
+export namespace = {
+	let base = #secret()
+	function #secret = () => 40
+	function show = (x: Integer = nested.one) => "{prefix}{base + x}"
+	namespace nested = {
+		let one = 1
+		function read = () => base + one
+	}
+}

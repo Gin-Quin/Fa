@@ -9,6 +9,7 @@ use crate::codes;
 use crate::contracts::{Clause, Contract};
 use crate::facts::{Condition, Side};
 use crate::intervals::Interval;
+use crate::modules::Reference;
 use crate::scopes::{Body, LocalKind, LocalState, OffsetRule, Rehearsal, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, Parameter, View, later};
@@ -684,9 +685,35 @@ impl<'tree> Checker<'tree> {
 		if let Some(constructor) = self.collection_constructor(body, callee) {
 			return self.construct_collection(body, constructor, arguments, span, wants);
 		}
-		if let View::Access([first, second]) = syntax::view(self.tree, callee)
-			&& let Some(qualifier) = self.type_qualifier(body, *first)
-		{
+		let qualified_member = if let View::Access(operands) = syntax::view(self.tree, callee) {
+			match self.qualified(Some(body), operands)? {
+				Some((Reference::Function(function), len)) if len == operands.len() => {
+					return self.user_call(body, function, None, arguments, span);
+				}
+				Some((Reference::Value(declaration), len)) if len == operands.len() => {
+					let local = self.module_local(body, declaration)?;
+					let function = self.local_value(body, local, self.span(callee))?;
+					return self.indirect_call(body, function, arguments, span);
+				}
+				Some((Reference::Type(position), len)) if len == operands.len() => {
+					let name = self.text(self.declared_types[position].name);
+					return match self.resolved(position, span)? {
+						Type::Object(object) => self.constructor_call(name, object, span),
+						destination => self.conversion(body, destination, arguments, span),
+					};
+				}
+				Some((Reference::Type(position), len)) if operands.len() == len + 1 => {
+					Some((self.resolved(position, span)?, &operands[len]))
+				}
+				None if operands.len() == 2 => self
+					.type_qualifier(body, operands[0])
+					.map(|ty| (ty, &operands[1])),
+				_ => None,
+			}
+		} else {
+			None
+		};
+		if let Some((qualifier, second)) = qualified_member {
 			if let View::Name(name) = syntax::view(self.tree, *second)
 				&& let Some(method) = self.method_id(qualifier, self.text(name))
 			{

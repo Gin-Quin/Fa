@@ -10,6 +10,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::members::Receiver;
+use crate::modules::Reference;
 use crate::scopes::{Body, LocalKind, Rehearsal, ReturnRule};
 use crate::syntax::{self, Member, Step, View, later};
 use crate::values::{Effects, Value, Wants};
@@ -914,8 +915,28 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let (&first, names) = operands.split_first()?;
 		self.nested(span, names.len().saturating_sub(1), |checker| {
+			let qualified = checker.qualified(Some(body), operands)?;
+			let (qualifier, names) = match qualified {
+				Some((Reference::Type(position), len)) => {
+					(Some(checker.resolved(position, span)?), &operands[len..])
+				}
+				Some((Reference::Value(declaration), len)) => {
+					let local = checker.module_local(body, declaration)?;
+					let value = checker.local_value(body, local, span)?;
+					return operands[len..].iter().try_fold(value, |value, &name| {
+						checker.step(body, value, Step::Field(name))
+					});
+				}
+				Some((Reference::Function(function), len)) => {
+					let value = checker.function_value(function, span)?;
+					return operands[len..].iter().try_fold(value, |value, &name| {
+						checker.step(body, value, Step::Field(name))
+					});
+				}
+				None => (checker.type_qualifier(body, first), names),
+			};
 			let (value, names) = if let Some((&member, rest)) = names.split_first()
-				&& let Some(qualifier) = checker.type_qualifier(body, first)
+				&& let Some(qualifier) = qualifier
 				&& let View::Name(name) = syntax::view(checker.tree, member)
 			{
 				let member_span = SourceSpan::new(span.start, name.span().end);
@@ -942,6 +963,10 @@ impl<'tree> Checker<'tree> {
 					rest,
 				)
 			} else {
+				if qualifier.is_some() && qualified.is_some() {
+					checker.later(later("a type used as a value", 2), span);
+					return None;
+				}
 				(checker.value(body, first, Wants::Operand)?, names)
 			};
 			names.iter().try_fold(value, |value, &name| {

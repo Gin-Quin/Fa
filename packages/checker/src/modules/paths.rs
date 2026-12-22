@@ -1,0 +1,304 @@
+//! A path crosses folder and explicit namespaces until the first declaration
+//! with a type. Any remaining steps are ordinary field or method access.
+
+use fa_parser::Name;
+
+use super::{Modules, Symbol};
+use crate::check::Checker;
+use crate::checked::FunctionId;
+use crate::codes;
+use crate::scopes::Body;
+use crate::syntax::{self, Alias, BindingPattern, View};
+
+#[derive(Clone, Copy)]
+pub(crate) enum Reference {
+	Value(Name),
+	Function(FunctionId),
+	Type(usize),
+}
+
+impl Modules<'_> {
+	fn namespace(&self, symbol: Symbol) -> bool {
+		match symbol {
+			Symbol::Folder(_) => true,
+			Symbol::Declaration(name) => self.namespaces.contains_key(&name),
+		}
+	}
+
+	pub fn names_namespace(&self, text: &str) -> bool {
+		self.resolve(text)
+			.is_some_and(|symbol| self.namespace(symbol))
+	}
+
+	fn member(&self, symbol: Symbol, name: &str) -> Option<Symbol> {
+		match symbol {
+			Symbol::Folder(folder) => self.from_entry(self.codebase?.member(folder, name)?),
+			Symbol::Declaration(namespace) => {
+				let scope = *self.namespaces.get(&namespace)?;
+				self.scopes[scope].names.get(name).copied()
+			}
+		}
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	fn reference(&self, name: Name) -> Reference {
+		if let Some(position) = self
+			.functions
+			.iter()
+			.position(|f| f.declaration == name && f.owner.is_none())
+		{
+			Reference::Function(FunctionId(position as u32))
+		} else if let Some(position) = self.declared_types.iter().position(|ty| ty.name == name) {
+			Reference::Type(position)
+		} else {
+			Reference::Value(name)
+		}
+	}
+
+	fn path(
+		&self,
+		body: Option<&Body>,
+		operands: &[usize],
+	) -> Result<Option<(Symbol, usize)>, Name> {
+		let Some(&first) = operands.first() else {
+			return Ok(None);
+		};
+		let Some(start) = syntax::identifier(self.tree, first) else {
+			return Ok(None);
+		};
+		let text = self.text(start);
+		if body.is_some_and(|b| b.lookup(text).is_some()) {
+			return Ok(None);
+		}
+		let Some(mut symbol) = self.modules.resolve(text) else {
+			return Ok(None);
+		};
+		for (index, &operand) in operands.iter().enumerate().skip(1) {
+			if !self.modules.namespace(symbol) {
+				return Ok(Some((symbol, index)));
+			}
+			let Some(name) = syntax::identifier(self.tree, operand) else {
+				return Ok(None);
+			};
+			let text = self.text(name);
+			if text.starts_with('#') {
+				return Err(name);
+			}
+			symbol = self.modules.member(symbol, text).ok_or(name)?;
+		}
+		Ok(Some((symbol, operands.len())))
+	}
+
+	fn missing_member(&mut self, name: Name) {
+		let text = self.text(name);
+		let (code, message) = if text.starts_with('#') {
+			(
+				codes::PRIVATE_MEMBER,
+				format!("The member `{text}` is private to its namespace"),
+			)
+		} else {
+			(
+				codes::UNDECLARED,
+				format!("This namespace has no member named `{text}`"),
+			)
+		};
+		self.error(code, message, name.span());
+	}
+
+	/// The outer option distinguishes a diagnostic from an ordinary local access.
+	pub fn qualified(
+		&mut self,
+		body: Option<&Body>,
+		operands: &[usize],
+	) -> Option<Option<(Reference, usize)>> {
+		let Some(&first) = operands.first() else {
+			return Some(None);
+		};
+		let Some(name) = syntax::identifier(self.tree, first) else {
+			return Some(None);
+		};
+		if !self.modules.names_namespace(self.text(name)) {
+			return Some(None);
+		}
+		let path = match self.path(body, operands) {
+			Ok(path) => path,
+			Err(name) => {
+				self.missing_member(name);
+				return None;
+			}
+		};
+		let Some((symbol, len)) = path else {
+			return Some(None);
+		};
+		if let Symbol::Declaration(declaration) = symbol
+			&& !self.modules.namespace(symbol)
+		{
+			return Some(Some((self.reference(declaration), len)));
+		}
+		self.error(
+			codes::NAMESPACE_VALUE,
+			"A namespace has no value. Select one of its members",
+			self.span(operands[len - 1]),
+		);
+		None
+	}
+
+	pub fn referenced_function(&self, body: &Body, index: usize) -> Option<FunctionId> {
+		let single = [syntax::ungrouped(self.tree, index)];
+		let operands = match syntax::view(self.tree, index) {
+			View::Access(operands) => operands,
+			View::Name(_) => &single,
+			_ => return None,
+		};
+		let (Symbol::Declaration(name), len) = self.path(Some(body), operands).ok()?? else {
+			return None;
+		};
+		match self.reference(name) {
+			Reference::Function(id) if len == operands.len() => Some(id),
+			_ => None,
+		}
+	}
+
+	pub fn is_alias(&self, index: usize) -> bool {
+		self.modules.resolved_aliases.contains(&index)
+	}
+
+	/// Declare aliases only after file exports and namespace tables exist.
+	/// A right-hand name can refer to a sibling with the same spelling.
+	pub(super) fn resolve_aliases(&mut self) {
+		let mut pending = std::mem::take(&mut self.modules.aliases);
+		let mut progress = true;
+		while progress && !pending.is_empty() {
+			progress = false;
+			pending.retain(|&(scope, index)| {
+				self.modules.current = scope;
+				if self.bind_alias(index, None, false) {
+					progress = true;
+					false
+				} else {
+					true
+				}
+			});
+		}
+		for (scope, index) in pending {
+			self.modules.current = scope;
+			if !self.bind_alias(index, None, true)
+				&& (self.modules.scopes[scope].parent.is_some()
+					|| self.modules.role() != crate::entry::Role::Standalone)
+			{
+				self.later(syntax::later("a reference to a place", 3), self.span(index));
+			}
+		}
+	}
+
+	fn bind_alias(&mut self, index: usize, body: Option<&Body>, report: bool) -> bool {
+		let Some((alias, right)) = syntax::alias(self.tree, index) else {
+			return false;
+		};
+		let single = [syntax::ungrouped(self.tree, right)];
+		let operands = match syntax::view(self.tree, right) {
+			View::Access(operands) => operands,
+			View::Name(_) => &single,
+			_ => return false,
+		};
+		let symbol = match self.path(body, operands) {
+			Ok(Some((symbol, len))) if len == operands.len() => symbol,
+			Err(name) if report => {
+				self.missing_member(name);
+				self.modules.resolved_aliases.insert(index);
+				return true;
+			}
+			_ => return false,
+		};
+		if let Symbol::Declaration(name) = symbol
+			&& !self.modules.namespace(symbol)
+			&& matches!(self.reference(name), Reference::Value(_))
+			&& !self.modules.is_member(name)
+			&& self.tree.source_map.file_index(name.start as usize) == self.modules.file()
+			&& self.modules.exported() != Some(name)
+		{
+			return false;
+		}
+		match alias {
+			Alias::Name(name) => self.alias_symbol(name, symbol),
+			Alias::Pattern(pattern) if self.modules.namespace(symbol) => {
+				self.alias_members(pattern, symbol)
+			}
+			_ => return false,
+		}
+		self.modules.resolved_aliases.insert(index);
+		true
+	}
+
+	fn alias_symbol(&mut self, name: Name, symbol: Symbol) {
+		let text = self.text(name);
+		let scope = &mut self.modules.scopes[self.modules.current];
+		if scope.names.insert(text, symbol).is_some() {
+			self.error(
+				codes::DECLARED_TWICE,
+				format!("`{text}` is already declared in this scope"),
+				name.span(),
+			);
+		}
+	}
+
+	fn alias_members(&mut self, pattern: usize, symbol: Symbol) {
+		let span = self.span(pattern);
+		let BindingPattern::Object(fields, None) = syntax::binding_pattern(self.tree, pattern)
+		else {
+			self.error(
+				codes::TYPE_MISMATCH,
+				"Select namespace members by name",
+				span,
+			);
+			return;
+		};
+		for field in fields {
+			let text = self.text(field.name);
+			if text.starts_with('#') {
+				self.missing_member(field.name);
+				continue;
+			}
+			let Some(member) = self.modules.member(symbol, text) else {
+				self.missing_member(field.name);
+				continue;
+			};
+			if let Some(default) = field.default {
+				self.error(
+					codes::TYPE_MISMATCH,
+					"An alias needs no default",
+					self.span(default),
+				);
+			} else if let Some(nested) = field.nested {
+				self.nested(span, 1, |checker| {
+					checker.alias_members(nested, member);
+					Some(())
+				});
+			} else {
+				self.alias_symbol(field.alias.unwrap_or(field.name), member);
+			}
+		}
+	}
+
+	/// Block aliases have lexical scope and do not allocate runtime locals.
+	pub fn with_aliases<T>(
+		&mut self,
+		body: &mut Body<'tree>,
+		statements: &[usize],
+		check: impl FnOnce(&mut Self, &mut Body<'tree>) -> T,
+	) -> T {
+		let saved = self.modules.current;
+		for &index in statements {
+			if syntax::alias(self.tree, index).is_some() && !self.is_alias(index) {
+				if self.modules.current == saved {
+					self.modules.current = self.modules.child(None);
+				}
+				self.bind_alias(index, Some(body), true);
+			}
+		}
+		let result = check(self, body);
+		self.modules.current = saved;
+		result
+	}
+}

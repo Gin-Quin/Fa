@@ -1,0 +1,15 @@
+namespace math = {
+	let defaultValue = 40
+	function increment = (x: Integer) => x + 1
+	namespace constants = {
+		let step = 2
+	}
+}
+use { increment as inc, constants { step } } = math
+use ops = math
+console.log(math.defaultValue, inc(ops.defaultValue), step) -- prints: 40 41 2
+function compute = () => {
+	use { increment } = math
+	console.log(increment(step))
+}
+compute() -- prints: 3

@@ -16,6 +16,12 @@ pub const UNQUALIFIED_METHOD: &str = "FN043";
 /// A method value needs its type as qualifier.
 pub const BOUND_METHOD: &str = "FN044";
 
+/// A namespace only exposes public members.
+pub const PRIVATE_MEMBER: &str = "MOD009";
+/// A namespace has no runtime value.
+pub const NAMESPACE_VALUE: &str = "TY008";
+/// A mutable namespace member can be written only from its file.
+pub const PRIVATE_WRITE: &str = "EFF013";
 /// The program cannot invoke its exported function.
 pub const ENTRY_SIGNATURE: &str = "MOD015";
 /// Initializers form a dependency cycle.

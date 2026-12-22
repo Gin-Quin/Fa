@@ -1,0 +1,2 @@
+function at = (items: Array<Integer>, index: Integer): Integer where array.valid(items, index) => items[index]
+console.log(at([1, 2], 1)) -- prints: 2

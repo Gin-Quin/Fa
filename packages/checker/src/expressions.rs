@@ -905,6 +905,14 @@ impl<'tree> Checker<'tree> {
 	fn name(&mut self, body: &mut Body<'tree>, name: Name, span: SourceSpan) -> Option<Value> {
 		let text = self.text(name);
 		let Some(local) = body.lookup(text) else {
+			if self.modules.names_namespace(text) {
+				self.error(
+					codes::NAMESPACE_VALUE,
+					"A namespace has no value. Select one of its members",
+					span,
+				);
+				return None;
+			}
 			if let Some(declaration) = self.global_named(body, text) {
 				let local = self.module_local(body, declaration)?;
 				return self.local_value(body, local, span);

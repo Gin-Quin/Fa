@@ -4,4 +4,4 @@ function g = (self: Integer) => self -- error: FN040
 function h = (#x: Integer) => #x -- error: E-LEVEL-1
 let #y = 0 -- error: E-LEVEL-1
 @readFile("x") -- error: E-LEVEL-1
-console.log(@x, #y) -- error: E-LEVEL-1, E-LEVEL-1
+console.log(@x, #y) -- error: E-LEVEL-1

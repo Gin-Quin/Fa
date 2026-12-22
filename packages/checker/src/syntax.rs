@@ -360,15 +360,39 @@ pub fn identifiers(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
 	result
 }
 
-/// A namespace grouping test declarations.
-pub fn test_group(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, &[usize])> {
-	let Node::Namespace { name, expression } = node(tree, index) else {
+pub enum Alias {
+	Name(Name),
+	Pattern(usize),
+}
+
+pub fn alias(tree: &TypedSyntaxTree, index: usize) -> Option<(Alias, usize)> {
+	match node(tree, index) {
+		Node::Use {
+			name,
+			type_expression: None,
+			expression,
+			is_mutable: false,
+		} => Some((Alias::Name(*name), *expression)),
+		Node::Destructuring {
+			kind: DeclarationKind::Use,
+			pattern,
+			expression,
+		} => Some((Alias::Pattern(*pattern), *expression)),
+		_ => None,
+	}
+}
+
+/// A namespace and the declarations or tests inside it.
+pub fn namespace(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, &[usize])> {
+	let (name, expression) = match node(tree, index) {
+		Node::Namespace { name, expression } => (*name, *expression),
+		Node::ExportNamespace { expression } => (export(tree, index)?, *expression),
+		_ => return None,
+	};
+	let Node::Members { items } = node(tree, expression) else {
 		return None;
 	};
-	let Node::Members { items } = node(tree, *expression) else {
-		return None;
-	};
-	Some((*name, items))
+	Some((name, items))
 }
 
 pub fn lambda(tree: &TypedSyntaxTree, index: usize) -> bool {
@@ -443,6 +467,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		},
 		Node::Range { .. } => View::Range(range(tree, index).unwrap()),
 		Node::StringTemplate { parts } => View::Template(parts),
+		Node::Identifier { name } if tree.name(*name).starts_with('#') => View::Name(*name),
 		Node::Identifier { name } => match marked_name(tree.name(*name)) {
 			Some(later) => View::Later(later, None),
 			None => View::Name(*name),
@@ -965,7 +990,7 @@ pub fn refused_in_contract<'signature>(
 	body: &Body,
 	index: usize,
 	integer_constant: impl Fn(usize, &str) -> bool,
-	predicate_parameters: impl Fn(&str) -> Option<&'signature [LocalState<'signature>]>,
+	predicate_parameters: impl Fn(usize) -> Option<&'signature [LocalState<'signature>]>,
 ) -> Option<SourceSpan> {
 	let expression = |index| node(tree, ungrouped(tree, index));
 	let parameter_type = |name| body.local(body.lookup(tree.name(name))?)?.value_type;
@@ -1018,10 +1043,7 @@ pub fn refused_in_contract<'signature>(
 				function,
 				parameters,
 			} => {
-				let Node::Identifier { name } = expression(*function) else {
-					return Some(span(tree, index));
-				};
-				let Some(expected) = predicate_parameters(tree.name(*name)) else {
+				let Some(expected) = predicate_parameters(*function) else {
 					return Some(span(tree, index));
 				};
 				// Pass a parameter through unchanged. A union passes only its position.

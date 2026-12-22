@@ -1,0 +1,5 @@
+export namespace = {
+	let #hidden = 42
+	function #read = () => #hidden
+	mutable current = #read()
+}

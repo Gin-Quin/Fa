@@ -1,0 +1,4 @@
+let p = model.Point { x = 7 }
+let reply: model.Reply = model.Reply.Echo("ok")
+console.log(p.get(), model.Point.get(p), model.Mode.Fast, reply)
+-- prints: 7 7 Fast Reply.Echo("ok")

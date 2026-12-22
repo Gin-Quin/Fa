@@ -1,0 +1,5 @@
+console.log(numbers.#hidden) -- error: MOD009
+numbers.#read() -- error: MOD009
+console.log(numbers.missing) -- error: E-DECL-1
+let noValue = numbers -- error: TY008
+numbers.current = 1 -- error: EFF013

@@ -2,16 +2,16 @@
 //! The checker visits the initializers once. The facts at the start of one body can never
 //! reflect an assignment made by another.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use fa_parser::{Diagnostic, Name, SourceSpan};
+use fa_parser::{Diagnostic, SourceSpan};
 
 use crate::check::{Checker, checked_body};
 use crate::checked::{Block, Body as CheckedBody, Test, Type};
 use crate::codes;
 use crate::scopes::{Body, ReturnRule};
 use crate::statements;
-use crate::syntax::{self, View, later};
+use crate::syntax::{self, View};
 use crate::values::{BlockValue, Wants};
 
 pub fn check<'tree>(
@@ -24,7 +24,8 @@ pub fn check<'tree>(
 		.iter()
 		.copied()
 		.filter(|&index| {
-			!checker.bind_module(&mut body, index)
+			!checker.is_alias(index)
+				&& !checker.bind_module(&mut body, index)
 				&& matches!(
 					syntax::view(checker.tree, index),
 					View::Declaration { .. } | View::Destructuring { .. }
@@ -60,7 +61,7 @@ struct Suite<'tree, 'tests> {
 impl<'tree> Suite<'tree, '_> {
 	fn group(&mut self, checker: &mut Checker<'tree>, statements: &[usize], prefix: &str) {
 		let mut names = HashMap::new();
-		let mut groups = HashSet::new();
+
 		for &index in statements {
 			let span = checker.span(index);
 			if syntax::export(checker.tree, index).is_some() {
@@ -71,10 +72,12 @@ impl<'tree> Suite<'tree, '_> {
 				);
 				continue;
 			}
-			if let Some((name, members)) = syntax::test_group(checker.tree, index) {
-				let group = self.group_name(checker, name, &mut groups, prefix.is_empty());
+			if let Some((name, members)) = syntax::namespace(checker.tree, index) {
+				let group = checker.text(name);
 				checker.nested(span, 1, |checker| {
-					self.group(checker, members, &format!("{prefix}{group}."));
+					checker.in_namespace(name, |checker| {
+						self.group(checker, members, &format!("{prefix}{group}."))
+					})?;
 					Some(())
 				});
 				continue;
@@ -97,11 +100,8 @@ impl<'tree> Suite<'tree, '_> {
 				View::TypeDeclaration { .. }
 				| View::Function { .. }
 				| View::Declaration { .. }
-				| View::Destructuring { .. } => {
-					if !prefix.is_empty() {
-						checker.later(later("a helper declared inside a namespace", 2), span);
-					}
-				}
+				| View::Destructuring { .. } => {}
+				_ if syntax::alias(checker.tree, index).is_some() => {}
 				View::Later(construct, _) if construct.level > 2 => checker.later(construct, span),
 				_ => {
 					let message =
@@ -110,32 +110,6 @@ impl<'tree> Suite<'tree, '_> {
 				}
 			}
 		}
-	}
-
-	fn group_name(
-		&self,
-		checker: &mut Checker<'tree>,
-		name: Name,
-		groups: &mut HashSet<&'tree str>,
-		top_level: bool,
-	) -> &'tree str {
-		let group = checker.text(name);
-		if let Some(later) = checker.refused_name(name, false) {
-			checker.later(later, name.span());
-		}
-		if !groups.insert(group)
-			|| (top_level
-				&& (self.body.lookup(group).is_some()
-					|| checker.function_named(group).is_some()
-					|| checker.declared_type(group).is_some()))
-		{
-			checker.error(
-				codes::DECLARED_TWICE,
-				format!("Namespace `{group}` is already declared"),
-				name.span(),
-			);
-		}
-		group
 	}
 
 	fn test_name(

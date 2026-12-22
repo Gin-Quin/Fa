@@ -1,0 +1,5 @@
+console.log(numbers.base, numbers.nested.one, numbers.show(), numbers.nested.read())
+-- prints: 40 1 A41 41
+let read = numbers.nested.read
+console.log(read(), numbers.show(x = 2), numbers.show(3).length)
+-- prints: 41 A42 3

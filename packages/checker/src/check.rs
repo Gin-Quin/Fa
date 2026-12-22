@@ -13,6 +13,7 @@ use crate::constants::ConstantError;
 use crate::functions::FunctionEntry;
 use crate::intervals::Interval;
 use crate::modules::Modules;
+use crate::modules::Reference;
 use crate::objects::DeclaredType;
 use crate::scopes::{Body, LocalKind, LocalState, LoopPass, Rehearsal, ReturnRule};
 use crate::syntax::{self, Later, View, later};
@@ -267,6 +268,9 @@ impl<'tree> Checker<'tree> {
 	/// The refusal of a name that a declaration can't take at level 0, if any.
 	pub fn refused_name(&self, name: Name, is_parameter: bool) -> Option<Later> {
 		let text = self.text(name);
+		if text.starts_with('#') && self.modules.is_member(name) {
+			return None;
+		}
 		if let Some(later) = syntax::marked_name(text) {
 			return Some(later);
 		}
@@ -460,8 +464,22 @@ impl<'tree> Checker<'tree> {
 			View::Fields(items) => return self.fields_type(items),
 			View::Enumeration(_) => return self.anonymous_enumeration(span),
 			View::NamedUnion { .. } => return self.anonymous_union(span),
-			View::Access([first, member]) => {
-				let union = self.written_type(*first, false)?;
+			View::Access(operands) => {
+				let (union, member) = match self.qualified(None, operands)? {
+					Some((Reference::Type(position), len)) if operands.len() == len => {
+						return self.resolved(position, span);
+					}
+					Some((Reference::Type(position), len)) if operands.len() == len + 1 => {
+						(self.resolved(position, span)?, &operands[len])
+					}
+					None if operands.len() == 2 => {
+						(self.written_type(operands[0], false)?, &operands[1])
+					}
+					_ => {
+						self.error(codes::UNKNOWN_TYPE, "This path does not name a type", span);
+						return None;
+					}
+				};
 				if let Type::Enumeration(id) = union
 					&& let View::Name(name) = syntax::view(self.tree, *member)
 				{

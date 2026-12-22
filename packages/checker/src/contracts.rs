@@ -41,10 +41,10 @@ impl<'tree> Checker<'tree> {
 			body,
 			index,
 			|base, field| self.integer_constant(body, base, field),
-			|name| {
-				let function = self.function_named(name)?;
+			|index| {
+				let function = self.referenced_function(body, index)?;
 				let entry = &self.functions[function.0 as usize];
-				(entry.is_predicate && body.lookup(name).is_none()).then(|| entry.parameters())
+				entry.is_predicate.then(|| entry.parameters())
 			},
 		);
 		if let Some(span) = refused {

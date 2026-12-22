@@ -2,20 +2,32 @@
 //! Each file has its own table. Looking through the folder tree only exposes
 //! the one declaration whose name is supplied by the file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use fa_codebase_parser::{Codebase, Entry, FileKind, Root};
-use fa_parser::{Name, TypedSyntaxTree};
+use fa_codebase_parser::{Codebase, Entry, FileKind, FolderId, Root};
+use fa_parser::{Name, SourceSpan, TypedSyntaxTree};
 
 use crate::check::{Checker, is_test_file};
 use crate::codes;
 use crate::entry::Role;
 use crate::syntax::{self, View};
 
+mod paths;
+pub(crate) use paths::Reference;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Symbol {
+	Declaration(Name),
+	Folder(FolderId),
+}
+
 #[derive(Default)]
 struct Scope<'tree> {
-	names: HashMap<&'tree str, Name>,
+	file: usize,
+	parent: Option<usize>,
+	bounds: Option<SourceSpan>,
+	names: HashMap<&'tree str, Symbol>,
 }
 
 pub struct Modules<'tree> {
@@ -25,6 +37,9 @@ pub struct Modules<'tree> {
 	scopes: Vec<Scope<'tree>>,
 	owners: HashMap<Name, usize>,
 	current: usize,
+	namespaces: HashMap<Name, usize>,
+	resolved_aliases: HashSet<usize>,
+	aliases: Vec<(usize, usize)>,
 }
 
 impl<'tree> Modules<'tree> {
@@ -36,6 +51,9 @@ impl<'tree> Modules<'tree> {
 			scopes: vec![Scope::default()],
 			owners: HashMap::new(),
 			current: 0,
+			namespaces: HashMap::new(),
+			resolved_aliases: HashSet::new(),
+			aliases: Vec::new(),
 		}
 	}
 
@@ -43,7 +61,12 @@ impl<'tree> Modules<'tree> {
 		Self {
 			codebase: Some(codebase),
 			exports: vec![None; codebase.files.len()],
-			scopes: codebase.files.iter().map(|_| Scope::default()).collect(),
+			scopes: (0..codebase.files.len())
+				.map(|file| Scope {
+					file,
+					..Scope::default()
+				})
+				.collect(),
 			..Self::single("")
 		}
 	}
@@ -66,7 +89,7 @@ impl<'tree> Modules<'tree> {
 		let Some(codebase) = self.codebase else {
 			return Role::Standalone;
 		};
-		let file = &codebase.files[self.current];
+		let file = &codebase.files[self.file()];
 		match file.kind {
 			FileKind::Program if file.root == Root::Application => Role::Application,
 			FileKind::Program => Role::Standalone,
@@ -76,12 +99,12 @@ impl<'tree> Modules<'tree> {
 	}
 
 	pub fn exported(&self) -> Option<Name> {
-		self.exports[self.current]
+		self.exports[self.file()]
 	}
 
 	pub fn is_test(&self) -> bool {
 		match self.codebase {
-			Some(codebase) => codebase.files[self.current].kind == FileKind::Test,
+			Some(codebase) => codebase.files[self.file()].kind == FileKind::Test,
 			None => is_test_file(self.single),
 		}
 	}
@@ -90,14 +113,54 @@ impl<'tree> Modules<'tree> {
 		self.owners.get(&name) == Some(&self.current)
 	}
 
+	fn file(&self) -> usize {
+		self.scopes[self.current].file
+	}
+
+	fn from_entry(&self, entry: Entry) -> Option<Symbol> {
+		match entry {
+			Entry::File(file) => self.exports[file].map(Symbol::Declaration),
+			Entry::Folder(folder) => Some(Symbol::Folder(folder)),
+		}
+	}
+
+	fn resolve(&self, name: &str) -> Option<Symbol> {
+		let mut scope = Some(self.current);
+		while let Some(index) = scope {
+			if let Some(&symbol) = self.scopes[index].names.get(name) {
+				return Some(symbol);
+			}
+			scope = self.scopes[index].parent;
+		}
+		self.from_entry(self.codebase?.lookup(self.file(), name)?)
+	}
+
 	pub fn lookup(&self, name: &str) -> Option<Name> {
-		if let Some(&declaration) = self.scopes[self.current].names.get(name) {
-			return Some(declaration);
+		match self.resolve(name)? {
+			Symbol::Declaration(name) => Some(name),
+			Symbol::Folder(_) => None,
 		}
-		match self.codebase?.lookup(self.current, name)? {
-			Entry::File(file) => self.exports[file],
-			Entry::Folder(_) => None,
-		}
+	}
+
+	pub fn is_member(&self, name: Name) -> bool {
+		self.owners
+			.get(&name)
+			.is_some_and(|&owner| self.scopes[owner].bounds.is_some())
+	}
+
+	pub fn can_write(&self, name: Name) -> bool {
+		!self.is_member(name) || self.scopes[self.owners[&name]].file == self.file()
+	}
+
+	fn child(&mut self, bounds: Option<SourceSpan>) -> usize {
+		let scope = self.scopes.len();
+		self.scopes.push(Scope {
+			file: self.file(),
+			parent: Some(self.current),
+			bounds,
+			..Scope::default()
+		});
+		scope
 	}
 
 	fn bind(&mut self, text: &'tree str, declaration: Name) {
@@ -105,7 +168,7 @@ impl<'tree> Modules<'tree> {
 		self.scopes[self.current]
 			.names
 			.entry(text)
-			.or_insert(declaration);
+			.or_insert(Symbol::Declaration(declaration));
 	}
 }
 
@@ -140,13 +203,14 @@ impl<'tree> Checker<'tree> {
 				self.error(codes::EXPORT_COUNT, "This module needs one export. Write `export = value`, `export function = …` or `export type = …`", self.span(root));
 			}
 		}
+		self.resolve_aliases();
 		self.modules.current = entry;
 	}
 
 	fn declare_scope(&mut self, statements: &'tree [usize], module: bool) {
 		for &index in statements {
 			if let Some(name) = syntax::export(self.tree, index) {
-				let file = self.modules.current;
+				let file = self.modules.file();
 				if self.modules.exports[file].is_some() {
 					self.error(
 						codes::EXPORT_COUNT,
@@ -157,7 +221,34 @@ impl<'tree> Checker<'tree> {
 				}
 				self.modules.exports[file] = Some(name);
 			}
+			if let Some((name, members)) = syntax::namespace(self.tree, index) {
+				let text = self.text(name);
+				let parent = self.modules.current;
+				if self.modules.scopes[parent].names.contains_key(text) {
+					self.error(
+						codes::DECLARED_TWICE,
+						format!("Namespace `{text}` is already declared"),
+						name.span(),
+					);
+				}
+				self.modules.bind(text, name);
+				let span = self.span(index);
+				let child = self.modules.child(Some(span));
+				self.modules.namespaces.insert(name, child);
+				self.modules.current = child;
+				self.nested(span, 1, |checker| {
+					checker.declare_scope(members, true);
+					Some(())
+				});
+				self.modules.current = parent;
+				continue;
+			}
+			if syntax::alias(self.tree, index).is_some() {
+				self.modules.aliases.push((self.modules.current, index));
+				continue;
+			}
 			let name = match syntax::view(self.tree, index) {
+				View::Test { .. } if self.modules.is_test() => continue,
 				View::Function { name, .. }
 				| View::TypeDeclaration { name, .. }
 				| View::Declaration { name, .. }
@@ -193,11 +284,30 @@ impl<'tree> Checker<'tree> {
 
 	/// Re-evaluate a field default among the declarations where it was written.
 	pub fn in_source<T>(&mut self, index: usize, f: impl FnOnce(&mut Self) -> T) -> T {
-		let file = self.tree.source_map.file_index(self.span(index).start);
-		let saved = std::mem::replace(&mut self.modules.current, file);
+		let span = self.span(index);
+		let file = self.tree.source_map.file_index(span.start);
+		let scope = self
+			.modules
+			.scopes
+			.iter()
+			.rposition(|scope| {
+				scope
+					.bounds
+					.is_some_and(|bounds| bounds.start <= span.start && span.end <= bounds.end)
+			})
+			.unwrap_or(file);
+		let saved = std::mem::replace(&mut self.modules.current, scope);
 		let result = f(self);
 		self.modules.current = saved;
 		result
+	}
+
+	pub fn in_namespace<T>(&mut self, name: Name, check: impl FnOnce(&mut Self) -> T) -> Option<T> {
+		let scope = *self.modules.namespaces.get(&name)?;
+		let saved = std::mem::replace(&mut self.modules.current, scope);
+		let result = check(self);
+		self.modules.current = saved;
+		Some(result)
 	}
 
 	/// A dependency may need its own signature or body checked immediately.

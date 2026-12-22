@@ -15,6 +15,7 @@ use crate::facts::{Bound, Condition, Facts, Side};
 use crate::field_facts::FieldChange;
 use crate::intervals::Interval;
 use crate::iteration::{Counter, Source};
+use crate::modules::Reference;
 use crate::scopes::{Body, BreakValue, Cover, Jumps, LocalKind, Rehearsal, ReturnRule, gather};
 use crate::syntax::{self, View, later};
 use crate::values::{BlockValue, ConditionOf, Effects, Value, Wants, Way};
@@ -33,7 +34,9 @@ pub fn top_level<'tree>(
 		.iter()
 		.copied()
 		.filter(|&statement| {
-			!checker.bind_module(&mut body, statement)
+			syntax::namespace(checker.tree, statement).is_none()
+				&& !checker.is_alias(statement)
+				&& !checker.bind_module(&mut body, statement)
 				&& !matches!(
 					syntax::view(checker.tree, statement),
 					View::Function { .. } | View::TypeDeclaration { .. }
@@ -202,6 +205,16 @@ pub(crate) fn statements_of<'tree>(
 	statements: &[usize],
 	wants: Wants,
 ) -> Option<BlockValue> {
+	checker.with_aliases(body, statements, |checker, body| {
+		check_statements(checker, body, statements, wants)
+	})
+}
+fn check_statements<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	statements: &[usize],
+	wants: Wants,
+) -> Option<BlockValue> {
 	let tail = match statements.split_last() {
 		Some((&last, leading))
 			if wants != Wants::Discard && !syntax::is_statement(checker.tree, last) =>
@@ -217,6 +230,9 @@ pub(crate) fn statements_of<'tree>(
 	let mut is_valid = true;
 	let mut warned = false;
 	for &index in leading {
+		if checker.is_alias(index) {
+			continue;
+		}
 		warn_never_runs(checker, index, &result, &mut warned);
 		is_valid &= run(checker, body, index, &mut result);
 	}
@@ -1227,7 +1243,7 @@ fn assigned_place<'tree>(
 	let is_update = operator == Some(CompoundOperator::Update);
 	let span = checker.span(target);
 	let root = syntax::place_root(checker.tree, target);
-	let is_field = is_update || root != syntax::ungrouped(checker.tree, target);
+	let mut is_field = is_update || root != syntax::ungrouped(checker.tree, target);
 	let name = match syntax::view(checker.tree, root) {
 		View::Name(name) => checker.text(name),
 		View::Invalid => return None,
@@ -1252,9 +1268,39 @@ fn assigned_place<'tree>(
 			return None;
 		}
 	};
+	let mut global = checker.global_named(body, name);
+	if body.lookup(name).is_none() {
+		let mut path = target;
+		while path != root {
+			match syntax::view(checker.tree, path) {
+				View::Index { target, .. } => path = target,
+				View::Access(operands) => {
+					if let Some((Reference::Value(declaration), len)) =
+						checker.qualified(Some(body), operands)?
+					{
+						global = Some(declaration);
+						is_field = is_update || path != target || len < operands.len();
+						break;
+					}
+					path = operands[0];
+				}
+				_ => break,
+			}
+		}
+		if let Some(declaration) = global
+			&& !checker.modules.can_write(declaration)
+		{
+			checker.error(
+				codes::PRIVATE_WRITE,
+				"Only the declaring file can change a namespace member",
+				span,
+			);
+			return None;
+		}
+	}
 	let Some(local) = body
 		.lookup(name)
-		.or_else(|| checker.module_local(body, checker.global_named(body, name)?))
+		.or_else(|| checker.module_local(body, global?))
 	else {
 		if checker.function_named(name).is_some() {
 			checker.error(

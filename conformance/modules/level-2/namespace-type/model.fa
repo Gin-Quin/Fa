@@ -1,0 +1,8 @@
+export namespace = {
+	type Point = {
+		x: Integer
+		function get = (self) => self.x
+	}
+	type Mode = Enum { Fast, Slow }
+	type Reply = Union { Stop, Echo = String }
+}

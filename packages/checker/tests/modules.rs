@@ -123,3 +123,60 @@ fn an_unhandled_entry_error_is_propagated_to_the_runner() {
 		[Statement::Expression(_)]
 	));
 }
+
+#[test]
+fn the_application_can_reach_only_public_library_members() {
+	let path = "application/main.fa";
+	let checked = package(
+		&[
+			(
+				"library/utils/format.fa",
+				"export function = (n: Integer) => \"{n}\"",
+			),
+			(
+				"library/numbers.fa",
+				"export namespace = { let answer = 42 }",
+			),
+			(
+				path,
+				"use { format } = library.utils\nuse Numbers = library.numbers\nexport function = () => console.log(format(Numbers.answer))",
+			),
+		],
+		path,
+	);
+	assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+	assert_eq!(checked.program.unwrap().entry.modules.len(), 1);
+}
+
+#[test]
+fn test_groups_can_have_private_helpers_and_both_see_the_same_outer_declaration() {
+	let path = "library/suite.test.fa";
+	let checked = package(
+		&[(
+			path,
+			r#"
+	let value = 2
+	namespace one = {
+		function helper = () => value + 1
+		test "sum" { assert helper() == 3 }
+	}
+	namespace two = {
+		let amount = 5
+		function helper = () => value + amount
+		test "sum" { assert helper() == 7 }
+	}
+"#,
+		)],
+		path,
+	);
+	assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+	let tests = checked.program.unwrap().tests;
+	assert_eq!(
+		(&tests[0].name, tests[0].body.modules.len()),
+		(&"one.sum".to_string(), 1)
+	);
+	assert_eq!(
+		(&tests[1].name, tests[1].body.modules.len()),
+		(&"two.sum".to_string(), 2)
+	);
+}

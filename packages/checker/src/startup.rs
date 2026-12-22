@@ -131,7 +131,7 @@ impl<'tree> Checker<'tree> {
 			return Some(local);
 		}
 		let local = body.temporary(name.span(), init.ty)?;
-		if body.return_rule == ReturnRule::TopLevel {
+		if body.return_rule == ReturnRule::TopLevel && self.modules.can_write(name) {
 			body.locals[local.0 as usize].kind = self.globals.values[&name].kind;
 		}
 		self.connect(body, local, init);

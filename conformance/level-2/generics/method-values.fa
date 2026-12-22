@@ -1,0 +1,21 @@
+namespace tools = {
+	type Holder<Item> = {
+		item: Item
+		function current = (self): Item => self.item
+		function other = <Result>(self, result: Result): Result => result
+		function make = (item: Item): Self => Self { item }
+	}
+	type Label = Holder<String>
+}
+use Wrapped = tools.Holder
+type Score = Wrapped<Integer>
+let item = Wrapped<Integer> { item = 9 }
+let qualified = tools.Holder<Integer>.current
+let aliased = Wrapped<Integer>.current
+let specialized = Score.current
+let choose: (Score, String) => String = Score.other
+let label = tools.Label.make
+console.log(qualified(item), aliased(item), specialized(item), choose(item, "ok"))
+-- prints: 9 9 9 ok
+console.log([item].map(Score.current), [label("accepted")].map(tools.Label.current))
+-- prints: [9] ["accepted"]

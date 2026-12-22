@@ -92,6 +92,7 @@ impl<'tree> Checker<'tree> {
 				owner
 			}
 		};
+		let owner = self.method_declaration(owner, self.span(target))?;
 		self.owned_template(owner, name)
 	}
 }

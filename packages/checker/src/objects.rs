@@ -177,6 +177,24 @@ impl<'tree> Checker<'tree> {
 			.position(|declared| declared.name == declaration)
 	}
 
+	/// A type alias introduces a name for the original methods. Look up their
+	/// templates on the declaration that defines them, even before the first call.
+	pub(crate) fn method_declaration(
+		&mut self,
+		position: usize,
+		span: SourceSpan,
+	) -> Option<usize> {
+		let declared = &self.declared_types[position];
+		if matches!(
+			syntax::view(self.tree, declared.value),
+			View::Object(_) | View::Enumeration(_) | View::NamedUnion { .. }
+		) {
+			return Some(position);
+		}
+		let ty = self.resolved(position, span)?;
+		self.method_owner_for(ty)
+	}
+
 	/// All declarations have been registered before signatures and bodies are checked.
 	pub fn declared_errors_at(&self, position: usize) -> bool {
 		matches!(

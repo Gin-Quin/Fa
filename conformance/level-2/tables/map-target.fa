@@ -1,0 +1,31 @@
+type Person = { age: Integer }
+function next = (): Integer => {
+	console.log("right")
+	1
+}
+function nameOf = (name: String): String => {
+	console.log(name)
+	name
+}
+function birthday = (name: String): Integer throws KeyNotFound => {
+	mutable people: Map<String, Person> = [("ana", { age = 12 })]
+	people["ana"].age = 13
+	try people[nameOf(name)].age += next()
+	(try people[name]).age
+}
+console.log(birthday("ana") catch _ => -1)
+-- prints: ana
+-- prints: right
+-- prints: 14
+console.log(birthday("missing") catch _ => -1)
+-- prints: missing
+-- prints: -1
+mutable groups: Array<Map<String, Person>> = [[("a", { age = 3 })]]
+function position = (): Integer => {
+	console.log("position")
+	0
+}
+try groups[position()][nameOf("a")].age = 8
+-- prints: position
+-- prints: a
+console.log(groups[0].get("a")?.age) -- prints: 8

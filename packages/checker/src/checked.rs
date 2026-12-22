@@ -1199,6 +1199,12 @@ impl Range {
 	}
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexInput {
+	Length(LocalId),
+	Map(LocalId),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Expression {
 	pub kind: ExpressionKind,
@@ -1364,8 +1370,8 @@ pub enum ExpressionKind {
 	/// An item whose index is proven in bounds.
 	Index {
 		array: Box<Expression>,
-		/// When needed, bind the length of the evaluated array before evaluating the index.
-		length: Option<LocalId>,
+		/// Bind the length for array bounds, or the evaluated map for a key lookup.
+		input: Option<IndexInput>,
 		index: Box<Expression>,
 	},
 	/// A field, tuple item or member data (position zero).

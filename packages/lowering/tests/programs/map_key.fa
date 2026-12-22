@@ -1,0 +1,7 @@
+function lookup = (scores: Map<String, Integer>, name: String): Integer throws KeyNotFound => try scores[name]
+mutable scores: Map<String, Integer> = [("a", 1)]
+scores["b"] = 2
+if scores.includes("b") {
+	console.log(scores["b"])
+}
+console.log(lookup(scores, "c") catch _ => -1)

@@ -69,7 +69,7 @@ impl<'tree> Checker<'tree> {
 		let test = match values.value_type() {
 			Type::Table(id) => {
 				let key = self.typed(body, item, Wants::Type(self.types.table_key(id)), false)?;
-				self.table_membership(values, key, true, span)
+				self.table_membership(body, values, key, true, span)
 			}
 			Type::Array(id) if !id.is_bytes() => {
 				self.array_membership(body, item, values, id, span)

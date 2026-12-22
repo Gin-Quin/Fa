@@ -695,21 +695,25 @@ impl<'tree> Checker<'tree> {
 			}
 			ExpressionKind::Index {
 				array,
-				length,
+				input,
 				index,
 			} => {
 				let mut path = self.place_path(body, array, declarations, writing)?;
 				// Every earlier index is stable now. Check this step before the next
 				// index or the value of the assignment has a chance to run.
-				if let Some(local) = length.take() {
-					declarations.push(Statement::Declare {
-						local,
-						value: Expression {
-							kind: ExpressionKind::Length(array.clone()),
-							value_type: Type::Integer(self.integer()),
-							span: array.span,
-						},
-					});
+				if let Some(input) = input.take() {
+					let (local, value) = match input {
+						crate::checked::IndexInput::Length(local) => (
+							local,
+							Expression {
+								kind: ExpressionKind::Length(array.clone()),
+								value_type: Type::Integer(self.integer()),
+								span: array.span,
+							},
+						),
+						crate::checked::IndexInput::Map(local) => (local, (**array).clone()),
+					};
+					declarations.push(Statement::Declare { local, value });
 				}
 				// The read of a compound assignment and every write of an update share this index.
 				let stable = match index.kind {

@@ -1,0 +1,16 @@
+function check = (name: String) => {
+	mutable scores: Map<String, Integer> = [("a", 1)]
+	console.log(scores[name]) -- error: E-ERR-3
+	console.log(scores["a"])
+	if scores.includes(name) {
+		console.log(scores[name])
+		scores.delete(name)
+		console.log(scores[name]) -- error: E-ERR-3
+	}
+	console.log(scores["a"]) -- error: E-ERR-3
+	scores[name] += 1 -- error: E-ERR-3
+	mutable changed = name
+	if scores.includes(changed) {
+		console.log(scores[changed]) -- error: E-ERR-3
+	}
+}

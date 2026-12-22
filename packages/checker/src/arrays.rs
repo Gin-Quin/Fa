@@ -52,7 +52,7 @@ impl<'tree> Checker<'tree> {
 		if let Wants::Type(Type::Table(id)) = self.wanted(wants, crate::checked::Kind::Tuple) {
 			let array = self.types.array(self.types.table_item(id));
 			let literal = self.array_literal(body, items, span, Wants::Type(array))?;
-			return self.table_literal(literal, id);
+			return self.table_literal(body, literal, id);
 		}
 		let target = match wants.value() {
 			Wants::Type(expected) | Wants::ArraySource(expected) => self.types.array_id(expected),
@@ -211,7 +211,7 @@ impl Value {
 		let effects = array.effects.then(index.effects);
 		let kind = ExpressionKind::Index {
 			array: Box::new(array.expression),
-			length,
+			input: length.map(crate::checked::IndexInput::Length),
 			index: Box::new(index.expression),
 		};
 		Value::new(kind, item, span).with(None, effects)

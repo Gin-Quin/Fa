@@ -23,3 +23,12 @@ mutable points: GrowingSet<Tuple<Integer, Integer>> = [(1, 2)]
 for (x, y) in points {
 	x = y -- error: E-DECL-3
 }
+for (key, value) in scores {
+	scores[key] = value -- error: E-LOOP-4
+	scores.delete("a") -- error: E-LOOP-4
+	scores.clear() -- error: E-LOOP-4
+}
+for item in items {
+	items.add(5) -- error: E-LOOP-4
+	items.delete(0) -- error: E-LOOP-4
+}

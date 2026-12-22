@@ -312,7 +312,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let bindings = if let Some(pattern) = source.pattern {
 			let read = ExpressionKind::Index {
-				length: None,
+				input: None,
 				array: Box::new(collection.expression),
 				index: Box::new(index),
 			};

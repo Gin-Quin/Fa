@@ -5,7 +5,17 @@ use fa_parser::SourceSpan;
 use crate::check::Checker;
 use crate::checked::{Expression, ExpressionKind, ObjectPart, TableId, TableKind, Type};
 use crate::codes;
-use crate::values::Value;
+use crate::facts::{Condition, Origin, Side};
+use crate::intervals::Interval;
+use crate::scopes::{Body, LocalKind};
+use crate::values::{Value, Wants};
+
+#[derive(Clone)]
+pub struct MapTest {
+	pub source: Origin,
+	pub guard: Option<Side>,
+	key: Expression,
+}
 
 impl TableKind {
 	pub fn named(name: &str) -> Option<Self> {
@@ -45,7 +55,12 @@ impl Checker<'_> {
 		Some(self.types.table(item, kind))
 	}
 
-	pub fn table_literal(&mut self, mut value: Value, id: TableId) -> Option<Value> {
+	pub fn table_literal(
+		&mut self,
+		body: &mut Body,
+		mut value: Value,
+		id: TableId,
+	) -> Option<Value> {
 		if !value.effects.completes {
 			return Some(value);
 		}
@@ -65,6 +80,17 @@ impl Checker<'_> {
 				}
 				keys.push(key);
 			}
+			let side = body.facts.new_value(Interval::of_type(Type::Table(id))?);
+			value.origin = side.origin;
+			for key in keys {
+				if same_literal(key, key) {
+					body.map_tests.push(MapTest {
+						source: side.origin?,
+						guard: None,
+						key: key.clone(),
+					});
+				}
+			}
 		}
 		value.expression.value_type = Type::Table(id);
 		// Different expressions can evaluate to the same key.
@@ -74,6 +100,7 @@ impl Checker<'_> {
 
 	pub fn table_membership(
 		&mut self,
+		body: &mut Body,
 		table: Value,
 		key: Value,
 		key_first: bool,
@@ -82,8 +109,25 @@ impl Checker<'_> {
 		if !key.effects.completes {
 			return Some(key.after(table).at(span));
 		}
+		let guard = if let Type::Table(id) = table.value_type()
+			&& id.is_map()
+			&& let Some(source) = table.origin
+			&& stable_key(body, &key.expression)
+		{
+			let guard = body.facts.new_value(Interval::of_type(Type::Boolean)?);
+			body.map_tests.push(MapTest {
+				source,
+				guard: Some(guard),
+				key: key.expression.clone(),
+			});
+			Some(Condition::holds(guard))
+		} else {
+			None
+		};
 		let index = self.key_index(table, key, key_first, span);
-		self.key_found(index, span)
+		let mut found = self.key_found(index, span)?;
+		found.condition = guard;
+		Some(found)
 	}
 
 	pub(crate) fn key_index(
@@ -134,5 +178,90 @@ fn same_literal(left: &Expression, right: &Expression) -> bool {
 			second.iter().any(|field| matches!(field, ObjectPart::Value(position, b) if position == index && same_literal(a, b)))
 		}),
 		_ => false,
+	}
+}
+
+fn stable_key(body: &Body, key: &Expression) -> bool {
+	match key.kind {
+		ExpressionKind::Local(local) => body
+			.local(local)
+			.is_some_and(|state| state.kind != LocalKind::Mutable && state.item_of.is_none()),
+		_ => same_literal(key, key),
+	}
+}
+
+impl Body<'_> {
+	fn has_key(&self, map: &Value, key: &Value) -> bool {
+		self.map_tests.iter().rev().any(|test| {
+			Some(test.source) == map.origin
+				&& test.guard.is_none_or(|guard| self.facts.resolve(guard).interval.minimum == 1)
+				&& (same_literal(&test.key, &key.expression)
+					|| matches!((&test.key.kind, &key.expression.kind), (ExpressionKind::Local(first), ExpressionKind::Local(second)) if first == second))
+		})
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	/// The index belongs to the evaluated table. Keep the original place for
+	/// writes through a value, while the key lookup reads the saved receiver.
+	pub fn map_item(
+		&mut self,
+		body: &mut Body<'tree>,
+		map: Value,
+		id: TableId,
+		index: usize,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let (key_type, value_type) = self.types.map_pair(id)?;
+		let key = self.value(body, index, Wants::Type(key_type))?;
+		if !key.effects.completes {
+			return Some(key.after(map).at(span));
+		}
+		let source = body.temporary(map.span(), Type::Table(id))?;
+		let saved = Value::new(ExpressionKind::Local(source), Type::Table(id), map.span());
+		let position = if body.has_key(&map, &key) {
+			self.key_index(saved, key, false, span)
+		} else {
+			self.checked_key(body, saved, key, span)?
+		};
+		let kind = ExpressionKind::Index {
+			array: Box::new(map.expression),
+			input: Some(crate::checked::IndexInput::Map(source)),
+			index: Box::new(position.expression),
+		};
+		let item = Value::new(kind, self.types.table_item(id), span)
+			.with(None, map.effects.then(position.effects));
+		Some(item.field(1, value_type))
+	}
+
+	fn checked_key(
+		&mut self,
+		body: &mut Body<'tree>,
+		map: Value,
+		key: Value,
+		span: SourceSpan,
+	) -> Option<Value> {
+		self.held(body, key, span, |checker, body, local| {
+			let key = checker.local_value(body, local, span)?;
+			let position = checker.key_index(map, key.clone(), false, span);
+			checker.held(body, position, span, |checker, body, local| {
+				let position = checker.local_value(body, local, span)?;
+				let present = checker.key_found(position.clone(), span)?;
+				let text =
+					ExpressionKind::Template(vec![crate::checked::TemplatePart::Expression(
+						key.expression,
+					)]);
+				let field = Value::new(text, Type::String, span);
+				let failure =
+					checker.operation_failure(body, "[]", "KeyNotFound", vec![field], span)?;
+				Some(Value::choice(
+					present,
+					position,
+					failure,
+					Type::Integer(checker.integer()),
+					span,
+				))
+			})
+		})
 	}
 }

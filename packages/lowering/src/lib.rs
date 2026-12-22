@@ -1325,11 +1325,11 @@ impl Builder<'_> {
 			}
 			ExpressionKind::Index {
 				array,
-				length,
+				input,
 				index,
 			} => {
 				let mut place = if held {
-					debug_assert!(length.is_none());
+					debug_assert!(input.is_none());
 					self.project(array, true)
 				} else {
 					let Operand::Place(place) = self.before(array, [index.as_ref()]) else {
@@ -1337,13 +1337,16 @@ impl Builder<'_> {
 					};
 					place
 				};
-				if let Some(local) = length {
-					let destination = self.named(*local);
-					self.write(
-						destination,
-						self.source[local.0 as usize].value_type,
-						unary(UnaryOperator::Length, Operand::Place(place.clone())),
-					);
+				if let Some(input) = input {
+					let source = Operand::Place(place.clone());
+					let (local, value) = match input {
+						checked::IndexInput::Length(local) => {
+							(*local, unary(UnaryOperator::Length, source))
+						}
+						checked::IndexInput::Map(local) => (*local, Value::Use(source)),
+					};
+					let destination = self.named(local);
+					self.write(destination, self.source[local.0 as usize].value_type, value);
 				}
 				self.index(&mut place, array.value_type, index);
 				place

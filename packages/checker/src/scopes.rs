@@ -143,6 +143,7 @@ pub struct Body<'tree> {
 	pub observations: Vec<Observation>,
 	/// Tests follow the observed value through the temporary of a match.
 	pub literal_tests: Vec<LiteralTest>,
+	pub map_tests: Vec<crate::tables::MapTest>,
 	pub integer_payloads: HashMap<(Origin, Interval), Side>,
 	pub offsets: OffsetRule,
 	pub return_rule: ReturnRule,
@@ -185,6 +186,7 @@ impl<'tree> Body<'tree> {
 			facts: Facts::new(),
 			observations: Vec::new(),
 			literal_tests: Vec::new(),
+			map_tests: Vec::new(),
 			integer_payloads: HashMap::new(),
 			offsets: OffsetRule::Checked,
 			return_rule,
@@ -309,6 +311,11 @@ impl<'tree> Body<'tree> {
 			}
 			for (&(source, _), &payload) in &self.integer_payloads {
 				ways.include_payload(source, payload);
+			}
+			for test in &self.map_tests {
+				if let Some(guard) = test.guard {
+					ways.include_payload(test.source, guard);
+				}
 			}
 			for test in &self.literal_tests {
 				ways.include_payload(test.source, test.position);

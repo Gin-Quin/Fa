@@ -266,7 +266,13 @@ impl<'tree> Checker<'tree> {
 							arguments[0],
 							crate::values::Wants::Type(self.types.table_key(id)),
 						)?;
-						return self.table_membership(value.as_ref().clone(), key, false, span);
+						return self.table_membership(
+							body,
+							value.as_ref().clone(),
+							key,
+							false,
+							span,
+						);
 					}
 					(Type::Array(id), "get") => {
 						return self.array_get(body, value.as_ref().clone(), id, arguments, span);

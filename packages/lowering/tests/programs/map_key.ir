@@ -1,0 +1,38 @@
+file "map_key.fa"
+entry %entry
+
+function lookup(scores: Map<String, Int53>, name: String): Int53 throws .KeyNotFound({ key: String }) {
+	local %0: Map<String, Int53> = scores
+	local %1: Int53 = key_index(%0, name)
+	local %2: Boolean = greater_or_equal(%1, 0)
+	local %3: Int53
+	if %2 {
+		%3 = %1
+	} else {
+		local %4: { key: String } = record(name)
+		local %5: .KeyNotFound({ key: String }) = tag(.KeyNotFound, %4)
+		throw %5
+	}
+	return scores[%3][1]
+}
+
+function %entry(): Void {
+	local %0: (String, Int53) = record("a", 1)
+	local scores: Map<String, Int53> = array(%0)
+	local %1: (String, Int53) = record("b", 2)
+	local %2: Boolean = call table.put(scores, %1)
+	local %3: Int53 = key_index(scores, "b")
+	local %4: Boolean = greater_or_equal(%3, 0)
+	if %4 {
+		local %5: Map<String, Int53> = scores
+		local %6: Int53 = key_index(%5, "b")
+		call console.log(scores[%6][1])
+	}
+	local %7: Int53
+	do {
+		%7 = call lookup(scores, "c")
+	} catch _: .KeyNotFound({ key: String }) {
+		%7 = -1
+	}
+	call console.log(%7)
+}

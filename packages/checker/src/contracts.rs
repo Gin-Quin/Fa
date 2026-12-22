@@ -153,6 +153,37 @@ impl<'tree> Checker<'tree> {
 }
 
 impl Clause {
+	pub(crate) fn mentions(&self, parameter: usize) -> bool {
+		let mut pending = vec![&self.condition];
+		while let Some(condition) = pending.pop() {
+			match condition {
+				Condition::Bound(bound) => {
+					if [bound.left, bound.right].iter().any(|side| {
+						side.origin
+							.is_some_and(|origin| origin.parameter().0 == parameter)
+					}) {
+						return true;
+					}
+				}
+				Condition::Not(inner) => pending.push(inner),
+				Condition::And(left, right)
+				| Condition::Or(left, right)
+				| Condition::Covers(left, right) => {
+					pending.push(left);
+					pending.push(right);
+				}
+			}
+		}
+		false
+	}
+
+	pub(crate) fn substitute(&self, arguments: &[Side]) -> Self {
+		Self {
+			condition: self.condition.substitute(arguments),
+			span: self.span,
+		}
+	}
+
 	/// Why the facts do not prove the clause, with `arguments` in place of the values of the
 	/// signature, or `None` when they never reach its false outcome.
 	pub fn failure<'a>(

@@ -1,0 +1,41 @@
+function increment = (x: Integer): Integer => x + 1
+function double = (x: Integer): Integer => x * 2
+function square = (x: Integer): Integer => x * x
+function first = increment then double
+function pipeline = first then square
+function lastTwo = pipeline[1..]
+function start = pipeline[..=1]
+function middle = pipeline[1]
+console.log(first(3), pipeline(3), lastTwo(3), start(3), middle(3))
+-- prints: 8 64 36 8 6
+function add = (a: Integer, b: Integer = a) => a + b
+function addAndDouble = add then double
+console.log(addAndDouble(3), addAndDouble(b = 2, a = 1))
+-- prints: 12 6
+function big = (x: Integer) => x + 100
+function label = (prefix: String) => (n: Integer) => "{prefix}{n}"
+mutable step = increment
+mutable prefix = "a:"
+let saved = double then step then label(prefix)
+step = big
+prefix = "b:"
+console.log(saved(1))
+-- prints: a:3
+type Bad = Errors { Failed }
+function checked = (n: Integer): Integer throws Bad => {
+	if n < 0 { throw Bad.Failed }
+	n
+}
+function checkedDouble = checked then double
+console.log(checkedDouble(-1) catch _ => 0, checkedDouble(4) catch _ => 0)
+-- prints: 0 8
+function positive = (n: Integer): Integer where n > 0 ensures result > 0 => n
+function twicePositive = positive then positive
+console.log(positive(twicePositive(7)))
+-- prints: 7
+type Step = (n: Integer) => Integer
+function typed: Step = increment then double
+function bounded = (n: Integer<min = 1>) => n
+function narrower = positive then bounded
+console.log(typed(4), narrower(5))
+-- prints: 10 5

@@ -133,6 +133,7 @@ pub enum View<'tree> {
 	},
 	/// `a ?? b ?? c`, folded from the left.
 	Fallback(&'tree [usize]),
+	Compose(&'tree [usize]),
 	Call {
 		callee: usize,
 		arguments: &'tree [usize],
@@ -477,6 +478,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			operands,
 		},
 		Node::Fallback { operands } if operands.len() >= 2 => View::Fallback(operands),
+		Node::Compose { operands } => View::Compose(operands),
 		Node::FunctionCall {
 			function,
 			parameters,
@@ -1266,7 +1268,6 @@ fn later_construct(tree: &TypedSyntaxTree, node: &Node) -> Option<Later> {
 			later(CONTRACT_CLAUSE, 2)
 		}
 		Node::ArrowFunction { .. } => later("a lambda", 2),
-		Node::Compose { .. } => later("`then`", 2),
 		Node::PartialApplication { .. } => later("`with`", 2),
 		Node::Spread { .. } => later("a spread `...`", 2),
 		Node::ObjectPattern { .. }

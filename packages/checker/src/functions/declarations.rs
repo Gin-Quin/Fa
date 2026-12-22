@@ -3,13 +3,19 @@
 
 use fa_parser::SourceSpan;
 
-use super::{ResultState, Signature};
+use super::{DefaultArgument, ResultState, Signature};
 use crate::check::{Checker, checked_body};
-use crate::checked::{ExpressionKind, Function, LocalId, Type};
+use crate::checked::{ExpressionKind, Function, FunctionId, LocalId, Type};
 use crate::codes;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax::{self, View, later};
 use crate::values::{Value, Wants};
+
+pub(super) struct Forward {
+	pub ty: Type,
+	pub value: Option<Value>,
+	pub steps: Vec<FunctionId>,
+}
 
 impl<'tree> Checker<'tree> {
 	pub(super) fn expression_signature(
@@ -20,23 +26,69 @@ impl<'tree> Checker<'tree> {
 		let span = self.span(expression);
 		let mut scope = Body::new(ReturnRule::FieldDefault);
 		let mut inherited = None;
-		let ty = if let Some(written) = annotation {
-			self.written_type(written, false)?
-		} else if matches!(
-			syntax::view(self.tree, expression),
-			View::Name(_) | View::Access(_)
-		) {
-			let value = self.value(&mut scope, expression, Wants::Value)?;
-			if let ExpressionKind::Closure(source, _) = &value.expression.kind
-				&& let Some(entry) = self.functions.get(source.0 as usize)
+		let mut steps = Vec::new();
+		let mut ready = None;
+		let written = match annotation {
+			Some(index) => Some(self.written_type(index, false)?),
+			None => None,
+		};
+		let ty = if let Some(ty) = written
+			&& syntax::lambda(self.tree, expression)
+		{
+			ty
+		} else {
+			let (value, chain) = match syntax::view(self.tree, expression) {
+				View::Compose(operands) => self.composition(&mut scope, operands, span)?,
+				View::Index { target, index } => {
+					let owner = self.value(&mut scope, target, Wants::Value)?;
+					self.composition_slice(owner, index, span)?
+				}
+				View::Name(_) | View::Access(_) => {
+					let value = self.value(&mut scope, expression, Wants::Value)?;
+					let chain = self.known_steps(&value);
+					(value, chain)
+				}
+				_ => {
+					self.later(later("a computed function declaration", 2), span);
+					return None;
+				}
+			};
+			if chain.is_empty() && matches!(value.value_type(), Type::Function(_)) {
+				self.error(
+					codes::DYNAMIC_FUNCTION,
+					"This function is known only at runtime. Store it with `let`",
+					span,
+				);
+				return None;
+			}
+			if let Some(first) = chain.first()
+				&& let Some(entry) = self.functions.get(first.0 as usize)
 				&& let Some(signature) = &entry.signature
 			{
+				if chain.len() > 1
+					&& signature
+						.defaults
+						.iter()
+						.any(|d| matches!(d, Some(DefaultArgument::Entry(_))))
+				{
+					self.later(
+						later("a composition with a default using a parameter pattern", 2),
+						span,
+					);
+					return None;
+				}
 				inherited = Some(signature.defaults.clone());
 			}
-			value.value_type()
-		} else {
-			self.later(later("a computed function declaration", 2), span);
-			return None;
+			let value = if let Some(ty) = written {
+				inherited = None;
+				self.typed(&mut scope, value, Wants::Type(ty), false)?
+			} else {
+				steps = chain;
+				value
+			};
+			let ty = value.value_type();
+			ready = Some(value);
+			ty
 		};
 		let Type::Function(id) = ty else {
 			self.error(
@@ -66,7 +118,11 @@ impl<'tree> Checker<'tree> {
 				errors: None,
 				parameter_nodes: &[],
 				body: expression,
-				forward: Some(ty),
+				forward: Some(Box::new(Forward {
+					ty,
+					value: ready,
+					steps,
+				})),
 			},
 			ResultState::Known(interface.result),
 		))
@@ -76,29 +132,18 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		function: usize,
 		ty: Type,
+		ready: Option<Value>,
 		expression: usize,
 		span: SourceSpan,
 	) -> Option<Function> {
-		if !syntax::lambda(self.tree, expression)
-			&& !matches!(
-				syntax::view(self.tree, expression),
-				View::Name(_) | View::Access(_)
-			) {
-			self.later(
-				later("a computed function declaration", 2),
-				self.span(expression),
-			);
-			return None;
-		}
-		let mut scope = Body::new(ReturnRule::FieldDefault);
-		let target = self.value(&mut scope, expression, Wants::Type(ty))?;
-		if !matches!(target.expression.kind, ExpressionKind::Closure(..)) {
-			self.later(
-				later("a computed function declaration", 2),
-				self.span(expression),
-			);
-			return None;
-		}
+		let target = if let Some(value) = ready {
+			value
+		} else {
+			// A typed lambda is checked after publishing its interface,
+			// so its body may call the declaration recursively.
+			let mut scope = Body::new(ReturnRule::FieldDefault);
+			self.value(&mut scope, expression, Wants::Type(ty))?
+		};
 		let Type::Function(id) = ty else { return None };
 		let interface = self.types.function(id);
 		let parameter_count = interface.parameters.len();

@@ -1,0 +1,10 @@
+function size = (text: String): Integer => text.length
+function invalid = size then size -- error: FN091
+function add = (a: Integer, b: Integer) => a + b
+function two = size then add -- error: FN090
+function inc = (n: Integer) => n + 1
+function twice = inc then inc
+function outside = twice[3] -- error: FN093
+function erased = (callback: (Integer) => Integer) => callback[1..](1) -- error: FN095
+function positive = (n: Integer): Integer where n > 0 => n
+function missing = inc then positive -- error: E-CONTRACT-1

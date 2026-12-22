@@ -216,7 +216,7 @@ impl<'tree> Checker<'tree> {
 		self.invoke(body, &signature, function, values, effects, span)
 	}
 
-	fn invoke(
+	pub(super) fn invoke(
 		&mut self,
 		body: &mut Body<'tree>,
 		signature: &FunctionType,

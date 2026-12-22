@@ -140,6 +140,9 @@ impl<'tree> Checker<'tree> {
 		}
 		let value = self.present(value, "[…]")?;
 		let id = match value.value_type() {
+			Type::Function(_) if !writing => {
+				return Some(self.composition_slice(value, index, span)?.0);
+			}
 			Type::Table(id) if id.is_map() => return self.map_item(body, value, id, index, span),
 			Type::Array(_) | Type::String => {
 				return self.sequence_item(body, value, index, span, writing);

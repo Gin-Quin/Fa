@@ -15,6 +15,7 @@ use crate::syntax::{self, Parameter, View, later};
 use crate::values::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
 
 mod arguments;
+mod composition;
 mod declarations;
 mod lambdas;
 mod methods;
@@ -58,7 +59,7 @@ impl<'tree> FunctionEntry<'tree> {
 struct Signature<'tree> {
 	parameter_nodes: &'tree [usize],
 	/// A declaration forwarding calls to a statically known function value.
-	forward: Option<Type>,
+	forward: Option<Box<declarations::Forward>>,
 	start: Body<'tree>,
 	defaults: Vec<Option<DefaultArgument>>,
 	contract: Contract,
@@ -508,8 +509,14 @@ impl<'tree> Checker<'tree> {
 		};
 		let (name, result, body_index) = (entry.name, entry.result, signature.body);
 		let span = entry.declaration.span();
-		if let Some(ty) = signature.forward {
-			let checked = self.forwarder(function, ty, body_index, span);
+		if let Some(forward) = &signature.forward {
+			let checked = self.forwarder(
+				function,
+				forward.ty,
+				forward.value.clone(),
+				body_index,
+				span,
+			);
 			self.functions[function].checked = checked;
 			return;
 		}

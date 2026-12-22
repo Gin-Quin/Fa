@@ -1038,7 +1038,7 @@ fn assign_value<'tree>(
 			);
 			return None;
 		}
-		checker.table_write(body, local, &path, map.value_type(), span)?;
+		checker.collection_write(body, local, &path, map.value_type(), span)?;
 		return Some(checker.map_put(map, key, value?, span).into_statement());
 	}
 	if value.as_ref().is_some_and(|value| !value.effects.completes) {

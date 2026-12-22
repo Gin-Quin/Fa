@@ -246,10 +246,8 @@ impl<'tree> Checker<'tree> {
 						return Some(self.bytes_to_array(value.as_ref().clone(), span));
 					}
 					(Type::Table(id), name)
-						if matches!(
-							name,
-							"reserve" | "delete" | "take" | "clear" | "deleteWhere"
-						) || (id.is_map() && matches!(name, "get" | "getOrInsert"))
+						if matches!(name, "reserve" | "delete" | "take" | "clear")
+							|| (id.is_map() && matches!(name, "get" | "getOrInsert"))
 							|| (!id.is_map() && name == "add") =>
 					{
 						return self.table_method(
@@ -292,6 +290,15 @@ impl<'tree> Checker<'tree> {
 							span,
 						);
 						return None;
+					}
+					(Type::Array(_) | Type::Table(_), "deleteWhere") => {
+						return self.delete_where(
+							body,
+							value.as_ref().clone(),
+							mark,
+							arguments,
+							span,
+						);
 					}
 					(Type::Array(_) | Type::Table(_), name)
 						if let Some(method) = Traversal::named(name) =>

@@ -1,6 +1,8 @@
 //! Collection methods with callbacks. The receiver and the function are
 //! evaluated once, before the initial accumulator and the first iteration.
 
+mod delete;
+
 use fa_parser::SourceSpan;
 
 use crate::array_methods::Change;

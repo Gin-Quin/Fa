@@ -1,0 +1,18 @@
+let fixed = [1]
+fixed.deleteWhere(() => true) -- error: EFF007
+let tags: Set<Integer> = []
+tags.deleteWhere(() => true) -- error: EFF007
+mutable values: GrowingSet<Integer> = []
+values.deleteWhere(() => true) -- error: CL040
+mutable names: GrowingMap<String, Integer> = []
+names.deleteWhere(() => true) -- error: CL040
+mutable items = [1]
+items.deleteWhere((n, i) => n == i) -- error: FN062
+for n in items {
+	items.deleteWhere((item) => item == n) -- error: E-LOOP-4
+}
+mutable scores: Map<String, Integer> = []
+for (name, score) in scores {
+	scores.deleteWhere((key, value) => key == name and value == score) -- error: E-LOOP-4
+}
+scores.deleteWhere(() => 1) -- error: E-TYPE-1

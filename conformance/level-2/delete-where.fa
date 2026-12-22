@@ -1,0 +1,29 @@
+mutable numbers = [2, 4, 5, 6, 8, 11]
+numbers.deleteWhere((n) => n %% 2 == 0)
+console.log(numbers) -- prints: [5, 11]
+numbers.deleteWhere(() => true)
+numbers.deleteWhere(() => false)
+console.log(numbers.length) -- prints: 0
+
+mutable groups: Array<Set<Integer>> = [[1, 2, 3], [4]]
+function index = (): Integer<min = 0, max = 1> => {
+	console.log("index")
+	0
+}
+groups[index()].deleteWhere((n) => n > 1) -- prints: index
+console.log(groups) -- prints: [[1], [4]]
+mutable scores: Map<String, Integer> = [("Amy", 4), ("Bo", 8), ("Jay", 9)]
+scores.deleteWhere((name, score) => name == "Amy" or score > 8)
+console.log(scores) -- prints: [("Bo", 8)]
+
+type Failure = Errors { Stop }
+function remove = (value: Integer): Boolean throws Failure => {
+	if value == 3 { throw Failure.Stop }
+	value == 1
+}
+mutable values = [1, 2, 3, 1]
+values.deleteWhere(remove) catch _ => {}
+console.log(values) -- prints: [2, 3, 1]
+mutable table: Map<Integer, String> = [(1, "a"), (2, "b"), (3, "c")]
+table.deleteWhere(remove) catch _ => {}
+console.log(table.size, table.includes(1), table.includes(3)) -- prints: 2 false true

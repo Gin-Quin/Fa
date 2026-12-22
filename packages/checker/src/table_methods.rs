@@ -14,11 +14,10 @@ use crate::field_facts::FieldChange;
 use crate::intervals::Interval;
 use crate::iteration::place_root;
 use crate::scopes::{Body, LocalKind};
-use crate::syntax::later;
 use crate::values::{Effects, Value, Wants};
 
 impl<'tree> Checker<'tree> {
-	pub(crate) fn table_write(
+	pub(crate) fn collection_write(
 		&mut self,
 		body: &mut Body,
 		root: LocalId,
@@ -42,7 +41,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Vec<(&'static str, Type)>> {
 		if matches!(id.kind, TableKind::GrowingMap | TableKind::GrowingSet)
-			&& matches!(name, "delete" | "take" | "deleteWhere" | "clear")
+			&& matches!(name, "delete" | "take" | "clear")
 		{
 			self.error(
 				codes::GROWING_CHANGE,
@@ -53,10 +52,6 @@ impl<'tree> Checker<'tree> {
 		}
 		let key = self.types.table_key(id);
 		Some(match name {
-			"deleteWhere" => {
-				self.later(later("a collection callback", 2), span);
-				return None;
-			}
 			"reserve" => {
 				let mut size = self.integer();
 				size.minimum = Integer::ZERO;
@@ -134,7 +129,7 @@ impl<'tree> Checker<'tree> {
 			if name == "reserve" {
 				self.check_write(body, root, &path, span)?;
 			} else {
-				self.table_write(body, root, &path, ty, span)?;
+				self.collection_write(body, root, &path, ty, span)?;
 			}
 			if name == "clear" {
 				prefix.push(Statement::Assign {

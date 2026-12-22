@@ -319,17 +319,9 @@ impl<'tree> Checker<'tree> {
 			calls.push((member, call));
 		}
 		let result = result?.value_type.unwrap_or(Type::Never);
-		let mut selected = None;
-		for (member, value) in calls.into_iter().rev() {
-			let value = self.record_store(body, value, result)?;
-			selected = Some(if let Some(other) = selected {
-				let test = self.alternative_test(body, local, member, span)?;
-				Value::choice(test, value, other, result, span)
-			} else {
-				value
-			});
-		}
-		let mut block = selected?.into_block();
+		let mut block = self
+			.select_alternative(body, local, calls, result, span)?
+			.into_block();
 		block.block.statements.splice(..0, supplied.statements);
 		block.effects = supplied.effects.then(block.effects);
 		Some(block.into_value(span))

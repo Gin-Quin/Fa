@@ -5,7 +5,7 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	ExpressionKind, Field, FieldChoice, Kind, ObjectId, SharedField, Type, Types, UnionId,
+	ExpressionKind, Field, FieldChoice, Kind, LocalId, ObjectId, SharedField, Type, Types, UnionId,
 	UnionSource,
 };
 use crate::codes;
@@ -312,25 +312,45 @@ impl<'tree> Checker<'tree> {
 
 		// Different field types require a store into the join on each path.
 		// Evaluate the receiver once, even when it came from a call.
-		let mut value = self.nested(span, field.choices.len(), |checker| {
-			checker.held(body, object, span, |checker, body, local| {
-				let mut result_value = None;
-				for choice in field.choices.iter().rev() {
+		let mut value = self.held(body, object, span, |checker, body, local| {
+			let choices = field
+				.choices
+				.iter()
+				.map(|choice| {
 					let subject = Value::new(ExpressionKind::Local(local), choice.member, span);
 					let data = checker.object_data(subject);
 					let value = checker.field_at(data, choice.object, choice.field, span);
-					let value = checker.record_store(body, value, result)?;
-					result_value = Some(if let Some(other) = result_value {
-						let test = checker.alternative_test(body, local, choice.member, span)?;
-						Value::choice(test, value, other, result, span)
-					} else {
-						value
-					});
-				}
-				result_value
-			})
+					(choice.member, value)
+				})
+				.collect();
+			checker.select_alternative(body, local, choices, result, span)
 		})?;
 		value.discriminant = discriminant;
 		Some(value)
+	}
+
+	/// A shared member or rest pattern can produce a different value in
+	/// each alternative. Convert the selected value to the joined type.
+	pub fn select_alternative(
+		&mut self,
+		body: &mut Body<'tree>,
+		local: LocalId,
+		choices: Vec<(Type, Value)>,
+		result: Type,
+		span: SourceSpan,
+	) -> Option<Value> {
+		self.nested(span, choices.len(), |checker| {
+			let mut selected = None;
+			for (member, value) in choices.into_iter().rev() {
+				let value = checker.record_store(body, value, result)?;
+				selected = Some(if let Some(other) = selected {
+					let test = checker.alternative_test(body, local, member, span)?;
+					Value::choice(test, value, other, result, span)
+				} else {
+					value
+				});
+			}
+			selected
+		})
 	}
 }

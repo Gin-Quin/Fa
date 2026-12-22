@@ -5,7 +5,9 @@ use fa_parser::nodes::{DeclarationKind, PatternField};
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Field, LocalId, ObjectId, ObjectPart, Statement, Type};
+use crate::checked::{
+	ExpressionKind, Field, LocalId, ObjectId, ObjectPart, Statement, Type, UnionSource,
+};
 use crate::codes;
 use crate::facts::Proof;
 use crate::functions::DefaultArgument;
@@ -241,15 +243,8 @@ impl<'tree> Checker<'tree> {
 						self.bind_field(body, bindings, value.clone(), field)?;
 					}
 					if let Some(rest) = rest {
-						let Type::Object(id) = actual else {
-							self.error(
-								codes::NEEDS_NARROWING,
-								"Narrow the object to one alternative before collecting its remaining fields",
-								self.span(rest),
-							);
-							return None;
-						};
-						let remaining = self.object_rest(value, id, fields, self.span(rest));
+						let remaining =
+							self.remaining_fields(body, value, fields, self.span(rest))?;
 						self.bind_pattern(body, bindings, rest, remaining)?;
 					}
 					return Some(());
@@ -446,6 +441,34 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		Some(self.named(value, None, "this default", "a typed value")?.0)
+	}
+
+	fn remaining_fields(
+		&mut self,
+		body: &mut Body<'tree>,
+		source: Value,
+		fields: &[PatternField],
+		span: SourceSpan,
+	) -> Option<Value> {
+		let actual = source.value_type();
+		if let Type::Object(id) = actual {
+			return Some(self.object_rest(source, id, fields, span));
+		}
+		self.held(body, source, span, |checker, body, local| {
+			let mut choices = Vec::new();
+			for member in checker.types.members(&actual).to_vec() {
+				let subject = Value::new(ExpressionKind::Local(local), member, span);
+				let data = checker.object_data(subject);
+				let Type::Object(id) = data.value_type() else {
+					return None;
+				};
+				let remaining = checker.object_rest(data, id, fields, span);
+				choices.push((member, remaining));
+			}
+			let types = choices.iter().map(|(_, value)| value.value_type());
+			let result = checker.union(types, UnionSource::Join, span)?;
+			checker.select_alternative(body, local, choices, result, span)
+		})
 	}
 
 	fn object_rest(

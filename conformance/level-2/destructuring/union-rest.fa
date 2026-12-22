@@ -1,0 +1,46 @@
+type Shape = Union {
+	Point
+	Square = { label: String, size: Integer }
+	Rectangle = { width: Integer, label: String, height: Integer }
+}
+function inspect = (shape: Shape) => when shape is {
+	Shape.Square | Shape.Rectangle as { label, ...rest } => console.log(label, rest)
+	Shape.Point => console.log("point")
+}
+inspect(Shape.Square { label = "square", size = 4 })
+inspect(Shape.Rectangle { width = 3, label = "rectangle", height = 5 })
+-- prints: square { size = 4 }
+-- prints: rectangle { width = 3, height = 5 }
+
+type Alternative = { kind: "left", value: Integer } | { value: Integer, kind: "right" }
+function withoutTag = ({ kind, ...data }: Alternative) => {
+	console.log(kind, data.value)
+}
+withoutTag({ kind = "left", value = 8 })
+withoutTag({ kind = "right", value = 9 })
+-- prints: left 8
+-- prints: right 9
+
+type Payment = Union {
+	Paid = { amount: Integer, tip: Integer? }
+	Due = { tip: Integer? }
+}
+function check = (payment: Payment) => {
+	let { amount = 0, tip = 1 } = payment
+	console.log(amount, tip)
+	when payment is {
+		Payment.Paid => {
+			let { amount as known = 0, tip as extra = 1 } = payment
+			console.log(known, extra)
+		}
+		Payment.Due => {}
+	}
+}
+check(Payment.Paid { amount = 7, tip = 2 })
+check(Payment.Paid { amount = 8, tip = none })
+check(Payment.Due { tip = 4 })
+-- prints: 0 2
+-- prints: 7 2
+-- prints: 0 1
+-- prints: 8 1
+-- prints: 0 4

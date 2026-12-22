@@ -1093,8 +1093,10 @@ impl<'program> Translator<'program> {
 				(&tree::ITEM.into(), left_item),
 				(&tree::PEER.into(), right_item),
 			);
+			let mut array = left.clone();
+			array.path.push(fa_ir::PathStep::AsArray);
 			tests.push(Expression::Iterate {
-				place: left.clone(),
+				place: array,
 				method: if equal {
 					Iteration::Every(right.clone())
 				} else {
@@ -1688,8 +1690,30 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 		Kind::Boolean => type_of("boolean"),
 		Kind::None => test_none(place, Operator::Equal),
 		Kind::Bytes => bytes(),
+		Kind::Set | Kind::Map => Expression::binary(
+			Operator::Equal,
+			Expression::TableKind(place.clone()),
+			Expression::Boolean(kind == Kind::Map),
+		),
+		Kind::Tuple if has(Kind::Set) || has(Kind::Map) => combine(
+			vec![
+				array(),
+				Expression::binary(
+					Operator::Equal,
+					Expression::TableKind(place.clone()),
+					Expression::Undefined,
+				),
+			],
+			true,
+		),
 		Kind::Tuple if has(Kind::Object) || has(Kind::Bytes) || tagged => array(),
-		Kind::Object if tagged || has(Kind::Bytes) || has(Kind::Tuple) => {
+		Kind::Object
+			if tagged
+				|| has(Kind::Bytes)
+				|| has(Kind::Tuple)
+				|| has(Kind::Set)
+				|| has(Kind::Map) =>
+		{
 			let mut tests = Vec::new();
 			if value_type
 				.alternatives()
@@ -1711,7 +1735,7 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 			if has(Kind::Bytes) {
 				tests.push(bytes().negated());
 			}
-			if has(Kind::Tuple) {
+			if has(Kind::Tuple) || has(Kind::Set) || has(Kind::Map) {
 				tests.push(array().negated());
 			}
 			combine(tests, true)
@@ -1882,10 +1906,14 @@ fn record_text(place: &Place, record: fa_ir::Record, inside_record: bool) -> Exp
 			item,
 			TextContext::Field,
 		);
+		let mut sequence = place.clone();
+		sequence
+			.path
+			.push(fa_ir::PathStep::for_sequence(record.value_type).unwrap());
 		return framed(
 			"[",
 			Expression::Iterate {
-				place: place.clone(),
+				place: sequence,
 				method: Iteration::Join,
 				body: Box::new(body),
 			},

@@ -53,9 +53,26 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
-		let target = match self.wanted(wants, crate::checked::Kind::Tuple) {
-			Wants::Type(Type::Array(id)) if !id.is_bytes() => Some(Type::Array(id)),
-			Wants::Type(ty @ Type::Table(_)) => Some(ty),
+		let target = match wants.value() {
+			Wants::Type(ty) if let Some(id) = self.types.array_id(ty) => Some(Type::Array(id)),
+			Wants::Type(ty) => {
+				let mut tables = self
+					.types
+					.members(&ty)
+					.iter()
+					.copied()
+					.filter(|ty| matches!(ty, Type::Table(_)));
+				let first = tables.next();
+				if tables.next().is_some() {
+					self.error(
+						codes::AMBIGUOUS_COLLECTION,
+						"Several collections are possible here. Choose one with Set.from or Map.from",
+						span,
+					);
+					return None;
+				}
+				first
+			}
 			Wants::ArraySource(ty) => Some(ty),
 			_ => None,
 		};

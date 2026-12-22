@@ -117,6 +117,7 @@ pub enum Expression {
 		place: Place,
 		optional: bool,
 	},
+	TableKind(Place),
 	TagIdentifier(String),
 	/// Copy the record alternatives that can reach the receiver of type `target`.
 	Copy {
@@ -525,6 +526,7 @@ impl Expression {
 			Expression::Caught
 			| Expression::Place(_)
 			| Expression::Iterate { .. }
+			| Expression::TableKind(_)
 			| Expression::Tag { .. }
 			| Expression::TagIdentifier(_)
 			| Expression::Copy { .. }
@@ -568,6 +570,7 @@ impl Expression {
 			Expression::Caught
 			| Expression::Place(_)
 			| Expression::Iterate { .. }
+			| Expression::TableKind(_)
 			| Expression::Tag { .. }
 			| Expression::TagIdentifier(_)
 			| Expression::Copy { .. }
@@ -618,6 +621,7 @@ impl Expression {
 		if let Expression::Place(place)
 		| Expression::Slice { place, .. }
 		| Expression::Iterate { place, .. }
+		| Expression::TableKind(place)
 		| Expression::Tag { place, .. }
 		| Expression::Copy { place, .. } = self
 		{

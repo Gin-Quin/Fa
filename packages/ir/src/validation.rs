@@ -610,8 +610,11 @@ impl<'program> Validator<'program, '_> {
 	fn write_through(&mut self, place: &Place) {
 		let mut path = place.path.iter();
 		let mut readonly = false;
-		place.resolve(self.function, |record, _| {
+		place.resolve(self.function, |record, step| {
 			path.next();
+			if !matches!(step, PathStep::Index(_)) {
+				return;
+			}
 			readonly |= match record.value_type {
 				Type::Set(_) => true,
 				Type::Map(_) => !matches!(path.as_slice().first(), Some(PathStep::Position(1))),

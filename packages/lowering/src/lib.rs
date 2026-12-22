@@ -463,7 +463,11 @@ impl Builder<'_> {
 		);
 		let flags = matches!(value_type, Type::Fields(_))
 			&& matches!(value, Value::Use(Operand::Constant(_)));
-		if !conversion && !arithmetic && !byte_array && !flags && !matches!(value, Value::Record(_))
+		if !conversion
+			&& !arithmetic
+			&& !byte_array
+			&& !flags
+			&& !matches!(value, Value::Record(_) | Value::Array(_))
 		{
 			return false;
 		}
@@ -474,6 +478,9 @@ impl Builder<'_> {
 			Destination::Assign(place) => self.place_type(place),
 			_ => return false,
 		};
+		if matches!(value, Value::Array(_)) {
+			return target.sequence().is_none();
+		}
 		if conversion || flags {
 			// A dual numeric destination preserves the incoming kind, so
 			// the conversion must first acquire a place of its own.
@@ -1247,6 +1254,7 @@ impl Builder<'_> {
 	/// accept a union containing a record: it goes where it is expected as the place it is.
 	fn read(&mut self, mut place: Place, value_type: Type, destination: Destination) -> Operand {
 		self.object_data(&mut place, value_type);
+		self.sequence_storage(&mut place, value_type);
 		// An empty array gets its item type from the enclosing destination.
 		let is_narrowed = !self.context.types.needs_item_type(value_type)
 			&& self.place_type(&place) != &self.value_type(value_type);
@@ -1346,7 +1354,23 @@ impl Builder<'_> {
 		place.push_field(record.offset + field);
 	}
 
+	/// A union may contain arrays, sets and maps simultaneously. Preserve a
+	/// narrowed receiver as a path into the original storage, including writes.
+	fn sequence_storage(&self, place: &mut Place, sequence: Type) {
+		if matches!(sequence, Type::Table(_) | Type::Array(_))
+			&& matches!(self.place_type(place), fa_ir::Type::Union(_))
+			&& self
+				.place_type(place)
+				.records()
+				.any(|r| r.value_type.key().is_some())
+			&& let Some(step) = PathStep::for_sequence(&self.value_type(sequence))
+		{
+			place.path.push(step);
+		}
+	}
+
 	fn index(&mut self, place: &mut Place, sequence: Type, index: &Expression) {
+		self.sequence_storage(place, sequence);
 		let mut operand = self.operand(index);
 		if matches!(&operand, Operand::Place(place) if !place.path.is_empty()) {
 			operand = self.write(
@@ -1356,11 +1380,12 @@ impl Builder<'_> {
 			);
 		}
 		if matches!(sequence, Type::Array(id) if id.is_bytes())
-			&& self
-				.place_type(place)
-				.alternative(fa_ir::Kind::Tuple)
-				.is_some()
-		{
+			&& self.place_type(place).records().any(|record| {
+				matches!(
+					record.kind(),
+					fa_ir::Kind::Tuple | fa_ir::Kind::Map | fa_ir::Kind::Set
+				)
+			}) {
 			place.path.push(PathStep::Byte(operand));
 		} else {
 			place.path.push(PathStep::Index(operand));
@@ -1376,7 +1401,7 @@ impl Builder<'_> {
 	/// A receiver or loop binding already has stable indices. Select its
 	/// original storage even when an intermediate array has been narrowed.
 	fn project(&mut self, expression: &Expression, held: bool) -> Place {
-		match &expression.kind {
+		let mut result = match &expression.kind {
 			ExpressionKind::Local(local) => self.binding(*local),
 			ExpressionKind::SharedField { object, field } => {
 				let mut place = self.project(object, held);
@@ -1420,7 +1445,9 @@ impl Builder<'_> {
 				Operand::Place(place) => place,
 				Operand::Constant(_) => unreachable!("an object is never a constant"),
 			},
-		}
+		};
+		self.sequence_storage(&mut result, expression.value_type);
+		result
 	}
 
 	/// The local that each way of an `if`, a `catch` or a `loop` assigns, declared without a value.

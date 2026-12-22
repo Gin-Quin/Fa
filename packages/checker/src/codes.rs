@@ -61,6 +61,8 @@ pub const NEEDLESS_FROM: &str = "WCL001";
 pub const NON_NUMERIC_SUM: &str = "CL024";
 /// Sorting without a comparator requires ordered items.
 pub const UNORDERED_ITEMS: &str = "CL025";
+/// A literal could create a map or a set, and no array is expected.
+pub const AMBIGUOUS_COLLECTION: &str = "CL026";
 /// An operation removes or reorders the items of a growing collection.
 pub const GROWING_CHANGE: &str = "CL040";
 /// An index proven outside its array.

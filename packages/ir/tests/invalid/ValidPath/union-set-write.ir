@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local tags: Set<Int53> = array(1)
+	local data: Array<Int53> | Set<Int53> = tags
+	data[as:set][0] = 2
+}

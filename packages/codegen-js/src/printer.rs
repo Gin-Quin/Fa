@@ -201,6 +201,7 @@ impl<'program> Printer<'program> {
 					return;
 				}
 				match step {
+					fa_ir::PathStep::AsArray | fa_ir::PathStep::AsSet | fa_ir::PathStep::AsMap => {}
 					fa_ir::PathStep::Position(position) => {
 						if !inline_data(record.value_type) {
 							let index = position - record.offset;
@@ -513,6 +514,7 @@ impl<'program> Printer<'program> {
 				self.iterate(place, self.place(place), method, body),
 				PRIMARY,
 			),
+			Expression::TableKind(place) => (format!("{}?.$map", self.place(place)), PRIMARY),
 			Expression::Tag { place, optional } => {
 				let access = if *optional { "?.$t" } else { ".$t" };
 				(format!("{}{access}", self.place(place)), PRIMARY)
@@ -535,7 +537,12 @@ impl<'program> Printer<'program> {
 					PRIMARY,
 				)
 			}
-			Expression::Object(shape, fields) if shape.kind() == Some(fa_ir::Kind::Tuple) => {
+			Expression::Object(shape, fields)
+				if matches!(
+					shape.kind(),
+					Some(fa_ir::Kind::Tuple | fa_ir::Kind::Set | fa_ir::Kind::Map)
+				) =>
+			{
 				let items: Vec<_> = fields
 					.iter()
 					.map(|value| self.expression(value, CONDITIONAL))
@@ -909,7 +916,11 @@ impl<'program> Printer<'program> {
 			return format!("{}.slice()", self.place(place));
 		}
 		if let Some(target) = expected.value_type.sequence_item() {
-			let copy = self.copy_array(place, None, target);
+			let mut selected = place.clone();
+			selected
+				.path
+				.push(fa_ir::PathStep::for_sequence(given.value_type).unwrap());
+			let copy = self.copy_array(&selected, None, target);
 			if expected.value_type.key().is_some() {
 				let map = matches!(expected.value_type, Type::Map(_));
 				return format!("Object.assign({copy}, {{ $map: {map} }})");

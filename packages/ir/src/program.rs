@@ -259,6 +259,8 @@ pub enum Kind<'a> {
 	String,
 	Bytes,
 	Tuple,
+	Set,
+	Map,
 	Function,
 	Object,
 	Tagged(&'a str),
@@ -337,7 +339,9 @@ impl Type {
 			Type::Boolean => Kind::Boolean,
 			Type::String => Kind::String,
 			Type::Bytes => Kind::Bytes,
-			Type::Array(_) | Type::Map(_) | Type::Set(_) => Kind::Tuple,
+			Type::Array(_) => Kind::Tuple,
+			Type::Set(_) => Kind::Set,
+			Type::Map(_) => Kind::Map,
 			Type::Function(_) => Kind::Function,
 			Type::Record(fields) if is_tuple(field_names(fields)) => Kind::Tuple,
 			Type::Record(_) => Kind::Object,
@@ -468,8 +472,11 @@ impl Type {
 	}
 
 	pub fn sequence(&self) -> Option<(Record<'_>, &Type)> {
-		self.records()
-			.find_map(|record| Some((record, record.value_type.sequence_item()?)))
+		let mut sequences = self
+			.records()
+			.filter_map(|record| Some((record, record.value_type.sequence_item()?)));
+		let first = sequences.next()?;
+		sequences.next().is_none().then_some(first)
 	}
 
 	pub fn key(&self) -> Option<&Type> {
@@ -734,12 +741,25 @@ pub enum PathStep {
 		tags: Vec<String>,
 		name: String,
 	},
+	/// Select the storage of a narrowed collection without copying its items.
+	AsArray,
+	AsSet,
+	AsMap,
 	Index(Operand),
 	/// A union can have both a Bytes alternative and an array or tuple.
 	Byte(Operand),
 }
 
 impl PathStep {
+	pub fn for_sequence(ty: &Type) -> Option<Self> {
+		Some(match ty {
+			Type::Array(_) => Self::AsArray,
+			Type::Set(_) => Self::AsSet,
+			Type::Map(_) => Self::AsMap,
+			_ => return None,
+		})
+	}
+
 	pub fn resolve<'a>(&self, current: &'a Type) -> Option<(Record<'a>, &'a Type)> {
 		match self {
 			Self::Position(position) => {
@@ -760,6 +780,12 @@ impl PathStep {
 					}
 				}
 				Some((record, selected))
+			}
+			Self::AsArray | Self::AsSet | Self::AsMap => {
+				let record = current
+					.records()
+					.find(|r| Self::for_sequence(r.value_type).as_ref() == Some(self))?;
+				Some((record, record.value_type))
 			}
 			Self::Index(_) => current.sequence().or_else(|| current.bytes()),
 			Self::Byte(_) => current.bytes(),
@@ -787,7 +813,11 @@ impl Place {
 	pub fn indices(&self) -> impl Iterator<Item = &Operand> {
 		self.path.iter().filter_map(|step| match step {
 			PathStep::Index(index) | PathStep::Byte(index) => Some(index),
-			PathStep::Position(_) | PathStep::Shared { .. } => None,
+			PathStep::Position(_)
+			| PathStep::Shared { .. }
+			| PathStep::AsArray
+			| PathStep::AsSet
+			| PathStep::AsMap => None,
 		})
 	}
 

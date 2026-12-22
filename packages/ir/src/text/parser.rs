@@ -573,6 +573,21 @@ impl<'text> Parser<'text> {
 					.map_or(path.len(), |index| index + 1)
 			};
 			let (written, rest) = path.split_at(length);
+			let selection = match written {
+				"[as:array]" => Some(PathStep::AsArray),
+				"[as:set]" => Some(PathStep::AsSet),
+				"[as:map]" => Some(PathStep::AsMap),
+				_ => None,
+			};
+			if let Some(step) = selection {
+				if let Some((_, selected)) = step.resolve(current) {
+					current = selected;
+				}
+				place.path.push(step);
+				token.position.column = token.position.column.saturating_add(written.len() as u32);
+				path = rest;
+				continue;
+			}
 			if let Some(tags) = written
 				.strip_prefix('[')
 				.and_then(|text| text.strip_suffix(']'))

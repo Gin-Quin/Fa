@@ -674,6 +674,8 @@ impl<'tree> Checker<'tree> {
 				}
 				(Type::Object(_), Type::Object(_)) => "both are tuples",
 				(Type::Array(_), Type::Array(_)) => "both are arrays",
+				(Type::Table(id), Type::Table(_)) if id.is_map() => "both are maps",
+				(Type::Table(_), Type::Table(_)) => "both are sets",
 				(Type::Array(_), _) | (_, Type::Array(_)) => "arrays and tuples share a kind",
 				(Type::Integer(_), Type::Integer(_)) => "their ranges overlap",
 				_ => "both are numbers",

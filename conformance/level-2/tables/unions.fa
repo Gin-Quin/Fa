@@ -1,0 +1,50 @@
+type Choice = Set<Integer> | Map<String, Integer> | Array<String> | None
+function show = (source: Choice) => {
+	mutable item = source
+	if item is Set<Integer> {
+		item.add(5)
+		console.log(item.includes(5), item.size)
+	}
+	if item is Map<String, Integer> {
+		item["key"] = 4
+		for (_, score) in item {
+			score += 1
+		}
+		console.log(item.get("key"))
+	}
+	if item is Array<String> {
+		item.push("last")
+		console.log(item.length)
+	}
+	console.log(source is Array<String>, source is Set<Integer>, source is Map<String, Integer>, source, item)
+}
+show(["first"])
+-- prints: 2
+-- prints: true false false ["first"] ["first", "last"]
+show(Set.from([1]))
+-- prints: true 2
+-- prints: false true false [1] [1, 5]
+show(Map.from([("key", 3)]))
+-- prints: 5
+-- prints: false false true [("key", 3)] [("key", 5)]
+show(none)
+-- prints: false false false none none
+let scores: Map<String, Integer>? = [("a", 9)]
+console.log(scores)
+-- prints: [("a", 9)]
+function byte = (value: Bytes | Set<String>) => {
+	mutable source = value
+	if source is Bytes {
+		for _item in source {
+			_item = 8
+		}
+	}
+	console.log(source)
+}
+byte(Bytes.from([1]))
+-- prints: [8]
+type Key = Array<Integer> | Set<Integer>
+let elements: Set<Key> = [[1], Set.from([1])]
+let plain: Key = [1]
+console.log(elements.size, elements.includes(plain), plain == Set.from([1]))
+-- prints: 2 true false

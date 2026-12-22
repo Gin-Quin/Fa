@@ -1037,6 +1037,11 @@ impl<'run> Frame<'run, '_, '_> {
 					self.aggregate(value, shape.value_type)?,
 					position - shape.offset,
 				),
+				PathStep::AsArray | PathStep::AsSet | PathStep::AsMap => {
+					self.aggregate(value, selected)?;
+					value_type = selected;
+					continue;
+				}
 				PathStep::Index(operand) | PathStep::Byte(operand) => {
 					let record = self.aggregate(value, shape.value_type)?;
 					(record, self.array_index(operand, record.len(), false)?)

@@ -137,13 +137,19 @@ impl<'tree> Checker<'tree> {
 			}
 			Constructor::Table(kind, written) => {
 				let (index, capacity) = self.construction_arguments(arguments, span)?;
-				let expected = match (written, self.wanted(wants, Kind::Tuple)) {
+				let category = match kind {
+					TableKind::Set | TableKind::GrowingSet => Kind::Set,
+					TableKind::Map | TableKind::GrowingMap => Kind::Map,
+				};
+				let expected = match (written, self.wanted(wants, category)) {
 					(Some(ty), _) => Some(self.written_type(ty, false)?),
 					(None, Wants::Type(Type::Table(id)))
 						if id.kind == kind
 							&& matches!(syntax::view(self.tree, index), View::List(_)) =>
 					{
-						if capacity.is_none() {
+						if capacity.is_none()
+							&& !matches!(wants.value(), Wants::Type(Type::Union(_)))
+						{
 							self.warning(
 								codes::NEEDLESS_FROM,
 								"The collection type is already known here. Write the list literal directly",

@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local words: Array<String> | Set<String> = array("name")
+}

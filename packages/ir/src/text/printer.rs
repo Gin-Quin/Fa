@@ -337,6 +337,9 @@ impl Printer<'_> {
 			PathStep::Shared { tags, name } => {
 				text.push_str(&format!("[{}].{name}", tags.join("|")))
 			}
+			PathStep::AsArray => text.push_str("[as:array]"),
+			PathStep::AsSet => text.push_str("[as:set]"),
+			PathStep::AsMap => text.push_str("[as:map]"),
 			PathStep::Byte(index) => text.push_str(&format!("[byte:{}]", self.operand(index))),
 			PathStep::Index(index) => text.push_str(&format!("[{}]", self.operand(index))),
 		});

@@ -24,7 +24,10 @@ fn summary(tree: &TypedSyntaxTree, diagnostic: &Diagnostic) -> Found {
 /// The differences between what a case announces and what the parser and the checker report,
 /// or nothing when they agree.
 fn differences(path: &Path) -> Vec<String> {
-	let source = fs::read_to_string(path).unwrap_or_default();
+	let source = match fs::read_to_string(path) {
+		Ok(source) => source,
+		Err(error) => return vec![error.to_string()],
+	};
 	let tree = fa_parser::parse(&source);
 	let expectations = match fa_conformance::expectations(&tree) {
 		Ok(expectations) => expectations,

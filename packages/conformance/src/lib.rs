@@ -112,8 +112,8 @@ pub fn module_programs() -> Vec<PathBuf> {
 	let mut programs = Vec::new();
 	for level in level_folders("../../conformance/modules") {
 		let start = programs.len();
-		for entry in fs::read_dir(&level).unwrap() {
-			let path = entry.unwrap().path();
+		for entry in entries(&level) {
+			let path = entry.path();
 			if path.is_dir() {
 				programs.push(path);
 			}
@@ -131,9 +131,7 @@ pub fn ir_levels() -> Vec<PathBuf> {
 
 fn level_folders(root: &str) -> Vec<PathBuf> {
 	let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(root);
-	let mut levels: Vec<_> = fs::read_dir(&root)
-		.unwrap()
-		.map(|entry| entry.unwrap())
+	let mut levels: Vec<_> = entries(&root)
 		.filter(|entry| entry.file_name().to_string_lossy().starts_with("level-"))
 		.map(|entry| entry.path())
 		.filter(|path| path.is_dir())
@@ -151,11 +149,18 @@ pub fn programs(folder: &Path) -> Vec<PathBuf> {
 	found
 }
 
+fn entries(folder: &Path) -> impl Iterator<Item = fs::DirEntry> {
+	fs::read_dir(folder)
+		.unwrap_or_else(|error| panic!("Cannot read {}: {error}", folder.display()))
+		.map(move |entry| {
+			entry.unwrap_or_else(|error| {
+				panic!("Cannot read an entry in {}: {error}", folder.display())
+			})
+		})
+}
+
 fn collect_programs(folder: &Path, found: &mut Vec<PathBuf>) {
-	let Ok(entries) = fs::read_dir(folder) else {
-		return;
-	};
-	for entry in entries.flatten() {
+	for entry in entries(folder) {
 		let path = entry.path();
 		if path.is_dir() {
 			collect_programs(&path, found);
@@ -171,6 +176,13 @@ mod tests {
 
 	fn read(source: &str) -> Result<Expectations, String> {
 		expectations(&fa_parser::parse(source))
+	}
+
+	#[test]
+	#[should_panic(expected = "Cannot read")]
+	fn discovery_reports_an_unreadable_corpus() {
+		let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+		programs(&file);
 	}
 
 	#[test]

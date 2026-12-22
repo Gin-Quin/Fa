@@ -18,7 +18,8 @@ fn the_checker_handles_each_legacy_program_or_reports_an_error() {
 	);
 	let mut failures = Vec::new();
 	for path in &programs {
-		let source = fs::read_to_string(path).unwrap_or_default();
+		let source =
+			fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
 		let result = panic::catch_unwind(|| {
 			let tree = fa_parser::parse(&source);
 			let file = path.to_string_lossy();

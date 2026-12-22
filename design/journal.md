@@ -6,6 +6,14 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-22
 
+### Files, methods and callable values
+
+**Checkpoint** `5f1b6fca5` · Rust formatting and Clippy passed · 846 tests passed · one optional parser stress test
+
+- [Files](tasks/Resolve%20declarations%20across%20Fa%20files.md) keep their own scopes and source locations. The [command tests](../packages/cli/tests/command.rs) exercise package selection, workspace defaults, scripts and tests with neighbouring files.
+- [Methods](tasks/Call%20methods%20defined%20by%20the%20user.md) resolve on the actual receiver. [Partial application and composition](tasks/Compose%20and%20partially%20apply%20functions.md) preserve contracts and evaluation order.
+- The first [generic examples](../conformance/level-2/generics) in `ba3c74110` run on all three execution paths. Inference and declaration checks remain in progress.
+
 ### Shared values and calls
 
 **Checkpoint** `7ec4a6741` · Rust formatting and Clippy passed · 820 tests passed · one optional parser stress test

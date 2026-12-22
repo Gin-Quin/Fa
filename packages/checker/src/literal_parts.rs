@@ -15,6 +15,7 @@ pub struct LiteralParts {
 #[derive(Clone)]
 enum Part {
 	Integer(Integer),
+	Boolean(bool),
 	Text(Interval),
 	Fields(Vec<Option<usize>>),
 	Items(Vec<Option<usize>>),
@@ -32,6 +33,7 @@ impl LiteralParts {
 	fn record(&mut self, value: &Expression) -> Option<usize> {
 		let part = match &value.kind {
 			ExpressionKind::Integer(value) => Part::Integer(*value),
+			ExpressionKind::Boolean(value) => Part::Boolean(*value),
 			ExpressionKind::String(text) => Part::Text(Interval::units(text)),
 			ExpressionKind::Array(items) => {
 				Part::Items(items.iter().map(|item| self.record(item)).collect())
@@ -95,6 +97,7 @@ impl LiteralParts {
 	fn interval_of(&self, part: usize, ty: Type) -> Option<Interval> {
 		match (&self.parts[part], ty) {
 			(Part::Integer(value), Type::Integer(_)) => Some(Interval::exact(*value)),
+			(Part::Boolean(value), Type::Boolean) => Some(Interval::exact(i128::from(*value))),
 			(Part::Text(length), Type::String) => Some(*length),
 			(Part::Items(items), Type::Array(_)) => Some(Interval::exact(items.len() as i128)),
 			_ => None,

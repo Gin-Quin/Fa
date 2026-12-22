@@ -70,3 +70,15 @@ function afterStore = (x: Item) => {
 	})
 	positive(local) -- error: E-CONTRACT-1
 }
+
+type Panel = { toggle: { enabled: Boolean } }
+function on = (panel: Panel): Boolean
+	where panel.toggle.enabled
+=> panel.toggle.enabled
+function toggles = () => {
+	let disabled = Panel { toggle = { enabled = false } }
+	on(disabled) -- error: E-CONTRACT-1
+	mutable changed = Panel { toggle = { enabled = true } }
+	changed.toggle.enabled = false
+	on(changed) -- error: E-CONTRACT-1
+}

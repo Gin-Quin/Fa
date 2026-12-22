@@ -53,3 +53,19 @@ function take = (a: Counter): Integer
 	where atLeast(x = a)
 => a.n
 console.log(take({ n = 2 })) -- prints: 2
+
+type Toggle = { enabled: Boolean }
+type Panel = { toggle: Toggle }
+function on = (toggle: Toggle): Boolean
+	where toggle.enabled
+=> toggle.enabled
+function off = (panel: Panel): Boolean
+	where not panel.toggle.enabled
+=> not panel.toggle.enabled
+function toggles = () => {
+	let enabled = Toggle { enabled = true }
+	let panel = Panel { toggle = { enabled = false } }
+	let alias = panel
+	console.log(on(enabled), off(alias)) -- prints: true true
+}
+toggles()

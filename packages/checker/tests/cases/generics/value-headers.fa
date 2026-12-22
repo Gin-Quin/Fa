@@ -1,0 +1,7 @@
+-- An unused declaration still has to accept a valid kind of argument.
+type Rectangle<rows: Integer, columns: Float> = { code: Integer } -- error: GN006
+type Width<scale: Float> = Integer -- error: GN006
+function wrong = <on: Boolean, Item: Integer = String>(x: Item) => x -- error: GN010
+type Outside<size: Integer<min = 1> = 0> = { name: String } -- error: GN010
+type Missing<count: Integer = unknown> = Array<Integer> -- error: GN008
+function laterBound = <limit: Integer, value: Integer<max = limit>, last: Array<Float>>() => value -- error: GN006

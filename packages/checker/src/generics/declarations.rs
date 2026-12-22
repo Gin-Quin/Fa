@@ -59,8 +59,10 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn validate_template(&mut self, template: Template<'tree>) -> Option<()> {
-		// Type functions and expressions depending on a compile-time value
-		// are checked where that value is supplied.
+		// Even a type function whose result needs a concrete argument
+		// must declare valid parameters and defaults.
+		let outer = self.generics.active.clone();
+		let choices = self.abstract_bindings(template.parameters)?;
 		if let Definition::Type { value } = template.definition
 			&& !matches!(
 				syntax::view(self.tree, value),
@@ -68,8 +70,6 @@ impl<'tree> Checker<'tree> {
 			) {
 			return Some(());
 		}
-		let outer = self.generics.active.clone();
-		let choices = self.abstract_bindings(template.parameters)?;
 		for bindings in choices {
 			let mut key = bindings.0[outer.0.len()..]
 				.iter()
@@ -99,14 +99,36 @@ impl<'tree> Checker<'tree> {
 		parameters: &[usize],
 	) -> Option<Vec<super::Bindings>> {
 		let mut choices = vec![self.generics.active.clone()];
+		let mut deferred = Vec::new();
 		for &parameter in parameters {
 			let (name, bound, default) = syntax::generic_parameter(self.tree, parameter)?;
+			// A size or key set has no representative valid in every application.
+			// Defer only what depends on it. Later parameters can still be checked.
+			let needs_value = |index| {
+				!deferred.is_empty()
+					&& syntax::identifiers(self.tree, index)
+						.iter()
+						.any(|&used| deferred.contains(&self.text(used)))
+			};
+			if bound.is_some_and(needs_value) {
+				deferred.push(self.text(name));
+				continue;
+			}
+			let default = default.filter(|&index| !needs_value(index));
 			if !self.type_parameter(name) {
-				if let Some(bound) = bound {
-					self.generics.active = choices.first()?.clone();
-					self.constant_type(bound)?;
+				for choice in &choices {
+					self.generics.active = choice.clone();
+					if let Some(default) = default {
+						let mut value = self.constant_argument(name, default, bound, None)?;
+						if let Some(bound) = bound {
+							self.check_bound(name, &mut value, bound, self.span(default))?;
+						}
+					} else if let Some(bound) = bound {
+						self.constant_type(bound)?;
+					}
 				}
-				return Some(Vec::new());
+				deferred.push(self.text(name));
+				continue;
 			}
 			let alternatives = match bound.map(|node| syntax::view(self.tree, node)) {
 				Some(View::Union(nodes)) => nodes,
@@ -151,6 +173,10 @@ impl<'tree> Checker<'tree> {
 			}
 			choices = next;
 		}
-		Some(choices)
+		Some(if deferred.is_empty() {
+			choices
+		} else {
+			Vec::new()
+		})
 	}
 }

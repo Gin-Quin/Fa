@@ -47,7 +47,7 @@ impl Step {
 }
 
 pub struct For {
-	pub name: Option<Name>,
+	pub pattern: Option<usize>,
 	pub index: Option<Name>,
 	pub iterable: usize,
 	pub body: usize,
@@ -547,19 +547,12 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			index,
 			iterable,
 			body,
-		} => {
-			let name = match pattern.map(|pattern| node(tree, pattern)) {
-				None => None,
-				Some(Node::Identifier { name }) => Some(*name),
-				_ => return View::Later(later("a destructuring `for`", 2), None),
-			};
-			View::For(For {
-				name,
-				index: *index,
-				iterable: *iterable,
-				body: *body,
-			})
-		}
+		} => View::For(For {
+			pattern: *pattern,
+			index: *index,
+			iterable: *iterable,
+			body: *body,
+		}),
 		Node::WhileLet {
 			pattern,
 			expression,

@@ -194,10 +194,10 @@ impl<'tree> Checker<'tree> {
 				// An indexed write can replace the item of a surrounding loop.
 				// It cannot prove which iteration is affected.
 				let (owner, item) = body.expand_path(field.root, &[]);
-				if owner != root || changed.len() < item.len() || !overlaps(&changed, &item) {
+				if owner != root || !overlaps(&changed, &item) {
 					continue;
 				}
-				alias = self.field_names(&changed[item.len()..]);
+				alias = self.field_names(changed.get(item.len()..).unwrap_or_default());
 				&alias
 			};
 			if let Some(prefix) = prefix

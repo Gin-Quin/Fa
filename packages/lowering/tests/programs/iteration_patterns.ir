@@ -1,0 +1,19 @@
+file "iteration_patterns.fa"
+entry %entry
+
+function %entry(): Void {
+	local %0: (String, Int53) = record("first", 1)
+	local scores: Map<String, Int53> = array(%0)
+	local %1: Int53 = 0
+	local %2: Int53 = length(scores)
+	loop @0 {
+		local %3: Boolean = less(%1, %2)
+		local %4: Boolean = not(%3)
+		if %4 {
+			break @0
+		}
+		scores[%1][1] = add(scores[%1][1], 2) or stop "Integer" at 3:2
+		call console.log(scores[%1][0], scores[%1][1])
+		%1 = add(%1, 1)
+	}
+}

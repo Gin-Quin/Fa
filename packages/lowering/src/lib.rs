@@ -499,12 +499,7 @@ impl Builder<'_> {
 	) -> Option<Place> {
 		let binding = &self.source[local.0 as usize];
 		if binding.item_of.is_some() {
-			let ExpressionKind::Index { array, index, .. } = &value.kind else {
-				unreachable!("an array loop binding names an item")
-			};
-			let mut place = self.project(array, true);
-			self.index(&mut place, array.value_type, index);
-			return Some(place);
+			return Some(self.project(value, true));
 		}
 		if binding.is_binding
 			&& !order::depends_on(value, &|subject| {

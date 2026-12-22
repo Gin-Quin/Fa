@@ -21,6 +21,7 @@ pub struct Bindings {
 	kind: LocalKind,
 	names: Vec<Name>,
 	has_array: bool,
+	iteration: bool,
 }
 
 impl Bindings {
@@ -30,6 +31,7 @@ impl Bindings {
 			effects: Effects::NONE,
 			names: Vec::new(),
 			has_array: false,
+			iteration: false,
 			kind,
 		}
 	}
@@ -90,6 +92,20 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
+	/// A loop already holds the collection and its index. Each named part
+	/// designates its own place, while rest creates a separate value.
+	pub fn iteration_bindings(
+		&mut self,
+		body: &mut Body<'tree>,
+		pattern: usize,
+		value: Value,
+	) -> Option<Vec<Statement>> {
+		let mut bindings = Bindings::new(LocalKind::Let);
+		bindings.iteration = true;
+		self.bind_pattern(body, &mut bindings, pattern, value)?;
+		Some(bindings.statements)
+	}
+
 	fn bind_pattern(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -110,9 +126,13 @@ impl<'tree> Checker<'tree> {
 			return self.bind_name(body, bindings, name, value);
 		}
 		self.inferred_type(value.value_type(), span)?;
-		let local = body.temporary(span, value.value_type())?;
-		bindings.push(initialize(self, body, local, value, None));
-		let source = self.local_value(body, local, span)?;
+		let source = if bindings.iteration {
+			value
+		} else {
+			let local = body.temporary(span, value.value_type())?;
+			bindings.push(initialize(self, body, local, value, None));
+			self.local_value(body, local, span)?
+		};
 		self.nested(span, 1, |checker| {
 			checker.bind_parts(body, bindings, pattern, source)
 		})
@@ -191,6 +211,14 @@ impl<'tree> Checker<'tree> {
 					return Some(());
 				}
 				"an object"
+			}
+			BindingPattern::Array(..) if bindings.iteration => {
+				self.error(
+					codes::ARRAY_LOOP_PATTERN,
+					"An array pattern can fail. Destructure the item inside the loop",
+					span,
+				);
+				return None;
 			}
 			BindingPattern::Array(items, rest) => {
 				if let Type::Array(id) = actual
@@ -301,6 +329,16 @@ impl<'tree> Checker<'tree> {
 		id: ObjectId,
 		field: &PatternField,
 	) -> Option<()> {
+		if let Some(default) = field.default
+			&& bindings.iteration
+		{
+			self.error(
+				codes::PATTERN_DEFAULT,
+				"A loop binds the field itself. Give it a default inside the body",
+				self.span(default),
+			);
+			return None;
+		}
 		let span = field.name.span();
 		let text = self.text(field.name);
 		let read = Field::find(self.types.fields(id), text)

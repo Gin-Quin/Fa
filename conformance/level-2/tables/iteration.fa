@@ -1,0 +1,30 @@
+let key = "a"
+mutable scores: Map<String, Integer> = [("a", 1), ("b", 3), (key, 2)]
+for (name, score) in scores {
+	score += name.length
+}
+let expected: Map<String, Integer> = [("b", 4), ("a", 3)]
+console.log(scores == expected)
+-- prints: true
+
+mutable records: GrowingMap<Integer, { value: Integer }> = [(2, { value = 5 })]
+for (id, { value }) in records {
+	value *= id
+}
+for pair in records {
+	console.log(pair[0], pair[1].value)
+}
+-- prints: 2 10
+
+let numbers: Set<Integer> = [2, 3, 2]
+mutable sum = 0
+for number in numbers {
+	sum += number
+}
+console.log(sum)
+-- prints: 5
+let coordinates: GrowingSet<Tuple<Integer, Integer>> = [(2, 3)]
+for (x, y) in coordinates {
+	console.log(x, y)
+}
+-- prints: 2 3

@@ -1,12 +1,11 @@
-//! A `for` reads its source once. Array loops bind the item as a place.
+//! A `for` reads its source once. Collection loops bind parts as places.
 //! String loops copy a code point and count by its width in UTF-16.
 
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	ArrayId, Expression, ExpressionKind, FieldPath, LocalId, PathStep, Range, Statement,
-	StringRead, Type,
+	Expression, ExpressionKind, FieldPath, LocalId, PathStep, Range, Statement, StringRead, Type,
 };
 use crate::codes;
 use crate::facts::Side;
@@ -33,7 +32,7 @@ pub enum Source {
 pub struct Count {
 	pub counter: Counter,
 	pub prefix: Vec<Statement>,
-	pub binding: Option<Statement>,
+	pub bindings: Vec<Statement>,
 	pub iteration: Option<Iteration>,
 }
 
@@ -42,9 +41,8 @@ pub struct Iteration {
 	root: LocalId,
 	path: FieldPath,
 	length: Side,
-	index: Expression,
-	sequence: Type,
-	item: Option<LocalId>,
+	/// Each name and the full path from the original collection.
+	bindings: Vec<(LocalId, FieldPath)>,
 }
 
 impl<'tree> Checker<'tree> {
@@ -58,7 +56,18 @@ impl<'tree> Checker<'tree> {
 		}
 		match value.value_type() {
 			other if self.is_range(other) => self.stored_count(body, source, value),
-			Type::Array(id) => self.array_count(body, source, value, id),
+			Type::Array(id) => self.collection_count(body, source, value, self.types.item_type(id)),
+			Type::Table(id) => {
+				if let Some(index) = source.index {
+					self.error(
+						codes::RANGE_INDEX,
+						"Maps and sets have no index. Remove the second name",
+						index.span(),
+					);
+					return None;
+				}
+				self.collection_count(body, source, value, self.types.table_item(id))
+			}
 			other if self.types.accepts(Type::String, other) => {
 				let text = self.present(value, "for")?;
 				self.string_count(body, source, text)
@@ -73,6 +82,31 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		.map(Source::Count)
+	}
+
+	fn scalar_binding(&mut self, source: &syntax::For) -> Option<Option<Name>> {
+		let Some(pattern) = source.pattern else {
+			return Some(None);
+		};
+		match syntax::binding_pattern(self.tree, pattern) {
+			syntax::BindingPattern::Name(name) => Some(Some(name)),
+			syntax::BindingPattern::Array(..) => {
+				self.error(
+					codes::ARRAY_LOOP_PATTERN,
+					"A loop cannot use an array pattern",
+					self.span(pattern),
+				);
+				None
+			}
+			_ => {
+				self.error(
+					codes::PATTERN_MISMATCH,
+					"A range or string gives one value. Bind it with a name",
+					self.span(pattern),
+				);
+				None
+			}
+		}
 	}
 
 	fn range_binding(
@@ -108,9 +142,10 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Box<Count>> {
 		let has_start = self.start_presence(&value).interval.maximum != 0;
 		self.range_binding(source, has_start, value.span())?;
+		let name = self.scalar_binding(source)?;
 		let local = self.counter_local(
 			body,
-			source.name,
+			name,
 			Side::within(Interval::bounds(self.target)),
 			value.span(),
 		)?;
@@ -124,7 +159,7 @@ impl<'tree> Checker<'tree> {
 		Some(Box::new(Count {
 			counter,
 			prefix: Vec::new(),
-			binding: None,
+			bindings: Vec::new(),
 			iteration: None,
 		}))
 	}
@@ -150,11 +185,12 @@ impl<'tree> Checker<'tree> {
 		if end.as_ref().is_some_and(|end| !end.effects.completes) {
 			return Some(Source::Leaves(Box::new(end?.after(start))));
 		}
-		let counter = self.counter(body, source.name, start, end, range.inclusive, range.span)?;
+		let name = self.scalar_binding(source)?;
+		let counter = self.counter(body, name, start, end, range.inclusive, range.span)?;
 		Some(Source::Count(Box::new(Count {
 			counter,
 			prefix: Vec::new(),
-			binding: None,
+			bindings: Vec::new(),
 			iteration: None,
 		})))
 	}
@@ -219,48 +255,48 @@ impl<'tree> Checker<'tree> {
 		let end = self.length(text.clone(), span);
 		let mut counter = self.counter(body, source.index, start, Some(end), false, span)?;
 		counter.effects = effects;
-		let point = match source.name {
+		let point = match self.scalar_binding(source)? {
 			Some(name) => self.declare(body, name, LocalKind::Let, Some(Type::String))?,
 			None => body.temporary(span, Type::String)?,
 		};
 		counter.code_point = Some(point);
 		let index = Value::new(ExpressionKind::Local(counter.local), integer, span);
 		let read = self.read_string(text, index, StringRead::CodePoint, span);
-		let binding = Some(initialize(self, body, point, read, None).0);
+		let bindings = vec![initialize(self, body, point, read, None).0];
 		Some(Box::new(Count {
 			counter,
 			prefix,
-			binding,
+			bindings,
 			iteration: None,
 		}))
 	}
 
-	fn array_count(
+	fn collection_count(
 		&mut self,
 		body: &mut Body<'tree>,
 		source: &syntax::For,
-		mut array: Value,
-		id: ArrayId,
+		mut collection: Value,
+		item_type: Type,
 	) -> Option<Box<Count>> {
-		let span = array.span();
-		self.inferred_type(array.value_type(), span)?;
-		let effects = array.effects;
+		let span = collection.span();
+		self.inferred_type(collection.value_type(), span)?;
+		let effects = collection.effects;
 		let mut prefix = Vec::new();
-		let (root, path) = if let Some(local) = place_root(&array.expression) {
-			let path = self.place_path(body, &mut array.expression, &mut prefix, false)?;
+		let (root, path) = if let Some(local) = place_root(&collection.expression) {
+			let path = self.place_path(body, &mut collection.expression, &mut prefix, false)?;
 			body.expand_path(local, &path)
 		} else {
-			let local = body.temporary(span, array.value_type())?;
-			prefix.push(initialize(self, body, local, array, None).0);
-			array = self.local_value(body, local, span)?;
+			let local = body.temporary(span, collection.value_type())?;
+			prefix.push(initialize(self, body, local, collection, None).0);
+			collection = self.local_value(body, local, span)?;
 			(local, Vec::new())
 		};
-		if array.origin.is_none() {
-			array.origin = body.facts.new_value(array.side().interval).origin;
+		if collection.origin.is_none() {
+			collection.origin = body.facts.new_value(collection.side().interval).origin;
 		}
-		let length = array.side();
+		let length = collection.side();
 		let start = Value::integer(0.into(), Type::Integer(self.integer()), span);
-		let end = self.length(array.clone(), span);
+		let end = self.length(collection.clone(), span);
 		let mut counter = self.counter(body, source.index, start, Some(end), false, span)?;
 		counter.effects = effects;
 		let index = Expression {
@@ -272,49 +308,67 @@ impl<'tree> Checker<'tree> {
 			root,
 			path,
 			length,
-			index,
-			sequence: Type::Array(id),
-			item: None,
+			bindings: Vec::new(),
 		};
-		let binding = if let Some(name) = source.name {
-			let kind = if self.mutable_source(body, &iteration) {
-				LocalKind::Mutable
-			} else {
-				LocalKind::Let
-			};
-			let item_type = self.types.item_type(id);
-			let local = self.declare(body, name, kind, Some(item_type))?;
-			body.locals[local.0 as usize].item_of = Some(root);
-			iteration.item = Some(local);
+		let bindings = if let Some(pattern) = source.pattern {
 			let read = ExpressionKind::Index {
 				length: None,
-				array: Box::new(array.expression),
-				index: Box::new(iteration.index.clone()),
+				array: Box::new(collection.expression),
+				index: Box::new(index),
 			};
-			let item = Value::new(read, item_type, name.span());
-			Some(initialize(self, body, local, item, None).0)
+			let item = Value::new(read, item_type, self.span(pattern));
+			let bindings = self.iteration_bindings(body, pattern, item)?;
+			self.iteration_places(body, &mut iteration, &bindings);
+			bindings
 		} else {
-			None
+			Vec::new()
 		};
 		Some(Box::new(Count {
 			counter,
 			prefix,
-			binding,
+			bindings,
 			iteration: Some(iteration),
 		}))
 	}
 
-	fn mutable_source(&self, body: &Body, iteration: &Iteration) -> bool {
-		body.local(iteration.root)
-			.is_some_and(|local| local.kind == LocalKind::Mutable)
-			&& !iteration.path.iter().any(|step| match step {
-				PathStep::Field(Type::Object(id), field) => self.types.fields(*id)[*field].readonly,
-				PathStep::Shared(field) => field
-					.choices
-					.iter()
-					.any(|choice| self.types.fields(choice.object)[choice.field].readonly),
-				_ => false,
-			})
+	fn iteration_places(&self, body: &mut Body, iteration: &mut Iteration, bindings: &[Statement]) {
+		for binding in bindings {
+			let Statement::Declare { local, value } = binding else {
+				continue;
+			};
+			let Some((root, path)) = body.read_place(value) else {
+				continue;
+			};
+			debug_assert_eq!(root, iteration.root);
+			let mutable = body
+				.local(root)
+				.is_some_and(|owner| owner.kind == LocalKind::Mutable)
+				&& self.mutable_path(&path);
+			let state = &mut body.locals[local.0 as usize];
+			state.item_of = Some(root);
+			if mutable {
+				state.kind = LocalKind::Mutable;
+			}
+			iteration.bindings.push((*local, path));
+		}
+	}
+
+	/// A map entry can change only through its value. A set item is a key.
+	fn mutable_path(&self, path: &[PathStep]) -> bool {
+		path.iter().enumerate().all(|(position, step)| match step {
+			PathStep::Index(Type::Table(id), _) => {
+				id.is_map() && matches!(path.get(position + 1), Some(PathStep::Field(_, 1)))
+			}
+			PathStep::Field(Type::Object(id), field) => !self.types.fields(*id)[*field].readonly,
+			PathStep::Shared(field) => {
+				field.has_one_type(&self.types)
+					&& field
+						.choices
+						.iter()
+						.all(|choice| !self.types.fields(choice.object)[choice.field].readonly)
+			}
+			_ => true,
+		})
 	}
 
 	/// A computed argument is a value. A direct argument can still designate a
@@ -357,7 +411,7 @@ impl<'tree> Checker<'tree> {
 		}) {
 			self.error(
 				codes::ITERATION_WRITE,
-				"Cannot change the structure of an array while iterating over it",
+				"Cannot change the structure of a collection while iterating over it",
 				span,
 			);
 			return None;
@@ -376,18 +430,22 @@ impl<'tree> Checker<'tree> {
 	) -> Option<()> {
 		let (root, path) = body.expand_path(local, path);
 		self.can_change(body, root, &path, span)?;
-		for iteration in &body.iterations {
-			if root == iteration.root
-				&& path.len() == iteration.path.len() + 1
-				&& overlaps(&path, &iteration.path)
-				&& let Some(item) = iteration.item
-				&& item != local
-				&& let Some(range) = body
-					.local(item)?
-					.value_type
-					.and_then(|value_type| self.fact_range(value_type))
-			{
-				body.facts.assign(item, Side::within(range));
+		for iteration in body
+			.iterations
+			.iter()
+			.filter(|iteration| root == iteration.root)
+		{
+			for (item, bound) in &iteration.bindings {
+				if *item != local
+					&& path.len() <= bound.len()
+					&& overlaps(&path, bound)
+					&& let Some(range) = body
+						.local(*item)?
+						.value_type
+						.and_then(|ty| self.fact_range(ty))
+				{
+					body.facts.assign(*item, Side::within(range));
+				}
 			}
 		}
 		if let Some(writes) = &mut body.selections {
@@ -437,16 +495,14 @@ impl Body<'_> {
 
 	/// Paths of nested loop bindings are relative to the original array.
 	pub(super) fn expand_path(&self, local: LocalId, path: &[PathStep]) -> (LocalId, FieldPath) {
-		let Some(iteration) = self.iterations.iter().find(|it| it.item == Some(local)) else {
-			return (local, path.to_vec());
-		};
-		let mut full = iteration.path.clone();
-		full.push(PathStep::Index(
-			iteration.sequence,
-			Box::new(iteration.index.clone()),
-		));
-		full.extend_from_slice(path);
-		(iteration.root, full)
+		for iteration in &self.iterations {
+			if let Some((_, prefix)) = iteration.bindings.iter().find(|(item, _)| *item == local) {
+				let mut full = prefix.clone();
+				full.extend_from_slice(path);
+				return (iteration.root, full);
+			}
+		}
+		(local, path.to_vec())
 	}
 
 	/// A repeated read of the same field or indexed place sees the length

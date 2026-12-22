@@ -1,4 +1,4 @@
-for (a, b) in 0..3 { } -- error: E-LEVEL-1
+for (a, b) in 0..3 { } -- error: E-DST-2
 for parallel i in 0..3 { } -- error: E-LEVEL-1
 @for i in 0..3 { } -- error: E-LEVEL-1
 let value = for i in 0..3 { } -- error: E-LOOP-6

@@ -1,7 +1,7 @@
 -- A tuple pattern and an index on a scalar each have their own diagnostic.
 let pair = (1, "one")
 let (number, text) = pair
-for (key, value) in 0..3 { -- error: E-LEVEL-1
+for (key, value) in 0..3 { -- error: E-DST-2
 	console.log(key, value)
 }
 let name = when pair is {

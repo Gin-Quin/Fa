@@ -1,0 +1,25 @@
+mutable pairs = [{ left = 1, right = 2 }, { left = 3, right = 4 }]
+for { left, right as other }, index in pairs {
+	pairs[index] = { left = left + 10, right = other + 10 }
+	console.log(left, other)
+	left += 100
+	pairs[index].right += 1
+	console.log(other)
+}
+-- prints: 11 12
+-- prints: 13
+-- prints: 13 14
+-- prints: 15
+console.log(pairs)
+-- prints: [{ left = 111, right = 13 }, { left = 113, right = 15 }]
+
+mutable rows = [("a", { scores = [2, 4], enabled = false })]
+for (name, { scores, ...extra }) in rows {
+	for score in scores {
+		score += 1
+	}
+	console.log(name, extra)
+}
+-- prints: a { enabled = false }
+console.log(rows[0][1].scores)
+-- prints: [3, 5]

@@ -474,9 +474,7 @@ fn finish_count(
 ) -> (Statement, Effects) {
 	let counter = count.counter;
 	let mut prefix = count.prefix;
-	if let Some(binding) = count.binding {
-		block.block.statements.insert(0, binding);
-	}
+	block.block.statements.splice(..0, count.bindings);
 	// Like a `loop`, a range without an end completes only through a `break`.
 	let completes = !matches!(
 		*counter.range,

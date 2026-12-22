@@ -1,0 +1,5 @@
+mutable scores: Map<String, Integer> = [("first", 1)]
+for (name, score) in scores {
+	score += 2
+	console.log(name, score)
+}

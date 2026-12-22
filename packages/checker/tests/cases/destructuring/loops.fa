@@ -1,0 +1,16 @@
+for [x, y] in [[1, 2]] { } -- error: E-LOOP-2
+for { values [first] } in [{ values = [1] }] { } -- error: E-LOOP-2
+for { a = 1 } in [{ a = 2 }] { } -- error: E-DST-4
+for { x } in "abc" { } -- error: E-DST-2
+for (first, second) in [(1, 2)] {
+	second = first -- error: E-DECL-3
+}
+type Group = { readonly fixed: Integer, members: Array<Integer> }
+mutable groups: Array<Group> = [{ fixed = 1, members = [1] }]
+for { fixed, members }, index in groups {
+	fixed = 2 -- error: E-DECL-3
+	for member in members {
+		groups[index].members = [] -- error: E-LOOP-4
+		groups[index] = { fixed = 2, members = [member] } -- error: E-LOOP-4
+	}
+}

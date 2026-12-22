@@ -76,6 +76,8 @@ pub const TRY_ON_STORE: &str = "E-DECL-15";
 pub const PATTERN_MISMATCH: &str = "E-DST-2";
 /// A field absent from the source of a binding.
 pub const MISSING_PATTERN_FIELD: &str = "E-DST-3";
+/// A pattern in a context that cannot supply a default.
+pub const PATTERN_DEFAULT: &str = "E-DST-4";
 /// A tuple pattern must name every item.
 pub const PATTERN_ARITY: &str = "E-DST-5";
 /// Two bindings with the same name within one pattern.
@@ -116,7 +118,9 @@ pub const BRANCH_WITHOUT_VALUE: &str = "E-IF-3";
 
 /// A `for` source without elements.
 pub const NOT_ITERABLE: &str = "E-LOOP-1";
-/// A second binding on a range.
+/// An array pattern in a loop could fail.
+pub const ARRAY_LOOP_PATTERN: &str = "E-LOOP-2";
+/// A second binding on a range or unordered collection.
 pub const RANGE_INDEX: &str = "E-LOOP-3";
 /// A write that can invalidate iteration.
 pub const ITERATION_WRITE: &str = "E-LOOP-4";

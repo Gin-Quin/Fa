@@ -96,6 +96,7 @@ impl<'tree> Checker<'tree> {
 			signature.postconditions,
 		)?;
 		Some(self.types.function_type(FunctionType {
+			prints_arguments: false,
 			variadic,
 			names: FunctionType::parameter_names(&start.locals[..parameters.len()]),
 			parameters,
@@ -117,6 +118,7 @@ impl<'tree> Checker<'tree> {
 			&& let Some(checked) = &entry.checked
 		{
 			let signature = FunctionType {
+				prints_arguments: false,
 				names: Vec::new(),
 				variadic: false,
 				parameters: checked
@@ -163,7 +165,11 @@ impl<'tree> Checker<'tree> {
 			.map(|parameter| parameter.value_type)
 			.collect::<Option<_>>()?;
 		let contract = signature.contract.clone();
+		let prints_arguments = signature.forward.as_ref().is_some_and(
+			|forward| matches!(forward.ty, Type::Function(id) if self.types.function(id).prints_arguments),
+		);
 		let ty = self.types.function_type(FunctionType {
+			prints_arguments,
 			variadic: signature.variadic,
 			names: FunctionType::parameter_names(signature.parameters()),
 			parameters,
@@ -245,6 +251,16 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let signature = self.types.function(id).clone();
+		if signature.prints_arguments {
+			let (values, effects) = self.arguments(body, arguments, &[], None);
+			let effects = function.effects.then(effects);
+			if !effects.completes {
+				let prefix = std::iter::once(function.expression)
+					.chain(values?.into_iter().map(|value| value.expression));
+				return Some(Value::stopped_operands(prefix, effects, span));
+			}
+			return self.invoke(body, &signature, function, values?, effects, span);
+		}
 		let parameters: Vec<_> = signature
 			.parameters
 			.iter()
@@ -290,6 +306,11 @@ impl<'tree> Checker<'tree> {
 		effects: Effects,
 		span: SourceSpan,
 	) -> Option<Value> {
+		let values = if signature.prints_arguments {
+			vec![self.console_line(values, span)?]
+		} else {
+			values
+		};
 		let fact = self.invocation_fact(body, signature, &values, span)?;
 		let kind = ExpressionKind::IndirectCall {
 			callee: Box::new(function.expression),
@@ -345,12 +366,13 @@ impl<'tree> Checker<'tree> {
 		let target = self.types.function(expected).clone();
 		if source.variadic != target.variadic
 			|| source.variadic && source.parameters.last() != target.parameters.last()
-			|| source.parameters.len() != target.parameters.len()
-			|| !source
-				.parameters
-				.iter()
-				.zip(&target.parameters)
-				.all(|(&takes, &offered)| self.types.accepts(takes, offered))
+			|| !source.prints_arguments
+				&& (source.parameters.len() != target.parameters.len()
+					|| !source
+						.parameters
+						.iter()
+						.zip(&target.parameters)
+						.all(|(&takes, &offered)| self.types.accepts(takes, offered)))
 			|| target.result != Type::Void && !self.types.accepts(target.result, source.result)
 			|| !self.types.accepts(target.errors, source.errors)
 		{
@@ -366,7 +388,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let mut sides = target.inputs(&body, 1);
 		target.contract.assume(&mut body, &sides);
-		let args = (1..=source.parameters.len())
+		let args = (1..=target.parameters.len())
 			.map(|i| self.local_value(&mut body, LocalId(i as u32), span))
 			.collect::<Option<_>>()?;
 		let function = self.local_value(&mut body, LocalId(0), span)?;

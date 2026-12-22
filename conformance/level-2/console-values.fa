@@ -1,0 +1,19 @@
+let log = console.log
+log("ok")
+-- prints: ok
+log(2, "text", true, [1, 2])
+-- prints: 2 text true [1, 2]
+let error = console.error
+error("invalid", 3)
+-- stderr: invalid 3
+function write = (output: (Integer, String) => Void) => output(4, "next")
+write(console.log)
+write(log)
+-- prints: 4 next
+-- prints: 4 next
+let emit: (Boolean) => Void = console.log
+emit(true)
+-- prints: true
+function report = console.log
+report("report", 7)
+-- prints: report 7

@@ -1,3 +1,0 @@
--- Accepted by the analyzer; the JavaScript backend currently refuses this.
-let log = console.log
-log("ok")

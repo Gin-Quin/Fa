@@ -17,6 +17,7 @@ use crate::values::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
 
 mod arguments;
 mod composition;
+mod console;
 mod declarations;
 mod factories;
 mod lambdas;
@@ -928,6 +929,16 @@ impl<'tree> Checker<'tree> {
 			Some(Callee::Function(function)) => self.functions.get(function.0 as usize),
 			_ => None,
 		};
+		if let Some(Callee::Function(function)) = callee
+			&& let Some(forward) = entry
+				.and_then(|e| e.signature.as_ref())
+				.and_then(|s| s.forward.as_ref())
+			&& let Type::Function(id) = forward.ty
+			&& self.types.function(id).prints_arguments
+		{
+			let function = self.function_value(function, span)?;
+			return self.indirect_call(body, function, arguments, span);
+		}
 		let function_name = entry
 			.filter(|entry| entry.signature.is_some())
 			.map(|entry| entry.name);

@@ -400,6 +400,8 @@ pub struct FunctionTypeId(pub u32);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FunctionType {
+	/// The caller formats any printable arguments as one line for a console function.
+	pub(crate) prints_arguments: bool,
 	/// The final formal is an array assembled by the caller.
 	pub variadic: bool,
 	/// Names for binding by name. They do not affect assignability.

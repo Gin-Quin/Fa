@@ -587,6 +587,9 @@ impl<'tree> Checker<'tree> {
 			} => Some(self.partial(body, function, arguments, span, false)?.value),
 			View::Compose(operands) => Some(self.composition(body, operands, span)?.0),
 			View::Call { callee, arguments } => self.call(body, index, callee, arguments, wants),
+			View::Access(operands) if matches!(syntax::view(self.tree, operands[0]), View::Name(name) if self.text(name) == "console") => {
+				self.console_reference(body, operands, span)
+			}
 			View::Access(operands) => self.access(body, operands, span),
 			View::Object(members) => self.object_literal(body, None, members, span, wants),
 			View::TypedObject { type_name, members } => {

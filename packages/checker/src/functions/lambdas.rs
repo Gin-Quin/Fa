@@ -214,6 +214,7 @@ impl<'tree> Checker<'tree> {
 		let own = if let Some(name) = name {
 			let ty = result.map(|result| {
 				self.types.function_type(FunctionType {
+					prints_arguments: false,
 					variadic,
 					names: names.clone(),
 					parameters: parameters.clone(),
@@ -281,6 +282,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let function = self.generated_function(label, span, parameters.len(), result, checked);
 		let ty = self.types.function_type(FunctionType {
+			prints_arguments: false,
 			variadic,
 			names,
 			parameters,

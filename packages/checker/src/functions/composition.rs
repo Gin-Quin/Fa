@@ -162,6 +162,7 @@ impl<'tree> Checker<'tree> {
 			checked,
 		);
 		let ty = self.types.function_type(FunctionType {
+			prints_arguments: false,
 			variadic: first.variadic,
 			names: first.names.clone(),
 			parameters: first.parameters.clone(),

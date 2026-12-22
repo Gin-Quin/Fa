@@ -109,6 +109,7 @@ impl Checker<'_> {
 		let checked = checked_body(body, output.into_block().block)?;
 		let id = self.generated_function("method", span, 1, result, checked);
 		let ty = self.types.function_type(FunctionType {
+			prints_arguments: false,
 			parameters: vec![parameter],
 			names: Vec::new(),
 			variadic: false,

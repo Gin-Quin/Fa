@@ -191,6 +191,7 @@ impl<'tree> Checker<'tree> {
 			checked,
 		);
 		let ty = self.types.function_type(FunctionType {
+			prints_arguments: false,
 			variadic: source.variadic,
 			names,
 			parameters: remaining,

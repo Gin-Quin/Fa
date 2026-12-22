@@ -4,3 +4,6 @@ let row: model.Box<Integer>.Row<String> = box.row("item")
 let label = model.Box<Integer>.Row<String>.label<String>
 console.log(row.get(), row.label("#"), label(row, "row "))
 -- prints: item #7! row 7!
+let payload = library.data.types.Container.Result.Ok("ok")
+console.log(library.data.types.pass("tea"), payload == library.data.types.Container.Result<String>.Ok("ok"))
+-- prints: tea true

@@ -82,8 +82,11 @@ impl<'tree> Checker<'tree> {
 			let (template, explicit) = self.generic_at(Some(body), first)?;
 			return Some((template, explicit.unwrap_or_default()));
 		}
-		let name = self.referenced_path(Some(body), operands)?;
-		Some((self.template_named(name)?, &[]))
+		let template = match self.referenced_path(Some(body), operands)? {
+			Some(name) => self.template_named(name)?,
+			None => self.member_on_path(Some(body), operands)?,
+		};
+		Some((template, &[]))
 	}
 
 	/// A context can contain several members of one instance. If it contains

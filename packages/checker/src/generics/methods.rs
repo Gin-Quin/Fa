@@ -64,6 +64,16 @@ impl<'tree> Checker<'tree> {
 		let View::Access(operands) = syntax::view(self.tree, target) else {
 			return None;
 		};
+		self.member_on_path(body, operands)
+	}
+
+	/// A nested union constructor can omit its generic arguments. Its
+	/// qualifier then occupies the prefix of a longer member path.
+	pub(super) fn member_on_path(
+		&mut self,
+		body: Option<&Body>,
+		operands: &[usize],
+	) -> Option<Template<'tree>> {
 		let (&last, prefix) = operands.split_last()?;
 		let name = self.text(syntax::identifier(self.tree, last)?);
 		let owner = match *prefix {
@@ -92,7 +102,7 @@ impl<'tree> Checker<'tree> {
 				owner
 			}
 		};
-		let owner = self.method_declaration(owner, self.span(target))?;
+		let owner = self.method_declaration(owner, self.span(last))?;
 		self.owned_template(owner, name)
 	}
 }

@@ -214,14 +214,17 @@ impl<'tree> Checker<'tree> {
 			View::Name(_) => &single,
 			_ => return None,
 		};
-		self.referenced_path(body, operands)
+		self.referenced_path(body, operands).flatten()
 	}
 
-	pub fn referenced_path(&self, body: Option<&Body>, operands: &[usize]) -> Option<Name> {
-		let (Symbol::Declaration(name), len) = self.path(body, operands).ok()?? else {
-			return None;
-		};
-		(len == operands.len()).then_some(name)
+	/// A declaration names a candidate directly. A longer path can
+	/// name a nested type. A folder or invalid path cannot name either.
+	pub fn referenced_path(&self, body: Option<&Body>, operands: &[usize]) -> Option<Option<Name>> {
+		match self.path(body, operands).ok()? {
+			Some((Symbol::Declaration(name), len)) if len == operands.len() => Some(Some(name)),
+			Some((Symbol::Folder(_), _)) => None,
+			_ => Some(None),
+		}
 	}
 
 	pub fn referenced_function(&self, body: &Body, index: usize) -> Option<FunctionId> {

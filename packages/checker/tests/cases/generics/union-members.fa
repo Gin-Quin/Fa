@@ -6,3 +6,8 @@ type Result<Value, Failure> = Union { Ok = Value, Failed = Failure }
 let given: Result<Integer, String> = Result.Ok(3)
 let invalid = Result.Ok(3) -- error: GN015
 let mismatch: Result<Integer, String> = Result.Ok("bad") -- error: E-TYPE-1
+type Outer = {
+	type Box<T: Integer> = Union { Full = T, Empty }
+}
+let nested = Outer.Box.Full("three") -- error: GN010
+let absent = Outer.Box.Empty -- error: GN015

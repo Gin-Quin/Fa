@@ -1,0 +1,24 @@
+type Outer = {
+	type Result<T> = Union { Ok = T, Empty }
+	function empty = (): Self.Result<Integer> => Self.Result.Empty
+}
+let same = Outer.Result<Integer>.Ok(7)
+console.log(Outer.Result.Ok(7) == same, Outer.empty() == Outer.Result<Integer>.Empty)
+-- prints: true true
+
+type Mailbox<K> = {
+	type Notice<V> = Union { Sent = { id: K, value: V }, Missing }
+}
+let sent = Mailbox<String>.Notice.Sent { id = "k", value = 5 }
+let present = Mailbox<String>.Notice<Integer>.Sent { id = "k", value = 5 }
+console.log(sent == present)
+-- prints: true
+
+namespace library = {
+	type Store = {
+		type Result<Item> = Union { Good = Item, Missing }
+	}
+}
+let item = library.Store.Result.Good("tea")
+console.log(item == library.Store.Result<String>.Good("tea"))
+-- prints: true

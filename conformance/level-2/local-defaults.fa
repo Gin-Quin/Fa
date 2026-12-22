@@ -1,0 +1,19 @@
+function run = (initial: Integer) => {
+	mutable amount = initial
+	function add = (value: Integer = amount, extra: Integer = value + 1): Integer => value + extra
+	function live = (x: Integer = amount): Integer => x
+	let saved = add
+	amount += 2
+	console.log(add(), add(extra = 5), add(extra = 1, value = 2), saved(2, 4), live())
+	function multiply = (a: Integer, b: Integer) => a * b
+	console.log(multiply(b = 4, a = 3))
+}
+run(10)
+-- prints: 21 15 3 6 12
+-- prints: 12
+function call = (n: Integer): Integer => {
+	function count = (value: Integer, step: Integer = 1): Integer => if value <= 0 { n } else { count(value - 1) + step }
+	count(2)
+}
+console.log(call(6))
+-- prints: 8

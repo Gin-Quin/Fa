@@ -953,7 +953,7 @@ impl<'tree> Checker<'tree> {
 		};
 		// A use as a value gives a local function an immutable environment.
 		body.locals[local.0 as usize].direct_function = false;
-		self.local_value(body, local, span)
+		self.local_reference(body, local, span)
 	}
 
 	/// A local keeps its side unless narrowing changes the type and hence the positions.

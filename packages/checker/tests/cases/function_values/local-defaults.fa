@@ -1,0 +1,9 @@
+function run = () => {
+	function add = (n: Integer, other: Integer = n) => n + other
+	let stored = add
+	add(1, n = 2) -- error: FN022
+	add(unknown = 1) -- error: FN023
+	stored(1) -- error: FN024
+	stored(other = 2, n = 1) -- error: FN027
+}
+run()

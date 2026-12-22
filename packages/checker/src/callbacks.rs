@@ -303,7 +303,7 @@ impl<'tree> Checker<'tree> {
 		if let syntax::View::Name(name) = syntax::view(self.tree, index)
 			&& let Some(local) = body.lookup(self.text(name))
 		{
-			return self.local_value(body, local, self.span(index));
+			return self.local_reference(body, local, self.span(index));
 		}
 		self.value(body, index, Wants::Value)
 	}

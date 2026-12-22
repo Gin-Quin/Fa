@@ -3,7 +3,7 @@
 
 use fa_parser::{Name, SourceSpan};
 
-use super::ResultState;
+use super::{DefaultArgument, LocalFunction, ResultState};
 use crate::check::{Checker, checked_body};
 use crate::checked::{Expression, ExpressionKind, FunctionType, LocalId, Statement, Type};
 use crate::codes;
@@ -19,6 +19,7 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		name: Name,
 	) -> Option<(Statement, Effects)> {
+		let mut declaration = None;
 		let value = self.nested(self.span(index), 1, |checker| {
 			if let Some((annotation, expression)) = syntax::function_expression(checker.tree, index)
 			{
@@ -37,7 +38,7 @@ impl<'tree> Checker<'tree> {
 				}
 				Some(value)
 			} else {
-				checker.lambda(outer, index, None, false)
+				checker.with_declaration(outer, index, None, false, &mut declaration)
 			}
 		});
 		let local = self.declare(
@@ -47,6 +48,11 @@ impl<'tree> Checker<'tree> {
 			value.as_ref().map(Value::value_type),
 		)?;
 		let value = value?;
+		let public = declaration.unwrap_or_else(|| LocalFunction {
+			public: value.value_type(),
+			defaults: Vec::new(),
+		});
+		outer.locals[local.0 as usize].local_function = Some(Box::new(public));
 		outer.locals[local.0 as usize].direct_function = matches!(&value.expression.kind,ExpressionKind::Closure(_,captures)
 			if captures.iter().all(|e|matches!(e.kind,ExpressionKind::Local(_))));
 		Some(statements::initialize(self, outer, local, value, None))
@@ -59,13 +65,24 @@ impl<'tree> Checker<'tree> {
 		expected: Option<&FunctionType>,
 		infer_result: bool,
 	) -> Option<Value> {
+		self.with_declaration(outer, index, expected, infer_result, &mut None)
+	}
+
+	fn with_declaration(
+		&mut self,
+		outer: &mut Body<'tree>,
+		index: usize,
+		expected: Option<&FunctionType>,
+		infer_result: bool,
+		declaration: &mut Option<LocalFunction>,
+	) -> Option<Value> {
 		let mut loops = LoopPass {
 			rehearsing: self.loops.rehearsing,
 			..LoopPass::default()
 		};
 		std::mem::swap(&mut self.loops, &mut loops);
 		let caller = self.caller.take();
-		let value = self.lambda_body(outer, index, expected, infer_result);
+		let value = self.lambda_body(outer, index, expected, infer_result, declaration);
 		self.caller = caller;
 		self.loops = loops;
 		value
@@ -77,6 +94,7 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		expected: Option<&FunctionType>,
 		infer_result: bool,
+		declaration: &mut Option<LocalFunction>,
 	) -> Option<Value> {
 		let span = self.span(index);
 		let signature = syntax::signature(self.tree, index)
@@ -94,6 +112,23 @@ impl<'tree> Checker<'tree> {
 		let mut body = Body::new(ReturnRule::NotWritten);
 		let variadic = self.check_variadic(signature.parameters)?;
 		let parameters = self.lambda_parameters(&mut body, signature.parameters, expected, span)?;
+		let mut defaults = Vec::new();
+		for (i, &index) in signature.parameters.iter().enumerate() {
+			let default = if let Parameter::Typed {
+				default: Some(expression),
+				..
+			} = syntax::parameter(self.tree, index)
+			{
+				if name.is_none() {
+					self.later(later("a default in a lambda", 2), self.span(index));
+					return None;
+				}
+				Some(self.optional_input(None, expression, parameters[i]))
+			} else {
+				None
+			};
+			defaults.push(default);
+		}
 		let result = match signature.result_type {
 			Some(written) => {
 				let ty = self.written_type(written, true)?;
@@ -145,10 +180,16 @@ impl<'tree> Checker<'tree> {
 					contract: contract.clone(),
 				})
 			});
-			Some(
-				body.declare(self.text(name), name.span(), LocalKind::Let, ty)
-					.ok()?,
-			)
+			let public = ty.map(|public| LocalFunction {
+				public,
+				defaults: defaults.clone(),
+			});
+			let ty = public.as_ref().map(|local| local.implementation_type(self));
+			let id = body
+				.declare(self.text(name), name.span(), LocalKind::Let, ty)
+				.ok()?;
+			body.locals[id.0 as usize].local_function = public.map(Box::new);
+			Some(id)
 		} else {
 			None
 		};
@@ -158,7 +199,7 @@ impl<'tree> Checker<'tree> {
 			Some(ty) if ty.has_values() => Wants::Result(ty),
 			_ => Wants::Any,
 		};
-		let bindings = self.parameter_bindings(&mut body, signature.parameters, &[])?;
+		let bindings = self.parameter_bindings(&mut body, signature.parameters, &defaults)?;
 		let block = statements::function_body(self, &mut body, signature.body, wants);
 		let recursive = own.filter(|id| body.locals[id.0 as usize].is_read);
 		if recursive.is_some()
@@ -184,7 +225,12 @@ impl<'tree> Checker<'tree> {
 		let errors = self.exact_errors(label, &body, signature.errors)?;
 		self.report_unused(&body);
 		let captures = captures(&body, outer, span);
-		let checked = checked_body(body, block.block)?;
+		let mut checked = checked_body(body, block.block)?;
+		for (i, default) in defaults.iter().enumerate() {
+			if let Some(DefaultArgument::Entry(default)) = default {
+				checked.locals[i].value_type = default.incoming;
+			}
+		}
 		let function = self.generated_function(label, span, parameters.len(), result, checked);
 		let ty = self.types.function_type(FunctionType {
 			variadic,
@@ -194,6 +240,17 @@ impl<'tree> Checker<'tree> {
 			errors,
 			contract,
 		});
+		let ty = if name.is_some() {
+			let local = LocalFunction {
+				public: ty,
+				defaults,
+			};
+			let ty = local.implementation_type(self);
+			*declaration = Some(local);
+			ty
+		} else {
+			ty
+		};
 		// Rebuild a recursive reference from this invocation's captures.
 		// It has no cycle of stored values and takes no extra argument.
 		if let Some(local) = recursive
@@ -253,7 +310,7 @@ impl<'tree> Checker<'tree> {
 				Parameter::Typed {
 					name,
 					type_expression,
-					default: None,
+					..
 				} => {
 					let ty = self.written_type(type_expression, false)?;
 					(name, self.formal_type(index, ty))
@@ -275,10 +332,6 @@ impl<'tree> Checker<'tree> {
 						return None;
 					};
 					(name, ty)
-				}
-				Parameter::Typed { .. } => {
-					self.later(later("a default in a lambda", 2), self.span(index));
-					return None;
 				}
 				Parameter::Later(later) => {
 					self.later(later, self.span(index));
@@ -318,6 +371,7 @@ impl<'tree> Checker<'tree> {
 				{
 					body.locals[inner.0 as usize].capture_from = Some(local);
 					body.locals[inner.0 as usize].direct_function = state.direct_function;
+					body.locals[inner.0 as usize].local_function = state.local_function.clone();
 				}
 			}
 			pending.extend(node.children());

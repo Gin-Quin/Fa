@@ -19,12 +19,14 @@ mod arguments;
 mod composition;
 mod declarations;
 mod lambdas;
+mod local;
 mod methods;
 mod partial;
 mod values;
 mod variadic;
 
 pub(crate) use arguments::DefaultArgument;
+pub(crate) use local::LocalFunction;
 
 pub struct FunctionEntry<'tree> {
 	pub name: &'tree str,
@@ -776,6 +778,11 @@ impl<'tree> Checker<'tree> {
 		let indirect = match syntax::view(self.tree, callee) {
 			View::Name(name) => {
 				if let Some(local) = body.lookup(self.text(name)) {
+					if body.local(local)?.local_function.is_some() {
+						return self.nested(span, 1, |checker| {
+							checker.local_call(body, local, arguments, span)
+						});
+					}
 					let function = self.local_value(body, local, self.span(callee))?;
 					return self.indirect_call(body, function, arguments, span);
 				}

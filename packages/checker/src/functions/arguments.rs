@@ -30,15 +30,15 @@ pub(crate) enum DefaultArgument {
 
 #[derive(Clone, Copy)]
 pub(crate) struct EntryDefault {
-	implementation: FunctionId,
+	implementation: Option<FunctionId>,
 	expression: usize,
 	/// `{ value: T }?` distinguishes a supplied `none` from an omitted argument.
 	provided: Type,
-	incoming: Type,
+	pub(super) incoming: Type,
 }
 
 impl EntryDefault {
-	fn supply(self, value: Expression) -> Expression {
+	pub(super) fn supply(self, value: Expression) -> Expression {
 		let span = value.span;
 		let kind = ExpressionKind::Object(vec![ObjectPart::Value(0, value)]);
 		Value::new(kind, self.provided, span).expression
@@ -254,7 +254,7 @@ impl<'tree> Checker<'tree> {
 				None => {
 					let (helper, result) = match defaults[position]? {
 						DefaultArgument::Entry(default) => {
-							target = default.implementation;
+							target = default.implementation?;
 							// This slot gives clause checking only the declared
 							// type. Emit the omission as a real none below.
 							values.push(Value::new(ExpressionKind::None, expected, span));
@@ -375,6 +375,15 @@ impl<'tree> Checker<'tree> {
 				},
 			)
 		});
+		self.optional_input(Some(implementation), expression, ty)
+	}
+
+	pub(super) fn optional_input(
+		&mut self,
+		implementation: Option<FunctionId>,
+		expression: usize,
+		ty: Type,
+	) -> DefaultArgument {
 		let provided = Type::Object(
 			self.types
 				.add_object(vec![Field::new("value".to_owned(), ty)]),
@@ -441,7 +450,7 @@ impl<'tree> Checker<'tree> {
 		defaults: &[Option<DefaultArgument>],
 	) -> Function {
 		let Some(target) = defaults.iter().find_map(|default| match default {
-			Some(DefaultArgument::Entry(default)) => Some(default.implementation),
+			Some(DefaultArgument::Entry(default)) => default.implementation,
 			_ => None,
 		}) else {
 			return function;

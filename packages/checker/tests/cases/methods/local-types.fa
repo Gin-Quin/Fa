@@ -1,0 +1,15 @@
+function work = () => {
+	type Inner = Integer
+	type Inner = String -- error: E-DECL-2
+	let local: Inner = 2
+	console.log(local)
+}
+let bad: Inner = 3 -- error: TY007
+for n in [1, 2] {
+	type Item = { n: Integer = "bad" } -- error: E-TYPE-1
+	console.log(n)
+}
+function collision = (value: Integer) => {
+	type value = Integer -- error: E-DECL-2
+	console.log(value)
+}

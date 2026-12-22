@@ -359,7 +359,7 @@ impl<'tree> Body<'tree> {
 		}
 	}
 
-	fn in_innermost_scope(&self, name: &str) -> Option<LocalId> {
+	pub fn in_innermost_scope(&self, name: &str) -> Option<LocalId> {
 		self.find(self.scopes.last()?, name)
 	}
 

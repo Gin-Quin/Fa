@@ -163,7 +163,7 @@ fn check_sources<'tree>(
 	if checker.diagnostics.iter().any(Diagnostic::is_error) && roots.len() > 1 {
 		return checker.finish(None, vec![]);
 	}
-	checker.check_functions();
+	checker.check_declarations(0, 0);
 	let statements = syntax::module(tree, roots[entry]);
 	checker.check_initializers(statements);
 	let mut tests = Vec::new();

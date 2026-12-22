@@ -139,17 +139,23 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	pub fn check_functions(&mut self) {
-		for function in 0..self.functions.len() {
+	/// Check one scope once. Resolving a declaration can add other declarations.
+	pub fn check_declarations(&mut self, first_type: usize, first_function: usize) {
+		let functions = first_function..self.functions.len();
+		let types = first_type..self.declared_types.len();
+		for function in functions.clone() {
 			if self.functions[function].is_predicate {
 				self.read_function(function);
 			}
 		}
-		self.resolve_types();
-		for function in 0..self.functions.len() {
+		for position in types {
+			let span = self.declared_types[position].name.span();
+			self.resolved(position, span);
+		}
+		for function in functions.clone() {
 			self.read_function(function);
 		}
-		for function in 0..self.functions.len() {
+		for function in functions {
 			self.check_function(function);
 		}
 	}

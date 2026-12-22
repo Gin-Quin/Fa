@@ -1,7 +1,7 @@
 //! A path crosses folder and explicit namespaces until the first declaration
 //! with a type. Any remaining steps are ordinary field or method access.
 
-use fa_parser::Name;
+use fa_parser::{Name, SourceSpan};
 
 use super::{Modules, Symbol};
 use crate::check::Checker;
@@ -329,17 +329,17 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// Block aliases have lexical scope and do not allocate runtime locals.
-	pub fn with_aliases<T>(
+	/// Types and aliases in a block have lexical scope and do not allocate runtime locals.
+	pub fn with_declarations<T>(
 		&mut self,
 		body: &mut Body<'tree>,
 		statements: &[usize],
 		check: impl FnOnce(&mut Self, &mut Body<'tree>) -> T,
 	) -> T {
-		let Some(&first) = statements
-			.iter()
-			.find(|&&index| syntax::alias(self.tree, index).is_some())
-		else {
+		let Some(&first) = statements.iter().find(|&&index| {
+			syntax::alias(self.tree, index).is_some()
+				|| matches!(syntax::view(self.tree, index), View::TypeDeclaration { .. })
+		}) else {
 			return check(self, body);
 		};
 		let saved = self.modules.current;
@@ -347,16 +347,46 @@ impl<'tree> Checker<'tree> {
 		if let Some(&scope) = self.modules.blocks.get(&key) {
 			self.modules.current = scope;
 		} else {
-			let scope = self.modules.child(None);
+			let bounds = SourceSpan::new(
+				self.span(statements[0]).start,
+				self.span(statements[statements.len() - 1]).end,
+			);
+			let scope = self.modules.child(Some(bounds));
 			self.modules.blocks.insert(key, scope);
 			self.modules.current = scope;
 			self.once(None, |checker| {
+				let first_type = checker.declared_types.len();
+				let first_function = checker.functions.len();
+				for &index in statements {
+					if let View::TypeDeclaration {
+						name,
+						parameters,
+						value,
+					} = syntax::view(checker.tree, index)
+					{
+						checker.declare_type(name, parameters, value);
+						checker.modules.bind(checker.text(name), name);
+					}
+				}
 				for &index in statements {
 					checker.bind_alias(index, Some(body), true);
 				}
+				checker.check_declarations(first_type, first_function);
 			});
 		}
 		let result = check(self, body);
+		for &index in statements {
+			if let View::TypeDeclaration { name, .. } = syntax::view(self.tree, index)
+				&& let Some(local) = body.in_innermost_scope(self.text(name))
+			{
+				body.mark_read(local);
+				self.error(
+					codes::DECLARED_TWICE,
+					format!("`{}` is already declared in this scope", self.text(name)),
+					name.span(),
+				);
+			}
+		}
 		self.modules.current = saved;
 		result
 	}

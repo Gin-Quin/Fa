@@ -142,15 +142,6 @@ impl<'tree> Checker<'tree> {
 			.position(|ty| ty.parent == Some(owner) && self.text(ty.name) == text)
 	}
 
-	/// Resolves every declared type, in the order of the file, so that each error is reported
-	/// once, outside any rehearsal of a loop.
-	pub fn resolve_types(&mut self) {
-		for position in 0..self.declared_types.len() {
-			let span = self.declared_types[position].name.span();
-			self.resolved(position, span);
-		}
-	}
-
 	/// The position of the type declared with this name.
 	pub fn declared_type(&self, text: &str) -> Option<usize> {
 		let mut scope = self.method_owner.or(self.type_scope);

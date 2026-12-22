@@ -1,0 +1,31 @@
+type Item = { text: String }
+function make = (n: Integer): String => {
+	type Item = {
+		n: Count
+		color: Color = Color.red
+		function describe = (self) => "{self.color} {self.n}"
+	}
+	type Color = Enum { red, green }
+	type Count = Integer
+	let item: Item = { n }
+	item.describe()
+}
+let item = Item { text = "top" }
+console.log(item.text, make(7))
+-- prints: top red 7
+function describe = (flag: Boolean): Integer => {
+	if flag {
+		type Item = { n: Integer = 4, function get = (self) => self.n }
+		Item {}.get()
+	} else {
+		type Item = { n: Integer = 4, function get = (self) => self.n * 2 }
+		Item {}.get()
+	}
+}
+console.log(describe(true), describe(false)) -- prints: 4 8
+for n in [2, 3] {
+	type Row = { n: Integer, function twice = (self) => self.n * 2 }
+	console.log(Row.twice(Row { n }))
+}
+-- prints: 4
+-- prints: 6

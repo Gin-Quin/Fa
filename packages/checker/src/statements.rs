@@ -205,7 +205,7 @@ pub(crate) fn statements_of<'tree>(
 	statements: &[usize],
 	wants: Wants,
 ) -> Option<BlockValue> {
-	checker.with_aliases(body, statements, |checker, body| {
+	checker.with_declarations(body, statements, |checker, body| {
 		check_statements(checker, body, statements, wants)
 	})
 }
@@ -230,7 +230,11 @@ fn check_statements<'tree>(
 	let mut is_valid = true;
 	let mut warned = false;
 	for &index in leading {
-		if checker.is_alias(index) {
+		if checker.is_alias(index)
+			|| matches!(
+				syntax::view(checker.tree, index),
+				View::TypeDeclaration { .. }
+			) {
 			continue;
 		}
 		warn_never_runs(checker, index, &result, &mut warned);
@@ -380,11 +384,6 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 		} => checker.local_function(body, index, name),
 		View::Function { name, .. } => {
 			checker.later(later("a predicate declared inside a block", 2), span);
-			let _ = checker.declare(body, name, LocalKind::Let, None);
-			None
-		}
-		View::TypeDeclaration { name, .. } => {
-			checker.later(later("a type declared inside a block", 2), span);
 			let _ = checker.declare(body, name, LocalKind::Let, None);
 			None
 		}

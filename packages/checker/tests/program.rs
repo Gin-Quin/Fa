@@ -903,8 +903,6 @@ fn a_refusal_names_the_feature_and_its_later_level() {
 		("type Response = Task<String>", "Task", 5),
 		("type Response = Task<Integer> throws ParseError", "Task", 5),
 		("type Rows = Columnar<Integer>", "Columnar", 7),
-		("let fn = \"Fa\".toUpperCase", "method", 2),
-		("let fn = [1].push", "method", 2),
 		("let a: Never = 1", "Never", 2),
 		("for parallel i in 0..3 { }", "parallel", 7),
 	] {
@@ -915,8 +913,10 @@ fn a_refusal_names_the_feature_and_its_later_level() {
 }
 
 #[test]
-fn a_malformed_level_one_construct_gets_a_correction() {
+fn a_malformed_construct_gets_a_correction() {
 	for (source, correction) in [
+		("let fn = \"Fa\".toUpperCase", "wrap the call in a lambda"),
+		("let fn = [1].push", "wrap the call in a lambda"),
 		("let bad: (Int8, Int8) = (2, 1)", "Tuple<"),
 		("let bad: Array = [1]", "Array<"),
 		("let bad: Array<Integer, Boolean> = []", "one item type"),

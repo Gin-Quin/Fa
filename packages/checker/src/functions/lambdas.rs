@@ -20,9 +20,21 @@ impl<'tree> Checker<'tree> {
 		name: Name,
 	) -> Option<(Statement, Effects)> {
 		let mut declaration = None;
+		let mut alias = None;
 		let value = self.nested(self.span(index), 1, |checker| {
 			if let Some((annotation, expression)) = syntax::function_expression(checker.tree, index)
 			{
+				if annotation.is_none()
+					&& let syntax::View::Name(source) = syntax::view(checker.tree, expression)
+					&& let Some(local) = outer.lookup(checker.text(source))
+					&& let Some(original) = &outer.local(local)?.local_function
+				{
+					// A rename stores the closure as declared. Adapt it to
+					// its public type only when the alias is used as a value.
+					declaration = Some((**original).clone());
+					outer.locals[local.0 as usize].direct_function = false;
+					return checker.local_value(outer, local, source.span());
+				}
 				let wants = match annotation {
 					Some(written) => Wants::Type(checker.written_type(written, false)?),
 					None => Wants::Value,
@@ -35,6 +47,20 @@ impl<'tree> Checker<'tree> {
 						value.span(),
 					);
 					return None;
+				}
+				if annotation.is_none()
+					&& matches!(
+						syntax::view(checker.tree, expression),
+						syntax::View::Name(_) | syntax::View::Access(_)
+					)
+					&& let ExpressionKind::Closure(id, captures) = &value.expression.kind
+					&& captures.is_empty()
+					&& checker
+						.functions
+						.get(id.0 as usize)
+						.is_some_and(|entry| entry.signature.is_some())
+				{
+					alias = Some(*id);
 				}
 				Some(value)
 			} else {
@@ -49,6 +75,7 @@ impl<'tree> Checker<'tree> {
 		)?;
 		let value = value?;
 		let public = declaration.unwrap_or_else(|| LocalFunction {
+			alias,
 			public: value.value_type(),
 			defaults: Vec::new(),
 			borrowed: Vec::new(),
@@ -182,6 +209,7 @@ impl<'tree> Checker<'tree> {
 				})
 			});
 			let public = ty.map(|public| LocalFunction {
+				alias: None,
 				public,
 				defaults: defaults.clone(),
 				borrowed: Vec::new(),
@@ -248,6 +276,7 @@ impl<'tree> Checker<'tree> {
 		});
 		let ty = if name.is_some() {
 			let local = LocalFunction {
+				alias: None,
 				public: ty,
 				borrowed,
 				defaults,

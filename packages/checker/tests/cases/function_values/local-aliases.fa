@@ -1,0 +1,11 @@
+function total = (base: Integer, extra: Integer = base + 2) => base + extra
+function run = () => {
+	function alias = total
+	alias(base = false) -- error: E-TYPE-1
+	function local = (n: Integer = 1) => n
+	function second = local
+	let stored = second
+	second(other = 3) -- error: FN023
+	stored() -- error: FN024
+}
+run()

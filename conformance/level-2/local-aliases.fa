@@ -1,0 +1,27 @@
+function total = (base: Integer, extra: Integer = base + 2) => base + extra
+function run = (initial: Integer) => {
+	mutable amount = initial
+	function add = (value: Integer = amount, extra: Integer = value + 1): Integer => value + extra
+	function renamed = add
+	function again = renamed
+	function global = total
+	function another = global
+	let stored = renamed
+	amount += 2
+	console.log(renamed(), again(extra = 5), add(), stored(2, 4))
+	console.log(global(base = 3), another(4), another(extra = 7, base = 1))
+}
+run(10)
+-- prints: 21 15 21 6
+-- prints: 8 10 8
+
+type Pair = { left: Integer, right: Integer }
+function plus = ({ left, right }: Pair, n: Integer = right) => left + n
+function call = (pair: Pair) => {
+	function alias = plus
+	function here = (offset: Integer = 1) => alias(pair) + offset
+	function nested = here
+	console.log(alias(pair), nested(), nested(offset = 2))
+}
+call({ left = 5, right = 3 })
+-- prints: 8 9 10

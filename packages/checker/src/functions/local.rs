@@ -14,6 +14,9 @@ use crate::values::{Effects, Value, Wants};
 
 #[derive(Clone)]
 pub(crate) struct LocalFunction {
+	/// A local alias of a module declaration uses its ordinary direct call
+	/// binder, which owns its defaults and tracks borrowed parameters.
+	pub alias: Option<crate::checked::FunctionId>,
 	pub public: Type,
 	pub defaults: Vec<Option<DefaultArgument>>,
 	pub borrowed: Vec<bool>,
@@ -209,6 +212,9 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let function = self.local_value(body, local, span)?;
 		let state = body.local(local)?;
+		if let Some(target) = state.local_function.as_ref()?.alias {
+			return self.user_call(body, target, None, arguments, span);
+		}
 		let name = state.name;
 		let declaration = state.local_function.clone()?;
 		if !declaration.has_defaults()

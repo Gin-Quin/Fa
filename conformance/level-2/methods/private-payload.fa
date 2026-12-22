@@ -1,0 +1,29 @@
+type Token = Union {
+	Live = { name: String, #pin: Integer }
+	Expired = { #pin: Integer = 0, name: String }
+	function issue = (name: String, pin: Integer) => Self.Live { name = name, #pin = pin }
+	function accepts = (self, pin: Integer) => self.#pin == pin
+	function read = (self): Integer => when self is {
+		Self.Live as { #pin as pin } => pin
+		Self.Expired => self.#pin
+	}
+}
+let first = Token.issue("Ada", 7)
+let again = Token.issue("Ada", 9)
+let expired = Token.Expired { name = "Ada" }
+console.log(first.read(), expired.read(), first.accepts(7), expired.accepts(7))
+-- prints: 7 0 true false
+console.log(first == again, { ...first })
+-- prints: true { name = "Ada" }
+
+type Secret = {
+	#key: String
+	function create = (key: String) => Self { #key = key }
+	function unwrap = (packet: Packet) => when packet is {
+		Packet.Data => packet.#key
+		Packet.Empty => "empty"
+	}
+}
+type Packet = Union { Data = Secret, Empty }
+console.log(Secret.unwrap(Packet.Data(Secret.create("abc"))))
+-- prints: abc

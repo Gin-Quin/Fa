@@ -69,12 +69,14 @@ impl Checker<'_> {
 					Some(Payload::Literal(Box::new(literal)))
 				}
 				Some(index) => {
-					let ty = self.written_type(index, false)?;
 					let written = syntax::ungrouped(self.tree, index);
-					Some(match (ty, syntax::view(self.tree, written)) {
-						(Type::Object(id), View::Object(_)) => Payload::Record(id),
-						_ => Payload::Typed(ty),
-					})
+					if let View::Object(fields) = syntax::view(self.tree, written) {
+						let id = self
+							.nested(self.span(index), 1, |checker| checker.payload_type(fields))?;
+						Some(Payload::Record(id))
+					} else {
+						Some(Payload::Typed(self.written_type(index, false)?))
+					}
 				}
 				None => None,
 			};

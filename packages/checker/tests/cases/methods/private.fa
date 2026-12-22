@@ -20,3 +20,11 @@ let { #key as key } = one -- error: E-OBJ-4
 mutable item = Secret.create()
 item.#key = "new" -- error: E-OBJ-4
 item .= { #key = "new" } -- error: E-OBJ-4
+type Ticket = Union { Valid = { #number: Integer = 1 }, Invalid }
+let ticket = Ticket.Valid {}
+console.log(ticket.#number) -- error: E-OBJ-4
+let hiddenNumber = Ticket.Valid { #number = 1 } -- error: E-OBJ-4
+type Envelope = Union {
+	Entry = Secret
+	function invalid = (self) => self.#key -- error: E-OBJ-4
+}

@@ -40,6 +40,12 @@ enum Resolution {
 	Done(Option<Type>),
 }
 
+enum ObjectSite {
+	Declaration(usize),
+	Payload,
+	Anonymous,
+}
+
 impl<'tree> Checker<'tree> {
 	/// Record declarations before resolving references to them.
 	pub fn declare_type(&mut self, name: Name, parameters: &'tree [usize], value: usize) {
@@ -219,9 +225,9 @@ impl<'tree> Checker<'tree> {
 					checker.activate_type(position);
 					checker.once(None, |checker| {
 						checker.nested(span, 1, |checker| match syntax::view(checker.tree, value) {
-							View::Object(members) => {
-								checker.declared_object(Some(position), members)
-							}
+							View::Object(members) => checker
+								.declared_object(ObjectSite::Declaration(position), members)
+								.map(Type::Object),
 							View::Enumeration(members) => checker.enumeration(name, members),
 							View::NamedUnion {
 								members,
@@ -246,16 +252,24 @@ impl<'tree> Checker<'tree> {
 
 	/// `{ x: Integer, y: Integer }`: each field once, with a type that has values.
 	pub fn object_type(&mut self, members: &[usize]) -> Option<Type> {
-		self.declared_object(None, members)
+		self.declared_object(ObjectSite::Anonymous, members)
+			.map(Type::Object)
 	}
 
-	fn declared_object(&mut self, owner: Option<usize>, members: &[usize]) -> Option<Type> {
+	/// An inline record belongs to its union for private field access.
+	/// Its fields cannot declare methods or nested types of their own.
+	pub fn payload_type(&mut self, members: &[usize]) -> Option<ObjectId> {
+		self.declared_object(ObjectSite::Payload, members)
+	}
+
+	fn declared_object(&mut self, site: ObjectSite, members: &[usize]) -> Option<ObjectId> {
+		let named = matches!(site, ObjectSite::Declaration(_));
 		let mut fields = Vec::with_capacity(members.len());
 		let mut valid = true;
 		let mut explicit = Vec::new();
 		let mut methods = Vec::new();
 		for &member in members {
-			if owner.is_some()
+			if named
 				&& matches!(
 					syntax::view(self.tree, member),
 					View::TypeDeclaration { .. }
@@ -263,7 +277,7 @@ impl<'tree> Checker<'tree> {
 				continue;
 			}
 			if let View::Function { name, .. } = syntax::view(self.tree, member) {
-				if owner.is_none() {
+				if !named {
 					self.error(
 						codes::ANONYMOUS_METHOD,
 						"Declare this method inside a named type",
@@ -297,9 +311,16 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let private = fields.iter().any(|field| field.name.starts_with('#'));
-		let identity =
-			owner.filter(|&index| !methods.is_empty() || private || self.is_specialization(index));
-		if private && owner.is_none() {
+		let identity = match site {
+			ObjectSite::Declaration(index)
+				if private || !methods.is_empty() || self.is_specialization(index) =>
+			{
+				Some(index)
+			}
+			ObjectSite::Payload if private => self.type_scope,
+			_ => None,
+		};
+		if private && identity.is_none() {
 			self.error(
 				codes::PRIVATE_MEMBER,
 				"Declare private fields inside a named type",
@@ -318,7 +339,7 @@ impl<'tree> Checker<'tree> {
 				valid = false;
 			}
 		}
-		valid.then(|| Type::Object(self.types.object_with_owner(identity, fields)))
+		valid.then(|| self.types.object_with_owner(identity, fields))
 	}
 
 	/// A spread contributes public data fields in their original order.
@@ -1356,11 +1377,19 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn field_access(&mut self, ty: Type, name: Name) -> Option<()> {
-		let owner = match ty {
-			Type::Object(id) => self.types.object_owner(id),
-			_ => None,
-		};
-		self.require_access(owner, self.text(name), name.span())
+		let text = self.text(name);
+		if text.starts_with('#') {
+			for member in self.types.members(&ty).to_vec() {
+				let object = match member {
+					Type::Object(id) => Some(id),
+					Type::Tagged(id) => self.object_payload(id),
+					_ => None,
+				};
+				let owner = object.and_then(|id| self.types.object_owner(id));
+				self.require_access(owner, text, name.span())?;
+			}
+		}
+		Some(())
 	}
 
 	/// The field `name` of an object, with the facts of its place when it has one.

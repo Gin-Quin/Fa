@@ -402,6 +402,9 @@ impl<'tree> Checker<'tree> {
 		};
 		let part = match (read, field.default) {
 			(Some(value), None) => value,
+			(Some(value), Some(default)) if value.value_type() == Type::None => {
+				self.required_default(body, default)?
+			}
 			(Some(value), Some(default)) if value.value_type().is_optional() => {
 				let expected = self.without_none(value.value_type())?;
 				self.fallback_step(body, Some(value), default, Wants::Type(expected))?
@@ -412,8 +415,7 @@ impl<'tree> Checker<'tree> {
 				value
 			}
 			(None, Some(default)) if bindings.context == Context::Declaration => {
-				let value = self.tail(body, default, Wants::Value)?;
-				self.named(value, None, "this default", "a typed value")?.0
+				self.required_default(body, default)?
 			}
 			(None, _) => {
 				self.error(
@@ -428,6 +430,21 @@ impl<'tree> Checker<'tree> {
 			Some(nested) => self.bind_pattern(body, bindings, nested, part),
 			None => self.bind_name(body, bindings, field.alias.unwrap_or(field.name), part),
 		}
+	}
+
+	/// When a field is missing or always holds none, the default supplies
+	/// the binding's type. A default must resolve the absence.
+	fn required_default(&mut self, body: &mut Body<'tree>, default: usize) -> Option<Value> {
+		let value = self.tail(body, default, Wants::Value)?;
+		if value.value_type().is_optional() {
+			self.error(
+				codes::MAY_BE_NONE,
+				"This default may be none. Give a value for that case too",
+				value.span(),
+			);
+			return None;
+		}
+		Some(self.named(value, None, "this default", "a typed value")?.0)
 	}
 
 	fn object_rest(

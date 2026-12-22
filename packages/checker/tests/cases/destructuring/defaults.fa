@@ -1,0 +1,4 @@
+function optional = (n: Integer?) => {
+	let { missing = n } = { value = 2 } -- error: E-OPT-1
+	console.log(missing)
+}

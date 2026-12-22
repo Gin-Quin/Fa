@@ -1,0 +1,397 @@
+//! Infer only type parameters. Explicit arguments take priority over the
+//! expected type, which takes priority over evidence from actual arguments.
+//! The regular call checker subsequently checks and evaluates them in order.
+
+use fa_parser::{Name, SourceSpan};
+
+use super::{Argument, Definition, Instance, Slots, Template};
+use crate::check::Checker;
+use crate::checked::{ArrayStorage, Field, Type};
+use crate::codes;
+use crate::scopes::{Body, Rehearsal};
+use crate::syntax::{self, Member, Parameter, View};
+use crate::values::Wants;
+
+pub enum Usage<'body, 'tree> {
+	Type,
+	Literal(&'body Body<'tree>, &'body [usize], Wants),
+	Reference(Wants),
+	Callback(&'body [Type], Option<Type>),
+	/// The offset skips a receiver supplied separately from the written arguments.
+	Call(&'body Body<'tree>, &'body [usize], usize, Wants),
+}
+
+struct Inference<'a> {
+	names: Vec<Option<&'a str>>,
+	fixed: Vec<bool>,
+	slots: &'a mut Slots,
+}
+
+impl<'tree> Checker<'tree> {
+	pub fn applied_object(
+		&mut self,
+		template: Template<'tree>,
+		explicit: &[usize],
+		body: &Body<'tree>,
+		members: &[usize],
+		wants: Wants,
+		span: SourceSpan,
+	) -> Option<Type> {
+		let Instance::Type(index) = self.application(
+			template,
+			explicit,
+			span,
+			Usage::Literal(body, members, wants),
+		)?
+		else {
+			return None;
+		};
+		self.resolved(index, span)
+	}
+
+	pub(super) fn infer_arguments(
+		&mut self,
+		template: Template<'tree>,
+		usage: Usage<'_, 'tree>,
+		slots: &mut Slots,
+		span: SourceSpan,
+	) -> Option<()> {
+		let names = template
+			.parameters
+			.iter()
+			.map(|&index| {
+				let (name, _, _) = syntax::generic_parameter(self.tree, index)?;
+				self.type_parameter(name).then(|| self.text(name))
+			})
+			.collect::<Vec<_>>();
+		let mut state = Inference {
+			names,
+			fixed: slots.iter().map(Option::is_some).collect(),
+			slots,
+		};
+		if state.complete() {
+			return Some(());
+		}
+		match (template.definition, usage) {
+			(Definition::Type { value }, Usage::Literal(body, members, wants)) => {
+				if let Wants::Type(ty) = wants.value() {
+					state.match_type(self, value, ty, span)?;
+					state.freeze();
+				}
+				if !state.complete()
+					&& let View::Object(fields) = syntax::view(self.tree, value)
+				{
+					for &member in members {
+						let Member::Field {
+							name,
+							value: Some(expr),
+							..
+						} = syntax::member(self.tree, member)
+						else {
+							continue;
+						};
+						let field =
+							fields
+								.iter()
+								.find_map(|&node| match syntax::member(self.tree, node) {
+									Member::Field {
+										name: field,
+										type_expression,
+										..
+									} if self.text(field) == self.text(name) => type_expression,
+									_ => None,
+								});
+						if let Some(field) = field
+							&& let Some(ty) = self.probe_type(body, expr)
+						{
+							state.match_type(self, field, ty, self.span(expr))?;
+						}
+					}
+				}
+			}
+			(Definition::Function { statement, .. }, usage) => {
+				let signature = syntax::specialized_signature(self.tree, statement)
+					.map_err(|(later, span)| self.later(later, span))
+					.ok()?;
+				match usage {
+					Usage::Call(body, arguments, offset, wants) => {
+						if let (Some(result), Wants::Type(ty)) =
+							(signature.result_type, wants.value())
+						{
+							state.match_type(self, result, ty, span)?;
+							state.freeze();
+						}
+						if state.complete() {
+							return Some(());
+						}
+						let parameters = signature.parameters.get(offset..)?;
+						for (i, &argument) in arguments.iter().enumerate() {
+							let (parameter,expr)=match syntax::supplied_argument(self.tree,argument) {
+                                Some((name,expr))=>(parameters.iter().copied().find(|&node|matches!(syntax::parameter(self.tree,node),
+                                    Parameter::Typed{name:declared,..} if self.text(name)==self.text(declared))),expr),
+                                None=>(parameters.get(i).or_else(||parameters.last().filter(|&&node|syntax::variadic(self.tree,node))).copied(),argument),
+                            };
+							let Some(pattern) =
+								parameter.and_then(|node| self.parameter_pattern(node))
+							else {
+								continue;
+							};
+							if syntax::lambda(self.tree, expr) {
+								continue;
+							}
+							let ty = if let Some(spread) = syntax::spread(self.tree, expr) {
+								self.probe_type(body, spread)
+									.and_then(|ty| self.types.collection_item(ty))
+							} else {
+								self.probe_type(body, expr)
+							};
+							if let Some(ty) = ty {
+								state.match_type(self, pattern, ty, self.span(expr))?
+							}
+						}
+					}
+					Usage::Reference(wants) => {
+						if let Wants::Type(Type::Function(id)) = wants.value() {
+							let expected = self.types.function(id).clone();
+							state.match_signature(
+								self,
+								&signature,
+								&expected.parameters,
+								Some(expected.result),
+								span,
+							)?;
+						}
+					}
+					Usage::Callback(parameters, result) => {
+						state.match_signature(self, &signature, parameters, result, span)?;
+					}
+					_ => {}
+				}
+			}
+			_ => {}
+		}
+		Some(())
+	}
+
+	fn parameter_pattern(&self, node: usize) -> Option<usize> {
+		match syntax::parameter(self.tree, node) {
+			Parameter::Typed {
+				type_expression, ..
+			}
+			| Parameter::Destructured {
+				type_expression, ..
+			} => Some(type_expression),
+			Parameter::Anonymous(index) => Some(index),
+			Parameter::Untyped(_) => Some(node),
+			_ => None,
+		}
+	}
+
+	/// The speculative expression and its flow facts are discarded. Keep a
+	/// short-lived memo for nested applications like id(id(id(value))).
+	fn probe_type(&mut self, body: &Body<'tree>, node: usize) -> Option<Type> {
+		match syntax::view(self.tree, node) {
+			View::Integer(_) => return Some(Type::Integer(self.integer())),
+			View::Boolean(_) => return Some(Type::Boolean),
+			View::Float(_) => return Some(Type::Float),
+			View::String(_) => return Some(Type::String),
+			View::List([]) | View::None => return None,
+			_ => {}
+		}
+		let key = (self.caller, node);
+		if let Some(&answer) = self.generics.probes.get(&key) {
+			return answer;
+		}
+		let nested = std::mem::replace(&mut self.generics.probing, true);
+		let loops = std::mem::take(&mut self.loops);
+		self.loops.rehearsing = Some(Rehearsal::Loop);
+		let ty = self
+			.value(&mut body.clone(), node, Wants::Value)
+			.map(|value| value.value_type());
+		self.loops = loops;
+		self.generics.probing = nested;
+		if nested {
+			self.generics.probes.insert(key, ty);
+		} else {
+			self.generics.probes.clear();
+		}
+		ty
+	}
+}
+
+impl Inference<'_> {
+	fn complete(&self) -> bool {
+		self.fixed
+			.iter()
+			.zip(&self.names)
+			.all(|(&fixed, name)| fixed || name.is_none())
+	}
+
+	fn freeze(&mut self) {
+		for (fixed, slot) in self.fixed.iter_mut().zip(self.slots.iter()) {
+			*fixed = slot.is_some();
+		}
+	}
+
+	fn record(
+		&mut self,
+		checker: &mut Checker,
+		name: Name,
+		ty: Type,
+		span: SourceSpan,
+	) -> Option<()> {
+		let text = checker.text(name);
+		let Some(i) = self.names.iter().position(|&slot| slot == Some(text)) else {
+			return Some(());
+		};
+		if self.fixed[i] || ty == Type::Never || checker.types.needs_item_type(ty) {
+			return Some(());
+		}
+		if let Some((Argument::Type(previous), _)) = self.slots[i]
+			&& previous != ty
+		{
+			checker.error(
+				codes::GENERIC_CONFLICT,
+				format!(
+					"`{text}` cannot be both {} and {}. Supply a common type",
+					checker.type_name(previous),
+					checker.type_name(ty)
+				),
+				span,
+			);
+			return None;
+		}
+		self.slots[i] = Some((Argument::Type(ty), span));
+		Some(())
+	}
+
+	fn match_signature(
+		&mut self,
+		checker: &mut Checker,
+		signature: &syntax::Signature,
+		parameters: &[Type],
+		result: Option<Type>,
+		span: SourceSpan,
+	) -> Option<()> {
+		for (&node, &ty) in signature.parameters.iter().zip(parameters) {
+			if let Some(pattern) = checker.parameter_pattern(node) {
+				self.match_type(checker, pattern, ty, span)?;
+			}
+		}
+		if let (Some(pattern), Some(ty)) = (signature.result_type, result) {
+			self.match_type(checker, pattern, ty, span)?;
+		}
+		Some(())
+	}
+
+	fn match_type(
+		&mut self,
+		checker: &mut Checker,
+		pattern: usize,
+		ty: Type,
+		span: SourceSpan,
+	) -> Option<()> {
+		checker.nested(span, 1, |checker| {
+			match syntax::view(checker.tree, pattern) {
+				View::Name(name) => return self.record(checker, name, ty, span),
+				View::Optional(inner) => return self.match_optional(checker, inner, ty, span),
+				View::Object(members) if let Type::Object(object) = ty => {
+					for &node in members {
+						if let Member::Field {
+							name,
+							type_expression: Some(inner),
+							..
+						} = syntax::member(checker.tree, node)
+							&& let Some((_, field)) =
+								Field::find(checker.types.fields(object), checker.text(name))
+						{
+							self.match_type(checker, inner, field.value_type, span)?;
+						}
+					}
+				}
+				_ if syntax::is_arrow(checker.tree, pattern) => {
+					if let Type::Function(id) = ty
+						&& let Ok(signature) = syntax::signature(checker.tree, pattern)
+					{
+						let function = checker.types.function(id).clone();
+						self.match_signature(
+							checker,
+							&signature,
+							&function.parameters,
+							Some(function.result),
+							span,
+						)?;
+					}
+				}
+				_ if let Some((target, args)) = syntax::application(checker.tree, pattern) => {
+					let name = syntax::identifier(checker.tree, target)
+						.map_or("", |name| checker.text(name));
+					match (name, args, ty) {
+						("Optional", [inner], _) => {
+							self.match_optional(checker, *inner, ty, span)?
+						}
+						("Tuple", _, Type::Object(id)) if checker.types.is_tuple(id) => {
+							for (i, &arg) in args.iter().enumerate() {
+								if let Some(field) = checker.types.fields(id).get(i) {
+									self.match_type(checker, arg, field.value_type, span)?;
+								}
+							}
+						}
+						(_, [inner, ..], Type::Array(id))
+							if ArrayStorage::named(name).is_some() || name == "InlineArray" =>
+						{
+							self.match_type(checker, *inner, checker.types.item_type(id), span)?;
+						}
+						(_, [inner], Type::Table(id)) => {
+							self.match_type(checker, *inner, checker.types.table_item(id), span)?;
+						}
+						(_, [key, value], Type::Table(id))
+							if let Some((k, v)) = checker.types.map_pair(id) =>
+						{
+							self.match_type(checker, *key, k, span)?;
+							self.match_type(checker, *value, v, span)?;
+						}
+						(_, _, Type::Object(id))
+							if let Some(owner) = checker.types.object_owner(id)
+								&& let Some(bindings) = checker
+									.generics
+									.bindings
+									.get(&Instance::Type(owner))
+									.cloned() =>
+						{
+							for (&arg, (_, binding)) in args.iter().zip(bindings.0) {
+								if let Argument::Type(ty) = binding {
+									self.match_type(checker, arg, ty, span)?;
+								}
+							}
+						}
+						_ => {}
+					}
+				}
+				_ => {}
+			}
+			Some(())
+		})
+	}
+
+	fn match_optional(
+		&mut self,
+		checker: &mut Checker,
+		inner: usize,
+		ty: Type,
+		span: SourceSpan,
+	) -> Option<()> {
+		let present = checker
+			.types
+			.members(&ty)
+			.iter()
+			.copied()
+			.filter(|&t| t != Type::None)
+			.collect::<Vec<_>>();
+		if !present.is_empty() {
+			let ty = checker.types.union(present);
+			self.match_type(checker, inner, ty, span)?;
+		}
+		Some(())
+	}
+}

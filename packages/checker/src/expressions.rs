@@ -504,7 +504,12 @@ impl<'tree> Checker<'tree> {
 		if let Some((template, explicit)) = self.generic_at(Some(body), index)
 			&& template.is_function()
 		{
-			let id = self.applied_function(template, explicit.unwrap_or_default(), span)?;
+			let id = self.applied_function(
+				template,
+				explicit.unwrap_or_default(),
+				span,
+				crate::generics::Usage::Reference(wants),
+			)?;
 			return self.function_value(id, span);
 		}
 		if syntax::lambda(self.tree, index) {

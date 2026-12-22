@@ -10,6 +10,7 @@ pub const GENERIC_KIND: &str = "GN006";
 pub const GENERIC_ARITY: &str = "GN007";
 pub const GENERIC_CONSTANT: &str = "GN008";
 pub const GENERIC_BOUND: &str = "GN010";
+pub const GENERIC_CONFLICT: &str = "GN014";
 pub const GENERIC_MISSING: &str = "GN015";
 
 /// A receiver belongs at the start of a method signature.

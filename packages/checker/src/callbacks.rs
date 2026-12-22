@@ -318,7 +318,17 @@ impl<'tree> Checker<'tree> {
 		result: Option<Type>,
 	) -> Option<Value> {
 		let span = self.span(index);
-		let value = if syntax::lambda(self.tree, index) {
+		let value = if let Some((template, explicit)) = self.generic_at(Some(body), index)
+			&& template.is_function()
+		{
+			let function = self.applied_function(
+				template,
+				explicit.unwrap_or_default(),
+				span,
+				crate::generics::Usage::Callback(&parameters, result),
+			)?;
+			self.function_value(function, span)?
+		} else if syntax::lambda(self.tree, index) {
 			let expected = FunctionType {
 				variadic: false,
 				names: Vec::new(),

@@ -1,0 +1,14 @@
+function pair = <Item>(left: Item, right: Item): Array<Item> => [left, right]
+let mixed = pair(1, "a") -- error: GN014
+function first = <Item>(items: Array<Item>): Item? => items.get(0)
+let nothing = first([]) -- error: GN015
+function empty = <Item>(): Array<Item> => []
+let items = empty() -- error: GN015
+function twice = <Number: Integer | Float>(value: Number): Number => value * 2
+let bad = twice("no") -- error: GN010
+let forced = twice<String>("no") -- error: GN010
+type Buffer<size: Integer<min = 1>> = { values: Array<Integer> }
+type Wrong = Buffer<0> -- error: GN010
+function text = <Result = String>(value: Result): Result => value
+let s: String = text("ok")
+let n: Integer = text(1)

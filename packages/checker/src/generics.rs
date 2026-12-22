@@ -14,6 +14,12 @@ use crate::scopes::Body;
 use crate::syntax::{self, View};
 use crate::values::{Effects, Value};
 
+mod inference;
+
+pub use inference::Usage;
+
+type Slots = Vec<Option<(Argument, SourceSpan)>>;
+
 #[derive(Clone, Copy)]
 pub enum Definition {
 	Function {
@@ -64,6 +70,8 @@ pub struct Generics<'tree> {
 	instances: HashMap<(Declaration, Vec<Argument>), Instance>,
 	bindings: HashMap<Instance, Bindings>,
 	pub active: Bindings,
+	probing: bool,
+	probes: HashMap<(Option<usize>, usize), Option<Type>>,
 }
 
 impl<'tree> Checker<'tree> {
@@ -208,8 +216,9 @@ impl<'tree> Checker<'tree> {
 		template: Template<'tree>,
 		explicit: &[usize],
 		span: SourceSpan,
+		usage: Usage<'_, 'tree>,
 	) -> Option<FunctionId> {
-		let Instance::Function(index) = self.application(template, explicit, span)? else {
+		let Instance::Function(index) = self.application(template, explicit, span, usage)? else {
 			return None;
 		};
 		Some(FunctionId(index as u32))
@@ -229,7 +238,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		let Instance::Type(index) = self.application(template, explicit, span)? else {
+		let Instance::Type(index) = self.application(template, explicit, span, Usage::Type)? else {
 			return None;
 		};
 		self.resolved(index, span)
@@ -240,9 +249,13 @@ impl<'tree> Checker<'tree> {
 		template: Template<'tree>,
 		explicit: &[usize],
 		span: SourceSpan,
+		usage: Usage<'_, 'tree>,
 	) -> Option<Instance> {
 		self.nested(span, 1, |checker| {
-			let arguments = checker.explicit_arguments(template, explicit, span)?;
+			let mut arguments = checker.explicit_arguments(template, explicit, span)?;
+			if arguments.iter().any(Option::is_none) {
+				checker.infer_arguments(template, usage, &mut arguments, span)?;
+			}
 			let root = template
 				.owner
 				.map_or(template.name, |owner| checker.type_root(owner));
@@ -324,7 +337,7 @@ impl<'tree> Checker<'tree> {
 		template: Template,
 		explicit: &[usize],
 		span: SourceSpan,
-	) -> Option<Vec<Option<(Argument, SourceSpan)>>> {
+	) -> Option<Slots> {
 		let mut values = vec![None; template.parameters.len()];
 		for (i, &node) in explicit.iter().enumerate() {
 			let (i, node) = match syntax::supplied_argument(self.tree, node) {

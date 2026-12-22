@@ -745,8 +745,12 @@ impl<'tree> Checker<'tree> {
 		let span = self.span(index);
 		if let Some((template, explicit)) = self.generic_at(Some(body), callee) {
 			if template.is_function() {
-				let function =
-					self.applied_function(template, explicit.unwrap_or_default(), span)?;
+				let function = self.applied_function(
+					template,
+					explicit.unwrap_or_default(),
+					span,
+					crate::generics::Usage::Call(body, arguments, 0, wants),
+				)?;
 				return self.user_call(body, function, None, arguments, span);
 			}
 			let destination = self.applied_type(template, explicit.unwrap_or_default(), span)?;

@@ -502,6 +502,19 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		let written = match written {
+			Some(index)
+				if let Some((template, arguments)) = self.generic_at(Some(body), index)
+					&& !template.is_function() =>
+			{
+				Some(self.applied_object(
+					template,
+					arguments.unwrap_or_default(),
+					body,
+					members,
+					wants,
+					self.span(index),
+				)?)
+			}
 			Some(index) => Some(self.constructor_type(index)?),
 			None => None,
 		};

@@ -788,6 +788,7 @@ pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<Chec
 			     kind,
 			     item_of,
 			     capture_from,
+			     direct_function,
 			     is_read,
 			     ..
 			 }| {
@@ -795,6 +796,7 @@ pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<Chec
 					name: name.to_string(),
 					is_binding: kind == LocalKind::Binding,
 					is_capture: capture_from.is_some() && is_read,
+					direct_function: direct_function && capture_from.is_none(),
 					item_of,
 					value_type: value_type?,
 				})

@@ -41,6 +41,8 @@ pub struct LocalState<'tree> {
 	/// reported as unused.
 	pub is_module_value: bool,
 	pub capture_from: Option<LocalId>,
+	/// A local function used only as a callee can read its captures at each call.
+	pub direct_function: bool,
 }
 
 /// What a `return` of the body expects.
@@ -269,6 +271,7 @@ impl<'tree> Body<'tree> {
 			item_of: None,
 			discriminant: None,
 			capture_from: None,
+			direct_function: false,
 			is_module_value: self.return_rule == ReturnRule::TopLevel && self.is_outermost_scope(),
 		});
 		if let Some(scope) = self.scopes.last_mut() {

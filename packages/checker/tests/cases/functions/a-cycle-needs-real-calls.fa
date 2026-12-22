@@ -4,7 +4,7 @@ function shadowed = () => {
 	shadowed() -- error: FN064
 }
 function outer = () => {
-	function inner = () => outer() -- error: E-LEVEL-1
+	function inner = () => outer() -- warning: W-DECL-2
 }
 shadowed()
 outer()

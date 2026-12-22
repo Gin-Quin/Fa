@@ -354,8 +354,12 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 				assignment(checker, body, covered, target, operator, value, Some(span))
 			})
 		}
+		View::Function {
+			name,
+			is_predicate: false,
+		} => checker.local_function(body, index, name),
 		View::Function { name, .. } => {
-			checker.later(later("a function declared inside a block", 2), span);
+			checker.later(later("a predicate declared inside a block", 2), span);
 			let _ = checker.declare(body, name, LocalKind::Let, None);
 			None
 		}

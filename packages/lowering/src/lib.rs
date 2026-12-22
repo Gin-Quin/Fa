@@ -104,6 +104,7 @@ impl Context<'_> {
 			names: HashMap::new(),
 			locals: Vec::new(),
 			bindings: HashMap::new(),
+			direct: HashMap::new(),
 			empty_item: fa_ir::Type::None,
 			temporary_count: 0,
 			label_count: 0,
@@ -145,6 +146,8 @@ struct Builder<'source> {
 	names: HashMap<&'source str, usize>,
 	locals: Vec<Local>,
 	bindings: HashMap<checked::LocalId, Place>,
+	/// A nonescaping local function takes these current locals at each use.
+	direct: HashMap<checked::LocalId, (FunctionId, Vec<checked::LocalId>)>,
 	/// Representation of an uninhabited item in the current expression.
 	empty_item: fa_ir::Type,
 	temporary_count: usize,
@@ -542,6 +545,22 @@ impl Builder<'_> {
 		use checked::Statement::*;
 		match statement {
 			Declare { local, value } => {
+				if self.source[local.0 as usize].direct_function
+					&& let ExpressionKind::Closure(function, captures) = &value.kind
+				{
+					let captures = captures
+						.iter()
+						.map(|operand| {
+							let ExpressionKind::Local(source) = operand.kind else {
+								unreachable!("a local declaration captures only locals")
+							};
+							source
+						})
+						.collect();
+					self.direct
+						.insert(*local, (FunctionId(function.0), captures));
+					return;
+				}
 				let destination = self.named(*local);
 				self.expression(value, destination);
 			}
@@ -875,6 +894,10 @@ impl Builder<'_> {
 			Boolean(boolean) => Value::Use(Operand::Constant(Constant::Boolean(*boolean))),
 			String(text) => string(text),
 			None => Value::Use(Operand::Constant(Constant::None)),
+			Local(local) if self.direct.contains_key(local) => {
+				let value = self.current_function(*local);
+				return self.write(destination, expression.value_type, Value::Use(value));
+			}
 			Local(local) => {
 				return self.read(self.binding(*local), expression.value_type, destination);
 			}
@@ -1397,7 +1420,54 @@ impl Builder<'_> {
 		}
 	}
 
+	/// Local functions may call other local functions. Resolve their captures
+	/// in declaration order, sharing any common dependencies for this use.
+	fn current_function(&mut self, root: checked::LocalId) -> Operand {
+		let mut pending = vec![root];
+		let mut needed = std::collections::BTreeSet::new();
+		while let Some(local) = pending.pop() {
+			if let Some((_, captures)) = self.direct.get(&local)
+				&& needed.insert(local)
+			{
+				pending.extend(captures);
+			}
+		}
+		let mut built = HashMap::new();
+		for local in needed {
+			let (function, captures) = &self.direct[&local];
+			let values = captures
+				.iter()
+				.map(|id| {
+					built
+						.get(id)
+						.cloned()
+						.unwrap_or_else(|| Operand::Place(self.binding(*id)))
+				})
+				.collect();
+			let ty = self.source[local.0 as usize].value_type;
+			let result = self.write(
+				Destination::Temporary,
+				ty,
+				Value::Closure(*function, values),
+			);
+			built.insert(local, result);
+		}
+		built.remove(&root).expect("a direct function")
+	}
+
 	fn indirect_call(&mut self, callee: &Expression, arguments: &[Expression]) -> Call {
+		if let ExpressionKind::Local(local) = callee.kind
+			&& self.direct.contains_key(&local)
+		{
+			let arguments = self.operands(arguments, false, None);
+			let Operand::Place(place) = self.current_function(local) else {
+				unreachable!()
+			};
+			return Call {
+				callee: Callee::Indirect(place.local),
+				arguments,
+			};
+		}
 		let Operand::Place(place) = self.expression(callee, Destination::Temporary) else {
 			unreachable!("a function value always has storage")
 		};

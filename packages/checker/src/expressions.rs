@@ -902,6 +902,8 @@ impl<'tree> Checker<'tree> {
 			}
 			return None;
 		};
+		// A use as a value gives a local function an immutable environment.
+		body.locals[local.0 as usize].direct_function = false;
 		self.local_value(body, local, span)
 	}
 

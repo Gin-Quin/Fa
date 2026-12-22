@@ -1,18 +1,37 @@
 //! Anonymous functions use the expected parameters and contract. Each nested
 //! body has independent flow facts, errors and loop exits.
 
-use fa_parser::{Node, SourceSpan};
+use fa_parser::{Name, Node, SourceSpan};
 
 use super::ResultState;
 use crate::check::{Checker, checked_body};
-use crate::checked::{Expression, ExpressionKind, FunctionType, Type};
+use crate::checked::{Expression, ExpressionKind, FunctionType, LocalId, Statement, Type};
 use crate::codes;
 use crate::scopes::{Body, LocalKind, LoopPass, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, Parameter, later};
-use crate::values::{Value, Wants};
+use crate::values::{Effects, Value, Wants};
 
 impl<'tree> Checker<'tree> {
+	pub fn local_function(
+		&mut self,
+		outer: &mut Body<'tree>,
+		index: usize,
+		name: Name,
+	) -> Option<(Statement, Effects)> {
+		let value = self.nested(self.span(index), 1, |checker| {
+			checker.lambda(outer, index, None, false)
+		});
+		let local = self.declare(
+			outer,
+			name,
+			LocalKind::Let,
+			value.as_ref().map(Value::value_type),
+		)?;
+		outer.locals[local.0 as usize].direct_function = true;
+		Some(statements::initialize(self, outer, local, value?, None))
+	}
+
 	pub fn lambda(
 		&mut self,
 		outer: &mut Body<'tree>,
@@ -25,7 +44,9 @@ impl<'tree> Checker<'tree> {
 			..LoopPass::default()
 		};
 		std::mem::swap(&mut self.loops, &mut loops);
+		let caller = self.caller.take();
 		let value = self.lambda_body(outer, index, expected, infer_result);
+		self.caller = caller;
 		self.loops = loops;
 		value
 	}
@@ -41,6 +62,15 @@ impl<'tree> Checker<'tree> {
 		let signature = syntax::signature(self.tree, index)
 			.map_err(|(later, span)| self.later(later, span))
 			.ok()?;
+		let name = match syntax::view(self.tree, index) {
+			syntax::View::Function { name, .. } => Some(name),
+			_ => None,
+		};
+		let named_block = name.is_some()
+			&& matches!(
+				syntax::view(self.tree, signature.body),
+				syntax::View::Block(_)
+			);
 		let mut body = Body::new(ReturnRule::NotWritten);
 		let parameters = self.lambda_parameters(&mut body, signature.parameters, expected, span)?;
 		let result = match signature.result_type {
@@ -48,6 +78,7 @@ impl<'tree> Checker<'tree> {
 				let ty = self.written_type(written, true)?;
 				Some(self.success_type(ty, self.span(written))?)
 			}
+			None if named_block => Some(Type::Void),
 			None if infer_result => None,
 			None => expected.map(|ty| ty.result),
 		};
@@ -57,6 +88,7 @@ impl<'tree> Checker<'tree> {
 		}
 		body.declared_errors = match signature.errors {
 			Some(written) => Some(self.declared_errors(written)?),
+			None if named_block => Some(Type::Never),
 			None => None,
 		};
 		let contract = if let Some(expected) = expected
@@ -77,6 +109,25 @@ impl<'tree> Checker<'tree> {
 			)?
 		};
 		body.lambda = Some(Box::new((parameters.len(), contract.clone())));
+		// Put the declaration itself outside the parameter scope. A read of
+		// it needs a known signature even while this body is being checked.
+		body.open_scope();
+		let own = if let Some(name) = name {
+			let ty = result.map(|result| {
+				self.types.function_type(FunctionType {
+					parameters: parameters.clone(),
+					result,
+					errors: body.declared_errors.unwrap_or(Type::Never),
+					contract: contract.clone(),
+				})
+			});
+			Some(
+				body.declare(self.text(name), name.span(), LocalKind::Let, ty)
+					.ok()?,
+			)
+		} else {
+			None
+		};
 		self.enclose(&mut body, outer, index);
 		let wants = match result {
 			Some(Type::Void) => Wants::Discard,
@@ -84,20 +135,64 @@ impl<'tree> Checker<'tree> {
 			_ => Wants::Any,
 		};
 		let bindings = self.parameter_bindings(&mut body, signature.parameters, &[])?;
-		let mut block = statements::function_body(self, &mut body, signature.body, wants)?;
+		let block = statements::function_body(self, &mut body, signature.body, wants);
+		let recursive = own.filter(|id| body.locals[id.0 as usize].is_read);
+		if recursive.is_some()
+			&& (result.is_none() || (body.errors != Type::Never && body.declared_errors.is_none()))
+		{
+			self.error(
+				codes::RECURSION_WITHOUT_TYPE,
+				"Write the result and any errors of this recursive function",
+				span,
+			);
+			return None;
+		}
+		if let Some(id) = own {
+			body.mark_read(id);
+			body.locals[id.0 as usize]
+				.value_type
+				.get_or_insert(Type::Never);
+		}
+		let mut block = block?;
 		block.block.statements.splice(..0, bindings);
 		let result = self.body_result(&body, signature.body, state, wants, Some(&block))?;
-		let errors = self.exact_errors("lambda", &body, signature.errors)?;
+		let label = name.map(|n| self.text(n)).unwrap_or("lambda");
+		let errors = self.exact_errors(label, &body, signature.errors)?;
 		self.report_unused(&body);
 		let captures = captures(&body, outer, span);
 		let checked = checked_body(body, block.block)?;
-		let function = self.generated_function("lambda", span, parameters.len(), result, checked);
+		let function = self.generated_function(label, span, parameters.len(), result, checked);
 		let ty = self.types.function_type(FunctionType {
 			parameters,
 			result,
 			errors,
 			contract,
 		});
+		// Rebuild a recursive reference from this invocation's captures.
+		// It has no cycle of stored values and takes no extra argument.
+		if let Some(local) = recursive
+			&& self.loops.rehearsing.is_none()
+		{
+			let checked = &mut self.defaults.last_mut()?.body;
+			let inputs = checked
+				.locals
+				.iter()
+				.enumerate()
+				.filter(|(_, l)| l.is_capture)
+				.map(|(i, l)| {
+					Value::new(ExpressionKind::Local(LocalId(i as u32)), l.value_type, span)
+						.expression
+				})
+				.collect();
+			let value = Value::new(ExpressionKind::Closure(function, inputs), ty, span);
+			checked.block.statements.insert(
+				0,
+				Statement::Declare {
+					local,
+					value: value.expression,
+				},
+			);
+		}
 		Some(Value::new(
 			ExpressionKind::Closure(function, captures),
 			ty,
@@ -175,7 +270,6 @@ impl<'tree> Checker<'tree> {
 	/// Resolve candidates in the enclosing lexical scope. Only reads in
 	/// the checked body become captures, so shadowing does not copy a value.
 	fn enclose(&self, body: &mut Body<'tree>, outer: &Body<'tree>, root: usize) {
-		body.open_scope();
 		let mut pending = vec![root];
 		while let Some(index) = pending.pop() {
 			let node = syntax::node(self.tree, index);
@@ -189,6 +283,7 @@ impl<'tree> Checker<'tree> {
 						body.declare(text, name.span(), LocalKind::Parameter, Some(ty))
 				{
 					body.locals[inner.0 as usize].capture_from = Some(local);
+					body.locals[inner.0 as usize].direct_function = state.direct_function;
 				}
 			}
 			pending.extend(node.children());
@@ -204,6 +299,7 @@ fn captures(body: &Body, outer: &mut Body, span: SourceSpan) -> Vec<Expression> 
 		.filter_map(|local| {
 			let source = local.capture_from?;
 			outer.mark_read(source);
+			outer.locals[source.0 as usize].direct_function &= local.direct_function;
 			Some(Value::new(ExpressionKind::Local(source), local.value_type?, span).expression)
 		})
 		.collect()

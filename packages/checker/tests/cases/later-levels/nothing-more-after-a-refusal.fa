@@ -9,7 +9,7 @@ h()
 static s = 1 -- error: E-LEVEL-1
 console.log(s)
 function outer = () => {
-	function inner = () => 1 -- error: E-LEVEL-1
+	function inner = () => 1
 	inner()
 }
 outer()

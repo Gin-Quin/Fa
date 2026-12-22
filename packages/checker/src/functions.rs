@@ -496,7 +496,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let checked = block.zip(result).and_then(|(block, result)| {
 			let body = checked_body(body, block.block)?;
-            let function = Function {
+			let function = Function {
 				span,
 				name: self.function_label(function),
 				parameter_count,
@@ -661,7 +661,13 @@ impl<'tree> Checker<'tree> {
 			return self.method_call(body, operands, arguments, span);
 		}
 		let indirect = match syntax::view(self.tree, callee) {
-			View::Name(name) => body.lookup(self.text(name)).is_some(),
+			View::Name(name) => {
+				if let Some(local) = body.lookup(self.text(name)) {
+					let function = self.local_value(body, local, self.span(callee))?;
+					return self.indirect_call(body, function, arguments, span);
+				}
+				false
+			}
 			View::Access(_) | View::SafeAccess { .. } => false,
 			_ => true,
 		};

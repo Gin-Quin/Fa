@@ -1,0 +1,32 @@
+function run = (initial: Integer) => {
+	mutable value = initial
+	function read = (): Integer => value
+	function twice = (): Integer => read() * 2
+	function saved = (): Integer => value
+	value += 1
+	let snapshot = saved
+	let later = [() => read()]
+	value += 1
+	console.log(read(), twice(), saved(), snapshot(), later[0]())
+}
+run(10)
+-- prints: 12 24 10 10 11
+
+function make = (base: Integer): ((Integer) => Integer) => {
+	function count = (n: Integer): Integer => if n <= 0 { base } else { count(n - 1) + 1 }
+	count
+}
+let plus = make(8)
+console.log(plus(3), plus(0))
+-- prints: 11 8
+
+mutable readers: Array<() => Integer> = []
+for item in [4, 9] {
+	function helper = (): Integer => item
+	readers.push(() => helper() + 1)
+}
+for read in readers {
+	console.log(read())
+}
+-- prints: 5
+-- prints: 10

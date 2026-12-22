@@ -1,0 +1,11 @@
+function before = () => {
+	read() -- error: E-DECL-1
+	function read = (): Integer => 42
+	console.log(read())
+}
+function incomplete = () => {
+	function repeat = (i: Integer) => repeat(i + 1) -- error: EFF020
+	repeat(3)
+}
+before()
+incomplete()

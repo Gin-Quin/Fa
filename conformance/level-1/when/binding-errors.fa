@@ -22,6 +22,6 @@ function impossible = (item: Integer) => when item is {
 	else => 0
 }
 function destructure = (item: { x: Integer }?) => when item is {
-	{ x: Integer } as { x } => x -- error: E-LEVEL-1
+	{ x: Integer } as { x } => x
 	else => 0
 }

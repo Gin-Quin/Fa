@@ -10,6 +10,7 @@ use crate::checked::{
 	Statement, TaggedId, Type,
 };
 use crate::codes;
+use crate::destructuring::Bindings;
 use crate::facts::{Bound, Condition, Facts, Side};
 use crate::field_facts::FieldChange;
 use crate::intervals::Interval;
@@ -92,7 +93,7 @@ pub fn block<'tree>(
 }
 
 pub struct Binding {
-	pub name: Name,
+	pub pattern: usize,
 	pub subject: LocalId,
 	pub member: Option<TaggedId>,
 	pub matched: Vec<(Type, Option<Interval>)>,
@@ -102,7 +103,7 @@ impl Binding {
 	/// A single named member can expose its data. Every other binding reads
 	/// the held subject after the branch has established its facts.
 	fn value<'tree>(&self, checker: &mut Checker<'tree>, body: &mut Body<'tree>) -> Option<Value> {
-		let span = self.name.span();
+		let span = checker.span(self.pattern);
 		if let Some(id) = self.member {
 			return checker.bound_member(self.subject, id, span);
 		}
@@ -170,8 +171,8 @@ pub fn branch_body<'tree>(
 		};
 		let mut block = statements_of(checker, body, statements, wants)?;
 		if let Some(declaration) = declaration {
-			let (statement, effects) = *declaration;
-			block.prepend(statement, effects);
+			block.block.statements.splice(..0, declaration.statements);
+			block.effects = declaration.effects.then(block.effects);
 		}
 		Some(block)
 	})
@@ -182,15 +183,11 @@ fn bind<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
 	binding: Binding,
-) -> Option<Box<(Statement, Effects)>> {
+) -> Option<Box<Bindings>> {
 	let value = binding.value(checker, body)?;
-	let local = checker.declare(
-		body,
-		binding.name,
-		LocalKind::Binding,
-		Some(value.value_type()),
-	)?;
-	Some(Box::new(initialize(checker, body, local, value, None)))
+	checker
+		.branch_bindings(body, binding.pattern, value)
+		.map(Box::new)
 }
 
 /// The statements of a block. What the block may do comes from the statements that run: one

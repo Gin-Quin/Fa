@@ -14,7 +14,7 @@ use crate::integer_set::IntegerSet;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind};
 use crate::statements;
-use crate::syntax::{self, Bound, LogicOperator, Pattern, later};
+use crate::syntax::{self, Bound, LogicOperator, Pattern};
 use crate::values::{ConditionOf, Value, Wants};
 
 /// Warnings see the whole type. Only exhaustiveness restricts what remains
@@ -511,12 +511,8 @@ impl<'tree> Checker<'tree> {
 		let binding = match binding {
 			Some(index) => {
 				test.as_ref()?;
-				let syntax::View::Name(name) = syntax::view(self.tree, index) else {
-					self.later(later("destructuring after `as`", 2), self.span(index));
-					return None;
-				};
 				Some(statements::Binding {
-					name,
+					pattern: index,
 					subject: patterns.local,
 					member: patterns.member,
 					matched: std::mem::take(&mut patterns.matched),

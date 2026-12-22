@@ -1,0 +1,21 @@
+type Pair = Union { One = Integer, Two = Tuple<Integer, Integer> }
+function wrong = (pair: Pair) => when pair is {
+	Pair.One as (x, y) => x -- error: E-DST-2
+	Pair.Two as (p, q, r) => p -- error: E-DST-5
+}
+function twice = (pair: Pair) => when pair is {
+	Pair.One as number => number
+	Pair.Two as (p, p) => p -- error: E-DST-7
+}
+type Result = Union { Hit = { x: Integer }, Miss = { y: Integer } }
+function partial = (result: Result) => when result is {
+	Result.Hit | Result.Miss as { x } => x -- error: E-DST-3
+}
+function scope = (result: Result) => when result is {
+	Result.Hit as { x } => x
+	else => x -- error: E-DECL-1
+}
+function invalid = (result: Result) => when result is {
+	Result.Hit as { x = 1 } => x -- error: E-DST-4
+	else => 0
+}

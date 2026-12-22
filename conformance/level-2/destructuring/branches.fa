@@ -1,0 +1,46 @@
+type Shape = Union {
+	Point
+	Square = { label: String, size: Integer }
+	Rectangle = { width: Integer, label: String, height: Integer }
+	Segment = Tuple<Integer, Integer>
+}
+function measure = (shape: Shape) => when shape is {
+	Shape.Point => 0
+	Shape.Square as { size } => size * size
+	Shape.Rectangle as { width as w, height, ...details } => {
+		console.log(details)
+		w * height
+	}
+	Shape.Segment as (start, end) => end - start
+}
+function label = (shape: Shape) => when shape is {
+	Shape.Square | Shape.Rectangle as { label as text } => text
+	else => "line or point"
+}
+let square = Shape.Square { label = "square", size = 4 }
+let rectangle = Shape.Rectangle { width = 3, label = "rectangle", height = 5 }
+console.log(measure(square), measure(rectangle), measure(Shape.Segment((5, 10))))
+console.log(label(square), label(rectangle), label(Shape.Point))
+-- prints: { label = "rectangle" }
+-- prints: 16 15 5
+-- prints: square rectangle line or point
+
+function snapshot = (initial: Shape) => {
+	mutable shape = initial
+	when shape is {
+		Shape.Square as { size } => {
+			shape.size += 1
+			console.log(size, shape.size)
+		}
+		else => {}
+	}
+}
+snapshot(square)
+-- prints: 4 5
+
+function destructure = (item: { x: Integer }?) => when item is {
+	{ x: Integer } as { x } => x
+	else => 0
+}
+console.log(destructure({ x = 7 }), destructure(none))
+-- prints: 7 0

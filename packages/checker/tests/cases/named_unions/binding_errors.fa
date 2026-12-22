@@ -4,7 +4,7 @@ function bare = (shape: Shape) => when shape is {
 	else => shape
 }
 function destructure = (shape: Shape) => when shape is {
-	Shape.Circle as { radius } => radius -- error: E-LEVEL-1
+	Shape.Circle as { radius } => radius
 	else => 0.0
 }
 function alternatives = (shape: Shape) => when shape is {

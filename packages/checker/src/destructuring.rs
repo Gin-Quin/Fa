@@ -15,23 +15,30 @@ use crate::statements::initialize;
 use crate::syntax::{self, BindingPattern, later};
 use crate::values::{Effects, Value, Wants};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Context {
+	Declaration,
+	Iteration,
+	Branch,
+}
+
 pub struct Bindings {
 	pub statements: Vec<Statement>,
 	pub effects: Effects,
 	kind: LocalKind,
 	names: Vec<Name>,
 	has_array: bool,
-	iteration: bool,
+	context: Context,
 }
 
 impl Bindings {
-	fn new(kind: LocalKind) -> Self {
+	fn new(kind: LocalKind, context: Context) -> Self {
 		Self {
 			statements: Vec::new(),
 			effects: Effects::NONE,
 			names: Vec::new(),
 			has_array: false,
-			iteration: false,
+			context,
 			kind,
 		}
 	}
@@ -64,7 +71,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let check = |checker: &mut Self, body: &mut Body<'tree>| {
 			let value = checker.value(body, source, Wants::Value)?;
-			let mut bindings = Bindings::new(kind);
+			let mut bindings = Bindings::new(kind, Context::Declaration);
 			checker.bind_pattern(body, &mut bindings, pattern, value)?;
 			if let Some(span) = try_span
 				&& !bindings.has_array
@@ -100,10 +107,24 @@ impl<'tree> Checker<'tree> {
 		pattern: usize,
 		value: Value,
 	) -> Option<Vec<Statement>> {
-		let mut bindings = Bindings::new(LocalKind::Let);
-		bindings.iteration = true;
+		let mut bindings = Bindings::new(LocalKind::Let, Context::Iteration);
 		self.bind_pattern(body, &mut bindings, pattern, value)?;
 		Some(bindings.statements)
+	}
+
+	pub fn branch_bindings(
+		&mut self,
+		body: &mut Body<'tree>,
+		pattern: usize,
+		value: Value,
+	) -> Option<Bindings> {
+		let kind = match syntax::binding_pattern(self.tree, pattern) {
+			BindingPattern::Name(_) => LocalKind::Binding,
+			_ => LocalKind::Let,
+		};
+		let mut bindings = Bindings::new(kind, Context::Branch);
+		self.bind_pattern(body, &mut bindings, pattern, value)?;
+		Some(bindings)
 	}
 
 	fn bind_pattern(
@@ -126,7 +147,7 @@ impl<'tree> Checker<'tree> {
 			return self.bind_name(body, bindings, name, value);
 		}
 		self.inferred_type(value.value_type(), span)?;
-		let source = if bindings.iteration {
+		let source = if bindings.context == Context::Iteration {
 			value
 		} else {
 			let local = body.temporary(span, value.value_type())?;
@@ -198,13 +219,27 @@ impl<'tree> Checker<'tree> {
 				"a tuple"
 			}
 			BindingPattern::Object(fields, rest) => {
-				if let Type::Object(id) = actual
-					&& !self.types.is_tuple(id)
-				{
+				if self
+					.types
+					.members(&actual)
+					.iter()
+					.all(|member| match *member {
+						Type::Object(id) => !self.types.is_tuple(id),
+						Type::Tagged(id) => self.object_payload(id).is_some(),
+						_ => false,
+					}) {
 					for field in fields {
-						self.bind_field(body, bindings, value.clone(), id, field)?;
+						self.bind_field(body, bindings, value.clone(), field)?;
 					}
 					if let Some(rest) = rest {
+						let Type::Object(id) = actual else {
+							self.error(
+								codes::NEEDS_NARROWING,
+								"Narrow the object to one alternative before collecting its remaining fields",
+								self.span(rest),
+							);
+							return None;
+						};
 						let remaining = self.object_rest(value, id, fields, self.span(rest));
 						self.bind_pattern(body, bindings, rest, remaining)?;
 					}
@@ -212,7 +247,7 @@ impl<'tree> Checker<'tree> {
 				}
 				"an object"
 			}
-			BindingPattern::Array(..) if bindings.iteration => {
+			BindingPattern::Array(..) if bindings.context == Context::Iteration => {
 				self.error(
 					codes::ARRAY_LOOP_PATTERN,
 					"An array pattern can fail. Destructure the item inside the loop",
@@ -326,23 +361,28 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		bindings: &mut Bindings,
 		source: Value,
-		id: ObjectId,
 		field: &PatternField,
 	) -> Option<()> {
 		if let Some(default) = field.default
-			&& bindings.iteration
+			&& matches!(bindings.context, Context::Iteration | Context::Branch)
 		{
 			self.error(
 				codes::PATTERN_DEFAULT,
-				"A loop binds the field itself. Give it a default inside the body",
+				"Only declarations and parameter patterns can supply field defaults",
 				self.span(default),
 			);
 			return None;
 		}
 		let span = field.name.span();
 		let text = self.text(field.name);
-		let read = Field::find(self.types.fields(id), text)
-			.map(|(position, _)| self.field_at(source, id, position, span));
+		let read = if let Type::Object(id) = source.value_type() {
+			Field::find(self.types.fields(id), text)
+				.map(|(position, _)| self.field_at(source, id, position, span))
+		} else if let Some(shared) = self.shared_field(source.value_type(), text) {
+			Some(self.read_shared_field(body, source, shared, span)?)
+		} else {
+			None
+		};
 		let part = match (read, field.default) {
 			(Some(value), None) => value,
 			(Some(value), Some(default)) if value.value_type().is_optional() => {
@@ -354,11 +394,11 @@ impl<'tree> Checker<'tree> {
 				self.value(&mut body.clone(), default, Wants::Type(value.value_type()))?;
 				value
 			}
-			(None, Some(default)) => {
+			(None, Some(default)) if bindings.context == Context::Declaration => {
 				let value = self.tail(body, default, Wants::Value)?;
 				self.named(value, None, "this default", "a typed value")?.0
 			}
-			(None, None) => {
+			(None, _) => {
 				self.error(
 					codes::MISSING_PATTERN_FIELD,
 					format!("This object has no field `{text}`"),

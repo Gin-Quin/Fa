@@ -964,3 +964,76 @@ fn standalone_names_include_groups_and_ignore_unrelated_files() {
 		outcome(0, "Hello unused\n", "")
 	);
 }
+
+#[test]
+fn the_export_receives_the_top_level_arguments_and_returns_the_status() {
+	let folder = folder(
+		"argument-values",
+		&[(
+			"main.fa",
+			r#"console.log(arguments)
+export function = (arguments: Array<String>): Integer => {
+	console.log(arguments.length)
+	23
+}
+"#,
+		)],
+	);
+	for command in [
+		&["run", "main.fa", "--", "--flag", "a b", ""][..],
+		&["compiler", "interpret", "main.fa", "--flag", "a b", ""],
+	] {
+		assert_eq!(
+			fa(&folder, command),
+			outcome(23, "[\"--flag\", \"a b\", \"\"]\n3\n", "")
+		);
+	}
+}
+
+#[test]
+#[cfg(unix)]
+fn invalid_program_arguments_are_decoded_lossily() {
+	use std::ffi::OsStr;
+	use std::os::unix::ffi::OsStrExt;
+	let folder = folder(
+		"lossy-arguments",
+		&[("main.fa", "console.log(arguments.get(0))\n")],
+	);
+	for args in [
+		&["run", "main.fa"][..],
+		&["compiler", "interpret", "main.fa"],
+	] {
+		let mut process = command(&folder, args);
+		process.arg(OsStr::from_bytes(b"x\xe2\x82y\xff"));
+		assert_eq!(finish(&mut process), outcome(0, "x�y�\n", ""));
+	}
+}
+
+#[test]
+fn each_test_reinitializes_neighbouring_values_after_failure() {
+	let folder = folder(
+		"fresh-test-module",
+		&[
+			(
+				"sample.fa",
+				"function init = (): Integer => { console.log(\"init\")\n5 }\nexport = init()\n",
+			),
+			(
+				"a.test.fa",
+				"test \"first\" { assert sample == 2 }\ntest \"second\" { assert sample == 5 }\n",
+			),
+		],
+	);
+	for args in [
+		&["test", "a.test.fa"][..],
+		&["compiler", "interpret", "a.test.fa"],
+	] {
+		let run = fa(&folder, args);
+		assert_eq!(run.status, 1, "{run:?}");
+		assert_eq!(
+			run.output, "init\nfail a.test.fa:1:1 first\ninit\npass a.test.fa:2:1 second\n",
+			"{run:?}"
+		);
+		assert!(run.errors.contains("assertion failed"), "{run:?}");
+	}
+}

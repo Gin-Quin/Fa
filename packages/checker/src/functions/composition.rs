@@ -12,6 +12,7 @@ use crate::checked::{
 use crate::codes;
 use crate::contracts::{Clause, Contract};
 use crate::facts::Side;
+use crate::generics::Usage;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax;
@@ -119,7 +120,23 @@ impl<'tree> Checker<'tree> {
 		let mut values: Vec<Value> = Vec::new();
 		let mut chain = Some(Vec::new());
 		for &index in operands {
-			let value = self.value(body, index, Wants::Value)?;
+			let value = if let Some(previous) = values.last()
+				&& let Type::Function(previous) = previous.value_type()
+				&& let Some((template, explicit)) = self.generic_at(Some(body), index)
+				&& template.is_function()
+			{
+				let input = self.types.function(previous).result;
+				let at = self.span(index);
+				let id = self.applied_function(
+					template,
+					explicit.unwrap_or_default(),
+					at,
+					Usage::Callback(&[input], None),
+				)?;
+				self.function_value(id, at)?
+			} else {
+				self.value(body, index, Wants::Value)?
+			};
 			effects = effects.then(value.effects);
 			if !effects.completes {
 				values.push(value);

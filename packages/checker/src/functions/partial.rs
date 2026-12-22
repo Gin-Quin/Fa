@@ -9,6 +9,7 @@ use crate::checked::{Callee, ExpressionKind, FunctionType, LocalId, Type};
 use crate::codes;
 use crate::contracts::Contract;
 use crate::facts::Side;
+use crate::generics::Usage;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax;
@@ -48,7 +49,16 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		declared: bool,
 	) -> Option<Partial> {
-		let callee = self.value(body, function, Wants::Value)?;
+		let callee = if let Some((template, explicit)) = self.generic_at(Some(body), function)
+			&& template.is_function()
+		{
+			let at = self.span(function);
+			let usage = Usage::Call(body, arguments, 0, Wants::Value);
+			let id = self.applied_function(template, explicit.unwrap_or_default(), at, usage)?;
+			self.function_value(id, at)?
+		} else {
+			self.value(body, function, Wants::Value)?
+		};
 		if !callee.effects.completes {
 			return Some(Partial::runtime(callee.at(span)));
 		}

@@ -1,0 +1,8 @@
+function pair = <T>(x: T, y: T) => (x, y)
+function numbers = pair with (y = 0)
+console.log(numbers("bad")) -- error: E-TYPE-1
+let bad = pair<Integer> with (x = "bad") -- error: E-TYPE-1
+function size = (text: String): Integer => text.length
+function strict = <T: String>(x: T) => x
+function wrong = size then strict -- error: GN010
+function missing = size then pair -- error: FN090

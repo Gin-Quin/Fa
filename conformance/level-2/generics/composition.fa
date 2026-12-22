@@ -1,0 +1,15 @@
+function id = <T>(x: T) => x
+function explicit = id<Integer> then id
+console.log(explicit(9))
+-- prints: 9
+function box = <T>(x: T) => [x]
+function double = (x: Integer) => x * 2
+function wrap = double then id then box
+console.log(wrap(3))
+-- prints: [6]
+function pipeline = (step: (Integer) => Integer): Array<Integer> => {
+	let run = step then box
+	return run(4)
+}
+console.log(pipeline(double))
+-- prints: [8]

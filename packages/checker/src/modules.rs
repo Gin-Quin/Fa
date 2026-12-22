@@ -274,6 +274,7 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		self.resolve_aliases();
+		self.declare_compositions();
 		self.modules.current = entry;
 	}
 

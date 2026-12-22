@@ -23,6 +23,8 @@ pub enum Usage<'body, 'tree> {
 	),
 	Reference(Wants),
 	Callback(&'body [Type], Option<Type>),
+	/// A composition captures its steps and infers only their inputs.
+	Step(&'body [Type]),
 	/// The offset skips a receiver supplied separately from the written arguments.
 	Call(&'body Body<'tree>, &'body [usize], usize, Wants),
 }
@@ -115,7 +117,12 @@ impl<'tree> Checker<'tree> {
 				}
 			}
 			(Definition::Function { statement, .. }, usage) => {
-				let signature = self.arrow_signature(statement)?;
+				let mut signature = self.arrow_signature(statement)?;
+				if self.generics.compositions.contains_key(&template.name) {
+					// The first step supplies the inputs but not the final result.
+					signature.result_type = None;
+					signature.errors = None;
+				}
 				match usage {
 					Usage::Call(body, arguments, offset, wants) => {
 						if let (Some(result), Wants::Type(ty)) =
@@ -176,6 +183,9 @@ impl<'tree> Checker<'tree> {
 							let expected = self.types.function(id).clone();
 							state.match_function(self, &signature, &expected, span)?;
 						}
+					}
+					Usage::Step(parameters) => {
+						state.match_signature(self, &signature, parameters, None, span)?;
 					}
 					Usage::Callback(parameters, result) => {
 						state.match_signature(self, &signature, parameters, result, span)?;

@@ -6,3 +6,8 @@ function size = (text: String): Integer => text.length
 function strict = <T: String>(x: T) => x
 function wrong = size then strict -- error: GN010
 function missing = size then pair -- error: FN090
+function id = <T>(x: T) => x
+function invalid = id then strict -- error: GN010
+function tooMany = id then pair -- error: FN090
+function twice = id then id
+console.log(twice<String>(true)) -- error: E-TYPE-1

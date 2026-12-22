@@ -6,7 +6,7 @@ use fa_parser::{Name, SourceSpan};
 use super::composition::KnownStep;
 use super::{ResultState, Signature};
 use crate::check::{Checker, checked_body};
-use crate::checked::{ExpressionKind, Function, LocalId, Type};
+use crate::checked::{ExpressionKind, Function, FunctionId, LocalId, Type};
 use crate::codes;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax::{self, View};
@@ -24,6 +24,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		annotation: Option<usize>,
 		expression: usize,
+		first: Option<FunctionId>,
 	) -> Option<(Signature<'tree>, ResultState)> {
 		let span = self.span(expression);
 		let mut scope = Body::new(ReturnRule::FieldDefault);
@@ -58,7 +59,13 @@ impl<'tree> Checker<'tree> {
 					bound = partial.bound;
 					(partial.value, Vec::new())
 				}
-				View::Compose(operands) => self.composition(&mut scope, operands, span)?,
+				View::Compose(operands) => self.composition(
+					&mut scope,
+					operands,
+					span,
+					first,
+					written.map_or(Wants::Value, Wants::Type),
+				)?,
 				View::Index { target, index } => {
 					let owner = self.value(&mut scope, target, Wants::Value)?;
 					self.composition_slice(owner, index, span)?

@@ -13,3 +13,31 @@ function pipeline = (step: (Integer) => Integer): Array<Integer> => {
 }
 console.log(pipeline(double))
 -- prints: [8]
+function twice = id then id
+console.log(twice(4), twice("hello"), twice<Boolean>(true))
+-- prints: 4 hello true
+function boxed = twice then box
+console.log(boxed("yes"), boxed(false))
+-- prints: ["yes"] [false]
+function apply = (f: (String) => String): String => f("text")
+console.log(apply(twice), [1, 2].map(twice))
+-- prints: text [1, 2]
+function forward = first then id
+function first = <Item>(value: Item, other: Item = value): Item => other
+console.log(forward(3), forward(other = "b", value = "a"))
+-- prints: 3 b
+function both = (transform: <T>(value: T) => T) => (transform(2), transform(false))
+console.log(both(twice))
+-- prints: (2, false)
+function label = (n: Integer): String => "item {n}"
+function annotated: (Integer) => String = id then label
+let contextual: (Integer) => String = id then label
+console.log(annotated(8), contextual(9))
+-- prints: item 8 item 9
+type Render = (Integer) => String
+function viaLocal = (prefix: String): Render => {
+	function render = <T>(value: T) => "{prefix}{value}"
+	double then render
+}
+console.log(viaLocal("#")(5))
+-- prints: #10

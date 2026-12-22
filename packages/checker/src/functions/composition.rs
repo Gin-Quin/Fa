@@ -110,32 +110,58 @@ impl<'tree> Checker<'tree> {
 		Some((result, selected.to_vec()))
 	}
 
+	/// A step is captured in the resulting function, so a local generic
+	/// function must take the same snapshots as any escaping reference.
+	fn composition_step(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		inputs: Option<&[Type]>,
+	) -> Option<Value> {
+		if let Some(inputs) = inputs {
+			let usage = Usage::Step(inputs);
+			if let Some((local, _, _)) = self.callback_at(body, index) {
+				let value = self.callback_instance(body, index, usage)?;
+				body.mark_read(local);
+				return Some(value);
+			}
+			if let Some((template, explicit)) = self.generic_at(Some(body), index)
+				&& template.is_function()
+			{
+				let at = self.span(index);
+				let id =
+					self.applied_function(template, explicit.unwrap_or_default(), at, usage)?;
+				return self.function_value(id, at);
+			}
+		}
+		self.value(body, index, Wants::Value)
+	}
+
 	pub fn composition(
 		&mut self,
 		body: &mut Body<'tree>,
 		operands: &[usize],
 		span: SourceSpan,
+		first: Option<FunctionId>,
+		wants: Wants,
 	) -> Option<(Value, Vec<KnownStep>)> {
 		let mut effects = Effects::NONE;
 		let mut values: Vec<Value> = Vec::new();
 		let mut chain = Some(Vec::new());
+		let expected = match wants.value() {
+			Wants::Type(Type::Function(id)) => Some(self.types.function(id).parameters.clone()),
+			_ => None,
+		};
 		for &index in operands {
 			let value = if let Some(previous) = values.last()
 				&& let Type::Function(previous) = previous.value_type()
-				&& let Some((template, explicit)) = self.generic_at(Some(body), index)
-				&& template.is_function()
 			{
 				let input = self.types.function(previous).result;
-				let at = self.span(index);
-				let id = self.applied_function(
-					template,
-					explicit.unwrap_or_default(),
-					at,
-					Usage::Callback(&[input], None),
-				)?;
-				self.function_value(id, at)?
+				self.composition_step(body, index, Some(&[input]))?
+			} else if let Some(first) = first {
+				self.function_value(first, self.span(index))?
 			} else {
-				self.value(body, index, Wants::Value)?
+				self.composition_step(body, index, expected.as_deref())?
 			};
 			effects = effects.then(value.effects);
 			if !effects.completes {

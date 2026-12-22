@@ -1,0 +1,11 @@
+type Request = { path: String }
+function stamp = <Context: Request>(request: Context): { ...Context, timestamp: Integer } => {
+	return { ...request, timestamp = 1 }
+}
+function authorize = <Context: Request>(request: Context): { ...Context, auth: String } => {
+	return { ...request, auth = "ok" }
+}
+function middleware = stamp then authorize
+let result = middleware({ path = "/", owner = "me" })
+console.log(result.owner, result.path, result.timestamp, result.auth)
+-- prints: me / 1 ok

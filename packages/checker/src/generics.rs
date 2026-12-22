@@ -14,6 +14,7 @@ use crate::syntax::{self, View};
 
 mod bounds;
 mod callables;
+mod composition;
 mod constants;
 mod constructors;
 mod declarations;
@@ -109,6 +110,9 @@ type Declaration = (Name, Option<usize>, usize);
 #[derive(Default)]
 pub struct Generics<'tree> {
 	templates: HashMap<Declaration, Template<'tree>>,
+	chains: Vec<composition::Candidate>,
+	compositions: HashMap<Name, composition::Composition<'tree>>,
+	first_steps: HashMap<usize, FunctionId>,
 	returned: HashMap<usize, returned::Returned<'tree>>,
 	instances: HashMap<(Declaration, Vec<Argument>), Instance>,
 	bindings: HashMap<Instance, Bindings>,
@@ -431,6 +435,9 @@ impl<'tree> Checker<'tree> {
 			return Some(self.instantiate(template, key));
 		}
 		self.nested(template.name.span(), 2, |checker| {
+			if let Some(&chain) = checker.generics.compositions.get(&template.name) {
+				return checker.instantiate_chain(chain, key);
+			}
 			Some(checker.instantiate(template, key))
 		})
 	}

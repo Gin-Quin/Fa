@@ -490,7 +490,7 @@ impl<'tree> Checker<'tree> {
 				self.span(index),
 			);
 		}
-		let ty = self.written_type(written, false)?;
+		let ty = self.written_in(body, written, false)?;
 		body.declare("", self.span(index), LocalKind::Parameter, Some(ty))
 			.ok()?;
 		Some(ty)

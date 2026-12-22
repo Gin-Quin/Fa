@@ -1,0 +1,7 @@
+type Bad = Parameters<(Integer, Integer) => Integer> -- error: TF026
+type Missing = Return<String> -- error: TF021
+type Object = Parameters<Integer> -- error: TF021
+type Person = { name: String }
+function label = ({ name }: Person): String => name
+type Unknown = Parameters<Type<label>> -- error: TF026
+type BadStorage = Array<Return<() => Void>> -- error: E-DECL-9

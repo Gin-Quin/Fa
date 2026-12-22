@@ -1,6 +1,7 @@
 //! Type functions for collections, object fields and string literals.
 
 mod logic;
+mod signatures;
 
 use fa_parser::SourceSpan;
 

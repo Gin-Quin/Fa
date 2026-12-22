@@ -41,6 +41,8 @@ pub struct Checker<'tree> {
 	pub field_defaults: Vec<(Name, usize, Type, Option<usize>)>,
 	/// Names introduced by top-level declarations, including destructuring.
 	pub top_level_values: Vec<Name>,
+	/// Names inside Type<value>, keyed by their exact source occurrence.
+	pub reflected_locals: Vec<(Name, Type)>,
 	/// How deep the code being checked nests: see [`Checker::nested`].
 	pub depth: usize,
 	/// Whether `E-LIMIT-1` is reported: code beyond the limit is not checked, and reports once.
@@ -151,6 +153,7 @@ fn check_sources<'tree>(
 		generated_count: 0,
 		type_scope: None,
 		top_level_values: Vec::new(),
+		reflected_locals: Vec::new(),
 		globals: Default::default(),
 		field_defaults: Vec::new(),
 		depth: 0,
@@ -448,6 +451,20 @@ impl<'tree> Checker<'tree> {
 			}
 			if let ("Optional", [inner]) = (name, arguments) {
 				return self.written_optional(*inner, span);
+			}
+			if matches!(name, "Type" | "Return" | "Parameters") {
+				let result = self.nested(span, 1, |checker| {
+					checker.signature_type(name, arguments, span)
+				})?;
+				if !is_result && !result.has_values() {
+					self.error(
+						codes::VOID_VALUE,
+						format!("A value cannot have type {}", self.type_name(result)),
+						span,
+					);
+					return None;
+				}
+				return Some(result);
 			}
 			if matches!(
 				name,

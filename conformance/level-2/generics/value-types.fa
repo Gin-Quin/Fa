@@ -1,0 +1,34 @@
+function describe = (name: String, ...values: Integer): String => "{name} {values.sum()}"
+type Inputs = Parameters<Type<describe>>
+type Output = Return<Type<describe>>
+let args: Inputs = { name = "sum", values = [1, 2, 3] }
+let answer: Output = describe(args.name, ...args.values)
+console.log(answer) -- prints: sum 6
+function load = (): Integer => {
+	console.log("unexpected")
+	4
+}
+type Number = Type<load()>
+let number: Number = 11
+mutable count = 5
+let other: Type<count> = 19
+console.log(number, other, count) -- prints: 11 19 5
+type Names = Parameters<(label: String, index: Integer) => Boolean>
+let names: Names = { label = "row", index = 3 }
+let flag: Return<(Integer) => Boolean> = true
+console.log(names.label, names.index, flag) -- prints: row 3 true
+function local = (value: String | Integer): Type<value> => {
+	if value is String {
+		let fresh: Type<value> = 42
+		return fresh
+	}
+	let example = 5
+	let items: Array<Type<example>> = [6]
+	let first: Type<items.get(0)> = items.get(0)
+	return first ?? 0
+}
+console.log(local("a"), local(1)) -- prints: 42 6
+type NumberType = Type<count>
+let high: NumberType = 123
+count = 8
+console.log(count, high) -- prints: 8 123

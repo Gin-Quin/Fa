@@ -337,7 +337,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let result_type = match signature.result_type {
 			Some(written) => {
-				let result = self.written_type(written, true)?;
+				let result = self.written_in(&mut start, written, true)?;
 				Some(self.success_type(result, self.span(written))?)
 			}
 			None if is_predicate => Some(Type::Boolean),
@@ -527,7 +527,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let value_type = self
 			.callback_parameter(name)
-			.or_else(|| type_expression.and_then(|written| self.written_type(written, false)));
+			.or_else(|| type_expression.and_then(|written| self.written_in(body, written, false)));
 		if let Some(later) = self.refused_name(name, true) {
 			self.later(later, name.span());
 			return None;

@@ -36,7 +36,7 @@ impl<'tree> Checker<'tree> {
 					return checker.local_value(outer, local, source.span());
 				}
 				let wants = match annotation {
-					Some(written) => Wants::Type(checker.written_type(written, false)?),
+					Some(written) => Wants::Type(checker.written_in(outer, written, false)?),
 					None => Wants::Value,
 				};
 				let value = checker.value(outer, expression, wants)?;
@@ -170,7 +170,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let result = match signature.result_type {
 			Some(written) => {
-				let ty = self.written_type(written, true)?;
+				let ty = self.written_in(&mut body, written, true)?;
 				Some(self.success_type(ty, self.span(written))?)
 			}
 			None if named_block => Some(Type::Void),
@@ -359,7 +359,7 @@ impl<'tree> Checker<'tree> {
 					type_expression,
 					..
 				} => {
-					let ty = self.written_type(type_expression, false)?;
+					let ty = self.written_in(body, type_expression, false)?;
 					(name, self.formal_type(index, ty))
 				}
 				Parameter::Destructured {

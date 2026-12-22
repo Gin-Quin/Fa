@@ -59,6 +59,8 @@ pub const TYPE_FUNCTION_SUBJECT: &str = "TF021";
 pub const REQUIRED_NONE: &str = "TF024";
 /// A string type function received a non-string member.
 pub const STRING_TYPE_SUBJECT: &str = "TF028";
+/// A Parameters field requires a named parameter.
+pub const UNNAMED_PARAMETER: &str = "TF026";
 /// A map literal gives two values for the same literal key.
 pub const DUPLICATE_KEY: &str = "CL006";
 /// A table key cannot be projected to a narrower shape.

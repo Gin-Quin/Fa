@@ -845,6 +845,22 @@ pub fn generic_type(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, &[usi
 	}
 }
 
+/// Expressions whose type is requested inside an annotation.
+pub fn type_operands(tree: &TypedSyntaxTree, index: usize) -> Vec<usize> {
+	let mut operands = Vec::new();
+	let mut pending = vec![index];
+	while let Some(index) = pending.pop() {
+		if let Some((name, [argument])) = generic_type(tree, index)
+			&& tree.name(name) == "Type"
+		{
+			operands.push(*argument);
+		} else {
+			pending.extend(node(tree, index).children());
+		}
+	}
+	operands
+}
+
 /// An argument written as `name = value`. Keep the value's own source position.
 pub fn supplied_argument(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, usize)> {
 	let Node::Assignment {

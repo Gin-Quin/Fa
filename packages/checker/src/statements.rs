@@ -795,7 +795,7 @@ fn declaration<'tree>(
 		LocalKind::Let => "let",
 		_ => "mutable",
 	};
-	let written = type_expression.map(|written| checker.written_type(written, false));
+	let written = type_expression.map(|written| checker.written_in(body, written, false));
 	let wants = match written {
 		Some(Some(written)) => Wants::Type(written),
 		_ => Wants::Value,

@@ -67,7 +67,7 @@ impl<'tree> Checker<'tree> {
 					syntax::spread(self.tree, index).unwrap_or(index),
 				),
 			};
-			let parameter = self.written_type(written, false)?;
+			let parameter = self.written_in(&mut start, written, false)?;
 			let parameter = self.formal_type(index, parameter);
 			if start
 				.declare(name, span, LocalKind::Parameter, Some(parameter))
@@ -83,7 +83,7 @@ impl<'tree> Checker<'tree> {
 			parameters.push(parameter);
 		}
 		let written = signature.result_type?;
-		let result = self.written_type(written, true)?;
+		let result = self.written_in(&mut start, written, true)?;
 		let result = self.success_type(result, self.span(written))?;
 		let errors = match signature.errors {
 			Some(index) => self.declared_errors(index)?,

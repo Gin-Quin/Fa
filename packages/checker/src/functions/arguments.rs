@@ -1,23 +1,48 @@
 //! Direct calls bind the written arguments in source order. The caller then
-//! evaluates omitted defaults in parameter order, before applying the contract.
+//! evaluates omitted defaults in parameter order. After a binding pattern,
+//! defaults run at entry because they can read its names.
 
 use fa_parser::SourceSpan;
 
 use crate::check::{Checker, checked_body};
-use crate::checked::{Callee, ExpressionKind, FunctionId, LocalId, Statement, Type};
+use crate::checked::{
+	Block, Body as CheckedBody, Callee, Expression, ExpressionKind, Field, Function, FunctionId,
+	LocalId, ObjectPart, Statement, Type,
+};
 use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
-use crate::scopes::{Body, OffsetRule, ReturnRule};
+use crate::scopes::{Body, LocalKind, OffsetRule, ReturnRule};
 use crate::statements;
 use crate::syntax;
 use crate::values::{CallFact, Effects, Value, Wants};
 
 #[derive(Clone, Copy)]
-pub(super) struct DefaultArgument {
-	function: FunctionId,
+pub(crate) enum DefaultArgument {
 	/// The result in terms of earlier parameters, for the preconditions of the call.
-	result: Option<Side>,
+	Helper {
+		function: FunctionId,
+		result: Option<Side>,
+	},
+	/// A default that can refer to fields bound by a previous pattern.
+	Entry(EntryDefault),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct EntryDefault {
+	implementation: FunctionId,
+	expression: usize,
+	/// `{ value: T }?` distinguishes a supplied `none` from an omitted argument.
+	provided: Type,
+	incoming: Type,
+}
+
+impl EntryDefault {
+	fn supply(self, value: Expression) -> Expression {
+		let span = value.span;
+		let kind = ExpressionKind::Object(vec![ObjectPart::Value(0, value)]);
+		Value::new(kind, self.provided, span).expression
+	}
 }
 
 impl<'tree> Checker<'tree> {
@@ -62,7 +87,7 @@ impl<'tree> Checker<'tree> {
 			result,
 			checked_body(body, value.into_block().block)?,
 		);
-		Some(DefaultArgument {
+		Some(DefaultArgument::Helper {
 			function,
 			result: side,
 		})
@@ -175,19 +200,29 @@ impl<'tree> Checker<'tree> {
 		// Every default sees just the preceding parameters, all already bound.
 		let mut values: Vec<Value> = Vec::with_capacity(parameters.len());
 		let mut sides = Vec::new();
+		let mut target = function;
 		for (position, &(_, expected)) in parameters.iter().enumerate() {
 			let local = match locals[position] {
 				Some(local) => local,
 				None => {
-					let default = defaults[position]?;
+					let (helper, result) = match defaults[position]? {
+						DefaultArgument::Entry(default) => {
+							target = default.implementation;
+							// This slot gives clause checking only the declared
+							// type. Emit the omission as a real none below.
+							values.push(Value::new(ExpressionKind::None, expected, span));
+							continue;
+						}
+						DefaultArgument::Helper { function, result } => (function, result),
+					};
 					let kind = ExpressionKind::Call {
-						callee: Callee::Function(default.function),
+						callee: Callee::Function(helper),
 						arguments: values
 							.iter()
 							.map(|value| value.expression.clone())
 							.collect(),
 					};
-					let helper = &self.defaults[default.function.0 as usize - self.functions.len()];
+					let helper = &self.defaults[helper.0 as usize - self.functions.len()];
 					if helper.result == Type::Never {
 						self.call_errors(function, span, body)?;
 						body.facts.never_reached();
@@ -199,7 +234,7 @@ impl<'tree> Checker<'tree> {
 							span,
 						));
 					}
-					let fact = CallFact::Result(default.result.map(|side| side.substitute(&sides)));
+					let fact = CallFact::Result(result.map(|side| side.substitute(&sides)));
 					let value = Value::new(kind, expected, span).called(fact, Effects::NONE);
 					effects = effects.then(value.effects);
 					self.bind_argument(body, expected, value, &mut statements)?
@@ -217,9 +252,24 @@ impl<'tree> Checker<'tree> {
 		if result == Type::Never {
 			body.facts.never_reached();
 		}
+		let arguments = values
+			.into_iter()
+			.enumerate()
+			.map(|(position, value)| {
+				if target != function
+					&& let Some(DefaultArgument::Entry(default)) = defaults[position]
+				{
+					if locals[position].is_none() {
+						return Value::new(ExpressionKind::None, Type::None, span).expression;
+					}
+					return default.supply(value.expression);
+				}
+				value.expression
+			})
+			.collect();
 		let kind = ExpressionKind::Call {
-			callee: Callee::Function(function),
-			arguments: values.into_iter().map(|value| value.expression).collect(),
+			callee: Callee::Function(target),
+			arguments,
 		};
 		let mut call = Value::new(kind, result, span).called(fact, effects);
 		let mut block = crate::checked::Block {
@@ -252,5 +302,134 @@ impl<'tree> Checker<'tree> {
 		let (declaration, _) = statements::initialize(self, body, local, value, None);
 		statements.push(declaration);
 		Some(local)
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	/// Reserve the implementation's number before checking recursive calls.
+	/// All defaults after a pattern use that same entry point.
+	pub(super) fn entry_default(
+		&mut self,
+		entry: &mut Option<FunctionId>,
+		expression: usize,
+		ty: Type,
+	) -> DefaultArgument {
+		let implementation = *entry.get_or_insert_with(|| {
+			self.generated_function(
+				"pattern",
+				self.span(expression),
+				0,
+				Type::Void,
+				CheckedBody {
+					locals: Vec::new(),
+					block: Block::default(),
+					errors: Type::Never,
+				},
+			)
+		});
+		let provided = Type::Object(
+			self.types
+				.add_object(vec![Field::new("value".to_owned(), ty)]),
+		);
+		DefaultArgument::Entry(EntryDefault {
+			implementation,
+			expression,
+			provided,
+			incoming: self.optional(provided),
+		})
+	}
+
+	/// A written argument skips its default. Bind the resulting value to the
+	/// source name, leaving the optional input itself inaccessible.
+	pub(crate) fn bind_entry_default(
+		&mut self,
+		body: &mut Body<'tree>,
+		position: usize,
+		pending: &'tree [usize],
+		default: EntryDefault,
+	) -> Option<Statement> {
+		let slot = LocalId(position as u32);
+		let parameter = body.local(slot)?.clone();
+		let ty = parameter.value_type?;
+		let span = parameter.name_span;
+		let before = body.facts.clone();
+		body.hidden_parameters = position..position + pending.len();
+		body.pending_parameters = pending;
+		let rule = std::mem::replace(&mut body.return_rule, ReturnRule::FieldDefault);
+		let fallback = self.value(body, default.expression, Wants::Type(ty));
+		body.return_rule = rule;
+		body.pending_parameters = &[];
+		body.hidden_parameters = 0..0;
+		body.facts.join(before);
+		let missing = Value::new(
+			ExpressionKind::Is {
+				local: slot,
+				alternative: Type::None,
+			},
+			Type::Boolean,
+			span,
+		);
+		let provided = Value::new(ExpressionKind::Local(slot), default.provided, span).field(0, ty);
+		let value = Value::choice(missing, fallback?, provided, ty, span);
+		body.locals[position].name = "";
+		body.mark_read(slot);
+		let local = body
+			.declare(parameter.name, span, LocalKind::Let, Some(ty))
+			.ok()?;
+		body.locals[local.0 as usize].is_read = parameter.is_read;
+		let (declaration, _) = statements::initialize(self, body, local, value, None);
+		if let Some(side) = body.facts.read(slot) {
+			body.facts.assign(local, side);
+		}
+		Some(declaration)
+	}
+
+	/// Stored functions and full calls retain their declared parameter types.
+	/// The public function marks every argument present and calls the same body
+	/// as a direct call with omitted arguments.
+	pub(super) fn with_entry_defaults(
+		&mut self,
+		mut function: Function,
+		defaults: &[Option<DefaultArgument>],
+	) -> Function {
+		let Some(target) = defaults.iter().find_map(|default| match default {
+			Some(DefaultArgument::Entry(default)) => Some(default.implementation),
+			_ => None,
+		}) else {
+			return function;
+		};
+		let span = function.span;
+		let mut arguments = Vec::new();
+		let locals = function.body.locals[..function.parameter_count].to_vec();
+		for (position, local) in locals.iter().enumerate() {
+			let kind = ExpressionKind::Local(LocalId(position as u32));
+			let argument = Value::new(kind, local.value_type, span).expression;
+			arguments.push(
+				if let Some(DefaultArgument::Entry(default)) = defaults[position] {
+					function.body.locals[position].value_type = default.incoming;
+					default.supply(argument)
+				} else {
+					argument
+				},
+			);
+		}
+		let call = ExpressionKind::Call {
+			callee: Callee::Function(target),
+			arguments,
+		};
+		let result = function.result;
+		let mut value = Value::new(call, result, span);
+		value.effects = Effects::effect(false, result != Type::Never);
+		let wrapper = CheckedBody {
+			locals,
+			block: value.into_block().block,
+			errors: function.body.errors,
+		};
+		let implementation = &mut self.defaults[target.0 as usize - self.functions.len()];
+		implementation.span = span;
+		implementation.parameter_count = function.parameter_count;
+		implementation.result = result;
+		implementation.body = std::mem::replace(&mut function.body, wrapper);
+		function
 	}
 }

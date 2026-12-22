@@ -1,0 +1,38 @@
+type First = { count: Integer? }
+function fallback = (): Integer => {
+	console.log("count")
+	3
+}
+function last = (n: Integer): Integer => {
+	console.log("last")
+	n + 1
+}
+function sum = (
+	{ count = fallback() }: First
+	{ count as second = count + 2 }: First
+	value: Integer = last(count)
+) => second + value
+console.log(sum({ count = none }, { count = none }))
+-- prints: count
+-- prints: last
+-- prints: 9
+console.log(sum({ count = 4 }, { count = none }, value = 2))
+-- prints: 8
+let stored = sum
+console.log(stored({ count = none }, { count = 1 }, 9))
+-- prints: count
+-- prints: 10
+
+function labelled = ({ name: String }, suffix: String? = name, prefix: String = name) => {
+	console.log(prefix, suffix)
+}
+labelled({ name = "Ana" }, prefix = "A")
+labelled({ name = "Bao" }, suffix = none)
+-- prints: A Ana
+-- prints: Bao none
+
+type Failure = Errors { missing }
+function missing = (): Integer throws Failure => throw Failure.missing
+function mayFail = ({ count = 0 }: First, n: Integer = try missing()): Integer throws Failure => count + n
+console.log(mayFail({ count = 0 }) catch _error => -1) -- prints: -1
+console.log(mayFail({ count = 2 }, 3) catch _error => -1) -- prints: 5

@@ -8,6 +8,7 @@ use crate::check::Checker;
 use crate::checked::{ExpressionKind, Field, LocalId, ObjectId, ObjectPart, Statement, Type};
 use crate::codes;
 use crate::facts::Proof;
+use crate::functions::DefaultArgument;
 use crate::indices::Bounds;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind};
@@ -473,10 +474,20 @@ impl<'tree> Checker<'tree> {
 	pub fn parameter_bindings(
 		&mut self,
 		body: &mut Body<'tree>,
-		parameters: &[usize],
+		parameters: &'tree [usize],
+		defaults: &[Option<DefaultArgument>],
 	) -> Option<Vec<Statement>> {
 		let mut statements = Vec::new();
 		for (position, &index) in parameters.iter().enumerate() {
+			if let Some(Some(DefaultArgument::Entry(default))) = defaults.get(position) {
+				statements.push(self.bind_entry_default(
+					body,
+					position,
+					&parameters[position..],
+					*default,
+				)?);
+				continue;
+			}
 			let parameter = syntax::parameter(self.tree, index);
 			if !matches!(
 				parameter,

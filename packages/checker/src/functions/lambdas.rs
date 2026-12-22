@@ -83,7 +83,7 @@ impl<'tree> Checker<'tree> {
 			Some(ty) if ty.has_values() => Wants::Result(ty),
 			_ => Wants::Any,
 		};
-		let bindings = self.parameter_bindings(&mut body, signature.parameters)?;
+		let bindings = self.parameter_bindings(&mut body, signature.parameters, &[])?;
 		let mut block = statements::function_body(self, &mut body, signature.body, wants)?;
 		block.block.statements.splice(..0, bindings);
 		let result = self.body_result(&body, signature.body, state, wants, Some(&block))?;

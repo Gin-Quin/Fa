@@ -1,0 +1,26 @@
+file "argument_defaults.fa"
+entry %entry
+
+function greet(%0: { name: String }, %1: String?): Void {
+	local %2: { value: String? } = record(%1)
+	call %pattern0(%0, %2)
+}
+
+function %pattern0(%0: { name: String }, %1: { value: String? }?): Void {
+	local name: String = %0.name
+	local %2: Boolean = is(%1, None)
+	local suffix: String?
+	if %2 {
+		suffix = name
+	} else {
+		suffix = %1.value
+	}
+	call console.log(suffix)
+}
+
+function %entry(): Void {
+	local %0: { name: String } = record("A")
+	call %pattern0(%0, none)
+	local %1: { name: String } = record("B")
+	call greet(%1, none)
+}

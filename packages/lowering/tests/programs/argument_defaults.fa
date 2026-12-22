@@ -1,0 +1,3 @@
+function greet = ({ name: String }, suffix: String? = name) => console.log(suffix)
+greet({ name = "A" })
+greet({ name = "B" }, none)

@@ -18,7 +18,7 @@ mod arguments;
 mod lambdas;
 mod values;
 
-use arguments::DefaultArgument;
+pub(crate) use arguments::DefaultArgument;
 
 pub struct FunctionEntry<'tree> {
 	pub name: &'tree str,
@@ -235,10 +235,11 @@ impl<'tree> Checker<'tree> {
 			None => None,
 		};
 		let mut defaults = Vec::new();
+		let mut entry = None;
 		let mut is_refused = false;
 		for position in 0..signature.parameters.len() {
 			let remaining = &signature.parameters[position..];
-			match self.parameter(function, remaining, &mut start) {
+			match self.parameter(function, remaining, &mut start, &mut entry) {
 				Some(default) => defaults.push(default),
 				None => is_refused = true,
 			}
@@ -370,6 +371,7 @@ impl<'tree> Checker<'tree> {
 		function: usize,
 		remaining: &'tree [usize],
 		body: &mut Body<'tree>,
+		entry: &mut Option<FunctionId>,
 	) -> Option<Option<DefaultArgument>> {
 		let index = remaining[0];
 		let (name, type_expression, default) = match syntax::parameter(self.tree, index) {
@@ -410,6 +412,9 @@ impl<'tree> Checker<'tree> {
 		}
 		let value_type = value_type?;
 		let default = match default {
+			Some(index) if body.locals.iter().any(|local| local.name.is_empty()) => {
+				Some(self.entry_default(entry, index, value_type))
+			}
 			Some(index) => {
 				Some(self.default_argument(function, body, remaining, index, value_type)?)
 			}
@@ -469,8 +474,9 @@ impl<'tree> Checker<'tree> {
 			_ => Wants::Any,
 		};
 		let parameters = signature.parameter_nodes;
+		let defaults = signature.defaults.clone();
 		let block = self
-			.parameter_bindings(&mut body, parameters)
+			.parameter_bindings(&mut body, parameters, &defaults)
 			.and_then(|bindings| {
 				let mut block = if is_predicate {
 					self.predicate_body(function, &mut body, body_index)
@@ -490,13 +496,14 @@ impl<'tree> Checker<'tree> {
 		};
 		let checked = block.zip(result).and_then(|(block, result)| {
 			let body = checked_body(body, block.block)?;
-			Some(Function {
+            let function = Function {
 				span,
 				name: self.function_label(function),
 				parameter_count,
 				result,
 				body,
-			})
+			};
+			Some(self.with_entry_defaults(function, &defaults))
 		});
 		if let Some(entry) = self.functions.get_mut(function) {
 			entry.checked = checked;

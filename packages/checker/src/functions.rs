@@ -750,11 +750,8 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		let span = self.span(index);
-		if let Some((local, _, _)) = self.callback_at(body, callee) {
-			let usage = crate::generics::Usage::Call(body, arguments, 0, wants);
-			let value = self.callback_instance(body, callee, usage)?;
-			body.mark_read(local);
-			return self.indirect_call(body, value, arguments, span);
+		if self.callback_at(body, callee).is_some() {
+			return self.call_callback_instance(body, callee, arguments, wants, span);
 		}
 		if let Some((template, explicit)) = self.generic_at(Some(body), callee) {
 			if template.is_function() {

@@ -1,0 +1,27 @@
+-- A local generic function that captures nothing, used as a value: a
+-- thunk without an environment
+function both = (show: <U>(other: U) => String): String => "{show(1)} {show(true)}"
+function apply = (callback: (Integer) => String): String => callback(9)
+function plain = (): String => {
+	function local = <U>(other: U): String => "<{other}>"
+	"{both(local)} {apply(local)}"
+}
+console.log(plain())
+-- prints: <1> <true> <9>
+
+function asGenericValue = <T>(tag: T): String => {
+	function local = <U>(other: U): String => "{tag}/{other}"
+	both(local)
+}
+console.log(asGenericValue("a"), asGenericValue(2))
+-- prints: a/1 a/true 2/1 2/true
+
+function direct = (prefix: String) => {
+	function show = <T>(x: T, extra: String = prefix) => "{extra}{x}"
+	function identity = <T>(x: T) => x
+	console.log(show(3), show(x = true, extra = "ok"), show<String>("a"))
+	console.log(identity(1), identity("abc"), [1, 2].map(identity))
+}
+direct("#")
+-- prints: #3 oktrue #a
+-- prints: 1 abc [1, 2]

@@ -11,9 +11,12 @@ use crate::checked::{
 	Expression, ExpressionKind, FunctionId, FunctionType, LocalId, ObjectId, ObjectPart, Type,
 };
 use crate::codes;
+use crate::functions::LocalFunction;
 use crate::scopes::Body;
 use crate::syntax::{self, Parameter, View};
 use crate::values::{Value, Wants};
+
+mod locals;
 
 impl<'tree> Checker<'tree> {
 	pub(crate) fn generic_storage(&mut self, index: usize) {
@@ -66,13 +69,25 @@ pub(super) struct Callback<'tree> {
 	formal: Template<'tree>,
 	source: Source<'tree>,
 	context: Context,
-	entries: Vec<(Vec<Argument>, Expression)>,
+	entries: Vec<Entry>,
 	reads: Vec<LocalId>,
+}
+
+struct Entry {
+	arguments: Vec<Argument>,
+	value: Expression,
+	declaration: Option<LocalFunction>,
+}
+
+struct Selection {
+	value: Value,
+	declaration: Option<LocalFunction>,
 }
 
 #[derive(Clone)]
 enum Source<'tree> {
 	Named(Template<'tree>),
+	Local(Rc<Body<'tree>>),
 	Lambda { index: usize, body: Rc<Body<'tree>> },
 	Forward(LocalId, ObjectId),
 }
@@ -272,6 +287,9 @@ impl<'tree> Checker<'tree> {
 		} in callbacks
 		{
 			let actual = match source {
+				Source::Local(_) => {
+					unreachable!("a local declaration is passed by forwarding its slots")
+				}
 				Source::Named(template) => template.parameters,
 				Source::Lambda { index, .. } => syntax::function_generics(self.tree, index),
 				Source::Forward(_, id) => self.generics.callbacks.get(&id)?.formal.parameters,
@@ -372,7 +390,7 @@ impl<'tree> Checker<'tree> {
 			.entries
 			.iter()
 			.enumerate()
-			.map(|(i, (_, value))| ObjectPart::Value(i, value.clone()))
+			.map(|(i, entry)| ObjectPart::Value(i, entry.value.clone()))
 			.collect();
 		Some(Value::new(
 			ExpressionKind::Object(parts),
@@ -387,6 +405,43 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		usage: Usage<'_, 'tree>,
 	) -> Option<Value> {
+		let selected = self.select_callback(body, index, usage)?;
+		self.public_selection(selected)
+	}
+
+	fn public_selection(&mut self, selected: Selection) -> Option<Value> {
+		match selected.declaration {
+			Some(local) => self.public_local_reference(selected.value, &local),
+			None => Some(selected.value),
+		}
+	}
+
+	pub(crate) fn call_callback_instance(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		arguments: &[usize],
+		wants: Wants,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let (local, _, _) = self.callback_at(body, index)?;
+		body.mark_read(local);
+		let name = body.local(local)?.name;
+		let selected = self.select_callback(body, index, Usage::Call(body, arguments, 0, wants))?;
+		match selected.declaration {
+			Some(declaration) => {
+				self.call_local_value(body, name, &declaration, selected.value, arguments, span)
+			}
+			None => self.indirect_call(body, selected.value, arguments, span),
+		}
+	}
+
+	fn select_callback(
+		&mut self,
+		body: &Body<'tree>,
+		index: usize,
+		usage: Usage<'_, 'tree>,
+	) -> Option<Selection> {
 		let span = self.span(index);
 		let (local, id, explicit) = self.callback_at(body, index)?;
 		let formal = self.generics.callbacks.get(&id)?.formal;
@@ -409,7 +464,7 @@ impl<'tree> Checker<'tree> {
 		id: ObjectId,
 		slots: super::Slots,
 		span: SourceSpan,
-	) -> Option<Value> {
+	) -> Option<Selection> {
 		self.nested(span, 1, |checker| {
 			let formal = checker.generics.callbacks.get(&id)?.formal;
 			let old = checker.generics.active.0.len();
@@ -419,7 +474,13 @@ impl<'tree> Checker<'tree> {
 			checker.generics.active.0.truncate(old);
 			let (position, ty) = result?;
 			let table = Value::new(ExpressionKind::Local(local), Type::Object(id), span);
-			Some(table.field(position, ty))
+			let declaration = checker.generics.callbacks.get(&id)?.entries[position]
+				.declaration
+				.clone();
+			Some(Selection {
+				value: table.field(position, ty),
+				declaration,
+			})
 		})
 	}
 
@@ -433,7 +494,7 @@ impl<'tree> Checker<'tree> {
 		if let Some(position) = callback
 			.entries
 			.iter()
-			.position(|(key, _)| *key == arguments)
+			.position(|entry| entry.arguments == arguments)
 		{
 			return Some((position, self.types.fields(id)[position].value_type));
 		}
@@ -452,6 +513,9 @@ impl<'tree> Checker<'tree> {
 		};
 		let context = callback.context.clone();
 		let source = callback.source.clone();
+		if let Source::Local(body) = source {
+			return self.local_slot(id, arguments, statement, body, context, span);
+		}
 		let ty = self.concrete_function_type(statement)?;
 		let Type::Function(expected) = ty else {
 			return None;
@@ -466,6 +530,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let mut reads = Vec::new();
 		let value = match source {
+			Source::Local(_) => unreachable!("local slots have a declared signature"),
 			Source::Named(template) => self.in_declaration(template.name, |checker| {
 				let key = checker.bind_generic_arguments(template.parameters, slots(), span)?;
 				let Instance::Function(index) = checker.specialize(template, key) else {
@@ -476,7 +541,8 @@ impl<'tree> Checker<'tree> {
 			Source::Forward(local, upstream) => {
 				reads.push(local);
 				self.in_context(context, |checker| {
-					checker.select_instance(local, upstream, slots(), span)
+					let selected = checker.select_instance(local, upstream, slots(), span)?;
+					checker.public_selection(selected)
 				})?
 			}
 			Source::Lambda { index, body } => self.in_context(context, |checker| {
@@ -506,7 +572,11 @@ impl<'tree> Checker<'tree> {
 		let value = self.typed(&mut scope, value, Wants::Type(ty), false)?;
 		let callback = self.generics.callbacks.get_mut(&id)?;
 		let position = self.types.callback_slot(id, ty);
-		callback.entries.push((arguments, value.expression));
+		callback.entries.push(Entry {
+			arguments,
+			value: value.expression,
+			declaration: None,
+		});
 		callback.reads.extend(reads);
 		Some((position, ty))
 	}

@@ -244,6 +244,9 @@ fn check_statements<'tree>(
 		warn_never_runs(checker, last, &result, &mut warned);
 		is_valid &= end_with(checker, body, last, wants, &mut result);
 	}
+	if is_valid {
+		checker.finish_generic_locals(body, &mut result.block.statements)?;
+	}
 	is_valid.then_some(result)
 }
 

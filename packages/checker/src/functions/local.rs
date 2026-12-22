@@ -156,14 +156,21 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let value = self.local_value(body, local, span)?;
-		let Some(declaration) = body
-			.local(local)?
-			.local_function
-			.as_ref()
-			.filter(|d| d.has_defaults())
-		else {
+		let Some(declaration) = body.local(local)?.local_function.as_ref() else {
 			return Some(value);
 		};
+		self.public_local_reference(value, declaration)
+	}
+
+	pub(crate) fn public_local_reference(
+		&mut self,
+		value: Value,
+		declaration: &LocalFunction,
+	) -> Option<Value> {
+		if !declaration.has_defaults() {
+			return Some(value);
+		}
+		let span = value.span();
 		let Type::Function(id) = declaration.public else {
 			return None;
 		};
@@ -217,6 +224,18 @@ impl<'tree> Checker<'tree> {
 		}
 		let name = state.name;
 		let declaration = state.local_function.clone()?;
+		self.call_local_value(body, name, &declaration, function, arguments, span)
+	}
+
+	pub(crate) fn call_local_value(
+		&mut self,
+		body: &mut Body<'tree>,
+		name: &str,
+		declaration: &LocalFunction,
+		function: Value,
+		arguments: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
 		if !declaration.has_defaults()
 			&& !declaration.borrowed.contains(&true)
 			&& !arguments

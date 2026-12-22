@@ -1,0 +1,8 @@
+function run = () => {
+	function limited = <T: Integer>(value: T): T => value
+	limited("x") -- error: GN010
+	function both = <T>(first: T, second: T): T => if true { first } else { second }
+	both(1, "x") -- error: GN014
+	let plain = both -- error: GN030
+}
+run()

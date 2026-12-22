@@ -19,6 +19,9 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		name: Name,
 	) -> Option<(Statement, Effects)> {
+		if !syntax::function_generics(self.tree, index).is_empty() {
+			return self.generic_local(outer, index, name);
+		}
 		let mut declaration = None;
 		let mut alias = None;
 		let value = self.nested(self.span(index), 1, |checker| {

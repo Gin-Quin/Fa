@@ -314,9 +314,30 @@ impl<'tree> Checker<'tree> {
 						};
 						return self.ordered_copy(body, value.as_ref().clone(), id, method, span);
 					}
-					(Type::Array(id), "sum") => {
+					(
+						Type::Table(id),
+						name @ ("union" | "intersection" | "difference" | "isSubsetOf"),
+					) if !id.is_map() => {
+						self.argument_count(name, span, arguments, ["other"].into_iter())?;
+						return self.set_operation(
+							body,
+							value.as_ref().clone(),
+							name,
+							arguments[0],
+							span,
+						);
+					}
+					(Type::Table(id), name @ ("keys" | "values")) if id.is_map() => {
+						self.argument_count(name, span, arguments, std::iter::empty())?;
+						return self.map_column(body, value.as_ref().clone(), id, name, span);
+					}
+					(Type::Table(id), "sum") if !id.is_map() => {
 						self.argument_count("sum", span, arguments, std::iter::empty())?;
-						return self.array_sum(body, value.as_ref().clone(), id, span);
+						return self.collection_sum(body, value.as_ref().clone(), span);
+					}
+					(Type::Array(_), "sum") => {
+						self.argument_count("sum", span, arguments, std::iter::empty())?;
+						return self.collection_sum(body, value.as_ref().clone(), span);
 					}
 					(Type::Array(id), name @ ("includes" | "indexOf")) => {
 						self.argument_count(name, span, arguments, ["item"].into_iter())?;

@@ -254,3 +254,112 @@ pub(crate) fn table_put(table: Value, item: Value, span: SourceSpan) -> Value {
 	};
 	Value::new(call, Type::Boolean, span).with(None, effects)
 }
+
+impl<'tree> Checker<'tree> {
+	pub fn map_column(
+		&mut self,
+		body: &mut Body<'tree>,
+		table: Value,
+		id: TableId,
+		name: &str,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let (key, value) = self.types.map_pair(id)?;
+		let (position, ty) = if name == "keys" { (0, key) } else { (1, value) };
+		let target = self.types.array(ty);
+		let empty = Value::new(ExpressionKind::Array(Vec::new()), target, span);
+		self.fold_collection(body, table, empty, |_, _, _, output, item, _| {
+			let field = item.field(position, ty);
+			let push =
+				crate::array_methods::Change::Push.call(vec![output, field], Type::Void, span);
+			Some(push.into_block().block)
+		})
+	}
+
+	pub fn set_operation(
+		&mut self,
+		body: &mut Body<'tree>,
+		first: Value,
+		name: &str,
+		other: usize,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let ty = first.value_type();
+		let second = self.value(body, other, Wants::Type(ty))?;
+		if !second.effects.completes {
+			return Some(second.after(first).at(span));
+		}
+		let effects = first.effects.then(second.effects);
+		let mut result = self.capture(
+			body,
+			first,
+			span,
+			second.effects.has_effect,
+			|checker, body, left| {
+				let first = Value::new(ExpressionKind::Local(left), ty, span);
+				checker.held(body, second, span, |checker, body, right| {
+					let second = Value::new(ExpressionKind::Local(right), ty, span);
+					checker.combine_sets(body, first, second, name, span)
+				})
+			},
+		)?;
+		result.effects = effects;
+		Some(result)
+	}
+
+	fn combine_sets(
+		&mut self,
+		body: &mut Body<'tree>,
+		first: Value,
+		second: Value,
+		name: &str,
+		span: SourceSpan,
+	) -> Option<Value> {
+		if name == "union" {
+			return self.fold_collection(body, second, first, |_, _, _, result, item, _| {
+				let insert = table_put(result, item, span);
+				Some(Block {
+					statements: vec![Statement::Expression(insert.expression)],
+					result: None,
+				})
+			});
+		}
+		let initial = if name == "isSubsetOf" {
+			Value::boolean(true, span)
+		} else {
+			Value::new(ExpressionKind::Array(Vec::new()), first.value_type(), span)
+		};
+		self.fold_collection(
+			body,
+			first,
+			initial,
+			|checker, _, local, output, item, _| {
+				let position = checker.key_index(second, item.clone(), false, span);
+				let found = checker.key_found(position, span)?;
+				let include = if name == "intersection" {
+					found
+				} else {
+					Self::negation(found)
+				};
+				let statement = if name == "isSubsetOf" {
+					Statement::Assign {
+						local,
+						path: Vec::new(),
+						value: Value::boolean(false, span).expression,
+					}
+				} else {
+					Statement::Expression(table_put(output, item, span).expression)
+				};
+				let branch = ExpressionKind::If {
+					condition: Box::new(include.expression),
+					then_block: Block {
+						statements: vec![statement],
+						result: None,
+					},
+					else_block: None,
+				};
+				Some(Value::new(branch, Type::Void, span).into_block().block)
+			},
+		)
+	}
+}

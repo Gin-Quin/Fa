@@ -1,0 +1,29 @@
+function source = (): Array<Integer> => {
+	console.log("source")
+	[1, 2, 1]
+}
+function hint = (): Integer<min = 0, max = 16> => {
+	console.log("hint")
+	16
+}
+let distinct = Set.from(source(), capacity = hint())
+-- prints: source
+-- prints: hint
+console.log(distinct.size, distinct.capacity, distinct.sum()) -- prints: 2 2 3
+let growing = GrowingSet<Integer>.from(distinct, capacity = 16)
+let back = Array.from(growing)
+console.log(growing.includes(2), back.length, back.sum()) -- prints: true 2 3
+let scores = Map.from([("ana", 2), ("bao", 4)])
+console.log(scores["ana"], scores.size) -- prints: 2 2
+mutable updated = GrowingMap<String, Integer>.from(scores)
+updated["ana"] = 9
+console.log(scores.get("ana"), updated.get("ana")) -- prints: 2 9
+let pairs = [("a", 1), ("b", 2), ("a", 3)]
+let stored = Map.from(pairs)
+console.log(stored.size, stored.get("a"), Array.from(stored).length) -- prints: 2 3 2
+let wider = Map<String | Integer, Integer>.from(stored)
+console.log(wider.get("a"), wider.get(1)) -- prints: 3 none
+let labels: Set<"hello" | "world" | "!"> = ["hello", "!"]
+console.log(labels.size, labels.includes("hello")) -- prints: 2 true
+let floats = Set<Float>.from([1, 2, 3])
+console.log(floats.includes(1.0), floats.size) -- prints: true 3

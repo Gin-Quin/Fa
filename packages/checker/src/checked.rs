@@ -856,6 +856,14 @@ impl Types {
 		})
 	}
 
+	pub fn collection_item(&self, collection: Type) -> Option<Type> {
+		match collection {
+			Type::Table(id) => Some(self.table_item(id)),
+			Type::Array(id) => Some(self.item_type(id)),
+			_ => None,
+		}
+	}
+
 	pub fn table_item(&self, id: TableId) -> Type {
 		self.arrays[id.item as usize]
 	}

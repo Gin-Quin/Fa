@@ -1,0 +1,10 @@
+let bad = Set.from([1], key = 1) -- error: FN023
+let badGrowing = GrowingSet.from([1], key = 2) -- error: FN023
+let notPairs = Map.from([1, 2]) -- error: E-TYPE-1
+let empty = Map.from([]) -- error: CL001
+let missing = Set.from([]) -- error: CL001
+let wrong = Set<String>.from([1]) -- error: E-TYPE-1
+let repeated = Map.from([("a", 1), ("a", 2)]) -- error: CL006
+let first: Set<Integer> = []
+let second: Set<String> = []
+first.union(second) -- error: E-TYPE-1

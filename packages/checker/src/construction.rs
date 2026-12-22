@@ -1,10 +1,13 @@
-//! Copying an array or string evaluates the source before the storage hint.
+//! Copying a collection or string evaluates the source before the storage hint.
 //! The active engines ignore the hint but still run its effects and propagate errors.
 
 use fa_parser::SourceSpan;
 
+use crate::array_methods::Change;
 use crate::check::Checker;
-use crate::checked::{ArrayStorage, Block, ExpressionKind, Integer, Statement, Type};
+use crate::checked::{
+	ArrayStorage, Block, ExpressionKind, Integer, Kind, Statement, TableKind, Type,
+};
 use crate::codes;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
@@ -12,6 +15,7 @@ use crate::values::{Value, Wants};
 
 pub enum Constructor {
 	Array(ArrayStorage, Option<usize>),
+	Table(TableKind, Option<usize>),
 	Bytes,
 	FilledBytes,
 	FromUtf8 { lossy: bool },
@@ -41,6 +45,9 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		match (name, method) {
+			(name, "from") if let Some(kind) = TableKind::named(name) => {
+				Some(Constructor::Table(kind, written))
+			}
 			(name, "from") if let Some(storage) = ArrayStorage::named(name) => {
 				Some(Constructor::Array(storage, written))
 			}
@@ -128,6 +135,29 @@ impl<'tree> Checker<'tree> {
 					capacity,
 				)
 			}
+			Constructor::Table(kind, written) => {
+				let (index, capacity) = self.construction_arguments(arguments, span)?;
+				let expected = match (written, self.wanted(wants, Kind::Tuple)) {
+					(Some(ty), _) => Some(self.written_type(ty, false)?),
+					(None, Wants::Type(Type::Table(id)))
+						if id.kind == kind
+							&& matches!(syntax::view(self.tree, index), View::List(_)) =>
+					{
+						if capacity.is_none() {
+							self.warning(
+								codes::NEEDLESS_FROM,
+								"The collection type is already known here. Write the list literal directly",
+								span,
+							);
+						}
+						Some(Type::Table(id))
+					}
+					_ => None,
+				};
+				let source = self.table_source(body, index, kind, expected)?;
+				let ty = source.value_type();
+				((source, ty), capacity)
+			}
 			Constructor::Array(storage, written) => {
 				let (index, capacity) = self.construction_arguments(arguments, span)?;
 				let literal = matches!(syntax::view(self.tree, index), View::List(_));
@@ -189,6 +219,13 @@ impl<'tree> Checker<'tree> {
 		if !source.effects.completes {
 			return Some((source, Type::Never));
 		}
+		if let Type::Table(id) = source.value_type() {
+			let result = expected.unwrap_or_else(|| {
+				self.types
+					.array_with_storage(self.types.table_item(id), storage)
+			});
+			return Some((self.collect_items(body, source, result)?, result));
+		}
 		if !matches!(source.value_type(), Type::Array(id) if !id.is_bytes()) {
 			self.error(
 				codes::TYPE_MISMATCH,
@@ -212,5 +249,71 @@ impl<'tree> Checker<'tree> {
 			.array_with_storage(self.types.array_item(result)?, id.storage);
 		let source = self.typed(body, source, Wants::Type(target), false)?;
 		Some((source, result))
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	fn table_source(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		kind: TableKind,
+		expected: Option<Type>,
+	) -> Option<Value> {
+		let literal = matches!(syntax::view(self.tree, index), View::List(_));
+		let wants = expected
+			.filter(|_| literal)
+			.map_or(Wants::Value, Wants::Type);
+		let source = self.value(body, index, wants)?;
+		if !source.effects.completes || (literal && expected.is_some()) {
+			return Some(source);
+		}
+		let ty = self.inferred_type(source.value_type(), source.span())?;
+		let Some(item) = self.types.collection_item(ty) else {
+			self.error(
+				codes::TYPE_MISMATCH,
+				format!("Expected a collection, found {}", self.describe(ty)),
+				source.span(),
+			);
+			return None;
+		};
+		if matches!(kind, TableKind::Map | TableKind::GrowingMap)
+			&& !matches!(item, Type::Object(id) if self.types.is_tuple(id) && self.types.fields(id).len() == 2)
+		{
+			self.error(
+				codes::TYPE_MISMATCH,
+				"A map needs a collection of (key, value) pairs",
+				source.span(),
+			);
+			return None;
+		}
+		let target = expected.unwrap_or_else(|| self.types.table(item, kind));
+		if literal && let Type::Table(id) = target {
+			return self.table_literal(body, source, id);
+		}
+		self.collect_items(body, source, target)
+	}
+
+	/// An explicit conversion copies and checks each item in the new storage.
+	fn collect_items(
+		&mut self,
+		body: &mut Body<'tree>,
+		source: Value,
+		target: Type,
+	) -> Option<Value> {
+		let span = source.span();
+		let expected = self.types.collection_item(target)?;
+		let empty = Value::new(ExpressionKind::Array(Vec::new()), target, span);
+		self.fold_collection(body, source, empty, |checker, body, _, result, item, _| {
+			let converted = checker.typed(body, item, Wants::Type(expected), false)?;
+			let insert = match target {
+				Type::Table(_) => crate::table_methods::table_put(result, converted, span),
+				_ => Change::Push.call(vec![result, converted], Type::Void, span),
+			};
+			Some(Block {
+				statements: vec![Statement::Expression(insert.expression)],
+				result: None,
+			})
+		})
 	}
 }

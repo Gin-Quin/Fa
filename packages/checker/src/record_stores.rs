@@ -134,11 +134,11 @@ impl<'tree> Checker<'tree> {
 				};
 				Some(checker.object_alternative(value, target))
 			}
-			Type::Array(from) => {
+			Type::Array(_) => {
 				let Type::Array(to) = checker.types.alternative_for(target, source)? else {
 					return None;
 				};
-				checker.project_items(body, value, from, to)
+				checker.project_items(body, value, to)
 			}
 			_ => Some(value),
 		})
@@ -175,24 +175,18 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		value: Value,
-		from: ArrayId,
 		to: ArrayId,
 	) -> Option<Value> {
 		let span = value.span();
 		let length = value.side();
 		let target = Type::Array(to);
 		let empty = Value::new(ExpressionKind::Array(Vec::new()), target, span);
-		let mut copy = self.fold_array(
-			body,
-			value,
-			from,
-			empty,
-			|checker, body, _, result, item| {
+		let mut copy =
+			self.fold_collection(body, value, empty, |checker, body, _, result, item, _| {
 				let converted = checker.record_store(body, item, checker.types.item_type(to))?;
 				let push = Change::Push.call(vec![result, converted], Type::Void, span);
 				Some(push.into_block().block)
-			},
-		)?;
+			})?;
 		copy.interval = Some(length.interval);
 		copy.origin = length.origin;
 		Some(copy)

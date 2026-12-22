@@ -103,7 +103,7 @@ pub struct Local {
 	pub is_binding: bool,
 	/// A read of an outer local bound before the visible parameters.
 	pub is_capture: bool,
-	/// A local declaration that takes its captures afresh at each use.
+	/// A non-stored function parameter, or a local declaration that takes its captures afresh at each use.
 	pub direct_function: bool,
 	/// An array loop binding names a place in this root for the whole round.
 	pub item_of: Option<LocalId>,

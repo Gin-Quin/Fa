@@ -246,7 +246,9 @@ impl<'tree> Checker<'tree> {
 		for (position, index) in positions {
 			let position = first + position;
 			let expected = parameters[position].1;
-			let Some(value) = self.value(body, index, Wants::Type(expected)) else {
+			let Some(value) =
+				self.supplied_value(body, index, Wants::Type(expected), function, position)
+			else {
 				valid = false;
 				continue;
 			};
@@ -255,7 +257,13 @@ impl<'tree> Checker<'tree> {
 				statements.push(Statement::Expression(value.expression));
 				break;
 			}
-			locals[position] = Some(self.bind_argument(body, expected, value, &mut statements)?);
+			locals[position] = Some(self.call_input(
+				body,
+				expected,
+				value,
+				&mut statements,
+				self.borrows_argument(function, position),
+			)?);
 		}
 		if let Some((tail, span)) = tail
 			&& effects.completes

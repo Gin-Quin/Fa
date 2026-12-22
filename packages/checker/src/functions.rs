@@ -825,6 +825,10 @@ impl<'tree> Checker<'tree> {
 				|| signature.variadic
 				|| arguments
 					.iter()
+					.take(arguments.len().saturating_sub(1))
+					.any(|&i| self.callback_candidate(body, i))
+				|| arguments
+					.iter()
 					.any(|&index| syntax::supplied_argument(self.tree, index).is_some())
 				|| (arguments.len() < parameters.len()
 					&& signature.defaults.iter().any(Option::is_some)))
@@ -874,7 +878,7 @@ impl<'tree> Checker<'tree> {
 			let wants = parameters
 				.get(position)
 				.map_or(Wants::Operand, |&(_, expected)| Wants::Type(expected));
-			let value = self.argument(body, argument, wants, callee);
+			let value = self.argument(body, argument, wants, callee, position);
 			match (value, &mut values) {
 				(Some(value), Some(values)) => {
 					effects = effects.then(value.effects);
@@ -906,7 +910,7 @@ impl<'tree> Checker<'tree> {
 			_ => Wants::Operand,
 		};
 		self.argument_count(&name, span, arguments, ["value"].into_iter())?;
-		let value = self.argument(body, arguments[0], wants, None)?;
+		let value = self.argument(body, arguments[0], wants, None, 0)?;
 		if !value.effects.completes {
 			return Some(value.at(span));
 		}
@@ -960,6 +964,7 @@ impl<'tree> Checker<'tree> {
 		argument: usize,
 		wants: Wants,
 		callee: Option<Callee>,
+		position: usize,
 	) -> Option<Value> {
 		if syntax::spread(self.tree, argument).is_some() {
 			self.error(
@@ -974,7 +979,11 @@ impl<'tree> Checker<'tree> {
 			self.later(later("a named argument", 2), span);
 			return None;
 		}
-		let value = self.value(body, argument, wants)?;
+		let value = if let Some(Callee::Function(function)) = callee {
+			self.supplied_value(body, argument, wants, function, position)?
+		} else {
+			self.value(body, argument, wants)?
+		};
 		if matches!(callee, Some(Callee::Builtin(_))) {
 			self.printable(&value)?;
 		}

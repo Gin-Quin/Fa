@@ -278,7 +278,8 @@ impl<'tree> Body<'tree> {
 			item_of: None,
 			discriminant: None,
 			capture_from: None,
-			direct_function: false,
+			direct_function: kind == LocalKind::Parameter
+				&& matches!(value_type, Some(Type::Function(_))),
 			local_function: None,
 			is_module_value: self.return_rule == ReturnRule::TopLevel && self.is_outermost_scope(),
 		});

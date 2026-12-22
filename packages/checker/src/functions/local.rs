@@ -6,7 +6,7 @@ use fa_parser::SourceSpan;
 
 use super::DefaultArgument;
 use crate::check::{Checker, checked_body};
-use crate::checked::{Expression, ExpressionKind, LocalId, Statement, Type};
+use crate::checked::{Expression, ExpressionKind, FunctionId, LocalId, Statement, Type};
 use crate::contracts::Contract;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax;
@@ -16,6 +16,7 @@ use crate::values::{Effects, Value, Wants};
 pub(crate) struct LocalFunction {
 	pub public: Type,
 	pub defaults: Vec<Option<DefaultArgument>>,
+	pub borrowed: Vec<bool>,
 }
 
 impl LocalFunction {
@@ -59,6 +60,87 @@ impl LocalFunction {
 }
 
 impl<'tree> Checker<'tree> {
+	/// Check the receiver of a callback before deciding if a function
+	/// passed by name needs a creation-time snapshot. A recursive edge
+	/// without a checked body conservatively counts as storage.
+	pub(super) fn supplied_value(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		wants: Wants,
+		function: FunctionId,
+		position: usize,
+	) -> Option<Value> {
+		if self.callback_candidate(body, index) {
+			self.nested(self.span(index), 1, |checker| {
+				checker.check_function(function.0 as usize);
+				Some(())
+			})?;
+			if self.borrows_argument(function, position) {
+				return self.borrowed_argument(body, index, wants);
+			}
+		}
+		self.value(body, index, wants)
+	}
+
+	pub(super) fn callback_candidate(&self, body: &Body, index: usize) -> bool {
+		syntax::lambda(self.tree, index)
+			|| matches!(syntax::view(self.tree,index),syntax::View::Name(name)
+			if body.lookup(self.text(name)).and_then(|id|body.local(id)).is_some_and(|s|s.direct_function))
+	}
+
+	pub(super) fn borrows_argument(&self, function: FunctionId, position: usize) -> bool {
+		let entry = &self.functions[function.0 as usize];
+		entry
+			.signature
+			.as_ref()
+			.is_some_and(|s| s.forward.is_none())
+			&& entry
+				.checked
+				.as_ref()
+				.and_then(|f| f.body.locals.get(position))
+				.is_some_and(|parameter| parameter.direct_function)
+	}
+
+	/// A borrowed callback can read changes made by later arguments. A
+	/// name needs no temporary and a lambda can be built at invocation.
+	pub(super) fn call_input(
+		&self,
+		body: &mut Body<'tree>,
+		ty: Type,
+		value: Value,
+		statements: &mut Vec<Statement>,
+		borrowed: bool,
+	) -> Option<LocalId> {
+		if borrowed
+			&& let ExpressionKind::Local(local) = value.expression.kind
+			&& body.local(local)?.direct_function
+		{
+			return Some(local);
+		}
+		let direct = borrowed
+			&& matches!(&value.expression.kind, ExpressionKind::Closure(_,captures)
+				if captures.iter().all(|e|matches!(e.kind,ExpressionKind::Local(_))));
+		let local = self.bind_argument(body, ty, value, statements)?;
+		body.locals[local.0 as usize].direct_function = direct;
+		Some(local)
+	}
+
+	fn borrowed_argument(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		wants: Wants,
+	) -> Option<Value> {
+		if let syntax::View::Name(name) = syntax::view(self.tree, index)
+			&& let Some(local) = body.lookup(self.text(name))
+		{
+			let value = self.local_reference(body, local, self.span(index))?;
+			return self.typed(body, value, wants, false);
+		}
+		self.value(body, index, wants)
+	}
+
 	pub(crate) fn local_reference(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -125,6 +207,7 @@ impl<'tree> Checker<'tree> {
 		let name = state.name;
 		let declaration = state.local_function.clone()?;
 		if !declaration.has_defaults()
+			&& !declaration.borrowed.contains(&true)
 			&& !arguments
 				.iter()
 				.any(|&i| syntax::supplied_argument(self.tree, i).is_some())
@@ -167,6 +250,9 @@ impl<'tree> Checker<'tree> {
 		{
 			let ty = interface.parameters[position];
 			let value = match index {
+				Some(index) if declaration.borrowed.get(position) == Some(&true) => {
+					self.borrowed_argument(body, index, Wants::Type(ty))?
+				}
 				Some(index) => self.value(body, index, Wants::Type(ty))?,
 				None => self.variadic_array(body, tail, ty, span)?,
 			};
@@ -175,7 +261,13 @@ impl<'tree> Checker<'tree> {
 				statements.push(Statement::Expression(value.expression));
 				return Some(Value::stopped(statements, effects, span));
 			}
-			slots[position] = Some(self.bind_argument(body, ty, value, &mut statements)?);
+			slots[position] = Some(self.call_input(
+				body,
+				ty,
+				value,
+				&mut statements,
+				declaration.borrowed.get(position) == Some(&true),
+			)?);
 		}
 		let mut values = Vec::new();
 		for (i, &slot) in slots.iter().enumerate() {

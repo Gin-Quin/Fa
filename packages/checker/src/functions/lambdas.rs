@@ -51,6 +51,7 @@ impl<'tree> Checker<'tree> {
 		let public = declaration.unwrap_or_else(|| LocalFunction {
 			public: value.value_type(),
 			defaults: Vec::new(),
+			borrowed: Vec::new(),
 		});
 		outer.locals[local.0 as usize].local_function = Some(Box::new(public));
 		outer.locals[local.0 as usize].direct_function = matches!(&value.expression.kind,ExpressionKind::Closure(_,captures)
@@ -183,6 +184,7 @@ impl<'tree> Checker<'tree> {
 			let public = ty.map(|public| LocalFunction {
 				public,
 				defaults: defaults.clone(),
+				borrowed: Vec::new(),
 			});
 			let ty = public.as_ref().map(|local| local.implementation_type(self));
 			let id = body
@@ -225,6 +227,10 @@ impl<'tree> Checker<'tree> {
 		let errors = self.exact_errors(label, &body, signature.errors)?;
 		self.report_unused(&body);
 		let captures = captures(&body, outer, span);
+		let borrowed = body.locals[..parameters.len()]
+			.iter()
+			.map(|state| state.direct_function)
+			.collect();
 		let mut checked = checked_body(body, block.block)?;
 		for (i, default) in defaults.iter().enumerate() {
 			if let Some(DefaultArgument::Entry(default)) = default {
@@ -243,6 +249,7 @@ impl<'tree> Checker<'tree> {
 		let ty = if name.is_some() {
 			let local = LocalFunction {
 				public: ty,
+				borrowed,
 				defaults,
 			};
 			let ty = local.implementation_type(self);
@@ -387,7 +394,10 @@ fn captures(body: &Body, outer: &mut Body, span: SourceSpan) -> Vec<Expression> 
 		.filter_map(|local| {
 			let source = local.capture_from?;
 			outer.mark_read(source);
-			outer.locals[source.0 as usize].direct_function &= local.direct_function;
+			let state = &mut outer.locals[source.0 as usize];
+			// A captured function parameter may outlive this call. A direct
+			// local declaration is instead rebuilt in the new environment.
+			state.direct_function &= local.direct_function && state.local_function.is_some();
 			Some(Value::new(ExpressionKind::Local(source), local.value_type?, span).expression)
 		})
 		.collect()

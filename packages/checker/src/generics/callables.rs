@@ -71,15 +71,19 @@ pub(super) struct Callback<'tree> {
 	context: Context,
 	entries: Vec<Entry>,
 	reads: Vec<LocalId>,
+	escapes: bool,
 }
 
 struct Entry {
+	direct: Option<LocalId>,
 	arguments: Vec<Argument>,
 	value: Expression,
 	declaration: Option<LocalFunction>,
 }
 
 struct Selection {
+	table: ObjectId,
+	position: usize,
 	value: Value,
 	declaration: Option<LocalFunction>,
 }
@@ -206,6 +210,7 @@ impl<'tree> Checker<'tree> {
 				return None;
 			};
 			let source = if let Some((local, id, [])) = self.callback_at(body, index) {
+				self.generics.callbacks.get_mut(&id)?.escapes = true;
 				Source::Forward(local, id)
 			} else if let Some((function, None)) = self.generic_at(Some(body), index)
 				&& function.is_function()
@@ -280,6 +285,7 @@ impl<'tree> Checker<'tree> {
 					context,
 					entries: Vec::new(),
 					reads: Vec::new(),
+					escapes: false,
 				},
 			);
 			let value = Argument::Type(Type::Object(id));
@@ -368,11 +374,17 @@ impl<'tree> Checker<'tree> {
 
 	pub(crate) fn callback_instance(
 		&mut self,
-		body: &Body<'tree>,
+		body: &mut Body<'tree>,
 		index: usize,
 		usage: Usage<'_, 'tree>,
 	) -> Option<Value> {
-		let selected = self.select_callback(body, index, usage)?;
+		let borrowed = matches!(usage, Usage::Callback(..));
+		let mut selected = self.select_callback(body, index, usage)?;
+		if borrowed {
+			self.borrow_selection(body, index, &mut selected)?;
+		} else {
+			self.generics.callbacks.get_mut(&selected.table)?.escapes = true;
+		}
 		self.public_selection(selected)
 	}
 
@@ -394,7 +406,9 @@ impl<'tree> Checker<'tree> {
 		let (local, _, _) = self.callback_at(body, index)?;
 		body.mark_read(local);
 		let name = body.local(local)?.name;
-		let selected = self.select_callback(body, index, Usage::Call(body, arguments, 0, wants))?;
+		let mut selected =
+			self.select_callback(body, index, Usage::Call(body, arguments, 0, wants))?;
+		self.borrow_selection(body, index, &mut selected)?;
 		match selected.declaration {
 			Some(declaration) => {
 				self.call_local_value(body, name, &declaration, selected.value, arguments, span)
@@ -445,6 +459,8 @@ impl<'tree> Checker<'tree> {
 				.declaration
 				.clone();
 			Some(Selection {
+				table: id,
+				position,
 				value: table.field(position, ty),
 				declaration,
 			})
@@ -540,6 +556,7 @@ impl<'tree> Checker<'tree> {
 		let callback = self.generics.callbacks.get_mut(&id)?;
 		let position = self.types.callback_slot(id, ty);
 		callback.entries.push(Entry {
+			direct: None,
 			arguments,
 			value: value.expression,
 			declaration: None,

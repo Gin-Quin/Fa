@@ -39,6 +39,7 @@ impl<'tree> Checker<'tree> {
 				source: Source::Local(Rc::new(body.clone())),
 				entries: Vec::new(),
 				reads: Vec::new(),
+				escapes: false,
 			},
 		);
 		let local = self.declare(body, name, LocalKind::Let, Some(Type::Object(id)))?;
@@ -56,23 +57,75 @@ impl<'tree> Checker<'tree> {
 		))
 	}
 
+	/// A direct call through the declaring frame can share the same live
+	/// closure binding as a non-generic local function. A use as a value
+	/// makes every specialization take its copies at declaration instead.
+	pub(super) fn borrow_selection(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		selected: &mut super::Selection,
+	) -> Option<()> {
+		if selected.declaration.is_none() || self.loops.rehearsing.is_some() {
+			return Some(());
+		}
+		let (source, id, _) = self.callback_at(body, index)?;
+		let table = self.generics.callbacks.get_mut(&id)?;
+		if body.local(source)?.capture_from.is_some() {
+			table.escapes = true;
+			return Some(());
+		}
+		let entry = &mut table.entries[selected.position];
+		let span = selected.value.span();
+		let ty = selected.value.value_type();
+		let local = match entry.direct {
+			Some(local) => local,
+			None => {
+				let local = body.temporary(span, ty)?;
+				entry.direct = Some(local);
+				local
+			}
+		};
+		selected.value = Value::new(ExpressionKind::Local(local), ty, span);
+		Some(())
+	}
+
 	pub(crate) fn finish_generic_locals(
 		&mut self,
 		body: &mut Body<'tree>,
-		statements: &mut [Statement],
+		statements: &mut Vec<Statement>,
 	) -> Option<()> {
 		if self.generics.callbacks.is_empty() {
 			return Some(());
 		}
-		for statement in statements {
-			if let Statement::Declare { value, .. } = statement
+		for mut statement in std::mem::take(statements) {
+			if let Statement::Declare { value, .. } = &mut statement
 				&& let Type::Object(id) = value.value_type
 				&& let Some(callback) = self.generics.callbacks.get(&id)
 				&& matches!(callback.source, Source::Local(_))
-				&& let Definition::Function { statement, .. } = callback.formal.definition
+				&& let Definition::Function {
+					statement: index, ..
+				} = callback.formal.definition
 			{
-				*value = self.callback_argument(body, id, statement)?.expression;
+				for entry in &callback.entries {
+					if let Some(local) = entry.direct {
+						body.locals[local.0 as usize].direct_function = !callback.escapes;
+						statements.push(Statement::Declare {
+							local,
+							value: entry.value.clone(),
+						});
+					}
+				}
+				if !callback.escapes && callback.entries.iter().all(|entry| entry.direct.is_some())
+				{
+					for &source in &callback.reads {
+						body.mark_read(source);
+					}
+					continue;
+				}
+				*value = self.callback_argument(body, id, index)?.expression;
 			}
+			statements.push(statement);
 		}
 		Some(())
 	}
@@ -102,6 +155,7 @@ impl<'tree> Checker<'tree> {
 		let position = self.types.callback_slot(id, ty);
 		let callback = self.generics.callbacks.get_mut(&id)?;
 		callback.entries.push(Entry {
+			direct: None,
 			arguments,
 			value: value.expression,
 			declaration,

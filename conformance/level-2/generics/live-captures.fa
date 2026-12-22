@@ -1,0 +1,17 @@
+function run = (initial: Integer) => {
+	mutable amount = initial
+	function show = <T>(item: T): String => "{item}:{amount}"
+	console.log(show("before"))
+	amount += 1
+	console.log(show(1), show("after"))
+	console.log(show(do {
+		amount += 2
+		"later"
+	}))
+	console.log([1, 2].map(show))
+}
+run(3)
+-- prints: before:3
+-- prints: 1:4 after:4
+-- prints: later:6
+-- prints: ["1:6", "2:6"]

@@ -1,0 +1,12 @@
+namespace tools = { function twice = (value: Integer) => value * 2 }
+use absent = unknown -- error: E-DECL-1
+use bad = tools.missing -- error: E-DECL-1
+function shadow = (apply: Integer): Integer => {
+	use apply = tools.twice -- error: E-DECL-2
+	apply
+}
+function conflict = (): Integer => {
+	use { twice } = tools -- error: E-DECL-2
+	let twice = 0
+	twice
+}

@@ -1,0 +1,18 @@
+namespace tools = {
+	function twice = (value: Integer) => value * 2
+	type Label = { text: String }
+}
+function calc = (apply: Integer): Integer => {
+	let value = if apply > 0 {
+		use apply = transforms.twice
+		use transforms = tools
+		apply(2)
+	} else { 0 }
+	value + apply
+}
+function read = (): String => {
+	use { Label } = tools
+	let words: Label = { text = "ready" }
+	words.text
+}
+console.log(calc(3), read()) -- prints: 7 ready

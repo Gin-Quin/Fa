@@ -1,0 +1,8 @@
+function identity = <Item>(value: Item) => value
+type Box<Item> = { value: Item }
+use same = identity
+use Wrapped = Box
+let original = Wrapped { value = same(6) }
+let source: Box<Integer> = original
+let viaAlias: Wrapped<Integer> = same(source)
+console.log(viaAlias.value, same<String>("ok")) -- prints: 6 ok

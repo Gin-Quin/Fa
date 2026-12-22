@@ -163,6 +163,10 @@ impl<'tree> Checker<'tree> {
 		self.text(name).starts_with(char::is_uppercase)
 	}
 
+	pub fn generic_declaration(&self, name: Name) -> bool {
+		self.generics.templates.contains_key(&(name, None))
+	}
+
 	pub fn duplicate_generic(&self, text: &str) -> bool {
 		self.generics.templates.keys().any(|&(name, owner)| {
 			owner.is_none() && self.modules.owns(name) && self.text(name) == text

@@ -223,13 +223,17 @@ impl<'tree> Checker<'tree> {
 	/// Declare aliases only after file exports and namespace tables exist.
 	/// A right-hand name can refer to a sibling with the same spelling.
 	pub(super) fn resolve_aliases(&mut self) {
-		let mut pending = std::mem::take(&mut self.modules.aliases);
+		let pending = std::mem::take(&mut self.modules.aliases);
+		self.aliases_in(pending, None);
+	}
+
+	fn aliases_in(&mut self, mut pending: Vec<(usize, usize)>, body: Option<&Body>) {
 		let mut progress = true;
 		while progress && !pending.is_empty() {
 			progress = false;
 			pending.retain(|&(scope, index)| {
 				self.modules.current = scope;
-				if self.bind_alias(index, None, false) {
+				if self.bind_alias(index, body, false) {
 					progress = true;
 					false
 				} else {
@@ -239,7 +243,8 @@ impl<'tree> Checker<'tree> {
 		}
 		for (scope, index) in pending {
 			self.modules.current = scope;
-			if !self.bind_alias(index, None, true)
+			if !self.bind_alias(index, body, true)
+				&& body.is_none()
 				&& (self.modules.scopes[scope].parent.is_some()
 					|| self.modules.role() != crate::entry::Role::Standalone)
 			{
@@ -259,6 +264,23 @@ impl<'tree> Checker<'tree> {
 			_ => return false,
 		};
 		let symbol = match self.path(body, operands) {
+			Ok(None)
+				if report
+					&& body.is_none()
+					&& let Some(name) = operands
+						.first()
+						.and_then(|&node| syntax::identifier(self.tree, node))
+					&& !self.modules.has_binding(self.text(name))
+					&& crate::check::prelude_level(self.text(name)).is_none() =>
+			{
+				self.error(
+					codes::UNDECLARED,
+					format!("`{}` is not declared", self.text(name)),
+					name.span(),
+				);
+				self.modules.resolved_aliases.insert(index);
+				return true;
+			}
 			Ok(Some((symbol, len))) if len == operands.len() => symbol,
 			Err(name) if report => {
 				self.missing_member(name);
@@ -269,6 +291,7 @@ impl<'tree> Checker<'tree> {
 		};
 		if let Symbol::Declaration(name) = symbol
 			&& !self.modules.namespace(symbol)
+			&& !self.generic_declaration(name)
 			&& matches!(self.reference(name), Reference::Value(_))
 			&& !self.modules.is_member(name)
 			&& self.tree.source_map.file_index(name.start as usize) == self.modules.file()
@@ -378,23 +401,44 @@ impl<'tree> Checker<'tree> {
 						checker.modules.bind(checker.text(name), name);
 					}
 				}
-				for &index in statements {
-					checker.bind_alias(index, Some(body), true);
-				}
+				let pending = statements
+					.iter()
+					.copied()
+					.filter(|&index| syntax::alias(checker.tree, index).is_some())
+					.map(|index| (scope, index))
+					.collect();
+				checker.aliases_in(pending, Some(body));
 				checker.check_declarations(first_type, first_function);
 			});
 		}
+		body.hide_outer(
+			self.modules.scopes[self.modules.current]
+				.names
+				.keys()
+				.copied(),
+		);
 		let result = check(self, body);
 		for &index in statements {
-			if let View::TypeDeclaration { name, .. } = syntax::view(self.tree, index)
-				&& let Some(local) = body.in_innermost_scope(self.text(name))
-			{
-				body.mark_read(local);
-				self.error(
-					codes::DECLARED_TWICE,
-					format!("`{}` is already declared in this scope", self.text(name)),
-					name.span(),
-				);
+			let names = if let View::TypeDeclaration { name, .. } = syntax::view(self.tree, index) {
+				vec![name]
+			} else if self.is_alias(index) {
+				match syntax::alias(self.tree, index) {
+					Some((Alias::Name(name), _)) => vec![name],
+					Some((Alias::Pattern(pattern), _)) => syntax::binding_names(self.tree, pattern),
+					None => continue,
+				}
+			} else {
+				continue;
+			};
+			for name in names {
+				if let Some(local) = body.in_innermost_scope(self.text(name)) {
+					body.mark_read(local);
+					self.error(
+						codes::DECLARED_TWICE,
+						format!("`{}` is already declared in this scope", self.text(name)),
+						name.span(),
+					);
+				}
 			}
 		}
 		self.modules.current = saved;

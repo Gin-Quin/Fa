@@ -138,6 +138,13 @@ pub enum OffsetRule {
 	MustFit,
 }
 
+#[derive(Clone, Default)]
+struct LexicalScope<'tree> {
+	locals: Vec<LocalId>,
+	/// Type declarations and file aliases occupy a name without owning a local.
+	declarations: Vec<&'tree str>,
+}
+
 #[derive(Clone)]
 pub struct Body<'tree> {
 	pub locals: Vec<LocalState<'tree>>,
@@ -145,7 +152,7 @@ pub struct Body<'tree> {
 	pub modules: Vec<(LocalId, FunctionId)>,
 	/// Direct generic function slots allocated in this body's current pass.
 	pub direct_instances: HashMap<(ObjectId, usize), LocalId>,
-	scopes: Vec<Vec<LocalId>>,
+	scopes: Vec<LexicalScope<'tree>>,
 	/// Number of defaults expanded inside one omitted field, including nested literals.
 	pub expanded_defaults: usize,
 	/// While checking a parameter default, its own parameter and those after it.
@@ -201,7 +208,7 @@ impl<'tree> Body<'tree> {
 			locals: Vec::new(),
 			modules: Vec::new(),
 			direct_instances: HashMap::new(),
-			scopes: vec![Vec::new()],
+			scopes: vec![LexicalScope::default()],
 			expanded_defaults: 0,
 			pending_parameters: &[],
 			hidden_parameters: 0..0,
@@ -228,7 +235,7 @@ impl<'tree> Body<'tree> {
 	/// A default sees none of the surrounding names. Its locals belong to this body,
 	/// but their unused warnings were already checked at the field.
 	pub fn expanding_default<T>(&mut self, check: impl FnOnce(&mut Self) -> T) -> T {
-		let scopes = std::mem::replace(&mut self.scopes, vec![Vec::new()]);
+		let scopes = std::mem::replace(&mut self.scopes, vec![LexicalScope::default()]);
 		let start = self.locals.len();
 		let outermost = self.expanded_defaults == 0;
 		self.expanded_defaults += 1;
@@ -249,7 +256,7 @@ impl<'tree> Body<'tree> {
 	}
 
 	pub fn open_scope(&mut self) {
-		self.scopes.push(Vec::new());
+		self.scopes.push(LexicalScope::default());
 	}
 
 	pub fn close_scope(&mut self) {
@@ -293,7 +300,7 @@ impl<'tree> Body<'tree> {
 			is_module_value: self.return_rule == ReturnRule::TopLevel && self.is_outermost_scope(),
 		});
 		if let Some(scope) = self.scopes.last_mut() {
-			scope.push(local);
+			scope.locals.push(local);
 		}
 		if kind == LocalKind::Parameter
 			&& let Some(range) = value_type.and_then(Interval::of_type)
@@ -366,15 +373,28 @@ impl<'tree> Body<'tree> {
 	}
 
 	pub fn in_innermost_scope(&self, name: &str) -> Option<LocalId> {
-		self.find(self.scopes.last()?, name)
+		self.find(&self.scopes.last()?.locals, name)
 	}
 
-	/// The innermost local of this name.
+	pub fn hide_outer(&mut self, names: impl Iterator<Item = &'tree str>) {
+		if let Some(scope) = self.scopes.last_mut() {
+			scope.declarations.extend(names);
+		}
+	}
+
+	/// The innermost local of this name, up to the nearest lexical declaration.
 	pub fn lookup(&self, name: &str) -> Option<LocalId> {
-		self.scopes.iter().rev().find_map(|scope| {
-			self.find(scope, name)
-				.filter(|local| !self.hidden_parameters.contains(&(local.0 as usize)))
-		})
+		for scope in self.scopes.iter().rev() {
+			if let Some(local) = self.find(&scope.locals, name)
+				&& !self.hidden_parameters.contains(&(local.0 as usize))
+			{
+				return Some(local);
+			}
+			if scope.declarations.contains(&name) {
+				break;
+			}
+		}
+		None
 	}
 
 	fn find(&self, scope: &[LocalId], name: &str) -> Option<LocalId> {

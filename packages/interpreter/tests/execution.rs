@@ -293,3 +293,38 @@ function main(): Int53 {
 	);
 	assert!(errors.is_empty());
 }
+
+#[test]
+fn evaluation_exports_structured_values_without_weakening_process_entries() {
+	let program = fa_ir::parse(
+		r#"
+file "package.fa"
+entry configuration
+
+function configuration(): { name: String, modes: Array<String> } {
+	local name: String = call label()
+	local modes: Array<String> = array("bun")
+	local result: { name: String, modes: Array<String> } = record(name, modes)
+	return result
+}
+
+function label(): String {
+	return "calculated"
+}
+"#,
+	)
+	.unwrap();
+	assert!(fa_ir::validate(&program).is_err());
+	fa_ir::validate_for_evaluation(&program).unwrap();
+	let result = fa_interpreter::evaluate(&program, &mut Vec::new(), |value| {
+		let mut fields = value.fields().unwrap();
+		let (_, name) = fields.next().unwrap();
+		let (_, modes) = fields.next().unwrap();
+		(
+			name.text().unwrap(),
+			modes.items().unwrap().next().unwrap().text().unwrap(),
+		)
+	})
+	.unwrap();
+	assert_eq!(result, ("calculated".to_owned(), "bun".to_owned()));
+}

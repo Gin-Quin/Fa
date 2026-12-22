@@ -62,6 +62,15 @@ pub struct ValidationError {
 
 /// Check every function in source order, including statements after an exit.
 pub fn validate(program: &Program) -> Result<(), Vec<ValidationError>> {
+	validate_entry(program, false)
+}
+
+/// A compile-time entry returns a value to the compiler instead of a process status.
+pub fn validate_for_evaluation(program: &Program) -> Result<(), Vec<ValidationError>> {
+	validate_entry(program, true)
+}
+
+fn validate_entry(program: &Program, evaluating: bool) -> Result<(), Vec<ValidationError>> {
 	let mut errors = Vec::new();
 	if program.functions.get(program.entry.index()).is_none() {
 		errors.push(ValidationError {
@@ -91,6 +100,7 @@ pub fn validate(program: &Program) -> Result<(), Vec<ValidationError>> {
 	for (index, function) in program.functions.iter().enumerate() {
 		let mut validator = Validator {
 			program,
+			evaluating,
 			function,
 			identifier: FunctionId(index as u32),
 			errors: &mut errors,
@@ -128,6 +138,7 @@ pub fn validate(program: &Program) -> Result<(), Vec<ValidationError>> {
 }
 
 struct Validator<'program, 'errors> {
+	evaluating: bool,
 	program: &'program Program,
 	function: &'program Function,
 	identifier: FunctionId,
@@ -196,16 +207,24 @@ impl<'program> Validator<'program, '_> {
 
 	fn signature(&mut self) {
 		let function = self.function;
-		if self.identifier == self.program.entry
-			&& (!matches!(
-				function.result,
-				Type::Void | Type::Integer(Range::INT53 | Range::NATIVE_INTEGER)
-			) || function.parameter_count != 0)
-		{
-			self.report(
-				Rule::EntryExists,
-				"entry must take no parameters and return Void or Integer",
-			);
+		if self.identifier == self.program.entry {
+			let (valid, expected) = if self.evaluating {
+				(function.result.has_values(), "a value")
+			} else {
+				(
+					matches!(
+						function.result,
+						Type::Void | Type::Integer(Range::INT53 | Range::NATIVE_INTEGER)
+					),
+					"Void or Integer",
+				)
+			};
+			if !valid || function.parameter_count != 0 {
+				self.report(
+					Rule::EntryExists,
+					format!("entry must take no parameters and return {expected}"),
+				);
+			}
 		}
 		if function.parameter_count > function.locals.len() {
 			self.report(Rule::DeclaredInOrder, "more parameters than locals");

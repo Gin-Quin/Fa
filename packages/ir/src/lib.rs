@@ -26,4 +26,4 @@ pub fn tag_label(tag: &str) -> &str {
 }
 
 pub use text::{ParseError, escape, parse};
-pub use validation::{Rule, ValidationError, validate};
+pub use validation::{Rule, ValidationError, validate, validate_for_evaluation};

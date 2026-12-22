@@ -18,7 +18,10 @@ use fa_ir::{
 use num_integer::Integer as _;
 use num_traits::ToPrimitive;
 
+mod evaluation;
 mod strings;
+
+pub use evaluation::{Evaluated, evaluate};
 
 const OUTSIDE_PROOF: &str = "Integer outside the proven range";
 
@@ -51,12 +54,12 @@ pub fn run_with_arguments(
 ) -> i32 {
 	execute(
 		program,
-		program.entry,
-		false,
-		arguments,
+		Entry::Program(arguments),
 		standard_output,
 		standard_error,
+		|value| value.map_or(0, |status| i32::from(status.integer().as_u8())),
 	)
+	.unwrap_or_else(|status| status)
 }
 
 /// Run one of the checked test entries with its own stack, locals and memory meter.
@@ -68,22 +71,32 @@ pub fn run_test(
 ) -> i32 {
 	execute(
 		program,
-		program.tests[index].function,
-		true,
-		&[],
+		Entry::Test(index),
 		standard_output,
 		standard_error,
+		|_| 0,
 	)
+	.unwrap_or_else(|status| status)
 }
 
-fn execute(
+enum Entry<'a> {
+	Program(&'a [String]),
+	Test(usize),
+	Evaluation,
+}
+
+fn execute<T: Send>(
 	program: &Program,
-	function: fa_ir::FunctionId,
-	testing: bool,
-	arguments: &[String],
+	entry: Entry,
 	standard_output: &mut (dyn Write + Send),
 	standard_error: &mut (dyn Write + Send),
-) -> i32 {
+	read: impl FnOnce(Option<&Datum>) -> T + Send,
+) -> Result<T, i32> {
+	let (function, arguments) = match entry {
+		Entry::Program(arguments) => (program.entry, arguments),
+		Entry::Test(index) => (program.tests[index].function, &[][..]),
+		Entry::Evaluation => (program.entry, &[][..]),
+	};
 	let worker = thread::Builder::new().stack_size(STACK_SIZE);
 	let result = thread::scope(|scope| {
 		worker
@@ -93,7 +106,8 @@ fn execute(
 					standard_error: RefCell::new(&mut *standard_error),
 					meter: Meter::default(),
 					arguments,
-					testing,
+					testing: matches!(entry, Entry::Test(_)),
+					steps: matches!(entry, Entry::Evaluation).then(|| Cell::new(100_000_000)),
 				};
 				let entry = Frame {
 					program,
@@ -107,11 +121,11 @@ fn execute(
 				match entry.execute() {
 					Ok(Flow::Throw(error)) => {
 						let _ = run.write(Builtin::ConsoleError, format_args!("error: {error}"));
-						1
+						Err(1)
 					}
-					Ok(Flow::Return(Some(status))) => i32::from(status.integer().as_u8()),
-					Ok(_) => 0,
-					Err(status) => status,
+					Ok(Flow::Return(value)) => Ok(read(value.as_ref())),
+					Ok(_) => Ok(read(None)),
+					Err(status) => Err(status),
 				}
 			})
 			.map(thread::ScopedJoinHandle::join)
@@ -121,7 +135,7 @@ fn execute(
 		Ok(Err(payload)) => resume_unwind(payload),
 		Err(_) => {
 			let _ = writeln!(standard_error, "error: cannot start the interpreter thread");
-			1
+			Err(1)
 		}
 	}
 }
@@ -133,6 +147,7 @@ struct Run<'writer> {
 	standard_error: RefCell<&'writer mut (dyn Write + Send)>,
 	meter: Meter,
 	testing: bool,
+	steps: Option<Cell<usize>>,
 }
 
 impl Run<'_> {
@@ -860,6 +875,14 @@ impl<'run> Frame<'run, '_, '_> {
 	fn block(&mut self, block: &Block) -> Result<Flow<'run>, i32> {
 		if self.depth == MAXIMUM_DEPTH {
 			return Err(self.run.stop("stack overflow"));
+		}
+		// An empty loop still takes one step per iteration.
+		if let Some(steps) = &self.run.steps {
+			let next = steps
+				.get()
+				.checked_sub(block.statements.len().max(1))
+				.ok_or_else(|| self.run.stop("compile-time evaluation step limit exceeded"))?;
+			steps.set(next);
 		}
 		self.depth += 1;
 		let mut flow = Flow::Completed;

@@ -73,6 +73,8 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 			overflow_checks,
 		} => sources::build(selection, output.as_deref(), overflow_checks)?,
 		Command::Format { files, check } => {
+			let files =
+				fa_driver::format_sources(&sources::cwd()?, &files).map_err(Failure::Message)?;
 			let mut status = 0;
 			for file in files {
 				if let Err(failure) = format(&file, check) {

@@ -2,10 +2,12 @@
 //! `design/driver.md` specifies it.
 
 mod configuration;
+mod formatting;
 mod packages;
 mod project;
 
 pub use configuration::Configuration;
+pub use formatting::format_sources;
 pub use packages::{Package, packages};
 
 pub use project::Project;

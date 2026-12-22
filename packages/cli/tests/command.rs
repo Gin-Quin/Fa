@@ -1368,3 +1368,103 @@ fn build_checks_a_selected_library_but_a_workspace_build_selects_applications() 
 	assert_eq!(fa(&package, &["build"]), outcome(0, "", ""));
 	assert!(!package.join("build").exists());
 }
+
+#[test]
+fn format_uses_the_closest_project_even_when_configuration_is_invalid() {
+	let root = folder(
+		"format-projects",
+		&[
+			("workspace.fa", "export = { bad = true }\n"),
+			("packages/tools/demo/package.fa", "export = 3\n"),
+			("packages/tools/demo/library/example.fa", "export = 1+2\n"),
+			("packages/tools/demo/library/one.test.fa", UNFORMATTED),
+			("packages/tools/demo/scripts/demo.fa", UNFORMATTED),
+			("packages/tools/demo/setting.fa", "export = 1+2\n"),
+			("packages/shared/package.fa", "export = 2\n"),
+			("packages/shared/application/main.fa", UNFORMATTED),
+			("packages/other.fa", UNFORMATTED),
+			("packages/tools/demo/notes/ignore.fa", UNFORMATTED),
+			("packages/tools/demo/dependencies/example.fa", UNFORMATTED),
+			("packages/vendor/test/package.fa", UNFORMATTED),
+			("other/skip.fa", UNFORMATTED),
+		],
+	);
+	let demo = root.join("packages/tools/demo");
+	assert_eq!(fa(&demo.join("library"), &["format"]), outcome(0, "", ""));
+	assert_eq!(read(demo.join("library/example.fa")), "export = 1 + 2\n");
+	assert_eq!(read(demo.join("setting.fa")), "export = 1 + 2\n");
+	let remaining = "packages/shared/application/main.fa";
+	assert_eq!(
+		fa(&root, &["format", "--check"]),
+		outcome(1, &format!("{remaining}\n"), "")
+	);
+	assert_eq!(
+		fa(&root, &["format", "packages", "--check"]),
+		outcome(1, &format!("{remaining}\n"), "")
+	);
+	assert_eq!(read(root.join(remaining)), UNFORMATTED);
+	assert_eq!(fa(&root.join("packages"), &["format"]), outcome(0, "", ""));
+	assert_eq!(fa(&root, &["format", ".", "--check"]), outcome(0, "", ""));
+	assert_ne!(read(root.join(remaining)), UNFORMATTED);
+	for path in [
+		"packages/other.fa",
+		"packages/tools/demo/notes/ignore.fa",
+		"packages/tools/demo/dependencies/example.fa",
+		"packages/vendor/test/package.fa",
+		"other/skip.fa",
+	] {
+		assert_eq!(read(root.join(path)), UNFORMATTED, "{path}");
+	}
+}
+
+#[test]
+fn format_scans_folders_once_without_crossing_project_or_dependency_boundaries() {
+	let root = folder(
+		"format-folders",
+		&[
+			("src/one.fa", UNFORMATTED),
+			("src/sub/two.fa", UNFORMATTED),
+			("src/nested/package.fa", UNFORMATTED),
+			("src/.hidden/skip.fa", UNFORMATTED),
+			("src/build/skip.fa", UNFORMATTED),
+			("src/node_modules/skip.fa", UNFORMATTED),
+			("src/target/skip.fa", UNFORMATTED),
+			("src/vendor/skip.fa", UNFORMATTED),
+			("src/dependencies/skip.fa", UNFORMATTED),
+			("src/other.txt", UNFORMATTED),
+			("outside/skip.fa", UNFORMATTED),
+		],
+	);
+	#[cfg(unix)]
+	{
+		std::os::unix::fs::symlink("../outside/skip.fa", root.join("src/link.fa")).unwrap();
+		std::os::unix::fs::symlink("../outside", root.join("src/linked")).unwrap();
+		for link in ["src/link.fa", "src/linked", "src/linked/skip.fa"] {
+			let result = fa(&root, &["format", link]);
+			assert_eq!(result.status, 1, "{result:?}");
+			assert!(result.errors.contains("symbolic link"), "{result:?}");
+		}
+	}
+	assert_eq!(
+		fa(
+			&root,
+			&["format", "src", "./src/sub", "src/one.fa", "--check"]
+		),
+		outcome(1, "src/one.fa\nsrc/sub/two.fa\n", "")
+	);
+	assert_eq!(fa(&root, &["format", "src"]), outcome(0, "", ""));
+	assert_eq!(fa(&root, &["format", "src", "--check"]), outcome(0, "", ""));
+	for path in [
+		"src/nested/package.fa",
+		"src/.hidden/skip.fa",
+		"src/build/skip.fa",
+		"src/node_modules/skip.fa",
+		"src/target/skip.fa",
+		"src/vendor/skip.fa",
+		"src/dependencies/skip.fa",
+		"src/other.txt",
+		"outside/skip.fa",
+	] {
+		assert_eq!(read(root.join(path)), UNFORMATTED, "{path}");
+	}
+}

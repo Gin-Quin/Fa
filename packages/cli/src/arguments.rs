@@ -62,8 +62,8 @@ Commands:
                                             by default)
   build <file.fa> [--output=<directory>]    compile a file into <directory>/bun/
                                             (`build` beside the file by default)
-  format <file.fa>... [--check]             format files; with --check, change nothing and
-                                            list the files that are not formatted
+  format [<file or folder>...] [--check]    format files or the closest package or workspace
+                                            --check lists unformatted files without writing
   help                                      describe the commands
   version                                   write the version of fa
 
@@ -186,10 +186,12 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 			.first()
 			.is_none_or(|file| !file.contains('.') || std::path::Path::new(file).is_dir());
 	if !package {
-		if files.is_empty() {
+		if files.is_empty() && name != "format" {
 			return Err(format!("`fa {name}` needs a file"));
 		}
-		if let Some(file) = files.iter().find(|file| !file.ends_with(".fa")) {
+		if let Some(file) = files.iter().find(|file| {
+			!file.ends_with(".fa") && !(name == "format" && std::path::Path::new(file).is_dir())
+		}) {
 			return Err(format!(
 				"`{file}` is not a Fa file: its name does not end with `.fa`"
 			));

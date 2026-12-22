@@ -1,0 +1,19 @@
+file "main.fa"
+entry main
+
+function initial(): Int53 {
+	return 42
+}
+
+function read(): Int53 {
+	local value: Int53 = module initial()
+	return value
+}
+
+function main(): Void {
+	local n: Int53 = 1
+	if true {
+		expose n as initial
+	} else {
+	}
+}

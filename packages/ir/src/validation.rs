@@ -6,6 +6,7 @@ use crate::walk::{Step, walk};
 use crate::*;
 
 mod flow;
+mod modules;
 mod types;
 
 use flow::Flow;
@@ -85,6 +86,7 @@ pub fn validate(program: &Program) -> Result<(), Vec<ValidationError>> {
 			});
 		}
 	}
+	let mut reads_modules = false;
 	let mut names = HashSet::new();
 	for (index, function) in program.functions.iter().enumerate() {
 		let mut validator = Validator {
@@ -94,6 +96,7 @@ pub fn validate(program: &Program) -> Result<(), Vec<ValidationError>> {
 			errors: &mut errors,
 			declared: HashSet::new(),
 			exposed: HashSet::new(),
+			reads_modules: &mut reads_modules,
 			last_declared: None,
 			depth: 0,
 			names: HashSet::new(),
@@ -114,6 +117,9 @@ pub fn validate(program: &Program) -> Result<(), Vec<ValidationError>> {
 		}
 		validator.validate();
 	}
+	if errors.is_empty() && reads_modules {
+		modules::check(program, &mut errors);
+	}
 	if errors.is_empty() {
 		Ok(())
 	} else {
@@ -128,6 +134,7 @@ struct Validator<'program, 'errors> {
 	errors: &'errors mut Vec<ValidationError>,
 	declared: HashSet<LocalId>,
 	exposed: HashSet<FunctionId>,
+	reads_modules: &'errors mut bool,
 	/// The local of the last `local` statement met: the next one comes after it in the table.
 	last_declared: Option<LocalId>,
 	/// The number of blocks around the current statement, the body not counted.

@@ -346,7 +346,10 @@ impl Validator<'_, '_> {
 				}
 				return;
 			}
-			Value::Module(id) => self.module_type(*id),
+			Value::Module(id) => {
+				*self.reads_modules = true;
+				self.module_type(*id)
+			}
 			Value::Closure(id, captures) => self.closure(*id, captures),
 			Value::Use(operand) => {
 				let given = self.operand(operand);

@@ -20,6 +20,7 @@ pub(crate) enum Reference {
 impl Modules<'_> {
 	fn namespace(&self, symbol: Symbol) -> bool {
 		match symbol {
+			Symbol::Refused => false,
 			Symbol::Folder(_) => true,
 			Symbol::Declaration(name) => self.namespaces.contains_key(&name),
 		}
@@ -43,6 +44,7 @@ impl Modules<'_> {
 
 	fn member(&self, symbol: Symbol, name: &str) -> Option<Symbol> {
 		match symbol {
+			Symbol::Refused => None,
 			Symbol::Folder(folder) => self.entry_symbol(self.codebase?.member(folder, name)?),
 			Symbol::Declaration(namespace) => {
 				let scope = *self.namespaces.get(&namespace)?;
@@ -122,6 +124,39 @@ impl<'tree> Checker<'tree> {
 		self.error(code, message, name.span());
 	}
 
+	/// These members need compile-time inputs or foreign types. A file,
+	/// dependency or local named `std` still wins over the prelude.
+	pub(crate) fn later_namespace(&mut self, body: Option<&Body>, operands: &[usize]) -> bool {
+		let [root, member, ..] = operands else {
+			return false;
+		};
+		let Some(root) = syntax::identifier(self.tree, *root) else {
+			return false;
+		};
+		if self.text(root) != "std"
+			|| self.modules.has_binding("std")
+			|| body.is_some_and(|body| body.lookup("std").is_some())
+		{
+			return false;
+		}
+		let Some(member) = syntax::identifier(self.tree, *member) else {
+			return false;
+		};
+		let feature = match self.text(member) {
+			"package" => "`std.package`",
+			"build" => "`std.build`",
+			"develop" => "`std.develop`",
+			"test" => "`std.test`",
+			"c" => "`std.c`",
+			_ => return false,
+		};
+		self.later(
+			syntax::later(feature, 7),
+			SourceSpan::new(root.span().start, member.span().end),
+		);
+		true
+	}
+
 	/// The outer option distinguishes a diagnostic from an ordinary local access.
 	pub fn qualified(
 		&mut self,
@@ -131,6 +166,9 @@ impl<'tree> Checker<'tree> {
 		let Some(&first) = operands.first() else {
 			return Some(None);
 		};
+		if self.later_namespace(body, operands) {
+			return None;
+		}
 		if let Some(owner) = self.applied_owner(body, first) {
 			let (ty, len) = self.nested_path(owner, operands, 1, false);
 			return Some(Some((Reference::Type(ty), len)));
@@ -139,6 +177,9 @@ impl<'tree> Checker<'tree> {
 			return Some(None);
 		};
 		let text = self.text(name);
+		if self.modules.refused(text) && !body.is_some_and(|body| body.lookup(text).is_some()) {
+			return None;
+		}
 		if !self.modules.names_namespace(text) {
 			if !body.is_some_and(|body| body.lookup(text).is_some())
 				&& let Some(owner) = self.declared_type(text)
@@ -160,6 +201,9 @@ impl<'tree> Checker<'tree> {
 		let Some((symbol, len)) = path else {
 			return Some(None);
 		};
+		if symbol == Symbol::Refused {
+			return None;
+		}
 		if let Symbol::Declaration(declaration) = symbol
 			&& !self.modules.namespace(symbol)
 		{
@@ -282,6 +326,18 @@ impl<'tree> Checker<'tree> {
 			View::Name(_) => &single,
 			_ => return false,
 		};
+		if report && self.later_namespace(body, operands) {
+			// A use of the alias must not produce another missing-name diagnostic.
+			let names = match alias {
+				Alias::Name(name) => vec![name],
+				Alias::Pattern(pattern) => syntax::binding_names(self.tree, pattern),
+			};
+			for name in names {
+				self.alias_symbol(name, Symbol::Refused);
+			}
+			self.modules.resolved_aliases.insert(index);
+			return true;
+		}
 		let symbol = match self.path(body, operands) {
 			Ok(None)
 				if report

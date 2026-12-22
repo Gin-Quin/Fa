@@ -899,6 +899,16 @@ fn constant_integer_bounds_follow_the_target() {
 #[test]
 fn a_refusal_names_the_feature_and_its_later_level() {
 	for (source, feature, level) in [
+		("let count = copy 42", "copy", 3),
+		("type Node = { next: Node? }", "recursive type", 3),
+		("function step = (x: Integer) mutates x => {}", "mutates", 3),
+		("start example()", "start", 5),
+		("state count = 0", "state", 6),
+		("static count = 1", "static", 7),
+		("use cfg = std.package", "std.package", 7),
+		("function f = () => std.build.target", "std.build", 7),
+		("use { target } = std.build", "std.build", 7),
+		("type Handle = std.c.Pointer", "std.c", 7),
 		("type Bucket = Pool<Integer>", "Pool", 7),
 		("type Response = Task<String>", "Task", 5),
 		("type Response = Task<Integer> throws ParseError", "Task", 5),

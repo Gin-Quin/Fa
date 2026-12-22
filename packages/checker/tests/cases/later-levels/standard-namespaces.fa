@@ -1,0 +1,11 @@
+use cfg = std.package -- error: E-LEVEL-1
+use { target } = std.build -- error: E-LEVEL-1
+let timeout = std.test.timeout -- error: E-LEVEL-1
+type Handle = std.c.Pointer -- error: E-LEVEL-1
+function options = () => {
+	use settings = std.develop -- error: E-LEVEL-1
+}
+console.log(cfg.name, target)
+use { Pointer } = std.c -- error: E-LEVEL-1
+type Missing = Pointer
+type Foreign = std.c.Pointer<Integer> -- error: E-LEVEL-1

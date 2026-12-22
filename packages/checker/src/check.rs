@@ -434,6 +434,9 @@ impl<'tree> Checker<'tree> {
 
 	/// Reports a name that is neither a local nor a function.
 	pub fn unknown_name(&mut self, body: &Body<'tree>, name: &str, span: SourceSpan) {
+		if self.modules.refused(name) {
+			return;
+		}
 		if body.pending_parameters.iter().any(|&item| {
             matches!(syntax::parameter(self.tree, item), syntax::Parameter::Typed { name: later, .. } if self.text(later) == name)
         }) {
@@ -616,6 +619,11 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		if let Some((target, _)) = syntax::application(self.tree, index) {
+			if let View::Access(operands) = syntax::view(self.tree, target)
+				&& self.later_namespace(None, operands)
+			{
+				return None;
+			}
 			let known = self.referenced_declaration(None, target).is_some()
 				|| syntax::identifier(self.tree, target).is_some_and(|name| {
 					let name = self.text(name);
@@ -739,6 +747,9 @@ impl<'tree> Checker<'tree> {
 		};
 		if let Some(position) = self.declared_type(name) {
 			return self.resolved(position, span);
+		}
+		if self.modules.refused(name) {
+			return None;
 		}
 		if self.modules.has_binding(name) {
 			self.error(

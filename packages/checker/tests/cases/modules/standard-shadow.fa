@@ -1,0 +1,6 @@
+namespace std = { -- warning: W-DECL-1
+	namespace build = { let target = "local" }
+}
+use { target } = std.build
+console.log(target, std.build.target)
+function read = (std: { build: { target: String } }) => std.build.target -- warning: W-DECL-1

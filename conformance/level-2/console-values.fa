@@ -17,3 +17,10 @@ emit(true)
 function report = console.log
 report("report", 7)
 -- prints: report 7
+function increment = (n: Integer) => n + 1
+function display = increment then console.log
+function sink = display[1]
+display(41)
+sink("result", true)
+-- prints: 42
+-- prints: result true

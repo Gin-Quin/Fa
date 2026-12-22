@@ -17,8 +17,26 @@ use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax;
 use crate::values::{Effects, Value, Wants};
 
+/// Keep the public type with its target. A generated implementation can
+/// use a narrower representation, such as a single string for console output.
+#[derive(Clone, Copy)]
+pub(crate) struct KnownStep {
+	pub function: FunctionId,
+	ty: Type,
+}
+
+impl KnownStep {
+	fn value(self, span: SourceSpan) -> Value {
+		Value::new(
+			ExpressionKind::Closure(self.function, Vec::new()),
+			self.ty,
+			span,
+		)
+	}
+}
+
 impl<'tree> Checker<'tree> {
-	pub(super) fn known_steps(&self, value: &Value) -> Vec<FunctionId> {
+	pub(super) fn known_steps(&self, value: &Value) -> Vec<KnownStep> {
 		let ExpressionKind::Closure(id, captures) = &value.expression.kind else {
 			return Vec::new();
 		};
@@ -33,7 +51,10 @@ impl<'tree> Checker<'tree> {
 		{
 			return forward.steps.clone();
 		}
-		vec![*id]
+		vec![KnownStep {
+			function: *id,
+			ty: value.value_type(),
+		}]
 	}
 
 	pub fn composition_slice(
@@ -41,7 +62,7 @@ impl<'tree> Checker<'tree> {
 		value: Value,
 		index: usize,
 		span: SourceSpan,
-	) -> Option<(Value, Vec<FunctionId>)> {
+	) -> Option<(Value, Vec<KnownStep>)> {
 		let steps = self.known_steps(&value);
 		if steps.len() < 2 {
 			self.error(
@@ -78,8 +99,8 @@ impl<'tree> Checker<'tree> {
 		};
 		let mut values = selected
 			.iter()
-			.map(|&id| self.function_value(id, span))
-			.collect::<Option<Vec<_>>>()?;
+			.map(|step| step.value(span))
+			.collect::<Vec<_>>();
 		let result = if values.len() == 1 {
 			values.pop()?
 		} else {
@@ -93,7 +114,7 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		operands: &[usize],
 		span: SourceSpan,
-	) -> Option<(Value, Vec<FunctionId>)> {
+	) -> Option<(Value, Vec<KnownStep>)> {
 		let mut effects = Effects::NONE;
 		let mut values: Vec<Value> = Vec::new();
 		let mut chain = Some(Vec::new());
@@ -181,7 +202,7 @@ impl<'tree> Checker<'tree> {
 	/// A named chain knows each step and needs no captured functions here.
 	pub(super) fn composition_entry(
 		&mut self,
-		chain: &[FunctionId],
+		chain: &[KnownStep],
 		defaults: &mut [Option<DefaultArgument>],
 		span: SourceSpan,
 	) -> Option<()> {
@@ -190,8 +211,8 @@ impl<'tree> Checker<'tree> {
 		};
 		let steps = chain
 			.iter()
-			.map(|&id| self.function_value(id, span))
-			.collect::<Option<Vec<_>>>()?;
+			.map(|step| step.value(span))
+			.collect::<Vec<_>>();
 		let signatures = self.step_signatures(&steps)?;
 		let errors = self.types.union(signatures.iter().map(|step| step.errors));
 		let (checked, _) =
@@ -284,7 +305,11 @@ impl<'tree> Checker<'tree> {
 		for (i, step) in signatures.iter().enumerate().skip(1) {
 			let at = steps[i].span();
 			let offered = output.value_type();
-			let expected = step.parameters[0];
+			let expected = if step.prints_arguments && offered.has_values() {
+				offered
+			} else {
+				step.parameters[0]
+			};
 			let fits = matches!(
 				(expected, offered),
 				(Type::Integer(range), Type::Integer(_))

@@ -3,9 +3,10 @@
 
 use fa_parser::{Name, SourceSpan};
 
+use super::composition::KnownStep;
 use super::{ResultState, Signature};
 use crate::check::{Checker, checked_body};
-use crate::checked::{ExpressionKind, Function, FunctionId, LocalId, Type};
+use crate::checked::{ExpressionKind, Function, LocalId, Type};
 use crate::codes;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax::{self, View};
@@ -14,7 +15,7 @@ use crate::values::{Value, Wants};
 pub(super) struct Forward {
 	pub ty: Type,
 	pub value: Option<Value>,
-	pub steps: Vec<FunctionId>,
+	pub steps: Vec<KnownStep>,
 	pub bound: Vec<Name>,
 }
 
@@ -88,7 +89,7 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			if let Some(first) = chain.first()
-				&& let Some(entry) = self.functions.get(first.0 as usize)
+				&& let Some(entry) = self.functions.get(first.function.0 as usize)
 				&& let Some(signature) = &entry.signature
 			{
 				let mut defaults = signature.defaults.clone();

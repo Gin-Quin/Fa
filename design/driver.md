@@ -1,17 +1,17 @@
 # Driver and command line
 
-The driver chains the stages of the [pipeline](compiler-architecture.md#pipeline) for one source file. The `fa` command reads its arguments, calls the driver and writes the results. Neither decides anything about the language.
+The driver chains the stages of the [pipeline](compiler-architecture.md#pipeline) for a source string or a project with an entry file. The `fa` command reads its arguments, calls the driver and writes the results. Neither decides anything about the language.
 
-The crates are `fa-driver` (`packages/driver`) and `fa` (`packages/cli`). The command depends on the driver, and on the formatter for `fa format`: it never calls a stage itself.
+The crates are `fa-driver` (`packages/driver`) and `fa` (`packages/cli`). The command depends on the driver, and on the formatter for `fa format`.
 
 ## 1. The driver
 
 ```rust
-/// One source file compiled for one target.
+/// One entry compiled for one target.
 pub struct Compilation {
-	/// The name of the file, as the diagnostics and the stops write it.
+	/// The entry file. The source map identifies each file in the compilation.
 	pub file: String,
-	/// The diagnostics of the parser, or those of the checker when the syntax is right.
+	/// Parser diagnostics and, after a successful parse, checker diagnostics.
 	pub diagnostics: Vec<Diagnostic>,
 	/// The program, when no diagnostic is an error.
 	pub program: Option<fa_ir::Program>,
@@ -23,6 +23,17 @@ pub fn compile(source: &str, file: &str, target: Target) -> Result<Compilation, 
 pub fn compile_with_overflow_checks(
 	source: &str, file: &str, target: Target, overflow_checks: bool,
 ) -> Result<Compilation, InternalError>;
+
+impl Project {
+	pub fn standalone(path: &Path) -> io::Result<Self>;
+	pub fn compile(&self, target: Target, overflow_checks: bool) -> Result<Compilation, InternalError>;
+}
+
+pub fn packages(start: &Path, selected: Option<&str>) -> Result<Option<Vec<Package>>, String>;
+
+impl Package {
+	pub fn project(&self, path: &str) -> Result<Project, String>;
+}
 
 impl Compilation {
 	pub fn has_errors(&self) -> bool;
@@ -39,6 +50,8 @@ pub fn javascript(program: &fa_ir::Program) -> Result<String, InternalError>;
 /// Runs a program on the reference interpreter and gives its exit status.
 pub fn interpret(program: &fa_ir::Program, output: &mut (dyn Write + Send), errors: &mut (dyn Write + Send)) -> i32;
 
+pub fn interpret_with_arguments(program: &fa_ir::Program, arguments: &[String], output: &mut (dyn Write + Send), errors: &mut (dyn Write + Send)) -> i32;
+
 /// Runs one test by its zero-based position in the IR.
 pub fn interpret_test(program: &fa_ir::Program, index: usize, output: &mut (dyn Write + Send), errors: &mut (dyn Write + Send)) -> i32;
 
@@ -48,10 +61,26 @@ pub fn bun() -> Option<PathBuf>;
 
 | Step of `compile` | Stops the chain when |
 | --- | --- |
-| Parse | A diagnostic is an error: the file is not checked |
+| Parse | A syntax error in the loaded files prevents checking |
 | Check | A diagnostic is an error: no program |
 | Lower | Never |
 | Validate | The program breaks a rule of the IR: an internal error |
+
+### Project compilation
+
+`compile` and `compile_with_overflow_checks` take a single source string. The CLI uses [Project](../packages/driver/src/project.rs). A standalone entry selects neighboring modules transitively by names mentioned in its syntax. A package entry includes the modules of its source root and `library/`. Scripts select other scripts by name. A test file enters the compilation only when selected as the entry. Files outside package source roots use standalone discovery.
+
+The codebase parser supplies folder tables, including the contents of parenthesized folders. The parser combines the loaded files into one tree with a source map. The checker resolves names, orders initializers for each entry and supplies a single checked program to lowering. JavaScript generation emits one module per program.
+
+### Configuration and dependencies
+
+[Configuration](../packages/driver/src/configuration.rs) compiles the selected configuration and its helper files with overflow checks enabled. The driver validates the IR for evaluation, runs it on the interpreter and checks the exported value against the [configuration schema](../packages/checker/src/configuration.rs). Package configurations can see workspace helpers through `workspace`. The driver applies workspace settings, package settings, then their respective `overrides.bun` settings. It uses the package name, entry, build output, overflow policy, test patterns and test timeout. Target lists determine whether a dependency supports Bun.
+
+[Local dependencies](../packages/driver/src/dependencies.rs) use relative paths to packages under the same workspace's `packages/` directory. Each path starts beside the manifest that declares it. Local keys override shared keys. Each package has its own aliases and the driver indexes a library once per canonical directory, even when several paths reach it. It rejects root name collisions, invalid sibling paths and libraries without Bun support.
+
+The driver scans dependency libraries for names first. When the checker requests an unread dependency module, the driver loads the requested files at their stable codebase indices and retries parsing and checking. A successful pass includes the diagnostics of the loaded files. The dependency's application, scripts and tests stay outside the consumer's compilation.
+
+### Diagnostics
 
 **An internal error is a bug of the compiler**, never of the program: the lowering gave an invalid program, or the generator refused a program compiled for JavaScript. `InternalError` holds the message, which starts with `internal compiler error:` and names the stage.
 
@@ -67,18 +96,22 @@ The line and the column count from 1. The code is absent when the diagnostic has
 
 ## 2. The command line
 
-The [documentation](../documentation/architecture/overview.md#command-line) defines the commands. Levels 0 and 1 work with standalone files.
+The [documentation](../documentation/architecture/overview.md#command-line) specifies the commands. The following forms work at level 2. `run`, `build` and `test` accept `--target=bun`. Bun is the only CLI target.
 
-| Command | Standalone files |
+| Command | Current behavior |
 | --- | --- |
-| `fa check <file.fa>` | Writes the diagnostics on standard error. Nothing on standard output. |
-| `fa test [<file.test.fa>...]` | Checks the test files and runs the selected tests with Bun. With no arguments, finds the `*.test.fa` files in the current directory in file name order. |
-| `fa run <file.fa>` | Compiles the file for `bun`, writes the module in a temporary file and runs it with Bun. The command ends with the exit status of the program. |
-| `fa build <file.fa> [--output=<directory>]` | Writes `<directory>/bun/<name>.js`. The directory is `build` beside the file by default. |
-| `fa format <file.fa>... [--check]` | Rewrites each file in the canonical layout. With `--check`, writes the name of each file that is not formatted and changes nothing. |
-| `fa help`, `fa version` | The commands; the version of the crate. |
+| `fa check [<file.fa> \| <package>]` | Writes diagnostics to standard error. A package check includes all library and application modules, scripts and tests, regardless of `test.include`. An explicit configuration path checks that configuration. |
+| `fa test [<package> \| <file.test.fa>...]` | Discovers package tests or runs the named files with Bun. Outside a project the default is the current directory in file name order. |
+| `fa run [<package> \| <file.fa>] [args...]` | Runs one selected application, standalone file or script. Options precede the selector. The command drops a single `--` immediately after it and forwards the remaining arguments, decoding invalid UTF-8 lossily. |
+| `fa build [<package> \| <file.fa>] [--output=<directory>]` | Writes `bun/main.js` under the configured output for an application or `bun/<name>.js` under `build` beside an explicit file. |
+| `fa format [<file or folder>...] [--check]` | Formats the selected sources or the nearest project. With `--check`, lists unformatted files and changes nothing. |
+| `fa help`, `fa version` | Lists the commands or prints the crate version. |
 | `fa compiler ir <file.fa>` | Writes the text form of the IR on standard output. |
-| `fa compiler interpret <file.fa>` | Runs the program or the selected tests of a test file on the reference interpreter. |
+| `fa compiler interpret <file.fa> [args...]` | Runs the program or the selected tests of a test file on the reference interpreter. |
+
+A package selector can be a directory or a workspace member's declared name. Without one, the closest package wins. From the workspace root, commands select members in package name order. `run` requires exactly one package with an application. A workspace build emits applications only. Building a library by itself checks it without writing a module.
+
+A relative `--output` starts in the working directory for a single selection and in each package directory for multiple selections. Before writing modules, the CLI checks for two packages targeting the same file. Formatting uses project markers without evaluating configuration and skips nested projects, dependency directories and symbolic links during discovery.
 
 The two `fa compiler` commands are tools for the people who work on the compiler. The documentation of the language does not list them.
 
@@ -86,20 +119,20 @@ The two `fa compiler` commands are tools for the people who work on the compiler
 | --- | --- |
 | 0 | The command succeeded |
 | 1 | A failed test, a compile error, a wrong argument, a file that cannot be read or written, a file that `--check` finds unformatted, Bun not found |
-| The status of the program | `fa run` and `fa compiler interpret`, once the program runs: 0, or 101 for a stop |
+| The status of the program | `fa run` and `fa compiler interpret` return the entry status, 0 for normal completion without a result, 1 for an escaping error or 101 for a stop |
 | 70 | An internal compiler error |
 
-Every message of the command itself goes to standard error, starts with `fa:` and is one line. An internal error is written as the driver gives it, which starts with `internal compiler error:`.
+Command errors go to standard error with the prefix `fa:`. An internal error is written as the driver gives it, which starts with `internal compiler error:`.
 
-The file name in a diagnostic and in a stop is the path as the person typed it.
+Diagnostics and stops identify the file containing the operation. Package paths can be absolute.
 
 `fa run` writes the module in a new file of the system's temporary folder and removes it when Bun ends. A program that a signal ends gives the status 1.
 
 ### Test files
 
-Each file compiles independently. `fa run` and `fa build` refuse test files before reading them. `fa check` checks the whole file, including skipped tests. `fa test` first checks all requested files, so an error in any file prevents the run. An `only` selects focused tests across all these files and follows the [CI and Git rules](../documentation/architecture/testing.md#skipping-and-focusing).
+Each test file compiles with its visible modules. Package discovery applies `test.include` to paths in `library/` and `application/`. Explicit files bypass that filter. `fa run` and `fa build` refuse test files before reading them. `fa check` checks the whole file, including skipped tests. `fa test` first checks all requested files, so an error in any file prevents the run. An `only` selects focused tests across all these files and follows the [CI and Git rules](../documentation/architecture/testing.md#skipping-and-focusing).
 
-For each file with selected tests, the runner writes one temporary module and starts a fresh Bun process per selected entry. The default limits are 5 seconds per test and 300 seconds per file. `FA_TEST_TIMEOUT` sets the file limit in seconds. The developer command `fa compiler interpret` runs the same entries directly in the interpreter, without the Bun process limits.
+For each file with selected tests, the runner writes one temporary module and starts a fresh Bun process per selected entry. The default limits are 5 seconds per test and 300 seconds per file. `test.timeout` sets the per-test limit in milliseconds. `FA_TEST_TIMEOUT` sets the file limit in seconds. The developer command `fa compiler interpret` runs the same entries directly in the interpreter, without the Bun process limits.
 
 Each result on standard output gives the outcome, declaration location and qualified name, for example `pass math.test.fa:4:2 addition.positive`. An assertion or an escaping error fails one test (entry status 1). A runtime stop (101) or timeout also marks the remaining selected tests of the file `not run`. The next file still runs. The command exits with 1 on any failure. The [driver tests](../packages/driver/tests/tests.rs) compare each entry on the interpreter and both JavaScript styles.
 
@@ -112,7 +145,7 @@ Each result on standard output gives the outcome, declaration location and quali
 | `fa run`, `fa test`, `fa compiler ir`, `fa compiler interpret` | Development, stop at the arithmetic expression |
 | `fa build` | Release, wrap within the destination interval or round a JavaScript `Integer` |
 
-These commands accept one `--overflow-checks=true` or `--overflow-checks=false` before or after their files. `fa check` only produces diagnostics. Standalone files have no project configuration. Reading the build option `overflowChecks` belongs with package configuration.
+The commands in the table accept one `--overflow-checks=true` or `--overflow-checks=false`. It overrides `build.overflowChecks`, which overrides the command default. For `run` and `compiler interpret`, put the option before the program name. `fa check` only produces diagnostics.
 
 The [driver tests](../packages/driver/tests/overflow.rs) run native IR and both JavaScript styles. The [command tests](../packages/cli/tests/command.rs) also run the built module on Bun.
 
@@ -120,13 +153,11 @@ The [driver tests](../packages/driver/tests/overflow.rs) run native IR and both 
 
 | Missing | Arrives with |
 | --- | --- |
-| `--target`, and every target but `bun` | The native engine (level 4) |
-| The arguments of the program | `arguments` (level 2) |
-| Packages, workspaces, `fa new`, `fa develop`, `fa preview`, `fa update`, `fa bind` | Their levels |
-| Package test discovery, workspace selection, neighboring modules, test configuration | Level 2 |
+| Targets other than `bun` | Later engines |
+| Remote dependencies, external paths, lockfiles, `fa update` | Dependency resolution |
+| `fa new`, `fa develop`, `fa preview`, `fa bind` | Later tooling |
 | `fa test --watch`, `--coverage` | Later tooling |
 | `fa check --fix`, `--format=json` | The language server |
-| Project defaults for `overflowChecks` | Package configuration (level 2) |
 | The source line under a diagnostic | A later task |
 
 ## 4. Tests
@@ -134,8 +165,8 @@ The [driver tests](../packages/driver/tests/overflow.rs) run native IR and both 
 | Test | Checks |
 | --- | --- |
 | Conformance | Every program of `conformance/level-*/`: the diagnostics it announces, or its run on the interpreter and on Bun (both styles of the generator), compared with what it announces |
-| Driver | The text of the diagnostics, the internal errors |
-| Command line | Each command on small files: standard output, standard error, exit status, written files |
+| Driver | Module projects in `conformance/modules/`, configuration, diagnostics and internal errors |
+| Command line | Files, packages and workspaces, including dependency loading, standard output, standard error, exit status and written files |
 
 ## 5. Decisions
 

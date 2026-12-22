@@ -66,6 +66,42 @@ enum Instance {
 	Function(usize),
 }
 
+/// A syntax node supplied by a caller keeps its own module and bindings.
+#[derive(Clone)]
+struct Context {
+	bindings: Bindings,
+	module: usize,
+	method: Option<usize>,
+	scope: Option<usize>,
+}
+
+impl Context {
+	fn capture(checker: &Checker) -> Self {
+		Self {
+			bindings: checker.generics.active.clone(),
+			module: checker.modules.current,
+			method: checker.method_owner,
+			scope: checker.type_scope,
+		}
+	}
+
+	fn exchange(&mut self, checker: &mut Checker) {
+		std::mem::swap(&mut self.bindings, &mut checker.generics.active);
+		std::mem::swap(&mut self.module, &mut checker.modules.current);
+		std::mem::swap(&mut self.method, &mut checker.method_owner);
+		std::mem::swap(&mut self.scope, &mut checker.type_scope);
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	fn in_context<T>(&mut self, mut context: Context, check: impl FnOnce(&mut Self) -> T) -> T {
+		context.exchange(self);
+		let result = check(self);
+		context.exchange(self);
+		result
+	}
+}
+
 type Declaration = (Name, Option<usize>);
 
 #[derive(Default)]

@@ -14,6 +14,7 @@ use crate::checked::{
 	IntegerBase, StringOperation, StringSearch, TemplatePart, Type,
 };
 use crate::codes;
+use crate::functions::MethodCall;
 use crate::integer_methods::IntegerMethod;
 use crate::scopes::Body;
 use crate::syntax::{self, View, later};
@@ -158,29 +159,17 @@ impl<'tree> Checker<'tree> {
 				if !value.effects.completes {
 					return Some(value.as_ref().clone().at(span));
 				}
-				if let Some(template) = self.generic_method(value.value_type(), self.text(*name)) {
-					let usage = crate::generics::Usage::Call(body, arguments, 1, wants);
-					let function = self.applied_function(template, explicit, span, usage)?;
+				let call = MethodCall {
+					explicit,
+					arguments,
+					wants,
+					span,
+				};
+				if let Some(method) = self.value_method(value.value_type(), self.text(*name)) {
+					let function = method.function(self, body, call)?;
 					return self.user_call(
 						body,
 						function,
-						Some(value.as_ref().clone()),
-						arguments,
-						span,
-					);
-				}
-				if !explicit.is_empty() {
-					self.error(
-						codes::GENERIC_ARITY,
-						"This method takes no generic arguments",
-						span,
-					);
-					return None;
-				}
-				if let Some(method) = self.value_method(value.value_type(), self.text(*name)) {
-					return self.user_call(
-						body,
-						method.function,
 						Some(method.receiver(value.as_ref().clone())),
 						arguments,
 						span,
@@ -197,8 +186,16 @@ impl<'tree> Checker<'tree> {
 				{
 					let count = self.types.members(&ty).len();
 					return self.nested(span, count, |checker| {
-						checker.common_call(body, value.as_ref().clone(), *name, arguments, span)
+						checker.common_call(body, value.as_ref().clone(), *name, call)
 					});
+				}
+				if !explicit.is_empty() {
+					self.error(
+						codes::GENERIC_ARITY,
+						"This method takes no generic arguments",
+						span,
+					);
+					return None;
 				}
 				if self.text(*name) == "toString" {
 					let value = value.as_ref().clone();

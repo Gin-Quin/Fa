@@ -129,7 +129,8 @@ impl Checker<'_> {
 		let Some(method) = self.value_method(ty, &field.name) else {
 			return Some(false);
 		};
-		let value = self.function_value(method.function, span)?;
+		let id = method.for_constraint(self, ty, field.value_type, span)?;
+		let value = self.function_value(id, span)?;
 		let (Type::Function(required), Type::Function(actual)) =
 			(field.value_type, value.value_type())
 		else {

@@ -28,6 +28,7 @@ mod variadic;
 
 pub(crate) use arguments::DefaultArgument;
 pub(crate) use local::LocalFunction;
+pub(crate) use methods::MethodCall;
 
 pub struct FunctionEntry<'tree> {
 	pub name: &'tree str,

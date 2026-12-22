@@ -6,19 +6,87 @@ use fa_parser::SourceSpan;
 use crate::check::Checker;
 use crate::checked::{ExpressionKind, FunctionId, Type};
 use crate::codes;
+use crate::generics::{Template, Usage};
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants, Way};
 
 use super::arguments::Supplied;
 
+#[derive(Clone, Copy)]
+pub(crate) struct MethodCall<'a> {
+	pub explicit: &'a [usize],
+	pub arguments: &'a [usize],
+	pub wants: Wants,
+	pub span: SourceSpan,
+}
+
+enum Target<'tree> {
+	Function(FunctionId),
+	Generic(Template<'tree>),
+}
+
 /// A method can belong to a union itself or to the object it carries.
-pub(crate) struct Method {
-	pub function: FunctionId,
+pub(crate) struct Method<'tree> {
+	target: Target<'tree>,
 	payload: Option<Type>,
 }
 
-impl Method {
+impl<'tree> Method<'tree> {
+	/// Resolve the arguments for this alternative before comparing its
+	/// visible parameters with the other alternatives' parameters.
+	pub fn function(
+		&self,
+		checker: &mut Checker<'tree>,
+		body: &Body<'tree>,
+		call: MethodCall,
+	) -> Option<FunctionId> {
+		let MethodCall {
+			explicit,
+			arguments,
+			wants,
+			span,
+		} = call;
+		match self.target {
+			Target::Generic(template) => {
+				let usage = Usage::Call(body, arguments, 1, wants);
+				checker.applied_function(template, explicit, span, usage)
+			}
+			Target::Function(id) if explicit.is_empty() => Some(id),
+			Target::Function(_) => {
+				checker.error(
+					codes::GENERIC_ARITY,
+					"This method takes no generic arguments",
+					span,
+				);
+				None
+			}
+		}
+	}
+
+	/// A required method lists only the visible inputs. The declaration
+	/// includes the receiver before those inputs.
+	pub fn for_constraint(
+		&self,
+		checker: &mut Checker<'tree>,
+		receiver: Type,
+		required: Type,
+		span: SourceSpan,
+	) -> Option<FunctionId> {
+		let template = match self.target {
+			Target::Function(id) => return Some(id),
+			Target::Generic(template) => template,
+		};
+		let Type::Function(required) = required else {
+			return None;
+		};
+		let signature = checker.types.function(required);
+		let mut parameters = vec![self.payload.unwrap_or(receiver)];
+		parameters.extend_from_slice(&signature.parameters);
+		let usage = Usage::Callback(&parameters, Some(signature.result));
+		checker.applied_function(template, &[], span, usage)
+	}
+
 	pub fn receiver(&self, value: Value) -> Value {
 		match self.payload {
 			Some(data) => value.field(0, data),
@@ -76,17 +144,22 @@ impl<'tree> Checker<'tree> {
 		self.nominal_owner(owner_type)
 	}
 
-	pub fn value_method(&self, ty: Type, name: &str) -> Option<Method> {
-		if let Some(function) = self.method_id(ty, name) {
+	pub fn value_method(&self, ty: Type, name: &str) -> Option<Method<'tree>> {
+		let lookup = |ty| {
+			self.generic_method(ty, name)
+				.map(Target::Generic)
+				.or_else(|| self.method_id(ty, name).map(Target::Function))
+		};
+		if let Some(target) = lookup(ty) {
 			return Some(Method {
-				function,
+				target,
 				payload: None,
 			});
 		}
 		let Type::Tagged(id) = ty else { return None };
 		let data = Type::Object(self.object_payload(id)?);
 		Some(Method {
-			function: self.method_id(data, name)?,
+			target: lookup(data)?,
 			payload: Some(data),
 		})
 	}
@@ -142,9 +215,11 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		receiver: Value,
 		name: fa_parser::Name,
-		arguments: &[usize],
-		span: SourceSpan,
+		call: MethodCall,
 	) -> Option<Value> {
+		let MethodCall {
+			arguments, span, ..
+		} = call;
 		let ty = receiver.value_type();
 		let text = self.text(name);
 		let members = self.types.members(&ty).to_vec();
@@ -164,10 +239,11 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			};
-			self.record_call(method.function, span)?;
-			let entry = &self.functions[method.function.0 as usize];
+			let function = method.function(self, body, call)?;
+			self.record_call(function, span)?;
+			let entry = &self.functions[function.0 as usize];
 			self.require_access(entry.owner, text, span)?;
-			let entry = &self.functions[method.function.0 as usize];
+			let entry = &self.functions[function.0 as usize];
 			let signature = entry.signature.as_ref()?;
 			let mut declared = entry
 				.parameters()
@@ -195,7 +271,7 @@ impl<'tree> Checker<'tree> {
 					*allowed &= default.is_some();
 				}
 			}
-			methods.push((member, method));
+			methods.push((member, method, function));
 		}
 		let fixed = parameters.len() - usize::from(variadic);
 		let (prefix, tail) = if variadic {
@@ -207,10 +283,7 @@ impl<'tree> Checker<'tree> {
 			self.positions(text, span, prefix, &parameters[1..fixed], |i| optional[i])?;
 		let supplied = self.bind_supplied(
 			body,
-			&methods
-				.iter()
-				.map(|(_, method)| method.function)
-				.collect::<Vec<_>>(),
+			&methods.iter().map(|(_, _, id)| *id).collect::<Vec<_>>(),
 			&parameters,
 			positions,
 			Some(receiver),
@@ -224,7 +297,7 @@ impl<'tree> Checker<'tree> {
 		let mut exits = None;
 		let mut calls = Vec::new();
 		let mut result = None;
-		for (member, method) in methods {
+		for (member, method, function) in methods {
 			body.facts = before.clone();
 			let mut branch = Supplied {
 				locals: supplied.locals.clone(),
@@ -232,11 +305,10 @@ impl<'tree> Checker<'tree> {
 				effects: Effects::NONE,
 			};
 			let value = method.receiver(Value::new(ExpressionKind::Local(local), member, span));
-			parameters[0].1 =
-				self.functions[method.function.0 as usize].parameters()[0].value_type?;
+			parameters[0].1 = self.functions[function.0 as usize].parameters()[0].value_type?;
 			branch.locals[0] =
 				Some(self.bind_argument(body, parameters[0].1, value, &mut branch.statements)?);
-			let call = self.complete_call(body, method.function, span, &parameters, branch)?;
+			let call = self.complete_call(body, function, span, &parameters, branch)?;
 			body.rejoin(exits);
 			exits = Some(body.facts.clone());
 			let way = Way::of_value(&call);

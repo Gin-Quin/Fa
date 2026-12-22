@@ -1,0 +1,21 @@
+type Left = {
+	x: Integer
+	function choose = <T>(self, a: T, b: T): T => if self.x == 1 { a } else { b }
+}
+type Right = {
+	y: Integer
+	function choose = <T>(self, a: T, b: T): T => if self.y == 2 { b } else { a }
+}
+function pick = (entry: Left | Right) => entry.choose("left", "right")
+function fixed = (entry: Left | Right) => entry.choose<Integer>(1, 2)
+let left = Left { x = 1 }
+let right = Right { y = 2 }
+console.log(pick(left), pick(right), fixed(left), fixed(right))
+-- prints: left right 1 2
+type Wrapper = Union { First = Left, Second = Right }
+function wrapped = (value: Wrapper) => value.choose(8, 9)
+console.log(wrapped(Wrapper.First(left)), wrapped(Wrapper.Second(right)))
+-- prints: 8 9
+let entry = Wrapper.Second(right)
+console.log(entry.choose("ignored", "value"), entry.choose<Boolean>(false, true))
+-- prints: value true

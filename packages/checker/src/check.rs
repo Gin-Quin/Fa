@@ -528,6 +528,19 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn type_or_constraint(&mut self, index: usize, is_result: bool) -> Option<Type> {
+		let ty = self.read_type_expression(index, is_result)?;
+		if ty == Type::Void && !is_result {
+			self.error(
+				codes::VOID_VALUE,
+				"`Void` is the type of no value: a value can't have it",
+				self.span(index),
+			);
+			return None;
+		}
+		Some(ty)
+	}
+
+	fn read_type_expression(&mut self, index: usize, is_result: bool) -> Option<Type> {
 		let span = self.span(index);
 		if let View::Name(name) = syntax::view(self.tree, index)
 			&& let Some(argument) = self.bound_type(self.text(name))
@@ -552,18 +565,9 @@ impl<'tree> Checker<'tree> {
 				return self.written_optional(*inner, span);
 			}
 			if matches!(name, "Type" | "Return" | "Parameters") {
-				let result = self.nested(span, 1, |checker| {
+				return self.nested(span, 1, |checker| {
 					checker.signature_type(name, arguments, span)
-				})?;
-				if !is_result && result == Type::Void {
-					self.error(
-						codes::VOID_VALUE,
-						format!("A value cannot have type {}", self.type_name(result)),
-						span,
-					);
-					return None;
-				}
-				return Some(result);
+				});
 			}
 			if matches!(
 				name,
@@ -750,16 +754,8 @@ impl<'tree> Checker<'tree> {
 			"Bytes" => Some(self.bytes()),
 			"Range" => Some(self.range_type()),
 			"None" => Some(Type::None),
-			"Void" if is_result => Some(Type::Void),
+			"Void" => Some(Type::Void),
 			"Never" => Some(Type::Never),
-			"Void" => {
-				self.error(
-					codes::VOID_VALUE,
-					"`Void` is the type of no value: a value can't have it",
-					span,
-				);
-				None
-			}
 			_ => {
 				if self.modules.in_configuration()
 					&& let Some(ty) = self.configuration_type(name)

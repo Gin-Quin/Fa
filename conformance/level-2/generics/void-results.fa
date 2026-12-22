@@ -1,0 +1,8 @@
+type Writer<Output = Void> = (text: String) => Output
+function write = (text: String) => console.log(text)
+function apply = <Output>(writer: Writer<Output>, text: String): Output => writer(text)
+let sink: Writer<Void> = write
+let defaultSink: Writer = sink
+apply<Void>(defaultSink, "ready") -- prints: ready
+function length = (text: String): Integer => text.length
+console.log(apply<Integer>(length, "abc")) -- prints: 3

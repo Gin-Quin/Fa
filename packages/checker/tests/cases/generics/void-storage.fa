@@ -1,0 +1,7 @@
+-- Giving a result type to a parameter does not make it storable.
+type Slot<Item> = { value: Item } -- error: E-DECL-9
+type BadSlot = Slot<Void>
+type Sequence<Item> = Array<Item>
+type BadSequence = Sequence<Void> -- error: E-DECL-9
+function read = <Item>(value: Item) => value -- error: E-DECL-9
+let invalid = read<Void>(12)

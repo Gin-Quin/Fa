@@ -521,7 +521,9 @@ impl<'tree> Checker<'tree> {
 
 	fn read_argument(&mut self, name: Name, index: usize) -> Option<Argument> {
 		if self.type_parameter(name) {
-			return self.written_type(index, false).map(Argument::Type);
+			// A parameter may stand for the result of a function. Its uses
+			// still have to reject Void wherever a value is stored.
+			return self.written_type(index, true).map(Argument::Type);
 		}
 		Some(Argument::Supplied(index))
 	}

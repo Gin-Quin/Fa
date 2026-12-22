@@ -210,7 +210,10 @@ impl<'tree> Checker<'tree> {
 		let text = self.text(name);
 		if owner.map_or_else(
 			|| self.duplicate_declaration(text),
-			|owner| self.owned_function(owner, text).is_some(),
+			|owner| {
+				self.owned_function(owner, text).is_some()
+					|| self.owned_template(owner, text).is_some()
+			},
 		) {
 			self.error(
 				codes::DECLARED_TWICE,
@@ -841,8 +844,9 @@ impl<'tree> Checker<'tree> {
 				destination => self.conversion(body, destination, arguments, span),
 			};
 		}
-		if let Some(operands) = self.method(callee) {
-			return self.method_call(body, operands, arguments, span);
+		let (target, explicit) = syntax::application(self.tree, callee).unwrap_or((callee, &[]));
+		if let Some(operands) = self.method(target) {
+			return self.method_call(body, operands, explicit, arguments, wants, span);
 		}
 		let indirect = match syntax::view(self.tree, callee) {
 			View::Name(name) => {

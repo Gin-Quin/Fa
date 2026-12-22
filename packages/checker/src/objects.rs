@@ -91,6 +91,7 @@ impl<'tree> Checker<'tree> {
 			Some(owner) => {
 				self.nested_type(owner, text).is_some()
 					|| self.owned_function(owner, text).is_some()
+					|| self.owned_template(owner, text).is_some()
 			}
 			None => self.duplicate_declaration(text),
 		};
@@ -140,6 +141,17 @@ impl<'tree> Checker<'tree> {
 		self.declared_types
 			.iter()
 			.position(|ty| ty.parent == Some(owner) && self.text(ty.name) == text)
+	}
+
+	/// Follow an alias back to the type which owns a union's or enumeration's methods.
+	pub fn nominal_owner(&self, ty: Type) -> Option<usize> {
+		self.declared_types.iter().position(|declaration| {
+			declaration.resolved_as(ty)
+				&& matches!(
+					syntax::view(self.tree, declaration.value),
+					View::Enumeration(_) | View::NamedUnion { .. }
+				)
+		})
 	}
 
 	/// The position of the type declared with this name.

@@ -1,0 +1,11 @@
+type Tool = {
+	function id = <T>(self, item: T): T => item
+	function zero = (self) => 0
+	function #secret = <T>(self, item: T): T => item
+}
+let tool = Tool {}
+let bad = tool.id<Integer>("string") -- error: E-TYPE-1
+let many = tool.id<Integer, String>(0) -- error: GN007
+let plain = tool.zero<String>() -- error: GN007
+let hidden = tool.#secret(1) -- error: E-OBJ-4
+let missing = tool.id -- error: E-OBJ-5

@@ -18,6 +18,7 @@ mod bounds;
 mod callables;
 mod declarations;
 mod inference;
+mod methods;
 
 pub use inference::Usage;
 
@@ -139,7 +140,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn generic_at(
-		&self,
+		&mut self,
 		body: Option<&Body>,
 		index: usize,
 	) -> Option<(Template<'tree>, Option<&'tree [usize]>)> {
@@ -148,8 +149,11 @@ impl<'tree> Checker<'tree> {
 		}
 		let (target, explicit) = syntax::application(self.tree, index)
 			.map_or((index, None), |(node, args)| (node, Some(args)));
-		let name = self.referenced_declaration(body, target)?;
-		Some((*self.generics.templates.get(&(name, None))?, explicit))
+		let template = self
+			.referenced_declaration(body, target)
+			.and_then(|name| self.generics.templates.get(&(name, None)).copied())
+			.or_else(|| self.member_template(body, target))?;
+		Some((template, explicit))
 	}
 
 	fn binding(&self, text: &str) -> Option<&Argument> {
@@ -224,6 +228,9 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		usage: Usage<'_, 'tree>,
 	) -> Option<FunctionId> {
+		if template.owner.is_some() {
+			self.require_access(template.owner, self.text(template.name), span)?;
+		}
 		let Instance::Function(index) = self.application(template, explicit, span, usage)? else {
 			return None;
 		};

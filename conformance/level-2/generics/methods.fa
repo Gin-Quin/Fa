@@ -1,0 +1,28 @@
+type Box<Item> = {
+	item: Item
+	function choose = <Other>(self, other: Other): Other => other
+	function keep = <Other>(self, _other: Other): Item => self.item
+	function add = <Value: Integer>(self, n: Value, increment: Integer = 1): Integer => n + increment
+	function identity = <Value>(value: Value): Value => value
+	function convert = <Result>(self, result: Result): Box<Result> => Box<Result> { item = result }
+}
+let boxed = Box<String> { item = "first" }
+console.log(boxed.choose("text"), boxed.choose(3), boxed.choose<Boolean>(true))
+-- prints: text 3 true
+console.log(boxed.keep(17), boxed.add(4), boxed.add<Integer>(increment = 3, n = 7))
+-- prints: first 5 10
+console.log(Box<String>.identity(5), Box<String>.identity<String>("hi"))
+-- prints: 5 hi
+let choose = Box<String>.choose<Integer>
+let identify: (Boolean) => Boolean = Box<String>.identity
+console.log(choose(boxed, 41), identify(false))
+-- prints: 41 false
+let other = boxed.convert<Integer>(8)
+console.log(other.keep(false), other.choose("last"), boxed.keep(0))
+-- prints: 8 last first
+type Tools = {
+	function test = <Item>(self, value: Item) => Self.identity<Item>(value)
+	function identity = <Item>(value: Item) => value
+}
+console.log(Tools {}.test(2), Tools.identity("a"))
+-- prints: 2 a

@@ -17,7 +17,7 @@ use crate::codes;
 use crate::integer_methods::IntegerMethod;
 use crate::scopes::Body;
 use crate::syntax::{self, View, later};
-use crate::values::Value;
+use crate::values::{Value, Wants};
 
 /// What a member reads: a value, or the type that a name of the prelude writes.
 pub enum Receiver {
@@ -131,7 +131,9 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		operands: &[usize],
+		explicit: &[usize],
 		arguments: &[usize],
+		wants: Wants,
 		span: SourceSpan,
 	) -> Option<Value> {
 		let (&member, receiver) = operands.split_last()?;
@@ -149,6 +151,25 @@ impl<'tree> Checker<'tree> {
 			if let (Some(Receiver::Value(value)), View::Name(name)) = (&receiver, &member) {
 				if !value.effects.completes {
 					return Some(value.as_ref().clone().at(span));
+				}
+				if let Some(template) = self.generic_method(value.value_type(), self.text(*name)) {
+					let usage = crate::generics::Usage::Call(body, arguments, 1, wants);
+					let function = self.applied_function(template, explicit, span, usage)?;
+					return self.user_call(
+						body,
+						function,
+						Some(value.as_ref().clone()),
+						arguments,
+						span,
+					);
+				}
+				if !explicit.is_empty() {
+					self.error(
+						codes::GENERIC_ARITY,
+						"This method takes no generic arguments",
+						span,
+					);
+					return None;
 				}
 				if let Some(method) = self.value_method(value.value_type(), self.text(*name)) {
 					return self.user_call(

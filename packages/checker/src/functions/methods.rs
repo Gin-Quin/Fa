@@ -51,10 +51,12 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn method_id(&self, ty: Type, name: &str) -> Option<FunctionId> {
+		self.owned_function(self.method_owner_for(ty)?, name)
+	}
+
+	pub fn method_owner_for(&self, ty: Type) -> Option<usize> {
 		let owner_type = match ty {
-			Type::Object(object) => {
-				return self.owned_function(self.types.object_owner(object)?, name);
-			}
+			Type::Object(object) => return self.types.object_owner(object),
 			Type::Enumeration(id) => Type::Enumeration(self.types.whole_enumeration(id)),
 			Type::Union(_) | Type::Tagged(_) => {
 				let members = self.types.members(&ty);
@@ -71,15 +73,7 @@ impl<'tree> Checker<'tree> {
 			}
 			_ => return None,
 		};
-		self.functions
-			.iter()
-			.position(|entry| {
-				entry.name == name
-					&& entry
-						.owner
-						.is_some_and(|owner| self.declared_types[owner].resolved_as(owner_type))
-			})
-			.map(|position| FunctionId(position as u32))
+		self.nominal_owner(owner_type)
 	}
 
 	pub fn value_method(&self, ty: Type, name: &str) -> Option<Method> {

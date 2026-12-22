@@ -554,12 +554,31 @@ impl<'tree> Checker<'tree> {
 		let Type::Object(id) = value.value_type() else {
 			return None;
 		};
-		for (position, &member) in members.iter().enumerate() {
-			let Member::Field { name, .. } = syntax::member(self.tree, member) else {
-				return None;
-			};
-			let field = self.field_at(value.clone(), id, position, name.span());
-			self.bind_name(body, bindings, name, field)?;
+		// Type spreads can contribute several fields or repeat an earlier
+		// field. Declare the final shape once, in field order.
+		for position in 0..self.types.fields(id).len() {
+			let label = &self.types.fields(id)[position].name;
+			let name = members
+				.iter()
+				.find_map(|&member| match syntax::member(self.tree, member) {
+					Member::Field { name, .. } if self.text(name) == label => Some(name),
+					_ => None,
+				});
+			if let Some(name) = name {
+				let field = self.field_at(value.clone(), id, position, name.span());
+				self.bind_name(body, bindings, name, field)?;
+				continue;
+			}
+			let span = self.span(index);
+			let field = self.field_at(value.clone(), id, position, span);
+			let local = self.declare_local(
+				body,
+				label.clone().into(),
+				span,
+				bindings.kind,
+				Some(field.value_type()),
+			)?;
+			bindings.initialize(self, body, local, field);
 		}
 		Some(())
 	}

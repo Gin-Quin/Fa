@@ -248,7 +248,7 @@ impl<'tree> Checker<'tree> {
 			let mut declared = entry
 				.parameters()
 				.iter()
-				.map(|p| Some((p.name, p.value_type?)))
+				.map(|p| Some((p.parameter_name(), p.value_type?)))
 				.collect::<Option<Vec<_>>>()?
 				.into_iter();
 			if declared.next().is_none_or(|(name, _)| name != "self")

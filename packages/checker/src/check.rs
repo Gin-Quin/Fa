@@ -1,6 +1,8 @@
 //! The walk over one file: the state shared by every body, the diagnostics, the names the
 //! checker refuses, the types written in the source and the checked program at the end.
 
+use std::borrow::Cow;
+
 use fa_codebase_parser::Codebase;
 use fa_parser::{Diagnostic, Name, ParsedFiles, SourceSpan, TypedSyntaxTree};
 
@@ -296,18 +298,21 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn warn_shadow(&mut self, name: Name) {
-		let text = self.text(name);
+		self.warn_shadow_at(self.text(name), name.span());
+	}
+
+	fn warn_shadow_at(&mut self, text: &str, span: SourceSpan) {
 		if prelude_level(text).is_some()
 			&& (text != "arguments" || self.modules.role() == crate::entry::Role::Standalone)
 			&& !self
 				.diagnostics
 				.iter()
-				.any(|d| d.span == name.span() && d.code == Some(codes::SHADOWED_PRELUDE))
+				.any(|d| d.span == span && d.code == Some(codes::SHADOWED_PRELUDE))
 		{
 			self.warning(
 				codes::SHADOWED_PRELUDE,
 				format!("This declaration hides `{text}` from the prelude"),
-				name.span(),
+				span,
 			);
 		}
 	}
@@ -336,28 +341,42 @@ impl<'tree> Checker<'tree> {
 		kind: LocalKind,
 		value_type: Option<Type>,
 	) -> Option<crate::checked::LocalId> {
-		let text = self.text(name);
-		self.warn_shadow(name);
 		let refused = self.refused_name(name, kind == LocalKind::Parameter);
 		if let Some(later) = refused {
 			self.later(later, name.span());
 		}
 		let value_type = value_type.filter(|_| refused.is_none());
+		let local =
+			self.declare_local(body, self.text(name).into(), name.span(), kind, value_type)?;
+		refused.is_none().then_some(local)
+	}
+
+	pub fn declare_local(
+		&mut self,
+		body: &mut Body<'tree>,
+		text: Cow<'tree, str>,
+		span: SourceSpan,
+		kind: LocalKind,
+		value_type: Option<Type>,
+	) -> Option<crate::checked::LocalId> {
+		self.warn_shadow_at(&text, span);
 		// a module value shares its scope with the functions and the types
 		let is_function =
-			|local: &LocalState| local.is_module_value && self.duplicate_declaration(text);
-		match body.declare(text, name.span(), kind, value_type) {
-			Ok(local) if !body.local(local).is_some_and(is_function) => {
-				return refused.is_none().then_some(local);
-			}
-			Ok(_) => {}
+			|local: &LocalState| local.is_module_value && self.duplicate_declaration(&local.name);
+		let duplicate = match body.declare(text, span, kind, value_type) {
+			Ok(local) if !body.local(local).is_some_and(is_function) => return Some(local),
+			Ok(local) => local,
 			// the name is used by this declaration, which takes the place of the first one
-			Err(existing) => body.mark_read(existing),
-		}
+			Err(existing) => {
+				body.mark_read(existing);
+				existing
+			}
+		};
+		let text = &body.local(duplicate)?.name;
 		self.error(
 			codes::DECLARED_TWICE,
 			format!("`{text}` is already declared in this scope: give this value another name"),
-			name.span(),
+			span,
 		);
 		None
 	}

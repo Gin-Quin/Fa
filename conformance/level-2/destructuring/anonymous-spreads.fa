@@ -1,0 +1,13 @@
+type Position = { x: Integer, y: Integer = 2 }
+type Offset = {
+	base: Integer
+	function shift = (self, { ...Position, z: Integer = 4 }) => self.base + x + y + z
+}
+function sum = ({ ...Position, ...Position, z: Integer }) => x + y + z
+let origin = Offset { base = 10 }
+console.log(origin.shift({ x = 1 }), sum({ x = 2, z = 5 }))
+-- prints: 17 9
+
+function total = ({ x: Integer, ...Position }) => x + y
+console.log(total({ x = 3, y = 8 }))
+-- prints: 11

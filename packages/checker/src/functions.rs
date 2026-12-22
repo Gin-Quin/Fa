@@ -945,7 +945,7 @@ impl<'tree> Checker<'tree> {
 		let parameters: Vec<_> = entry
 			.into_iter()
 			.flat_map(FunctionEntry::parameters)
-			.filter_map(|parameter| Some((parameter.name, parameter.value_type?)))
+			.filter_map(|parameter| Some((parameter.parameter_name(), parameter.value_type?)))
 			.collect();
 		if let Some(Callee::Function(function)) = callee
 			&& let Some(signature) = entry.and_then(|entry| entry.signature.as_ref())

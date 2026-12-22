@@ -17,3 +17,6 @@ function invalid = ({ count }: Options) => {
 function inline = ({ x, y }: { x: Integer, y: Integer }) => x + y -- warning: WFN002
 function forgotten = ({ count }: Options) => 0 -- warning: W-DECL-2
 function forward = ({ count = 0 }: Options, value: Integer = next, next: Integer = count) => value + next -- error: FN020
+type Dimensions = { height: Integer, width: Integer }
+function duplicate = (height: Integer, { ...Dimensions }) => height + width -- error: E-DECL-2
+function widthOnly = ({ ...Dimensions }) => width -- warning: W-DECL-2

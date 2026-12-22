@@ -222,9 +222,9 @@ impl<'tree> Checker<'tree> {
 		if let Some(target) = state.local_function.as_ref()?.alias {
 			return self.user_call(body, target, None, arguments, span);
 		}
-		let name = state.name;
+		let name = state.name.clone();
 		let declaration = state.local_function.clone()?;
-		self.call_local_value(body, name, &declaration, function, arguments, span)
+		self.call_local_value(body, &name, &declaration, function, arguments, span)
 	}
 
 	pub(crate) fn call_local_value(

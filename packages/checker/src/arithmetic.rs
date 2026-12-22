@@ -391,7 +391,7 @@ impl<'tree> Checker<'tree> {
 		if body.cover.is_none() {
 			let test = if power { ">= 0" } else { "!= 0" };
 			let name = match right.expression.kind {
-				ExpressionKind::Local(local) => body.local(local)?.name,
+				ExpressionKind::Local(local) => body.local(local)?.name.as_ref(),
 				_ => role,
 			};
 			self.error(codes::UNHANDLED_ERROR,

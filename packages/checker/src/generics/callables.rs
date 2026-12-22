@@ -523,13 +523,13 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let (local, _, _) = self.callback_at(body, index)?;
 		body.mark_read(local);
-		let name = body.local(local)?.name;
+		let name = body.local(local)?.name.clone();
 		let mut selected =
 			self.select_callback(body, index, Usage::Call(body, arguments, 0, wants))?;
 		self.borrow_selection(body, index, &mut selected)?;
 		match selected.declaration {
 			Some(declaration) => {
-				self.call_local_value(body, name, &declaration, selected.value, arguments, span)
+				self.call_local_value(body, &name, &declaration, selected.value, arguments, span)
 			}
 			None => self.indirect_call(body, selected.value, arguments, span),
 		}

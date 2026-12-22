@@ -515,7 +515,7 @@ impl<'tree> Checker<'tree> {
 		);
 		let provided = Value::new(ExpressionKind::Local(slot), default.provided, span).field(0, ty);
 		let value = Value::choice(missing, fallback?, provided, ty, span);
-		body.locals[position].name = "";
+		body.locals[position].name = "".into();
 		body.mark_read(slot);
 		let local = body
 			.declare(parameter.name, span, LocalKind::Let, Some(ty))

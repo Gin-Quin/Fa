@@ -1,6 +1,7 @@
 //! The state of the body being checked: its locals, its scopes, the facts at the point
 //! reached, what its `return` expects and the loops around the code.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use fa_parser::SourceSpan;
@@ -25,7 +26,8 @@ pub enum LocalKind {
 
 #[derive(Clone)]
 pub struct LocalState<'tree> {
-	pub name: &'tree str,
+	/// A spread parameter can introduce a field name absent from this source.
+	pub name: Cow<'tree, str>,
 	pub name_span: SourceSpan,
 	pub kind: LocalKind,
 	/// `None` when the value has an error: its uses then report nothing more.
@@ -45,6 +47,16 @@ pub struct LocalState<'tree> {
 	/// A local function used only as a callee can read its captures at each call.
 	pub direct_function: bool,
 	pub local_function: Option<Box<crate::functions::LocalFunction>>,
+}
+
+impl<'tree> LocalState<'tree> {
+	/// Only a name written on a formal parameter can label an argument.
+	pub fn parameter_name(&self) -> &'tree str {
+		match self.name {
+			Cow::Borrowed(name) => name,
+			Cow::Owned(_) => "",
+		}
+	}
 }
 
 /// What a `return` of the body expects.
@@ -272,13 +284,14 @@ impl<'tree> Body<'tree> {
 	/// any value of its type.
 	pub fn declare(
 		&mut self,
-		name: &'tree str,
+		name: impl Into<Cow<'tree, str>>,
 		name_span: SourceSpan,
 		kind: LocalKind,
 		value_type: Option<Type>,
 	) -> Result<LocalId, LocalId> {
+		let name = name.into();
 		if !name.is_empty()
-			&& let Some(existing) = self.in_innermost_scope(name)
+			&& let Some(existing) = self.in_innermost_scope(&name)
 		{
 			return Err(existing);
 		}
@@ -471,7 +484,7 @@ mod tests {
 		declare(&mut body, "module").unwrap();
 		body.open_scope();
 		declare(&mut body, "inner").unwrap();
-		let unused: Vec<&str> = body.unused().map(|local| local.name).collect();
+		let unused: Vec<&str> = body.unused().map(|local| local.name.as_ref()).collect();
 		assert_eq!(unused, ["inner"]);
 	}
 }

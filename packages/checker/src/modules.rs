@@ -5,11 +5,12 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use fa_codebase_parser::{Codebase, Entry, FileKind};
+use fa_codebase_parser::{Codebase, Entry, FileKind, Root};
 use fa_parser::{Name, TypedSyntaxTree};
 
 use crate::check::{Checker, is_test_file};
 use crate::codes;
+use crate::entry::Role;
 use crate::syntax::{self, View};
 
 #[derive(Default)]
@@ -59,6 +60,23 @@ impl<'tree> Modules<'tree> {
 			.file_stem()
 			.and_then(|name| name.to_str())
 			.unwrap_or("main")
+	}
+
+	pub fn role(&self) -> Role {
+		let Some(codebase) = self.codebase else {
+			return Role::Standalone;
+		};
+		let file = &codebase.files[self.current];
+		match file.kind {
+			FileKind::Program if file.root == Root::Application => Role::Application,
+			FileKind::Program => Role::Standalone,
+			FileKind::Configuration(_) => Role::Configuration,
+			_ => Role::Module,
+		}
+	}
+
+	pub fn exported(&self) -> Option<Name> {
+		self.exports[self.current]
 	}
 
 	pub fn is_test(&self) -> bool {
@@ -114,7 +132,10 @@ impl<'tree> Checker<'tree> {
 			let statements = syntax::module(self.tree, root);
 			let module =
 				project.is_some_and(|project| project.files[file].kind == FileKind::Module);
-			self.declare_scope(statements, module);
+			self.declare_scope(
+				statements,
+				module || matches!(self.modules.role(), Role::Application | Role::Configuration),
+			);
 			if module && self.modules.exports[file].is_none() {
 				self.error(codes::EXPORT_COUNT, "This module needs one export. Write `export = value`, `export function = …` or `export type = …`", self.span(root));
 			}

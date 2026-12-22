@@ -161,7 +161,7 @@ fn check_sources<'tree>(
 	let entry = if checker.modules.is_test() {
 		crate::testing::check(&mut checker, statements, &mut tests)
 	} else {
-		statements::top_level(&mut checker, statements)
+		statements::top_level(&mut checker, statements, roots[entry])
 	};
 	checker.finish(entry, tests)
 }
@@ -266,6 +266,9 @@ impl<'tree> Checker<'tree> {
 		let text = self.text(name);
 		if let Some(later) = syntax::marked_name(text) {
 			return Some(later);
+		}
+		if is_parameter && text == "arguments" {
+			return None;
 		}
 		if is_parameter && text == "self" {
 			return Some(later("a method (`self`)", 2));

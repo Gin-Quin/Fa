@@ -23,7 +23,11 @@ use crate::values::{BlockValue, ConditionOf, Effects, Value, Wants, Way};
 type Checked = Option<(Statement, Effects)>;
 
 /// The top-level statements of the file, without its functions.
-pub fn top_level<'tree>(checker: &mut Checker<'tree>, statements: &[usize]) -> Option<CheckedBody> {
+pub fn top_level<'tree>(
+	checker: &mut Checker<'tree>,
+	statements: &[usize],
+	root: usize,
+) -> Option<CheckedBody> {
 	let mut body = Body::new(ReturnRule::TopLevel);
 	let statements: Vec<usize> = statements
 		.iter()
@@ -36,11 +40,10 @@ pub fn top_level<'tree>(checker: &mut Checker<'tree>, statements: &[usize]) -> O
 				)
 		})
 		.collect();
-	let block = statements_of(checker, &mut body, &statements, Wants::Discard);
-	if block.is_some() {
-		checker.report_unused(&body);
-	}
-	checked_body(body, block?.block)
+	let mut block = statements_of(checker, &mut body, &statements, Wants::Discard)?;
+	checker.report_unused(&body);
+	checker.complete_entry(&mut body, &mut block, root)?;
+	checked_body(body, block.block)
 }
 
 /// The body of a function. Its parameters and its outermost values share one scope.

@@ -1033,7 +1033,7 @@ impl<'tree> Checker<'tree> {
 	/// The value of the call is `result`, the value after those of the parameters: a new value
 	/// of the caller when the function has guarantees and its result has a range in the facts.
 	/// `None` after reporting a precondition that the call does not prove.
-	fn call_clauses(
+	pub(crate) fn call_clauses(
 		&mut self,
 		function: FunctionId,
 		body: &mut Body<'tree>,

@@ -908,6 +908,12 @@ impl<'tree> Checker<'tree> {
 				let local = self.module_local(body, declaration)?;
 				return self.local_value(body, local, span);
 			}
+			if text == "arguments"
+				&& body.return_rule == crate::scopes::ReturnRule::TopLevel
+				&& self.modules.role() == crate::entry::Role::Standalone
+			{
+				return Some(self.program_arguments(span));
+			}
 			if let Some(id) = self.builtin_error(text)
 				&& self.types.tagged(id).union_name.is_empty()
 			{

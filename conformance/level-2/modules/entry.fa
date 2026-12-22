@@ -1,0 +1,5 @@
+console.log("top", arguments.length) -- prints: top 0
+export function = (arguments: Array<String>): Integer => {
+	console.log("entry", arguments.length) -- prints: entry 0
+	0
+}

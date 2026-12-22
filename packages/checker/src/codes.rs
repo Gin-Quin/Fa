@@ -5,6 +5,8 @@ pub const LATER_LEVEL: &str = "E-LEVEL-1";
 /// Code that nests deeper than `checked::MAXIMUM_DEPTH`.
 pub const DEPTH_LIMIT: &str = "E-LIMIT-1";
 
+/// The program cannot invoke its exported function.
+pub const ENTRY_SIGNATURE: &str = "MOD015";
 /// Initializers form a dependency cycle.
 pub const INITIALIZER_CYCLE: &str = "MOD007";
 /// A value initializer can fail without handling its error.

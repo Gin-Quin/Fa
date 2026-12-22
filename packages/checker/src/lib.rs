@@ -17,6 +17,7 @@ mod constants;
 mod construction;
 mod contracts;
 mod destructuring;
+mod entry;
 mod enumerations;
 mod errors;
 mod expressions;

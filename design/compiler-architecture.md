@@ -65,7 +65,7 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 | --- | --- | --- |
 | 0 | Integers, booleans, strings and templates, `let`, `mutable`, assignment, functions and calls, `if`, `while`, `loop`, `break`, `continue`, `return`, `console.log` | [Runs on both engines](tasks/Run%20the%20conformance%20programs%20of%20level%200%20on%20every%20engine.md) |
 | 1 | Numbers, ranges, objects, tuples, unions, enumerations, `Fields`, `when`, optionals, errors, contracts, arrays, strings, bytes, `for`, tests | [Runs on both engines](tasks/Implement%20language%20level%201.md) |
-| 2 | Generics, methods, destructuring, maps and sets, function values, modules of several files | [Ready](tasks/Implement%20language%20level%202.md) |
+| 2 | Generics, methods, destructuring, maps and sets, function values, modules of several files | [In progress](tasks/Implement%20language%20level%202.md) |
 | 3 | Ownership, references, destructors, effects | [Backlog](tasks/Implement%20language%20level%203.md) |
 | 4 | Native engine for levels 1 to 3 | [Backlog](tasks/Implement%20language%20level%204.md) |
 | 5 | Tasks and cancellation | [Backlog](tasks/Implement%20language%20level%205.md) |

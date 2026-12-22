@@ -1,20 +1,44 @@
 ---
-status: todo
-priority: Non classée
+status: blocked
+priority: P2
 milestone: alpha
 area: Compiler
 tags: [compiler, levels, level-2, modules, generics, functions]
 ids: []
-depends-on: ["[[Implement language level 1]]"]
+depends-on:
+  - "[[Implement language level 1]]"
+  - "[[Resolve declarations across Fa files]]"
+  - "[[Initialize module values in dependency order]]"
+  - "[[Resolve namespace members and aliases]]"
+  - "[[Run packages, scripts and tests]]"
+  - "[[Check generic declarations and applications]]"
+  - "[[Call methods defined by the user]]"
+  - "[[Destructure values and patterns]]"
+  - "[[Store and call functions and closures]]"
+  - "[[Call functions from collection operations]]"
+  - "[[Implement maps and sets]]"
+  - "[[Review level 2 diagnostics and implementation notes]]"
 ---
 
 # Implement language level 2
 
 Add [multi-file modules](../../documentation/architecture/modules.md), generics, user-defined methods, destructuring, maps, sets and function values.
 
-## Where to start
+## Work by area
 
-Start with two files and a predicate. Export the predicate from one file, import it from the other and prove the same [precondition](../contracts.md) as in a single file. Test a missing export and a cyclic dependency as separate cases. Keep [level 1](Implement%20language%20level%201.md) programs running unchanged.
+- [Resolve declarations across Fa files](Resolve%20declarations%20across%20Fa%20files.md)
+- [Initialize module values in dependency order](Initialize%20module%20values%20in%20dependency%20order.md)
+- [Resolve namespace members and aliases](Resolve%20namespace%20members%20and%20aliases.md)
+- [Run packages, scripts and tests](Run%20packages%2C%20scripts%20and%20tests.md)
+- [Check generic declarations and applications](Check%20generic%20declarations%20and%20applications.md)
+- [Call methods defined by the user](Call%20methods%20defined%20by%20the%20user.md)
+- [Destructure values and patterns](Destructure%20values%20and%20patterns.md)
+- [Store and call functions and closures](Store%20and%20call%20functions%20and%20closures.md)
+- [Call functions from collection operations](Call%20functions%20from%20collection%20operations.md)
+- [Implement maps and sets](Implement%20maps%20and%20sets.md)
+- [Review level 2 diagnostics and implementation notes](Review%20level%202%20diagnostics%20and%20implementation%20notes.md)
+
+Use `just tasks list --tag level-2 --status todo` for the ready tasks. The [journal](../journal.md#2026-12-22) records the integrated changes.
 
 ## Acceptance
 

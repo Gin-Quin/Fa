@@ -4,6 +4,14 @@
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
 
+## 2026-12-22
+
+### File boundaries
+
+`388578e01` gives each file a separate token stream and syntax root. [Tests of source positions](../packages/parser/src/tests/source_map.rs) cover an empty file, an unclosed token, UTF-8 columns and a trailing comment in the preceding file. All 410 active parser tests and Clippy passed.
+
+The first [level 2 example](tasks/Resolve%20declarations%20across%20Fa%20files.md) moves a predicate and its caller into separate files.
+
 ## 2026-12-21
 
 ### Level 1 complete

@@ -12,7 +12,7 @@ use crate::functions::DefaultArgument;
 use crate::indices::Bounds;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind};
-use crate::statements::initialize;
+use crate::statements;
 use crate::syntax::{self, BindingPattern, Member, Parameter, View, later};
 use crate::values::{Effects, Value, Wants};
 
@@ -43,6 +43,13 @@ impl Bindings {
 			context,
 			kind,
 		}
+	}
+
+	fn initialize(&mut self, checker: &Checker, body: &mut Body, local: LocalId, mut value: Value) {
+		if value.interval.is_none() {
+			value.interval = body.literal_parts.interval(&value.expression);
+		}
+		self.push(statements::initialize(checker, body, local, value, None));
 	}
 
 	fn push(&mut self, (statement, effects): (Statement, Effects)) {
@@ -153,7 +160,7 @@ impl<'tree> Checker<'tree> {
 			value
 		} else {
 			let local = body.temporary(span, value.value_type())?;
-			bindings.push(initialize(self, body, local, value, None));
+			bindings.initialize(self, body, local, value);
 			self.local_value(body, local, span)?
 		};
 		self.nested(span, 1, |checker| {
@@ -180,7 +187,7 @@ impl<'tree> Checker<'tree> {
 		bindings.names.push(name);
 		let local = self.declare(body, name, bindings.kind, Some(value.value_type()))?;
 		if value.effects.completes {
-			bindings.push(initialize(self, body, local, value, None));
+			bindings.initialize(self, body, local, value);
 		} else {
 			body.mark_read(local);
 			bindings.push(value.into_statement());
@@ -330,7 +337,8 @@ impl<'tree> Checker<'tree> {
 		match bounds.proof() {
 			Proof::Always => return Some(()),
 			Proof::Unknown if body.cover.is_none() && bindings.context != Context::Parameter => {
-				self.error(codes::UNHANDLED_ERROR, format!("This pattern needs at least {count} items. Test the length first or prefix the declaration with `try` to propagate `IndexError`"), span);
+				let unit = if count == 1 { "item" } else { "items" };
+				self.error(codes::UNHANDLED_ERROR, format!("This pattern needs at least {count} {unit}. Test the length first or prefix the declaration with `try` to propagate `IndexError`"), span);
 				return None;
 			}
 			_ => {}

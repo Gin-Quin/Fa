@@ -837,6 +837,9 @@ pub fn initialize(
 		.local(local)
 		.is_some_and(|state| state.kind == LocalKind::Let)
 	{
+		if body.local(local).and_then(|state| state.value_type) == Some(value.value_type()) {
+			body.literal_parts.remember(local, &value.expression);
+		}
 		let literal = match &value.expression.kind {
 			ExpressionKind::String(text) => Some(text.as_str().into()),
 			ExpressionKind::Local(source) => body

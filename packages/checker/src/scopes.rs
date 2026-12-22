@@ -10,6 +10,7 @@ use crate::facts::{Condition, Facts, LoopFacts, Origin, Side};
 use crate::field_facts::Observation;
 use crate::intervals::Interval;
 use crate::iteration::Iteration;
+use crate::literal_parts::LiteralParts;
 use crate::membership::LiteralTest;
 use crate::object_unions::Discriminant;
 use crate::values::{Wants, Way};
@@ -146,6 +147,7 @@ pub struct Body<'tree> {
 	/// What is known of the integer and Boolean locals at the point reached.
 	pub facts: Facts,
 	pub observations: Vec<Observation>,
+	pub literal_parts: LiteralParts,
 	/// Tests follow the observed value through the temporary of a match.
 	pub literal_tests: Vec<LiteralTest>,
 	pub map_tests: Vec<crate::tables::MapTest>,
@@ -193,6 +195,7 @@ impl<'tree> Body<'tree> {
 			hidden_parameters: 0..0,
 			facts: Facts::new(),
 			observations: Vec::new(),
+			literal_parts: LiteralParts::default(),
 			literal_tests: Vec::new(),
 			map_tests: Vec::new(),
 			integer_payloads: HashMap::new(),

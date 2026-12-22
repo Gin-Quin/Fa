@@ -1,0 +1,4 @@
+mutable matrix = [[1, 2]]
+matrix[0] = []
+let [[one]] = matrix -- error: E-ERR-3
+console.log(one)

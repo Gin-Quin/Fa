@@ -44,6 +44,8 @@ These types, and `Target`, are available in every configuration file:
 
 ```fa
 type Target = "web" | "bun" | "node" | "native" | "wasm"
+	| "native-linux" | "native-windows" | "native-macos"
+	| "native-linux-arm64" | "native-windows-arm64" | "native-macos-arm64"
 
 type PackageConfiguration = {
 	name: String
@@ -64,7 +66,7 @@ type PackageConfiguration = {
 
 type BuildOptions = {
 	optimize: Boolean = true
-	overflowChecks: Boolean? -- default: checked in development, unchecked in `fa build`
+	overflowChecks: Boolean? -- enabled in development by default
 	sourceMaps: Boolean = false
 	output: String = "build"
 	minify: Boolean = true
@@ -114,7 +116,8 @@ Values and functions can be used to build the configuration:
 ```fa
 let version = "2.1.0"
 
-function withServerTargets = (targets: Array<Target>): Array<Target> => [...targets, "bun", "node"]
+function withServerTargets = (targets: Array<Target>): Array<Target> =>
+	[...targets, "bun", "node"]
 
 export = {
 	name = "farm"
@@ -138,7 +141,7 @@ export = {
 
 ```fa
 -- myWorkspace/packages/farm/package.fa
-use { defaultTargets, license } = workspace.shared
+let { defaultTargets, license } = workspace.shared
 
 export = {
 	name = "farm"
@@ -244,11 +247,11 @@ export = {
 	name = "farm"
 	build = {
 		optimize = true -- optimize for speed; defaults to true for `fa build`
-		overflowChecks = true -- keep the overflow checks in `fa build` too (default: checked in development only)
+		overflowChecks = true -- check release builds too
 		sourceMaps = false -- emit source maps
-		output = "build" -- output directory, defaults to "build"; each target writes into `<output>/<target>/`
+		output = "build" -- one folder per target under build/
 		minify = true -- JavaScript and WebAssembly targets only
-		asynchronous = true -- run with an event loop (default: when the program starts a task or waits)
+		asynchronous = true -- request an event loop
 		link = ["sqlite3"] -- C libraries to link, for the foreign files
 		libraryPaths = [] -- extra folders where the C libraries are searched
 	}
@@ -261,7 +264,7 @@ export = {
 
 `cLibrary` builds the package as a C library, with a generated header: `header` is the header's file name, `prefix` the prefix of the C names, and `api` the foreign file whose export is the C interface. It supports `native` (static and shared libraries) and `wasm` (a WebAssembly module and an importable loader with `dispose()`). See [foreign code](/advanced/foreign-code#exposing-a-library-to-c).
 
-`cLibrary` currently applies to `native`. A package with JavaScript targets places it in `overrides.native.build` (`FFI013` otherwise). Its `prefix` is a C identifier, its `header` is a file name, and outputs go to `<output>/native/`.
+Native library generation is planned. The `cLibrary` setting belongs under `overrides.native.build` for a project that also targets JavaScript. The design reserves `FFI013` for a misplaced setting. The prefix is a C identifier, the header a file name, and outputs go to `<output>/native/`.
 
 ### `develop`
 
@@ -286,7 +289,7 @@ Options of `fa test` (see [testing](/architecture/testing)):
 export = {
 	name = "farm"
 	test = {
-		include = ["library/**/*.test.fa"] -- defaults to every test file of the package
+		include = ["library/**/*.test.fa"] -- only library tests
 		timeout = 5000 -- in milliseconds, for each test
 	}
 }
@@ -353,7 +356,7 @@ The same rule applies to explicitly typed objects. Given `let options: BuildOpti
 
 ## Configuration at compile time
 
-The compiler exposes the [merged configuration](#how-the-configuration-is-merged) through four namespaces in `std`. Use their values directly, without `@`, or import the names you need with `use`. The shape of `package.fa` stays the same.
+Level 7 will expose the [merged configuration](#how-the-configuration-is-merged) through four namespaces in `std`. Use their values directly, without `@`, or import the names you need with `use`. The shape of `package.fa` stays the same.
 
 | Namespace | Static values |
 | --- | --- |
@@ -362,7 +365,7 @@ The compiler exposes the [merged configuration](#how-the-configuration-is-merged
 | `std.develop` | `port`, `open`, `hotReload` |
 | `std.test` | `include`, `timeout` |
 
-```fa
+```fa planned
 use { package, build } = std
 
 console.log("{package.name} v{package.version}")
@@ -379,7 +382,7 @@ console.log("Built at {build.builtAt} for {build.target}")
 
 The other three namespaces describe the current build of the application or library. `std.package.targets` lists the configured targets. `std.build.target` selects the current one. For example, the compiler only checks the matching branch of this function:
 
-```fa
+```fa planned
 use { target } = std.build
 
 function setUpStorage = () => {

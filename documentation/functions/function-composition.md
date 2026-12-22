@@ -152,7 +152,7 @@ A function received as a parameter can be called as a whole. The following attem
 ```fa
 function runAll = (pipeline: (Integer) => Integer) => pipeline(1)
 
--- Error, the plain function type carries no chain.
+-- error FN095, the plain function type carries no chain.
 function runFromTwo = (pipeline: (Integer) => Integer) => pipeline[1..](1)
 ```
 

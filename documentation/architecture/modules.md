@@ -4,7 +4,7 @@ Fa organizes code by the file system rather than by import statements. This page
 
 ## Core principles
 
-1. Each module has a **single export**, which can be a value, function, type or namespace. Standalone programs and scripts can omit the export. [Test files](/architecture/testing) export nothing.
+1. Each module has a **single export**, which can be a value, function, predicate, type or namespace. Standalone programs and scripts can omit the export. [Test files](/architecture/testing) export nothing.
 2. **Implicit namespaces**: each folder is a namespace.
 3. **Implicit imports**: no import statement is needed for sibling files or root files.
 4. **Grouping without namespacing**: a folder written `(myFolderName)` groups files without creating a namespace.
@@ -75,15 +75,14 @@ Organize the root of your `library/` and `application/` directories into folders
 Since files and folders are available through namespaces, you never need to import them. But you can create aliases of nested values by [destructuring](/operations/destructuring) them with `use`, to avoid repeating long paths:
 
 ```fa
--- create aliases of three values of the `utils.text` namespace
+-- Give three members of utils.text local names.
 use { formatDate, validateEmail as isEmail, slugify } = utils.text
 
--- use them directly
-function welcome = (email: String): String => {
+function welcome = (email: String, today: String): String => {
 	if isEmail(email) {
 		return "Welcome, {slugify(email)}! Today is {formatDate(today)}."
 	}
-	utils.dialogs.alert("Invalid email") -- other values are still accessible through the namespace
+	utils.dialogs.alert("Invalid email")
 	""
 }
 ```
@@ -162,13 +161,28 @@ An exported value is deeply immutable, like a value declared with `let`.
 
 ### Exporting a mutable value
 
-`export mutable` exports a value that other files can modify:
+`export mutable` exports a value that other files can modify. For example, put this counter in `visits.fa`.
 
 ```fa
-export mutable: Pool<Person> = []
+export mutable: Integer = 0
 ```
 
 ```fa
+-- main.fa
+let before = visits
+visits += 1
+console.log(before, visits) -- 0 1
+```
+
+A read of `visits` sees the latest value. The earlier `let` keeps the value it read. The [module-level value](/values/declaring-values#module-level-values) lives as long as the program.
+
+The following example also needs mutation effects, references and pools, planned for later levels.
+
+```fa planned
+export mutable: Pool<Person> = []
+```
+
+```fa planned
 -- if the value above is in "people.fa"
 function addAna = () mutates people => {
 	use ana = people.add({ name = "Ana" })
@@ -178,20 +192,7 @@ function addAna = () mutates people => {
 }
 ```
 
-The value lives as long as the program, and its address is stable: every file sees the same value, whether it is modified field by field or replaced as a whole. Its elements can be linked with [relations](/advanced/relations). A function that modifies the value declares it in its effects, like `mutates people.size` for `people.add`. See [module-level values](/values/declaring-values#module-level-values).
-
-A primitive can be exported as mutable too:
-
-```fa
-export mutable: Integer = 0
-```
-
-```fa
--- if the value above is in "visits.fa"
-function countVisit = () mutates visits => {
-	visits += 1
-}
-```
+Each file sees the same storage, whether a write changes a field or replaces the whole value. Pool elements can be linked with [relations](/advanced/relations). A function that changes a value declares the affected path, such as `mutates people.size` for `people.add`.
 
 ### Exporting a function
 
@@ -199,9 +200,9 @@ function countVisit = () mutates visits => {
 export function = (x: Integer, y: Integer) => x + y
 ```
 
-An asynchronous function is exported with `export async function`:
+Level 5 adds `export async function` for asynchronous functions.
 
-```fa
+```fa planned
 export async function = (url: String): String throws HttpError => {
 	let response = try await std.http.get(url)
 	response.text()
@@ -221,10 +222,16 @@ export type = {
 It can then be used in type annotations:
 
 ```fa
--- if the type above is in "User.fa"
+-- User.fa exports the type above.
 function describe = (user: User): String => "{user.name}, {user.age} years old"
 
-function createUser = (name: String, age: Integer) => User { name = name, age = age, isActive = true }
+function createUser = (name: String, age: Integer) => User {
+	name
+	age
+	isActive = true
+}
+
+console.log(describe(createUser("Ada", 37))) -- Ada, 37 years old
 ```
 
 ### Exporting a generic
@@ -271,10 +278,38 @@ console.log(numbers.increment(5)) -- 6
 console.log(numbers.constants.pi) -- 3.14159
 ```
 
-A `mutable` member of an exported namespace can be read by every file, but only written from inside the file that declares it. Other files change it through the functions of the namespace that declare it in their effects:
+Any file can read a `mutable` member of an exported namespace. Only the declaring file can write it. This also applies to an alias of the member and to operations that change a collection.
 
 ```fa
--- in "counter.fa"
+-- counter.fa
+export namespace = {
+	mutable count = 0
+	function read = () => count
+}
+```
+
+```fa
+-- main.fa
+console.log(counter.read()) -- 0
+counter.count = 10 -- error EFF013, only counter.fa can assign this member
+```
+
+At level 2, a standalone file or a test can update its own namespace members directly. The next read observes the new value.
+
+```fa
+namespace counter = {
+	mutable count = 0
+	function read = () => count
+}
+
+counter.count += 1
+console.log(counter.read()) -- 1
+```
+
+Level 3 adds mutation effects. A namespace will be able to expose a function that changes a member and declares the change in its signature.
+
+```fa planned
+-- counter.fa
 export namespace = {
 	mutable count = 0
 
@@ -284,12 +319,6 @@ export namespace = {
 }
 ```
 
-```fa
--- in another file
-counter.increment() -- ok
-counter.count = 10 -- error: `counter.count` can only be written from "counter.fa"
-```
-
 To let every file write a value directly, export it on its own with `export mutable`.
 
 ### Private members
@@ -297,19 +326,17 @@ To let every file write a value directly, export it on its own with `export muta
 A member whose name starts with `#` is private: it can be used inside the namespace, but it is not exported.
 
 ```fa
+-- prices.fa
 export namespace = {
-	function parse = (input: String): Ast throws ParseError => {
-		try #parseInternal(input, 0)
-	}
-
-	function #parseInternal = (input: String, depth: Integer): Ast throws ParseError => ...
+	function total = (units: Integer) => units * #price()
+	function #price = () => 4
 }
 ```
 
 ```fa
--- if the namespace above is in "parser.fa"
-parser.parse("1 + 2") -- ok
-parser.#parseInternal("1 + 2", 0) -- error: `#parseInternal` is private
+-- main.fa
+console.log(prices.total(3)) -- 12
+prices.#price() -- error MOD009, the helper is private
 ```
 
 The module-level declarations of a file that are not exported are private to the file.
@@ -318,9 +345,19 @@ Use `#` on members of a namespace or type. A private namespace member can be nam
 
 ### The file's own name
 
-Inside a file, the name of the file designates its export. This is how a type refers to itself from its own file, and how a file writes to its anonymous `export mutable` value:
+Inside a file, the file name designates its export. A function can use this name to call itself.
 
 ```fa
+-- countdown.fa
+export function = (n: Integer): String => {
+	if n <= 0 { return "go" }
+	"{n} {countdown(n - 1)}"
+}
+```
+
+The same rule applies to an anonymous `export mutable` value and a type that refers to itself. These examples also use references, mutation effects and pools, planned for later levels.
+
+```fa planned
 -- in "people.fa"
 export mutable: Pool<Person> = []
 
@@ -329,7 +366,7 @@ function clearPeople = () mutates people => {
 }
 ```
 
-```fa
+```fa planned
 -- in "Person.fa"
 export type = {
 	name: String
@@ -349,8 +386,8 @@ These are all the forms of `export`:
 | `export = value`, `export: Type = value` | a deeply immutable value |
 | `export mutable = value`, `export mutable: Type = value` | a value that every file can modify |
 | `export function = ...`, `export function = <Item>(...) => ...` | a function, generic or not |
-| `export predicate = (x: Integer) => x > 0` | a [predicate](/functions/contracts#predicates), possibly generic (planned) |
-| `export async function = ...` | an asynchronous function |
+| `export predicate = (x: Integer) => x > 0` | a [predicate](/functions/contracts#predicates), possibly generic |
+| `export async function = ...` | an asynchronous function (level 5) |
 | `export type = ...`, `export type<First, Second> = ...` | a type, generic or not |
 | `export namespace = { ... }` | a namespace |
 
@@ -360,14 +397,16 @@ These are all the forms of `export`:
 
 A module-level value is a value declared at the top of a file, or as a member of a namespace, exported or not. It lives as long as the program (see [module-level values](/values/declaring-values#module-level-values)).
 
-The files of `library/` and `application/` contain only declarations: `let`, `mutable`, `use`, `static`, `function`, `predicate`, `type`, `namespace`, `state`, `derived`, `watch`, `export`, `@if` around declarations, and `@for` around declarations without a name (`watch` blocks, and tests in a test file). A `watch` at the top of a file lives as long as the program, like a module-level value. Any other statement at the top of these files, like a call or an assignment, is a compile error. Top-level statements are only allowed in [standalone files](/architecture/overview#standalone-files) and [scripts](/architecture/packages#what-each-part-is-for).
+Files in `library/` and `application/` contain declarations. Level 2 accepts `let`, `mutable`, namespace aliases with `use`, `function`, `predicate`, `type`, `namespace` and `export`. Top-level calls and assignments belong in [standalone files](/architecture/overview#standalone-files) and [scripts](/architecture/packages#what-each-part-is-for).
+
+Later levels add `state`, `derived`, `watch`, `static`, `@if` around declarations and `@for` around declarations without a name. The last group includes `watch` blocks and tests in test files. A top-level `watch` lives as long as a module-level value.
 
 Module-level values are initialized before the program starts, once:
 
-- A value whose initializer the compiler can evaluate (a literal, a `static` value, a constant object) needs no initialization at runtime.
+- Level 2 uses the same initialization order for constants and computed values. A later compiler can emit constant data directly for initializers it can evaluate at compile time.
 - The other values are initialized in **dependency order**: a value is initialized after every module-level value its initializer reads, directly or through the functions it calls. Values that don't depend on each other are initialized in declaration order within a file, and files in the alphabetical order of their paths.
 - Only the values the program uses are initialized: the ones reachable from the entry function, from the top-level statements of a standalone file or a script, or from the tests being run.
-- A cycle between the initializers of values is a compile error. Cycles between types, and between functions, are allowed: `Person.fa` can use `people` while `people.fa` uses `Person`.
+- A cycle between initializers is a compile error (`MOD007`). Functions can call one another recursively. Recursive data types depend on the reference rules of level 3.
 
 ```fa
 -- in "a.fa"
@@ -381,9 +420,9 @@ export = a + 1 -- error: the initializers of `a` and `b` depend on each other
 
 An initializer can't propagate an error with `try`, since there is no function to propagate it to: handle it with `catch`. An initializer can't use `await`.
 
-When the program exits normally, module-level values are destroyed in the reverse order of their initialization.
+Level 3 adds destruction in reverse initialization order on normal program exit.
 
-The code of a `.worker.fa` file runs on the worker's thread: it can't use a module-level `mutable` value, unless the value's type is thread-safe (a `Mutex`, an atomic or a `Channel`, see [concurrency](/advanced/concurrency)).
+With the planned worker support, a `.worker.fa` file runs on the worker's thread. it can't use a module-level `mutable` value, unless the value's type is thread-safe (a `Mutex`, an atomic or a `Channel`, see [concurrency](/advanced/concurrency)).
 
 ## Advanced features
 
@@ -413,34 +452,33 @@ A parenthesized folder can be at any level, and can contain other folders: its c
 To create an aggregated export, re-export values from other files:
 
 ```fa
--- in "index.fa"
+-- index.fa
 export namespace = {
-	-- re-export other files: each right-hand side is looked up without the name being declared,
-	-- so it designates the sibling file
-	use User = User -- from User.fa
-	use createUser = createUser -- from createUser.fa
-
-	-- add new exports
+	-- Each right side still refers to a sibling file.
+	use User = User
+	use createUser = createUser
 	let version = "1.0.0"
 }
 ```
 
 ## Prelude
 
-Every file sees the **prelude**, the names that the compiler provides. It is the last level of the [name lookup](#name-lookup):
+Every file sees the **prelude**, the names the compiler provides. It comes last in [name lookup](#name-lookup).
+
+This table describes the full language. Tasks and cancellation arrive at level 5, subscriptions at level 6 and pools, columnars, foreign types and static configuration at level 7. The `std` APIs below are planned.
 
 | Kind | Names |
 | --- | --- |
 | Types | `Boolean`, `String`, `Bytes`, `Integer`, `Float`, `BigInt`, `Percentage`, `Byte`, `Int8` to `Int128`, `UInt8` to `UInt128`, `Float32`, `Float64`, `None`, `Never`, `Void`, `Array`, `Set`, `Map`, `Pool`, `Columnar`, the `Growing` collections, `Tuple`, `Range`, `Task`, `Optional`, `Error`, `Schema`, `Subscription` |
 | Type constructors and functions | `Enum`, `Union`, `Errors`, `Fields`, `CStruct`, `CArray`, `Pick`, `Omit`, `Type` and the other [type functions](/types/type-functions) |
 | Values | `console` (`console.log`, and `console.error` for the error output), `Math`, `Task` (with `Task.all`, `Task.any` and `Task.settled`) |
-| Errors | `IndexError`, `KeyNotFound`, `DivisionByZero`, `ArithmeticError`, `ParseError`, `Utf8Error`, `Cancelled` |
+| Errors | `IndexError`, `CapacityError`, `KeyNotFound`, `DivisionByZero`, `ArithmeticError`, `ParseError`, `Utf8Error`, `Cancelled` |
 | Standard library | `std`, including the [static namespaces](/architecture/configuration#configuration-at-compile-time) `std.package`, `std.build`, `std.develop` and `std.test` |
 | Standalone files and scripts | `arguments`, the command-line arguments |
 
 `std` is a namespace provided by the compiler, which holds the standard library: `std.concurrency` (`Mutex`, `AtomicInteger`, `AtomicBoolean`, `Ordering`, `Channel`, `ChannelClosed`, `WorkerPool`, `WorkerTimeout`), `std.fs` (`File`, `FileError`), `std.json` (`Json`, `JsonError`), `std.http`, `std.time` (`now`, `sleep`), `std.c` (the C types, see [foreign code](/advanced/foreign-code#c-types)), and so on. In [foreign files](/advanced/foreign-code), the prelude also contains `Pointer` and `CString`. It is used like any namespace:
 
-```fa
+```fa planned
 use { Channel, Mutex } = std.concurrency
 ```
 
@@ -470,17 +508,19 @@ farm/
           └── irrigator.fa
 ```
 
-In this case, the `farm` library exports the following namespaces:
+The library offers five exports under the `farm` namespace. Suppose each file exports a string. A caller can use their full paths.
 
 ```fa
-farm.cows
-farm.pigs
-farm.machines.tractor
-farm.machines.harvester
-farm.machines.irrigator
+console.log(
+	farm.cows
+	farm.pigs
+	farm.machines.tractor
+	farm.machines.harvester
+	farm.machines.irrigator
+)
 ```
 
-Which can be aliased at once:
+The caller can also give all five exports local names with one `use`.
 
 ```fa
 use {
@@ -541,20 +581,20 @@ The entry function may take the command-line arguments as `arguments: Array<Stri
 
 ```fa
 -- application/main.fa
-export function = (arguments: Array<String>): Integer throws ConfigError => {
-	let configuration = try library.loadConfiguration(arguments)
-	library.runServer(configuration)
+export function = (arguments: Array<String>): Integer => {
+	let name = arguments.get(0) ?? "World"
+	console.log("Hello, {name}!")
 	0
 }
 ```
 
 `arguments` holds the arguments that follow the program name, without the program name itself: `arguments.get(0)` is the first one. A standalone file or a script sees the same array as an implicit `arguments` at its top level. On the `web` target, `arguments` is empty and the exit code is ignored.
 
-Nothing calls the entry function, so, like the top-level statements of a standalone file and the tests, its `mutates` and `invalidates` effects are inferred: it doesn't have to declare them.
+At level 3, the compiler infers the `mutates` and `invalidates` effects of the entry function, standalone statements and tests.
 
-The entry function may be asynchronous, to use `await`:
+Level 5 will allow the entry function to use `await`.
 
-```fa
+```fa planned
 -- application/main.fa
 export async function = (): Integer throws HttpError => {
 	let page = try await std.http.get("https://example.com")
@@ -577,7 +617,7 @@ Run `fa run` inside the package to compile and run the application on Bun. The p
 fa develop
 ```
 
-By default, your code is compiled to JavaScript and executed by the [Bun](https://bun.sh) runtime. This allows much faster iteration and debugging than traditional low-level languages. See [hot reloading](/architecture/hot-reloading).
+See [hot reloading](/architecture/hot-reloading) for the planned development workflow.
 
 ### Compilation
 
@@ -597,18 +637,21 @@ To work on several packages at once, group them in a [workspace](/architecture/w
 
 ### Name resolution
 
-- The codebase parser builds folder tables, merges `(group)` folders and records invalid names and collisions. The checker resolves lexical scopes, aliases and the prelude.
-- The driver supplies dependency library paths in a stable order. Name resolution can request more files. The driver reads them and retries the check with the expanded source set.
-- The checker orders module initializers for each entry, including each test. The interpreter and JavaScript generator use the same checked order.
-- Incremental invalidation of the affected folder and root tables after a file changes is planned.
+The [codebase parser](../../packages/codebase-parser/src/) builds folder tables, merges `(group)` folders and records invalid names and collisions. The [checker](../../design/checker.md#71-files-and-startup) resolves lexical names, aliases, module paths and the prelude. It checks access at namespace and type boundaries. A [re-export](../../conformance/modules/level-2/reexport/) keeps the original declaration's identity.
+
+The [driver](../../packages/driver/src/project.rs) supplies dependency paths in stable order. When lookup requests a library file, the driver parses it and checks the expanded source set. Incremental invalidation of the affected folder and root tables after a change is planned.
+
+### Entry points and initialization
+
+The [entry role](../../packages/checker/src/entry.rs) distinguishes applications, standalone programs, modules and configuration files. The [startup check](../../packages/checker/src/startup.rs) follows the reads of each initializer, including calls and defaults. It reports cycles and retains the values needed by each entry or test. The IR records the order and which bindings are shared. Both engines observe [writes to the same exported value](../../conformance/modules/level-2/global-mutable/).
 
 ### Native (planned)
 
-- A module-level value is a global with a stable address. A value computed at compile time is emitted as constant data. The others are initialized by one generated function, called before the entry function, in the order defined above; another generated function destroys them in reverse order at normal exit.
-- Module-level `use` and `mutable use` declarations take part in that dependency order: their owners initialize first, then the borrowed designation. They do not own a second copy of the referenced data. JavaScript gives these declarations the same explicit initialization functions as other module values.
+- A module-level value has a stable address. The compiler emits constant data when possible. A generated function initializes the other values before entry. Another destroys them in reverse order on normal exit.
+- Module-level `use` and `mutable use` references initialize after their owners. Each refers to the original data. The same ordering applies to JavaScript.
 - `export mutable` is replaced in place: an assignment destroys the old value and writes the new one at the same address.
 
-- `Json.parse` checks a parsed tree against the expected type's schema, using the same messages as JavaScript, then a generated reader builds the value. Native integers accept all `Int64` values; JavaScript JSON integers stop at ±(2^53 − 1). On `wasm`, the generated JavaScript loader supplies file and clock operations (`node:fs` for files).
+The planned `Json.parse` implementation checks a parsed tree against the expected schema before constructing the value, with the same diagnostics as JavaScript. Native integers accept all `Int64` values. JavaScript JSON integers stop at ±(2^53 − 1). On `wasm`, the JavaScript loader supplies file and clock operations, using `node:fs` for files on Node.js.
 
 ### JavaScript
 

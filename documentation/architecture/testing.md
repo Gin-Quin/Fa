@@ -96,7 +96,7 @@ test "rejects an invalid port" {
 
 When the code under test has [requirements](/advanced/requirements), the test provides them with `provide`, exactly like application code does:
 
-```fa
+```fa planned
 test "greets the current user" {
 	provide Session = { user = { id = "42", name = "Ada" } }
 
@@ -106,7 +106,7 @@ test "greets the current user" {
 
 This is how dependencies are replaced by test doubles: a requirement whose type is a service (a type whose fields are function pointers) can be provided with a fake implementation.
 
-```fa
+```fa planned
 test "loads the score from the API" {
 	provide ScoreApi = {
 		fetchScore = (id: String) => 42
@@ -149,9 +149,9 @@ namespace division = {
 
 ## Setup and teardown
 
-A test body is an ordinary block, so setup is just code, and teardown happens by scope: values are destroyed at the end of the block.
+A test body is an ordinary block. Each test starts with fresh module values. Setup can use local data or a helper. Level 3 adds destruction at scope exit, as in the database example.
 
-```fa
+```fa planned
 test "writes to the database" {
 	mutable database = testDatabase()
 
@@ -164,7 +164,9 @@ test "writes to the database" {
 For setup shared by several tests, write a function:
 
 ```fa
-function makeUser = (name: String) => User { name = name, active = true }
+type User = { name: String, active: Boolean }
+
+function makeUser = (name: String) => User { name, active = true }
 
 test "a new user is active" {
 	assert makeUser("Ana").active
@@ -175,7 +177,7 @@ test "a new user is active" {
 
 A test body is an asynchronous context, like the body of an `async function`: it can use `await`, without any special syntax:
 
-```fa
+```fa planned
 test "fetches a profile" {
 	let profile = try await loadProfile(42)
 
@@ -187,7 +189,7 @@ test "fetches a profile" {
 
 A test declared with `@test` runs during compilation, on the compile-time interpreter, when `fa check` or `fa test` checks the test file (test files are not part of `fa build`). Use it for pure functions and type-level code: a failure is a compile error, and the test costs nothing at runtime. Like any compile-time code, its body must be [pure](/advanced/metaprogramming).
 
-```fa
+```fa planned
 @test "the version parses" {
 	let version = try parseVersion("1.2.3")
 
@@ -199,11 +201,11 @@ A test declared with `@test` runs during compilation, on the compile-time interp
 
 ```fa
 test skip "not ready yet" {
-	...
+	assert "blue".length == 4
 }
 
 test only "the one I am debugging" {
-	...
+	assert "green".length == 5
 }
 ```
 

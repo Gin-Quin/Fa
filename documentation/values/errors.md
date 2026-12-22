@@ -384,7 +384,7 @@ console.log(name(-1) catch _ => "offline") -- offline
 :::implementation
 ## Implementation details
 
-The [checker](../../design/checker.md#525-errors) computes the error members that can leave a body. `Error` covers the built-in errors and the program's declared errors. [Members declared in different files](../../conformance/modules/level-2/error-origins/) retain distinct identities even when their printed names match. A handler begins with the facts from all paths that can reach it. A rethrow after a partial match carries the remaining alternatives.
+The [checker](../../design/checker.md#525-errors) computes the error members that can leave a body. `Error` covers the built-in errors and the errors declared in the checked files, including [local declarations and concrete generic instances](../../conformance/level-2/generics/error-values.fa). The checker [reserves their positions](../../design/checker.md#73-methods-alternatives-and-literals) before checking a match. [Members declared in different files](../../conformance/modules/level-2/error-origins/) retain distinct identities even when their printed names match. A handler begins with the facts from all paths that can reach it. A rethrow after a partial match carries the remaining alternatives.
 
 A [stored function](../../conformance/level-2/throwing-functions.fa) carries its possible errors in the function type. An indirect call contributes those errors to the enclosing handler or function. A [failing callback](../../conformance/level-2/callback-errors.fa) interrupts the collection operation at the first failure.
 

@@ -2,7 +2,7 @@
 
 The intermediate representation (IR) is the only thing an engine reads. The [lowering](compiler-architecture.md#pipeline) writes into it every answer about the meaning of a program, so that the interpreter, the JavaScript generator and the native engine cannot answer differently.
 
-This page specifies the IR of [levels 0 and 1](compiler-architecture.md#language-levels). Section 6 lists later additions. The [crate](../packages/ir/) is `fa-ir`.
+This page specifies the IR of [levels 0 through 2](compiler-architecture.md#language-levels). Section 6 lists later additions. The [crate](../packages/ir/) is `fa-ir`.
 
 ## 1. Principles
 
@@ -56,15 +56,15 @@ function %entry(): Void {
 
 ### 2.1 Program
 
-A program has functions and names one of them as its **entry**. The entry holds the top-level statements of the source. It takes no parameter and returns `Void`, and it [may fail](#34-failures). Running a program means calling its entry.
+A program names one function as its **entry**. Running the program calls this function without parameters. The entry runs the initializers and top-level statements and can call a source entry function. It returns `Void` for status zero or [an integer](../conformance/ir/level-2/arguments.ir) whose low eight bits give the status. An entry of either result type [may fail](#34-failures).
 
 A [test file](../packages/ir/tests/programs/test-entries.ir) also lists independent test entries in source order. Each records a name, a mode, a function identifier and the declaration location. A test function takes no arguments and returns `Void`, and may fail. Its body includes its own initializers. The ordinary entry of a test file is empty.
 
-The name of a function written in the source is its identifier: ASCII letters, digits and `_`, not starting with a digit. A name made by the compiler is `%` followed by an identifier or a number, which no identifier of the source can be. Function names are unique in a program.
+Function names are unique in a program. A source identifier starts with an ASCII letter or `_` and continues with ASCII letters, digits and `_`. Generated names begin with `%` followed by an identifier or a number. This lets two files use the same local name while their functions receive distinct identifiers.
 
 A name is never one of the words the text form reserves: `if`, `else`, `loop`, `break`, `continue`, `return`, `function`, `or`, `true`, `false`, `none`, `throw`, `throws`, `do`, `catch`. Fa reserves them too, so no name of the source is lost.
 
-Each function records the source **file** it comes from, for the messages of the runtime checks.
+Each function records one source **file**. Runtime checks and assertions carry a line and character column counted from one within that file. A test location belongs to its test function's file.
 
 ### 2.2 Function
 
@@ -91,6 +91,9 @@ A **local** has a name and a type. A local written in the source keeps its name,
 | Record | `{ x: Int53, y: Int53 }` | One value per field, in order |
 | Tuple | `(Int53, String)` | A record whose fields are named by their positions `0`, `1`, … |
 | Array | `Array<Int53>`, `Array<{ x: Int53 }?>`, `Array<Array<String>>` | Any number of values of one item type, in order |
+| Set | `Set<String>` | Unique items in insertion order |
+| Map | `Map<String, Int53>` | Key and value pairs in insertion order, one pair per key |
+| Function | `Function<(Int53, String): Boolean throws Check.Failed>` | A callable with these remaining parameters, result and optional error type |
 | Tagged | `Shape.Point`, `Shape.Labelled(String)`, `Shape.Circle({ radius: Float64 })` | One named union member, with its data if any |
 | Transparent tag | `Greeting.Hello(= String)` | A distinct alternative whose printed form is its data |
 | Union | `Int53 \| String`, `Float64 \| { x: Int53 } \| None`, `Int53?` | The values of any one alternative |
@@ -109,13 +112,17 @@ An **enumeration** lists its members in declaration order. Each member names a d
 
 The integer rule above also applies between an integer type and an enumeration in either direction. A constant entering an enumeration must be the value of a member. For a place or call result the validator trusts the proof and the interpreter verifies membership at each store, argument and result. For example, storing `5` from an integer local in `Enum { red, green, blue }` gives `internal error: 5 is outside Enum { red, green, blue } (function main of main.fa)` and status 70. One enumeration accepts another only when they are the same type.
 
-A record holds its fields in order. Each field has a unique source identifier and a type with values. A record can contain other records, as in `{ name: String, position: { x: Int53, y: Int53 } }`. It can have optional fields and can itself be optional, as in `{ name: String? }?`.
+A record holds its fields in order. Each field has a unique name and a type with values. A [private field](../conformance/ir/level-2/private-field.ir) has a leading `#`. Stores retain it like any other field. Equality and printing skip it. A record can contain other records, as in `{ name: String, position: { x: Int53, y: Int53 } }`. It can have optional fields and can itself be optional, as in `{ name: String? }?`.
 
 A **tuple** is a record whose fields are named by their positions, `0`, `1`, … in order, with at least two items, as in `(Int53, { x: Int53 }?)`. A field of an object is named by an identifier, which never starts with a digit, so the names of a record say which of the two it is (`fa_ir::is_tuple`).
 
 An object accepts another when each expected field finds a field of the same name whose type it accepts. This holds at every depth. The given object can have more fields and its fields can be in another order. Even an optional field must be present, though its value can be `none`. A tuple accepts only a tuple of the same length, item by item. An object never accepts a tuple, even when the object has no fields.
 
 An **array** accepts another array when its item type accepts the source item type by the field rule. The item type can be any type with values, including a union. A tuple and an array share a kind but neither accepts the other.
+
+A **table** is a set or a map. Its item type is the element type for a set and the tuple `(K, V)` for a map. Its key is the whole element or the first tuple item, respectively. Table stores require identical table types. Every key must support equality.
+
+A **function type** describes a call after capture. Its parameter types, result and optional error type must match exactly on a store. Parameter names, defaults, source contracts and generic parameters have no IR representation. The checker specializes generic calls and supplies adapter functions when a conversion is needed.
 
 A [byte sequence](../conformance/ir/level-1/bytes.ir) keeps its own kind. It can coexist with an array or tuple in a union. `to_bytes` and `bytes_to_array` explicitly copy between `Array<UInt8>` and `Bytes`. A path to an item can change a byte, and a slice can take any contiguous subsequence. Neither changes the length of the source.
 
@@ -131,9 +138,12 @@ A **union** has at least two alternatives, one per kind in the following order. 
 4. `String`
 5. `Bytes`
 6. An array or a tuple
-7. An object
-8. Tagged alternatives in lexicographic order of their full tags
-9. `None`
+7. A set
+8. A map
+9. A function
+10. An object
+11. Tagged alternatives in lexicographic order of their full tags
+12. `None`
 
 Both numeric kinds can coexist, as in [`Int53 | BigInt` and `Float64 | UInt64`](../conformance/ir/level-1/numeric-kinds.ir). The runtime representation selects the alternative. With [two fixed integer ranges](../packages/ir/tests/programs/integer-representations.ir), a store of a typed integer preserves its kind. A bare integer constant takes the ordinary kind within `Int53` and the wide kind beyond, unless only the other kind holds it. A constant ending in `n` is a `BigInt`.
 
@@ -147,17 +157,19 @@ Scalar operations other than equality, `is`, `to_text` and the console calls req
 
 ### 2.4 Operands and constants
 
-An operand is a constant or a **place**. A place is a local followed by a path of zero or more steps, as in `line`, `line.start` or `line.start.x`. A step is a fixed position or an array index. A field step selects a field by position in a record. The text writes its name after a dot in an object, its position between brackets in a tuple: `pair[0]`, `line.ends[1].x` (`fa_ir::step`, which JavaScript writes alike). A step through a union selects the object alternative for `.x` and the tuple alternative for `[0]`. The positions in memory count all tuple items before all object fields, so these steps remain distinct. The [union rule](#23-types) applies to both reads and assignments.
+An operand is a constant or a **place**. A place is a local followed by a path of zero or more steps, as in `line`, `line.start` or `line.start.x`. A step can select a field, member data, a collection alternative or an indexed item. A field step selects a field by position in a record. The text writes an object field by name as in `line.ends[1].x` and a tuple field by position as in `pair[0]`. A step through a union selects the object alternative for `.x` and the tuple alternative for `[0]`. The positions in memory count all tuple items before all object fields, so these steps remain distinct. The [union rule](#23-types) applies to both reads and assignments.
 
 A data step selects the data of a tagged alternative. For example, `shape[Shape.Circle].radius` reads a float and `label[Shape.Labelled]` reads a string. Positions count tuple items first, then object fields, then one slot per tagged alternative with data in tag order. A lone member with data has position zero. As for a field, the step promises that the value holds the selected alternative. The interpreter verifies the promise on reads and writes. An assignment can pass through a data step, as in `shape[Shape.Circle].radius = 2.0`. To replace the entire data, assign a new tagged value to the containing place.
 
 A [shared field step](../conformance/ir/level-1/shared-fields.ir) such as `a[A.Left|B.Right].count` lists at least two distinct tags. Each must carry a record with the named field of exactly the same type. The records may list their fields in different orders. The interpreter verifies the active tag and resolves the position on its layout. The same step serves reads and writes.
 
-An **index step** takes a local or constant of integer type, as in `items[index]`, `grid[row][column]`, `users[index].name` or `line.points[0].x`. Brackets select a position on a tuple and an index on an array. A step through a union promises the array alternative. Every index promises `0 <= index < length`. The interpreter verifies both promises on reads and writes. A broken bound gives `internal error: index 3 is outside an array of 3 items (function main of main.fa)` and status 70. There is no indexing from the end in the IR.
+An **index step** takes a local or constant of integer type, as in `items[index]`, `grid[row][column]`, `users[index].name` or `line.points[0].x`. Brackets select a position on a tuple and an index on an array, set or map. Every index promises `0 <= index < length`. The interpreter verifies both promises on reads and writes. A broken bound gives `internal error: index 3 is outside an array of 3 items (function main of main.fa)` and status 70. There is no indexing from the end in the IR.
+
+When a union contains several indexed collections, [`[as:array]`, `[as:set]` and `[as:map]`](../conformance/ir/level-2/table-union.ir) select the promised alternative. A map position reads an entry, so `scores[i][1]` selects its value. No assignment can replace a set item, a map entry or any part of a key in place. A map value can be changed through its second tuple slot.
 
 An ordinary index can also select a byte. A path through a union of bytes and an array or tuple can specify the byte alternative with `data[byte:index]` (`PathStep::Byte`). Both forms require the same bounds proof.
 
-Reading a place copies its value, including all nested records and arrays. After `local second: { count: Int53 } = first`, assigning `second.count` leaves `first.count` unchanged and conversely. This holds for every store, including fields, items, operands of `record` and `array`, and returned results. A function can read a record argument without copying it because it cannot assign through the parameter. A store from the parameter still copies. Level 3 adds the other ways to use a value: moving it and borrowing it.
+Reading a place copies its value, including nested records, arrays and tables. After `local second: { count: Int53 } = first`, assigning `second.count` leaves `first.count` unchanged and conversely. This holds for every store, including fields, items, operands of `record` and `array`, and returned results. A function can read a record argument without copying it because it cannot assign through the parameter. A store from the parameter still copies. Level 3 adds moves and borrows.
 
 | Constant | Text form | Type |
 | --- | --- | --- |
@@ -180,8 +192,12 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | --- | --- | --- | --- |
 | Use | `x`, `42` | Any type but `Void` and `Never` | The same type |
 | Record | `record(a, b)` | One operand per field of the destination record, in order | A new record |
-| Array | `array(a, b)`, `array()` | Zero or more operands, each fitting the destination array item type by the field rule | A new array |
-| Length | `length(items)`, `length(text)` | A plain array, byte sequence or string | `Integer<0, 281474976710656>` (0 through 2⁴⁸): the number of items, bytes or code units, stored by the integer rule |
+| Arguments | `arguments()` | None | `Array<String>` of the arguments after the program name |
+| Module read | `module initial()` | An initializer identifier | The current value of the exposed local |
+| Closure | `closure plus(base)` | A function identifier and the operands for a prefix of its parameters | The function with those values bound |
+| Array or table | `array(a, b)`, `array()` | Zero or more operands fitting the destination item type | A new array, set or map |
+| Key lookup | `key_index(scores, name)` | A set or map and a key | The zero-based position or `-1` if absent |
+| Length | `length(items)`, `length(text)` | A plain array, table, byte sequence or string | `Integer<0, 281474976710656>` for the number of items, bytes or code units |
 | Slice | `slice(items, start, end)`, `slice(text, start, end)` | A plain array, byte sequence or string and two integers with `0 <= start <= end <= length` | A value of the same type with the items, bytes or UTF-16 units from `start` up to but excluding `end` |
 | To bytes | `to_bytes(items)` | An array of bytes | `Bytes` |
 | Filled bytes | `filled_bytes(count, value)` | A nonnegative length and a byte | `Bytes` |
@@ -233,7 +249,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Code unit at | `code_unit_at(text, index)` | The same | `UInt16`: the code unit as a number, stored by the integer rule |
 | Code point at | `code_point_at(text, index)` | The same | String: the code point that starts at the index, two units when the unit at the index is a high surrogate (`D800` to `DBFF`) followed by a low one (`DC00` to `DFFF`), else one unit |
 | To text | `to_text(a)` | Any type with values, including records and unions | String |
-| Call | `call name(a, b)` | The parameters of the function | Its result, which is neither `Void` nor `Never` |
+| Call | `call name(a, b)`, `call @op(a, b)` | The arguments of the direct or indirect call | Its result, which is neither `Void` nor `Never` |
 
 **A record takes its shape from the destination**, which must contain exactly one record alternative. If both an object and a tuple are possible, construct the record in a local of its own type first. Each operand fits its field as an argument fits a parameter. A constant must fit exactly. Build a nested record in its own local first.
 
@@ -321,6 +337,10 @@ if quotient - floor > 0.5:
 
 **An index into a string is proven**, like an [index into an array](#24-operands-and-constants): `unit_at`, `code_unit_at` and `code_point_at` promise `0 <= index < length`. The validator trusts it, the other engines too, and the interpreter verifies it at each operation: `internal error: index 3 is outside a string of 3 code units (function main of main.fa)`, status 70. A unit of a string is a new string and not a place, since a string has no assignment of a unit.
 
+**[Table keys](../conformance/ir/level-2/table-lookup.ir)** use SameValueZero recursively. Both zeros match and a NaN matches another NaN. Construction processes operands in order. A duplicate leaves a set unchanged and replaces the pair at its existing position in a map. Two tables of the same type compare by size and matching keys, independent of order. Map values use ordinary equality unless the map itself occurs inside a key.
+
+**Functions** have no equality operation. An optional function still supports a test against `none`. The IR prints a function as `<function>`. Fa rejects printing a function directly.
+
 **`none` equals only `none`.** Two `none` are equal, a value and `none` are not, and two values compare as their type does. The lowering writes `x is none` as `equal(x, none)`.
 
 **Records compare field by field.** One operand type must accept the other, in either direction, with the usual allowance for `none` beside any value. Both `equal` and `not_equal` use the fields of the accepting type at every depth. For example, `equal(superHuman, human)` compares just the names when `human` has type `{ name: String }`. An integer outside the other field's range or an absent value beside a present one compares unequal. A comparison makes no promise that either value fits in the other's type.
@@ -333,9 +353,9 @@ A record of exactly `{ start: Int53?, end: Int53?, includesEnd: Boolean }`, or t
 
 An ordinary record prints the fields of the operand type in their declared order as `{ x = 1, y = 2 }`, or `{}` when empty. Each field uses its own printed form, including nested records. Inside a record a string has double quotes. A backslash, double quote, line feed, carriage return, tab and null character become `\\`, `\"`, `\n`, `\r`, `\t` and `\0` respectively. Every other character stays as it is, a lone surrogate too: `to_text` of `{ half: String }` holding one gives a string that holds it. Thus `{ name = "none", point = { x = 1 }, label = none }` distinguishes a string from an absent value. A tuple prints its items in order between parentheses, separated by `, `, each as a field prints: `(1, "one", (2, none), { x = 3 })`.
 
-An array prints its items as fields between brackets, separated by `, `, as in `[]`, `[1, 2, 3]` or `["Ada", "Grace"]`. This form also applies inside another value.
+An array, set or map prints its items in order as fields between brackets, separated by `, `, as in `[]`, `[1, 2, 3]` or `["Ada", "Grace"]`. This form also applies inside another value.
 
-An ordinary tagged value prints its full tag everywhere, omitting the leading dot of a root member. Object data follows a space, as in `Shape.Circle { radius = 1.5 }`. Other data prints as a field in parentheses, as in `Shape.Labelled("north")`, `Id.User(12)` and `Shape.Pair((1, "one"))`. A member without data prints just `Shape.Point`.
+An ordinary tagged value prints its full tag everywhere, omitting the leading dot of a root member or the generated declaration prefix `%number.` that distinguishes duplicate labels. Object data follows a space, as in `Shape.Circle { radius = 1.5 }`. Other data prints as a field in parentheses, as in `Shape.Labelled("north")`, `Id.User(12)` and `Shape.Pair((1, "one"))`. A member without data prints just `Shape.Point`.
 
 A **transparent tag**, written `Entry.Word(= String)` or `Entry.Dot(= { x: Int53 })`, prints only its data, keeping the surrounding context. A string therefore takes quotes inside a record or array. Construction, tests, equality and data paths still use the full tag. Stores require matching transparency for each shared tag.
 
@@ -349,9 +369,10 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 
 | Statement | Text form | Meaning |
 | --- | --- | --- |
+| Expose | `expose count as initial` | Associate the entry local with this initializer identifier for subsequent module reads. |
 | Declare | `local x: Type = value`, `local x: Type` | The local starts to exist in the current block, with a value or without one. |
 | Assign | `x = value`, `line.start.x = value` | Evaluate the value, then replace only the designated place. A field or item assignment requires a local that already holds a value. |
-| Call | `call name(a, b)` | Call a function whose result is `Void`, or `Never`: then the call never completes. |
+| Call | `call name(a, b)`, `call @op(a, b)` | Call a function returning `Void` or `Never`. A call returning `Never` ends the path. |
 | If | `if c { … } else { … }` | Run one of the two blocks. `c` is a Boolean operand. An empty `else` is not written. |
 | Loop | `loop @0 { … }` | Run the block again and again. Only a `break` targeting this loop resumes execution just after it. |
 | Break | `break @0` | Leave the enclosing loop that has this label. |
@@ -364,12 +385,14 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 
 A loop label is unique in its function. A `while` of the source is a loop that starts with the test and a `break`.
 
-A call names a function of the program or a **built-in**. Built-ins are a closed list, never a string that an engine compares.
+A direct call names a function of the program or a **built-in**. An indirect call names a local of function type after `@`. Built-ins form a closed list.
 
 | Built-in | Text form | Arguments | Effect |
 | --- | --- | --- | --- |
 | Console log | `call console.log(a, b)` | Any number of operands accepted by `to_text` | Writes the text of each argument, separated by one space and followed by a line feed, to the standard output |
 | Console error | `call console.error(a, b)` | The same | The same, to the standard error |
+| Table put | `call table.put(items, item)` | A set or map place and an item | Inserts or replaces as in construction. Returns `true` only for a new key. |
+| Table take | `call table.take(items, index)` | A set or map place and a valid integer position | Removes and returns that item, shifting later items down. |
 | Array push | `call array.push(items, value)` | An array place and an item | Appends the item and returns `Void` |
 | Array insert | `call array.insert(items, index, value)` | An array place, an integer from zero through the length and an item | Inserts the item at the index, shifting later items up, and returns `Void` |
 | Array delete | `call array.delete(items, index)` | An array place and an integer index below the length and at least zero | Removes the item, shifting later items down, and returns `Void` |
@@ -378,7 +401,7 @@ A call names a function of the program or a **built-in**. Built-ins are a closed
 | Array reversal | `call array.reverse(items)` | An array place | Reverses the initialized items and returns `Void` |
 | Array sort | `call array.sort(items)` | An array place with ordered items | Stably sorts the initialized items and returns `Void` |
 
-**A built-in can change its first argument.** The array calls write through that place as an item assignment does. The place can cross a union and promises the array alternative at the end. The other arguments are read before the change. As with an index step, the interpreter verifies each promise, including the bounds of `slice`, and reports a broken one as an internal error (status 70).
+**A built-in can change its first argument.** The array and [table calls](../conformance/ir/level-2/table-update.ir) write through that place as an item assignment does. The place can cross a union and promises the selected collection at the end. The other arguments are read before the change. As with an index step, the interpreter verifies each promise, including the bounds of `slice`, and reports a broken one as an internal error (status 70).
 
 ### 2.7 Text form
 
@@ -390,7 +413,8 @@ test       = "test" [ "only" | "skip" ] string function_name "at" number ":" num
 function   = "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type [ "throws" type ] block
 parameter  = name ":" type
 block      = "{" { statement } "}"
-statement  = "local" name ":" type [ "=" value ]
+statement  = "expose" name "as" function_name
+           | "local" name ":" type [ "=" value ]
            | place "=" value
            | "call" callee "(" [ operand { "," operand } ] ")"
            | "if" operand block [ "else" block ]
@@ -402,6 +426,10 @@ statement  = "local" name ":" type [ "=" value ]
            | "throw" operand
            | "do" block "catch" name ":" type block
 value      = operand
+           | "arguments" "(" ")"
+           | "module" function_name "(" ")"
+           | "closure" function_name "(" [ operand { "," operand } ] ")"
+           | "key_index" "(" operand "," operand ")"
            | "is" "(" operand "," type ")"
            | "tag" "(" tag [ "," operand ] ")"
            | "array" "(" [ operand { "," operand } ] ")"
@@ -411,30 +439,35 @@ value      = operand
            | operation "(" operand { "," operand } ")" [ overflow ]
            | "call" callee "(" [ operand { "," operand } ] ")"
 overflow   = "or" ( "stop" string "at" number ":" number | "wrap" | "saturate" | "none" | "round" )
-place      = name { "." identifier | "[" ( index | "byte:" index | tag ) "]" | shared }
+place      = name { "." field_name | "[" ( index | "byte:" index | tag ) "]" | shared
+                  | "[as:array]" | "[as:set]" | "[as:map]" }
 index      = integer | [ "@" ] name
-shared     = "[" tag "|" tag { "|" tag } "]." identifier
+shared     = "[" tag "|" tag { "|" tag } "]." field_name
 operand    = [ "@" ] place | integer [ "n" ] | float | "true" | "false" | "none" | string
 float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infinity" | "-Infinity"
 exponent   = "e" [ "+" | "-" ] number
 type       = alternative { "|" alternative }
-alternative = ( named_type | enumeration | flags | array_type | record_type | tuple_type | tagged ) { "?" }
+alternative = ( named_type | enumeration | flags | array_type | table_type | function_type | record_type | tuple_type | tagged ) { "?" }
 tagged     = tag [ "(" [ "=" ] type ")" ]
-tag        = "." identifier | identifier "." identifier { "." identifier }
+tag        = "." identifier | [ "%" number "." ] identifier "." identifier { "." identifier }
 enumeration = "Enum" "{" [ identifier { "," identifier } | pinned { "," pinned } ] "}"
 pinned     = identifier "=" integer
 flags      = "Fields" "{" [ flag_path { "," flag_path } ] "}"
 flag_path  = identifier { "." identifier }
 array_type = "Array" "<" type ">"
+table_type = "Set" "<" type ">" | "Map" "<" type "," type ">"
+function_type = "Function" "<" "(" [ type { "," type } ] ")" ":" type [ "throws" type ] ">"
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
-field      = identifier ":" type
+field      = field_name ":" type
+field_name = [ "#" ] identifier
 named_type = "Float32" | "Float64" | "BigInt" | "Percentage" | "Boolean" | "String" | "Bytes"
            | "None" | "Void" | "Never" | ( "Integer" | "WideInteger" ) "<" integer "," integer ">" | range name
 name       = identifier [ "." number ] | "%" ( identifier | number )
 function_name = identifier | "%" ( identifier | number )
 label      = "@" number
-callee     = function_name | "console.log" | "console.error"
+callee     = function_name | "@" name | "console.log" | "console.error"
+           | "table.put" | "table.take"
            | "array.push" | "array.insert" | "array.delete" | "array.take" | "array.pop"
            | "array.reverse" | "array.sort"
 ```
@@ -443,7 +476,7 @@ An `identifier` is ASCII letters, digits and `_`, not starting with a digit. A `
 
 An enumeration either gives every member a value or leaves them all implicit. Implicit values start at zero and count up in declaration order. The printer omits all values exactly when each equals its position, even if the text pinned them. The empty `Enum { }` parses so the validator can report `ValidEnumeration`. A member constant is an integer, as in `local color: Enum { red, green, blue } = 2`.
 
-A tag is one token. A place is one token, its brackets included. In `point.1.x` the local is `point.1` and the field is `x`: a dot followed by digits stays the suffix of a local name. In `pair.1[0]` the local is `pair.1` and the step selects the first item. A tuple type of one item parses, for the validator to refuse it. In an operand, `@` explicitly marks a place read. The printer uses it only for `@NaN` and `@Infinity`, so a function may use both a named float constant and a local of the same name.
+A tag is one token. A place is one token, its brackets included. In `point.1.x` the digits belong to the local `point.1` and the field is `x`. In `pair.1[0]` the local is `pair.1` and the step selects the first item. A tuple type of one item parses, for the validator to refuse it. In an operand, `@` explicitly marks a place read. The printer uses it on operands only for `@NaN` and `@Infinity`, so a function may use both a named float constant and a local of the same name.
 
 A `file` line applies to the functions after it. A comment starts with `--` and ends with the line. A statement whose second word is `=` is an assignment, so a local can be named `local`, `call`, `file` or `entry`. One statement stands on one line, indented with one tab per block. An empty block is `{` then `}` on the next line.
 
@@ -456,6 +489,10 @@ The parser accepts any spacing and any order of the lines the grammar allows, wi
 ### 3.1 Running a function
 
 The statements of a block run in order. A local declared without a value has no value until an assignment gives it one. A local declared in the block of a loop is new at each round.
+
+**[Closures](../conformance/ir/level-2/closures.ir)** bind their operands once using the corresponding parameter types. Calling `@op` retrieves the target and supplies the saved values before the written arguments. A function reference is a closure with an empty capture list. Returns, failures and calls returning `Never` follow the same rules as direct calls.
+
+**[Module values](../conformance/ir/level-2/module-values.ir)** belong to one run of an entry. The entry calls an initializer and exposes the initialized local under that function's identifier. Each `module initial()` reads the local at that moment. Later assignments are visible to later reads. A previously read copy keeps its value. Reading the binding never reruns the initializer.
 
 ### 3.2 Output
 
@@ -544,28 +581,29 @@ The validator checks a program before any engine reads it. It reports every brok
 | Rule | A valid program… |
 | --- | --- |
 | `UniqueFunctionNames` | gives a different name to each function. |
-| `EntryExists` | names an entry and zero or more test entries. Each must exist, take no parameter and return `Void`. Any entry may have an error type. |
+| `EntryExists` | names an existing entry without parameters returning `Void`, `Int53` or `NativeInteger`. Each test names an existing parameterless function returning `Void`. Any entry may fail. |
 | `UniqueLocalNames` | gives a different name to each local of a function. |
 | `NoVoidLocal` | gives no local the type `Void` or `Never`, so no operand has them either. |
 | `ValidNames` | gives each function and each local a name of the [text form](#27-text-form) that is not a reserved word. |
-| `ValidRange` | gives each integer type a minimum that is not above its maximum, and keeps every bound and every integer constant between −2^63 and 2^63 − 1. |
+| `ValidRange` | gives each integer type ordered bounds within −2^63 through 2^63 − 1 for ordinary storage or −2^127 through 2^128 − 1 for wide storage. |
 | `ValidFields` | gives a Fields type up to 128 distinct paths of source identifiers. Every group occupies one consecutive run of bits and no leaf is a group. |
 | `ValidEnumeration` | gives an enumeration at least one member, distinct source identifiers and distinct integer values from 0 through 2^63 − 1. |
 | `ValidUnion` | gives a union at least two alternatives with values, each a single kind in strictly increasing [kind order](#23-types). This rejects nested unions in memory, repeated tags even with different data, repeated kinds (including `T??` and `None?`), `Void` and `Never`. |
-| `ValidTag` | gives a tag at least two nonreserved identifiers joined by dots and gives its data, if present, a valid type with values. |
-| `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct source identifiers, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). The same rules apply inside each field type. |
-| `ValidArray` | gives the array a valid item type with values. |
-| `ValidPath` | Each step selects a field, tuple item, array item, byte or member data. A shared field has the same type in all listed record payloads. An index is a local or a constant. The validator trusts the bound proof. An assignment never ends at member data. |
-| `ReadOnlyParameterFields` | never assigns a field or item or changes an array through a parameter, at any depth. |
+| `ValidTag` | uses a root member such as `.IndexError` or a qualified tag, with an optional generated declaration number on a qualified tag. Any data type must have values. |
+| `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct identifiers with an optional `#` prefix, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). The same rules apply inside each field type. |
+| `ValidArray` | gives an array or table an item type with values. A map entry must be a two-item tuple. Set items and map keys must support equality. |
+| `ValidFunction` | gives each function type valid parameter and error types with values and a valid result type. Each module initializer takes no arguments, returns a value and cannot fail. An entry can expose a binding once at its outer level, before any reachable read. |
+| `ValidPath` | Each step selects a field, tuple item, collection alternative or item, byte or member data. A write through a table preserves its keys. A shared field has the same type in all listed record payloads. An index is a local or a constant. The validator trusts the bound proof. An assignment never ends at member data. |
+| `ReadOnlyParameterFields` | never assigns a field or item or changes an array or table through a parameter, at any depth. |
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local, its fields or items only after its declaration, inside the block that declares it. The `error` of a `do … catch` is declared at the start of its handler. |
-| `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning below a local or changing an array through it reads it. An index local is read on both sides of assignments. The first block may fail before or after any of its statements, so a handler starts from what was assigned when the `do … catch` started, and after the statement a local is assigned when both blocks assign it. |
-| `OperandTypes` | gives `assertion_failed` one or two operands. It gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor `Float32` and `Float64`: a float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices and slice bounds require integers. `slice` and `length` accept a plain array or a string. `unit_at`, `code_unit_at` and `code_point_at` require a plain string and an integer. The validator trusts the bound of the index. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
-| `ResultType` | checks each store by the [rule of types](#23-types). A `slice` stores like a use of its array, byte sequence or string. A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires an array alternative and checks each argument against its item type. A `tag` requires a destination alternative with the given tag and exactly its data operands. A float operation (arithmetic, `negate`, `to_float`, the float functions but the two tests) requires a destination whose number alternative is its float type, never a wider one, because the engines round where the destination says. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values), except that `or none` requires an optional integer destination. |
+| `AssignedBeforeRead` | reads a local only when every path to the read gave it a value. Assigning below a local, exposing it or changing a collection through it reads it. An index local is read on both sides of assignments. The first block may fail before or after any of its statements, so a handler starts from what was assigned when the `do … catch` started, and after the statement a local is assigned when both blocks assign it. |
+| `OperandTypes` | gives `assertion_failed` one or two operands. It gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor do `Float32` and `Float64`. A float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices and slice bounds require integers. `slice` and `length` accept a plain array, byte sequence or string. `length` also accepts a table. `key_index` requires a table and a compatible key. `unit_at`, `code_unit_at` and `code_point_at` require a plain string and an integer. The validator trusts the bound of the index. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, tables, functions, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
+| `ResultType` | checks each store by the [rule of types](#23-types). A `slice` stores like a use of its array, byte sequence or string. A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires a single array or table alternative and checks each argument against its item type. An exposed local must have the exact result type of its initializer. A `tag` requires a destination alternative with the given tag and exactly its data operands. A float operation (arithmetic, `negate`, `to_float`, the float functions but the two tests) requires a destination whose number alternative is its float type, never a wider one, because the engines round where the destination says. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values), except that `or none` requires an optional integer destination. |
 | `OverflowOnArithmeticOnly` | writes `or stop`, `or wrap`, `or saturate`, `or none` or `or round` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never a union. |
-| `KnownCallee` | calls functions that exist. |
-| `CallArguments` | gives each call the number and the types of arguments its callee takes. Both console calls accept every type with values. An array call requires a place with an array alternative, a plain integer for each index and an item that fits as in `array`. A function argument follows the [rule of types](#23-types), including an object with more fields. A constant must be inside its range or belong to its enumeration. |
+| `KnownCallee` | names existing functions for direct calls, closures and module bindings. An indirect call requires a local of plain function type. |
+| `CallArguments` | gives each call the number and the types of arguments its callee takes. A closure supplies a prefix of the target parameters. An indirect call supplies the remaining arguments. Both console calls accept every type with values. An array call requires a place with an array alternative, a plain integer for each index and an item that fits as in `array`. A table call requires a table place and either a compatible item for `put` or an integer index for `take`. A function argument follows the [rule of types](#23-types), including an object with more fields. A constant must be inside its range or belong to its enumeration. |
 | `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void` or `Never`. |
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
@@ -577,14 +615,17 @@ The validator checks a program before any engine reads it. It reports every brok
 
 ## 5. The crate
 
-`fa-ir` depends on no other crate. An engine needs nothing else from the compiler.
+[`fa-ir`](../packages/ir/Cargo.toml) depends on `ethnum` and `num-bigint`. It has no dependency on the parser, checker or lowering.
 
 | Item | Role |
 | --- | --- |
 | `Program` and the types of `program.rs` | The data. A `FunctionId` and a `LocalId` are positions in the table of their program or function, never names. |
 | `Display` for `Program` | The text form. It never fails: an identifier outside its table is written `<function 7>` or `<local 7>`, which does not parse. |
 | `parse(text)` | Reads the text form. It stops at the first error and gives its line and its column. |
+| `validate_for_evaluation(&program)` | Checks a parameterless entry returning a value for compile-time evaluation. |
 | `validate(&program)` | Checks the [rules of validity](#4-validity) and gives every broken rule. It never panics, whatever the program. |
+
+**[Module validation](../packages/ir/src/validation/modules.rs)** starts with an empty set of exposed bindings for each entry. As the entry exposes locals the set grows. The validator follows direct calls and closure targets at their first possible use. Even a closure created before a binding is exposed must be safe to run at creation time.
 
 **The parser resolves the names.** A use above the declaration in the text is accepted by the parser and reported by the validator (`UsedInScope`). A name that no parameter and no `local` statement of the function gives, a callee that no function of the text has and an entry that names no function are errors of the parser.
 
@@ -607,7 +648,6 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 2 | Type parameters on functions. Operations on a value of a parameter type (copy, equality, text) stay abstract until the engine specializes them. Function values and closures with a written list of captures. Module values and their initialization order. |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
 | 6 | The read and the write of an observed place as statements. `watch` and `derived` as closures. |
@@ -696,7 +736,7 @@ Decided by Fable on 2026-12-20.
 Decided by Fable on 2026-12-20.
 
 - **An object supplies every expected field by name.** The [rule of types](#23-types) applies recursively at every store, argument and result. A tuple keeps its length and its positions. A literal still gives `record` exactly one operand per destination field.
-- **The interpreter projects and verifies in one walk.** Equal field lists already have the right positions and verified values, so the record stays shared. Otherwise the interpreter selects the retained values by name in destination order and checks their ranges and presence. A path can keep using positions. The same projection serves as a parameter view while level 1 forbids writes through parameters.
+- **The interpreter projects and verifies in one walk.** Equal field lists already have the right positions and verified values, so the record stays shared. Otherwise the interpreter selects the retained values by name in destination order and checks their ranges and presence. A path can keep using positions. The same projection serves as a parameter view while writes through parameters remain forbidden.
 - **Equality uses the accepting record for each shared record kind.** The interpreter reads the corresponding fields by name without projecting either operand into a store. The direction cannot change from one field to the next.
 - **Printing follows the operand type.** The same narrowed value prints the same fields in the same order in both engines, even when [JavaScript shares a wider object](javascript-output.md#structural-records).
 

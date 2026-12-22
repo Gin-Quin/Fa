@@ -38,6 +38,9 @@ struct Scope<'tree> {
 	/// the same source spans. An alias still resolves to its original site.
 	block: Option<Box<Block>>,
 	names: HashMap<&'tree str, Symbol>,
+	/// Reserve the names of aliases before their targets are known. A
+	/// provisional lookup must not request an unrelated file of the same name.
+	alias_names: HashMap<&'tree str, usize>,
 }
 
 struct Block {
@@ -196,10 +199,19 @@ impl<'tree> Modules<'tree> {
 	}
 
 	fn resolve(&self, name: &str) -> Option<Symbol> {
+		self.resolve_except(name, None)
+	}
+
+	fn resolve_except(&self, name: &str, alias: Option<usize>) -> Option<Symbol> {
 		let mut scope = Some(self.current);
 		while let Some(index) = scope {
 			if let Some(&symbol) = self.scopes[index].names.get(name) {
 				return Some(symbol);
+			}
+			if let Some(&declaration) = self.scopes[index].alias_names.get(name)
+				&& Some(declaration) != alias
+			{
+				return None;
 			}
 			scope = self.scopes[index].parent;
 		}

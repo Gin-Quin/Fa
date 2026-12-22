@@ -27,8 +27,8 @@ enum AliasPass {
 }
 
 impl Modules<'_> {
-	fn path_root(&self, name: &str) -> Option<Symbol> {
-		self.resolve(name)
+	fn path_root(&self, name: &str, alias: Option<usize>) -> Option<Symbol> {
+		self.resolve_except(name, alias)
 			.or_else(|| (name == "std").then_some(Symbol::Standard))
 	}
 
@@ -41,7 +41,7 @@ impl Modules<'_> {
 	}
 
 	pub fn names_namespace(&self, text: &str) -> bool {
-		self.path_root(text)
+		self.path_root(text, None)
 			.is_some_and(|symbol| self.namespace(symbol))
 	}
 
@@ -106,6 +106,7 @@ impl<'tree> Checker<'tree> {
 		&self,
 		body: Option<&Body>,
 		operands: &[usize],
+		alias: Option<usize>,
 	) -> Result<Option<(Symbol, usize)>, Name> {
 		let Some(&first) = operands.first() else {
 			return Ok(None);
@@ -117,7 +118,7 @@ impl<'tree> Checker<'tree> {
 		if body.is_some_and(|b| b.lookup(text).is_some()) {
 			return Ok(None);
 		}
-		let Some(mut symbol) = self.modules.path_root(text) else {
+		let Some(mut symbol) = self.modules.path_root(text, alias) else {
 			return Ok(None);
 		};
 		for (index, &operand) in operands.iter().enumerate().skip(1) {
@@ -150,7 +151,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub(crate) fn later_namespace(&mut self, body: Option<&Body>, operands: &[usize]) -> bool {
-		let Ok(Some((Symbol::Later(feature), len))) = self.path(body, operands) else {
+		let Ok(Some((Symbol::Later(feature), len))) = self.path(body, operands, None) else {
 			return false;
 		};
 		self.refuse_path(feature, operands, len);
@@ -197,7 +198,7 @@ impl<'tree> Checker<'tree> {
 			}
 			return Some(None);
 		}
-		let path = match self.path(body, operands) {
+		let path = match self.path(body, operands, None) {
 			Ok(path) => path,
 			Err(name) => {
 				self.missing_member(name);
@@ -274,7 +275,7 @@ impl<'tree> Checker<'tree> {
 	/// A declaration names a candidate directly. A longer path can
 	/// name a nested type. A folder or invalid path cannot name either.
 	pub fn referenced_path(&self, body: Option<&Body>, operands: &[usize]) -> Option<Option<Name>> {
-		match self.path(body, operands).ok()? {
+		match self.path(body, operands, None).ok()? {
 			Some((Symbol::Declaration(name), len)) if len == operands.len() => Some(Some(name)),
 			Some((Symbol::Folder(_) | Symbol::Standard | Symbol::Later(_), _)) => None,
 			_ => Some(None),
@@ -301,6 +302,14 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn aliases_in(&mut self, mut pending: Vec<(usize, usize)>, body: Option<&Body>) {
+		for &(scope, index) in &pending {
+			if let Some((alias, _)) = syntax::alias(self.tree, index) {
+				for name in self.alias_names(alias) {
+					let text = self.text(name);
+					self.modules.scopes[scope].alias_names.insert(text, index);
+				}
+			}
+		}
 		for pass in [AliasPass::Declarations, AliasPass::Prelude] {
 			while !pending.is_empty() {
 				let before = pending.len();
@@ -336,7 +345,7 @@ impl<'tree> Checker<'tree> {
 			View::Name(_) => &single,
 			_ => return false,
 		};
-		let symbol = match self.path(body, operands) {
+		let symbol = match self.path(body, operands, Some(index)) {
 			Ok(Some((Symbol::Standard | Symbol::Later(_), _)))
 				if pass == AliasPass::Declarations =>
 			{
@@ -388,7 +397,13 @@ impl<'tree> Checker<'tree> {
 		match alias {
 			Alias::Name(name) => self.alias_symbol(name, symbol),
 			Alias::Pattern(pattern) if self.modules.namespace(symbol) => {
-				self.alias_members(pattern, symbol)
+				let mut bindings = Vec::new();
+				if !self.alias_members(pattern, symbol, report, &mut bindings) {
+					return false;
+				}
+				for (name, member) in bindings {
+					self.alias_symbol(name, member);
+				}
 			}
 			_ => return false,
 		}
@@ -396,13 +411,16 @@ impl<'tree> Checker<'tree> {
 		true
 	}
 
-	/// Uses of a refused alias should not give further missing-name errors.
-	fn refused_alias(&mut self, alias: Alias) {
-		let names = match alias {
+	fn alias_names(&self, alias: Alias) -> Vec<Name> {
+		match alias {
 			Alias::Name(name) => vec![name],
 			Alias::Pattern(pattern) => syntax::binding_names(self.tree, pattern),
-		};
-		for name in names {
+		}
+	}
+
+	/// Uses of a refused alias should not give further missing-name errors.
+	fn refused_alias(&mut self, alias: Alias) {
+		for name in self.alias_names(alias) {
 			self.alias_symbol(name, Symbol::Refused);
 		}
 	}
@@ -427,23 +445,42 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	fn alias_members(&mut self, pattern: usize, symbol: Symbol) {
+	/// Resolve a whole pattern before binding any name. A later alias can
+	/// supply a missing member, including one in a nested pattern.
+	fn alias_members(
+		&mut self,
+		pattern: usize,
+		symbol: Symbol,
+		report: bool,
+		bindings: &mut Vec<(Name, Symbol)>,
+	) -> bool {
 		let span = self.span(pattern);
 		let BindingPattern::Object(fields, None) = syntax::binding_pattern(self.tree, pattern)
 		else {
+			if !report {
+				return false;
+			}
 			self.error(
 				codes::TYPE_MISMATCH,
 				"Select namespace members by name",
 				span,
 			);
-			return;
+			return true;
 		};
 		for field in fields {
 			let text = self.text(field.name);
 			let Some(member) = self.modules.member(symbol, text) else {
+				if !report {
+					return false;
+				}
 				self.missing_member(field.name);
 				continue;
 			};
+			if !report
+				&& (matches!(member, Symbol::Later(_) | Symbol::Refused) || field.default.is_some())
+			{
+				return false;
+			}
 			if matches!(member, Symbol::Later(_) | Symbol::Refused) {
 				if let Symbol::Later(feature) = member {
 					self.later(feature, field.name.span());
@@ -460,14 +497,17 @@ impl<'tree> Checker<'tree> {
 					self.span(default),
 				);
 			} else if let Some(nested) = field.nested {
-				self.nested(span, 1, |checker| {
-					checker.alias_members(nested, member);
-					Some(())
-				});
+				if self.nested(span, 1, |checker| {
+					Some(checker.alias_members(nested, member, report, bindings))
+				}) == Some(false)
+				{
+					return false;
+				}
 			} else {
-				self.alias_symbol(field.alias.unwrap_or(field.name), member);
+				bindings.push((field.alias.unwrap_or(field.name), member));
 			}
 		}
+		true
 	}
 
 	/// Types, predicates and aliases in a block have lexical scope and do not allocate runtime locals.
@@ -530,8 +570,7 @@ impl<'tree> Checker<'tree> {
 				vec![name]
 			} else if self.is_alias(index) {
 				match syntax::alias(self.tree, index) {
-					Some((Alias::Name(name), _)) => vec![name],
-					Some((Alias::Pattern(pattern), _)) => syntax::binding_names(self.tree, pattern),
+					Some((alias, _)) => self.alias_names(alias),
 					None => continue,
 				}
 			} else {

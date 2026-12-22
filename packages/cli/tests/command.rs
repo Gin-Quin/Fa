@@ -997,6 +997,38 @@ fn a_script_does_not_import_another_script_shadowed_by_a_local() {
 }
 
 #[test]
+fn an_alias_hides_a_sibling_while_its_target_is_loading() {
+	let directory = folder(
+		"alias-neighbors",
+		&[
+			(
+				"main.fa",
+				r#"use display = show
+use { show, Row } = tools
+use label = tools.label
+let row: Row = { value = label }
+console.log(display(row), other)
+"#,
+			),
+			(
+				"tools/show.fa",
+				"export function = (row: Row) => row.value\n",
+			),
+			("tools/Row.fa", "export type = { value: String }\n"),
+			("tools/label.fa", "export = \"ready\"\n"),
+			("show.fa", "let broken =\n"),
+			("Row.fa", "let broken =\n"),
+			("label.fa", "let broken =\n"),
+			("other.fa", "export = 3\n"),
+		],
+	);
+	assert_eq!(
+		fa(&directory, &["run", "main.fa"]),
+		outcome(0, "ready 3\n", "")
+	);
+}
+
+#[test]
 fn standalone_names_include_groups_and_ignore_unrelated_files() {
 	let folder = folder(
 		"standalone-groups",

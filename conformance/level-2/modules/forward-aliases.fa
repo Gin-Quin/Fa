@@ -1,0 +1,15 @@
+use { show, name, nested { count } } = example
+namespace example = {
+	use show = hidden.show
+	use name = hidden.label
+	namespace nested = {
+		use count = hidden.total
+	}
+}
+namespace hidden = {
+	function show = (text: String) => text.trim()
+	let label = " value "
+	let total = 3
+}
+console.log(show(name), count)
+-- prints: value 3

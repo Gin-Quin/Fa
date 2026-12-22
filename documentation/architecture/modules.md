@@ -10,7 +10,7 @@ Fa organizes code by the file system rather than by import statements. This page
 4. **Grouping without namespacing**: a folder written `(myFolderName)` groups files without creating a namespace.
 
 :::note
-Level 2 supports neighboring modules, package roots and [workspace dependencies](/architecture/dependencies#sibling-packages). Standalone programs and scripts follow references from one file to the next. If a local function named `read` hides a neighboring `read.fa`, calling that function leaves the neighboring program out of the compilation. Accessing `tools.format` selects that module in the `tools` folder. Other files in that folder can remain independent programs. `use` can alias a namespace or its members. References to places inside a value, asynchronous entries, compile-time code and reactive declarations are planned for later levels.
+Level 2 supports neighboring modules, package roots and [workspace dependencies](/architecture/dependencies#sibling-packages). `use` can alias a namespace or its members. References to places inside a value, asynchronous entries, compile-time code and reactive declarations are planned for later levels.
 :::
 
 ## Importing code
@@ -113,7 +113,9 @@ library/
       └── summary.fa      <-- `format` is `reports/format.fa`, a sibling
 ```
 
-Shadowing a name of a later level is allowed: a sibling `format.fa` shadows a root `format.fa`, and a local declaration shadows both. Shadowing a name of the prelude is a warning.
+A sibling `format.fa` shadows a root `format.fa`, and a local declaration shadows both. Shadowing a name of the prelude produces a warning.
+
+Standalone programs and scripts follow references from one file to the next. If a local function or alias named `read` hides a neighboring `read.fa`, calling `read` leaves the neighboring program out of the compilation. Selecting `tools.format` in the `tools` folder lets other files in that folder remain independent programs.
 
 Two entries with the same name at the same level are a compile error, wherever the name is used:
 

@@ -273,9 +273,9 @@ impl<'tree> Checker<'tree> {
 		value: usize,
 		annotation: Option<usize>,
 	) -> Option<()> {
-		let argument = self.read_argument(name, value)?;
+		let mut argument = self.read_argument(name, value)?;
 		if let Some(bound) = annotation {
-			self.check_bound(name, &argument, bound, name.span())?;
+			self.check_bound(name, &mut argument, bound, name.span())?;
 		}
 		self.generics.active.0.push((name, argument));
 		Some(())

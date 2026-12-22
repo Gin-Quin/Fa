@@ -466,6 +466,13 @@ impl<'tree> Checker<'tree> {
 	/// nesting, and it stays small only that way.
 	fn expression(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
 		let span = self.span(index);
+		if syntax::lambda(self.tree, index) {
+			let expected = match self.wanted(wants, Kind::Function) {
+				Wants::Type(Type::Function(id)) => Some(self.types.function(id).clone()),
+				_ => None,
+			};
+			return self.lambda(body, index, expected.as_ref());
+		}
 		match syntax::view(self.tree, index) {
 			View::Template(parts) => self.template(body, parts, span),
 			View::Name(name) => self.name(body, name, span),

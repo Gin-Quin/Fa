@@ -779,6 +779,14 @@ fn declaration<'tree>(
 	};
 	let value_index = value;
 	let value = match value {
+		Some(value) if syntax::lambda(checker.tree, value) => {
+			checker.error(
+				codes::LAMBDA_DECLARATION,
+				format!("Declare this function with `function {text} = …`"),
+				name.span(),
+			);
+			None
+		}
 		Some(value) => checker.tail(body, value, wants),
 		None => {
 			let span = name.span();
@@ -1246,6 +1254,14 @@ fn assigned_place<'tree>(
 		return None;
 	};
 	let state = body.local(local)?;
+	if state.capture_from.is_some() {
+		checker.error(
+			codes::CAPTURE_WRITE,
+			format!("The captured value `{name}` is immutable"),
+			span,
+		);
+		return None;
+	}
 	let value_type = state.value_type?;
 	let indexed = matches!(syntax::view(checker.tree, target), View::Index { .. });
 	if indexed && checker.types.accepts(Type::String, value_type) {

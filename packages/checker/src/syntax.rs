@@ -334,6 +334,10 @@ pub fn test_group(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, &[usize
 	Some((*name, items))
 }
 
+pub fn lambda(tree: &TypedSyntaxTree, index: usize) -> bool {
+	matches!(node(tree, ungrouped(tree, index)), Node::ArrowFunction { signature, .. } if !signature.is_type)
+}
+
 /// The expression inside any number of parentheses.
 pub fn ungrouped(tree: &TypedSyntaxTree, mut index: usize) -> usize {
 	while let Node::Group { expression } = node(tree, index) {

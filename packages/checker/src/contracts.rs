@@ -89,7 +89,11 @@ impl<'tree> Checker<'tree> {
 		returned: Option<Side>,
 		span: SourceSpan,
 	) {
-		let Some((name, parameters, guarantees)) = self.guarantees() else {
+		let visible = match body.lambda.as_deref() {
+			Some((count, contract)) => Some(("lambda", *count, contract.guarantees.as_slice())),
+			None => self.guarantees(),
+		};
+		let Some((name, parameters, guarantees)) = visible else {
 			return;
 		};
 		let sides: Vec<Side> = (0..parameters)

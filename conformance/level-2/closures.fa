@@ -1,0 +1,34 @@
+function makeAdd = (amount: Integer) => (n: Integer) => amount + n
+function twice = (action: (Integer) => Integer, n: Integer) => action(action(n))
+function closure = (initial: Integer): (() => Integer) => {
+	mutable count = initial
+	mutable list: Array<() => Integer> = []
+	list.push(() => count)
+	count += 1
+	list[0]
+}
+function nested = (x: Integer) => (y: Integer) => (z: Integer) => x + y + z
+function two = (f: (Integer, String) => Integer) => f(7, "extra")
+console.log(makeAdd(2)(3), twice((item) => item * 3, 5))
+-- prints: 5 45
+console.log(nested(1)(2)(4), two((x) => x + 1), closure(8)())
+-- prints: 7 8 8
+
+type Step = (n: Integer) => Integer where n >= 0 ensures result >= n
+function withContract = (step: Step, value: Integer): Integer where value >= 0 ensures result >= value => step(value)
+console.log(withContract((item) => item, 9))
+-- prints: 9
+
+function makeList = (): Array<() => Integer> => {
+	mutable callbacks: Array<() => Integer> = []
+	for n in 1..4 {
+		callbacks.push(() => n)
+	}
+	callbacks
+}
+for callback in makeList() {
+	console.log(callback())
+}
+-- prints: 1
+-- prints: 2
+-- prints: 3

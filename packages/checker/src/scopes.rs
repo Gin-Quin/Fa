@@ -40,6 +40,7 @@ pub struct LocalState<'tree> {
 	/// A value of the outermost scope of the top level is a module value, which is never
 	/// reported as unused.
 	pub is_module_value: bool,
+	pub capture_from: Option<LocalId>,
 }
 
 /// What a `return` of the body expects.
@@ -162,6 +163,8 @@ pub struct Body<'tree> {
 	pub errors: Type,
 	/// What covers a failure at the point reached.
 	pub cover: Option<Cover>,
+	/// A nested body proves its own guarantees, including those from an expected type.
+	pub lambda: Option<Box<(usize, crate::contracts::Contract)>>,
 }
 
 /// What covers a failing call or a `throw`.
@@ -197,6 +200,7 @@ impl<'tree> Body<'tree> {
 			declared_errors: None,
 			errors: Type::Never,
 			cover: None,
+			lambda: None,
 		}
 	}
 
@@ -216,6 +220,11 @@ impl<'tree> Body<'tree> {
 			local.is_read = true;
 		}
 		result
+	}
+
+	/// The outer names are behind the parameters, including for shadowing.
+	pub fn enclose(&mut self) {
+		self.scopes.rotate_right(1);
 	}
 
 	pub fn open_scope(&mut self) {
@@ -256,6 +265,7 @@ impl<'tree> Body<'tree> {
 			is_read: false,
 			item_of: None,
 			discriminant: None,
+			capture_from: None,
 			is_module_value: self.return_rule == ReturnRule::TopLevel && self.is_outermost_scope(),
 		});
 		if let Some(scope) = self.scopes.last_mut() {
@@ -364,7 +374,10 @@ impl<'tree> Body<'tree> {
 	/// The locals never read, that their name does not mark as unused on purpose.
 	pub fn unused(&self) -> impl Iterator<Item = &LocalState<'tree>> {
 		self.locals.iter().filter(|local| {
-			!local.is_read && !local.is_module_value && !local.name.starts_with('_')
+			!local.is_read
+				&& local.capture_from.is_none()
+				&& !local.is_module_value
+				&& !local.name.starts_with('_')
 		})
 	}
 }

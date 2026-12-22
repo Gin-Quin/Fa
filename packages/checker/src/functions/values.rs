@@ -335,6 +335,10 @@ impl<'tree> Checker<'tree> {
 		body: crate::checked::Body,
 	) -> FunctionId {
 		let id = FunctionId((self.functions.len() + self.defaults.len()) as u32);
+		// The body of a loop rehearsal is discarded together with its closures.
+		if self.loops.rehearsing.is_some() {
+			return id;
+		}
 		self.defaults.push(Function {
 			name: format!("%{prefix}{}", self.defaults.len()),
 			span,

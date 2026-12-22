@@ -1,2 +1,2 @@
-let f = (x: Integer): Integer ensures result >= x => x -- error: E-LEVEL-1
+let f = (x: Integer): Integer ensures result >= x => x -- error: FN001
 function apply = (g: ((x: Integer) => Integer ensures result >= x)) => g(1)

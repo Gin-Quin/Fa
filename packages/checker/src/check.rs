@@ -779,11 +779,14 @@ pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<Chec
 			     value_type,
 			     kind,
 			     item_of,
+			     capture_from,
+			     is_read,
 			     ..
 			 }| {
 				Some(Local {
 					name: name.to_string(),
 					is_binding: kind == LocalKind::Binding,
+					is_capture: capture_from.is_some() && is_read,
 					item_of,
 					value_type: value_type?,
 				})

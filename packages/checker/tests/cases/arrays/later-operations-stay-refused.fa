@@ -4,7 +4,7 @@ console.log(scores.get(1))
 console.log(scores[1..2])
 scores.push(3)
 scores.map( -- error: E-LEVEL-1
-	(item) => item -- error: E-LEVEL-1
+	(item) => item -- error: FN061
 )
 let [first, second] = scores
 let unique: Set<Integer> = [1, 2]

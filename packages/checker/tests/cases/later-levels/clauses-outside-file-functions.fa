@@ -1,2 +1,2 @@
-let f = (x: Integer) where x > 0 => x -- error: E-LEVEL-1
+let f = (x: Integer) where x > 0 => x -- error: FN001
 function apply = (g: ((x: Integer) => Integer where x > 0)) => g(1)

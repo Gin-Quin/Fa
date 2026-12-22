@@ -15,6 +15,7 @@ use crate::syntax::{self, Parameter, View, later};
 use crate::values::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
 
 mod arguments;
+mod lambdas;
 mod values;
 
 use arguments::DefaultArgument;
@@ -463,40 +464,7 @@ impl<'tree> Checker<'tree> {
 		} else {
 			statements::function_body(self, &mut body, body_index, wants)
 		};
-		// an end without a value returns too
-		if !matches!(wants, Wants::Result(_)) {
-			self.prove_guarantees(&body, None, self.end_of(body_index));
-		}
-		let never_returns = block
-			.as_ref()
-			.is_some_and(|block| !block.effects.completes && body.bare_return.is_none());
-		let result = match (&block, result) {
-			(_, ResultState::Unread(_) | ResultState::Failed) | (None, _) => None,
-			(Some(_), ResultState::Known(Type::Never) | ResultState::Pending) if never_returns => {
-				Some(Type::Never)
-			}
-			(Some(_), ResultState::Known(Type::Never)) => {
-				self.error(
-					codes::NEVER_COMPLETES,
-					"The end of this function can be reached, but its type is `Never`: a function of type `Never` always stops the program or loops forever",
-					self.end_of(body_index),
-				);
-				None
-			}
-			(Some(block), ResultState::Known(expected)) => {
-				let is_missing = expected != Type::Void
-					&& block.effects.completes
-					&& block.value_type == Type::Void;
-				if is_missing {
-					self.missing_result(expected, body_index);
-				}
-				(!is_missing).then_some(expected)
-			}
-			(Some(block), ResultState::Pending) => self
-				.inferred(&body, block.value_type)
-				.and_then(|result| self.inferred_type(result, self.span(body_index)))
-				.and_then(|result| self.success_type(result, self.span(body_index))),
-		};
+		let result = self.body_result(&body, body_index, result, wants, block.as_ref());
 		if result.is_some() {
 			self.report_unused(&body);
 		}
@@ -522,6 +490,50 @@ impl<'tree> Checker<'tree> {
 			if entry.errors == ResultState::Pending {
 				entry.errors = errors.map_or(ResultState::Failed, ResultState::Known);
 			}
+		}
+	}
+
+	fn body_result(
+		&mut self,
+		body: &Body<'tree>,
+		body_index: usize,
+		result: ResultState,
+		wants: Wants,
+		block: Option<&BlockValue>,
+	) -> Option<Type> {
+		// an end without a value returns too
+		if !matches!(wants, Wants::Result(_)) {
+			self.prove_guarantees(body, None, self.end_of(body_index));
+		}
+		let never_returns = block
+			.as_ref()
+			.is_some_and(|block| !block.effects.completes && body.bare_return.is_none());
+		match (block, result) {
+			(_, ResultState::Unread(_) | ResultState::Failed) | (None, _) => None,
+			(Some(_), ResultState::Known(Type::Never) | ResultState::Pending) if never_returns => {
+				Some(Type::Never)
+			}
+			(Some(_), ResultState::Known(Type::Never)) => {
+				self.error(
+					codes::NEVER_COMPLETES,
+					"The end of this function can be reached, but its type is `Never`: a function of type `Never` always stops the program or loops forever",
+					self.end_of(body_index),
+				);
+				None
+			}
+			(Some(block), ResultState::Known(expected)) => {
+				let is_missing = expected != Type::Void
+					&& block.effects.completes
+					&& block.value_type == Type::Void;
+				if is_missing {
+					self.missing_result(expected, body_index);
+				}
+				(!is_missing).then_some(expected)
+			}
+			(Some(block), ResultState::Pending) => self
+				.inferred(body, block.value_type)
+				.and_then(|result| self.inferred_type(result, self.span(body_index)))
+				.and_then(|result| self.success_type(result, self.span(body_index))),
 		}
 	}
 

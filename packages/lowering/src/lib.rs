@@ -114,9 +114,15 @@ impl Context<'_> {
 			},
 			block: Block::default(),
 		};
+		for (index, local) in body.locals.iter().enumerate() {
+			if local.is_capture {
+				builder.parameter(checked::LocalId(index as u32));
+			}
+		}
 		for index in 0..parameter_count {
 			builder.parameter(checked::LocalId(index as u32));
 		}
+		let parameter_count = builder.locals.len();
 		builder.statements(&body.block, None);
 		Function {
 			name: name.to_owned(),

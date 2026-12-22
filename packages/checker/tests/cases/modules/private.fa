@@ -1,0 +1,11 @@
+namespace math = {
+	let #base = 4
+	function #add = (n: Integer) => #base + n
+	namespace inner = {
+		let #value = 8
+	}
+	function invalid = () => inner.#value -- error: MOD009
+}
+console.log(math.#base) -- error: MOD009
+let n = math.#add(3) -- error: MOD009
+use { #base as base } = math -- error: MOD009

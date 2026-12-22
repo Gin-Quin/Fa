@@ -1,0 +1,14 @@
+namespace math = {
+	let #base = 4
+	function #add = (n: Integer) => #base + n
+	function #identity = <T>(value: T): T => value
+	function plus = (n: Integer) => math.#add(#identity(n))
+	namespace inner = {
+		function double = (): Integer => {
+			use { #add as add } = math
+			add(math.#base)
+		}
+	}
+}
+console.log(math.plus(3), math.inner.double())
+-- prints: 7 8

@@ -30,11 +30,25 @@ impl Modules<'_> {
 			.is_some_and(|symbol| self.namespace(symbol))
 	}
 
+	fn inside(&self, namespace: usize) -> bool {
+		let mut scope = Some(self.current);
+		while let Some(index) = scope {
+			if index == namespace {
+				return true;
+			}
+			scope = self.scopes[index].parent;
+		}
+		false
+	}
+
 	fn member(&self, symbol: Symbol, name: &str) -> Option<Symbol> {
 		match symbol {
 			Symbol::Folder(folder) => self.entry_symbol(self.codebase?.member(folder, name)?),
 			Symbol::Declaration(namespace) => {
 				let scope = *self.namespaces.get(&namespace)?;
+				if name.starts_with('#') && !self.inside(scope) {
+					return None;
+				}
 				self.scopes[scope].names.get(name).copied()
 			}
 		}
@@ -82,9 +96,6 @@ impl<'tree> Checker<'tree> {
 				return Ok(None);
 			};
 			let text = self.text(name);
-			if text.starts_with('#') {
-				return Err(name);
-			}
 			symbol = self.modules.member(symbol, text).ok_or(name)?;
 		}
 		Ok(Some((symbol, operands.len())))
@@ -336,10 +347,6 @@ impl<'tree> Checker<'tree> {
 		};
 		for field in fields {
 			let text = self.text(field.name);
-			if text.starts_with('#') {
-				self.missing_member(field.name);
-				continue;
-			}
 			let Some(member) = self.modules.member(symbol, text) else {
 				self.missing_member(field.name);
 				continue;

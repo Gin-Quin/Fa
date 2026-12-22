@@ -943,6 +943,60 @@ fn a_runtime_stop_names_the_file_that_contains_the_operation() {
 }
 
 #[test]
+fn standalone_names_respect_functions_parameters_and_local_values() {
+	let directory = folder(
+		"standalone-local-names",
+		&[
+			(
+				"main.fa",
+				r#"function explicit = (...values: Integer): Integer => values.sum()
+let callbacks = [explicit(1, 2)]
+function read = (values: Array<Integer>) => values.length
+console.log(callbacks, read(callbacks), tools.message)
+"#,
+			),
+			("callbacks.fa", "let broken =\n"),
+			("explicit.fa", "console.log(99)\n"),
+			("read.fa", "console.log(false)\n"),
+			("values.fa", "console.log(1)\n"),
+			("tools/message.fa", "export = hello\n"),
+			("tools/other.fa", "let invalid =\n"),
+			("(greetings)/hello.fa", "export = \"Hello\"\n"),
+		],
+	);
+	for args in [
+		&["run", "main.fa"][..],
+		&["compiler", "interpret", "main.fa"],
+	] {
+		assert_eq!(fa(&directory, args), outcome(0, "[3] 1 Hello\n", ""));
+	}
+}
+
+#[test]
+fn a_script_does_not_import_another_script_shadowed_by_a_local() {
+	let directory = folder(
+		"script-local-names",
+		&[
+			("package.fa", "export = { name = \"tool\" }\n"),
+			(
+				"scripts/main.fa",
+				"function display = (label: String) => console.log(label, tools.id)\ndisplay(\"item\")\n",
+			),
+			("scripts/display.fa", "console.log(\"own entry\")\n"),
+			("scripts/label.fa", "console.log(2)\n"),
+			("scripts/tools/id.fa", "export = answer\n"),
+			("scripts/tools/other.fa", "console.log(true)\n"),
+			("scripts/answer.fa", "export = 42\n"),
+		],
+	);
+	assert_eq!(
+		fa(&directory, &["run", "scripts/main.fa"]),
+		outcome(0, "item 42\n", "")
+	);
+	assert_eq!(fa(&directory, &["check"]), outcome(0, "", ""));
+}
+
+#[test]
 fn standalone_names_include_groups_and_ignore_unrelated_files() {
 	let folder = folder(
 		"standalone-groups",

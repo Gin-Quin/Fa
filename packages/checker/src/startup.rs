@@ -103,8 +103,7 @@ impl<'tree> Checker<'tree> {
 				continue;
 			}
 			for reference in syntax::identifiers(self.tree, index) {
-				if let Some(name) = self.modules.lookup(self.text(reference))
-					&& self.modules.owns(name)
+				if let Some(name) = self.modules.own_declaration(self.text(reference))
 					&& reference.end <= name.start
 					&& let Some(value) = self.globals.values.get_mut(&name)
 				{

@@ -182,13 +182,14 @@ impl<'tree> Checker<'tree> {
 			return Some(None);
 		};
 		let text = self.text(name);
-		if self.modules.refused(text) && !body.is_some_and(|body| body.lookup(text).is_some()) {
+		if body.is_some_and(|body| body.lookup(text).is_some()) {
+			return Some(None);
+		}
+		if self.modules.refused(text) {
 			return None;
 		}
 		if !self.modules.names_namespace(text) {
-			if !body.is_some_and(|body| body.lookup(text).is_some())
-				&& let Some(owner) = self.declared_type(text)
-			{
+			if let Some(owner) = self.declared_type(text) {
 				let (ty, len) = self.nested_path(owner, operands, 1, text == "Self");
 				if len > 1 {
 					return Some(Some((Reference::Type(ty), len)));

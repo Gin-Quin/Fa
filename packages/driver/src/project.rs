@@ -1,24 +1,25 @@
 //! Collect the sources visible from a program. The codebase owns folder
 //! lookup, the parser owns locations and the checker owns name resolution.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use fa_codebase_parser::{Codebase, FileKind, Layout, SourceFile};
+use fa_codebase_parser::{Codebase, FileKind, Layout, Root, SourceFile};
 
 use crate::{Compilation, InternalError, Target, finish};
 
 pub struct Project {
 	codebase: Codebase,
 	entry: usize,
-	sources: Vec<(String, String)>,
-	libraries: Vec<PathBuf>,
+	paths: Vec<PathBuf>,
+	sources: BTreeMap<usize, String>,
 }
 
 impl Project {
-	/// Load a standalone entry and the modules that it can mention.
+	/// Index the possible neighbors and load the standalone entry.
 	pub fn standalone(path: &Path) -> io::Result<Self> {
 		let (codebase, entry) = Codebase::scan_standalone_with(path, mentioned_names)?;
 		let directory = path.parent().unwrap_or(Path::new(""));
@@ -34,24 +35,24 @@ impl Project {
 		entry: usize,
 		resolve: impl Fn(&SourceFile) -> PathBuf,
 	) -> io::Result<Self> {
-		let mut sources = Vec::new();
-		let mut libraries = Vec::new();
-		for file in &codebase.files {
+		let mut paths = Vec::new();
+		let mut sources = BTreeMap::new();
+		for (index, file) in codebase.files.iter().enumerate() {
 			let path = resolve(file);
-			if file.package != 0 {
-				libraries.push(path);
-				continue;
+			// A standalone neighbor or another script can be an unrelated
+			// program. Only a resolved name can bring it into this entry.
+			if index == entry
+				|| (file.package == 0 && !matches!(file.root, Root::Standalone | Root::Scripts))
+			{
+				sources.insert(index, fs::read_to_string(&path)?);
 			}
-			sources.push((
-				path.to_string_lossy().into_owned(),
-				fs::read_to_string(path)?,
-			));
+			paths.push(path);
 		}
 		Ok(Self {
 			codebase,
 			entry,
+			paths,
 			sources,
-			libraries,
 		})
 	}
 
@@ -60,36 +61,47 @@ impl Project {
 		target: Target,
 		overflow_checks: bool,
 	) -> Result<Compilation, InternalError> {
-		let (file, source) = &self.sources[self.entry];
-		if self.codebase.layout == Layout::Standalone && self.sources.len() == 1 {
-			return crate::compile_with_overflow_checks(source, file, target, overflow_checks);
+		let paths: Vec<_> = self
+			.paths
+			.iter()
+			.map(|path| path.to_string_lossy())
+			.collect();
+		let file = paths[self.entry].as_ref();
+		if self.codebase.layout == Layout::Standalone && self.paths.len() == 1 {
+			return crate::compile_with_overflow_checks(
+				&self.sources[&self.entry],
+				file,
+				target,
+				overflow_checks,
+			);
 		}
 		let evaluating = matches!(
 			self.codebase.files[self.entry].kind,
 			FileKind::Configuration(_)
 		);
-		// Primary sources precede library files in codebase order. Each retry
-		// adds at least one previously unread dependency at its stable index.
-		let mut libraries = BTreeMap::<usize, (String, String)>::new();
+		let mut sources: BTreeMap<_, _> = self
+			.sources
+			.iter()
+			.map(|(&index, text)| (index, Cow::Borrowed(text.as_str())))
+			.collect();
+		// Codebase indices stay fixed. A newly requested module can precede
+		// the entry, so map the entry back to its source position each time.
 		loop {
-			let inputs: Vec<_> = self
-				.sources
+			let inputs: Vec<_> = sources
 				.iter()
-				.chain(libraries.values())
-				.map(|(name, text)| (name.as_str(), text.as_str()))
+				.map(|(&index, text)| (paths[index].as_ref(), text.as_ref()))
 				.collect();
 			let files = fa_parser::parse_files(&inputs);
 			if files.tree.has_errors() {
 				return finish(files.tree, None, file, overflow_checks, evaluating);
 			}
-			let loaded: Vec<_> = (0..self.sources.len())
-				.chain(libraries.keys().copied())
-				.collect();
+			let loaded: Vec<_> = sources.keys().copied().collect();
+			let entry = loaded.binary_search(&self.entry).expect("entry is loaded");
 			let requested = match fa_checker::check_loaded_modules(
 				&files,
 				&self.codebase,
 				&loaded,
-				self.entry,
+				entry,
 				target,
 			) {
 				Ok(checked) => {
@@ -98,12 +110,12 @@ impl Project {
 				Err(indices) => indices,
 			};
 			for index in requested {
-				let path = &self.libraries[index - self.sources.len()];
+				let path = &self.paths[index];
 				let text = match fs::read_to_string(path) {
 					Ok(text) => text,
 					Err(error) => return Ok(unreadable(path, error)),
 				};
-				libraries.insert(index, (path.display().to_string(), text));
+				sources.insert(index, Cow::Owned(text));
 			}
 		}
 	}
@@ -113,7 +125,7 @@ fn unreadable(path: &Path, error: io::Error) -> Compilation {
 	Compilation {
 		file: path.display().to_string(),
 		diagnostics: vec![fa_parser::Diagnostic::error(
-			format!("cannot read dependency source: {error}"),
+			format!("cannot read module source: {error}"),
 			fa_parser::SourceSpan::new(0, 0),
 		)],
 		program: None,

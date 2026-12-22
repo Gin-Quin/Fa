@@ -165,6 +165,15 @@ impl<'tree> Modules<'tree> {
 		self.current
 	}
 
+	/// Inspect forward references within this scope without requesting a file
+	/// for every identifier in a statement.
+	pub fn own_declaration(&self, text: &str) -> Option<Name> {
+		match self.scopes[self.current].names.get(text)? {
+			Symbol::Declaration(name) if self.owns(*name) => Some(*name),
+			_ => None,
+		}
+	}
+
 	pub fn owns(&self, name: Name) -> bool {
 		self.owners.get(&name) == Some(&self.current)
 	}

@@ -68,7 +68,7 @@ pub fn bun() -> Option<PathBuf>;
 
 ### Project compilation
 
-`compile` and `compile_with_overflow_checks` take a single source string. The CLI uses [Project](../packages/driver/src/project.rs). A standalone entry selects neighboring modules transitively by names mentioned in its syntax. A package entry includes the modules of its source root and `library/`. Scripts select other scripts by name. A test file enters the compilation only when selected as the entry. Files outside package source roots use standalone discovery.
+`compile` and `compile_with_overflow_checks` take a single source string. The CLI uses [Project](../packages/driver/src/project.rs). For a standalone entry the scanner collects possible neighbors from identifiers in its source and their transitive references. Scripts share a table of names under `scripts/`. In both cases the checker requests a source only when lookup reaches its module. A parameter, a local declaration or a field access can share a name with an unrelated program. A package entry includes the modules of its source root and `library/`. A test file enters the compilation only when selected as the entry. Files outside package source roots use standalone discovery.
 
 The codebase parser supplies folder tables, including the contents of parenthesized folders. The parser combines the loaded files into one tree with a source map. The checker resolves names, orders initializers for each entry and supplies a single checked program to lowering. JavaScript generation emits one module per program.
 
@@ -80,7 +80,7 @@ The [interpreter](../packages/interpreter/src/evaluation.rs) exposes the fields 
 
 [Local dependencies](../packages/driver/src/dependencies.rs) use relative paths to packages under the same workspace's `packages/` directory. Each path starts beside the manifest that declares it. Local keys override shared keys. Each package has its own aliases and the driver indexes a library once per canonical directory, even when several paths reach it. It rejects root name collisions, invalid sibling paths and libraries without Bun support.
 
-The driver scans dependency libraries for names first. When the checker requests an unread dependency module, the driver loads the requested files at their stable codebase indices and retries parsing and checking. A successful pass includes the diagnostics of the loaded files. The dependency's application, scripts and tests stay outside the consumer's compilation.
+The driver also scans dependency libraries for names first. When the checker requests a module, the driver adds it at its stable codebase index and retries parsing and checking. A new file can sort before the entry. Each pass finds the entry among the loaded paths in codebase order. A successful pass includes the diagnostics of the loaded files. The dependency's application, scripts and tests stay outside the consumer's compilation.
 
 ### Diagnostics
 

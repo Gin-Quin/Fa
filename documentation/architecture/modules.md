@@ -10,7 +10,7 @@ Fa organizes code by the file system rather than by import statements. This page
 4. **Grouping without namespacing**: a folder written `(myFolderName)` groups files without creating a namespace.
 
 :::note
-Level 2 supports neighboring modules, package roots and [workspace dependencies](/architecture/dependencies#sibling-packages). Standalone programs load neighboring files and folders by the names their source files mention, following those references transitively. `use` can alias a namespace or its members. References to places inside a value, asynchronous entries, compile-time code and reactive declarations are planned for later levels.
+Level 2 supports neighboring modules, package roots and [workspace dependencies](/architecture/dependencies#sibling-packages). Standalone programs and scripts follow references from one file to the next. If a local function named `read` hides a neighboring `read.fa`, calling that function leaves the neighboring program out of the compilation. Accessing `tools.format` selects that module in the `tools` folder. Other files in that folder can remain independent programs. `use` can alias a namespace or its members. References to places inside a value, asynchronous entries, compile-time code and reactive declarations are planned for later levels.
 :::
 
 ## Importing code

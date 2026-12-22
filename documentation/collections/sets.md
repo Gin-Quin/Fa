@@ -2,38 +2,44 @@
 
 A set stores unordered, unique values. Sets can be mutable or immutable.
 
-Uniqueness is decided by [equality](/operations/logical#equality) of the values: `==` compares objects and collections deeply, by their content.
+Use a set for tags, IDs, points and other values that you compare by content. For objects you need to reference and modify, see [pools](/collections/pools).
 
-A set is meant for **primitives and small values** compared by content, like tags, ids or points. Every object in Fa is a value, so adding one to a set compares its content with the content of the values already there, not an address as in JavaScript. To store objects that you reference and modify, use a [`Pool`](/collections/pools).
-
-Like every collection, a set is created from a list literal, typed by the context, or with `Set.from` when there is no context (see [creating collections](/collections/arrays#creating-collections)).
+A list literal takes its set type from context. Use `Set.from` to infer the type from the elements. See [creating collections](/collections/arrays#creating-collections).
 
 ```fa
-let setOfIntegers: Set<Integer> = [1, 2, 2, 3]
-
-console.log(setOfIntegers.size) -- 3, because 2 is only stored once
-
-let distinct = Set.from([1, 2, 2, 3]) -- no context: `Set.from` infers a `Set<Integer>`
+let numbers: Set<Integer> = [1, 2, 2, 3]
+let distinct = Set.from([3, 2, 1])
+console.log(numbers.size, numbers == distinct) -- 3 true
 ```
 
+An object is a value. Two people with the same name and different ages are distinct. Adding a person with the same fields as an existing one leaves the set unchanged.
+
 ```fa
-mutable setOfHumans: Set<Human> = [
+type Human = { name: String, age: Integer }
+mutable people: Set<Human> = [
 	{ name = "John", age = 20 }
 	{ name = "Jane", age = 21 }
 	{ name = "John", age = 22 }
 ]
 
 let anotherJohn = Human { name = "John", age = 20 }
-setOfHumans.add(anotherJohn) -- not added: an equal Human is already present
+console.log(people.add(anotherJohn), people.size) -- false 3
 ```
-
-Note that the third human *is* stored: `{ name = "John", age = 22 }` is not equal to `{ name = "John", age = 20 }`.
 
 Storage can be planned with `from(source, capacity = n)`, the read-only `capacity` property and `reserve(additional)`. See [capacity and reservation](/collections/arrays#capacity-and-reservation) for the shared rules and effects.
 
 ## Standard hashing and equality
 
-A set always hashes and compares its complete item using the item's standard hashing and equality. There is no `key` option: `Set.from(source, key = ...)` and `GrowingSet.from(source, key = ...)` are errors (`FN023`). Use a [map](/collections/maps) when the key is separate from the value:
+Sets and [map keys](/collections/maps#keys) compare the complete value by content. The rule follows [structural equality](/operations/logical#equality) with one detail for floats. Key comparison uses **SameValueZero**, so a `NaN` matches another `NaN` and the two signs of zero match. This applies inside objects, tuples and nested collections. Ordinary floating-point `==` still gives `false` for `Float.nan == Float.nan`.
+
+```fa
+let values = Set.from([Float.nan, Float.nan, 0.0, -0.0])
+console.log(values.size, Float.nan is in values) -- 2 true
+let rows: Set<Array<Float>> = [[Float.nan], [Float.nan]]
+console.log(rows.size, rows.includes([Float.nan])) -- 1 true
+```
+
+A set element must support equality. For example, an object containing a function cannot be a set element. Passing a custom `key` option to `Set.from` or `GrowingSet.from` gives `FN023`. Use a map when the key is separate from the value.
 
 ```fa
 type User = { id: Integer, name: String }
@@ -42,86 +48,84 @@ users[1] = User { id = 1, name = "Ana" }
 users[1] = User { id = 1, name = "Bao" } -- replaces the value at key 1
 ```
 
-Storing a collection-valued item follows the [copy and move rules](/advanced/memory-management#structures). The hash/equality rule never authorizes copying unique data.
+:::note
+Level 2 supports sets and growing sets, including nested collections and callback methods. The [copy and move rules](/advanced/memory-management#structures), explicit references and mutation effects belong to level 3. Under those rules, structural comparison never authorizes a copy of unique data.
+:::
 
 ## Adding and removing
 
+Test membership with `item is in set`, `item is not in set` or `set.includes(item)`. `add` returns whether it inserted a new value. `delete` reports whether it removed one. `take` removes and returns a value or gives `none` when absent.
+
 ```fa
 mutable tags: Set<String> = ["fa", "docs"]
-
-tags.add("parser")
-tags.delete("docs")
+console.log(tags.add("parser"), tags.add("fa")) -- true false
+console.log(tags.delete("docs"), "docs" is not in tags) -- true true
+console.log(tags.take("parser"), tags.size) -- parser 1
 tags.clear()
-
-tags.includes("fa") -- false: the set has been cleared
-tags.size           -- 0
-tags.isEmpty()      -- true
+console.log(tags.includes("fa"), tags.isEmpty()) -- false true
 ```
 
-`add` returns whether the value was inserted, and `delete` whether it was present:
-
-```fa
-if tags.add("fa") {
-	console.log("this tag is new")
-}
-```
-
-`add`, `delete`, `take`, `deleteWhere` and `clear` require a `mutable` set, and declare the `mutates self` effect (see [stable references](#stable-references)). `take(value)` removes a value and returns it, or `none` when it is absent.
+The following effects describe which operations require a mutable receiver and which references they can affect.
 
 | Operation | Effect |
 | --- | --- |
 | `add`, `delete`, `take`, `deleteWhere`, `clear` | `mutates self` |
-| `reserve(additional)` | `mutates self`: it may rebuild the table |
+| `reserve(additional)` | `mutates self` |
 | `includes`, `size`, `capacity`, `find`, `union`, `intersection`, `difference`, `isSubsetOf` | none |
 
-The values of a set can't be modified in place: their content decides where they are stored. A reference to a value of a set is read-only, even in a `mutable` set, and so is the loop variable. To change a value, delete it and add the new one. For the same reason, the element type of a set is exact: a `Set<Hero>` is not a `Set<Human>`, even where a [structural view](/advanced/structural-typing) would accept a `Hero` for a `Human`.
+Set elements are read-only even in a mutable set, because their contents determine their identity. To change one, remove it and add the new value. The element type is exact. A `Set<Hero>` cannot stand in for a `Set<Human>` even where a [structural view](/advanced/structural-typing) would accept an individual `Hero`.
 
 ## Iteration
 
-Order is not guaranteed and may change as the set is modified. The loop variable is a read-only reference.
+Order is unspecified. The loop variable is read-only. Adding or removing elements while iterating over a set is a compile error.
 
 ```fa
+let tags: Set<String> = ["fa", "docs"]
 for tag in tags {
 	console.log(tag)
 }
 ```
 
-Adding or removing values of a set while iterating over it is a compile error.
+A callback receives the item. `reduce` passes the accumulator first. `filter` returns a new `Set`, including for a `GrowingSet`. `map` returns an array and keeps duplicate results. Use `Set.from` to merge them. `values()` also produces an array at level 2.
+
+```fa
+let tags: Set<String> = ["fa", "js", "docs"]
+let lengths = tags.map((tag) => tag.length)
+let short = tags.filter((tag) => tag.length == 2)
+console.log(lengths.length, Set.from(lengths).size, short.size) -- 3 2 2
+console.log(tags.reduce((n, tag) => n + tag.length, 0)) -- 8
+```
+
+`find`, `some` and `every` stop once their result is known. A thrown error stops traversal. On a mutable set, `deleteWhere` removes matching values as it visits them. Completed removals survive a later error. See [common methods](/collections/arrays#common-methods).
 
 ## Set operations
+
+`union` combines both sets, `intersection` keeps their common values and `difference` keeps the values found only in the first. Each returns a new `Set`. `isSubsetOf` tests whether the second set contains every value of the first. All four leave their inputs unchanged. Two sets are equal when they contain the same values, in any order.
 
 ```fa
 let a: Set<Integer> = [1, 2, 3]
 let b: Set<Integer> = [2, 3, 4]
-
-a.union(b)        -- [1, 2, 3, 4]
-a.intersection(b) -- [2, 3]
-a.difference(b)   -- [1]
-a.isSubsetOf(b)   -- false
-```
-
-These operations return a new set and leave `a` and `b` unchanged.
-
-Two sets are equal when they contain the same values, in any order:
-
-```fa
 let c: Set<Integer> = [3, 2, 1]
-assert a == c
+
+console.log(a.union(b).size) -- 4
+console.log(a.intersection(b).sum()) -- 5
+console.log(a.difference(b).includes(1)) -- true
+console.log(a.isSubsetOf(b), a == c) -- false true
 ```
 
 ## Stable references
 
-Adding to or removing from a set may rehash it, which moves its values and invalidates every reference into it. This is why `add`, `delete`, `take`, `deleteWhere` and `clear` declare `mutates self`, and the compiler rejects any use of a reference obtained before one of these calls until it is declared again (see [owned references](/advanced/owned-references#after-invalidation)):
+In the level 3 reference model, changing the set can move its elements. `add`, `delete`, `take`, `deleteWhere` and `clear` declare `mutates self`. Declare a reference again before using it after one of these calls. See [owned references](/advanced/owned-references#after-invalidation).
 
-```fa
+```fa planned
+type Person = { name: String }
 mutable people: Set<Person> = [{ name = "Ana" }]
-use ana = people.find((person) => person.name == "Ana") -- type: `(Person in people)?`
-
+use ana = people.find((person) => person.name == "Ana")
 people.add({ name = "Bao" })
 
-console.log(ana?.name) -- error: `ana` was invalidated by `people.add`: declare it again with `use ana = ...`
+console.log(ana?.name) -- error, the insertion invalidated the reference
 
-use ana = people.find((person) => person.name == "Ana") -- declared again: it finds Ana at her new place
+use ana = people.find((person) => person.name == "Ana")
 console.log(ana?.name) -- "Ana"
 ```
 
@@ -133,31 +137,28 @@ This is why the objects linked by [relations](/advanced/relations) live in a `Po
 
 ## How it works
 
-A set is a hash table that stores its values **inline**, in the table itself:
+The native design keeps values **inline** in a hash table. `includes` hashes the complete value and compares the candidates. `add` writes to a free slot, doubling the table when needed. This rebuild can move every value. `delete` marks the slot for reclamation on the next rebuild. Iteration skips empty slots.
 
-- `includes` hashes the value and compares it with the few candidates found at that place in the table: one memory access in the common case, and none beyond the table when the value is absent.
-- `add` does the same, then writes the value in a free place. When the table is too full, it is rebuilt at twice the size, which moves every value: this is why `add` declares `mutates self`.
-- `delete` marks the place as deleted, and the next rebuild reclaims it.
-- Iteration walks the table and skips the empty places.
-
-| Operation | Cost |
+| Operation | Cost in the native design |
 | --- | --- |
 | `includes`, `add`, `delete` | constant on average |
 | iteration | linear in the capacity of the table |
 
-`set.size` is the number of values. A set has a `size` rather than a `length`: its values have no positions. `set.capacity` is the number of values it can hold before it is rebuilt.
+The interpreter and JavaScript currently scan the stored values, so lookup can take linear time. `set.size` counts values. They have no positions. On these engines `set.capacity` equals `set.size`. The native capacity counts how many values can fit before rebuilding.
 
-A set gives up stable references to keep `includes` as fast as possible. When references must survive insertions, use a [`GrowingSet`](/collections/growing-collections), whose values live in stable slots.
+The [`GrowingSet`](/collections/growing-collections) design keeps values in stable slots so references can survive insertions.
 
 ## Key sets
 
-A set can contain a fixed number of values known at compile time:
+A regular set can restrict its elements to a finite type. Its contents can still change at runtime.
 
 ```fa
-let myKeySet: Set<"hello" | "world" | "!"> = ["hello", "!"]
+mutable greetings: Set<"hello" | "world" | "!"> = ["hello", "!"]
+greetings.add("world")
+console.log(greetings.size) -- 3
 ```
 
-The keys of an object type form a **key set**, written with braces: `{ foo, nested { bar } }`. Besides [blocks](/getting-started/syntax-basics#braces), it is the only use of braces that is not an object. Key sets are what the key-taking [type functions](/types/type-functions) expect:
+A **key set** selects fields from a type. Write it with braces, as in `{ foo, nested { bar } }`. The [type functions](/types/type-functions) `Keys` and `DeepKeys` describe the allowed choices. `Pick` keeps the selected fields and `Omit` drops them.
 
 ```fa
 type MyType = {
@@ -169,13 +170,27 @@ type MyType = {
 	}
 }
 
-type Picked = Pick<MyType, { foo, nested { baz } }> -- { foo: String, nested: { baz: Integer } }
-type Omitted = Omit<MyType, { bar }>                -- { foo: String, nested: { baz: Integer, qux: Integer } }
+type Picked = Pick<MyType, { foo, nested { baz } }>
+type Omitted = Omit<MyType, { bar }>
+let item: Picked = { foo = "a", nested = { baz = 1 } }
+console.log(item.nested.baz) -- 1
 ```
 
-Because a key set is a compile-time value, a function can take one as a compile-time parameter and use it to generate code:
+A generic function can take a key set as a compile-time parameter. At level 2 it can use the selection in the result type and in the call to `pick`.
 
 ```fa
+type User = { name: String, email: String, password: String }
+function select = <Item, keys: Keys<Item>>(item: Item): Pick<Item, keys>
+=> pick(item, keys)
+
+let user = User { name = "Ana", email = "ana@example.com", password = "x" }
+let published = select<User, { name, email }>(user)
+console.log(published.name) -- Ana
+```
+
+Compile-time iteration with `@for` is planned for level 7.
+
+```fa planned
 function logProperties = <Item, keys: DeepKeys<Item>>(object: Item) => {
 	@for key in keys {
 		console.log("{key} = {object[key]}")
@@ -195,45 +210,24 @@ let myObject = {
 logProperties<Type<myObject>, { foo, baz, nested { foo } }>(myObject)
 ```
 
-The call above compiles to three `console.log` lines with no runtime lookup at all. See [fields](/types/fields#key-sets) and [generics](/types/generics).
+The planned expansion produces three `console.log` lines with no runtime lookup at all. See [fields](/types/fields#key-sets) and [generics](/types/generics).
 
 ## Choosing a set
 
-- Need uniqueness and fast membership tests on primitives or small values? `Set`.
-- Need to store many objects, with stable references? [`Pool`](/collections/pools).
+- Need unique values and membership tests on primitives or small values? `Set`.
+- Need many objects with stable references? [`Pool`](/collections/pools) is planned for level 7.
 - Need a fixed set of names known at compile time? A [key set](/types/fields#key-sets), written `{ ... }`.
 
 :::implementation
 ## Implementation details
 
-### Constructor and compile-time evaluation
+### Level 2
 
-`Set.from` and `GrowingSet.from` carry exactly `[source, capacity]` in the checked call. The analyzer rejects `key` with `FN023` and recommends a `Map` keyed by that value. The source is evaluated before the capacity hint, each once. JavaScript evaluates the hint even though it does not reserve storage; an exception releases the temporary source normally. Compile-time evaluation uses the same complete-item equality, including SameValueZero for floats nested inside items.
+The [checker](../../packages/checker/src/tables.rs) rejects keys containing functions. Constructors, membership and [set algebra](../../packages/checker/src/table_methods.rs) share the table operations in the [IR](../../packages/ir/src/program.rs). A set stores its items directly. Inserting a duplicate leaves it unchanged.
 
-### Native
+The [interpreter](../../packages/interpreter/src/lib.rs) and [JavaScript helpers](../../packages/codegen-js/src/helpers.rs) scan items with recursive SameValueZero comparison. [Structural key cases](../../conformance/level-2/tables/structural-keys.fa) exercise NaN, signed zero, nested maps and ordinary equality. [Key set cases](../../conformance/level-2/key-sets/) cover field selection and projection.
 
-- **Returned collections.** In synchronous compilation mode, collection functions receive an optional bounded caller buffer and return the final header pointer. Fresh literals, supported transforms and proven moved immutable locals forward it through calls and return branches. A mutable or escaping owner supplies no frame buffer, so construction starts on the heap. Constant returned locals can share read-only storage with a proven immutable caller. Arrays and growing arrays construct aggregate-returning literal items directly in their final slots; completed items still drop on an error. Object-columnar chunks retain their larger heap layout.
+### Later work
 
-- **Reviewed storage limits.** The collection byte budget is 2 KiB; the total is 4 KiB per non-recursive frame and 512 bytes in a resolved direct-call cycle (including methods and generic instances). Literals reserve their exact aligned size. Non-recursive calls receive at most `min(2 KiB, remaining frame budget)`. In a direct-call cycle, all call-result offers share 128 bytes per frame inside the 512-byte total: each receives `min(128 − offer bytes reserved, 512 − collection bytes reserved)`, with no offer below 64 bytes. Exact literals count against the total in either lowering order; forwarded offers reserve no frame bytes. The inclusive 2× per-frame gate covers call-result offers (one and four live splits): unchecked depths must satisfy `baseline_depth ≤ 2 × final_depth + 8`, with eight frames for fixed setup overhead and native measurements under a 256 KiB stack limit. Leak-checked depths are informational; exact literals are excluded. Indirect recursion is not detected. Larger objects/tuples use caller output slots; a layout with at most two scalar leaves and 16 bytes on 64-bit targets, or exactly one scalar leaf on wasm32, returns by value. Small throwing results keep `{ value, error }`; register results store directly into their final owner. An output marked `noalias` is unreachable from arguments, captures and globals during the call. Native x86-64/aarch64 functions probe crossed stack pages.
-
-- **Immutable literals (current LLVM backend).** Constant `let` literals with supported scalar keys use read-only entries and index. Runtime local literals use a fixed frame buffer when the header, entries, index and any stable chunk directory fit the 2 KiB collection and 4 KiB non-recursive frame budgets. Captured or asynchronous values and larger constructions keep heap storage. Static drops do nothing; frame drops destroy owned elements without freeing their storage. An explicit copy of static values constructs independent mutable storage. Proven moves choose suitable destination storage before construction. Runtime owning or uncertain uses choose the heap before construction, without frame-to-heap copy-out. Duplicate constant elements retain set semantics.
-
-The planned inline layout is a **Swiss table** (Abseil's `flat_hash_set`, Rust's `hashbrown`, Go's maps since 1.24), with the values stored inline:
-
-- **Layout.** One allocation holding an array of control bytes followed by an array of values. A control byte is empty, deleted, or 7 bits of the value's hash. The control array is padded with a copy of its first group, so that probing never wraps in the middle of a group.
-- **Probing.** The hash gives a starting group; a group is 16 control bytes compared at once with SIMD (SSE2, NEON; a portable 8-byte word otherwise). Each control byte equal to the hash's 7 bits is a candidate, compared with the value's `==`. A group with an empty byte ends the search. Groups are probed in triangular order.
-- **Growth.** The maximum load factor is 7/8, counting tombstones. Beyond it, the table is rebuilt: at twice the capacity when the live values exceed half the capacity, at the same capacity otherwise (to purge tombstones).
-- **Specialization.** `hash<Shape>` and `==` are derived structurally per element type, and **inlined into the probe loop** by monomorphization. A set of small flat values (integers, points) compares them with a few instructions.
-- **Hashing.** Fast and non-cryptographic, with a random seed per set to resist hash flooding. Tests can fix the seed.
-- **References.** A reference into a set is a pointer to the value in the table, invalidated by any `add`, `delete` or `clear`, as declared.
-
-The current LLVM backend stores a set like a [map](/collections/maps) without values: its values in stable chunks, and an index of 32-bit hash tags and value numbers. It uses the same generated hash and structural comparison functions as map keys. Float key comparison uses SameValueZero at every depth, a float inside a union included: the comparison of two values of unions exists twice, `fa.equal_box` for `==` (IEEE: a `NaN` is not equal to itself, not even in the same box) and `fa.key_equal_box` for keys (the same box is equal at once), both defined by one function under the comparison's mode, in whole-program and per-unit builds. Scalars, strings, arrays, inline arrays, objects, tuples, optionals and Bytes hash their content. Unions (named or anonymous) currently hash their member tag, which agrees with both equalities; other collection representations use a conservative collision hash. In either case the complete item is compared before a candidate matches: collisions never select a subset of its fields as its identity. The constructor has no callback or unsupported-key path.
-
-### JavaScript
-
-- Compile-time table values choose the same primitive or structural table class as runtime literals, including nested constants.
-
-- A set of primitives (`Integer`, `Float`, `String`, `Boolean`, a union of literals) is a JavaScript `Set`: the engine's `includes` (`has`) is as fast as anything written by hand.
-- Other item types use the runtime `FaSet`, backed by `FaHashMap`. The current runtime hashes the complete value structurally into 32 bits, then probes an open-addressing table and compares candidates with structural SameValueZero equality. Tuples, objects, optionals, unions and collection-valued items compare by content; a hash collision never merges unequal items. Nested sets and maps hash independently of insertion order. `size` is the number of live entries.
-- A reference to an object value is the object itself. The table stores complete items and has no custom key callback. Filtering, set operations and copying preserve the representation and its standard hash/equality operations.
+Level 3 adds reference invalidation. A native hash table must hash equal keys identically at every depth and compare complete values on collisions. A growing set must preserve the stable slots of existing values across a rebuild.
 :::

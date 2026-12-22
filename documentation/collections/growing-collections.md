@@ -1,27 +1,24 @@
 # Growing collections
 
-Like every collection, this type moves at a proven last use; keeping both owners requires `copy value`. Storing its elements follows their own ownership category, and borrowing an element never copies it. See [structures](/advanced/memory-management#structures).
+A growing collection accepts new items and keeps every existing item until the whole collection is replaced or destroyed. Updates can change a stored value.
 
-A growing collection only ever accepts new elements. Nothing is removed until the whole collection is destroyed.
+:::note
+Level 2 supports `GrowingArray`, `GrowingMap` and `GrowingSet`. Level 3 adds references and ownership effects. Pools, columnars and stored links are planned for level 7.
+:::
 
-Giving up removal buys a strong guarantee: **any reference to an item stays valid for the entire lifetime of the collection**. A reference never has to be declared again, even after the collection has grown. Only the references *into* an item, like the slices of its strings, are invalidated when the item itself is replaced (see [mutations](/advanced/owned-references#mutations)).
+A growing collection guarantees that **any reference to an item stays valid for the lifetime of the collection**. Replacing the item invalidates references into memory the old item owned, such as a slice of a string. See [mutations](/advanced/owned-references#mutations).
 
-Giving up removal also makes them **faster**: there is no free slot to track and none to skip, so adding an element is a single write after the last one, and iterating reads dense memory, with no occupancy test. See [how it works](#how-it-works).
+Under the [structure ownership rules](/advanced/memory-management#structures), a collection moves at its last use. Keeping both owners requires `copy`. Each stored item follows its own ownership category. Borrowing an item leaves its ownership unchanged.
 
-Storage can be planned with `from(source, capacity = n)`, the read-only `capacity` property and `reserve(additional)`. See [capacity and reservation](/collections/arrays#capacity-and-reservation) for the shared rules and effects.
+The native design keeps entries dense, so it needs no free slots or occupancy tests. See [how it works](#how-it-works). To request storage, use `from(source, capacity = n)` or `reserve(additional)`. See [capacity and reservation](/collections/arrays#capacity-and-reservation).
 
 ## When to use one
 
-Growing collections suit data that accumulates until it is all discarded at once:
-
-- a chat application storing messages,
-- a parser accumulating tokens from an input stream,
-- a logger accumulating log lines,
-- a compiler's arena of syntax nodes.
+Growing collections suit data that accumulates until it is discarded all at once. Typical examples include a chat history, tokens from a parser, lines in a log and a compiler’s arena of syntax nodes.
 
 ## Available variants
 
-Every standard collection has a growing counterpart, except `OrderedColumnar`:
+Every standard collection except `OrderedColumnar` has a growing counterpart.
 
 - `Array` → `GrowingArray`
 - `Set` → `GrowingSet`
@@ -31,25 +28,48 @@ Every standard collection has a growing counterpart, except `OrderedColumnar`:
 
 They are created like any other collection, from a list literal typed by the context, or with `from` (see [creating collections](/collections/arrays#creating-collections)).
 
-The methods are identical, minus the ones that remove or move elements: no `delete`, no `take`, no `deleteWhere`, no `pop`, no `clear`, and for `GrowingArray` no `insert`, `sortInPlace` or `reverseInPlace`. None of the remaining methods declares the `invalidates` effect, and adding an element only declares `mutates self.length` (`GrowingArray`) or `mutates self.size` (the others), which invalidates nothing.
+Growing collections omit methods that remove or relocate items. Calls to `delete`, `take`, `deleteWhere`, `pop` or `clear` are errors. `GrowingArray` also prohibits `insert`, `sortInPlace` and `reverseInPlace`.
+
+The [callback methods](/collections/arrays#callback-arguments) `map` and `filter` construct ordinary collections. Filtering a growing array, map or set produces an `Array`, `Map` or `Set` respectively. Mapping a growing map preserves its keys in a `Map`. Mapping a growing array or set produces an `Array`.
+
+```fa
+let scores: GrowingMap<String, Integer> = [("ana", 5), ("bao", 9)]
+let high: Map<String, Integer> = scores.filter((_name, score) => score > 6)
+let names: GrowingSet<String> = ["ana", "bao", "ana"]
+let lengths: Array<Integer> = names.map((name) => name.length)
+console.log(high.get("bao"), lengths.sum()) -- 9 6
+```
+
+Under the level 3 reference rules, none of the remaining methods declares `invalidates`. Adding an item only changes the length or size.
 
 | Collection | Operation | Effect |
 | --- | --- | --- |
 | `GrowingArray` | `push` | `mutates self.length` |
 | | `array[index] = value` | `mutates self[index]` |
-| `GrowingMap` | `map[key] = value` | `mutates self[key], self.size`: it may add the key |
+| `GrowingMap` | `map[key] = value` | `mutates self[key], self.size` |
 | | `getOrInsert` | `mutates self.size` |
 | `GrowingSet` | `add` | `mutates self.size` |
-| `GrowingPool`, `GrowingColumnar` | `add` | `mutates self.size`: returns a reference, distinct from every existing one |
+| `GrowingPool`, `GrowingColumnar` | `add` | `mutates self.size` and returns a fresh reference |
 | all of them | `reserve(additional)` | `mutates self.capacity` |
 
-Since their elements never move, `reserve` only allocates: it invalidates nothing.
+`reserve` can allocate without invalidating existing references.
 
-Writing an element or a value replaces it: the references to it stay valid, and only the references into the memory the old value owned are invalidated. As in a `Set` and a `Map`, the values of a `GrowingSet` and the keys of a `GrowingMap` are read-only.
+The values of a `GrowingSet` and the keys of a `GrowingMap` are read-only. Map values can be updated through a mutable loop binding.
 
 ## Example
 
 ```fa
+mutable scores: GrowingMap<String, Integer> = [("ana", 5)]
+scores["bao"] = 9
+for (_, score) in scores {
+	score += 1
+}
+console.log(scores.get("ana"), scores.get("bao")) -- 6 10
+```
+
+A growing pool will also let you keep references across insertions.
+
+```fa planned
 mutable humans: GrowingPool<Human> = []
 
 use john = humans.add({ name = "John", age = 30 })
@@ -64,15 +84,15 @@ console.log(john.age)  -- 31
 console.log(jane.name) -- "Jane"
 ```
 
-Note the `use`: `add` returns a reference into the collection, and `let` would copy it, leaving the stored value untouched.
+Bind the reference returned by `add` with `use`. A `let` binding would copy the value.
 
 ## Comparison with the standard collections
 
-```fa
+```fa planned
 mutable array: Array<Human> = [{ name = "Ana", age = 30 }]
 use first = array[0]
 array.push({ name = "Bao", age = 25 })
-console.log(first.name) -- error: `first` was invalidated by `array.push`: declare it again with `use first = array[...]`
+console.log(first.name) -- error, push invalidated first
 
 mutable growing: GrowingArray<Human> = [{ name = "Ana", age = 30 }]
 use firstGrowing = growing[0]
@@ -80,64 +100,61 @@ growing.push({ name = "Bao", age = 25 })
 console.log(firstGrowing.name) -- "Ana", guaranteed valid
 ```
 
-`Array.push` declares `mutates self`, which invalidates every reference into the array; `GrowingArray.push` only declares `mutates self.length`. The compiler enforces this difference: it is part of the type, not a convention.
+`Array.push` declares `mutates self`, which invalidates every reference into the array. `GrowingArray.push` only declares `mutates self.length`. These effects are part of the type.
 
 Because their elements never move, a `GrowingPool` and a `GrowingColumnar` are among the collections that can hold the objects linked by [relations](/advanced/relations), with `Pool` and `Columnar`.
 
 ## How it works
 
-Each growing collection is its standard counterpart without the machinery that removal needs:
+The following storage choices describe the native design.
 
-| Collection | Storage | Difference with the standard collection |
+| Collection | Storage | Growth |
 | --- | --- | --- |
-| `GrowingArray` | **segments** whose size doubles, for example 8 items, then 8, 16, 32… | `push` never moves the items: a full segment is kept, and a new one is added. Reading `array[index]` finds the segment with a few bit operations. |
-| `GrowingPool` | pages, filled one after the other | No occupancy bitmap and no free slots: `add` writes after the last element, and iteration reads every slot. |
-| `GrowingColumnar` | columns split into pages, filled one after the other | Same as `GrowingPool`, column by column. |
-| `GrowingMap` | entries in pages, plus an index | No free slots among the entries, which are dense. |
-| `GrowingSet` | values in pages, plus an index | Unlike a `Set`, whose values are stored in the hash table and move when it grows, the values live in stable pages, and the index holds their slot numbers: references survive insertions. `includes` reads one more place in memory than in a `Set`. |
+| `GrowingArray` | Segments of 8, 8, 16, 32… items, for example | `push` adds a new segment when the last one fills. |
+| `GrowingPool` | Pages filled in sequence | `add` appends after the last item. |
+| `GrowingColumnar` | Columns split into pages | Each column grows like a `GrowingPool`. |
+| `GrowingMap` | Dense pages of entries and a separate index | Rebuilding the index leaves entries in place. |
+| `GrowingSet` | Dense pages of values and a separate index | Slot numbers in the index keep references valid. |
 
-A `GrowingArray` is a little slower to index than an `Array`, since it has to find the segment first, but iterating over it is as fast. A `GrowingArray` created with a `capacity` (`GrowingArray<Integer>.from([], capacity = 1000)`) holds that many items in its first segment: as long as it stays within its capacity, it is a single block, indexed as directly as an `Array`, and it keeps growing by segments past it. The other growing collections are faster than their standard counterparts, except `GrowingSet`, which trades some `includes` speed for stable references.
+A segmented array uses a few bit operations to find the segment for an index. Iteration traverses live items in order. With an initial `capacity`, the first segment holds that many items before growth resumes in further segments. A growing set pays one extra indirection on lookup to keep items in place.
 
 ## Freeing the memory
 
-A growing collection is destroyed like any other value: at the end of its scope, or when the value that owns it is destroyed. Storage is freed page by page. Elements owning strings, collections, resources, handles or relation bookkeeping still need their own cleanup; ordinary flat data and link fields need no element destruction walk.
+A growing collection is destroyed at the end of its scope or when its owner is destroyed. Native storage is freed page by page. Elements owning strings, collections, resources, handles or relation bookkeeping still need cleanup. Flat data and link fields need no element destruction walk.
+
+To keep the data beyond its scope, return the collection itself.
 
 ```fa
-function parse = (source: String): SyntaxTree => {
-	mutable tokens: GrowingArray<Token> = []
-	-- ... fill `tokens`, hold references into it freely ...
-	return buildTree(tokens)
-} -- token storage is released here, with owned payload cleanup when needed
+function tokens = (words: Array<String>): GrowingArray<String> => {
+	mutable result: GrowingArray<String> = []
+	for word in words { result.push(word) }
+	result
+}
+console.log(tokens(["one", "two"]).length) -- 2
 ```
-
-To keep the data beyond the scope, return the collection itself rather than references into it.
 
 ## Emptying a growing collection
 
-There is no `clear`: no method of a growing collection invalidates a reference. To empty one, assign an empty collection to it:
+To empty a growing collection, assign a new empty collection. No method clears the existing items.
 
 ```fa
-mutable tokens: GrowingArray<Token> = []
-
-for line in lines {
-	tokens = [] -- empties `tokens`: its memory is kept for the next line
-	for word in line.split(" ") {
-		tokens.push(Token { text = word })
-	}
+mutable tokens: GrowingArray<String> = []
+for line in ["one two", "three"] {
+	tokens = []
+	for word in line.split(" ") { tokens.push(word) }
 	console.log(tokens.length)
 }
 ```
 
-The assignment replaces the whole collection, so, like any assignment, it invalidates the references into the old one. The memory of the collection is not released: the next elements reuse it, which makes a growing collection a good buffer to fill again and again. It is released when the collection is destroyed.
+Assignment replaces the whole collection and invalidates references into the old value. The native design retains storage across a reset so that new items can reuse it until destruction.
 
 ## Links and index limits
 
-`GrowingPool<Item, Index = UInt32>` and `GrowingArray<Item, Index = UInt32>` accept `UInt8`, `UInt16`, `UInt32` or `UInt64` as Index. This parameter belongs to the target collection and is part of its type; every stored incoming [link](/advanced/relations#links-without-a-reverse-side) uses that width. Abstract over Index with a generic parameter; collections of different widths are not interchangeable mutable views. `reserve` changes available storage, never the width or the limit.
+The planned link model allows `GrowingPool<Item, Index = UInt32>` and `GrowingArray<Item, Index = UInt32>` to accept `UInt8`, `UInt16`, `UInt32` or `UInt64` as Index. This parameter belongs to the target collection and is part of its type. Every stored incoming [link](/advanced/relations#links-without-a-reverse-side) uses that width. Abstract over Index with a generic parameter. Collections of different widths are not interchangeable mutable views. `reserve` changes available storage, never the width or the limit.
 
-For example, this chain chooses a 16-bit index for every link into its pool:
+This chain chooses a 16-bit index for every link into its pool.
 
-```fa
--- Acceptance: Index and stored links are implemented in subsequent link slices.
+```fa planned
 type Chain<Item, Index = UInt16> = {
 	nodes: GrowingPool<Node, Index> = []
 	link head: (Node in nodes)? = none
@@ -151,18 +168,18 @@ use first = chain.nodes.add({ value = 7 })
 chain.head = first
 let independent = copy chain
 first.value = 9
-console.log(independent.head?.value) -- 7: its head points into its own pool
+console.log(independent.head?.value) -- 7, in its own pool
 ```
 
-A link denotes an initialized **whole element**, including a whole union element after narrowing. Its target cannot be a subfield, slice, union payload, GrowingMap value or GrowingSet key. GrowingColumnar is outside this first link contract. Source holders may live in an owning Array: only the target needs stable places.
+A link denotes an initialized **whole element**, including a whole union element after narrowing. Its target cannot be a subfield, slice, union payload, GrowingMap value or GrowingSet key. GrowingColumnar is outside this first link contract. Source holders may live in an owning `Array`. Only the target needs stable places.
 
-The maximum count is 255 for UInt8, 65,535 for UInt16, 4,294,967,295 for UInt32, and 18,446,744,073,709,551,615 for UInt64, additionally limited by the target's usable address space. The limit counts elements, not bytes. A statically impossible size is a compile error. Otherwise `add`, `push`, `reserve` and `from` stop the program with a message naming Index and suggesting a wider type **before publishing** an unrepresentable element. This resource stop remains enabled when arithmetic overflow checks are disabled; it adds no `throws` effect and never widens silently. Test the limit yourself and throw an application error when rejection must be recoverable.
+The maximum count is 255 for UInt8, 65,535 for UInt16, 4,294,967,295 for UInt32, and 18,446,744,073,709,551,615 for UInt64, additionally limited by the target's usable address space. The limit counts elements. A statically impossible size is a compile error. Otherwise `add`, `push`, `reserve` and `from` stop the program with a message naming Index and suggesting a wider type **before publishing** an unrepresentable element. This resource stop remains enabled when arithmetic overflow checks are disabled. It adds no `throws` effect and never widens silently. Test the limit yourself and throw an application error when rejection must be recoverable.
 
-`GrowingPool` iteration is guaranteed to follow **insertion order**. A whole-element replacement preserves its place and that order; all incoming links observe the new value. Replacement writes the new outgoing link fields, including defaults. A union tag change still invalidates borrows into its old payload.
+`GrowingPool` iteration is guaranteed to follow **insertion order**. A whole-element replacement preserves its place and that order. All incoming links observe the new value. Replacement writes the new outgoing link fields, including defaults. A union tag change still invalidates borrows into its old payload.
 
-A scalar link and its optional use the same width: absence requires no extra bit. Local references still have the usual representation and checks. Ordered lists of links can use [InlineArray](/collections/inline-arrays), which preserves duplicates and does not spill, or Array for an unbounded list.
+A scalar link and its optional use the same width. Absence requires no extra bit. Local references still have the usual representation and checks. Ordered lists of links can use [InlineArray](/collections/inline-arrays), which preserves duplicates and does not spill, or Array for an unbounded list.
 
-A stored link adds a containment condition to replacement: resetting a pool is allowed when all its incoming holders die with it. If a root field or another pool may hold links into it, reset the complete owner instead. Clearing one optional root does not prove every possible holder empty. See [link containment](/advanced/reference-checking#link-containment).
+A stored link adds a containment condition to replacement. Resetting a pool is allowed when all its incoming holders die with it. If a root field or another pool may hold links into it, reset the complete owner instead. Clearing one optional root does not prove every possible holder empty. See [link containment](/advanced/reference-checking#link-containment).
 
 :::implementation
 ## Implementation details
@@ -173,9 +190,11 @@ A stored link adds a containment condition to replacement: resetting a pool is a
 
 The active engines share ordinary array operations for length, reads, writes and iteration. A copy has independent contents. Capacity hints are evaluated once. Stable physical addresses become observable when the program can hold references.
 
+### Level 2
+
+The [checker](../../packages/checker/src/tables.rs) keeps the growing kinds distinct. [Constructors](../../conformance/level-2/tables/constructors.fa) can convert collections explicitly. A growing table shares the corresponding map or set representation in the IR. [Callbacks](../../conformance/level-2/tables/callbacks.fa) use the ordinary traversal rules. The checker rejects [removal](../../packages/checker/tests/cases/tables/delete-where.fa) before lowering.
+
 ### Later work
 
-The [native design](../../design/decisions.md#growingarray-keeps-stable-segments) uses fixed segments so growth never moves an existing item. Iteration traverses live prefixes in order. Resetting the array must release live items while preserving reusable storage when possible.
-
-Growing maps and sets follow their level 2 collections. Their native indices may rehash while stored entries stay in place. Pools and columnars follow at level 7. A stored link must retain its owner and a representable target ordinal across growth.
+The [native design](../../design/decisions.md#growingarray-keeps-stable-segments) uses fixed segments so growth never moves an existing item. Resetting the array must release live items while preserving reusable storage when possible. A growing map or set can rebuild its index independently of the stored entries. A stored link must retain its owner and a representable target ordinal across growth.
 :::

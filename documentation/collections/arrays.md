@@ -5,89 +5,96 @@ An array holds an ordered list of values of the same type. Arrays can be mutable
 A list literal `[...]` is an array, unless the context expects another collection (see [creating collections](#creating-collections)).
 
 ```fa
-let myArray = [1, 2, 3] -- immutable array: you cannot modify, add or remove elements
+let myArray = [1, 2, 3] -- immutable
 let myTypedArray: Array<Integer> = [1, 2, 3]
 
-mutable myMutableArray = [1, 2, 3] -- mutable array: you can modify, add and remove elements
+mutable myMutableArray = [1, 2, 3] -- mutable
 mutable myTypedMutableArray: Array<Integer> = [1, 2, 3]
 ```
 
-Without an expected type, the elements of a literal get their base types, joined like the branches of an `if`: `[1, "a"]` is an `Array<Integer | String>`, and mixing integer and float literals, like `[1, 2.5]`, is an error (write `2.0`, or annotate).
+Without an expected type, the elements of a literal get their base types, joined like the branches of an `if`. For example, `[1, "a"]` is an `Array<Integer | String>`, and mixing integer and float literals, like `[1, 2.5]`, is an error (write `1.0` or annotate the array as `Array<Float>`).
 
-An empty array needs its type, because there is nothing to infer from:
+Give an empty array its type explicitly.
 
 ```fa
 mutable empty: Array<Integer> = []
 ```
 
-Reserve capacity up front when you know the size, with the `capacity` option of `from`:
+Reserve capacity up front when you know the size, with the `capacity` option of `from`.
 
 ```fa
 mutable buffer = Array<Integer>.from([], capacity = 1000)
 ```
 
-Arrays own their storage. The native compiler can keep immutable values in read-only data or bounded stack storage. See [memory management](/advanced/memory-management).
+:::note
+Level 2 supports arrays, maps, sets, growing variants, destructuring and callbacks. The interpreter and JavaScript give each stored value independent contents. Explicit `copy`, references bound with `use`, slice views and declared mutation effects belong to level 3. Native storage follows at level 4. Pools, columnars and general compile-time execution are planned for level 7.
+:::
+
+Arrays own their storage. The native design allows immutable values in read-only data or bounded stack storage. See [memory management](/advanced/memory-management).
 
 For a small list with a fixed maximum length, use an [InlineArray](/collections/inline-arrays). Its items stay inside its owner and never move on `push`. For exactly a fixed count of initialized items, use [CArray](/advanced/foreign-code).
 
 ## Creating collections
 
-All collections (`Array`, `Set`, `Map`, `Pool`, `Columnar`, ...) are created from a list literal `[...]`. Braces `{ ... }` are only used for objects.
-
-When the type of the collection is known from the context (a declaration, a parameter, a return type, a field), the literal takes this type:
+A list literal `[...]` can construct any collection, including `Array`, `Set`, `Map` and, at level 7, `Pool` and `Columnar`. Use braces `{ ... }` for objects. A declaration, parameter, result type or field can give the literal its collection type.
 
 ```fa
 let numbers: Set<Integer> = [1, 2, 3]
 let scores: Map<String, Integer> = [("ana", 12), ("bao", 17)]
-mutable humans: Pool<Human> = []
 
 function total = (values: Set<Integer>): Integer => values.sum()
-total([1, 2, 3]) -- the literal is a `Set<Integer>`
+console.log(total([1, 2, 3])) -- 6
 ```
 
-Where a union is expected, the literal is its array if it has one (`[1, 2]` given to an `Array<Integer> | Set<Integer>` is an array, as without context), otherwise its only collection (`Set<Integer>?`). A union of several collections without an array is refused (`CL026`): write `Set.from([…])`.
+When a union contains an array, a list literal chooses it. For example, `[1, 2]` given to `Array<Integer> | Set<Integer>` constructs an array. Otherwise the literal chooses the only collection in the union, as in `Set<Integer>?`. Multiple choices without an array give `CL026`. Specify the intended collection with `Set.from` or `Map.from`.
 
-When there is no context, use the `from` function of the collection type. The type of the elements is inferred from the list, or can be given explicitly:
+Without context, `from` can infer the element type or accept it explicitly.
 
 ```fa
-let distinctCount = Set.from([1, 2, 2, 3]).size -- 3
+let distinctCount = Set.from([1, 2, 2, 3]).size
 let floats = Set<Float>.from([1, 2, 3])
+console.log(distinctCount, floats.includes(2.0)) -- 3 true
 ```
 
-`from` also accepts the options of the collection:
+A spread `...source` adds the items of another collection at that point. Each expression runs once in source order. Map entries spread as pairs. Sets keep one instance of each distinct item.
 
 ```fa
-mutable buffer = Array<Integer>.from([], capacity = 1000)
+let middle = [2, 2, 3]
+let all = [1, ...middle, 4]
+let unique: Set<Integer> = [...all]
+let [first, ...rest] = all
+console.log(first, rest, unique.size) -- 1 [2, 2, 3, 4] 4
 ```
 
-The option is `capacity`, a storage hint for every collection, the growing variants and `OrderedColumnar` included (see [capacity and reservation](#capacity-and-reservation)). `Set` and `GrowingSet` use [standard hashing and equality](/collections/sets#standard-hashing-and-equality); a separate key belongs in a `Map`. Any other option is an error (`FN023`).
+The `capacity` option of `from` is a storage hint for resizable collections, including growing collections and `OrderedColumnar`. Sets use [standard hashing and equality](/collections/sets#standard-hashing-and-equality). A separate key belongs in a map. Any other option gives `FN023`.
 
-There is one form per situation: using `from` where the context already gives the type (and no option is passed) is a warning, and the formatter rewrites it into a plain literal.
+Using `from` where the context already gives the type, with no option passed, produces a warning. The canonical spelling is a plain list literal. The specification calls for the formatter to make this change automatically.
 
 ## Capacity and reservation
 
-A collection has a **capacity**: the number of elements it can hold before it needs more memory. It grows on its own, but when you know how many elements are coming, say so, and the collection allocates once instead of growing several times:
+A resizable collection has a read-only `capacity: Integer<min = 0>` property and a method `reserve(additional: Integer<min = 0>)` returning `Void`. These apply to `Array`, `Set`, `Map`, `Pool`, `Columnar`, `OrderedColumnar` and their growing variants. A [`String`](/values/strings#capacity-and-reservation) measures native capacity in bytes.
 
 ```fa
-mutable buffer = Array<Integer>.from([], capacity = 1000) -- room for 1000 items
-
+mutable buffer = Array<Integer>.from([], capacity = 1000)
 for index in 0..1000 {
-	buffer.push(index) -- never reallocates
+	buffer.push(index)
 }
-
-buffer.reserve(500) -- room for 500 more items
-console.log(buffer.capacity) -- at least 1500 natively
+buffer.reserve(500)
+console.log(buffer.length, buffer.capacity) -- 1000 1000 on JavaScript
 ```
 
-Every resizable collection exposes a read-only `capacity: Integer<min = 0>` property and `reserve(additional: Integer<min = 0>)`, returning `Void`. These apply to `Array`, `Set`, `Map`, `Pool`, `Columnar`, `OrderedColumnar` and all their growing variants. `from(source, capacity = n)` requests room for at least `n` items in total, never truncating the source.
+`from(source, capacity = n)` requests space for at least `n` items in total and keeps the entire source. `reserve(n)` requests space for `n` **additional** items beyond the current `length` or `size`. It preserves contents and order and never shrinks storage. Both calls evaluate their arguments once.
 
-Natively, `capacity` is the number of items the collection can hold without allocating or reallocating storage, including its live items. `reserve(n)` takes a number of **additional** items, while the `capacity` option of `from` is a total: it makes room for at least `length + n` items (`size + n` for an unordered collection); it never changes the contents or their order and never shrinks storage. The allocator may provide more room than requested. On a map or set, the capacity accounts for the hash index's load limit as well as entry storage. Deletion may reduce capacity when it releases pages.
+In native storage, capacity counts the items that fit before further allocation, including live items. Reserving in advance can avoid repeated allocations. The allocator may provide extra space. Map and set capacity accounts for both entry storage and the load limit of the hash index. Deletion can release pages and reduce capacity.
 
-`capacity` takes constant time. It is a storage observation, not a portable limit: on JavaScript and during compile-time evaluation, storage hints are ignored, `reserve` does nothing, and `capacity` equals `length` (or `size`). This avoids tracking fictitious storage that the JavaScript engine does not expose. Always use `length` or `size` for program logic. A [`String`](/values/strings#capacity-and-reservation) has the same property, option and method, counted in bytes natively.
+The interpreter and JavaScript ignore the storage hint and report the active `length` or `size` as capacity. Compile-time evaluation follows the same rule. Reading capacity takes constant time. The portable guarantee is `capacity >= length` or `capacity >= size`. In the example, native storage would hold at least 1500 items. For a portable limit, compare `length` or `size` with a bound of your own.
 
-The only relation that holds on every target is `capacity >= length` (or `size`). The value itself is unspecified: it differs between targets, between versions of the allocator, and between a call evaluated at compile time and the same call at run time. An assertion such as `assert buffer.capacity >= 1000` therefore only passes natively. To bound a buffer, compare its `length` with a limit of your own.
+`reserve` requires a mutable receiver on every target. The level 3 reference rules distinguish two cases.
 
-`reserve` requires a `mutable` receiver on every target. On `Array`, `Set` and `OrderedColumnar` it declares `mutates self`, like `push` or `add`: reallocation may move every item, invalidating references even when a particular reservation fits. On `Map`, `Pool`, `Columnar` and all growing collections it declares `mutates self.capacity`: existing items never move during reservation, references into them and into `size` or `length` stay valid. An effect on `length` or `size` implies the same effect on `capacity`, since adding or deleting may allocate or release storage: a function that declares `mutates items.length` may call `items.reserve`, while `mutates items.capacity` alone allows neither `push` nor `add`. A copy preserves values, not spare capacity; reserve the destination when needed.
+- `Array`, `Set` and `OrderedColumnar` declare `mutates self`. Reallocation can move every item, so existing references are invalidated even if a particular reservation fits.
+- `Map`, `Pool`, `Columnar` and growing collections declare `mutates self.capacity`. References into existing items and into `size` or `length` remain valid.
+
+An effect on `length` or `size` includes `capacity`. A function declaring `mutates items.length` may call `items.reserve`. Declaring `mutates items.capacity` alone allows neither `push` nor `add`. A copy preserves values and can have a different capacity. Reserve space on the destination when needed.
 
 ## Adding and removing items
 
@@ -97,22 +104,20 @@ mutable users = ["Ana", "Bao"]
 users.push("Cleo")     -- ["Ana", "Bao", "Cleo"]
 users.insert(1, "Dan") -- ["Ana", "Dan", "Bao", "Cleo"]
 users.delete(0)        -- ["Dan", "Bao", "Cleo"]
-users.take(1)          -- "Bao": removes the item and returns it
-users.pop()            -- String?: removes and returns the last item, or `none` if the array is empty
-users.clear()          -- []
+console.log(users.take(1)) -- Bao
+console.log(users.pop()) -- Cleo
+users.clear() -- []
 ```
 
-`insert`, `delete` and `take` take an index like `users[index]` does: an index the compiler can't prove valid `throws IndexError` (see [smart bound checks](#smart-bound-checks)). `insert` accepts any index from `0` to `length`, to insert at the end. In the example above, the compiler knows the length of `users` at each line, so no `try` is needed.
+`insert`, `delete` and `take` use the same [bounds checks](#smart-bound-checks) as indexing. `insert` also accepts `length` to append. `take` removes and returns the indexed item. `pop` removes and returns the last item or gives `none` for an empty array. The compiler knows the length at each step above, so no `try` is needed.
 
-Adding or removing items requires a `mutable` array: these methods declare the `mutates` or `invalidates` effect, and calling a function that mutates a value is only allowed on a `mutable` value.
+Adding or removing items requires a mutable array. At level 3 the effects specify which references become invalid. Declare an invalidated reference again with `use` before reading it. See [owned references](/advanced/owned-references#after-invalidation).
 
-Each method invalidates only the references it may break. The compiler tracks this through its effects: a reference used after it was invalidated is a compile error, until it is declared again with `use`. See [owned references](/advanced/owned-references#after-invalidation).
+- `push` and `insert` can move all items when reallocating. They declare `mutates self`.
+- `delete(index)` shifts subsequent items. It declares `invalidates self[index..]`, preserving earlier references.
+- `pop` declares `invalidates self[self.length - 1]`, affecting only the removed item.
 
-- `push` and `insert` may reallocate the array's storage, which moves every item: they declare `mutates self`, which invalidates every reference into the array.
-- `delete(index)` shifts the items after `index`: it declares `invalidates self[index..]`, and the items before stay valid.
-- `pop` removes the last item only: it declares `invalidates self[self.length - 1]`, and the other references stay valid.
-
-```fa
+```fa planned
 mutable users = ["Ana", "Bao", "Cleo"]
 use first = users[0]
 use last = users[2]
@@ -122,7 +127,7 @@ console.log(first) -- "Ana"
 
 users.push("Dan")
 
-console.log(first) -- error: `first` was invalidated by `users.push`: declare it again with `use first = users[...]`
+console.log(first) -- error, push invalidated first
 ```
 
 ## Access and update
@@ -135,20 +140,28 @@ mutable scores = [100, 90, 80]
 scores[1] = 95
 ```
 
-Negative indices count from the end:
+Negative indices count from the end. If the compiler cannot prove an index valid, indexing throws `IndexError` on a miss. Propagate it with `try` or handle it with `catch` like any other [error](/values/errors). See [smart bound checks](#smart-bound-checks).
+
+Use `get` to receive an [optional](/values/optionals) value. Test membership with `is in`, `is not in` or `includes`. Array membership uses ordinary equality, so `Float.nan` never matches itself. A [set](/collections/sets#standard-hashing-and-equality) uses key equality.
 
 ```fa
-let last = numbers[-1] -- 30
+let numbers = [10, 20, 30]
+console.log(numbers[-1], numbers.get(5) ?? 0) -- 30 0
+console.log(20 is in numbers, numbers.includes(25)) -- true false
 ```
 
-Indexing is checked at compile time when the compiler can prove the index is valid. Otherwise, indexing `throws IndexError`, which must be propagated with `try` or handled with `catch` like any other [error](/values/errors). When a missing item is a normal situation, use `get`, which returns an [optional](/values/optionals) instead. `get` returns an optional reference to the item: `let` copies it, `use` keeps the reference (`(Integer in numbers)?`).
+Testing membership in a literal array can narrow the tested value. That proof lasts while the value is unchanged.
 
 ```fa
-let maybeValue = numbers.get(index) -- Integer?
-let value = numbers.get(index) ?? 0
+type Role = "admin" | "moderator"
+function welcome = (role: Role) => console.log(role)
+function check = (name: String) => {
+	if name is in ["admin", "moderator"] { welcome(name) }
+}
+check("admin")
 ```
 
-See [smart bound checks](#smart-bound-checks) below.
+Under the level 3 reference rules, `get` gives an optional reference. A `let` binding copies the value and `use` keeps the reference, for example `(Integer in numbers)?`.
 
 ## Iteration
 
@@ -164,7 +177,7 @@ for item, index in items {
 }
 ```
 
-Iterating yields **references**. When the array is `mutable`, the loop variable is a mutable reference, so writing through it writes into the array:
+The loop variable refers to the current item. Writing through it updates a mutable array.
 
 ```fa
 mutable scores = [1, 2, 3]
@@ -180,26 +193,25 @@ Adding or removing items of an array while iterating over it is a compile error.
 
 ## Slicing and copying
 
-Assigning an existing array moves it at last use. To keep both arrays, write `let duplicate = copy original`. This is the general structure rule, including recursive values and elements owning structures. `get`, indexing and iteration borrow elements; storing a borrowed structure element requires `copy`. See [memory management](/advanced/memory-management).
-
-Indexing with a [range](/values/ranges) copies the selected items into a new array. `..` excludes the upper bound, `..=` includes it.
+Indexing with a [range](/values/ranges) copies selected items into an independent array. `..` excludes the upper bound and `..=` includes it. A negative endpoint counts from the end.
 
 ```fa
 let data = [1, 2, 3, 4, 5]
-
-let middle = data[1..4] -- copies the items at indices 1, 2 and 3: [2, 3, 4]
-let same = data[1..=3]  -- [2, 3, 4]
-let tail = data[2..]    -- [3, 4, 5]
-let duplicate = copy data -- a full copy
+let middle = data[1..4]
+let same = data[1..=3]
+let tail = data[-2..]
+console.log(middle, middle == same, tail) -- [2, 3, 4] true [4, 5]
 ```
 
-Because a slice constructs an independent array, modifying it never modifies the original array. Construction copies ordinary items as values. Every stored structure item is a store like any other: it moves from a last-use owner or requires `copy` on the source (`MEM004`); unique items cannot be duplicated (`MEM003`). A callback always borrows its parameters, including structure items: `nested.some((item) => item.length > 0)` copies nothing. The word `copy` alone authorizes deep copying, never a method name.
+A start equal to `length` gives an empty slice. Reversed normalized bounds also give an empty slice, and `[..]` succeeds on an empty array. Bounds must stay within `-length` and `length`. An inclusive end must designate an existing item. To include every item, write `data[0..data.length]`. The compiler rejects `data[0..=data.length]`. Unproven bounds can throw `IndexError`. The same rules apply to strings and `Bytes`.
+
+The [level 3 ownership rules](/advanced/memory-management) move an existing array at its last use. Write `let duplicate = copy original` to keep both. Indexing, `get` and iteration borrow items. Storing a borrowed structure requires `copy`. A stored structure must move from a last-use owner or be explicitly copied (`MEM004`). Unique items cannot be duplicated (`MEM003`). Callback parameters are borrowed, so `nested.some((item) => item.length > 0)` copies nothing.
 
 ### Construction with structure items
 
-The same rule covers range slices, `filter`, `map`, concatenation with spreads, `Array.from` and other collection conversions, iterator `toArray`, array/object spreads and rest patterns. An in-place operation or a reference avoids creating another owner. The explicit copy of a source supplies independent items that can be transferred into the new construction:
+The same ownership rule covers range slices, `filter`, `map`, concatenation with spreads, `Array.from` and other collection conversions, iterator `toArray`, array/object spreads and rest patterns. An in-place operation or a reference avoids creating another owner. The explicit copy of a source supplies independent items that can be transferred into the new construction.
 
-```fa
+```fa planned
 let matrix = [[1], [2]]
 let slice = (copy matrix)[0..1]
 let filtered = (copy matrix).filter((row) => row.length > 0)
@@ -209,66 +221,91 @@ let converted = Array.from(copy matrix)
 let collected = (copy matrix).values().toArray()
 let spread = [...copy matrix]
 let [first, ...rest] = copy matrix
-console.log(matrix, slice, filtered, mapped, concatenated, converted, collected, spread, first, rest)
+console.log(matrix, slice, filtered, mapped, concatenated)
+console.log(converted, collected, spread, first, rest)
 ```
 
-Without those copies, retaining `matrix` while storing its nested arrays is `MEM004`. `matrix.some((row) => row.length > 0)` still borrows and needs no copy. The same item rule applies to set algebra (`union`, `intersection`, `difference`, `symmetricDifference`), non-in-place `sort`/`reverse`, map keys and values, and constructors building other collection kinds.
+Without those copies, retaining `matrix` while storing its nested arrays is `MEM004`. `matrix.some((row) => row.length > 0)` still borrows and needs no copy. The same item rule applies to set algebra (`union`, `intersection`, `difference` and the planned `symmetricDifference`), non-in-place `sort`/`reverse`, map keys and values, and constructors building other collection kinds.
 
-`use` keeps a view of the range instead. For example, `mutable use part = items[0..2]` refers to those items without copying them. You can assign its items through a mutable view, or reseat the reference with `reuse`. You cannot assign the view as a whole: `part = [7, 7]` is an error even when the lengths match. Assign the items in a loop to copy a range, or use `reuse part = items[2..4]` to change what the reference designates. An ordinary `mutable` copy of a slice remains assignable.
+At level 3, `mutable use part = items[0..2]` keeps a view of those items. Write individual items or reseat the view with `reuse part = items[2..4]`. Assigning the whole view, even to another array of equal length, is an error. An ordinary mutable slice copy remains assignable.
 
-Negative endpoints are normalized from the end: `data[-2..]` is `[4, 5]`. A start equal to `length` is allowed and gives an empty slice; reversed normalized bounds are empty, and `[..]` on an empty array succeeds. Bounds must remain within `-length` and `length`, with one exception: an inclusive end must designate an existing item. `data[0..=data.length]` is rejected; use `data[0..data.length]` to include every item. Certain invalid bounds are compile errors; unproven bounds throw `IndexError` rather than being clamped. These rules also apply to strings and `Bytes`.
-
-A slice view has no structural operation: `part.push(7)`, `part.clear()` and `part.reserve(8)` are errors. The same applies to inserting, deleting, taking or popping items and `deleteWhere`. Change the owner, then `reuse` the view. Item assignments through a mutable view remain valid.
+A view prohibits structural operations, including `push`, `clear`, `reserve`, insertion, deletion, taking, popping and `deleteWhere`. Change the owner and then `reuse` the view.
 
 ## Common methods
 
+`length` is a read-only property. Arrays, growing arrays, ordered columnars and strings have positions from `0` to `length - 1`. Sets, maps, pools and columnars have a `size`, which counts elements without assigning positions.
+
 ```fa
 let numbers = [3, 1, 2]
-
-numbers.length                           -- 3
-numbers.isEmpty()                        -- false
-numbers.includes(2)                      -- true
-numbers.indexOf(2)                       -- Integer?
-numbers.find((n) => n > 2)               -- (Integer in numbers)?: `let` copies it into an `Integer?`
-numbers.filter((n) => n > 1)             -- Array<Integer>
-numbers.map((n) => n * 2)                -- Array<Integer>
-numbers.reduce((total, n) => total + n, 0)
-numbers.sum()                            -- 6
-numbers.every((n) => n > 0)
-numbers.some((n) => n > 2)
-numbers.reverse()                        -- a reversed copy: [2, 1, 3]
-numbers.sort()                           -- a sorted copy: [1, 2, 3]
-numbers.sort((a, b) => b - a)            -- a copy sorted with a custom order: [3, 2, 1]
+console.log(numbers.length, numbers.isEmpty()) -- 3 false
+console.log(numbers.includes(2), numbers.indexOf(2)) -- true 2
+console.log(numbers.find((n) => n > 2)) -- 3
+console.log(numbers.filter((n) => n > 1)) -- [3, 2]
+console.log(numbers.map((n, i) => n * i)) -- [0, 1, 4]
+console.log(numbers.reduce((total, n) => total + n, 0)) -- 6
+console.log(numbers.sum()) -- 6
+console.log(numbers.every((n) => n > 0), numbers.some((n) => n > 2))
 ```
 
-`length` is a property, not a method. `sort()` and `reverse()` never modify the array: they return a new one.
+`indexOf` returns an optional index. `find` gives the first match or `none`. For a map the match is a copy of the key and value pair. Under the level 3 reference rules, `find` on other collections gives an optional reference like `get`. A `let` binding copies the value and `use` keeps the reference.
 
-- Like `get`, `find` returns an optional reference to the item it finds, on every collection: `let` copies it, `use` keeps the reference.
-- `find`, `every` and `some` stop at the first element that decides their result, on every collection and every target: their callback is not called on the elements after it. A [parallel view](/advanced/concurrency#1-parallel-iterations)'s `some` and `every` may call it on every element.
-- The callbacks of a collection whose elements have positions (`Array`, `GrowingArray`, `OrderedColumnar`) receive the item and its index, `(item, index)`; the other collections pass the item only, and maps pass `(key, value)`. A callback can declare fewer parameters.
-- `filter` returns a collection of the same kind (a `Set` for a `Set`; a growing collection gives its standard counterpart). `map` returns an `Array`, except on a map, where it maps the values and returns a `Map` with the same keys: mapping a set to a set is `Set.from(set.map(transform))`, since equal results merge.
-- `sum()` works on a collection of numbers, returns their base type, and is `0` when the collection is empty. An overflow stops the program, like any [arithmetic](/operations/arithmetic) overflow.
-- `sort()` uses the natural order of the items, which must be ordered (numbers are never sorted as strings). A custom order is a function whose result's sign decides: negative when `a` comes first, positive when `b` does, `0` (or `NaN`) when they are equivalent. Sorting is stable on every target: equivalent items keep their order.
+`find`, `some` and `every` stop once the result is known. On an empty collection they give `none`, `false` and `true` respectively. A [parallel view](/advanced/concurrency#1-parallel-iterations) may evaluate `some` or `every` for every element.
 
-The collections whose elements have positions (`Array`, `GrowingArray`, `OrderedColumnar`, and `String`) have a `length`: every index from `0` to `length - 1` is valid. The other collections (`Set`, `Map`, `Pool`, `Columnar`) have a `size`, the number of their elements, which bounds no index.
+### Callback arguments
 
-On a mutable array, these methods work in place:
+The callback can omit trailing parameters. `reduce` receives the accumulator before the arguments in this table and returns the initial value on an empty collection.
+
+| Collection | Arguments to `map`, `filter`, `find`, `some`, `every` | `map` result | `filter` result |
+| --- | --- | --- | --- |
+| `Array`, `GrowingArray`, `InlineArray` | `(item, index)` | `Array` | `Array` |
+| `Set`, `GrowingSet` | `(item)` | `Array` | `Set` |
+| `Map`, `GrowingMap` | `(key, value)` | `Map` with the same keys | `Map` |
+
+Mapping a set can produce duplicate values. Write `Set.from(set.map(transform))` to keep one of each. A map transforms its values while preserving the keys. Ordered columnars will also supply an index. Other planned unordered collections supply the item alone.
+
+A thrown error stops the traversal. As with other [throwing calls](/values/errors), propagate it with `try` or handle it with `catch`.
+
+```fa
+type BadValue = Errors { Negative }
+function checked = (n: Integer): Integer throws BadValue => {
+	if n < 0 { throw BadValue.Negative }
+	n
+}
+let inputs = [2, -1, 4]
+let result = inputs.map(checked) catch _ => [100]
+console.log(result) -- [100]
+```
+
+`sum()` adds numeric items in their base type and gives zero on an empty collection. Overflow follows the usual [arithmetic rules](/operations/arithmetic).
+
+### Ordering and deletion
+
+`reverse` and `sort` return new arrays. `sort()` uses the natural order of ordered items, comparing numbers numerically. A custom comparator returns a negative number when the first argument comes first and a positive number when the second comes first. Zero or `NaN` means they are equivalent. Sorting is stable, so equivalent items keep their original order.
+
+```fa
+let numbers = [3, 1, 2]
+console.log(numbers.reverse()) -- [2, 1, 3]
+console.log(numbers.sort()) -- [1, 2, 3]
+console.log(numbers.sort((a, b) => b - a)) -- [3, 2, 1]
+```
+
+Use the in-place methods to change a mutable array. Removing items inside a loop over the array is a compile error. `deleteWhere` takes a predicate on the item alone, with no index. On maps it takes the key and value.
 
 ```fa
 mutable numbers = [3, 1, 2]
-
-numbers.sortInPlace()             -- [1, 2, 3]
-numbers.reverseInPlace()          -- [3, 2, 1]
-numbers.deleteWhere((n) => n < 2) -- deletes the matching items: [3, 2]
+numbers.sortInPlace()
+numbers.reverseInPlace()
+numbers.deleteWhere((n) => n < 2)
+console.log(numbers) -- [3, 2]
 ```
 
-`deleteWhere` is the way to remove items while examining them: removing items of an array during a loop over it is a compile error.
+If a predicate throws, earlier deletions remain in effect. The item under examination and unvisited items remain present. A throwing comparator can leave earlier exchanges visible after `sortInPlace`.
 
-Chained calls whose callbacks are [pure](/functions/defining-functions#pure-functions) are fused into a single pass. See [iterating with methods](/control-flow/loops#iterating-with-methods).
+The compiler currently evaluates chained method calls separately. Fusing [pure](/functions/defining-functions#pure-functions) transformations into a single pass is a planned optimization. See [iterating with methods](/control-flow/loops#iterating-with-methods).
 
 ### Effects of the methods
 
-The methods that modify an array declare it in their signature with an [effect](/functions/defining-functions):
+The [effects](/functions/defining-functions) below describe the level 3 reference rules.
 
 | Method | Effect |
 | --- | --- |
@@ -279,18 +316,18 @@ The methods that modify an array declare it in their signature with an [effect](
 | `array[index] = value` | `mutates self[index]` |
 | `length`, `capacity`, `get`, `includes`, `indexOf`, `find`, `filter`, `map`, `reduce`, `every`, `some`, `sort`, `reverse` | none |
 
-`invalidates` implies `mutates`. Writing to one item (`mutates self[index]`) does not move the other items: the references to them stay valid, and so do the references to the written item. Only the references into the memory the old item owned are invalidated, like its string slices or the elements of its arrays; there are none for a flat item, like an `Integer`. See [mutations](/advanced/owned-references#mutations). The paths of an effect are evaluated with the values before the call: `self.length - 1` is the index of the last item before `pop` removes it, and `pop` on an empty array invalidates nothing.
+`invalidates` implies `mutates`. Writing an item preserves references to it and other items. It invalidates references into memory the old item owned, such as string slices and nested array elements. A flat item like an `Integer` has no such memory. See [mutations](/advanced/owned-references#mutations). Effect paths use the values before the call, so `self.length - 1` refers to the previous last item and popping an empty array invalidates nothing.
 
-An item of an array can't be passed to a method that mutates the same array: `users.push(users[0])` is an error, because `push` may move `users[0]` while reading it. Copy it first: `let first = users[0]`, then `users.push(first)`. See [arguments that alias](/advanced/reference-checking#arguments-that-alias).
+Passing an item to a method that mutates its own array can cause an aliasing error. For example, `users.push(users[0])` could move the item while reading it. For a scalar item, write `let first = users[0]` and then `users.push(first)`. See [arguments that alias](/advanced/reference-checking#arguments-that-alias).
 
 ## How it works
 
-An array stores its items **contiguously**, in a single block of memory, with its `length` and a **capacity**: the number of items the block can hold before it is full.
+The native design keeps items **contiguous**, in a single block with a length and capacity. The following costs describe operations on that storage.
 
-- Reading `array[index]` is one memory access, and iterating reads the block from start to end: this is the fastest layout for a loop.
-- `push` writes after the last item when the capacity allows it. Otherwise, it allocates a block twice as large and moves every item there: this is why `push` declares `mutates self`. Doubling keeps `push` constant on average.
-- `insert` and `delete(index)` move the items after `index` by one place: their cost grows with the number of items after `index`.
-- `pop` only shrinks the length.
+- Indexing takes one memory access and iteration reads the block from start to end.
+- `push` appends when capacity allows. Otherwise it allocates a block twice as large and moves every item there. Doubling keeps the average cost constant.
+- `insert` and `delete` shift subsequent items by one position.
+- `pop` shrinks the length.
 
 | Operation | Cost |
 | --- | --- |
@@ -303,11 +340,9 @@ Reserve the capacity with `from` or `reserve` when you know it, to skip the inte
 
 ## Smart bound checks
 
-Fa's compiler tracks how large a collection is and what range an index can take, so most bounds checks disappear at compile time. The rules it follows, and so the indices it proves, are fixed by the [range analysis](/values/numbers#range-analysis): every compiler accepts the same programs.
+Fa tracks collection lengths and possible index ranges. The [range analysis](/values/numbers#range-analysis) specifies the proofs every compiler must accept. A [contract](/functions/contracts#extracting-a-check) can carry an index bound across a call. Writing an element preserves length facts. A call that can change the length loses those facts and may supply new ones on success.
 
-A [contract](/functions/contracts#extracting-a-check) can carry an index bound across a function call. Writing one element preserves facts about the length. A call that can change the length loses those facts and may supply new ones on success.
-
-Consider this Rust code:
+Consider the following forms of indexing in Rust.
 
 ```rs
 let mut array = vec![1, 2, 3];
@@ -322,50 +357,48 @@ let first = unsafe { array.get_unchecked(0) };
 let first = array[0];
 ```
 
-A human can see that the first element is always there, but the compiler cannot.
-
-Fa knows the length of the array at that point, so it can read the first element with no check at all:
+In Fa the compiler knows the initial length and can eliminate the check. It rejects `array[3]` here because there are only three items.
 
 ```fa
 mutable array = [1, 2, 3]
-
--- no bounds check: the compiler knows the array has three items
 let first = array[0]
-console.log(@typeToString(Type<first>)) -- "Integer"
-
--- rejected at compile time
-let fourth = array[3]
+console.log(first) -- 1
 ```
 
-When the index comes from a [ranged integer](/values/numbers#minimum-and-maximum-values), the same reasoning applies:
+A [ranged integer](/values/numbers#minimum-and-maximum-values) can carry the same proof.
 
 ```fa
-let index: Integer<min = 0, max = 2> = readIndex()
-let value = array[index] -- no bounds check
-```
-
-When the compiler cannot prove the index is valid, indexing `throws IndexError`. Propagate the error with `try`, handle it with `catch`, or use `get` to receive an optional:
-
-```fa
-function readValue = (array: Array<Integer>, index: Integer): Integer throws IndexError => {
-	let value = try array[index] -- propagates `IndexError` to the caller
-	value
+function at = (index: Integer<min = 0, max = 2>): Integer => {
+	let array = [1, 2, 3]
+	array[index]
 }
-
-let caught = array[index] catch error => 0
-let fallback = array.get(index) ?? 0
+console.log(at(2)) -- 3
 ```
 
-Destructuring an array whose length is not proven can fail the same way, so it is preceded by `try`:
+When the index might fall outside the array, indexing throws `IndexError` on a miss. Propagate it with `try`, handle it with `catch` or use `get` for an optional.
+
+```fa
+function readValue = (array: Array<Integer>, index: Integer): Integer
+	throws IndexError
+=> try array[index]
+
+let array = [1, 2, 3]
+let caught = readValue(array, 5) catch _ => 0
+let fallback = array.get(5) ?? 0
+console.log(caught, fallback) -- 0 0
+```
+
+Destructuring an array whose length is unknown can fail the same way. Use `try let` to propagate the error.
 
 ```fa
 function firstTwo = (values: Array<Integer>): Integer throws IndexError => {
-	try let [first, second] = values -- `IndexError` if `values` has fewer than two items
+	try let [first, second] = values
 	first + second
 }
+console.log(firstTwo([3, 4]) catch _ => 0) -- 7
 ```
 
-This is why Fa needs no `get_unchecked`: there is a single indexing syntax, checked at compile time when possible, and its signature tells you whether it can fail. `get` is only for the cases where a missing item is expected.
+The same indexing syntax works for proven and uncertain bounds. Its signature tells you when it can fail.
 
 :::implementation
 ## Implementation details
@@ -380,7 +413,13 @@ The interpreter uses copy-on-write storage. JavaScript uses dense arrays and cop
 
 [Ordering tests](../../conformance/level-1/array-methods/order.fa) distinguish the copy methods from in-place changes. Sorting is stable. Strings compare by UTF-16 code unit. Numbers compare by value, with equal signed zeros and NaNs last.
 
+### Level 2
+
+The [checker](../../packages/checker/src/callbacks.rs) evaluates a receiver and callback once. It builds checked loops for traversal and calls the callback through its typed signature. [Array examples](../../conformance/level-2/array-callbacks.fa) exercise omitted arguments, short-circuiting, captures and empty inputs. [Errors](../../conformance/level-2/callback-errors.fa) stop the loop through the ordinary error path.
+
+[Comparator sorting](../../packages/checker/src/array_methods/order.rs) uses stable adjacent exchanges. [Predicate deletion](../../packages/checker/src/callbacks/delete.rs) commits each removal before the next test. Both engines execute the resulting IR. The checker uses length facts for [destructuring](../../conformance/level-2/destructuring/arrays.fa) and preserves source order for [spreads](../../conformance/level-2/tables/spreads.fa).
+
 ### Later work
 
-Comparators and transforms with callbacks need function values at level 2. Level 3 adds references and slice views. Native storage must preserve the initialized prefix during growth, relocation and cleanup. See the [reservation decision](../../design/decisions.md#reservation-is-a-storage-hint).
+Level 3 adds references and slice views. Native storage must preserve the initialized prefix during growth, relocation and cleanup. See the [reservation decision](../../design/decisions.md#reservation-is-a-storage-hint).
 :::

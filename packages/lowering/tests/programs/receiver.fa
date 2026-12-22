@@ -1,0 +1,6 @@
+type Counter = {
+	value: Integer
+	function plus = (self, amount: Integer = self.value) => self.value + amount
+}
+function make = (): Counter => Counter { value = 2 }
+console.log(make().plus())

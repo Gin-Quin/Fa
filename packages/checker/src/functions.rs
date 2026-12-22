@@ -17,6 +17,7 @@ use crate::values::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
 mod arguments;
 mod declarations;
 mod lambdas;
+mod methods;
 mod values;
 
 pub(crate) use arguments::DefaultArgument;
@@ -24,6 +25,7 @@ pub(crate) use arguments::DefaultArgument;
 pub struct FunctionEntry<'tree> {
 	pub name: &'tree str,
 	pub(crate) declaration: Name,
+	pub(crate) owner: Option<usize>,
 	pub is_predicate: bool,
 	/// `None` when a part of it is refused: the error is reported, its body is not checked and
 	/// its calls report nothing more.
@@ -92,7 +94,7 @@ impl<'tree> Checker<'tree> {
 		for &statement in statements {
 			match syntax::view(self.tree, statement) {
 				View::Function { name, is_predicate } => {
-					self.declare_function(name, is_predicate, statement);
+					self.declare_function(name, is_predicate, statement, None);
 				}
 				View::TypeDeclaration {
 					name,
@@ -156,9 +158,18 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	fn declare_function(&mut self, name: Name, is_predicate: bool, statement: usize) {
+	fn declare_function(
+		&mut self,
+		name: Name,
+		is_predicate: bool,
+		statement: usize,
+		owner: Option<usize>,
+	) {
 		let text = self.text(name);
-		if self.duplicate_declaration(text) {
+		if owner.map_or_else(
+			|| self.duplicate_declaration(text),
+			|owner| self.owned_function(owner, text).is_some(),
+		) {
 			self.error(
 				codes::DECLARED_TWICE,
 				format!("`{text}` is already declared: give this function another name"),
@@ -168,6 +179,7 @@ impl<'tree> Checker<'tree> {
 		self.functions.push(FunctionEntry {
 			name: text,
 			declaration: name,
+			owner,
 			is_predicate,
 			signature: None,
 			result: ResultState::Unread(statement),
@@ -184,8 +196,7 @@ impl<'tree> Checker<'tree> {
 			return;
 		};
 		self.functions[function].result = ResultState::Pending;
-		let name = self.functions[function].declaration;
-		self.in_declaration(name, |checker| {
+		self.in_function(function, |checker| {
 			checker.once(None, |checker| checker.read_signature(function, statement))
 		});
 	}
@@ -412,6 +423,33 @@ impl<'tree> Checker<'tree> {
 			Parameter::Invalid => return None,
 		};
 		let text = self.text(name);
+		if text == "self" {
+			let Some(owner) = self.functions[function]
+				.owner
+				.filter(|_| body.locals.is_empty())
+			else {
+				self.error(
+					codes::MISPLACED_SELF,
+					"Write `self` only as the first parameter of a method",
+					name.span(),
+				);
+				return None;
+			};
+			if type_expression.is_some() {
+				self.error(
+					codes::TYPED_SELF,
+					"Remove this type annotation. The enclosing type gives `self` its type",
+					name.span(),
+				);
+				return None;
+			}
+			let ty = self.resolved(owner, name.span())?;
+			let receiver = body
+				.declare(text, name.span(), LocalKind::Parameter, Some(ty))
+				.ok()?;
+			body.mark_read(receiver);
+			return Some(None);
+		}
 		let value_type = type_expression.and_then(|written| self.written_type(written, false));
 		if let Some(later) = self.refused_name(name, true) {
 			self.later(later, name.span());
@@ -458,8 +496,7 @@ impl<'tree> Checker<'tree> {
 		if std::mem::replace(&mut entry.is_checked, true) {
 			return;
 		}
-		let name = entry.declaration;
-		self.in_declaration(name, |checker| {
+		self.in_function(function, |checker| {
 			checker.once(Some(function), |checker| checker.check_body(function))
 		});
 	}
@@ -643,6 +680,11 @@ impl<'tree> Checker<'tree> {
 		if let View::Access([first, second]) = syntax::view(self.tree, callee)
 			&& let Some(qualifier) = self.type_qualifier(body, *first)
 		{
+			if let View::Name(name) = syntax::view(self.tree, *second)
+				&& let Some(method) = self.method_id(qualifier, self.text(name))
+			{
+				return self.user_call(body, method, None, arguments, span);
+			}
 			if let Type::Enumeration(id) = qualifier
 				&& let View::Name(name) = syntax::view(self.tree, *second)
 			{
@@ -688,6 +730,17 @@ impl<'tree> Checker<'tree> {
 			return self.indirect_call(body, function, arguments, span);
 		}
 		let callee = self.callee(body, callee);
+		self.direct_call(body, callee, None, arguments, span)
+	}
+
+	fn direct_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		callee: Option<Callee>,
+		receiver: Option<Value>,
+		arguments: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
 		let entry = match callee {
 			Some(Callee::Function(function)) => self.functions.get(function.0 as usize),
 			_ => None,
@@ -702,15 +755,15 @@ impl<'tree> Checker<'tree> {
 			.collect();
 		if let Some(Callee::Function(function)) = callee
 			&& let Some(signature) = entry.and_then(|entry| entry.signature.as_ref())
-			&& (arguments
-				.iter()
-				.any(|&index| syntax::supplied_argument(self.tree, index).is_some())
+			&& (receiver.is_some()
+				|| arguments
+					.iter()
+					.any(|&index| syntax::supplied_argument(self.tree, index).is_some())
 				|| (arguments.len() < parameters.len()
 					&& signature.defaults.iter().any(Option::is_some)))
 		{
-			let defaults = signature.defaults.clone();
 			return self.nested(span, 1, |checker| {
-				checker.bound_call(body, function, span, arguments, &parameters, &defaults)
+				checker.bound_call(body, function, span, arguments, &parameters, receiver)
 			});
 		}
 		let (values, effects) = self.arguments(body, arguments, &parameters, callee);
@@ -861,6 +914,30 @@ impl<'tree> Checker<'tree> {
 		Some(value)
 	}
 
+	fn record_call(&mut self, function: FunctionId, span: SourceSpan) -> Option<Callee> {
+		let position = function.0 as usize;
+		self.read_function(position);
+		let entry = &self.functions[position];
+		// A default cannot depend on the signature or inferred result
+		// that is waiting for its own type.
+		if entry.result == ResultState::Pending
+			&& (entry.signature.is_none() || (entry.is_checked && self.caller.is_none()))
+		{
+			if !self.initializer_calls_back(position) {
+				self.later(later("a recursive type", 3), span);
+			}
+			return None;
+		}
+		if self.loops.rehearsing != Some(Rehearsal::Loop)
+			&& let Some(caller) = self
+				.caller
+				.and_then(|caller| self.functions.get_mut(caller))
+		{
+			caller.callees.push(position);
+		}
+		Some(Callee::Function(function))
+	}
+
 	/// What a call calls, or `None` after an error.
 	fn callee(&mut self, body: &mut Body<'tree>, callee: usize) -> Option<Callee> {
 		let span = self.span(callee);
@@ -868,28 +945,17 @@ impl<'tree> Checker<'tree> {
 			View::Name(name) => {
 				let text = self.text(name);
 				if let Some(function) = self.function_named(text) {
-					let position = function.0 as usize;
-					self.read_function(position);
-					let entry = &self.functions[position];
-					// A default cannot depend on the signature or inferred result
-					// that is waiting for its own type.
-					if entry.result == ResultState::Pending
-						&& (entry.signature.is_none()
-							|| (entry.is_checked && self.caller.is_none()))
-					{
-						if !self.initializer_calls_back(position) {
-							self.later(later("a recursive type", 3), span);
-						}
-						return None;
-					}
-					if self.loops.rehearsing != Some(Rehearsal::Loop)
-						&& let Some(caller) = self
-							.caller
-							.and_then(|caller| self.functions.get_mut(caller))
-					{
-						caller.callees.push(position);
-					}
-					return Some(Callee::Function(function));
+					return self.record_call(function, span);
+				}
+				if let Some(owner) = self.method_owner
+					&& self.owned_function(owner, text).is_some()
+				{
+					self.error(
+						codes::UNQUALIFIED_METHOD,
+						format!("Qualify `{text}` with `Self` or `self`"),
+						span,
+					);
+					return None;
 				}
 				self.unknown_name(body, text, span);
 				None

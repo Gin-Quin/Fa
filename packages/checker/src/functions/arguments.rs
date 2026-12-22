@@ -172,16 +172,25 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		arguments: &[usize],
 		parameters: &[(&str, Type)],
-		defaults: &[Option<DefaultArgument>],
+		receiver: Option<Value>,
 	) -> Option<Value> {
-		let name = self.functions[function.0 as usize].name;
-		let positions =
-			self.positions(name, span, arguments, parameters, |i| defaults[i].is_some())?;
+		let entry = &self.functions[function.0 as usize];
+		let name = entry.name;
+		let defaults = entry.signature.as_ref()?.defaults.clone();
+		let first = usize::from(receiver.is_some());
+		let positions = self.positions(name, span, arguments, &parameters[first..], |i| {
+			defaults[first + i].is_some()
+		})?;
 		let mut locals = vec![None; parameters.len()];
 		let mut statements = Vec::with_capacity(parameters.len());
 		let mut effects = Effects::NONE;
 		let mut valid = true;
+		if let Some(value) = receiver {
+			effects = value.effects;
+			locals[0] = Some(self.bind_argument(body, parameters[0].1, value, &mut statements)?);
+		}
 		for (position, index) in positions {
+			let position = first + position;
 			let expected = parameters[position].1;
 			let Some(value) = self.value(body, index, Wants::Type(expected)) else {
 				valid = false;

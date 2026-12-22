@@ -53,8 +53,12 @@ impl<'tree> Checker<'tree> {
 			);
 			return;
 		}
+		let owner = self.declared_types.len();
 		self.declared_types
 			.push(DeclaredType { name, value, state });
+		if state == Resolution::Pending {
+			self.declare_methods(owner, value);
+		}
 	}
 
 	/// Resolves every declared type, in the order of the file, so that each error is reported
@@ -68,6 +72,9 @@ impl<'tree> Checker<'tree> {
 
 	/// The position of the type declared with this name.
 	pub fn declared_type(&self, text: &str) -> Option<usize> {
+		if text == "Self" {
+			return self.method_owner;
+		}
 		let declaration = self.modules.lookup(text)?;
 		self.declared_types
 			.iter()
@@ -102,6 +109,9 @@ impl<'tree> Checker<'tree> {
 				let value_type = self.in_declaration(name, |checker| {
 					checker.once(None, |checker| {
 						checker.nested(span, 1, |checker| match syntax::view(checker.tree, value) {
+							View::Object(members) => {
+								checker.declared_object(Some(position), members)
+							}
 							View::Enumeration(members) => checker.enumeration(name, members),
 							View::NamedUnion {
 								members,
@@ -126,15 +136,44 @@ impl<'tree> Checker<'tree> {
 
 	/// `{ x: Integer, y: Integer }`: each field once, with a type that has values.
 	pub fn object_type(&mut self, members: &[usize]) -> Option<Type> {
+		self.declared_object(None, members)
+	}
+
+	fn declared_object(&mut self, owner: Option<usize>, members: &[usize]) -> Option<Type> {
 		let mut fields = Vec::with_capacity(members.len());
 		let mut valid = true;
+		let mut methods = Vec::new();
 		for &member in members {
+			if let View::Function { name, .. } = syntax::view(self.tree, member) {
+				if owner.is_none() {
+					self.error(
+						codes::ANONYMOUS_METHOD,
+						"Declare this method inside a named type",
+						name.span(),
+					);
+					valid = false;
+				}
+				methods.push(name);
+				continue;
+			}
 			match self.written_field(member, &fields) {
 				Some(field) => fields.push(field),
 				None => valid = false,
 			}
 		}
-		valid.then(|| Type::Object(self.types.add_object(fields)))
+		let identity = owner.filter(|_| !methods.is_empty());
+		for method in methods {
+			let name = self.text(method);
+			if Field::find(&fields, name).is_some() {
+				self.error(
+					codes::DECLARED_TWICE,
+					format!("A field already has the name `{name}`"),
+					method.span(),
+				);
+				valid = false;
+			}
+		}
+		valid.then(|| Type::Object(self.types.object_with_owner(identity, fields)))
 	}
 
 	fn written_field(&mut self, member: usize, fields: &[Field]) -> Option<Field> {
@@ -330,6 +369,14 @@ impl<'tree> Checker<'tree> {
 		let mut literal = Literal::new(fields, members.len());
 		for &member in members {
 			let given = match syntax::member(self.tree, member) {
+				_ if matches!(syntax::view(self.tree, member), View::Function { .. }) => {
+					self.error(
+						codes::ANONYMOUS_METHOD,
+						"Declare this method inside a named type",
+						self.span(member),
+					);
+					None
+				}
 				Member::Spread(source) => {
 					self.spread(body, source, self.span(member), &mut literal)
 				}
@@ -507,6 +554,14 @@ impl<'tree> Checker<'tree> {
 		let mut updated = Some(Vec::with_capacity(members.len()));
 		for &member in members {
 			let given = match syntax::member(self.tree, member) {
+				_ if matches!(syntax::view(self.tree, member), View::Function { .. }) => {
+					self.error(
+						codes::ANONYMOUS_METHOD,
+						"Declare this method inside a named type",
+						self.span(member),
+					);
+					None
+				}
 				Member::Spread(_) => {
 					self.error(
 						codes::UPDATE_NOT_IN_PLACE,
@@ -859,6 +914,9 @@ impl<'tree> Checker<'tree> {
 			{
 				let member_span = SourceSpan::new(span.start, name.span().end);
 				let value = match qualifier {
+					ty if let Some(function) = checker.method_id(ty, checker.text(name)) => {
+						checker.function_value(function, member_span)?
+					}
 					Type::Fields(id) => return checker.qualified_flags(id, names, span),
 					Type::Enumeration(id) => checker.enumeration_property(id, name, member_span)?,
 					_ => {
@@ -977,6 +1035,17 @@ impl<'tree> Checker<'tree> {
 
 	/// The field `name` of an object, with the facts of its place when it has one.
 	fn field(&mut self, body: &mut Body<'tree>, object: Value, name: Name) -> Option<Value> {
+		if self
+			.method_id(object.value_type(), self.text(name))
+			.is_some()
+		{
+			self.error(
+				codes::BOUND_METHOD,
+				"Call this method here, or read it through its type to pass it as a function",
+				name.span(),
+			);
+			return None;
+		}
 		if let Some(field) = self.shared_field(object.value_type(), self.text(name)) {
 			let span = SourceSpan::new(object.span().start, name.span().end);
 			let value = self.read_shared_field(body, object, field, span)?;

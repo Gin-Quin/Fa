@@ -1,0 +1,37 @@
+type Human = {
+	name: String
+	function describe = (self) => "human {self.name}"
+}
+type Hero = {
+	name: String
+	function describe = (self) => "hero {self.name}"
+}
+let hero = Hero { name = "Sal" }
+let human: Human = hero
+function introduce = (person: Human) => person.describe()
+console.log(hero.describe(), human.describe(), introduce(hero))
+-- prints: hero Sal human Sal human Sal
+
+type Score = {
+	n: Integer
+	function add = (self, amount: Integer = self.n, other: Integer = 0) => self.n + amount + other
+	function positive = (self, amount: Integer): Integer where amount > 0 => self.n + amount
+}
+function score = (): Score => {
+	console.log("receiver")
+	Score { n = 3 }
+}
+function next = (n: Integer): Integer => {
+	console.log(n)
+	n
+}
+console.log(score().add(other = next(5), amount = next(4)))
+-- prints: receiver
+-- prints: 5
+-- prints: 4
+-- prints: 12
+console.log(score().add(), score().positive(1))
+-- prints: receiver
+-- prints: receiver
+-- prints: 6 4
+console.log([hero].map(Hero.describe)) -- prints: ["hero Sal"]

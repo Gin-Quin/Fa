@@ -183,13 +183,12 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn duplicate_declaration(&self, text: &str) -> bool {
-		self.functions
+		self.functions.iter().any(|entry| {
+			entry.owner.is_none() && self.modules.owns(entry.declaration) && entry.name == text
+		}) || self
+			.declared_types
 			.iter()
-			.any(|entry| self.modules.owns(entry.declaration) && entry.name == text)
-			|| self
-				.declared_types
-				.iter()
-				.any(|ty| self.modules.owns(ty.name) && self.text(ty.name) == text)
+			.any(|ty| self.modules.owns(ty.name) && self.text(ty.name) == text)
 	}
 
 	/// Re-evaluate a field default among the declarations where it was written.
@@ -204,11 +203,13 @@ impl<'tree> Checker<'tree> {
 	/// A dependency may need its own signature or body checked immediately.
 	pub fn in_declaration<T>(&mut self, name: Name, f: impl FnOnce(&mut Self) -> T) -> T {
 		let saved = self.modules.current;
+		let method = self.method_owner.take();
 		if let Some(&owner) = self.modules.owners.get(&name) {
 			self.modules.current = owner;
 		}
 		let result = f(self);
 		self.modules.current = saved;
+		self.method_owner = method;
 		result
 	}
 

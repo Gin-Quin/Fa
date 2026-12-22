@@ -188,6 +188,15 @@ impl<'tree> Checker<'tree> {
 				if !value.effects.completes {
 					return Some(value.as_ref().clone().at(span));
 				}
+				if let Some(function) = self.method_id(value.value_type(), self.text(*name)) {
+					return self.user_call(
+						body,
+						function,
+						Some(value.as_ref().clone()),
+						arguments,
+						span,
+					);
+				}
 				match (value.value_type(), self.text(*name)) {
 					(Type::Object(id), field)
 						if let Some((position, _)) =

@@ -401,7 +401,7 @@ pub struct Types {
 	pub(crate) all_errors: Option<Type>,
 	literals: Vec<String>,
 	unions: Vec<Vec<Type>>,
-	objects: Vec<Vec<Field>>,
+	objects: Vec<(Option<usize>, Vec<Field>)>,
 	arrays: Vec<Type>,
 	functions: Vec<FunctionType>,
 }
@@ -936,11 +936,25 @@ impl Types {
 
 	/// The identifier of the object type with these fields, in this order.
 	pub fn add_object(&mut self, fields: Vec<Field>) -> ObjectId {
-		ObjectId(position_of(&mut self.objects, fields))
+		self.object_with_owner(None, fields)
+	}
+
+	/// A declaration with methods retains its identity for member resolution.
+	/// Structural compatibility still compares only stored fields.
+	pub(crate) fn object_with_owner(
+		&mut self,
+		owner: Option<usize>,
+		fields: Vec<Field>,
+	) -> ObjectId {
+		ObjectId(position_of(&mut self.objects, (owner, fields)))
+	}
+
+	pub(crate) fn object_owner(&self, id: ObjectId) -> Option<usize> {
+		self.objects[id.0 as usize].0
 	}
 
 	pub fn fields(&self, id: ObjectId) -> &[Field] {
-		&self.objects[id.0 as usize]
+		&self.objects[id.0 as usize].1
 	}
 
 	/// Whether the object type is a tuple: its fields are named by their positions. A name of the

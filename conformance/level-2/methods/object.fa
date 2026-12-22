@@ -1,0 +1,17 @@
+type Counter = {
+	value: Integer
+	format: (value: Integer) => String
+	function create = (start: Integer): Self => Self {
+		value = start
+		format = (value) => "{value}"
+	}
+	function zero = (): Self => Self.create(0)
+	function double = (self): Integer => self.value * 2
+	function display = (self) => console.log(self.format(self.double()))
+}
+let counter = Counter.create(12)
+counter.display() -- prints: 24
+let double = Counter.double
+let create = Counter.create
+console.log(double(counter), Counter.double(create(3)), Counter.zero().double())
+-- prints: 24 6 0

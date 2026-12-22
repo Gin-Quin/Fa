@@ -1,0 +1,23 @@
+file "receiver.fa"
+entry %entry
+
+function plus(self: { value: Int53 }, amount: Int53): Int53 {
+	local %0: Int53 = add(self.value, amount) or stop "Integer" at 3:58
+	return %0
+}
+
+function make(): { value: Int53 } {
+	local %0: { value: Int53 } = record(2)
+	return %0
+}
+
+function %default0(self: { value: Int53 }): Int53 {
+	return self.value
+}
+
+function %entry(): Void {
+	local %0: { value: Int53 } = call make()
+	local %1: Int53 = call %default0(%0)
+	local %2: Int53 = call plus(%0, %1)
+	call console.log(%2)
+}

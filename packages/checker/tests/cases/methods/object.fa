@@ -1,0 +1,13 @@
+type Counter = {
+	value: Integer
+	function make = (value: Integer) => Self { value = value }
+	function again = (): Self => make(3) -- error: FN043
+	function add = (self, n: Integer): Integer where n > 0 => self.value + n
+}
+type Typed = { function invalid = (self: Typed) => 1 } -- error: FN041
+type Later = { function invalid = (n: Integer, self) => n } -- error: FN040
+type Twice = { flag: Boolean, function flag = (self) => self.flag } -- error: E-DECL-2
+let bad = { value = 2, function get = (self) => self.value } -- error: FN042
+let counter = Counter.make(3)
+let missing = counter.add -- error: FN044
+let invalid = counter.add(0) -- error: E-CONTRACT-1

@@ -28,6 +28,8 @@ pub struct Checker<'tree> {
 	pub declared_types: Vec<DeclaredType>,
 	pub diagnostics: Vec<Diagnostic>,
 	pub functions: Vec<FunctionEntry<'tree>>,
+	/// Lexical type of the current method, including nested closures.
+	pub method_owner: Option<usize>,
 	/// Generated functions for omitted arguments, closures and adapters.
 	pub defaults: Vec<crate::checked::Function>,
 	pub globals: crate::startup::Globals,
@@ -140,6 +142,7 @@ fn check_sources<'tree>(
 		declared_types: Vec::new(),
 		diagnostics: Vec::new(),
 		functions: Vec::new(),
+		method_owner: None,
 		defaults: Vec::new(),
 		top_level_values: Vec::new(),
 		globals: Default::default(),

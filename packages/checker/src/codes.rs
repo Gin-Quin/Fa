@@ -5,6 +5,17 @@ pub const LATER_LEVEL: &str = "E-LEVEL-1";
 /// Code that nests deeper than `checked::MAXIMUM_DEPTH`.
 pub const DEPTH_LIMIT: &str = "E-LIMIT-1";
 
+/// A receiver belongs at the start of a method signature.
+pub const MISPLACED_SELF: &str = "FN040";
+/// A receiver always has its enclosing type.
+pub const TYPED_SELF: &str = "FN041";
+/// Only a type declaration can introduce a method.
+pub const ANONYMOUS_METHOD: &str = "FN042";
+/// Calls within a type also require a receiver.
+pub const UNQUALIFIED_METHOD: &str = "FN043";
+/// A method value needs its type as qualifier.
+pub const BOUND_METHOD: &str = "FN044";
+
 /// The program cannot invoke its exported function.
 pub const ENTRY_SIGNATURE: &str = "MOD015";
 /// Initializers form a dependency cycle.

@@ -17,10 +17,15 @@ use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax::{self, View};
 use crate::values::Wants;
 
+mod patterns;
+
 #[derive(Default)]
 pub struct Globals {
 	values: HashMap<Name, Declaration>,
 	names: Vec<Name>,
+	/// Every name of a pattern shares one initializer for the source and defaults.
+	pub(super) patterns: HashMap<usize, Vec<Name>>,
+	pattern_sources: Vec<(FunctionId, Name)>,
 	reading: Vec<(Name, Option<usize>)>,
 }
 
@@ -44,6 +49,14 @@ struct Initializer {
 	id: FunctionId,
 	ty: Type,
 	interval: Option<Interval>,
+}
+
+fn initial_interval(kind: LocalKind, ty: Type, interval: Option<Interval>) -> Option<Interval> {
+	if kind == LocalKind::Let && !matches!(ty, Type::Union(_)) {
+		interval
+	} else {
+		None
+	}
 }
 
 impl Globals {
@@ -106,9 +119,18 @@ impl<'tree> Checker<'tree> {
 
 	/// A declaration already checked as an initializer is available at entry.
 	pub fn bind_module(&mut self, body: &mut Body<'tree>, index: usize) -> bool {
-		let View::Declaration { name, kind, .. } = syntax::view(self.tree, index) else {
-			return false;
-		};
+		if let Some(names) = self.globals.patterns.get(&index) {
+			let mut bound = false;
+			for name in names.clone() {
+				bound |= self.bind_module_value(body, name);
+			}
+			return bound;
+		}
+		matches!(syntax::view(self.tree, index),
+			View::Declaration { name, .. } if self.bind_module_value(body, name))
+	}
+
+	fn bind_module_value(&mut self, body: &mut Body<'tree>, name: Name) -> bool {
 		let Some(value) = self.globals.values.get(&name) else {
 			return false;
 		};
@@ -117,7 +139,7 @@ impl<'tree> Checker<'tree> {
 			State::Ready(init) => Some(init),
 			_ => None,
 		};
-		if let Some(local) = self.declare(body, name, kind, init.map(|i| i.ty))
+		if let Some(local) = self.declare(body, name, value.kind, init.map(|i| i.ty))
 			&& let Some(init) = init
 		{
 			self.connect(body, local, init);
@@ -148,28 +170,64 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn initializer(&mut self, name: Name) -> Option<Initializer> {
-		let value = self.globals.values.get_mut(&name)?;
+		let value = self.globals.values.get(&name)?;
+		let index = value.index;
 		match value.state {
 			State::Ready(init) => return Some(init),
 			State::Failed => return None,
 			State::Reading => {
-				let first = self.globals.reading.iter().position(|&(n, _)| n == name)?;
+				let first = self
+					.globals
+					.reading
+					.iter()
+					.position(|&(n, _)| self.globals.values[&n].index == index)?;
 				self.report_cycle(first);
 				return None;
 			}
 			State::Pending => {}
 		}
-		value.state = State::Reading;
-		let index = value.index;
+		let names = self
+			.globals
+			.patterns
+			.get(&index)
+			.cloned()
+			.unwrap_or_else(|| vec![name]);
+		for item in &names {
+			self.globals.values.get_mut(item)?.state = State::Reading;
+		}
 		self.globals.reading.push((name, self.caller));
-		let init = self.nested(name.span(), 1, |checker| {
+		let results = self.nested(name.span(), 1, |checker| {
 			checker.in_declaration(name, |checker| {
-				checker.once(None, |checker| checker.check_initializer(index))
+				checker.once(None, |checker| checker.read_initializers(index, &names))
 			})
 		});
 		self.globals.reading.pop();
-		self.globals.values.get_mut(&name)?.state = init.map_or(State::Failed, State::Ready);
-		init
+		let mut selected = None;
+		for (position, item) in names.into_iter().enumerate() {
+			let init = results.as_ref().map(|items| items[position]);
+			self.globals.values.get_mut(&item)?.state = init.map_or(State::Failed, State::Ready);
+			if item == name {
+				selected = init;
+			}
+		}
+		selected
+	}
+
+	fn read_initializers(&mut self, index: usize, names: &[Name]) -> Option<Vec<Initializer>> {
+		if let View::Destructuring {
+			kind,
+			pattern,
+			value,
+			try_span,
+		} = syntax::view(self.tree, index)
+		{
+			let mut body = Body::new(ReturnRule::FieldDefault);
+			let bindings = self.destructuring(&mut body, kind, pattern, value, try_span)?;
+			self.check_initializer_errors(&body, value)?;
+			self.pattern_initializers(body, bindings, names, self.span(value))
+		} else {
+			Some(vec![self.check_initializer(index)?])
+		}
 	}
 
 	/// A function waiting for its own inferred result through a module
@@ -235,6 +293,22 @@ impl<'tree> Checker<'tree> {
 		let wants = written.flatten().map_or(Wants::Value, Wants::Type);
 		let result = self.tail(&mut body, value, wants)?;
 		self.written_twice(written, value, &result);
+		self.check_initializer_errors(&body, value)?;
+		let text = self.text(name);
+		let (result, ty) = self.named(
+			result,
+			written,
+			&format!("`{text}`"),
+			&format!("{text}: Integer? = none"),
+		)?;
+		let interval = initial_interval(kind, ty, result.interval);
+		self.report_unused(&body);
+		let checked = checked_body(body, result.into_block().block)?;
+		let id = self.generated_function("init", name.span(), 0, ty, checked);
+		Some(Initializer { id, ty, interval })
+	}
+
+	fn check_initializer_errors(&mut self, body: &Body, value: usize) -> Option<()> {
 		if body.errors != Type::Never {
 			self.error(
 				codes::INITIALIZER_ERROR,
@@ -243,22 +317,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		let text = self.text(name);
-		let (result, ty) = self.named(
-			result,
-			written,
-			&format!("`{text}`"),
-			&format!("{text}: Integer? = none"),
-		)?;
-		let interval = if kind == LocalKind::Let && !matches!(ty, Type::Union(_)) {
-			result.interval
-		} else {
-			None
-		};
-		self.report_unused(&body);
-		let checked = checked_body(body, result.into_block().block)?;
-		let id = self.generated_function("init", name.span(), 0, ty, checked);
-		Some(Initializer { id, ty, interval })
+		Some(())
 	}
 
 	pub fn startup(
@@ -278,6 +337,7 @@ impl<'tree> Checker<'tree> {
 					None
 				}
 			})
+			.chain(self.globals.pattern_sources.iter().copied())
 			.collect();
 		if initializers.is_empty() {
 			return;

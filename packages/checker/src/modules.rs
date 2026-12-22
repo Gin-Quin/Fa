@@ -312,6 +312,20 @@ impl<'tree> Checker<'tree> {
 			}
 			let name = match syntax::view(self.tree, index) {
 				View::Test { .. } if self.modules.is_test() => continue,
+				View::Destructuring { kind, pattern, .. }
+					if let Some(kind) = crate::destructuring::declaration_kind(kind) =>
+				{
+					let mut names = syntax::binding_names(self.tree, pattern);
+					let mut seen = HashSet::new();
+					// The pattern checker reports repeated names at their binding.
+					names.retain(|&name| seen.insert(self.text(name)));
+					for &name in &names {
+						self.bind_declaration(name);
+						self.globals.register(name, index, kind, module);
+					}
+					self.globals.patterns.insert(index, names);
+					continue;
+				}
 				View::Function { name, .. }
 				| View::TypeDeclaration { name, .. }
 				| View::Declaration { name, .. }

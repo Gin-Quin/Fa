@@ -62,6 +62,14 @@ impl Bindings {
 	}
 }
 
+pub(crate) fn declaration_kind(kind: DeclarationKind) -> Option<LocalKind> {
+	match kind {
+		DeclarationKind::Let => Some(LocalKind::Let),
+		DeclarationKind::Mutable => Some(LocalKind::Mutable),
+		DeclarationKind::Use | DeclarationKind::MutableUse => None,
+	}
+}
+
 impl<'tree> Checker<'tree> {
 	pub fn destructuring(
 		&mut self,
@@ -71,14 +79,10 @@ impl<'tree> Checker<'tree> {
 		source: usize,
 		try_span: Option<SourceSpan>,
 	) -> Option<Bindings> {
-		let kind = match kind {
-			DeclarationKind::Let => LocalKind::Let,
-			DeclarationKind::Mutable => LocalKind::Mutable,
-			DeclarationKind::Use | DeclarationKind::MutableUse => {
-				self.later(later("a reference binding", 3), self.span(pattern));
-				self.recover_pattern(body, pattern);
-				return None;
-			}
+		let Some(kind) = declaration_kind(kind) else {
+			self.later(later("a reference binding", 3), self.span(pattern));
+			self.recover_pattern(body, pattern);
+			return None;
 		};
 		let check = |checker: &mut Self, body: &mut Body<'tree>| {
 			let value = checker.value(body, source, Wants::Value)?;

@@ -1,0 +1,9 @@
+function source = (): { who: String, index: Integer } => {
+	console.log("seed")
+	{ who = "Ada", index = base + 2 }
+}
+let base = 40
+export namespace = {
+	let { who as name, index as code } = source()
+	function read = () => "{name}{code}"
+}

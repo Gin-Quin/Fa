@@ -1,0 +1,2 @@
+let (one, two) = (two, 2) -- error: MOD007
+export = one

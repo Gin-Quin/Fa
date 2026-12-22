@@ -1,0 +1,22 @@
+function load = (): Tuple<{ name: String, age: Integer, active: Boolean }, Integer> => {
+	console.log("load")
+	({ name = "Ada", age = 28, active = true }, 0)
+}
+mutable ({ name, age as years, ...details }, count) = load()
+function describe = () => console.log(name, years, details.active, count)
+describe()
+-- prints: load
+-- prints: Ada 28 true 0
+count += 1
+years += 1
+describe()
+-- prints: Ada 29 true 1
+console.log(label)
+let { first as label } = { first = "later" }
+-- prints: later
+let { x, y = x + 1 } = { x = 1 }
+function small = (): UInt8 => x + y
+console.log(small()) -- prints: 3
+let [head, ...tail] = [3, 5, 7]
+function first = () => head + tail[0]
+console.log(first()) -- prints: 8

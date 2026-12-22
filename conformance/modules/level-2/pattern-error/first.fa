@@ -1,0 +1,3 @@
+function load = (): Array<Integer> => [1]
+try let [item] = load() -- error: MOD008
+export = item

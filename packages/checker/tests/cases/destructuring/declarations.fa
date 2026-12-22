@@ -1,0 +1,14 @@
+let pair = (1, 2)
+let { first } = pair -- error: E-DST-2
+let (x, y) = { x = 1, y = 2 } -- error: E-DST-2
+let (a, b, c) = pair -- error: E-DST-5
+let { missing } = { name = "Ada" } -- error: E-DST-3
+let { left, right as left } = { left = 1, right = 2 } -- error: E-DST-7
+let (number, other) = pair
+number = other -- error: E-DECL-3
+type Point = { height: Integer }
+let maybe: Point? = none
+let { height } = maybe -- error: E-OPT-1
+use { height as alias } = Point { height = 1 } -- error: E-LEVEL-1
+let options: { value: Integer? } = { value = none }
+let { value = "incorrect" } = options -- error: E-TYPE-1

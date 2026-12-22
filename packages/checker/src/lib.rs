@@ -15,6 +15,7 @@ mod comparisons;
 mod constants;
 mod construction;
 mod contracts;
+mod destructuring;
 mod enumerations;
 mod errors;
 mod expressions;

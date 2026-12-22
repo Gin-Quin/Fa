@@ -23,7 +23,12 @@ pub fn check<'tree>(
 	let declarations: Vec<_> = statements
 		.iter()
 		.copied()
-		.filter(|&index| matches!(syntax::view(checker.tree, index), View::Declaration { .. }))
+		.filter(|&index| {
+			matches!(
+				syntax::view(checker.tree, index),
+				View::Declaration { .. } | View::Destructuring { .. }
+			)
+		})
 		.collect();
 	let setup = statements::statements_of(checker, &mut body, &declarations, Wants::Discard);
 	if setup.is_some() {
@@ -79,7 +84,10 @@ impl<'tree> Suite<'tree, '_> {
 						});
 					}
 				}
-				View::TypeDeclaration { .. } | View::Function { .. } | View::Declaration { .. } => {
+				View::TypeDeclaration { .. }
+				| View::Function { .. }
+				| View::Declaration { .. }
+				| View::Destructuring { .. } => {
 					if !prefix.is_empty() {
 						checker.later(later("a helper declared inside a namespace", 2), span);
 					}

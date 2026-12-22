@@ -248,6 +248,19 @@ fn run<'tree>(
 	if !block.effects.completes {
 		return dead_code(body, |body| statement(checker, body, index));
 	}
+	if let View::Destructuring {
+		kind,
+		pattern,
+		value,
+	} = syntax::view(checker.tree, index)
+	{
+		let Some(bindings) = checker.destructuring(body, kind, pattern, value) else {
+			return false;
+		};
+		block.block.statements.extend(bindings.statements);
+		block.effects = block.effects.then(bindings.effects);
+		return true;
+	}
 	let Some((statement, effects)) = statement(checker, body, index) else {
 		return false;
 	};
@@ -294,6 +307,14 @@ fn dead_code<'tree, T>(
 fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index: usize) -> Checked {
 	let span = checker.span(index);
 	match syntax::view(checker.tree, index) {
+		View::Destructuring {
+			kind,
+			pattern,
+			value,
+		} => {
+			let bindings = checker.destructuring(body, kind, pattern, value)?;
+			Some((statement_block(bindings.statements, span), bindings.effects))
+		}
 		View::Declaration {
 			kind,
 			name,

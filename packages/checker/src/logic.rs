@@ -183,7 +183,7 @@ impl<'tree> Checker<'tree> {
 	/// `left ?? right`: the right side runs only when the left side is `none`, so it is checked
 	/// with the left side absent, and the facts after join both ways, as for `or`. The value is
 	/// the type of two ways, the left side without `none` and the right side.
-	fn fallback_step(
+	pub fn fallback_step(
 		&mut self,
 		body: &mut Body<'tree>,
 		left: Option<Value>,

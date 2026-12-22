@@ -1,0 +1,2 @@
+let (label, { a as first, ...others }) = ("pair", { a = 1, b = 2 })
+console.log(label, first, others)

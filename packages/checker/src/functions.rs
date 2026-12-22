@@ -96,6 +96,10 @@ impl<'tree> Checker<'tree> {
 					parameters,
 					value,
 				} => self.declare_type(name, parameters, value),
+				View::Destructuring { pattern, .. } => {
+					self.top_level_values
+						.extend(syntax::binding_names(self.tree, pattern));
+				}
 				View::Declaration { name, .. } | View::Later(_, Some(name)) => {
 					self.top_level_values.push(name);
 				}

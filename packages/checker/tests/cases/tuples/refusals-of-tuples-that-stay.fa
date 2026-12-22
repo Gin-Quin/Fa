@@ -1,7 +1,6 @@
--- Destructuring comes with level 2. A tuple pattern and an index on a scalar
--- each have their own diagnostic.
+-- A tuple pattern and an index on a scalar each have their own diagnostic.
 let pair = (1, "one")
-let (number, text) = pair -- error: E-LEVEL-1
+let (number, text) = pair
 for (key, value) in 0..3 { -- error: E-LEVEL-1
 	console.log(key, value)
 }

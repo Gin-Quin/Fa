@@ -1,0 +1,32 @@
+type Child = { label: String }
+type Options = { retries: Integer?, child: Child? }
+function fallback = (name: String): Integer => {
+	console.log(name)
+	3
+}
+function read = (options: Options) => {
+	let {
+		retries = fallback("retries")
+		missing = retries + fallback("missing")
+		child { label } = Child { label = "default" }
+	} = options
+	console.log(retries, missing, label)
+}
+read({ retries = 5, child = { label = "given" } })
+-- prints: missing
+-- prints: 5 8 given
+read({ retries = none, child = none })
+-- prints: retries
+-- prints: missing
+-- prints: 3 6 default
+
+type Failure = Errors { missing }
+function fail = (): String throws Failure => throw Failure.missing
+function required = (input: { text: String? }): String throws Failure => {
+	let { text = try fail() } = input
+	text
+}
+console.log(required({ text = "given" }) catch _error => "absent")
+console.log(required({ text = none }) catch _error => "absent")
+-- prints: given
+-- prints: absent

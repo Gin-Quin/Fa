@@ -1,0 +1,12 @@
+file "destructuring.fa"
+entry %entry
+
+function %entry(): Void {
+	local %1: { a: Int53, b: Int53 } = record(1, 2)
+	local %0: (String, { a: Int53, b: Int53 }) = record("pair", %1)
+	local label: String = %0[0]
+	local %2: { a: Int53, b: Int53 } = %0[1]
+	local first: Int53 = %2.a
+	local others: { b: Int53 } = record(%2.b)
+	call console.log(label, first, others)
+}

@@ -3,7 +3,8 @@
 //! later language level carry the name of the feature and its level.
 
 use fa_parser::nodes::{
-	CompoundOperator, ContractKind, IntegerLiteral, StringPart, TestModifier, WhenBranch,
+	CompoundOperator, ContractKind, DeclarationKind, IntegerLiteral, PatternField, StringPart,
+	TestModifier, WhenBranch,
 };
 use fa_parser::{Name, Node, SourceSpan, TypedSyntaxTree};
 
@@ -180,6 +181,11 @@ pub enum View<'tree> {
 		type_expression: Option<usize>,
 		value: Option<usize>,
 	},
+	Destructuring {
+		kind: DeclarationKind,
+		pattern: usize,
+		value: usize,
+	},
 	/// `target = value`, or `target += value` with its operator.
 	Assignment {
 		target: usize,
@@ -265,6 +271,7 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 			View::Try(covered) => index = covered,
 			View::If { .. }
 			| View::Declaration { .. }
+			| View::Destructuring { .. }
 			| View::Assignment { .. }
 			| View::For(_)
 			| View::While { .. }
@@ -484,6 +491,15 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			branches,
 		},
 		Node::Block { statements } => View::Block(statements),
+		Node::Destructuring {
+			kind,
+			pattern,
+			expression,
+		} => View::Destructuring {
+			kind: *kind,
+			pattern: *pattern,
+			value: *expression,
+		},
 		Node::Let {
 			name,
 			type_expression,
@@ -1015,6 +1031,63 @@ fn field(
 	}
 }
 
+/// A binding after a declaration keyword, within a pattern, or after `as`.
+pub enum BindingPattern<'tree> {
+	Name(Name),
+	Object(&'tree [PatternField], Option<usize>),
+	Tuple(&'tree [usize]),
+	Array(&'tree [usize], Option<usize>),
+	Invalid,
+}
+
+pub fn binding_pattern(tree: &TypedSyntaxTree, index: usize) -> BindingPattern<'_> {
+	match node(tree, ungrouped(tree, index)) {
+		Node::Identifier { name } => BindingPattern::Name(*name),
+		Node::ObjectPattern { fields, rest } => BindingPattern::Object(fields, *rest),
+		Node::TuplePattern { items } | Node::Tuple { items } => BindingPattern::Tuple(items),
+		Node::ArrayPattern { items, rest } => BindingPattern::Array(items, *rest),
+		_ => BindingPattern::Invalid,
+	}
+}
+
+/// Names in binding order, including nested fields and rest bindings.
+pub fn binding_names(tree: &TypedSyntaxTree, pattern: usize) -> Vec<Name> {
+	fn collect(tree: &TypedSyntaxTree, pattern: usize, names: &mut Vec<Name>) {
+		let rest = match binding_pattern(tree, pattern) {
+			BindingPattern::Name(name) => return names.push(name),
+			BindingPattern::Object(fields, rest) => {
+				for field in fields {
+					if let Some(nested) = field.nested {
+						collect(tree, nested, names);
+					} else {
+						names.push(field.alias.unwrap_or(field.name));
+					}
+				}
+				rest
+			}
+			BindingPattern::Tuple(items) => {
+				for &item in items {
+					collect(tree, item, names);
+				}
+				None
+			}
+			BindingPattern::Array(items, rest) => {
+				for &item in items {
+					collect(tree, item, names);
+				}
+				rest
+			}
+			BindingPattern::Invalid => None,
+		};
+		if let Some(rest) = rest {
+			collect(tree, rest, names);
+		}
+	}
+	let mut names = Vec::new();
+	collect(tree, pattern, &mut names);
+	names
+}
+
 /// A parameter: `name: Type`, or a refusal.
 pub enum Parameter {
 	Typed {
@@ -1078,8 +1151,7 @@ fn later_construct(tree: &TypedSyntaxTree, node: &Node) -> Option<Later> {
 		Node::Compose { .. } => later("`then`", 2),
 		Node::PartialApplication { .. } => later("`with`", 2),
 		Node::Spread { .. } => later("a spread `...`", 2),
-		Node::Destructuring { .. }
-		| Node::ObjectPattern { .. }
+		Node::ObjectPattern { .. }
 		| Node::ArrayPattern { .. }
 		| Node::DestructuredParameter { .. } => later("destructuring", 2),
 		Node::Namespace { .. } => later("a namespace", 2),

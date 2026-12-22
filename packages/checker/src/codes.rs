@@ -70,6 +70,15 @@ pub const NO_TYPE: &str = "E-DECL-11";
 /// A `try` before an assignment whose target and operation cannot fail.
 pub const TRY_ON_STORE: &str = "E-DECL-15";
 
+/// A binding pattern used on the wrong kind of value.
+pub const PATTERN_MISMATCH: &str = "E-DST-2";
+/// A field absent from the source of a binding.
+pub const MISSING_PATTERN_FIELD: &str = "E-DST-3";
+/// A tuple pattern must name every item.
+pub const PATTERN_ARITY: &str = "E-DST-5";
+/// Two bindings with the same name within one pattern.
+pub const DUPLICATE_BINDING: &str = "E-DST-7";
+
 /// A `do` block without a value where a value is wanted.
 pub const DO_WITHOUT_VALUE: &str = "E-DO-1";
 /// `return` outside a function.

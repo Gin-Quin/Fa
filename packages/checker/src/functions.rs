@@ -1083,8 +1083,8 @@ impl<'tree> Checker<'tree> {
 			}
 			_ => Wants::Operand,
 		};
-		self.argument_count(&name, span, arguments, ["value"].into_iter())?;
-		let value = self.argument(body, arguments[0], wants, None, 0)?;
+		let argument = self.single_argument(&name, span, arguments, "value")?;
+		let value = self.argument(body, argument, wants, None, 0)?;
 		if !value.effects.completes {
 			return Some(value.at(span));
 		}
@@ -1150,7 +1150,11 @@ impl<'tree> Checker<'tree> {
 		}
 		if let View::Assignment { operator: None, .. } = syntax::view(self.tree, argument) {
 			let span = self.span(argument);
-			self.later(later("a named argument", 2), span);
+			self.error(
+				codes::UNKNOWN_ARGUMENT,
+				"This call has no parameter with that name",
+				span,
+			);
 			return None;
 		}
 		let value = if let Some(Callee::Function(function)) = callee {
@@ -1228,7 +1232,11 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 			_ => {
-				self.later(later("a call of a function value", 2), span);
+				self.error(
+					codes::NOT_CALLABLE,
+					"This expression cannot be called",
+					span,
+				);
 				None
 			}
 		}
@@ -1249,7 +1257,11 @@ impl<'tree> Checker<'tree> {
 			})
 			.collect();
 		let [Some("console"), Some(member)] = names.as_slice() else {
-			self.later(later("a method", 2), span);
+			self.error(
+				codes::UNKNOWN_MEMBER,
+				"Choose log or error directly on console",
+				span,
+			);
 			return None;
 		};
 		debug_assert!(self.sees_prelude(body, "console"));

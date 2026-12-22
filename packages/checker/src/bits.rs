@@ -60,13 +60,13 @@ impl<'tree> Checker<'tree> {
 			}
 			_ => Some(("other", result)),
 		};
-		let (values, _) = self.arguments(body, arguments, parameter.as_slice(), None);
-		self.argument_count(
-			name,
-			span,
-			arguments,
-			parameter.into_iter().map(|(name, _)| name),
-		)?;
+		let argument = if let Some((parameter, _)) = parameter {
+			Some(self.single_argument(name, span, arguments, parameter)?)
+		} else {
+			self.argument_count(name, span, arguments, std::iter::empty())?;
+			None
+		};
+		let (values, _) = self.arguments(body, argument.as_slice(), parameter.as_slice(), None);
 		let mut effects = receiver.effects;
 		let argument = if let Some(mut value) = values?.pop() {
 			if !value.effects.completes {

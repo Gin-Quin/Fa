@@ -35,7 +35,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		self.argument_count("deleteWhere", span, arguments, ["callback"].into_iter())?;
+		let argument = self.single_argument("deleteWhere", span, arguments, "callback")?;
 		let Some(root) = place_root(&collection.expression).filter(|local| {
 			body.local(*local)
 				.is_some_and(|state| state.kind == LocalKind::Mutable)
@@ -54,7 +54,7 @@ impl<'tree> Checker<'tree> {
 			Inputs::Array(item, _) | Inputs::Set(item) => vec![item],
 			Inputs::Map(key, value) => vec![key, value],
 		};
-		let predicate = self.callback(body, arguments[0], parameters, Some(Type::Boolean))?;
+		let predicate = self.callback(body, argument, parameters, Some(Type::Boolean))?;
 		let effects = collection.effects.then(predicate.effects);
 		if !effects.completes {
 			statements.push(Statement::Expression(predicate.expression));

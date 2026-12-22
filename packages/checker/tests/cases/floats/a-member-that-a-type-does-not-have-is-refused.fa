@@ -4,9 +4,9 @@ let ratio = 2.5
 let count = 3
 let text = "Fa"
 let items = [1, 2]
-console.log(count.round()) -- error: E-LEVEL-1
+console.log(count.round()) -- error: E-OBJ-5
 console.log(count.abs())
-console.log(text.round()) -- error: E-LEVEL-1
+console.log(text.round()) -- error: E-OBJ-5
 console.log(point.round()) -- error: E-OBJ-5
 console.log(Float.size) -- error: E-OBJ-5
 console.log(Int8.nan) -- error: E-OBJ-5

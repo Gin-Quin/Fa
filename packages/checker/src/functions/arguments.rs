@@ -125,6 +125,47 @@ impl<'tree> Checker<'tree> {
 		parameters: &[(&str, Type)],
 		has_default: impl Fn(usize) -> bool,
 	) -> Option<Vec<(usize, usize)>> {
+		self.argument_positions(
+			name,
+			span,
+			arguments,
+			parameters.iter().map(|&(name, _)| name),
+			has_default,
+		)
+	}
+
+	/// Built-ins with one or two arguments use the ordinary rules for named
+	/// calls. The returned expressions stay in source order. The position
+	/// describes which parameter receives each value.
+	pub(crate) fn builtin_arguments<'name>(
+		&mut self,
+		name: &str,
+		span: SourceSpan,
+		arguments: &[usize],
+		parameters: impl ExactSizeIterator<Item = &'name str> + Clone,
+	) -> Option<Vec<(usize, usize)>> {
+		self.argument_positions(name, span, arguments, parameters, |_| false)
+	}
+
+	pub(crate) fn single_argument(
+		&mut self,
+		name: &str,
+		span: SourceSpan,
+		arguments: &[usize],
+		parameter: &str,
+	) -> Option<usize> {
+		let positions = self.builtin_arguments(name, span, arguments, [parameter].into_iter())?;
+		Some(positions[0].1)
+	}
+
+	fn argument_positions<'name>(
+		&mut self,
+		name: &str,
+		span: SourceSpan,
+		arguments: &[usize],
+		parameters: impl ExactSizeIterator<Item = &'name str> + Clone,
+		has_default: impl Fn(usize) -> bool,
+	) -> Option<Vec<(usize, usize)>> {
 		let mut provided = vec![false; parameters.len()];
 		let mut named = false;
 		let mut positions = Vec::with_capacity(arguments.len());
@@ -133,9 +174,7 @@ impl<'tree> Checker<'tree> {
 				if let Some((key, value)) = syntax::supplied_argument(self.tree, argument) {
 					named = true;
 					let text = self.text(key);
-					let Some(position) = parameters
-						.iter()
-						.position(|&(parameter, _)| parameter == text)
+					let Some(position) = parameters.clone().position(|parameter| parameter == text)
 					else {
 						self.error(
 							codes::UNKNOWN_ARGUMENT,
@@ -163,19 +202,14 @@ impl<'tree> Checker<'tree> {
 						return None;
 					}
 					if index >= parameters.len() {
-						self.argument_count(
-							name,
-							span,
-							arguments,
-							parameters.iter().map(|&(name, _)| name),
-						)?;
+						self.argument_count(name, span, arguments, parameters.clone())?;
 					}
 					(index, argument)
 				};
 			provided[position] = true;
 			positions.push((position, value));
 		}
-		for (position, &(parameter, _)) in parameters.iter().enumerate() {
+		for (position, parameter) in parameters.enumerate() {
 			if !provided[position] && !has_default(position) {
 				self.error(
 					codes::MISSING_ARGUMENT,
@@ -186,6 +220,59 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		Some(positions)
+	}
+
+	/// Apply a typed built-in operation with the receiver evaluated first.
+	/// Out-of-order named arguments run once, in source order, before the
+	/// operation reads the values in parameter order.
+	pub(crate) fn builtin_operation(
+		&mut self,
+		body: &mut Body<'tree>,
+		receiver: Value,
+		arguments: &[usize],
+		(name, parameters): (&str, &[(&str, Type)]),
+		span: SourceSpan,
+		apply: impl FnOnce(&mut Self, &mut Body<'tree>, Value, Vec<Value>) -> Option<Value>,
+	) -> Option<Value> {
+		let positions = self.positions(name, span, arguments, parameters, |_| false)?;
+		if positions
+			.iter()
+			.enumerate()
+			.all(|(i, &(position, _))| position == i)
+		{
+			let indices = positions
+				.into_iter()
+				.map(|(_, index)| index)
+				.collect::<Vec<_>>();
+			let (values, effects) = self.arguments(body, &indices, parameters, None);
+			let effects = receiver.effects.then(effects);
+			if !effects.completes {
+				let operands = std::iter::once(receiver)
+					.chain(values?)
+					.map(|v| v.expression);
+				return Some(Value::stopped_operands(operands, effects, span));
+			}
+			return apply(self, body, receiver, values?);
+		}
+		let mut slots = vec![("self", receiver.value_type())];
+		slots.extend_from_slice(parameters);
+		let Supplied {
+			locals,
+			statements,
+			effects,
+		} = self.bind_supplied(body, &[], &slots, positions, Some(receiver), None)?;
+		if !effects.completes {
+			return Some(Value::stopped(statements, effects, span));
+		}
+		let receiver = self.local_value(body, locals[0]?, span)?;
+		let values = locals[1..]
+			.iter()
+			.map(|&local| self.local_value(body, local?, span))
+			.collect::<Option<_>>()?;
+		let mut result = apply(self, body, receiver, values)?.into_block();
+		result.effects = effects.then(result.effects);
+		result.block.statements.splice(..0, statements);
+		Some(result.into_value(span))
 	}
 
 	pub(super) fn bound_call(

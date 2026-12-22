@@ -301,7 +301,11 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		self.argument_count(name, span, arguments, ["object", "keys"].into_iter())?;
+		let mut inputs =
+			self.builtin_arguments(name, span, arguments, ["object", "keys"].into_iter())?;
+		// The keys are compile-time constants and only the source is evaluated.
+		inputs.sort_by_key(|&(position, _)| position);
+		let arguments = [inputs[0].1, inputs[1].1];
 		let source = self.value(body, arguments[0], Wants::Value)?;
 		if !source.effects.completes {
 			return Some(source.at(span));

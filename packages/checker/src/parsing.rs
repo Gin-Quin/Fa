@@ -17,8 +17,8 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let operation = format!("{}.parse", self.type_name(target));
-		self.argument_count(&operation, span, arguments, ["text"].into_iter())?;
-		let input = self.value(body, arguments[0], Wants::Type(Type::String))?;
+		let argument = self.single_argument(&operation, span, arguments, "text")?;
+		let input = self.value(body, argument, Wants::Type(Type::String))?;
 		self.parse_input(body, target, input, span)
 	}
 

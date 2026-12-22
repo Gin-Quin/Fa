@@ -315,7 +315,8 @@ impl<'tree> Checker<'tree> {
 		} else {
 			method.parameters()
 		};
-		self.argument_count(name, span, arguments, parameters.iter().copied())?;
+		let arguments =
+			self.builtin_arguments(name, span, arguments, parameters.iter().copied())?;
 		let Some(local) = place_root(&array.expression).filter(|&local| {
 			body.local(local)
 				.is_some_and(|state| state.kind == LocalKind::Mutable)
@@ -337,7 +338,7 @@ impl<'tree> Checker<'tree> {
 			let mut size = self.integer();
 			size.minimum = Integer::ZERO;
 			let hint =
-				self.array_argument(body, &array, name, arguments[0], Type::Integer(size))?;
+				self.array_argument(body, &array, name, arguments[0].1, Type::Integer(size))?;
 			// The active engines ignore a storage hint but always evaluate its argument.
 			effects = effects.then(hint.effects);
 			statements.push(Statement::Expression(hint.expression));
@@ -358,9 +359,9 @@ impl<'tree> Checker<'tree> {
 				unreachable!("array operation")
 			};
 			let call = if custom_order {
-				self.sort_by(body, array, (local, path.clone()), arguments[0], span)?
+				self.sort_by(body, array, (local, path.clone()), arguments[0].1, span)?
 			} else {
-				self.array_call(body, array, id, (method, name), arguments, span)?
+				self.array_call(body, array, id, (method, name), &arguments, span)?
 			};
 			if !call.effects.completes {
 				statements.push(Statement::Expression(call.expression));
@@ -415,44 +416,65 @@ impl<'tree> Checker<'tree> {
 		array: Value,
 		id: ArrayId,
 		(method, name): (Change, &str),
-		arguments: &[usize],
+		arguments: &[(usize, usize)],
 		span: SourceSpan,
 	) -> Option<Value> {
 		self.check_order(method, id, span)?;
 		let item = self.types.item_type(id);
-		let mut args = Vec::new();
-		if matches!(method, Change::Insert | Change::Delete | Change::Take) {
-			let index = self.array_argument(
-				body,
-				&array,
-				name,
-				arguments[0],
-				Type::Integer(self.integer()),
-			)?;
-			if !index.effects.completes {
-				return Some(index.after(array).at(span));
-			}
-			let length = self.length(array.clone(), array.span());
-			let bounds = Bounds::new(body, length.side(), index.side(), method == Change::Insert);
-			let position = self.checked_position(body, length, index, bounds, name)?;
-			args.push(position);
-		}
-		if matches!(method, Change::Push | Change::Insert) {
-			let value = self.array_argument(body, &array, name, *arguments.last()?, item)?;
-			if value.effects.completes
-				&& let Some(capacity) = id.capacity()
-			{
-				return self.inline_push(body, array, capacity, value, span);
-			}
-			args.push(value);
-		}
-		args.insert(0, array);
-		let result = match method {
-			Change::Take => item,
-			Change::Pop => self.optional(item),
-			_ => Type::Void,
+		// insert(item = ..., index = ...) evaluates the item before the index.
+		let early_item = match *arguments {
+			[(1, index), (0, _)] => Some(self.array_argument(body, &array, name, index, item)?),
+			_ => None,
 		};
-		Some(method.call(args, result, span))
+		let apply = |checker: &mut Self, body: &mut Body<'tree>, early_item: Option<Value>| {
+			let mut args = Vec::new();
+			if matches!(method, Change::Insert | Change::Delete | Change::Take) {
+				let index = checker.array_argument(
+					body,
+					&array,
+					name,
+					arguments[usize::from(early_item.is_some())].1,
+					Type::Integer(checker.integer()),
+				)?;
+				if !index.effects.completes {
+					return Some(index.after(array).at(span));
+				}
+				let length = checker.length(array.clone(), array.span());
+				let bounds =
+					Bounds::new(body, length.side(), index.side(), method == Change::Insert);
+				let position = checker.checked_position(body, length, index, bounds, name)?;
+				args.push(position);
+			}
+			if matches!(method, Change::Push | Change::Insert) {
+				let value = match early_item {
+					Some(value) => value,
+					None => {
+						checker.array_argument(body, &array, name, arguments.last()?.1, item)?
+					}
+				};
+				if value.effects.completes
+					&& let Some(capacity) = id.capacity()
+				{
+					return checker.inline_push(body, array, capacity, value, span);
+				}
+				args.push(value);
+			}
+			args.insert(0, array);
+			let result = match method {
+				Change::Take => item,
+				Change::Pop => checker.optional(item),
+				_ => Type::Void,
+			};
+			Some(method.call(args, result, span))
+		};
+		if let Some(value) = early_item {
+			self.capture(body, value, span, true, |checker, body, local| {
+				let value = checker.local_value(body, local, span)?;
+				apply(checker, body, Some(value))
+			})
+		} else {
+			apply(self, body, None)
+		}
 	}
 
 	fn inline_push(

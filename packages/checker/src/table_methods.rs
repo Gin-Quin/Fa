@@ -76,12 +76,7 @@ impl<'tree> Checker<'tree> {
 			unreachable!("table method")
 		};
 		let parameters = self.table_parameters(id, name, span)?;
-		self.argument_count(
-			name,
-			span,
-			arguments,
-			parameters.iter().map(|(name, _)| *name),
-		)?;
+		let positions = self.positions(name, span, arguments, &parameters, |_| false)?;
 		let mut prefix = Vec::new();
 		let mut effects = table.effects;
 		let destination = if name == "get" {
@@ -103,8 +98,9 @@ impl<'tree> Checker<'tree> {
 			let path = self.writable_path(body, &mut table.expression, &mut prefix)?;
 			Some((root, path))
 		};
-		let mut values = Vec::new();
-		for (&index, (_, expected)) in arguments.iter().zip(parameters) {
+		let mut values = vec![None; parameters.len()];
+		for (position, index) in positions {
+			let expected = parameters[position].1;
 			let argument = self.value(body, index, Wants::Type(expected))?;
 			if destination.is_some() {
 				self.check_alias(body, &table.expression, &argument.expression, name)?;
@@ -115,8 +111,9 @@ impl<'tree> Checker<'tree> {
 				return Some(Value::stopped(prefix, effects, span));
 			}
 			let local = self.bind_argument(body, expected, argument, &mut prefix)?;
-			values.push(Value::new(ExpressionKind::Local(local), expected, span));
+			values[position] = Some(Value::new(ExpressionKind::Local(local), expected, span));
 		}
+		let mut values = values.into_iter().collect::<Option<Vec<_>>>()?;
 		if let Some((root, path)) = destination {
 			if body.invalidated(mark, root, &path, true) {
 				self.error(

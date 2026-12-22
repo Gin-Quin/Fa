@@ -315,12 +315,8 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		self.argument_count("get", span, arguments, ["index"].into_iter())?;
-		let index = self.value(
-			body,
-			arguments[0],
-			Wants::Type(Type::Integer(self.integer())),
-		)?;
+		let argument = self.single_argument("get", span, arguments, "index")?;
+		let index = self.value(body, argument, Wants::Type(Type::Integer(self.integer())))?;
 		self.read_at(
 			body,
 			array,

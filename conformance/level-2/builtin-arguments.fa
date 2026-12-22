@@ -1,0 +1,37 @@
+function note = (number: Integer): Integer => {
+	console.log(number)
+	number
+}
+let n = 6
+console.log(n.clamp(max = note(4), min = note(2)), Math.max(b = 6, a = 1))
+-- prints: 4
+-- prints: 2
+-- prints: 4 6
+console.log("hi".repeat(count = 2), "hello".includes(search = "ell"))
+-- prints: hihi true
+console.log("banana".replace(replacement = "t", search = "n"))
+-- prints: batana
+console.log(Integer.parse(text = "3") catch _error => -1)
+-- prints: 3
+mutable items = [1]
+items.push(item = 2)
+items.insert(item = note(3), index = 0)
+-- prints: 3
+console.log(items.get(index = 0), items.map(callback = (item) => item + 1))
+-- prints: 3 [4, 2, 3]
+console.log(items.reduce(initial = 4, callback = (total, item) => total + item))
+-- prints: 10
+type Operation = (Integer, Integer) => Integer
+function choose = (): Operation => {
+	console.log("choose")
+	return (total: Integer, next: Integer) => total + next
+}
+console.log(items.reduce(initial = note(5), callback = choose()))
+-- prints: 5
+-- prints: choose
+-- prints: 11
+mutable scores: Map<Integer, Integer> = []
+console.log(scores.getOrInsert(value = note(8), key = note(9)))
+-- prints: 8
+-- prints: 9
+-- prints: 8

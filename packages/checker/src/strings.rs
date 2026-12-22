@@ -74,7 +74,6 @@ impl<'tree> Checker<'tree> {
 		use StringOperation::*;
 		let mut size = self.integer();
 		size.minimum = Integer::ZERO;
-		let pad = matches!(operation, PadStart | PadEnd);
 		let parameters: &[(&str, Type)] = match operation {
 			Replace | ReplaceAll => &[("search", Type::String), ("replacement", Type::String)],
 			Join | Split => &[("separator", Type::String)],
@@ -94,21 +93,36 @@ impl<'tree> Checker<'tree> {
 			let expected = self.types.array_with_storage(Type::String, id.storage);
 			receiver = self.typed(body, receiver, Wants::Type(expected), false)?;
 		}
-		let (values, effects) = self.arguments(body, arguments, parameters, None);
-		self.argument_count(
-			name,
-			span,
+		self.builtin_operation(
+			body,
+			receiver,
 			arguments,
-			parameters.iter().map(|(name, _)| *name),
-		)?;
-		let effects = receiver.effects.then(effects);
+			(name, parameters),
+			span,
+			|checker, _, receiver, values| {
+				Some(checker.string_transformation(receiver, operation, values, span))
+			},
+		)
+	}
+
+	pub(crate) fn string_transformation(
+		&mut self,
+		receiver: Value,
+		operation: StringOperation,
+		values: Vec<Value>,
+		span: SourceSpan,
+	) -> Value {
+		use StringOperation::*;
+		let mut size = self.integer();
+		size.minimum = Integer::ZERO;
+		let pad = matches!(operation, PadStart | PadEnd) && values.len() == 1;
+		let effects = values.iter().fold(receiver.effects, |effects, value| {
+			effects.then(value.effects)
+		});
 		let interval = (operation == Utf8Length).then(|| receiver.utf8_length());
 		let mut operands = vec![receiver.expression];
-		operands.extend(values?.into_iter().map(|value| value.expression));
-		if !effects.completes {
-			return Some(Value::stopped_operands(operands, effects, span));
-		}
-		if pad && arguments.len() == 1 {
+		operands.extend(values.into_iter().map(|value| value.expression));
+		if pad {
 			let space = Value::new(ExpressionKind::String(" ".to_string()), Type::String, span);
 			operands.push(space.expression);
 		}
@@ -122,7 +136,7 @@ impl<'tree> Checker<'tree> {
 			_ => Type::String,
 		};
 		let kind = ExpressionKind::Transform(operation, operands);
-		Some(Value::new(kind, result, span).with(interval, effects))
+		Value::new(kind, result, span).with(interval, effects)
 	}
 
 	pub fn search_string(

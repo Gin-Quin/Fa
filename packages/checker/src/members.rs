@@ -17,7 +17,7 @@ use crate::codes;
 use crate::functions::MethodCall;
 use crate::integer_methods::IntegerMethod;
 use crate::scopes::Body;
-use crate::syntax::{self, View, later};
+use crate::syntax::{self, View};
 use crate::values::{Value, Wants};
 
 /// What a member reads: a value, or the type that a name of the prelude writes.
@@ -47,8 +47,6 @@ enum BuiltinMember {
 	Float(f64),
 	/// A method whose direct call takes a specialised path.
 	Operation,
-	/// Unknown here. Let the caller distinguish a method from a typo.
-	Unknown,
 }
 
 const FLOAT_METHODS: [(&str, FloatFunction); 8] = [
@@ -253,9 +251,8 @@ impl<'tree> Checker<'tree> {
 					member_of(*ty, true, self.text(*name))
 			{
 				let operation = format!("{}.{}", self.type_name(*ty), self.text(*name));
-				let (values, _) = self.arguments(body, arguments, &[], None);
-				self.argument_count(&operation, span, arguments, ["value"].into_iter())?;
-				let value = values?.pop()?;
+				let argument = self.single_argument(&operation, span, arguments, "value")?;
+				let value = self.value(body, argument, Wants::Operand)?;
 				if !value.effects.completes {
 					return Some(value.at(span));
 				}
@@ -340,10 +337,10 @@ impl<'tree> Checker<'tree> {
 						);
 					}
 					(Type::Table(id), "includes") => {
-						self.argument_count("includes", span, arguments, ["key"].into_iter())?;
+						let argument = self.single_argument("includes", span, arguments, "key")?;
 						let key = self.value(
 							body,
-							arguments[0],
+							argument,
 							crate::values::Wants::Type(self.types.table_key(id)),
 						)?;
 						return self.table_membership(
@@ -393,13 +390,9 @@ impl<'tree> Checker<'tree> {
 						);
 					}
 					(Type::Array(_), "sort") if !arguments.is_empty() => {
-						self.argument_count(
-							self.text(*name),
-							span,
-							arguments,
-							["order"].into_iter(),
-						)?;
-						return self.sorted_by(body, value.as_ref().clone(), arguments[0], span);
+						let argument =
+							self.single_argument(self.text(*name), span, arguments, "order")?;
+						return self.sorted_by(body, value.as_ref().clone(), argument, span);
 					}
 					(Type::Array(id), name @ ("sort" | "reverse")) => {
 						self.argument_count(name, span, arguments, std::iter::empty())?;
@@ -414,12 +407,12 @@ impl<'tree> Checker<'tree> {
 						Type::Table(id),
 						name @ ("union" | "intersection" | "difference" | "isSubsetOf"),
 					) if !id.is_map() => {
-						self.argument_count(name, span, arguments, ["other"].into_iter())?;
+						let argument = self.single_argument(name, span, arguments, "other")?;
 						return self.set_operation(
 							body,
 							value.as_ref().clone(),
 							name,
-							arguments[0],
+							argument,
 							span,
 						);
 					}
@@ -441,12 +434,12 @@ impl<'tree> Checker<'tree> {
 						return self.collection_sum(body, value.as_ref().clone(), span);
 					}
 					(Type::Array(id), name @ ("includes" | "indexOf")) => {
-						self.argument_count(name, span, arguments, ["item"].into_iter())?;
+						let argument = self.single_argument(name, span, arguments, "item")?;
 						return self.search_array(
 							body,
 							value.as_ref().clone(),
 							id,
-							arguments[0],
+							argument,
 							name,
 							span,
 						);
@@ -478,22 +471,22 @@ impl<'tree> Checker<'tree> {
 						);
 					}
 					(Type::String, name) if let Some(operation) = StringSearch::named(name) => {
-						self.argument_count(name, span, arguments, ["search"].into_iter())?;
+						let argument = self.single_argument(name, span, arguments, "search")?;
 						return self.search_string(
 							body,
 							value.as_ref().clone(),
-							arguments[0],
+							argument,
 							operation,
 							span,
 						);
 					}
 					(Type::String, name @ ("get" | "codeUnitAt")) => {
-						self.argument_count(name, span, arguments, ["index"].into_iter())?;
+						let argument = self.single_argument(name, span, arguments, "index")?;
 						let operation = (name != "get").then_some(name);
 						return self.string_item(
 							body,
 							value.as_ref().clone(),
-							arguments[0],
+							argument,
 							operation,
 							span,
 						);
@@ -508,7 +501,7 @@ impl<'tree> Checker<'tree> {
 					self.builtin_member(receiver, name, Some(arguments), span)
 				}
 				_ => {
-					self.later(later("a method", 2), span);
+					self.error(codes::UNKNOWN_MEMBER, "Expected the name of a method", span);
 					None
 				}
 			}
@@ -551,12 +544,7 @@ impl<'tree> Checker<'tree> {
 		{
 			return self.method_reference(receiver_type, reference, text, span);
 		}
-		let member = member_of(receiver_type, of_type, text);
-		let Some(member) = member.filter(|member| {
-			!matches!(member, BuiltinMember::Unknown)
-				|| arguments.is_some()
-				|| method_name(receiver_type, text)
-		}) else {
+		let Some(member) = member_of(receiver_type, of_type, text) else {
 			if self.unconstrained_operation(receiver_type, text, name.span()) {
 				return None;
 			}
@@ -569,13 +557,20 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		let value = match (member, receiver, arguments) {
-			(BuiltinMember::Unknown | BuiltinMember::Operation, _, Some(_)) => {
-				self.later(later("a method", 2), span);
+			(BuiltinMember::Operation, _, Some(_)) => {
+				self.error(
+					codes::UNKNOWN_MEMBER,
+					format!(
+						"{} has no method named {}",
+						self.describe(receiver_type),
+						text
+					),
+					name.span(),
+				);
 				return None;
 			}
 			(
 				BuiltinMember::Method(_)
-				| BuiltinMember::Unknown
 				| BuiltinMember::Operation
 				| BuiltinMember::FlagNames
 				| BuiltinMember::Rounded(_)
@@ -698,7 +693,7 @@ fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember>
 		},
 		(Type::Integer(_), false) if matches!(name, "abs" | "clamp") => BuiltinMember::Operation,
 		(Type::Object(_) | Type::Tagged(_) | Type::Enumeration(_), false) => return None,
-		(_, false) => BuiltinMember::Unknown,
+		(_, false) if method_name(receiver, name) => BuiltinMember::Operation,
 		(Type::BigInt | Type::Integer(_) | Type::Float | Type::Float32, true)
 			if name == "parse" =>
 		{

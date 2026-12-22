@@ -1,0 +1,14 @@
+let count = 3
+let values = [1, 2]
+count.round() -- error: E-OBJ-5
+values.missing() -- error: E-OBJ-5
+console.log.invalid() -- error: E-OBJ-5
+count() -- error: FN064
+"hello"() -- error: FN064
+let bad = "hi".repeat(times = 2) -- error: FN023
+let other = count.clamp(lower = 1, max = 4) -- error: FN023
+let found = "text".includes(word = "ext") -- error: FN023
+console.log(message = count) -- error: FN023
+let reversed = count.clamp(max = 4, 1) -- error: FN021
+let repeated = count.clamp(min = 1, min = 4) -- error: FN022
+let missing = "hi".replace(search = "h") -- error: FN024

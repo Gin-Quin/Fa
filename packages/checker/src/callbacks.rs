@@ -199,101 +199,117 @@ impl<'tree> Checker<'tree> {
 		let ty = self.inferred_type(collection.value_type(), collection.span())?;
 		let inputs = Inputs::new(self, ty);
 		let item = self.types.collection_item(ty)?;
-		if method == Traversal::Reduce {
-			self.argument_count(
+		let (callback, seed, seed_first) = if method == Traversal::Reduce {
+			let ordered = self.builtin_arguments(
 				"reduce",
 				span,
 				arguments,
 				["callback", "initial"].into_iter(),
 			)?;
+			let first = ordered[0].0;
+			(ordered[first].1, Some(ordered[1 - first].1), first == 1)
 		} else {
-			self.argument_count(
-				"collection method",
-				span,
-				arguments,
-				["callback"].into_iter(),
-			)?;
-		}
+			(
+				self.single_argument("collection method", span, arguments, "callback")?,
+				None,
+				false,
+			)
+		};
 		let length = collection.side();
 		let mut result = self.capture(body, collection, span, true, |checker, body, source| {
 			let collection = checker.local_value(body, source, span)?;
-			// A lambda cannot change facts in its enclosing scope. Other
-			// expressions must be checked before the seed, in evaluation order.
-			let supplied = if syntax::lambda(checker.tree, arguments[0])
-				|| checker.callback_at(body, arguments[0]).is_some()
-				|| checker
-					.generic_at(Some(body), arguments[0])
-					.is_some_and(|(template, _)| template.is_function())
-			{
-				None
-			} else {
-				let value = checker.callback_expression(body, arguments[0])?;
-				if !value.effects.completes {
-					return Some(value.at(span));
-				}
-				Some(value)
-			};
-			let seed = if let Some(&seed) = arguments.get(1) {
-				let value = checker.value(body, seed, Wants::Value)?;
-				checker.inferred_type(value.value_type(), value.span())?;
-				Some(value)
-			} else {
-				None
-			};
-			let mut parameters: Vec<_> = seed
-				.iter()
-				.map(|seed| {
-					if seed.effects.completes {
-						seed.value_type()
-					} else {
-						item
+			let apply = |checker: &mut Self, body: &mut Body<'tree>, early_seed: Option<Value>| {
+				// A lambda can be checked once the seed type is known. Other
+				// expressions are evaluated in the order written.
+				let supplied = if syntax::lambda(checker.tree, callback)
+					|| checker.callback_at(body, callback).is_some()
+					|| checker
+						.generic_at(Some(body), callback)
+						.is_some_and(|(template, _)| template.is_function())
+				{
+					None
+				} else {
+					let value = checker.callback_expression(body, callback)?;
+					if !value.effects.completes {
+						return Some(value.at(span));
 					}
-				})
-				.collect();
-			inputs.parameters(&mut parameters);
-			let expected = method.callback_result(seed.as_ref().filter(|v| v.effects.completes));
-			let callback = if let Some(value) = supplied {
-				checker.adapt_callback(body, value, parameters, expected)?
-			} else {
-				checker.callback(body, arguments[0], parameters, expected)?
-			};
-			checker.capture(body, callback, span, true, |checker, body, function| {
-				let function = checker.local_value(body, function, span)?;
-				let Type::Function(id) = function.value_type() else {
-					return None;
+					Some(value)
 				};
-				let signature = checker.types.function(id);
-				let (count, output, errors) = (
-					signature.parameters.len(),
-					signature.result,
-					signature.errors,
-				);
-				let initial =
-					seed.unwrap_or_else(|| method.initial(checker, inputs, item, output, span));
-				if !initial.effects.completes {
-					return Some(initial.at(span));
-				}
-				if errors != Type::Never {
-					checker.fails(body, errors, Some("callback"), span)?;
-				}
-				let effects = initial.effects.then(Effects::effect(false, true));
-				let mut folded = checker.fold_collection(
-					body,
-					collection,
-					initial,
-					|checker, _, local, current, item, position| {
-						let mut args = Vec::new();
-						if method == Traversal::Reduce {
-							args.push(current.clone());
+				let seed = if let Some(value) = early_seed {
+					Some(value)
+				} else if let Some(seed) = seed {
+					let value = checker.value(body, seed, Wants::Value)?;
+					checker.inferred_type(value.value_type(), value.span())?;
+					Some(value)
+				} else {
+					None
+				};
+				let mut parameters: Vec<_> = seed
+					.iter()
+					.map(|seed| {
+						if seed.effects.completes {
+							seed.value_type()
+						} else {
+							item
 						}
-						inputs.arguments(&mut args, item.clone(), position);
-						let called = function.invoke_callback(args, count, output, span);
-						Some(method.step(checker, local, current, item, called, span))
-					},
-				)?;
-				folded.effects = effects;
-				Some(folded)
-			})
+					})
+					.collect();
+				inputs.parameters(&mut parameters);
+				let expected =
+					method.callback_result(seed.as_ref().filter(|v| v.effects.completes));
+				let callback = if let Some(value) = supplied {
+					checker.adapt_callback(body, value, parameters, expected)?
+				} else {
+					checker.callback(body, callback, parameters, expected)?
+				};
+				checker.capture(body, callback, span, true, |checker, body, function| {
+					let function = checker.local_value(body, function, span)?;
+					let Type::Function(id) = function.value_type() else {
+						return None;
+					};
+					let signature = checker.types.function(id);
+					let (count, output, errors) = (
+						signature.parameters.len(),
+						signature.result,
+						signature.errors,
+					);
+					let initial =
+						seed.unwrap_or_else(|| method.initial(checker, inputs, item, output, span));
+					if !initial.effects.completes {
+						return Some(initial.at(span));
+					}
+					if errors != Type::Never {
+						checker.fails(body, errors, Some("callback"), span)?;
+					}
+					let effects = initial.effects.then(Effects::effect(false, true));
+					let mut folded = checker.fold_collection(
+						body,
+						collection,
+						initial,
+						|checker, _, local, current, item, position| {
+							let mut args = Vec::new();
+							if method == Traversal::Reduce {
+								args.push(current.clone());
+							}
+							inputs.arguments(&mut args, item.clone(), position);
+							let called = function.invoke_callback(args, count, output, span);
+							Some(method.step(checker, local, current, item, called, span))
+						},
+					)?;
+					folded.effects = effects;
+					Some(folded)
+				})
+			};
+			if seed_first {
+				let value = checker.value(body, seed?, Wants::Value)?;
+				checker.inferred_type(value.value_type(), value.span())?;
+				checker.capture(body, value, span, true, |checker, body, local| {
+					let value = checker.local_value(body, local, span)?;
+					apply(checker, body, Some(value))
+				})
+			} else {
+				apply(checker, body, None)
+			}
 		})?;
 		if method == Traversal::Map {
 			result.interval = Some(length.interval);

@@ -50,13 +50,15 @@ impl<'tree> Checker<'tree> {
 			}
 		};
 		let operation = format!("Math.{name}");
-		self.argument_count(&operation, span, arguments, ["a", "b"].into_iter())?;
+		// Both extrema are symmetric. Keep the written evaluation order.
+		let arguments =
+			self.builtin_arguments(&operation, span, arguments, ["a", "b"].into_iter())?;
 		let wants = Wants::NumericOperand(None);
-		let left = self.value(body, arguments[0], wants)?;
+		let left = self.value(body, arguments[0].1, wants)?;
 		if !left.effects.completes {
 			return Some(left.at(span));
 		}
-		let right = self.value(body, arguments[1], wants)?;
+		let right = self.value(body, arguments[1].1, wants)?;
 		self.check_operands([&left, &right], Wants::Operand)?;
 		if !right.effects.completes {
 			return Some(right.after(left).at(span));
@@ -131,20 +133,31 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		self.argument_count("clamp", span, arguments, ["min", "max"].into_iter())?;
 		let value_type = receiver.value_type();
 		let types = [("min", value_type), ("max", value_type)];
-		let (values, effects) = self.arguments(body, arguments, &types, None);
-		let mut values = values?;
-		if !effects.completes {
-			let effects = receiver.effects.then(effects);
-			let prefix = std::iter::once(receiver)
-				.chain(values)
-				.map(|value| value.expression);
-			return Some(Value::stopped_operands(prefix, effects, span));
-		}
-		let upper = values.pop()?;
-		let lower = values.pop()?;
+		self.builtin_operation(
+			body,
+			receiver,
+			arguments,
+			("clamp", &types),
+			span,
+			|checker, body, receiver, mut values| {
+				let upper = values.pop()?;
+				let lower = values.pop()?;
+				checker.clamped(body, receiver, lower, upper, span)
+			},
+		)
+	}
+
+	pub(crate) fn clamped(
+		&mut self,
+		body: &mut Body<'tree>,
+		receiver: Value,
+		lower: Value,
+		upper: Value,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let value_type = receiver.value_type();
 		let at_least = self.extremum(body, Extremum::Maximum, receiver, lower, value_type, span)?;
 		self.extremum(body, Extremum::Minimum, at_least, upper, value_type, span)
 	}

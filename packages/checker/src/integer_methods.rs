@@ -59,9 +59,13 @@ impl<'tree> Checker<'tree> {
 		let power = operator == ArithmeticOperator::Power;
 		let parameter = if power { "exponent" } else { "other" };
 		let parameters = [(parameter, value_type)];
-		let (values, _) =
-			self.arguments(body, arguments, if power { &[] } else { &parameters }, None);
-		self.argument_count(name, span, arguments, [parameter].into_iter())?;
+		let argument = self.single_argument(name, span, arguments, parameter)?;
+		let (values, _) = self.arguments(
+			body,
+			&[argument],
+			if power { &[] } else { &parameters },
+			None,
+		);
 		let mut other = values?.pop()?;
 		if !other.effects.completes {
 			return Some(other.after(receiver).at(span));

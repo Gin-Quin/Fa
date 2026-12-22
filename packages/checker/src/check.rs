@@ -396,6 +396,9 @@ impl<'tree> Checker<'tree> {
 			if let ("Optional", [inner]) = (name, arguments) {
 				return self.written_optional(*inner, span);
 			}
+			if let Some(kind) = crate::checked::TableKind::named(name) {
+				return self.nested(span, 1, |checker| checker.table_type(kind, arguments, span));
+			}
 			if name == "InlineArray" {
 				return self.nested(span, 1, |checker| checker.inline_array(arguments, span));
 			}
@@ -483,6 +486,9 @@ impl<'tree> Checker<'tree> {
 			return Some(value_type);
 		}
 		match name {
+			_ if let Some(kind) = crate::checked::TableKind::named(name) => {
+				self.table_type(kind, &[], span)
+			}
 			"Boolean" => Some(Type::Boolean),
 			"String" => Some(Type::String),
 			"Bytes" => Some(self.bytes()),

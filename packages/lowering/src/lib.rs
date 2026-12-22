@@ -262,6 +262,14 @@ impl Builder<'_> {
 				alternatives.dedup();
 				fa_ir::Type::union(alternatives)
 			}
+			Type::Table(id) => {
+				let item = Box::new(self.value_type(self.context.types.table_item(id)));
+				if id.is_map() {
+					fa_ir::Type::Map(item)
+				} else {
+					fa_ir::Type::Set(item)
+				}
+			}
 			Type::Array(id) if id.is_bytes() => fa_ir::Type::Bytes,
 			Type::Array(id) => {
 				let item = match self.context.types.item_type(id) {
@@ -851,6 +859,19 @@ impl Builder<'_> {
 				return self.read(self.binding(*local), expression.value_type, destination);
 			}
 			InRange { item, range } => self.in_range(item, range),
+			KeyIndex {
+				table,
+				key,
+				key_first,
+			} => {
+				let (table, key) = if *key_first {
+					let key = self.before(key, [table.as_ref()]);
+					(self.operand(table), key)
+				} else {
+					(self.before(table, [key.as_ref()]), self.operand(key))
+				};
+				binary(BinaryOperator::KeyIndex, table, key)
+			}
 			InArray { item, array } => {
 				let ty = item.value_type;
 				let item = self.before(item, [array.as_ref()]);
@@ -957,7 +978,10 @@ impl Builder<'_> {
 			Array(items) => Value::Array(self.operands(
 				items,
 				false,
-				self.context.types.array_item(expression.value_type),
+				match expression.value_type {
+					Type::Table(id) => Some(self.context.types.table_item(id)),
+					ty => self.context.types.array_item(ty),
+				},
 			)),
 			FilledBytes(values) => {
 				let [length, byte] = values.as_ref();

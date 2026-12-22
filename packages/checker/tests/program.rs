@@ -393,10 +393,10 @@ fn an_arithmetic_result_has_the_type_it_is_checked_against() {
 }
 
 #[test]
-fn maps_and_sets_are_named_with_their_level() {
+fn maps_and_sets_require_type_parameters() {
 	for name in ["Map", "Set", "GrowingMap", "GrowingSet"] {
 		let (_, message) = pointed_text(&format!("let x: {name} = 1\n"));
-		assert!(message.contains("level 2"), "{message}");
+		assert!(message.contains("type parameters"), "{message}");
 	}
 }
 

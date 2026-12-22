@@ -7,4 +7,4 @@ scores.map( -- error: E-LEVEL-1
 	(item) => item -- error: E-LEVEL-1
 )
 let [first, second] = scores
-let unique: Set<Integer> = [1, 2] -- error: E-LEVEL-1
+let unique: Set<Integer> = [1, 2]

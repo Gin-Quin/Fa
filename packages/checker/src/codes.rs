@@ -10,6 +10,8 @@ pub const EXPORT_COUNT: &str = "MOD005";
 /// A module contains an executable statement.
 pub const MODULE_STATEMENT: &str = "MOD006";
 
+/// A literal contains a repeated key.
+pub const DUPLICATE_KEY: &str = "CL006";
 /// An empty list literal without an expected array type.
 pub const EMPTY_ARRAY: &str = "CL001";
 /// A list literal already has the type of the array expected here.

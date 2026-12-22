@@ -1,0 +1,7 @@
+let repeated: Map<String, Integer> = [("a", 1), ("a", 2)] -- error: CL006
+let wrong: Set<Integer> = ["s"] -- error: E-TYPE-1
+let bad: Map<Integer, String> = [1] -- error: E-TYPE-1
+let only: Set<Integer> = []
+only.includes("string") -- error: E-TYPE-1
+let names: Map<String, Boolean> = []
+names.includes(false) -- error: E-TYPE-1

@@ -74,7 +74,7 @@ impl Interval {
 				minimum: Integer::ZERO,
 				maximum: capacity.into(),
 			}),
-			Type::Array(_) | Type::String => Some(Interval {
+			Type::Array(_) | Type::Table(_) | Type::String => Some(Interval {
 				minimum: Integer::ZERO,
 				maximum: Integer::ONE << 48,
 			}),

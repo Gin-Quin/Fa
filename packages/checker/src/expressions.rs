@@ -67,6 +67,17 @@ impl<'tree> Checker<'tree> {
 			Type::Object(_) if self.is_range(value_type) => "Range".to_string(),
 			Type::Object(object) => self.object_name(object),
 
+			Type::Table(id) => {
+				let name = id.kind;
+				match self.types.map_pair(id) {
+					Some((key, value)) => format!(
+						"{name:?}<{}, {}>",
+						self.type_name(key),
+						self.type_name(value)
+					),
+					None => format!("{name:?}<{}>", self.type_name(self.types.table_item(id))),
+				}
+			}
 			Type::Array(id) => {
 				let item = self.type_name(self.types.item_type(id));
 				match id.storage {
@@ -924,7 +935,10 @@ impl<'tree> Checker<'tree> {
 					value.narrowed_from = Some(Box::new((union, side)));
 				} else if matches!(value.value_type(), Type::Integer(_)) {
 					return Some(value.into_integer_value(&self.types));
-				} else if matches!(value.value_type(), Type::String | Type::Array(_)) {
+				} else if matches!(
+					value.value_type(),
+					Type::String | Type::Array(_) | Type::Table(_)
+				) {
 					let length = body.payload_length(local, value.value_type(), value.span())?;
 					if value.value_type() == Type::String
 						&& let Some((members, position)) = body.literal_members(length)

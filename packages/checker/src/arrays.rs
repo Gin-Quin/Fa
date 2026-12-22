@@ -49,6 +49,11 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
+		if let Wants::Type(Type::Table(id)) = self.wanted(wants, crate::checked::Kind::Tuple) {
+			let array = self.types.array(self.types.table_item(id));
+			let literal = self.array_literal(body, items, span, Wants::Type(array))?;
+			return self.table_literal(literal, id);
+		}
 		let target = match wants.value() {
 			Wants::Type(expected) | Wants::ArraySource(expected) => self.types.array_id(expected),
 			_ => None,

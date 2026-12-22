@@ -215,7 +215,7 @@ impl<'tree> Checker<'tree> {
 						self.argument_count("abs", span, arguments, std::iter::empty())?;
 						return self.integer_absolute(body, value.as_ref().clone(), span);
 					}
-					(Type::Array(_) | Type::String, "isEmpty") => {
+					(Type::Array(_) | Type::Table(_) | Type::String, "isEmpty") => {
 						self.argument_count("isEmpty", span, arguments, std::iter::empty())?;
 						let length = self.length(value.as_ref().clone(), span);
 						let zero =
@@ -233,6 +233,15 @@ impl<'tree> Checker<'tree> {
 					(Type::Array(id), "toArray") if id.is_bytes() => {
 						self.argument_count("toArray", span, arguments, std::iter::empty())?;
 						return Some(self.bytes_to_array(value.as_ref().clone(), span));
+					}
+					(Type::Table(id), "includes") => {
+						self.argument_count("includes", span, arguments, ["key"].into_iter())?;
+						let key = self.value(
+							body,
+							arguments[0],
+							crate::values::Wants::Type(self.types.table_key(id)),
+						)?;
+						return self.table_membership(value.as_ref().clone(), key, false, span);
 					}
 					(Type::Array(id), "get") => {
 						return self.array_get(body, value.as_ref().clone(), id, arguments, span);
@@ -511,6 +520,7 @@ fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember>
 		(_, false) if name == "toString" => {
 			BuiltinMember::Later(Some(later("a method used as a value", 2)))
 		}
+		(Type::Table(_), false) if matches!(name, "size" | "capacity") => BuiltinMember::Length,
 		(Type::Array(id), false) if id.is_bytes() => match name {
 			"length" => BuiltinMember::Length,
 			"get" | "isEmpty" | "toArray" => {

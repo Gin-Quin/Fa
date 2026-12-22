@@ -1,0 +1,10 @@
+let tags: Set<String> = ["fa", "docs", "fa"]
+let other: Set<String> = ["docs", "fa"]
+console.log(tags.size, tags.includes("fa"), "books" is not in tags, tags == other) -- prints: 2 true true true
+let name = "ana"
+let scores: Map<String, Integer> = [("ana", 1), ("bao", 2), (name, 3)]
+let result: Map<String, Integer> = [("bao", 2), ("ana", 3)]
+console.log(scores.size, scores.includes("bao"), "ana" is in scores, scores == result) -- prints: 2 true true true
+let empty: GrowingSet<Integer> = []
+let emptyMap: GrowingMap<String, Boolean> = []
+console.log(empty.isEmpty(), emptyMap.isEmpty(), empty.capacity, emptyMap.size) -- prints: true true 0 0

@@ -125,6 +125,7 @@ pub enum Type {
 	/// named by their positions, `0`, `1`, … ([`Types::is_tuple`]).
 	Object(ObjectId),
 	Array(ArrayId),
+	Table(TableId),
 	Tagged(TaggedId),
 	/// The type of an expression that gives no value.
 	Void,
@@ -304,6 +305,26 @@ impl ArrayId {
 	}
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TableId {
+	item: u32,
+	pub kind: TableKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TableKind {
+	Map,
+	Set,
+	GrowingMap,
+	GrowingSet,
+}
+
+impl TableId {
+	pub fn is_map(self) -> bool {
+		matches!(self.kind, TableKind::Map | TableKind::GrowingMap)
+	}
+}
+
 /// The position of an object type in [`Types`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ObjectId(u32);
@@ -392,7 +413,7 @@ impl Types {
 			Type::Boolean => Kind::Boolean,
 			Type::String | Type::Literal(_) => Kind::String,
 			Type::Array(id) if id.is_bytes() => Kind::Bytes,
-			Type::Array(_) => Kind::Tuple,
+			Type::Array(_) | Type::Table(_) => Kind::Tuple,
 			Type::Object(id) if self.is_tuple(id) => Kind::Tuple,
 			Type::Object(_) => Kind::Object,
 			Type::Tagged(id) => Kind::Tagged(id),
@@ -800,6 +821,35 @@ impl Types {
 
 	pub fn alternatives(&self, union: UnionId) -> &[Type] {
 		&self.unions[union.index as usize]
+	}
+
+	pub fn table(&mut self, item: Type, kind: TableKind) -> Type {
+		Type::Table(TableId {
+			item: position_of(&mut self.arrays, item),
+			kind,
+		})
+	}
+
+	pub fn table_item(&self, id: TableId) -> Type {
+		self.arrays[id.item as usize]
+	}
+
+	pub fn map_pair(&self, id: TableId) -> Option<(Type, Type)> {
+		if !id.is_map() {
+			return None;
+		}
+		let Type::Object(pair) = self.table_item(id) else {
+			unreachable!("map item")
+		};
+		let [key, value] = self.fields(pair) else {
+			unreachable!("map pair")
+		};
+		Some((key.value_type, value.value_type))
+	}
+
+	pub fn table_key(&self, id: TableId) -> Type {
+		self.map_pair(id)
+			.map_or_else(|| self.table_item(id), |(key, _)| key)
 	}
 
 	pub fn array(&mut self, item: Type) -> Type {
@@ -1224,6 +1274,12 @@ pub enum ExpressionKind {
 	Is {
 		local: LocalId,
 		alternative: Type,
+	},
+	/// Search a table by key. The infix form evaluates its key first.
+	KeyIndex {
+		table: Box<Expression>,
+		key: Box<Expression>,
+		key_first: bool,
 	},
 	/// Membership compares the left operand against each array element with `==`.
 	InArray {

@@ -49,6 +49,7 @@ pub(super) fn writes(expression: &Expression, local: &dyn Fn(LocalId) -> bool) -
 		Slice(operands) => operands.iter().any(changes),
 		Transform(_, operands) => operands.iter().any(changes),
 		InRange { item, range } => changes(item) || changes(range),
+		KeyIndex { table, key, .. } => changes(table) || changes(key),
 		InArray { item, array } | FindInArray { array, item } => changes(item) || changes(array),
 		Object(parts) => parts.iter().any(|part| changes(part.evaluated())),
 		Arithmetic { left, right, .. }

@@ -70,6 +70,10 @@ impl Checker<'_> {
 	) -> Result<Constant, ConstantError> {
 		use ConstantError::Invalid;
 		Ok(match view {
+			View::Name(name) => Constant {
+				value: self.bound_integer(self.text(name)).ok_or(Invalid)?,
+				base: None,
+			},
 			View::Integer(literal) => Constant {
 				value: signed(literal),
 				base: None,

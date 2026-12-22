@@ -1,0 +1,15 @@
+type Window<Item, size: Integer> = {
+	items: Array<Item>
+	function limit = (self): Integer => size + self.items.length
+}
+type Offset<size: Integer> = Integer<min = 0, max = size - 1>
+function repeatText = <times: Integer<min = 0>>(text: String): String => {
+	mutable joined = ""
+	for 0..times { joined += text }
+	joined
+}
+let offset: Offset<8> = 7
+let small: Window<String, 1 + 1> = { items = ["a"] }
+let other: Window<String, 2> = small
+let big: Window<String, 4> = { items = [] }
+console.log(repeatText<3>("go"), offset, other.limit(), big.limit()) -- prints: gogogo 7 3 4

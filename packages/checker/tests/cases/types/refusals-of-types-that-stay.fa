@@ -1,5 +1,5 @@
 -- Generic types, nested types and type values come later. An integer alias converts normally.
-type Box<Item> = { item: Item } -- error: E-LEVEL-1
+type Box<Item> = { item: Item }
 type Count = Integer
 function local = () => {
 	type Inner = Integer -- error: E-LEVEL-1

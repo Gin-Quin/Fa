@@ -26,6 +26,7 @@ mod facts;
 mod field_facts;
 mod fields;
 mod functions;
+mod generics;
 mod indices;
 mod integer_methods;
 mod integer_set;

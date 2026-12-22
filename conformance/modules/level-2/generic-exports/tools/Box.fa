@@ -1,0 +1,1 @@
+export type<Item> = { item: Item, function get = (self): Item => self.item }

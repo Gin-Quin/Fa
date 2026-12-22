@@ -5,6 +5,13 @@ pub const LATER_LEVEL: &str = "E-LEVEL-1";
 /// Code that nests deeper than `checked::MAXIMUM_DEPTH`.
 pub const DEPTH_LIMIT: &str = "E-LIMIT-1";
 
+/// Invalid generic declarations or applications.
+pub const GENERIC_KIND: &str = "GN006";
+pub const GENERIC_ARITY: &str = "GN007";
+pub const GENERIC_CONSTANT: &str = "GN008";
+pub const GENERIC_BOUND: &str = "GN010";
+pub const GENERIC_MISSING: &str = "GN015";
+
 /// A receiver belongs at the start of a method signature.
 pub const MISPLACED_SELF: &str = "FN040";
 /// A receiver always has its enclosing type.

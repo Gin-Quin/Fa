@@ -187,18 +187,23 @@ impl<'tree> Checker<'tree> {
 		(owner, len)
 	}
 
-	pub fn referenced_function(&self, body: &Body, index: usize) -> Option<FunctionId> {
+	pub fn referenced_declaration(&self, body: Option<&Body>, index: usize) -> Option<Name> {
 		let single = [syntax::ungrouped(self.tree, index)];
 		let operands = match syntax::view(self.tree, index) {
 			View::Access(operands) => operands,
 			View::Name(_) => &single,
 			_ => return None,
 		};
-		let (Symbol::Declaration(name), len) = self.path(Some(body), operands).ok()?? else {
+		let (Symbol::Declaration(name), len) = self.path(body, operands).ok()?? else {
 			return None;
 		};
+		(len == operands.len()).then_some(name)
+	}
+
+	pub fn referenced_function(&self, body: &Body, index: usize) -> Option<FunctionId> {
+		let name = self.referenced_declaration(Some(body), index)?;
 		match self.reference(name) {
-			Reference::Function(id) if len == operands.len() => Some(id),
+			Reference::Function(id) => Some(id),
 			_ => None,
 		}
 	}

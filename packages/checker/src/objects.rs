@@ -40,12 +40,14 @@ enum Resolution {
 }
 
 impl<'tree> Checker<'tree> {
-	/// Records `type Name = value` before any type is resolved. A generic type keeps its
-	/// refusal, and a refused name declares a type without value, so that its uses report
-	/// nothing more.
-	pub fn declare_type(&mut self, name: Name, parameters: &[usize], value: usize) {
-		let mut owner = self.declared_types.len();
+	/// Record declarations before resolving references to them.
+	pub fn declare_type(&mut self, name: Name, parameters: &'tree [usize], value: usize) {
+		let owner = self.declared_types.len();
 		self.register_type(name, parameters, value, None);
+		self.reserve_members(owner);
+	}
+
+	pub fn reserve_members(&mut self, mut owner: usize) {
 		// Reserve all nested functions before checking any declaration. Walk
 		// the growing table instead of recursing on deeply nested syntax.
 		while owner < self.declared_types.len() {
@@ -73,7 +75,7 @@ impl<'tree> Checker<'tree> {
 	fn register_type(
 		&mut self,
 		name: Name,
-		parameters: &[usize],
+		parameters: &'tree [usize],
 		value: usize,
 		parent: Option<usize>,
 	) {
@@ -83,9 +85,6 @@ impl<'tree> Checker<'tree> {
 			&& !(parent.is_some() && text == "Error")
 		{
 			self.later(refused, name.span());
-			state = Resolution::Done(None);
-		} else if !parameters.is_empty() {
-			self.later(later("a generic type", 2), self.span(parameters[0]));
 			state = Resolution::Done(None);
 		}
 		let duplicate = match parent {
@@ -103,11 +102,29 @@ impl<'tree> Checker<'tree> {
 			);
 			return;
 		}
+		if !parameters.is_empty() && state == Resolution::Pending {
+			self.register_generic(
+				name,
+				parent,
+				parameters,
+				crate::generics::Definition::Type { value },
+			);
+			return;
+		}
 		self.declared_types.push(DeclaredType {
 			name,
 			parent,
 			value,
 			state,
+		});
+	}
+
+	pub fn reserve_type(&mut self, name: Name, value: usize, parent: Option<usize>) {
+		self.declared_types.push(DeclaredType {
+			name,
+			value,
+			parent,
+			state: Resolution::Pending,
 		});
 	}
 
@@ -123,13 +140,6 @@ impl<'tree> Checker<'tree> {
 		self.declared_types
 			.iter()
 			.position(|ty| ty.parent == Some(owner) && self.text(ty.name) == text)
-	}
-
-	pub fn enclosing_type(&self, span: SourceSpan) -> Option<usize> {
-		self.declared_types.iter().rposition(|ty| {
-			let bounds = self.span(ty.value);
-			bounds.start <= span.start && span.end <= bounds.end
-		})
 	}
 
 	/// Resolves every declared type, in the order of the file, so that each error is reported
@@ -186,6 +196,7 @@ impl<'tree> Checker<'tree> {
 				let name = declared.name;
 				let value_type = self.in_declaration(self.type_root(position), |checker| {
 					checker.type_scope = Some(position);
+					checker.activate_type(position);
 					checker.once(None, |checker| {
 						checker.nested(span, 1, |checker| match syntax::view(checker.tree, value) {
 							View::Object(members) => {
@@ -266,7 +277,8 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let private = fields.iter().any(|field| field.name.starts_with('#'));
-		let identity = owner.filter(|_| !methods.is_empty() || private);
+		let identity =
+			owner.filter(|&index| !methods.is_empty() || private || self.is_specialization(index));
 		if private && owner.is_none() {
 			self.error(
 				codes::PRIVATE_MEMBER,
@@ -361,7 +373,7 @@ impl<'tree> Checker<'tree> {
 						.iter()
 						.any(|decl| decl.state == Resolution::Resolving) =>
 			{
-				self.field_defaults.push((name, index, ty));
+				self.field_defaults.push((name, index, ty, self.type_scope));
 				ty
 			}
 			Some(index) => {
@@ -387,14 +399,17 @@ impl<'tree> Checker<'tree> {
 		Some(vec![Field {
 			name: text.to_string(),
 			value_type,
-			default: default.map(FieldDefault::Expression),
+			default: default.map(|node| FieldDefault::Expression {
+				node,
+				owner: self.type_scope,
+			}),
 			readonly,
 		}])
 	}
 
 	fn check_field_defaults(&mut self) {
-		for (name, index, ty) in std::mem::take(&mut self.field_defaults) {
-			self.in_source(index, |checker| {
+		for (name, index, ty, owner) in std::mem::take(&mut self.field_defaults) {
+			self.in_source(index, owner, |checker| {
 				let mut body = Body::new(ReturnRule::FieldDefault);
 				let text = checker.text(name);
 				if checker
@@ -856,8 +871,8 @@ impl<'tree> Checker<'tree> {
 			}
 			let value = if let Some(initial) = field.default {
 				match initial {
-					FieldDefault::Expression(index) => {
-						self.default_value(body, index, field.value_type)?
+					FieldDefault::Expression { node, owner } => {
+						self.default_value(body, node, field.value_type, owner)?
 					}
 					FieldDefault::Configuration(default) => {
 						self.configuration_default(default, field.value_type, span)
@@ -894,6 +909,7 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		index: usize,
 		value_type: Type,
+		owner: Option<usize>,
 	) -> Option<Value> {
 		let span = self.span(index);
 		if body.expanded_defaults >= MAXIMUM_DEPTH {
@@ -909,7 +925,7 @@ impl<'tree> Checker<'tree> {
 		let loops = std::mem::take(&mut self.loops);
 		self.loops.rehearsing = loops.rehearsing.or(Some(Rehearsal::Default));
 		let value = self.nested(span, 1, |checker| {
-			checker.in_source(index, |checker| {
+			checker.in_source(index, owner, |checker| {
 				body.expanding_default(|body| checker.value(body, index, Wants::Type(value_type)))
 			})
 		});
@@ -1053,6 +1069,11 @@ impl<'tree> Checker<'tree> {
 
 	/// A local can shadow the name of a type in a qualified member.
 	pub fn type_qualifier(&mut self, body: &Body, index: usize) -> Option<Type> {
+		if let Some((generic, arguments)) = self.generic_at(Some(body), index)
+			&& !generic.is_function()
+		{
+			return self.applied_type(generic, arguments.unwrap_or_default(), self.span(index));
+		}
 		let View::Name(name) = syntax::view(self.tree, index) else {
 			return None;
 		};

@@ -3,7 +3,7 @@ type Duplicate = Union { A, A = String } -- error: E-DECL-2
 let anonymous = Union { A, B } -- error: E-TYPE-1
 let unnamed: Union { A, B } = 1 -- error: E-TYPE-1
 type Literal = Union { Hello = "hello" }
-type Result<Value> = Union { Ok = Value, Failed } -- error: E-LEVEL-1
+type Result<Value> = Union { Ok = Value, Failed }
 type Tree = Union { Leaf, Branch = { child: Tree } } -- error: E-LEVEL-1
 type Shape = Union { Circle = { radius: Float }, Point }
 predicate point = (shape: Shape) => shape is Shape.Point -- error: E-CONTRACT-2

@@ -1,0 +1,11 @@
+type Box<Item> = { item: Item }
+function identity = <Item>(value: Item) => value
+function plain = (value: Integer) => value
+let a: Box<Integer, String> = { item = 2 } -- error: GN007
+let b = identity<Integer, String>(0) -- error: GN007
+let c = identity<String>(2) -- error: E-TYPE-1
+let d = plain<Integer>(1) -- error: GN007
+type Bad<scale: Float> = { x: Float } -- error: GN006
+type Matrix<rows: Integer> = { items: Array<Integer> }
+mutable n = 2
+type Dynamic = Matrix<n> -- error: GN008

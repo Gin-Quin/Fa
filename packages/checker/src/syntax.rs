@@ -798,6 +798,42 @@ pub fn place_root(tree: &TypedSyntaxTree, mut index: usize) -> usize {
 	}
 }
 
+/// A generic application may name a declaration in another module.
+pub fn application(tree: &TypedSyntaxTree, index: usize) -> Option<(usize, &[usize])> {
+	match node(tree, ungrouped(tree, index)) {
+		Node::GenericApplication { target, arguments } => Some((*target, arguments)),
+		_ => None,
+	}
+}
+
+pub fn generic_parameter(
+	tree: &TypedSyntaxTree,
+	index: usize,
+) -> Option<(Name, Option<usize>, Option<usize>)> {
+	match node(tree, index) {
+		Node::Identifier { name } => Some((*name, None, None)),
+		Node::Assignment {
+			name,
+			type_expression,
+			expression,
+		} => Some((identifier(tree, *name)?, *type_expression, *expression)),
+		_ => None,
+	}
+}
+
+pub fn function_generics(tree: &TypedSyntaxTree, index: usize) -> &[usize] {
+	let expression = match node(tree, ungrouped(tree, index)) {
+		Node::Function { expression, .. }
+		| Node::ExportFunction { expression, .. }
+		| Node::Predicate { expression, .. } => *expression,
+		_ => index,
+	};
+	match node(tree, ungrouped(tree, expression)) {
+		Node::ArrowFunction { signature, .. } => &signature.generics,
+		_ => &[],
+	}
+}
+
 /// `Name<arguments>`, a generic type applied to its arguments, like `Integer<min = 0>`.
 pub fn generic_type(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, &[usize])> {
 	let Node::GenericApplication { target, arguments } = node(tree, ungrouped(tree, index)) else {
@@ -925,6 +961,16 @@ pub fn signature(
 	tree: &TypedSyntaxTree,
 	index: usize,
 ) -> Result<Signature<'_>, (Later, SourceSpan)> {
+	if !function_generics(tree, index).is_empty() {
+		return Err((later("a generic function", 2), span(tree, index)));
+	}
+	specialized_signature(tree, index)
+}
+
+pub fn specialized_signature(
+	tree: &TypedSyntaxTree,
+	index: usize,
+) -> Result<Signature<'_>, (Later, SourceSpan)> {
 	let refuse = |construct, level| Err((later(construct, level), span(tree, index)));
 	let expression = match node(tree, ungrouped(tree, index)) {
 		Node::ArrowFunction { .. } => &index,
@@ -976,8 +1022,6 @@ pub fn signature(
 	};
 	if signature.is_async {
 		refuse("an `async` function", 5)
-	} else if !signature.generics.is_empty() {
-		refuse("a generic function", 2)
 	} else if !signature.requirements.is_empty() {
 		refuse("`requires`", 3)
 	} else if !signature.mutations.is_empty() || !signature.invalidations.is_empty() {

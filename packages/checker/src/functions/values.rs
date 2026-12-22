@@ -368,7 +368,7 @@ impl<'tree> Checker<'tree> {
 	) -> FunctionId {
 		let id = FunctionId(self.functions.len() as u32);
 		// The body of a loop rehearsal is discarded together with its closures.
-		if self.loops.rehearsing.is_some() {
+		if self.loops.rehearsing == Some(crate::scopes::Rehearsal::Loop) {
 			return id;
 		}
 		self.functions.push(FunctionEntry::generated(Function {

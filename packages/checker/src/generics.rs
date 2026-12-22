@@ -1,0 +1,418 @@
+//! Generic declarations live in their defining module. A concrete list of
+//! arguments reserves one ordinary type or function before its body is read.
+//! Recursive calls find the same declaration, including through an alias.
+
+use std::collections::HashMap;
+
+use fa_parser::{Name, SourceSpan};
+
+use crate::check::Checker;
+use crate::checked::{ExpressionKind, FunctionId, Integer, IntegerBase, Type};
+use crate::codes;
+use crate::intervals::Interval;
+use crate::scopes::Body;
+use crate::syntax::{self, View};
+use crate::values::{Effects, Value};
+
+#[derive(Clone, Copy)]
+pub enum Definition {
+	Function {
+		statement: usize,
+		is_predicate: bool,
+	},
+	Type {
+		value: usize,
+	},
+}
+
+#[derive(Clone, Copy)]
+pub struct Template<'tree> {
+	pub name: Name,
+	pub owner: Option<usize>,
+	pub parameters: &'tree [usize],
+	pub definition: Definition,
+}
+
+impl Template<'_> {
+	pub fn is_function(self) -> bool {
+		matches!(self.definition, Definition::Function { .. })
+	}
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Argument {
+	Type(Type),
+	Integer(Integer),
+	Boolean(bool),
+	String(String),
+}
+
+#[derive(Clone, Default)]
+pub struct Bindings(Vec<(Name, Argument)>);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Instance {
+	Type(usize),
+	Function(usize),
+}
+
+type Declaration = (Name, Option<usize>);
+
+#[derive(Default)]
+pub struct Generics<'tree> {
+	templates: HashMap<Declaration, Template<'tree>>,
+	instances: HashMap<(Declaration, Vec<Argument>), Instance>,
+	bindings: HashMap<Instance, Bindings>,
+	pub active: Bindings,
+}
+
+impl<'tree> Checker<'tree> {
+	pub fn register_generic(
+		&mut self,
+		name: Name,
+		owner: Option<usize>,
+		parameters: &'tree [usize],
+		definition: Definition,
+	) {
+		let template = Template {
+			name,
+			owner,
+			parameters,
+			definition,
+		};
+		self.generics.templates.insert((name, owner), template);
+		let mut names = Vec::new();
+		for &index in parameters {
+			let Some((parameter, bound, _)) = syntax::generic_parameter(self.tree, index) else {
+				self.error(
+					codes::GENERIC_KIND,
+					"Declare a type parameter or a constant parameter",
+					self.span(index),
+				);
+				continue;
+			};
+			let text = self.text(parameter);
+			if names.contains(&text) {
+				self.error(
+					codes::DECLARED_TWICE,
+					format!("The generic parameter `{text}` is already declared"),
+					parameter.span(),
+				);
+			}
+			names.push(text);
+			if !self.type_parameter(parameter)
+				&& let Some(bound) = bound
+				&& (syntax::is_arrow(self.tree, bound)
+					|| matches!(syntax::view(self.tree,bound),View::Name(name) if matches!(self.text(name),"Float"|"Float32"|"Float64")))
+			{
+				self.error(
+					codes::GENERIC_KIND,
+					"A constant parameter needs a type with exact, comparable values",
+					self.span(bound),
+				);
+			}
+		}
+	}
+
+	fn type_parameter(&self, name: Name) -> bool {
+		self.text(name).starts_with(char::is_uppercase)
+	}
+
+	pub fn duplicate_generic(&self, text: &str) -> bool {
+		self.generics.templates.keys().any(|&(name, owner)| {
+			owner.is_none() && self.modules.owns(name) && self.text(name) == text
+		})
+	}
+
+	pub fn generic_at(
+		&self,
+		body: Option<&Body>,
+		index: usize,
+	) -> Option<(Template<'tree>, Option<&'tree [usize]>)> {
+		if self.generics.templates.is_empty() {
+			return None;
+		}
+		let (target, explicit) = syntax::application(self.tree, index)
+			.map_or((index, None), |(node, args)| (node, Some(args)));
+		let name = self.referenced_declaration(body, target)?;
+		Some((*self.generics.templates.get(&(name, None))?, explicit))
+	}
+
+	fn binding(&self, text: &str) -> Option<&Argument> {
+		self.generics
+			.active
+			.0
+			.iter()
+			.rev()
+			.find(|(name, _)| self.text(*name) == text)
+			.map(|(_, value)| value)
+	}
+
+	pub fn bound_type(&self, text: &str) -> Option<Type> {
+		if let Argument::Type(ty) = self.binding(text)? {
+			Some(*ty)
+		} else {
+			None
+		}
+	}
+
+	pub fn bound_integer(&self, text: &str) -> Option<Integer> {
+		if let Argument::Integer(number) = self.binding(text)? {
+			Some(*number)
+		} else {
+			None
+		}
+	}
+
+	pub fn bound_value(&self, text: &str, span: SourceSpan) -> Option<Value> {
+		Some(match self.binding(text)? {
+			Argument::Integer(number) => {
+				Value::integer(*number, Type::Integer(self.integer()), span)
+			}
+			Argument::Boolean(value) => Value::boolean(*value, span),
+			Argument::String(value) => {
+				Value::new(ExpressionKind::String(value.clone()), Type::String, span)
+					.with(Some(Interval::units(value)), Effects::NONE)
+			}
+			Argument::Type(_) => return None,
+		})
+	}
+
+	pub fn is_specialization(&self, owner: usize) -> bool {
+		self.generics.bindings.contains_key(&Instance::Type(owner))
+	}
+
+	pub fn activate_type(&mut self, mut owner: usize) {
+		loop {
+			if let Some(bindings) = self.generics.bindings.get(&Instance::Type(owner)) {
+				self.generics.active = bindings.clone();
+				break;
+			}
+			let Some(parent) = self.declared_types[owner].parent else {
+				break;
+			};
+			owner = parent;
+		}
+	}
+
+	pub fn activate_function(&mut self, function: usize, owner: Option<usize>) {
+		if let Some(bindings) = self.generics.bindings.get(&Instance::Function(function)) {
+			self.generics.active = bindings.clone();
+		} else if let Some(owner) = owner {
+			self.activate_type(owner);
+		}
+	}
+
+	pub fn applied_function(
+		&mut self,
+		template: Template<'tree>,
+		explicit: &[usize],
+		span: SourceSpan,
+	) -> Option<FunctionId> {
+		let Instance::Function(index) = self.application(template, explicit, span)? else {
+			return None;
+		};
+		Some(FunctionId(index as u32))
+	}
+
+	pub fn applied_type(
+		&mut self,
+		template: Template<'tree>,
+		explicit: &[usize],
+		span: SourceSpan,
+	) -> Option<Type> {
+		if template.is_function() {
+			self.error(
+				codes::GENERIC_KIND,
+				"This function does not name a type",
+				span,
+			);
+			return None;
+		}
+		let Instance::Type(index) = self.application(template, explicit, span)? else {
+			return None;
+		};
+		self.resolved(index, span)
+	}
+
+	fn application(
+		&mut self,
+		template: Template<'tree>,
+		explicit: &[usize],
+		span: SourceSpan,
+	) -> Option<Instance> {
+		self.nested(span, 1, |checker| {
+			let arguments = checker.explicit_arguments(template, explicit, span)?;
+			let root = template
+				.owner
+				.map_or(template.name, |owner| checker.type_root(owner));
+			checker.in_declaration(root, |checker| {
+				if let Some(owner) = template.owner {
+					checker.type_scope = Some(owner);
+					checker.activate_type(owner);
+				}
+				let mut key = Vec::new();
+				for (&index, argument) in template.parameters.iter().zip(arguments) {
+					let (name, bound, default) = syntax::generic_parameter(checker.tree, index)?;
+					let (value, at) = match (argument, default) {
+						(Some(pair), _) => pair,
+						(None, Some(node)) => {
+							(checker.read_argument(name, node)?, checker.span(node))
+						}
+						_ => {
+							checker.error(
+								codes::GENERIC_MISSING,
+								format!("Supply an argument for `{}`", checker.text(name)),
+								span,
+							);
+							return None;
+						}
+					};
+					if let Some(bound) = bound {
+						checker.check_bound(name, &value, bound, at)?;
+					}
+					key.push(value.clone());
+					checker.generics.active.0.push((name, value));
+				}
+				Some(checker.specialize(template, key))
+			})
+		})
+	}
+
+	fn specialize(&mut self, template: Template<'tree>, arguments: Vec<Argument>) -> Instance {
+		let Template {
+			name,
+			owner,
+			definition,
+			..
+		} = template;
+		let key = ((name, owner), arguments);
+		if let Some(&instance) = self.generics.instances.get(&key) {
+			return instance;
+		}
+		let instance = match definition {
+			Definition::Type { value } => {
+				let position = self.declared_types.len();
+				self.reserve_type(name, value, owner);
+				Instance::Type(position)
+			}
+			Definition::Function {
+				statement,
+				is_predicate,
+			} => {
+				let position = self.functions.len();
+				self.reserve_function(name, is_predicate, statement, owner);
+				Instance::Function(position)
+			}
+		};
+		self.generics.instances.insert(key, instance);
+		self.generics
+			.bindings
+			.insert(instance, self.generics.active.clone());
+		self.once(None, |checker| match instance {
+			Instance::Type(position) => checker.reserve_members(position),
+			Instance::Function(position) => {
+				checker.read_function(position);
+				checker.check_function(position);
+			}
+		});
+		instance
+	}
+
+	fn explicit_arguments(
+		&mut self,
+		template: Template,
+		explicit: &[usize],
+		span: SourceSpan,
+	) -> Option<Vec<Option<(Argument, SourceSpan)>>> {
+		let mut values = vec![None; template.parameters.len()];
+		for (i, &node) in explicit.iter().enumerate() {
+			let (i, node) = match syntax::supplied_argument(self.tree, node) {
+				Some((name, node)) => {
+					let position = template.parameters.iter().position(|&p| {
+						syntax::generic_parameter(self.tree, p).is_some_and(|(parameter, _, _)| {
+							self.text(parameter) == self.text(name)
+						})
+					});
+					(position.unwrap_or(values.len()), node)
+				}
+				None => (i, node),
+			};
+			if i >= values.len() || values[i].is_some() {
+				let text = self.text(template.name);
+				self.error(
+					codes::GENERIC_ARITY,
+					format!(
+						"`{text}` takes {} generic arguments, each once",
+						values.len()
+					),
+					span,
+				);
+				return None;
+			}
+			let (name, _, _) = syntax::generic_parameter(self.tree, template.parameters[i])?;
+			values[i] = Some((self.read_argument(name, node)?, self.span(node)));
+		}
+		Some(values)
+	}
+
+	fn read_argument(&mut self, name: Name, index: usize) -> Option<Argument> {
+		if self.type_parameter(name) {
+			return self.written_type(index, false).map(Argument::Type);
+		}
+		match syntax::view(self.tree, index) {
+			View::Name(name) if let Some(value) = self.binding(self.text(name)) => {
+				return Some(value.clone());
+			}
+			View::Boolean(value) => return Some(Argument::Boolean(value)),
+			View::String(value) => return Some(Argument::String(value.to_owned())),
+			_ => {}
+		}
+		if let Ok(number) = self.constant_integer(index, IntegerBase::Integer) {
+			return Some(Argument::Integer(number));
+		}
+		self.error(
+			codes::GENERIC_CONSTANT,
+			format!("`{}` needs a compile-time constant", self.text(name)),
+			self.span(index),
+		);
+		None
+	}
+
+	fn check_bound(
+		&mut self,
+		name: Name,
+		argument: &Argument,
+		bound: usize,
+		span: SourceSpan,
+	) -> Option<()> {
+		let one = [bound];
+		let bounds = match syntax::view(self.tree, bound) {
+			View::Union(types) => types,
+			_ => &one,
+		};
+		for &index in bounds {
+			let expected = self.written_type(index, false)?;
+			let valid = match argument {
+				Argument::Type(ty) => self.types.accepts(expected, *ty),
+				Argument::Integer(number) => {
+					matches!(expected,Type::Integer(range) if Interval::of(range).contains(Interval::exact(*number)))
+				}
+				Argument::String(_) => expected == Type::String,
+				Argument::Boolean(_) => expected == Type::Boolean,
+			};
+			if valid {
+				return Some(());
+			}
+		}
+		self.error(
+			codes::GENERIC_BOUND,
+			format!(
+				"The argument for `{}` does not satisfy its constraint",
+				self.text(name)
+			),
+			span,
+		);
+		None
+	}
+}

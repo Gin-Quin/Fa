@@ -1,0 +1,16 @@
+type Options<count: Integer = 1, title: String = "default", on: Boolean = true> = {
+	size: Integer = count
+	name: String = title
+	enabled: Boolean = on
+}
+type Large = Options<3, "large", false>
+type Small = Options<1 + 1, "small">
+let large: Large = {}
+let small: Small = {}
+let ordinary: Options = {}
+console.log(large.name, large.size, large.enabled) -- prints: large 3 false
+console.log(small.name, small.size, small.enabled) -- prints: small 2 true
+console.log(ordinary.name, ordinary.size, ordinary.enabled) -- prints: default 1 true
+type Mapper<Item> = { apply: (Item) => Item = (x) => x }
+let map: Mapper<String> = {}
+console.log(map.apply("value")) -- prints: value

@@ -501,6 +501,12 @@ impl<'tree> Checker<'tree> {
 	/// nesting, and it stays small only that way.
 	fn expression(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
 		let span = self.span(index);
+		if let Some((template, explicit)) = self.generic_at(Some(body), index)
+			&& template.is_function()
+		{
+			let id = self.applied_function(template, explicit.unwrap_or_default(), span)?;
+			return self.function_value(id, span);
+		}
 		if syntax::lambda(self.tree, index) {
 			let expected = match self.wanted(wants, Kind::Function) {
 				Wants::Type(Type::Function(id)) => Some(self.types.function(id).clone()),
@@ -928,6 +934,9 @@ impl<'tree> Checker<'tree> {
 	fn name(&mut self, body: &mut Body<'tree>, name: Name, span: SourceSpan) -> Option<Value> {
 		let text = self.text(name);
 		let Some(local) = body.lookup(text) else {
+			if let Some(value) = self.bound_value(text, span) {
+				return Some(value);
+			}
 			if self.modules.names_namespace(text) {
 				self.error(
 					codes::NAMESPACE_VALUE,

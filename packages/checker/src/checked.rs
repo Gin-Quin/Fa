@@ -349,7 +349,7 @@ impl ObjectId {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum FieldDefault {
-	Expression(usize),
+	Expression { node: usize, owner: Option<usize> },
 	Configuration(crate::configuration::Initial),
 }
 

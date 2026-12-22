@@ -23,6 +23,7 @@ pub struct Checker<'tree> {
 	pub tree: &'tree TypedSyntaxTree,
 	pub modules: Modules<'tree>,
 	pub target: Target,
+	pub generics: crate::generics::Generics<'tree>,
 	/// The definitions of compound and nominal types.
 	pub types: Types,
 	/// The types declared at the top level of the file.
@@ -37,7 +38,7 @@ pub struct Checker<'tree> {
 	pub type_scope: Option<usize>,
 	pub globals: crate::startup::Globals,
 	/// Typed field defaults wait until their owning type is known.
-	pub field_defaults: Vec<(Name, usize, Type)>,
+	pub field_defaults: Vec<(Name, usize, Type, Option<usize>)>,
 	/// Names introduced by top-level declarations, including destructuring.
 	pub top_level_values: Vec<Name>,
 	/// How deep the code being checked nests: see [`Checker::nested`].
@@ -142,6 +143,7 @@ fn check_sources<'tree>(
 		modules,
 		target,
 		types: Types::default(),
+		generics: Default::default(),
 		declared_types: Vec::new(),
 		diagnostics: Vec::new(),
 		functions: Vec::new(),
@@ -170,6 +172,7 @@ fn check_sources<'tree>(
 	} else {
 		statements::top_level(&mut checker, statements, roots[entry])
 	};
+	checker.finish_functions();
 	checker.finish(entry, tests)
 }
 
@@ -407,6 +410,14 @@ impl<'tree> Checker<'tree> {
 	/// function: elsewhere `Never` is refused with its level.
 	pub fn written_type(&mut self, index: usize, is_result: bool) -> Option<Type> {
 		let span = self.span(index);
+		if let View::Name(name) = syntax::view(self.tree, index)
+			&& let Some(argument) = self.bound_type(self.text(name))
+		{
+			return Some(argument);
+		}
+		if let Some((template, arguments)) = self.generic_at(None, index) {
+			return self.applied_type(template, arguments.unwrap_or_default(), span);
+		}
 		if syntax::is_arrow(self.tree, index) {
 			return self.nested(span, 1, |checker| checker.function_type(index));
 		}

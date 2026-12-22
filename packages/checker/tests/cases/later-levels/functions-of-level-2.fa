@@ -1,2 +1,2 @@
-function first = <Item>(item: Item) => item -- error: E-LEVEL-1
+function first = <Item>(item: Item) => item
 let lambda = (x: Integer) => x + 1 -- error: FN001

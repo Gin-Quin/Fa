@@ -1,0 +1,1 @@
+export function = <Item>(input: Item): Item => input

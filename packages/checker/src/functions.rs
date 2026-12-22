@@ -151,6 +151,16 @@ impl<'tree> Checker<'tree> {
 		for function in 0..self.functions.len() {
 			self.check_function(function);
 		}
+	}
+
+	/// A generic application in a global, test or function can add declarations.
+	pub fn finish_functions(&mut self) {
+		let mut next = 0;
+		while next < self.functions.len() {
+			self.read_function(next);
+			self.check_function(next);
+			next += 1;
+		}
 		for function in 0..self.functions.len() {
 			let entry = &self.functions[function];
 			// a call met while the errors were inferred read none: right only if there are none
@@ -201,6 +211,30 @@ impl<'tree> Checker<'tree> {
 				name.span(),
 			);
 		}
+		let parameters = syntax::function_generics(self.tree, statement);
+		if !parameters.is_empty() {
+			self.register_generic(
+				name,
+				owner,
+				parameters,
+				crate::generics::Definition::Function {
+					statement,
+					is_predicate,
+				},
+			);
+			return;
+		}
+		self.reserve_function(name, is_predicate, statement, owner);
+	}
+
+	pub(crate) fn reserve_function(
+		&mut self,
+		name: Name,
+		is_predicate: bool,
+		statement: usize,
+		owner: Option<usize>,
+	) {
+		let text = self.text(name);
 		self.functions.push(FunctionEntry {
 			name: text,
 			declaration: name,
@@ -216,7 +250,7 @@ impl<'tree> Checker<'tree> {
 		});
 	}
 
-	fn read_function(&mut self, function: usize) {
+	pub(crate) fn read_function(&mut self, function: usize) {
 		let ResultState::Unread(statement) = self.functions[function].result else {
 			return;
 		};
@@ -264,7 +298,7 @@ impl<'tree> Checker<'tree> {
 		if let Some((annotation, expression)) = syntax::function_expression(self.tree, index) {
 			return self.expression_signature(annotation, expression);
 		}
-		let signature = match syntax::signature(self.tree, index) {
+		let signature = match syntax::specialized_signature(self.tree, index) {
 			Ok(signature) => signature,
 			Err((later, span)) => {
 				self.later(later, span);
@@ -518,7 +552,7 @@ impl<'tree> Checker<'tree> {
 
 	/// Checks the body of a function once: in the order of the file, or earlier, when a call
 	/// needs its inferred result or its condition.
-	fn check_function(&mut self, function: usize) {
+	pub(crate) fn check_function(&mut self, function: usize) {
 		let Some(entry) = self.functions.get_mut(function) else {
 			return;
 		};
@@ -702,6 +736,30 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		let span = self.span(index);
+		if let Some((template, explicit)) = self.generic_at(Some(body), callee) {
+			if template.is_function() {
+				let function =
+					self.applied_function(template, explicit.unwrap_or_default(), span)?;
+				return self.user_call(body, function, None, arguments, span);
+			}
+			let destination = self.applied_type(template, explicit.unwrap_or_default(), span)?;
+			return match destination {
+				Type::Object(object) => {
+					self.constructor_call(self.text(template.name), object, span)
+				}
+				_ => self.conversion(body, destination, arguments, span),
+			};
+		}
+		if let Some((target, _)) = syntax::application(self.tree, callee)
+			&& self.referenced_function(body, target).is_some()
+		{
+			self.error(
+				codes::GENERIC_ARITY,
+				"This function takes no generic arguments",
+				self.span(callee),
+			);
+			return None;
+		}
 		if let View::Name(name) = syntax::view(self.tree, callee)
 			&& let name @ ("pick" | "omit") = self.text(name)
 			&& body.lookup(name).is_none()

@@ -1,0 +1,4 @@
+use { Box, id as same } = tools
+let a: tools.Box<String> = { item = same<String>("hello") }
+let b = Box<Integer> { item = tools.id<Integer>(10) }
+console.log(a.get(), b.get()) -- prints: hello 10

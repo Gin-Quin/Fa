@@ -1,0 +1,20 @@
+type Box<Item> = {
+	item: Item
+	function get = (self): Item => self.item
+}
+type Pair<Left, Right = Left> = { left: Left, right: Right }
+type Labels = Pair<String>
+function id = <Item>(item: Item): Item => item
+function swap = <Left, Right>(pair: Pair<Left, Right>): Pair<Right, Left> => {
+	{ left = pair.right, right = pair.left }
+}
+let boxed = Box<String> { item = "Ada" }
+let initial = id<Integer>(1)
+let numbers: Array<Integer> = [initial, 2]
+let get = id<String>
+let pair = Pair<String, Integer> { left = get(boxed.get()), right = numbers.length }
+let swapped = swap<String, Integer>(pair)
+let labels: Labels = { left = "a", right = "b" }
+console.log(swapped.left, swapped.right, labels.left, labels.right) -- prints: 2 Ada a b
+let other = Box<Integer> { item = 11 }
+console.log(other.get(), boxed.get(), id<Integer>(12)) -- prints: 11 Ada 12

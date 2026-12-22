@@ -283,15 +283,22 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn duplicate_declaration(&self, text: &str) -> bool {
-		self.functions.iter().any(|entry| {
-			entry.owner.is_none() && self.modules.owns(entry.declaration) && entry.name == text
-		}) || self.declared_types.iter().any(|ty| {
-			ty.parent.is_none() && self.modules.owns(ty.name) && self.text(ty.name) == text
-		})
+		self.duplicate_generic(text)
+			|| self.functions.iter().any(|entry| {
+				entry.owner.is_none() && self.modules.owns(entry.declaration) && entry.name == text
+			})
+			|| self.declared_types.iter().any(|ty| {
+				ty.parent.is_none() && self.modules.owns(ty.name) && self.text(ty.name) == text
+			})
 	}
 
 	/// Re-evaluate a field default among the declarations where it was written.
-	pub fn in_source<T>(&mut self, index: usize, f: impl FnOnce(&mut Self) -> T) -> T {
+	pub fn in_source<T>(
+		&mut self,
+		index: usize,
+		owner: Option<usize>,
+		f: impl FnOnce(&mut Self) -> T,
+	) -> T {
 		let span = self.span(index);
 		let file = self.tree.source_map.file_index(span.start);
 		let scope = self
@@ -305,10 +312,14 @@ impl<'tree> Checker<'tree> {
 			})
 			.unwrap_or(file);
 		let saved = std::mem::replace(&mut self.modules.current, scope);
-		let enclosing = self.enclosing_type(span);
-		let type_scope = std::mem::replace(&mut self.type_scope, enclosing);
+		let type_scope = std::mem::replace(&mut self.type_scope, owner);
+		let bindings = std::mem::take(&mut self.generics.active);
+		if let Some(owner) = owner {
+			self.activate_type(owner);
+		}
 		let method = self.method_owner.take();
 		let result = f(self);
+		self.generics.active = bindings;
 		self.modules.current = saved;
 		self.method_owner = method;
 		self.type_scope = type_scope;
@@ -328,6 +339,7 @@ impl<'tree> Checker<'tree> {
 		let saved = self.modules.current;
 		let method = self.method_owner.take();
 		let type_scope = self.type_scope.take();
+		let bindings = std::mem::take(&mut self.generics.active);
 		if let Some(&owner) = self.modules.owners.get(&name) {
 			self.modules.current = owner;
 		}
@@ -335,6 +347,7 @@ impl<'tree> Checker<'tree> {
 		self.modules.current = saved;
 		self.method_owner = method;
 		self.type_scope = type_scope;
+		self.generics.active = bindings;
 		result
 	}
 

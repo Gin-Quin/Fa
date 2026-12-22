@@ -905,7 +905,6 @@ fn a_refusal_names_the_feature_and_its_later_level() {
 		("type Response = Task<String>", "Task", 5),
 		("type Response = Task<Integer> throws ParseError", "Task", 5),
 		("type Rows = Columnar<Integer>", "Columnar", 7),
-		("console.log(arguments)", "arguments", 2),
 		("let fn = \"Fa\".toUpperCase", "method", 2),
 		("let fn = [1].push", "method", 2),
 		("let a: Never = 1", "Never", 2),
@@ -933,4 +932,15 @@ fn a_malformed_level_one_construct_gets_a_correction() {
 		let (_, message) = pointed_text(source);
 		assert!(message.contains(correction), "{message}");
 	}
+}
+
+#[test]
+fn the_implicit_arguments_are_an_array_of_strings() {
+	let program = program("let args = arguments");
+	let arguments = value_of(&program, 0);
+	assert!(matches!(arguments.kind, ExpressionKind::Arguments));
+	assert_eq!(
+		program.types.array_item(arguments.value_type),
+		Some(Type::String)
+	);
 }

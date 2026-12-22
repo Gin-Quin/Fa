@@ -5,11 +5,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fa_codebase_parser::{
-	Codebase, Entry, FileKind, Layout, Root, SourceFile, discover, scan_workspace,
-};
+use fa_codebase_parser::{Codebase, Entry, FileKind, Root, SourceFile, discover, scan_workspace};
 
 use crate::configuration::Workspace;
+use crate::dependencies::Libraries;
 use crate::{Configuration, Project};
 
 #[derive(Debug)]
@@ -17,6 +16,7 @@ pub struct Package {
 	pub directory: PathBuf,
 	pub config: Configuration,
 	codebase: Codebase,
+	libraries: Libraries,
 }
 
 /// An explicit directory, the nearest package or the workspace's packages
@@ -51,26 +51,31 @@ pub fn packages(start: &Path, selected: Option<&str>) -> Result<Option<Vec<Packa
 			path.display()
 		));
 	}
+	if found.packages.is_empty() && workspace.join("dependencies.fa").is_file() {
+		crate::dependencies::check(&workspace)?;
+	}
 	let mut all = BTreeMap::new();
 	for directory in found.packages {
 		let config = defaults.package(&directory)?;
-		let package = Package::configured(directory, config)?;
-		let name = package.config.name.clone();
-		if all.insert(name.clone(), package).is_some() {
+		let name = config.name.clone();
+		if all.insert(name.clone(), (directory, config)).is_some() {
 			return Err(format!(
 				"error[CFG004]: two packages of the workspace are named `{name}`"
 			));
 		}
 	}
 	if let Some(name) = selected {
-		let Some(package) = all.remove(name) else {
+		let Some((directory, config)) = all.remove(name) else {
 			return Err(format!(
 				"error[CLI004]: the workspace has no package named `{name}`"
 			));
 		};
-		return Ok(Some(vec![package]));
+		return Ok(Some(vec![Package::configured(directory, config)?]));
 	}
-	Ok(Some(all.into_values().collect()))
+	all.into_values()
+		.map(|(directory, config)| Package::configured(directory, config))
+		.collect::<Result<_, _>>()
+		.map(Some)
 }
 
 impl Package {
@@ -81,7 +86,9 @@ impl Package {
 
 	fn configured(directory: PathBuf, config: Configuration) -> Result<Self, String> {
 		let codebase = Codebase::scan_package(&directory).map_err(|error| error.to_string())?;
+		let libraries = Libraries::load(&directory, &codebase)?;
 		Ok(Self {
+			libraries,
 			directory,
 			config,
 			codebase,
@@ -242,11 +249,9 @@ impl Package {
 					|| (file.kind == FileKind::Module
 						&& (file.root == Root::Library || file.root == source.root))
 			});
-		let mut codebase = Codebase::from_paths(
-			Layout::Package,
-			modules.map(|(_, file)| file.path.as_str()),
-			None,
-		);
+		let mut codebase = self
+			.libraries
+			.codebase(modules.map(|(_, file)| file.path.as_str()))?;
 		let entry = codebase.file_by_path(path).expect("selected source");
 		for file in &mut codebase.files {
 			if file.path != path && file.kind == FileKind::Program {
@@ -256,8 +261,10 @@ impl Package {
 		if source.root == Root::Application && path == self.config.entry {
 			codebase.files[entry].kind = FileKind::Program;
 		}
-		Project::load(&self.directory, codebase, entry)
-			.map_err(|error| format!("cannot read {path}: {error}"))
+		Project::load_from(codebase, entry, |file| {
+			self.libraries.directories[file.package].join(&file.path)
+		})
+		.map_err(|error| format!("cannot read {path}: {error}"))
 	}
 }
 

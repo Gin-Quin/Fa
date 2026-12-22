@@ -2,6 +2,7 @@
 //! `design/driver.md` specifies it.
 
 mod configuration;
+mod dependencies;
 mod formatting;
 mod packages;
 mod project;

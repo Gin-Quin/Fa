@@ -1468,3 +1468,265 @@ fn format_scans_folders_once_without_crossing_project_or_dependency_boundaries()
 		assert_eq!(read(root.join(path)), UNFORMATTED, "{path}");
 	}
 }
+
+#[test]
+fn workspace_dependencies_expose_only_the_library_of_each_declared_member() {
+	let root = folder(
+		"workspace-libraries",
+		&[
+			("workspace.fa", "export = { targets = [\"bun\"] }\n"),
+			(
+				"packages/tools/api/package.fa",
+				"export = { name = \"api\" }\n",
+			),
+			(
+				"packages/tools/api/relative.fa",
+				"export = \"../../domain\"\n",
+			),
+			(
+				"packages/tools/api/dependencies.fa",
+				"export = { shared = relative }\n",
+			),
+			(
+				"packages/tools/api/library/(logic)/welcome.fa",
+				"export function = (name: String): String => { let user: shared.models.User = { name }\nshared.text.greet(user) }\n",
+			),
+			(
+				"packages/tools/api/application/main.fa",
+				"export function = (arguments: Array<String>): Integer => { console.log(library.welcome(arguments.get(0) ?? \"Ada\"))\n7 }\n",
+			),
+			(
+				"packages/tools/api/scripts/show.fa",
+				"console.log(shared.text.greet({ name = \"Bea\" }))\n",
+			),
+			(
+				"packages/tools/api/application/main.test.fa",
+				"test \"works\" { assert library.welcome(\"Ada\") == shared.text.greet({ name = \"Ada\" }) }\n",
+			),
+			(
+				"packages/domain/package.fa",
+				"export = { name = \"domain\" }\n",
+			),
+			(
+				"packages/domain/dependencies.fa",
+				"export = { tools = \"../utils\" }\n",
+			),
+			(
+				"packages/domain/library/(schemas)/models.fa",
+				"export namespace = { type User = { name: String } }\n",
+			),
+			(
+				"packages/domain/library/text/greet.fa",
+				"export function = (user: models.User): String => tools.hello(user.name)\n",
+			),
+			("packages/domain/library/broken.test.fa", SYNTAX_ERROR),
+			("packages/domain/application/main.fa", TYPE_ERROR),
+			("packages/domain/scripts/seed.fa", SYNTAX_ERROR),
+			(
+				"packages/utils/package.fa",
+				"export = { name = \"utils\" }\n",
+			),
+			(
+				"packages/utils/library/hello.fa",
+				"export function = (name: String): String => \"Hello {name}\"\n",
+			),
+		],
+	);
+	let api = root.join("packages/tools/api");
+	assert_eq!(fa(&root, &["check", "api"]), outcome(0, "", ""));
+	assert_eq!(fa(&api, &["check", "dependencies.fa"]), outcome(0, "", ""));
+	assert_eq!(
+		fa(&api, &["run", "scripts/show.fa"]),
+		outcome(0, "Hello Bea\n", "")
+	);
+	assert_eq!(
+		fa(&root, &["run", "api", "--", "--name"]),
+		outcome(7, "Hello --name\n", "")
+	);
+	assert_eq!(
+		fa(&api, &["compiler", "interpret", "application/main.fa"]),
+		outcome(7, "Hello Ada\n", "")
+	);
+	let tests = fa(&root, &["test", "api"]);
+	assert!(
+		tests.status == 0 && tests.output.contains("works"),
+		"{tests:?}"
+	);
+	assert_eq!(fa(&root, &["build", "api"]), outcome(0, "", ""));
+	let mut process = Command::new(fa_driver::bun().unwrap());
+	process.arg(api.join("build/bun/main.js")).arg("Dee");
+	assert_eq!(finish(&mut process), outcome(7, "Hello Dee\n", ""));
+	assert!(!root.join("dependencies.lock").exists());
+	fs::write(
+		api.join("scripts/show.fa"),
+		"console.log(tools.hello(\"Bea\"))\n",
+	)
+	.unwrap();
+	let hidden = fa(&api, &["check"]);
+	assert!(
+		hidden.status == 1
+			&& hidden.errors.contains("tools")
+			&& !hidden.errors.contains("domain/library"),
+		"{hidden:?}"
+	);
+}
+
+#[test]
+fn workspace_library_aliases_share_one_instance_and_keep_their_own_roots() {
+	let root = folder(
+		"workspace-aliases",
+		&[
+			("workspace.fa", "export = { targets = [\"bun\"] }\n"),
+			(
+				"dependencies.fa",
+				"export = { defaults = \"./packages/base\" }\n",
+			),
+			("packages/app/package.fa", "export = { name = \"tool\" }\n"),
+			(
+				"packages/app/dependencies.fa",
+				"export = { left = \"../base\", right = \"../base\", defaults = \"../other\" }\n",
+			),
+			(
+				"packages/app/application/main.fa",
+				"export function = () => { console.log(left.total, right.total, defaults.total) }\n",
+			),
+			("packages/app/library/local.fa", "export = 100\n"),
+			("packages/base/package.fa", "export = { name = \"base\" }\n"),
+			("packages/base/library/local.fa", "export = 3\n"),
+			(
+				"packages/base/library/total.fa",
+				"export = do { console.log(\"init\")\nlocal }\n",
+			),
+			(
+				"packages/other/package.fa",
+				"export = { name = \"other\" }\n",
+			),
+			(
+				"packages/other/library/total.fa",
+				"export = defaults.total + 1\n",
+			),
+		],
+	);
+	assert_eq!(fa(&root, &["run", "tool"]), outcome(0, "init\n3 3 4\n", ""));
+}
+
+#[test]
+fn dependency_manifest_errors_name_the_key_and_the_path() {
+	let root = folder(
+		"workspace-errors",
+		&[
+			("workspace.fa", "export = { targets = [\"bun\"] }\n"),
+			(
+				"packages/shared/package.fa",
+				"export = { name = \"shared\" }\n",
+			),
+			("packages/shared/library/example.fa", "export = 1\n"),
+			("packages/tool/package.fa", "export = { name = \"tool\" }\n"),
+			("packages/tool/library/example.fa", "export = 3\n"),
+		],
+	);
+	let package = root.join("packages/tool");
+	for (source, code, name) in [
+		("export = { wrong = 1 }\n", "E-TYPE-1", "wrong"),
+		("export = { missing = \"../none\" }\n", "DEP008", "missing"),
+		(
+			"export = { other = \"github:owner/project@4\" }\n",
+			"E-LEVEL-1",
+			"other",
+		),
+		(
+			"export = { example = \"../shared\" }\n",
+			"DEP005",
+			"example",
+		),
+	] {
+		fs::write(package.join("dependencies.fa"), source).unwrap();
+		for args in [
+			&["check"][..],
+			&["check", "dependencies.fa"],
+			&["build"],
+			&["test"],
+		] {
+			let result = fa(&package, args);
+			assert!(
+				result.status == 1
+					&& result.errors.contains(code)
+					&& result.errors.contains(name)
+					&& result.errors.contains("dependencies.fa"),
+				"{args:?} {result:?}"
+			);
+		}
+	}
+}
+
+#[test]
+fn checking_a_manifest_reports_a_missing_file_and_incompatible_targets() {
+	let root = folder(
+		"manifest-diagnostics",
+		&[
+			("workspace.fa", "export = { targets = [\"bun\"] }\n"),
+			(
+				"packages/shared/package.fa",
+				"export = { name = \"shared\", targets = [\"web\"] }\n",
+			),
+			("packages/shared/library/example.fa", "export = 1\n"),
+			("packages/tool/package.fa", "export = { name = \"tool\" }\n"),
+			("packages/tool/library/example.fa", "export = 3\n"),
+		],
+	);
+	let tool = root.join("packages/tool");
+	let missing = fa(&tool, &["check", "dependencies.fa"]);
+	assert!(
+		missing.status == 1 && missing.errors.contains("dependencies.fa"),
+		"{missing:?}"
+	);
+	fs::write(
+		tool.join("dependencies.fa"),
+		"export = { shared = \"../shared\" }\n",
+	)
+	.unwrap();
+	let incompatible = fa(&tool, &["check"]);
+	assert!(
+		incompatible.status == 1 && incompatible.errors.contains("DEP009"),
+		"{incompatible:?}"
+	);
+}
+
+#[test]
+fn tests_only_see_their_library_dependency_when_referenced() {
+	let root = folder(
+		"manifest-tests",
+		&[
+			("workspace.fa", "export = { targets = [\"bun\"] }\n"),
+			(
+				"packages/shared/package.fa",
+				"export = { name = \"shared\" }\n",
+			),
+			(
+				"packages/shared/library/start.fa",
+				"export = do { console.log(\"init shared\")\n42 }\n",
+			),
+			("packages/tool/package.fa", "export = { name = \"tool\" }\n"),
+			(
+				"packages/tool/dependencies.fa",
+				"export = { shared = \"../shared\" }\n",
+			),
+			(
+				"packages/tool/application/main.fa",
+				"export function = () => { console.log(\"running\") }\n",
+			),
+			(
+				"packages/tool/application/main.test.fa",
+				"test \"start\" { assert shared.start == 42 }\n",
+			),
+		],
+	);
+	assert_eq!(fa(&root, &["run", "tool"]), outcome(0, "running\n", ""));
+	let test = fa(&root, &["test", "tool"]);
+	assert!(
+		test.status == 0 && test.output.contains("init shared"),
+		"{test:?}"
+	);
+	assert_eq!(fa(&root, &["build", "tool"]), outcome(0, "", ""));
+	assert!(!read(root.join("packages/tool/build/bun/main.js")).contains("init shared"));
+}

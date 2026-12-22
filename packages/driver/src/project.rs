@@ -6,7 +6,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use fa_codebase_parser::{Codebase, FileKind, Layout};
+use fa_codebase_parser::{Codebase, FileKind, Layout, SourceFile};
 
 use crate::{Compilation, InternalError, Target, finish};
 
@@ -25,17 +25,17 @@ impl Project {
 	}
 
 	pub(crate) fn load(directory: &Path, codebase: Codebase, entry: usize) -> io::Result<Self> {
-		Self::load_from(codebase, entry, |path| directory.join(path))
+		Self::load_from(codebase, entry, |file| directory.join(&file.path))
 	}
 
 	pub(crate) fn load_from(
 		codebase: Codebase,
 		entry: usize,
-		resolve: impl Fn(&str) -> std::path::PathBuf,
+		resolve: impl Fn(&SourceFile) -> std::path::PathBuf,
 	) -> io::Result<Self> {
 		let mut sources = Vec::with_capacity(codebase.files.len());
 		for file in &codebase.files {
-			let path = resolve(&file.path);
+			let path = resolve(file);
 			sources.push((
 				path.to_string_lossy().into_owned(),
 				fs::read_to_string(path)?,

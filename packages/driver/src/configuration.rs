@@ -73,6 +73,7 @@ impl Configuration {
 			Some("package.fa") => {
 				Self::load(directory, find_workspace(directory).as_deref())?;
 			}
+			Some("dependencies.fa") => crate::dependencies::check(directory)?,
 			_ => return Ok(false),
 		}
 		Ok(true)
@@ -125,6 +126,23 @@ impl Configuration {
 }
 
 fn read(directory: &Path, file: &str, workspace: Option<&Path>) -> Result<File, String> {
+	let shape = if file == "workspace.fa" {
+		"WorkspaceConfiguration"
+	} else {
+		"PackageConfiguration"
+	};
+	evaluate(directory, file, workspace, |value| {
+		check_object(shape, value)?;
+		Ok(File::read(value))
+	})
+}
+
+pub(crate) fn evaluate<T: Send>(
+	directory: &Path,
+	file: &str,
+	workspace: Option<&Path>,
+	inspect: impl FnOnce(Evaluated<'_>) -> Result<T, String> + Send,
+) -> Result<T, String> {
 	let path = directory.join(file);
 	let error = |error: std::io::Error| format!("cannot read {}: {error}", path.display());
 	let mut paths = vec![file.to_owned()];
@@ -147,7 +165,8 @@ fn read(directory: &Path, file: &str, workspace: Option<&Path>) -> Result<File, 
 	}
 	let codebase = Codebase::from_paths(Layout::Package, paths.iter().map(String::as_str), None);
 	let entry = codebase.file_by_path(file).expect("configuration file");
-	let project = Project::load_from(codebase, entry, |name| {
+	let project = Project::load_from(codebase, entry, |source| {
+		let name = &source.path;
 		match (workspace, name.strip_prefix("workspace/")) {
 			(Some(path), Some(relative)) => path.join(relative),
 			_ => directory.join(name),
@@ -161,23 +180,15 @@ fn read(directory: &Path, file: &str, workspace: Option<&Path>) -> Result<File, 
 		return Err(compilation.rendered_diagnostics().trim_end().to_owned());
 	};
 	let mut errors = Vec::new();
-	let shape = if file == "workspace.fa" {
-		"WorkspaceConfiguration"
-	} else {
-		"PackageConfiguration"
-	};
-	fa_interpreter::evaluate(program, &mut errors, |value| {
-		check_object(shape, value)?;
-		Ok::<_, String>(File::read(value))
-	})
-	.map_err(|_| {
-		format!(
-			"{}: error[CFG007]: {}",
-			path.display(),
-			String::from_utf8_lossy(&errors).trim_end()
-		)
-	})?
-	.map_err(|message| format!("{}: {message}", path.display()))
+	fa_interpreter::evaluate(program, &mut errors, inspect)
+		.map_err(|_| {
+			format!(
+				"{}: error[CFG007]: {}",
+				path.display(),
+				String::from_utf8_lossy(&errors).trim_end()
+			)
+		})?
+		.map_err(|message| format!("{}: {message}", path.display()))
 }
 
 fn strings(values: &[&str]) -> Vec<String> {

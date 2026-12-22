@@ -18,13 +18,14 @@ impl<'tree> Checker<'tree> {
 		outer: &mut Body<'tree>,
 		index: usize,
 		expected: Option<&FunctionType>,
+		infer_result: bool,
 	) -> Option<Value> {
 		let mut loops = LoopPass {
 			rehearsing: self.loops.rehearsing,
 			..LoopPass::default()
 		};
 		std::mem::swap(&mut self.loops, &mut loops);
-		let value = self.lambda_body(outer, index, expected);
+		let value = self.lambda_body(outer, index, expected, infer_result);
 		self.loops = loops;
 		value
 	}
@@ -34,6 +35,7 @@ impl<'tree> Checker<'tree> {
 		outer: &mut Body<'tree>,
 		index: usize,
 		expected: Option<&FunctionType>,
+		infer_result: bool,
 	) -> Option<Value> {
 		let span = self.span(index);
 		let signature = syntax::signature(self.tree, index)
@@ -46,6 +48,7 @@ impl<'tree> Checker<'tree> {
 				let ty = self.written_type(written, true)?;
 				Some(self.success_type(ty, self.span(written))?)
 			}
+			None if infer_result => None,
 			None => expected.map(|ty| ty.result),
 		};
 		let state = result.map_or(ResultState::Pending, ResultState::Known);

@@ -1,0 +1,16 @@
+type BadValue = Errors { Negative }
+function checked = (n: Integer): Integer throws BadValue => {
+	console.log("visit", n)
+	if n < 0 { throw BadValue.Negative }
+	n
+}
+let inputs = [2, -1, 4]
+console.log(inputs.map(checked) catch _ => [100])
+-- prints: visit 2
+-- prints: visit -1
+-- prints: [100]
+function read = (items: Array<Integer>): Array<Integer> throws BadValue => try items.map((n) => try checked(n))
+console.log(read(inputs) catch _ => [200])
+-- prints: visit 2
+-- prints: visit -1
+-- prints: [200]

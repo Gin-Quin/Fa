@@ -5,6 +5,7 @@
 use fa_parser::{Name, SourceSpan};
 
 use crate::array_methods::Change;
+use crate::callbacks::Traversal;
 use crate::check::{Checker, conversion_type};
 use crate::checked::{
 	ArrayStorage, BitOperator, ComparisonOperator, ExpressionKind, FloatFunction, Integer,
@@ -291,6 +292,16 @@ impl<'tree> Checker<'tree> {
 							span,
 						);
 						return None;
+					}
+					(Type::Array(id), name) if let Some(method) = Traversal::named(name) => {
+						return self.traverse_array(
+							body,
+							value.as_ref().clone(),
+							id,
+							method,
+							arguments,
+							span,
+						);
 					}
 					(Type::Array(_), "sort" | "sortInPlace") if !arguments.is_empty() => {
 						self.argument_count(

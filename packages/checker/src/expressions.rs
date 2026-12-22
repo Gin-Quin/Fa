@@ -471,7 +471,7 @@ impl<'tree> Checker<'tree> {
 				Wants::Type(Type::Function(id)) => Some(self.types.function(id).clone()),
 				_ => None,
 			};
-			return self.lambda(body, index, expected.as_ref());
+			return self.lambda(body, index, expected.as_ref(), false);
 		}
 		match syntax::view(self.tree, index) {
 			View::Template(parts) => self.template(body, parts, span),

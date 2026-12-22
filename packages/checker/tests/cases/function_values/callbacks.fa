@@ -1,0 +1,8 @@
+function positive = (n: Integer): Integer where n > 0 => n
+function second = (_n: Integer, index: Integer): Integer where index > 0 => index
+function checked = (items: Array<Integer>) => {
+	console.log(items.map(positive)) -- error: E-CONTRACT-1
+	console.log(items.map(second)) -- error: E-CONTRACT-1
+	console.log(items.filter((n) => n)) -- error: E-TYPE-1
+	console.log(items.map((n) => console.log(n))) -- error: E-TYPE-1
+}

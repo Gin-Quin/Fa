@@ -3,8 +3,6 @@ scores.length = 2 -- error: E-OBJ-11
 console.log(scores.get(1))
 console.log(scores[1..2])
 scores.push(3)
-scores.map( -- error: E-LEVEL-1
-	(item) => item -- error: FN061
-)
+console.log(scores.map((item) => item))
 let [first, second] = scores
 let unique: Set<Integer> = [1, 2]

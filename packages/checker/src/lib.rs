@@ -8,6 +8,7 @@ mod big_integers;
 mod bits;
 mod branches;
 mod bytes;
+mod callbacks;
 mod check;
 pub mod checked;
 mod codes;

@@ -7,7 +7,6 @@ use super::Argument;
 use crate::check::Checker;
 use crate::checked::{Field, Type};
 use crate::codes;
-use crate::intervals::Interval;
 use crate::syntax::{self, View};
 
 impl Checker<'_> {
@@ -39,11 +38,10 @@ impl Checker<'_> {
 			let expected = self.type_or_constraint(index, false)?;
 			let valid = match *argument {
 				Argument::Type(ty) => self.satisfies(ty, expected, span, &mut required)?,
-				Argument::Integer(number) => {
-					matches!(expected,Type::Integer(range) if Interval::of(range).contains(Interval::exact(number)))
+				Argument::Constant(ref value) => value.matches(self, expected),
+				Argument::Supplied(_) => {
+					unreachable!("a supplied constant has already been checked")
 				}
-				Argument::String(_) => expected == Type::String,
-				Argument::Boolean(_) => expected == Type::Boolean,
 			};
 			if valid && selected.replace(expected).is_some() {
 				self.error(

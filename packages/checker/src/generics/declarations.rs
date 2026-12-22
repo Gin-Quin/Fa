@@ -81,6 +81,10 @@ impl<'tree> Checker<'tree> {
 		for &parameter in template.parameters {
 			let (name, bound, default) = syntax::generic_parameter(self.tree, parameter)?;
 			if !self.type_parameter(name) {
+				if let Some(bound) = bound {
+					self.generics.active = choices.first()?.clone();
+					self.constant_type(bound)?;
+				}
 				return Some(());
 			}
 			let alternatives = match bound.map(|node| syntax::view(self.tree, node)) {

@@ -1,0 +1,10 @@
+type Config<weights: Array<Float>> = { name: String } -- error: GN006
+type Bad<item: { point: Float }> = { name: String } -- error: GN006
+type User = { name: String, email: String }
+function select = <Entity, keys: Keys<Entity>>(entity: Entity): Pick<Entity, keys> => pick(entity, keys)
+let user = User { name = "Ada", email = "ada@example.com" }
+let unknown = select<User, { address }>(user) -- error: TY092
+let duplicate = select<User, { name, name }>(user) -- error: TY090
+mutable n = 1
+function size = <items: Array<Integer>>() => items.length
+let extra = size<[n]>() -- error: GN008

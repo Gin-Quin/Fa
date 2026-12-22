@@ -7,15 +7,14 @@ use std::collections::HashMap;
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, FunctionId, Integer, IntegerBase, Type};
+use crate::checked::{FieldsId, FunctionId, Type};
 use crate::codes;
-use crate::intervals::Interval;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
-use crate::values::{Effects, Value};
 
 mod bounds;
 mod callables;
+mod constants;
 mod declarations;
 mod inference;
 mod methods;
@@ -52,9 +51,8 @@ impl Template<'_> {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Argument {
 	Type(Type),
-	Integer(Integer),
-	Boolean(bool),
-	String(String),
+	Constant(constants::Constant),
+	Supplied(usize),
 }
 
 #[derive(Clone, Default)]
@@ -115,6 +113,7 @@ pub struct Generics<'tree> {
 	probing: bool,
 	probes: HashMap<(Option<usize>, usize), Option<Type>>,
 	abstract_parameters: HashMap<Type, Name>,
+	keys: HashMap<(FieldsId, u128), usize>,
 	pending: Vec<Template<'tree>>,
 }
 
@@ -136,7 +135,7 @@ impl<'tree> Checker<'tree> {
 		self.generics.pending.push(template);
 		let mut names = Vec::new();
 		for &index in parameters {
-			let Some((parameter, bound, _)) = syntax::generic_parameter(self.tree, index) else {
+			let Some((parameter, _, _)) = syntax::generic_parameter(self.tree, index) else {
 				self.error(
 					codes::GENERIC_KIND,
 					"Declare a type parameter or a constant parameter",
@@ -153,17 +152,6 @@ impl<'tree> Checker<'tree> {
 				);
 			}
 			names.push(text);
-			if !self.type_parameter(parameter)
-				&& let Some(bound) = bound
-				&& (syntax::is_arrow(self.tree, bound)
-					|| matches!(syntax::view(self.tree,bound),View::Name(name) if matches!(self.text(name),"Float"|"Float32"|"Float64")))
-			{
-				self.error(
-					codes::GENERIC_KIND,
-					"A constant parameter needs a type with exact, comparable values",
-					self.span(bound),
-				);
-			}
 		}
 	}
 
@@ -210,28 +198,6 @@ impl<'tree> Checker<'tree> {
 		} else {
 			None
 		}
-	}
-
-	pub fn bound_integer(&self, text: &str) -> Option<Integer> {
-		if let Argument::Integer(number) = self.binding(text)? {
-			Some(*number)
-		} else {
-			None
-		}
-	}
-
-	pub fn bound_value(&self, text: &str, span: SourceSpan) -> Option<Value> {
-		Some(match self.binding(text)? {
-			Argument::Integer(number) => {
-				Value::integer(*number, Type::Integer(self.integer()), span)
-			}
-			Argument::Boolean(value) => Value::boolean(*value, span),
-			Argument::String(value) => {
-				Value::new(ExpressionKind::String(value.clone()), Type::String, span)
-					.with(Some(Interval::units(value)), Effects::NONE)
-			}
-			Argument::Type(_) => return None,
-		})
 	}
 
 	pub fn is_specialization(&self, owner: usize) -> bool {
@@ -310,7 +276,7 @@ impl<'tree> Checker<'tree> {
 		value: usize,
 		annotation: Option<usize>,
 	) -> Option<()> {
-		let mut argument = self.read_argument(name, value)?;
+		let mut argument = self.constant_argument(name, value, annotation, None)?;
 		if let Some(bound) = annotation {
 			self.check_bound(name, &mut argument, bound, name.span())?;
 		}
@@ -331,6 +297,10 @@ impl<'tree> Checker<'tree> {
 			if arguments.iter().any(Option::is_none) {
 				checker.infer_arguments(template, usage, &mut arguments, span)?;
 			}
+			let caller = arguments
+				.iter()
+				.any(|slot| matches!(slot, Some((Argument::Supplied(_), _))))
+				.then(|| Context::capture(checker));
 			let root = template
 				.owner
 				.map_or(template.name, |owner| checker.type_root(owner));
@@ -340,7 +310,7 @@ impl<'tree> Checker<'tree> {
 					checker.activate_type(owner);
 				}
 				let mut key =
-					checker.bind_generic_arguments(template.parameters, arguments, span)?;
+					checker.bind_from(template.parameters, arguments, span, caller.as_ref())?;
 				checker.bind_callbacks(callbacks, &mut key)?;
 				Some(checker.specialize(template, key))
 			})
@@ -353,11 +323,28 @@ impl<'tree> Checker<'tree> {
 		arguments: Slots,
 		span: SourceSpan,
 	) -> Option<Vec<Argument>> {
+		self.bind_from(parameters, arguments, span, None)
+	}
+
+	fn bind_from(
+		&mut self,
+		parameters: &[usize],
+		arguments: Slots,
+		span: SourceSpan,
+		caller: Option<&Context>,
+	) -> Option<Vec<Argument>> {
 		let mut key = Vec::new();
 		for (&index, argument) in parameters.iter().zip(arguments) {
 			let (name, bound, default) = syntax::generic_parameter(self.tree, index)?;
 			let (mut value, at) = match (argument, default) {
+				(Some((Argument::Supplied(node), at)), _) => {
+					(self.constant_argument(name, node, bound, caller)?, at)
+				}
 				(Some(pair), _) => pair,
+				(None, Some(node)) if !self.type_parameter(name) => (
+					self.constant_argument(name, node, bound, None)?,
+					self.span(node),
+				),
 				(None, Some(node)) => (self.read_argument(name, node)?, self.span(node)),
 				_ => {
 					self.error(
@@ -458,22 +445,6 @@ impl<'tree> Checker<'tree> {
 		if self.type_parameter(name) {
 			return self.written_type(index, false).map(Argument::Type);
 		}
-		match syntax::view(self.tree, index) {
-			View::Name(name) if let Some(value) = self.binding(self.text(name)) => {
-				return Some(value.clone());
-			}
-			View::Boolean(value) => return Some(Argument::Boolean(value)),
-			View::String(value) => return Some(Argument::String(value.to_owned())),
-			_ => {}
-		}
-		if let Ok(number) = self.constant_integer(index, IntegerBase::Integer) {
-			return Some(Argument::Integer(number));
-		}
-		self.error(
-			codes::GENERIC_CONSTANT,
-			format!("`{}` needs a compile-time constant", self.text(name)),
-			self.span(index),
-		);
-		None
+		Some(Argument::Supplied(index))
 	}
 }

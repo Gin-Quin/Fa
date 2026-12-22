@@ -177,6 +177,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn selected_keys(&mut self, index: usize) -> Option<&'tree [usize]> {
+		let index = self.bound_keys(index).unwrap_or(index);
 		if let View::Object(keys) = syntax::view(self.tree, index) {
 			return Some(keys);
 		}

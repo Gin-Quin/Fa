@@ -18,4 +18,4 @@ if path.first is not none {
 	console.log(path.first.x)
 }
 console.log(segment.start.x.size) -- error: E-OBJ-5
-segment.start.move() -- error: E-LEVEL-1
+segment.start.move() -- error: E-OBJ-5

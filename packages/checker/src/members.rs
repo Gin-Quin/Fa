@@ -119,8 +119,7 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// `receiver.name(arguments)`: the method of a built-in type. A method of an object or of an
-	/// enumeration comes with the methods of level 2.
+	/// Select the method on the declared receiver before accessing a union member's data.
 	pub fn method_call(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -137,40 +136,58 @@ impl<'tree> Checker<'tree> {
 		{
 			return self.math(body, self.text(name), arguments, span);
 		}
-		if let View::Name(name) = syntax::view(self.tree, member)
-			&& self.text(name) == "toString"
-		{
-			let end = self.span(*receiver.last()?).end;
-			let value = self.access(body, receiver, SourceSpan::new(span.start, end))?;
-			self.arguments(body, arguments, &[], None);
-			self.argument_count("toString", span, arguments, std::iter::empty())?;
-			if !value.effects.completes {
-				return Some(value.at(span));
-			}
-			self.printable(&value)?;
-			if value.value_type() == Type::Void {
-				self.error(
-					codes::INTERPOLATE_VOID,
-					"This expression gives no value to print",
-					value.span(),
-				);
-				return None;
-			}
-			let length = self.printed_length(&value);
-			let kind = ExpressionKind::Template(vec![TemplatePart::Expression(value.expression)]);
-			return Some(Value::new(kind, Type::String, span).with(Some(length), value.effects));
-		}
 		body.selecting(|body, mark| {
 			let receiver = self.receiver(body, receiver, span);
 			let member = syntax::view(self.tree, member);
-			if let (Some(Some(Receiver::Type(ty))), View::Name(name)) = (&receiver, &member)
+			if let (Some(Receiver::Value(value)), View::Name(name)) = (&receiver, &member) {
+				if !value.effects.completes {
+					return Some(value.as_ref().clone().at(span));
+				}
+				if let Some(function) = self.method_id(value.value_type(), self.text(*name)) {
+					return self.user_call(
+						body,
+						function,
+						Some(value.as_ref().clone()),
+						arguments,
+						span,
+					);
+				}
+				if self.text(*name) == "toString" {
+					let value = value.as_ref().clone();
+					self.arguments(body, arguments, &[], None);
+					self.argument_count("toString", span, arguments, std::iter::empty())?;
+					self.printable(&value)?;
+					if value.value_type() == Type::Void {
+						self.error(
+							codes::INTERPOLATE_VOID,
+							"This expression gives no value to print",
+							value.span(),
+						);
+						return None;
+					}
+					let length = self.printed_length(&value);
+					let kind =
+						ExpressionKind::Template(vec![TemplatePart::Expression(value.expression)]);
+					return Some(
+						Value::new(kind, Type::String, span).with(Some(length), value.effects),
+					);
+				}
+			}
+			let receiver = receiver.and_then(|receiver| match receiver {
+				Receiver::Value(value) => {
+					let value = self.present(*value, ".")?;
+					Some(Receiver::Value(Box::new(self.object_data(value))))
+				}
+				_ => Some(receiver),
+			});
+			if let (Some(Receiver::Type(ty)), View::Name(name)) = (&receiver, &member)
 				&& matches!(
 					member_of(*ty, true, self.text(*name)),
 					Some(BuiltinMember::Parse)
 				) {
 				return self.parse_text(body, *ty, arguments, span);
 			}
-			if let (Some(Some(Receiver::Type(ty @ Type::Integer(integer)))), View::Name(name)) =
+			if let (Some(Receiver::Type(ty @ Type::Integer(integer))), View::Name(name)) =
 				(&receiver, &member)
 				&& let Some(BuiltinMember::Rounded(function)) =
 					member_of(*ty, true, self.text(*name))
@@ -184,19 +201,7 @@ impl<'tree> Checker<'tree> {
 				}
 				return self.rounded_integer(body, *integer, function, value, &operation, span);
 			}
-			if let (Some(Some(Receiver::Value(value))), View::Name(name)) = (&receiver, &member) {
-				if !value.effects.completes {
-					return Some(value.as_ref().clone().at(span));
-				}
-				if let Some(function) = self.method_id(value.value_type(), self.text(*name)) {
-					return self.user_call(
-						body,
-						function,
-						Some(value.as_ref().clone()),
-						arguments,
-						span,
-					);
-				}
+			if let (Some(Receiver::Value(value)), View::Name(name)) = (&receiver, &member) {
 				match (value.value_type(), self.text(*name)) {
 					(Type::Object(id), field)
 						if let Some((position, _)) =
@@ -427,13 +432,7 @@ impl<'tree> Checker<'tree> {
 			// The arguments are checked for their own errors, even when the method is refused.
 			self.arguments(body, arguments, &[], None);
 			match (receiver?, member) {
-				(Some(Receiver::Value(value)), _)
-					if matches!(value.value_type(), Type::Object(_)) =>
-				{
-					self.later(later("a method", 2), span);
-					None
-				}
-				(Some(receiver), View::Name(name)) => {
+				(receiver, View::Name(name)) => {
 					self.builtin_member(receiver, name, Some(arguments), span)
 				}
 				_ => {
@@ -444,25 +443,21 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
-	/// The receiver of a method: the name of a number type, or a value. `Some(None)` for a value
-	/// whose methods come with level 2, a member of an enumeration.
+	/// The receiver of a method, evaluated once before any written argument.
 	fn receiver(
 		&mut self,
 		body: &mut Body<'tree>,
 		operands: &[usize],
 		span: SourceSpan,
-	) -> Option<Option<Receiver>> {
+	) -> Option<Receiver> {
 		if let &[first] = operands
 			&& let Some(value_type) = self.builtin_type(body, first)
 		{
-			return Some(Some(Receiver::Type(value_type)));
+			return Some(Receiver::Type(value_type));
 		}
 		let end = self.span(*operands.last()?).end;
 		let value = self.access(body, operands, SourceSpan::new(span.start, end))?;
-		let value = self.present(value, ".")?;
-		let value = self.object_data(value);
-		let has_own_methods = matches!(value.value_type(), Type::Enumeration(_) | Type::Tagged(_));
-		Some((!has_own_methods).then_some(Receiver::Value(Box::new(value))))
+		Some(Receiver::Value(Box::new(value)))
 	}
 
 	/// The member `name` of the receiver, read without parentheses when `arguments` is `None`.
@@ -628,6 +623,7 @@ fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember>
 		(Type::Integer(_), false) if matches!(name, "abs" | "clamp") => {
 			BuiltinMember::Later(Some(later("a method used as a value", 2)))
 		}
+		(Type::Object(_) | Type::Tagged(_) | Type::Enumeration(_), false) => return None,
 		(_, false) => BuiltinMember::Later(None),
 		(Type::BigInt | Type::Integer(_) | Type::Float | Type::Float32, true)
 			if name == "parse" =>

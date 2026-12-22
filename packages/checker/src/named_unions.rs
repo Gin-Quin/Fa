@@ -24,18 +24,14 @@ impl Checker<'_> {
 	}
 
 	pub fn named_union(&mut self, name: Name, items: &[usize], are_errors: bool) -> Option<Type> {
-		if items.is_empty() {
-			self.error(
-				codes::TYPE_MISMATCH,
-				"A named union needs at least one member",
-				name.span(),
-			);
-			return None;
-		}
 		let mut names = HashSet::new();
 		let mut members = Vec::with_capacity(items.len());
 		for &index in items {
 			let span = self.span(index);
+			if let View::Function { name: method, .. } = syntax::view(self.tree, index) {
+				self.member_name(name, method, method.span(), &mut names)?;
+				continue;
+			}
 			let (member, definition) = match syntax::view(self.tree, index) {
 				View::Name(member) => (member, None),
 				View::Assignment {
@@ -75,6 +71,14 @@ impl Checker<'_> {
 				None => None,
 			};
 			members.push((text.to_owned(), payload));
+		}
+		if members.is_empty() {
+			self.error(
+				codes::TYPE_MISMATCH,
+				"A named union needs at least one member",
+				name.span(),
+			);
+			return None;
 		}
 		Some(
 			self.types

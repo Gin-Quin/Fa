@@ -13,8 +13,11 @@ use crate::values::Value;
 impl<'tree> Checker<'tree> {
 	/// Reserve the same kind of function number as for a top-level declaration.
 	pub fn declare_methods(&mut self, owner: usize, value: usize) {
-		let View::Object(members) = syntax::view(self.tree, value) else {
-			return;
+		let members = match syntax::view(self.tree, value) {
+			View::Object(members)
+			| View::Enumeration(members)
+			| View::NamedUnion { members, .. } => members,
+			_ => return,
 		};
 		for &member in members {
 			if let View::Function { name, is_predicate } = syntax::view(self.tree, member) {
@@ -31,10 +34,35 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn method_id(&self, ty: Type, name: &str) -> Option<FunctionId> {
-		let Type::Object(object) = ty else {
-			return None;
+		let owner_type = match ty {
+			Type::Object(object) => {
+				return self.owned_function(self.types.object_owner(object)?, name);
+			}
+			Type::Enumeration(id) => Type::Enumeration(self.types.whole_enumeration(id)),
+			Type::Union(_) | Type::Tagged(_) => {
+				let members = self.types.members(&ty);
+				let Type::Tagged(first) = *members.first()? else {
+					return None;
+				};
+				let owner = self.types.tagged(first).union;
+				if !members.iter().all(
+					|member| matches!(member, Type::Tagged(id) if self.types.tagged(*id).union == owner),
+				) {
+					return None;
+				}
+				owner
+			}
+			_ => return None,
 		};
-		self.owned_function(self.types.object_owner(object)?, name)
+		self.functions
+			.iter()
+			.position(|entry| {
+				entry.name == name
+					&& entry
+						.owner
+						.is_some_and(|owner| self.declared_types[owner].resolved_as(owner_type))
+			})
+			.map(|position| FunctionId(position as u32))
 	}
 
 	pub(super) fn in_function<T>(

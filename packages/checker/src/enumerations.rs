@@ -61,6 +61,10 @@ impl<'tree> Checker<'tree> {
 		let mut pinned = None;
 		for &index in items {
 			let span = self.span(index);
+			if let View::Function { name: method, .. } = syntax::view(self.tree, index) {
+				self.member_name(name, method, method.span(), &mut names)?;
+				continue;
+			}
 			let (member, literal) = match syntax::named_argument(self.tree, index) {
 				Some((name, Some(literal))) if !literal.is_negative => (name, Some(literal)),
 				None if let View::Name(name) = syntax::view(self.tree, index) => (name, None),

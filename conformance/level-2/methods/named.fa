@@ -1,0 +1,28 @@
+type Light = Enum {
+	red
+	green
+	function stop = (self): Boolean => self == Self.red
+	function start = (): Self => Self.green
+}
+function show = (light: Light) => console.log(light.stop())
+show(Light.start()) -- prints: false
+console.log(Light.red.stop(), Light.stop(Light.green), Light.members)
+-- prints: true false [red, green]
+
+type Shape = Union {
+	Point
+	Square = { side: Integer }
+	Label = String
+	function unit = (): Self => Self.Square { side = 1 }
+	function width = (self): Integer => when self is {
+		Self.Square as { side } => side
+		Self.Label as label => label.length
+		Self.Point => 0
+	}
+}
+function display = (shape: Shape) => console.log(shape.width())
+let square = Shape.Square { side = 5 }
+let width = Shape.width
+display(Shape.unit()) -- prints: 1
+console.log(square.width(), Shape.Point.width(), Shape.Label("abc").width(), width(square))
+-- prints: 5 0 3 5

@@ -22,6 +22,12 @@ pub struct DeclaredType {
 	state: Resolution,
 }
 
+impl DeclaredType {
+	pub(crate) fn resolved_as(&self, ty: Type) -> bool {
+		self.state == Resolution::Done(Some(ty))
+	}
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Resolution {
 	Pending,

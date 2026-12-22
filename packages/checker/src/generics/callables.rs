@@ -90,9 +90,14 @@ struct Selection {
 
 #[derive(Clone)]
 enum Source<'tree> {
+	/// Only for checking declarations after detaching the runtime program.
+	Abstract,
 	Named(Template<'tree>),
 	Local(Rc<Body<'tree>>),
-	Lambda { index: usize, body: Rc<Body<'tree>> },
+	Lambda {
+		index: usize,
+		body: Rc<Body<'tree>>,
+	},
 	Forward(LocalId, ObjectId),
 }
 
@@ -246,6 +251,46 @@ impl<'tree> Checker<'tree> {
 		Some(callbacks)
 	}
 
+	/// A declaration must work for any callback satisfying its written
+	/// interface. Its abstract slots need types but no closure bodies.
+	pub(super) fn abstract_callbacks(
+		&mut self,
+		statement: usize,
+		key: &mut Vec<Argument>,
+	) -> Option<()> {
+		let Ok(signature) = syntax::specialized_signature(self.tree, statement) else {
+			return Some(());
+		};
+		let pending: Vec<_> = signature
+			.parameters
+			.iter()
+			.filter_map(|&node| {
+				let formal = self.callback_formal(node)?;
+				Some(Pending {
+					formal,
+					source: Source::Abstract,
+					context: Context::capture(self),
+					span: self.span(node),
+				})
+			})
+			.collect();
+		for callback in &pending {
+			let formal = callback.formal;
+			let Definition::Function { statement, .. } = formal.definition else {
+				continue;
+			};
+			// A signature can be invalid even when the parameter isn't read.
+			self.in_context(callback.context.clone(), |checker| {
+				for bindings in checker.abstract_bindings(formal.parameters)? {
+					checker.generics.active = bindings;
+					checker.concrete_function_type(statement)?;
+				}
+				Some(())
+			})?;
+		}
+		self.bind_callbacks(pending, key)
+	}
+
 	pub(super) fn bind_callbacks(
 		&mut self,
 		callbacks: Vec<Pending<'tree>>,
@@ -259,6 +304,7 @@ impl<'tree> Checker<'tree> {
 		} in callbacks
 		{
 			let actual = match source {
+				Source::Abstract => &[][..],
 				Source::Local(_) => {
 					unreachable!("a local declaration is passed by forwarding its slots")
 				}
@@ -427,6 +473,7 @@ impl<'tree> Checker<'tree> {
 		let (local, id, explicit) = self.callback_at(body, index)?;
 		let formal = self.generics.callbacks.get(&id)?.formal;
 		if explicit.is_empty()
+			&& !matches!(self.generics.callbacks.get(&id)?.source, Source::Local(_))
 			&& matches!(usage, Usage::Reference(wants) if !matches!(wants.value(), Wants::Type(Type::Function(_))))
 		{
 			self.generic_storage(index);
@@ -455,9 +502,13 @@ impl<'tree> Checker<'tree> {
 			checker.generics.active.0.truncate(old);
 			let (position, ty) = result?;
 			let table = Value::new(ExpressionKind::Local(local), Type::Object(id), span);
-			let declaration = checker.generics.callbacks.get(&id)?.entries[position]
-				.declaration
-				.clone();
+			let declaration = checker
+				.generics
+				.callbacks
+				.get(&id)?
+				.entries
+				.get(position)
+				.and_then(|entry| entry.declaration.clone());
 			Some(Selection {
 				table: id,
 				position,
@@ -513,6 +564,15 @@ impl<'tree> Checker<'tree> {
 		};
 		let mut reads = Vec::new();
 		let value = match source {
+			Source::Abstract => {
+				let position = self
+					.types
+					.fields(id)
+					.iter()
+					.position(|field| field.value_type == ty)
+					.unwrap_or_else(|| self.types.callback_slot(id, ty));
+				return Some((position, ty));
+			}
 			Source::Local(_) => unreachable!("local slots have a declared signature"),
 			Source::Named(template) => self.in_declaration(template.name, |checker| {
 				let key = checker.bind_generic_arguments(template.parameters, slots(), span)?;

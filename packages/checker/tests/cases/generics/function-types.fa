@@ -4,3 +4,7 @@ let tools: Array<<T>(value: T) => T> = [] -- error: GN030
 function annotated: <T>(value: T) => T = <T>(value: T): T => value -- error: GN030
 let unfixed = [<T>(value: T) => value] -- error: GN030
 let wrong = ["a"].map(<T: Integer>(value: T) => value) -- error: GN010
+function identity = <T>(value: T) => value
+let unbound = identity -- error: GN015
+let numberIdentity: (value: Integer) => Integer = identity
+let specialized = identity<String>

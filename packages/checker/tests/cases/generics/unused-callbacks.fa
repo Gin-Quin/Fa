@@ -1,0 +1,14 @@
+type Broken = Errors { missing }
+function unhandled = (apply: <T>(value: T) => T throws Broken): Integer => {
+	apply(2) -- error: E-ERR-3
+}
+function wrong = (apply: <T>(value: T) => T): String => apply(1) -- error: E-TYPE-1
+function limited = (apply: <T: Integer>(value: T) => T) => apply("x") -- error: GN010
+function missing = (apply: <T>(value: T) => T) => apply<Integer>() -- error: FN024
+function bad = <A>(apply: <T>(value: T) => T, n: A) => apply(n) * 2 -- error: GN016
+function stored = (apply: <T>(value: T) => T) => apply -- error: GN030
+function forward = (apply: <T>(value: T) => T) => apply(2)
+function restricted = (apply: <T: Integer>(value: T) => T) => forward(apply) -- error: E-GEN-1
+function misspelled = (apply: <T>(value: T) => Missing) => apply(1) -- error: TY007
+function ignored = (_apply: <T>(value: T) => Missing) => 0 -- error: TY007
+function nested = (_apply: <T>(second: <U>(value: U) => U) => T) => 0 -- error: GN030

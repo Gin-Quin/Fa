@@ -1,0 +1,6 @@
+file "unused_generic_callback.fa"
+entry %entry
+
+function %entry(): Void {
+	call console.log("done")
+}

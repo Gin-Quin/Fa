@@ -1,0 +1,7 @@
+type Failure = Errors { missing }
+function recover = (operation: <T>(value: T) => T throws Failure) => operation(4) catch _ => 0
+function repeated = <A>(transform: <T>(value: T) => T, value: A): Tuple<A, A> => {
+	(transform(value), transform<A>(value))
+}
+function twice = (transform: <T>(value: T) => T) => repeated(transform, 1)
+console.log("done") -- prints: done

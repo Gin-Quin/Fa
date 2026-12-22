@@ -61,12 +61,6 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn validate_template(&mut self, template: Template<'tree>) -> Option<()> {
-		// The concrete callback table supplies the signatures used in this body.
-		if let Definition::Function { statement, .. } = template.definition
-			&& self.has_generic_callbacks(statement)
-		{
-			return Some(());
-		}
 		// Type functions and expressions depending on a compile-time value
 		// are checked where that value is supplied.
 		if let Definition::Type { value } = template.definition
@@ -77,15 +71,37 @@ impl<'tree> Checker<'tree> {
 			return Some(());
 		}
 		let outer = self.generics.active.clone();
-		let mut choices = vec![outer.clone()];
-		for &parameter in template.parameters {
+		let choices = self.abstract_bindings(template.parameters)?;
+		for bindings in choices {
+			let mut key = bindings.0[outer.0.len()..]
+				.iter()
+				.map(|(_, value)| value.clone())
+				.collect();
+			self.generics.active = bindings;
+			if let Definition::Function { statement, .. } = template.definition {
+				self.abstract_callbacks(statement, &mut key)?;
+			}
+			let first_type = self.declared_types.len();
+			let first_function = self.functions.len();
+			self.specialize(template, key);
+			self.check_declarations(first_type, first_function);
+		}
+		Some(())
+	}
+
+	pub(super) fn abstract_bindings(
+		&mut self,
+		parameters: &[usize],
+	) -> Option<Vec<super::Bindings>> {
+		let mut choices = vec![self.generics.active.clone()];
+		for &parameter in parameters {
 			let (name, bound, default) = syntax::generic_parameter(self.tree, parameter)?;
 			if !self.type_parameter(name) {
 				if let Some(bound) = bound {
 					self.generics.active = choices.first()?.clone();
 					self.constant_type(bound)?;
 				}
-				return Some(());
+				return Some(Vec::new());
 			}
 			let alternatives = match bound.map(|node| syntax::view(self.tree, node)) {
 				Some(View::Union(nodes)) => nodes,
@@ -130,17 +146,6 @@ impl<'tree> Checker<'tree> {
 			}
 			choices = next;
 		}
-		for bindings in choices {
-			let key = bindings.0[outer.0.len()..]
-				.iter()
-				.map(|(_, value)| value.clone())
-				.collect();
-			self.generics.active = bindings;
-			let first_type = self.declared_types.len();
-			let first_function = self.functions.len();
-			self.specialize(template, key);
-			self.check_declarations(first_type, first_function);
-		}
-		Some(())
+		Some(choices)
 	}
 }

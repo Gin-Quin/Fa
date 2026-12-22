@@ -1326,3 +1326,45 @@ fn workspace_outputs_stay_distinct_even_with_an_override() {
 	);
 	assert!(root.join("shared/bun/main.js").is_file());
 }
+
+#[test]
+fn build_checks_a_selected_library_but_a_workspace_build_selects_applications() {
+	let root = folder(
+		"build-library",
+		&[
+			("workspace.fa", "export = { targets = [\"bun\"] }\n"),
+			("packages/tool/package.fa", "export = { name = \"tool\" }\n"),
+			(
+				"packages/tool/application/main.fa",
+				"export function = () => {}\n",
+			),
+			(
+				"packages/shared/package.fa",
+				"export = { name = \"shared\" }\n",
+			),
+			("packages/shared/library/example.fa", "export = 3\n"),
+			(
+				"packages/shared/library/nested/bad.fa",
+				"export function = (): String => 1\n",
+			),
+			("packages/shared/library/suite.test.fa", SYNTAX_ERROR),
+			("packages/shared/scripts/demo.fa", TYPE_ERROR),
+		],
+	);
+	let package = root.join("packages/shared");
+	assert_eq!(fa(&root, &["build"]), outcome(0, "", ""));
+	assert!(root.join("packages/tool/build/bun/main.js").is_file());
+	for checked in [
+		fa(&root, &["build", "shared"]),
+		fa(&package.join("library"), &["build"]),
+	] {
+		assert_eq!(checked.status, 1, "{checked:?}");
+		assert!(
+			checked.errors.contains("library/nested/bad.fa") && checked.errors.contains("E-TYPE-1"),
+			"{checked:?}"
+		);
+	}
+	fs::write(package.join("library/nested/bad.fa"), "export = 4\n").unwrap();
+	assert_eq!(fa(&package, &["build"]), outcome(0, "", ""));
+	assert!(!package.join("build").exists());
+}

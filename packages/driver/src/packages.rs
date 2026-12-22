@@ -175,16 +175,17 @@ impl Package {
 			.map(|file| file.path.as_str())
 	}
 
-	/// An application also checks the library. A library-only package needs
-	/// one of its modules as the checking root, without invoking its export.
+	/// Any module checks the entire library without invoking an export.
+	pub fn library(&self) -> Option<&str> {
+		self.codebase
+			.files
+			.iter()
+			.find(|file| file.root == Root::Library && file.kind == FileKind::Module)
+			.map(|file| file.path.as_str())
+	}
+
 	pub fn check_entries(&self) -> Result<Vec<&str>, String> {
-		let main = self.application()?.or_else(|| {
-			self.codebase
-				.files
-				.iter()
-				.find(|file| file.root == Root::Library && file.kind == FileKind::Module)
-				.map(|file| file.path.as_str())
-		});
+		let main = self.application()?.or_else(|| self.library());
 		Ok(main
 			.into_iter()
 			.chain(self.scripts())

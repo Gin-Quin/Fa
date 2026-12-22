@@ -130,9 +130,18 @@ pub fn build(
 		}
 		Selection::Packages(name) => {
 			let packages = selected("build", name.as_deref())?;
+			let current = cwd()?;
 			let mut planned = BTreeMap::new();
 			for package in &packages {
 				let Some(path) = package.application().map_err(Failure::Message)? else {
+					// Workspace builds select only applications. Selecting the
+					// library itself checks its modules without emitting code.
+					if (name.is_some() || current.starts_with(&package.directory))
+						&& let Some(path) = package.library()
+						&& compile_member(package, path, checks, false)?.has_errors()
+					{
+						return Err(Failure::Reported);
+					}
 					continue;
 				};
 				let module = javascript(compile_member(package, path, checks, false)?)?;

@@ -46,20 +46,45 @@ test "stop" { console.log(increment(9_007_199_254_740_991)) }
 			"stop: integer overflow: 9007199254740992 doesn't fit in Integer\n  at example.test.fa:2:42\n",
 		),
 	];
+	check_entries("test-entries.js", &program, &expected);
+}
+
+#[test]
+fn the_test_selector_is_private_to_the_runner() {
+	let program = fa_ir::parse(
+		r#"file "args.test.fa"
+entry %entry
+test "arguments" %test0 at 1:1
+
+function %test0(): Void {
+	local args: Array<String> = arguments()
+	call console.log(args)
+}
+
+function %entry(): Void {
+}
+"#,
+	)
+	.unwrap();
+	fa_ir::validate(&program).unwrap();
+	check_entries("test-args.js", &program, &[("arguments", 0, "[]\n", "")]);
+}
+
+fn check_entries(file: &str, program: &fa_ir::Program, expected: &[(&str, i32, &str, &str)]) {
 	assert_eq!(program.tests.len(), expected.len());
-	let module = Path::new(env!("CARGO_TARGET_TMPDIR")).join("test-entries.js");
+	let module = Path::new(env!("CARGO_TARGET_TMPDIR")).join(file);
 	for (index, (name, status, output, errors)) in expected.iter().enumerate() {
 		assert_eq!(program.tests[index].name, *name);
 		let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
 		assert_eq!(
-			interpret_test(&program, index, &mut stdout, &mut stderr),
+			interpret_test(program, index, &mut stdout, &mut stderr),
 			*status
 		);
 		assert_eq!(String::from_utf8_lossy(&stdout), *output);
 		assert_eq!(String::from_utf8_lossy(&stderr), *errors);
 	}
 	for style in [Style::Direct, Style::Presented] {
-		let javascript = fa_codegen_js::generate(&program, style).unwrap();
+		let javascript = fa_codegen_js::generate(program, style).unwrap();
 		fs::write(&module, &javascript).unwrap();
 		for (index, (_, status, output, errors)) in expected.iter().enumerate() {
 			let run = Command::new(bun().unwrap())

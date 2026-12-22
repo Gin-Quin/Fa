@@ -192,7 +192,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | --- | --- | --- | --- |
 | Use | `x`, `42` | Any type but `Void` and `Never` | The same type |
 | Record | `record(a, b)` | One operand per field of the destination record, in order | A new record |
-| Arguments | `arguments()` | None | `Array<String>` of the arguments after the program name |
+| Arguments | `arguments()` | None | `Array<String>` of the arguments after the program name, empty in tests |
 | Module read | `module initial()` | An initializer identifier | The current value of the exposed local |
 | Closure | `closure plus(base)` | A function identifier and the operands for a prefix of its parameters | The function with those values bound |
 | Array or table | `array(a, b)`, `array()` | Zero or more operands fitting the destination item type | A new array, set or map |

@@ -697,6 +697,8 @@ impl<'program> Printer<'program> {
 		let callee = match callee {
 			Callee::Function(function) => self.names.function(function),
 			Callee::Indirect(local) => self.names.local(self.function, local),
+			// A test module receives the entry selector from the runner.
+			Callee::Arguments if !self.program.tests.is_empty() => return "[]".to_owned(),
 			Callee::Arguments => return "process.argv.slice(2)".to_owned(),
 			Callee::Module(id) => return format!("$modules[{}]()", id.index()),
 			Callee::Expose(id, local) => {

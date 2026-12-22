@@ -47,6 +47,14 @@ pub(crate) fn is_tag(text: &str) -> bool {
 	if let Some(member) = text.strip_prefix('.') {
 		return identifier(member) && !is_reserved(member);
 	}
+	// A generated declaration number distinguishes repeated source labels.
+	let text = match text.strip_prefix('%') {
+		Some(label) => match label.split_once('.') {
+			Some((owner, label)) if number(owner) => label,
+			_ => return false,
+		},
+		None => text,
+	};
 	text.contains('.')
 		&& text
 			.split('.')

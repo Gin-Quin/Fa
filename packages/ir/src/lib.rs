@@ -20,8 +20,11 @@ pub use program::{
 	step, values_are_positions,
 };
 
-/// A root member uses a leading dot in the IR to distinguish it from a local.
+/// Display the source name without a root dot or a generated owner number.
 pub fn tag_label(tag: &str) -> &str {
+	if let Some((_, label)) = tag.strip_prefix('%').and_then(|tag| tag.split_once('.')) {
+		return label;
+	}
 	tag.strip_prefix('.').unwrap_or(tag)
 }
 

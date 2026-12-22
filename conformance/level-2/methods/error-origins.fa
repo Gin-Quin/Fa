@@ -1,0 +1,32 @@
+type Reader = {
+	type Error = Errors { Empty }
+	function fail = (): Integer throws Self.Error => throw Self.Error.Empty
+}
+type Writer = {
+	type Error = Errors { Empty }
+	function fail = (): Integer throws Self.Error => throw Self.Error.Empty
+}
+function attempt = (read: Boolean): Integer throws Reader.Error | Writer.Error => {
+	if read { return try Reader.fail() }
+	try Writer.fail()
+}
+function run = (read: Boolean) => attempt(read) catch error => when error is {
+	Reader.Error.Empty => 1
+	Writer.Error.Empty => 2
+}
+console.log(run(true), run(false)) -- prints: 1 2
+console.log(Reader.Error.Empty, Writer.Error.Empty) -- prints: Error.Empty Error.Empty
+type Entry<Item> = Union { Present = Item, Missing }
+type NumberEntry = Entry<Integer>
+type TextEntry = Entry<String>
+function describe = (item: NumberEntry | TextEntry) => when item is {
+	NumberEntry.Present as value => "number {value}"
+	TextEntry.Present as value => "text {value}"
+	NumberEntry.Missing => "no number"
+	TextEntry.Missing => "no text"
+}
+console.log(describe(NumberEntry.Present(8)), describe(TextEntry.Present("word")))
+-- prints: number 8 text word
+console.log(describe(NumberEntry.Missing), describe(TextEntry.Missing))
+-- prints: no number no text
+console.log(NumberEntry.Missing, TextEntry.Missing) -- prints: Entry.Missing Entry.Missing

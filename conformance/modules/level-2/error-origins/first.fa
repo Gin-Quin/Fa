@@ -1,0 +1,4 @@
+export namespace = {
+	type Failure = Errors { Empty }
+	function fail = (): Integer throws Failure => throw Failure.Empty
+}

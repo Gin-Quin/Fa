@@ -245,6 +245,8 @@ pub(crate) enum Payload {
 pub struct Tagged {
 	pub union: Type,
 	pub union_name: String,
+	/// Multiple declarations and generic instances can share one source label.
+	origin: Option<usize>,
 	pub name: String,
 	pub(crate) payload: Option<Payload>,
 	/// Whether the member is an error: its union is declared with `Errors`.
@@ -271,12 +273,15 @@ impl Tagged {
 		if self.union_name.is_empty() {
 			return self.name.clone();
 		}
-		self.ir_tag()
+		format!("{}.{}", self.union_name, self.name)
 	}
 
 	/// A leading dot identifies a member of the root namespace.
 	pub fn ir_tag(&self) -> String {
-		format!("{}.{}", self.union_name, self.name)
+		match self.origin {
+			Some(owner) => format!("%{owner}.{}.{}", self.union_name, self.name),
+			None => format!("{}.{}", self.union_name, self.name),
+		}
 	}
 }
 
@@ -658,6 +663,8 @@ impl Types {
 		is_error: bool,
 	) -> Type {
 		let first = self.tagged.len();
+		let origin = (!name.is_empty() && self.tagged.iter().any(|tag| tag.union_name == name))
+			.then_some(first);
 		let union = self.union(
 			(first..first + members.len()).map(|index| Type::Tagged(TaggedId(index as u32))),
 		);
@@ -665,6 +672,7 @@ impl Types {
 			.extend(members.into_iter().map(|(member, payload)| Tagged {
 				union,
 				union_name: name.to_owned(),
+				origin,
 				name: member,
 				payload,
 				is_error,

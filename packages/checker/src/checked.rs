@@ -9,6 +9,9 @@ use fa_parser::SourceSpan;
 
 use crate::intervals::Interval;
 
+mod walk;
+pub use walk::Visit;
+
 /// No block and no expression of a checked program nests deeper than this. A chain counts one
 /// level per link, as it nests: per operator of `a + b < c`, per `if` of `else if`. Every later
 /// stage walks the checked program with plain recursion and relies on this bound.

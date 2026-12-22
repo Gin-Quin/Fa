@@ -621,6 +621,14 @@ impl<'tree> Checker<'tree> {
 			View::Break(_) | View::Return(_) | View::Continue => {
 				statements::jump(self, body, index, span)
 			}
+			View::Misplaced if syntax::spread(self.tree, index).is_some() => {
+				self.error(
+					codes::INVALID_SPREAD,
+					"Spread a value inside a collection or into a variadic parameter",
+					span,
+				);
+				None
+			}
 			view => self.simple(view, span, wants),
 		}
 	}

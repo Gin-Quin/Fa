@@ -1237,10 +1237,7 @@ pub fn member(tree: &TypedSyntaxTree, index: usize) -> Member {
 		},
 		Node::Identifier { name } => field(tree, readonly, *name, None, Some(index)),
 		Node::Spread { right } if !readonly => Member::Spread(*right),
-		Node::Function { .. } => Member::Later(later("a method", 2)),
 		Node::Invalid => Member::Invalid,
-		Node::Type { .. } => Member::Later(later("a nested type", 2)),
-		Node::MemberIndex { .. } => Member::Later(later("a nested field selection", 2)),
 		other => later_construct(tree, other).map_or(Member::NotField, Member::Later),
 	}
 }
@@ -1399,7 +1396,6 @@ const CONTRACT_CLAUSE: &str = "a contract on a function value";
 /// context, such as a statement between the fields of an object.
 fn later_construct(tree: &TypedSyntaxTree, node: &Node) -> Option<Later> {
 	Some(match node {
-		Node::TuplePattern { .. } => later("destructuring a tuple", 2),
 		Node::For {
 			is_compile_time: false,
 			..
@@ -1418,10 +1414,6 @@ fn later_construct(tree: &TypedSyntaxTree, node: &Node) -> Option<Later> {
 			later(CONTRACT_CLAUSE, 2)
 		}
 		Node::ArrowFunction { .. } => later("a lambda", 2),
-		Node::Spread { .. } => later("a spread `...`", 2),
-		Node::ObjectPattern { .. }
-		| Node::ArrayPattern { .. }
-		| Node::DestructuredParameter { .. } => later("destructuring", 2),
 		Node::Namespace { .. } => later("a namespace", 2),
 		Node::ExportValue { .. }
 		| Node::ExportFunction { .. }

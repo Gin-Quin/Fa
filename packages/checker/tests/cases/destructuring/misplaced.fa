@@ -1,0 +1,3 @@
+let pair = [1, 2]
+let invalid = ...pair -- error: FN029
+let anonymous = { type Note = Integer, id = 4 } -- error: E-OBJ-14

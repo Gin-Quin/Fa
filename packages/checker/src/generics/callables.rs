@@ -67,6 +67,8 @@ impl<'tree> Checker<'tree> {
 /// by this receiver. Forwarding to a new receiver can widen its signature.
 pub(super) struct Callback<'tree> {
 	formal: Template<'tree>,
+	receiver: Context,
+	span: SourceSpan,
 	source: Source<'tree>,
 	context: Context,
 	entries: Vec<Entry>,
@@ -251,6 +253,32 @@ impl<'tree> Checker<'tree> {
 		Some(callbacks)
 	}
 
+	/// A concrete call might use just one type. Check each local declaration
+	/// and each supplied function against the full generic interface as well.
+	/// These additional instances live only in the detached validation pass.
+	pub(super) fn check_callback_bodies(&mut self) {
+		let mut tables: Vec<_> = self.generics.callbacks.keys().copied().collect();
+		tables.sort_unstable();
+		for id in tables {
+			let callback = &self.generics.callbacks[&id];
+			let (formal, span) = (callback.formal, callback.span);
+			self.in_context(callback.receiver.clone(), |checker| {
+				let first = checker.generics.active.0.len();
+				let Some(choices) = checker.abstract_bindings(formal.parameters) else {
+					return;
+				};
+				for bindings in choices {
+					let arguments = bindings.0[first..]
+						.iter()
+						.map(|(_, arg)| arg.clone())
+						.collect();
+					checker.generics.active = bindings;
+					checker.callback_slot(id, arguments, span);
+				}
+			});
+		}
+	}
+
 	/// A declaration must work for any callback satisfying its written
 	/// interface. Its abstract slots need types but no closure bodies.
 	pub(super) fn abstract_callbacks(
@@ -360,10 +388,13 @@ impl<'tree> Checker<'tree> {
 			return known;
 		}
 		let id = self.types.callback_table();
+		let receiver = Context::capture(self);
 		self.generics.callbacks.insert(
 			id,
 			Callback {
 				formal,
+				receiver,
+				span,
 				source,
 				context,
 				entries: Vec::new(),

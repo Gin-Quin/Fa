@@ -34,10 +34,11 @@ impl<'tree> Checker<'tree> {
 	/// The program and its startup order have been detached from this checker.
 	/// Keep the exact type table from before the abstract instances are added.
 	pub fn check_generic_bodies(&mut self) {
-		if self.generics.pending.is_empty() {
+		if self.generics.pending.is_empty() && self.generics.callbacks.is_empty() {
 			return;
 		}
 		let types = self.types.clone();
+		self.check_callback_bodies();
 		let mut next = 0;
 		while let Some(&template) = self.generics.pending.get(next) {
 			next += 1;

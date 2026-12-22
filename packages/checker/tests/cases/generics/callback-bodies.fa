@@ -1,0 +1,10 @@
+function apply = (transform: <T>(value: T) => T) => transform(1)
+apply((x) => x * 2) -- error: GN016
+apply(<U>(x: U) => x * 2) -- error: GN016
+function constant = <U>(_value: U) => 1
+apply(constant) -- error: E-TYPE-1
+function unchecked = () => {
+	function double = <U>(x: U) => x * 2 -- error: GN016
+	console.log(double(2))
+}
+unchecked()

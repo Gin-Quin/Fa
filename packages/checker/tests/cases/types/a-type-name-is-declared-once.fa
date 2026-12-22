@@ -6,5 +6,5 @@ type size = Integer -- error: E-DECL-2
 type Count = Integer
 let Count = 1 -- error: E-DECL-2
 type Float = Integer -- warning: W-DECL-1
-type #Hidden = Integer -- error: E-LEVEL-1
+type #Hidden = Integer -- error: MOD009
 console.log(size(), Count)

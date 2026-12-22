@@ -9,3 +9,9 @@ namespace math = {
 console.log(math.#base) -- error: MOD009
 let n = math.#add(3) -- error: MOD009
 use { #base as base } = math -- error: MOD009
+function #hidden = () => 1 -- error: MOD009
+namespace #invalid = {} -- error: MOD009
+function local = () => {
+	let #value = 1 -- error: MOD009
+	console.log(#value)
+}

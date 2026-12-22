@@ -11,3 +11,12 @@ type Outer = Union { Item = Inner, Other }
 let nested = Outer.Item(Inner { id = 5 })
 let bad = nested.#inspect() -- error: E-OBJ-4
 let wrong = Outer.Item("wrong type") -- error: E-TYPE-1
+type BadTag = Union { #hidden, other } -- error: E-OBJ-4
+type BadEnum = Enum { #hidden, visible } -- error: E-OBJ-4
+type BadFlags = Fields { #hidden } -- error: E-OBJ-4
+type BadRecord = Record<{ #hidden }, Integer> -- error: E-OBJ-4
+type Coin = Enum { heads, function #secret = (self) => true }
+type Letter = Union { Empty, function #secret = (self) => true }
+let inspectCoin = Coin.heads.#secret() -- error: E-OBJ-4
+let inspectLetter = Letter.Empty.#secret() -- error: E-OBJ-4
+let secret = Letter.#secret -- error: E-OBJ-4

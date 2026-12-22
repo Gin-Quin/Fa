@@ -287,15 +287,11 @@ impl<'tree> Checker<'tree> {
 		let entry = &self.functions[function];
 		let span = entry.declaration.span();
 		let is_predicate = entry.is_predicate;
-		let refused = self
-			.refused_name(entry.declaration)
-			.filter(|_| !(entry.owner.is_some() && entry.name.starts_with('#')));
-		if let Some(later) = refused {
-			self.later(later, span);
-		}
+		let valid = entry.owner.is_some() && entry.name.starts_with('#')
+			|| self.valid_name(entry.declaration);
 		if let Some((signature, result)) = self.nested(span, 1, |checker| {
 			checker.signature(function, statement, is_predicate)
-		}) && refused.is_none()
+		}) && valid
 		{
 			let entry = &mut self.functions[function];
 			entry.errors = signature
@@ -548,9 +544,10 @@ impl<'tree> Checker<'tree> {
 				type_expression,
 				default,
 			} => (name, Some(type_expression), default),
-			Parameter::Untyped(name)
-				if self.text(name) != "self" && self.refused_name(name).is_none() =>
-			{
+			Parameter::Untyped(name) if self.text(name) != "self" => {
+				if !self.valid_name(name) {
+					return None;
+				}
 				let text = self.text(name);
 				self.error(
 					codes::UNTYPED_PARAMETER,
@@ -585,8 +582,7 @@ impl<'tree> Checker<'tree> {
 		{
 			self.warn_shadow(name);
 		}
-		if let Some(later) = self.refused_name(name) {
-			self.later(later, name.span());
+		if !self.valid_name(name) {
 			return None;
 		}
 		let value_type = self.formal_type(index, value_type?);

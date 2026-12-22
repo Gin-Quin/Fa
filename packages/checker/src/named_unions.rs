@@ -45,6 +45,7 @@ impl Checker<'_> {
 				}
 			};
 			let text = self.member_name(name, member, span, &mut names)?;
+			self.public_key(text, span)?;
 			let payload = match definition {
 				Some(index)
 					if matches!(

@@ -192,10 +192,7 @@ impl<'tree> Checker<'tree> {
 	fn selected_key(&mut self, index: usize) -> Option<(&'tree str, Option<&'tree [usize]>)> {
 		if let Some((name, children)) = syntax::flag(self.tree, index) {
 			let text = self.text(name);
-			if let Some(later) = syntax::marked_name(text) {
-				self.later(later, name.span());
-				return None;
-			}
+			self.public_key(text, name.span())?;
 			return Some((text, children));
 		}
 		self.error(

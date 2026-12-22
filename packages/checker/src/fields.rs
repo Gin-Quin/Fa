@@ -86,10 +86,7 @@ impl<'tree> Checker<'tree> {
 				return None;
 			};
 			let name = self.text(name);
-			if let Some(later) = syntax::marked_name(name) {
-				self.later(later, span);
-				return None;
-			}
+			self.public_key(name, span)?;
 			if !names.insert(name) {
 				self.error(
 					codes::INVALID_FLAG,

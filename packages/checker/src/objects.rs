@@ -81,10 +81,7 @@ impl<'tree> Checker<'tree> {
 	) {
 		let text = self.text(name);
 		let mut state = Resolution::Pending;
-		if let Some(refused) = self.refused_name(name)
-			&& !(parent.is_some() && text == "Error")
-		{
-			self.later(refused, name.span());
+		if !self.valid_name(name) {
 			state = Resolution::Done(None);
 		}
 		let duplicate = match parent {

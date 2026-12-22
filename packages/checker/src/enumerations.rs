@@ -78,6 +78,7 @@ impl<'tree> Checker<'tree> {
 				}
 			};
 			let text = self.member_name(name, member, span, &mut names)?;
+			self.public_key(text, span)?;
 			if pinned.is_some_and(|expected| expected != literal.is_some()) {
 				self.error(
 					codes::PARTLY_PINNED,

@@ -26,3 +26,21 @@ let width = Shape.width
 display(Shape.unit()) -- prints: 1
 console.log(square.width(), Shape.Point.width(), Shape.Label("abc").width(), width(square))
 -- prints: 5 0 3 5
+
+type Coin = Enum {
+	heads
+	tails
+	function #face = (self) => self == Self.heads
+	function name = (self) => if self.#face() { "heads" } else { "tails" }
+}
+type Message = Union {
+	Text = String
+	Empty
+	function #text = (self): String => when self is {
+		Self.Text as text => text
+		Self.Empty => ""
+	}
+	function length = (self) => self.#text().length
+}
+console.log(Coin.tails.name(), Message.Text("abc").length(), Message.Empty.length())
+-- prints: tails 3 0

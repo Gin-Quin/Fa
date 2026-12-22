@@ -241,6 +241,7 @@ impl<'tree> Checker<'tree> {
 			if let Some((name, members)) = syntax::namespace(self.tree, index) {
 				let parent = self.modules.current;
 				self.bind_declaration(name);
+				self.valid_name(name);
 				let span = self.span(index);
 				let child = self.modules.child(Some(span));
 				self.modules.namespaces.insert(name, child);

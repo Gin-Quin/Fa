@@ -317,13 +317,39 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// Check marked names in declarations.
-	pub fn refused_name(&self, name: Name) -> Option<Later> {
+	/// A declaration outside a type can be private inside a namespace.
+	pub fn valid_name(&mut self, name: Name) -> bool {
 		let text = self.text(name);
-		if text.starts_with('#') && self.modules.is_member(name) {
+		if text.starts_with('#') && !self.modules.is_member(name) {
+			self.error(
+				codes::PRIVATE_NAMESPACE_MEMBER,
+				"Declare a private member inside a namespace or type",
+				name.span(),
+			);
+			return false;
+		}
+		if let Some(later) = syntax::marked_name(text) {
+			self.later(later, name.span());
+			return false;
+		}
+		true
+	}
+
+	/// Tags and key sets identify public members.
+	pub fn public_key(&mut self, name: &str, span: SourceSpan) -> Option<()> {
+		if name.starts_with('#') {
+			self.error(
+				codes::PRIVATE_MEMBER,
+				"Use a public name here. Only fields and functions of a type can be private",
+				span,
+			);
 			return None;
 		}
-		syntax::marked_name(text)
+		if let Some(later) = syntax::marked_name(name) {
+			self.later(later, span);
+			return None;
+		}
+		Some(())
 	}
 
 	/// Declares a local, after refusing its name or a second declaration in the same scope.
@@ -335,14 +361,11 @@ impl<'tree> Checker<'tree> {
 		kind: LocalKind,
 		value_type: Option<Type>,
 	) -> Option<crate::checked::LocalId> {
-		let refused = self.refused_name(name);
-		if let Some(later) = refused {
-			self.later(later, name.span());
-		}
-		let value_type = value_type.filter(|_| refused.is_none());
+		let valid = self.valid_name(name);
+		let value_type = value_type.filter(|_| valid);
 		let local =
 			self.declare_local(body, self.text(name).into(), name.span(), kind, value_type)?;
-		refused.is_none().then_some(local)
+		valid.then_some(local)
 	}
 
 	pub fn declare_local(

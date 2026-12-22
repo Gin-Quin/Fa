@@ -423,13 +423,10 @@ pub fn ungrouped(tree: &TypedSyntaxTree, mut index: usize) -> usize {
 	index
 }
 
-/// A name that has a meaning of its own: `@` for compile-time code, `#` for private members.
+/// A private name is checked where it is declared or selected.
 pub fn marked_name(text: &str) -> Option<Later> {
-	match text.as_bytes().first() {
-		Some(b'@') => Some(later("compile-time code (`@`)", 7)),
-		Some(b'#') => Some(later("a private member (`#`)", 2)),
-		_ => None,
-	}
+	text.starts_with('@')
+		.then(|| later("compile-time code (`@`)", 7))
 }
 
 /// A single name or a group in a Fields declaration or a key set.
@@ -483,7 +480,6 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		},
 		Node::Range { .. } => View::Range(range(tree, index).unwrap()),
 		Node::StringTemplate { parts } => View::Template(parts),
-		Node::Identifier { name } if tree.name(*name).starts_with('#') => View::Name(*name),
 		Node::Identifier { name } => match marked_name(tree.name(*name)) {
 			Some(later) => View::Later(later, None),
 			None => View::Name(*name),
@@ -1256,7 +1252,7 @@ fn field(
 	type_expression: Option<usize>,
 	value: Option<usize>,
 ) -> Member {
-	match marked_name(tree.name(name)).filter(|_| !tree.name(name).starts_with('#')) {
+	match marked_name(tree.name(name)) {
 		Some(later) => Member::Later(later),
 		None => Member::Field {
 			readonly,

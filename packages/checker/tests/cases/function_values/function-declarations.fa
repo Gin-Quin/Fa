@@ -1,0 +1,6 @@
+type Consumer = (Integer) => Integer
+function invalid: Consumer = (_item) => "text" -- error: E-TYPE-1
+function another: Integer = () => 1 -- error: E-TYPE-1
+function first = second -- error: EFF020
+function second = first
+function missingAlias = missing -- error: E-DECL-1

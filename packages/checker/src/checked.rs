@@ -383,6 +383,8 @@ pub struct FunctionTypeId(pub u32);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FunctionType {
+	/// Names for binding by name. They do not affect assignability.
+	pub(crate) names: Vec<fa_parser::Name>,
 	pub parameters: Vec<Type>,
 	pub result: Type,
 	pub errors: Type,
@@ -555,6 +557,13 @@ impl Types {
 	) -> bool {
 		match (expected, given) {
 			_ if expected == given || given == Type::Never => true,
+			(Type::Function(a), Type::Function(b)) => {
+				let (a, b) = (self.function(a), self.function(b));
+				a.parameters == b.parameters
+					&& a.result == b.result
+					&& a.errors == b.errors
+					&& a.contract == b.contract
+			}
 			(_, Type::Union(union)) => self
 				.alternatives(union)
 				.iter()

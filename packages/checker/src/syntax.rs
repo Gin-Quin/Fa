@@ -289,6 +289,13 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 	}
 }
 
+pub fn identifier(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
+	match node(tree, index) {
+		Node::Identifier { name } => Some(*name),
+		_ => None,
+	}
+}
+
 pub fn node(tree: &TypedSyntaxTree, index: usize) -> &Node {
 	tree.nodes.get(index).unwrap_or(&Node::Invalid)
 }
@@ -847,6 +854,31 @@ pub struct Signature<'tree> {
 	pub preconditions: Vec<(SourceSpan, usize)>,
 	pub postconditions: Vec<(SourceSpan, usize)>,
 	pub body: usize,
+}
+
+/// The annotation and right side of a declaration with a separate function value.
+pub fn function_expression(tree: &TypedSyntaxTree, index: usize) -> Option<(Option<usize>, usize)> {
+	let (annotation, parameters, expression) = match node(tree, index) {
+		Node::Function {
+			type_expression,
+			parameters,
+			expression,
+			is_async: false,
+			..
+		}
+		| Node::ExportFunction {
+			type_expression,
+			parameters,
+			expression,
+			is_async: false,
+			..
+		} => (*type_expression, parameters, *expression),
+		_ => return None,
+	};
+	if !parameters.is_empty() || annotation.is_none() && lambda(tree, expression) {
+		return None;
+	}
+	Some((annotation, expression))
 }
 
 /// The signature of the function declared at `index`, or the construct of a later level that

@@ -1,0 +1,25 @@
+type Comparator = (a: Integer, b: Integer) => Integer
+function ascending: Comparator = (first, second) => first - second
+console.log(ascending(1, 2), ascending(b = 4, a = 1))
+-- prints: -1 -3
+function add = (a: Integer, b: Integer = a) => a + b
+function plus = add
+function plusAgain = plus
+console.log(plus(4), plusAgain(b = 5, a = 3), [1, 2].map(plus))
+-- prints: 8 8 [1, 3]
+type Identity = (value: Integer) => Integer where value >= 0 ensures result == value
+function identity: Identity = (n) => n
+function same = identity
+console.log(same(42))
+-- prints: 42
+type Factorial = (n: Integer) => Integer
+function factorial: Factorial = (n) => if n <= 1 { 1 } else { n * factorial(n - 1) }
+console.log(factorial(5))
+-- prints: 120
+function local = (offset: Integer): Integer => {
+	function compare: Comparator = (x, y) => x - y + offset
+	function compareAgain = compare
+	compareAgain(10, 4)
+}
+console.log(local(3))
+-- prints: 9

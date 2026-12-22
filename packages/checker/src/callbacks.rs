@@ -222,7 +222,7 @@ impl<'tree> Checker<'tree> {
 			let supplied = if syntax::lambda(checker.tree, arguments[0]) {
 				None
 			} else {
-				let value = checker.value(body, arguments[0], Wants::Value)?;
+				let value = checker.callback_expression(body, arguments[0])?;
 				if !value.effects.completes {
 					return Some(value.at(span));
 				}
@@ -297,6 +297,17 @@ impl<'tree> Checker<'tree> {
 		Some(result)
 	}
 
+	/// Collection methods never store their callback. A directly supplied
+	/// local function can read its captures at the call site.
+	fn callback_expression(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
+		if let syntax::View::Name(name) = syntax::view(self.tree, index)
+			&& let Some(local) = body.lookup(self.text(name))
+		{
+			return self.local_value(body, local, self.span(index));
+		}
+		self.value(body, index, Wants::Value)
+	}
+
 	/// A callback may ignore trailing arguments. Its inputs still have to
 	/// establish every precondition of its visible function type.
 	pub fn callback(
@@ -309,6 +320,7 @@ impl<'tree> Checker<'tree> {
 		let span = self.span(index);
 		let value = if syntax::lambda(self.tree, index) {
 			let expected = FunctionType {
+				names: Vec::new(),
 				parameters: parameters.clone(),
 				result: result.unwrap_or(Type::Never),
 				errors: Type::Never,
@@ -318,7 +330,7 @@ impl<'tree> Checker<'tree> {
 				checker.lambda(body, index, Some(&expected), result.is_none())
 			})?
 		} else {
-			self.value(body, index, Wants::Value)?
+			self.callback_expression(body, index)?
 		};
 		self.adapt_callback(body, value, parameters, result)
 	}
@@ -354,6 +366,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let target = self.types.function_type(FunctionType {
+			names: Vec::new(),
 			parameters,
 			result,
 			errors: source.errors,

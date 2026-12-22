@@ -1,7 +1,7 @@
 //! Anonymous functions use the expected parameters and contract. Each nested
 //! body has independent flow facts, errors and loop exits.
 
-use fa_parser::{Name, Node, SourceSpan};
+use fa_parser::{Name, SourceSpan};
 
 use super::ResultState;
 use crate::check::{Checker, checked_body};
@@ -20,7 +20,25 @@ impl<'tree> Checker<'tree> {
 		name: Name,
 	) -> Option<(Statement, Effects)> {
 		let value = self.nested(self.span(index), 1, |checker| {
-			checker.lambda(outer, index, None, false)
+			if let Some((annotation, expression)) = syntax::function_expression(checker.tree, index)
+			{
+				let wants = match annotation {
+					Some(written) => Wants::Type(checker.written_type(written, false)?),
+					None => Wants::Value,
+				};
+				let value = checker.value(outer, expression, wants)?;
+				if !matches!(value.value_type(), Type::Function(_)) {
+					checker.error(
+						codes::TYPE_MISMATCH,
+						"A function declaration requires a function value",
+						value.span(),
+					);
+					return None;
+				}
+				Some(value)
+			} else {
+				checker.lambda(outer, index, None, false)
+			}
 		});
 		let local = self.declare(
 			outer,
@@ -28,8 +46,10 @@ impl<'tree> Checker<'tree> {
 			LocalKind::Let,
 			value.as_ref().map(Value::value_type),
 		)?;
-		outer.locals[local.0 as usize].direct_function = true;
-		Some(statements::initialize(self, outer, local, value?, None))
+		let value = value?;
+		outer.locals[local.0 as usize].direct_function = matches!(&value.expression.kind,ExpressionKind::Closure(_,captures)
+			if captures.iter().all(|e|matches!(e.kind,ExpressionKind::Local(_))));
+		Some(statements::initialize(self, outer, local, value, None))
 	}
 
 	pub fn lambda(
@@ -108,6 +128,7 @@ impl<'tree> Checker<'tree> {
 				signature.postconditions,
 			)?
 		};
+		let names = FunctionType::parameter_names(&body.locals[..parameters.len()]);
 		body.lambda = Some(Box::new((parameters.len(), contract.clone())));
 		// Put the declaration itself outside the parameter scope. A read of
 		// it needs a known signature even while this body is being checked.
@@ -115,6 +136,7 @@ impl<'tree> Checker<'tree> {
 		let own = if let Some(name) = name {
 			let ty = result.map(|result| {
 				self.types.function_type(FunctionType {
+					names: names.clone(),
 					parameters: parameters.clone(),
 					result,
 					errors: body.declared_errors.unwrap_or(Type::Never),
@@ -163,6 +185,7 @@ impl<'tree> Checker<'tree> {
 		let checked = checked_body(body, block.block)?;
 		let function = self.generated_function(label, span, parameters.len(), result, checked);
 		let ty = self.types.function_type(FunctionType {
+			names,
 			parameters,
 			result,
 			errors,
@@ -273,8 +296,8 @@ impl<'tree> Checker<'tree> {
 		let mut pending = vec![root];
 		while let Some(index) = pending.pop() {
 			let node = syntax::node(self.tree, index);
-			if let Node::Identifier { name } = node {
-				let text = self.text(*name);
+			if let Some(name) = syntax::identifier(self.tree, index) {
+				let text = self.text(name);
 				if body.lookup(text).is_none()
 					&& let Some(local) = outer.lookup(text)
 					&& let Some(state) = outer.local(local)

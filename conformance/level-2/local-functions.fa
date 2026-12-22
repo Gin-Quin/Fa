@@ -30,3 +30,12 @@ for read in readers {
 }
 -- prints: 5
 -- prints: 10
+
+function callbacks = () => {
+	mutable factor = 1
+	function scale = (value: Integer) => value * factor
+	factor = 3
+	console.log([2, 4].map(scale))
+}
+callbacks()
+-- prints: [6, 12]

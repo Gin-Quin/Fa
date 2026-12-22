@@ -15,6 +15,7 @@ use crate::syntax::{self, Parameter, View, later};
 use crate::values::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
 
 mod arguments;
+mod declarations;
 mod lambdas;
 mod values;
 
@@ -54,6 +55,8 @@ impl<'tree> FunctionEntry<'tree> {
 
 struct Signature<'tree> {
 	parameter_nodes: &'tree [usize],
+	/// A declaration forwarding calls to a statically known function value.
+	forward: Option<Type>,
 	start: Body<'tree>,
 	defaults: Vec<Option<DefaultArgument>>,
 	contract: Contract,
@@ -220,6 +223,9 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		is_predicate: bool,
 	) -> Option<(Signature<'tree>, ResultState)> {
+		if let Some((annotation, expression)) = syntax::function_expression(self.tree, index) {
+			return self.expression_signature(annotation, expression);
+		}
 		let signature = match syntax::signature(self.tree, index) {
 			Ok(signature) => signature,
 			Err((later, span)) => {
@@ -272,6 +278,7 @@ impl<'tree> Checker<'tree> {
 		Some((
 			Signature {
 				parameter_nodes: signature.parameters,
+				forward: None,
 				start,
 				defaults,
 				contract,
@@ -464,6 +471,11 @@ impl<'tree> Checker<'tree> {
 		};
 		let (name, result, body_index) = (entry.name, entry.result, signature.body);
 		let span = entry.declaration.span();
+		if let Some(ty) = signature.forward {
+			let checked = self.forwarder(function, ty, body_index, span);
+			self.functions[function].checked = checked;
+			return;
+		}
 		let written_errors = signature.errors;
 		let mut body = signature.start.clone();
 		let parameter_count = signature.parameters().len();

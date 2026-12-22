@@ -1,7 +1,7 @@
 //! A function value carries its visible contract. Conversions are checked
 //! as wrappers, including the argument and result conversions they perform.
 
-use fa_parser::SourceSpan;
+use fa_parser::{Name, SourceSpan};
 
 use super::ResultState;
 use crate::check::{Checker, checked_body};
@@ -13,7 +13,7 @@ use crate::codes;
 use crate::contracts::{Contract, Failure};
 use crate::facts::Side;
 use crate::intervals::Interval;
-use crate::scopes::{Body, LocalKind, ReturnRule};
+use crate::scopes::{Body, LocalKind, LocalState, ReturnRule};
 use crate::syntax::{self, Parameter};
 use crate::values::{CallFact, ConditionOf, Effects, Value};
 
@@ -71,6 +71,7 @@ impl<'tree> Checker<'tree> {
 			signature.postconditions,
 		)?;
 		Some(self.types.function_type(FunctionType {
+			names: FunctionType::parameter_names(&start.locals[..parameters.len()]),
 			parameters,
 			result,
 			errors,
@@ -83,6 +84,14 @@ impl<'tree> Checker<'tree> {
 		self.read_function(index);
 		self.infer_signature(function, span)?;
 		let entry = &self.functions[index];
+		if entry.signature.is_none() && entry.result == ResultState::Pending {
+			self.error(
+				codes::RECURSION_WITHOUT_TYPE,
+				"A function alias cannot refer to itself",
+				entry.declaration.span(),
+			);
+			return None;
+		}
 		let signature = entry.signature.as_ref()?;
 		let (ResultState::Known(result), ResultState::Known(errors)) = (entry.result, entry.errors)
 		else {
@@ -102,6 +111,7 @@ impl<'tree> Checker<'tree> {
 			.collect::<Option<_>>()?;
 		let contract = signature.contract.clone();
 		let ty = self.types.function_type(FunctionType {
+			names: FunctionType::parameter_names(signature.parameters()),
 			parameters,
 			result,
 			errors,
@@ -352,6 +362,19 @@ impl<'tree> Checker<'tree> {
 }
 
 impl FunctionType {
+	pub(super) fn parameter_names(parameters: &[LocalState]) -> Vec<Name> {
+		parameters
+			.iter()
+			.map(|state| {
+				if state.name.is_empty() {
+					Name::default()
+				} else {
+					Name::new(state.name_span.start, state.name_span.end)
+				}
+			})
+			.collect()
+	}
+
 	pub(crate) fn inputs(&self, body: &Body, start: usize) -> Vec<Side> {
 		(start..start + self.parameters.len())
 			.filter_map(|i| body.facts.read(LocalId(i as u32)))

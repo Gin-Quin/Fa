@@ -40,6 +40,9 @@ pub struct Modules<'tree> {
 	namespaces: HashMap<Name, usize>,
 	resolved_aliases: HashSet<usize>,
 	aliases: Vec<(usize, usize)>,
+	/// A loop may enter a lexical scope repeatedly during checking. Each
+	/// specialization of its enclosing function needs its own declarations.
+	blocks: HashMap<(Option<usize>, usize), usize>,
 }
 
 impl<'tree> Modules<'tree> {
@@ -54,6 +57,7 @@ impl<'tree> Modules<'tree> {
 			namespaces: HashMap::new(),
 			resolved_aliases: HashSet::new(),
 			aliases: Vec::new(),
+			blocks: HashMap::new(),
 		}
 	}
 

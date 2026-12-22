@@ -336,14 +336,25 @@ impl<'tree> Checker<'tree> {
 		statements: &[usize],
 		check: impl FnOnce(&mut Self, &mut Body<'tree>) -> T,
 	) -> T {
+		let Some(&first) = statements
+			.iter()
+			.find(|&&index| syntax::alias(self.tree, index).is_some())
+		else {
+			return check(self, body);
+		};
 		let saved = self.modules.current;
-		for &index in statements {
-			if syntax::alias(self.tree, index).is_some() && !self.is_alias(index) {
-				if self.modules.current == saved {
-					self.modules.current = self.modules.child(None);
+		let key = (self.caller, first);
+		if let Some(&scope) = self.modules.blocks.get(&key) {
+			self.modules.current = scope;
+		} else {
+			let scope = self.modules.child(None);
+			self.modules.blocks.insert(key, scope);
+			self.modules.current = scope;
+			self.once(None, |checker| {
+				for &index in statements {
+					checker.bind_alias(index, Some(body), true);
 				}
-				self.bind_alias(index, Some(body), true);
-			}
+			});
 		}
 		let result = check(self, body);
 		self.modules.current = saved;

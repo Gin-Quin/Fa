@@ -13,3 +13,9 @@ function compute = () => {
 	console.log(increment(step))
 }
 compute() -- prints: 3
+for n in [2, 4] {
+	use { increment as plus } = math
+	console.log(plus(n))
+}
+-- prints: 3
+-- prints: 5

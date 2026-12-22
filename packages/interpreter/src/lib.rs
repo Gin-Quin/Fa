@@ -5,14 +5,15 @@ use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::fmt::{self, Display, Write as _};
 use std::io::{BufWriter, Write};
+use std::ops::{Deref, DerefMut};
 use std::panic::resume_unwind;
 use std::rc::Rc;
 use std::thread;
 
 use fa_ir::{
-	ArrayChange, BigInt, BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, Integer,
-	Kind, Label, Location, Operand, Overflow, PathStep, Place, Program, Range, Statement, Type,
-	UnaryOperator, Value,
+	ArrayChange, BigInt, BinaryOperator, Block, Builtin, Call, Callee, Constant, FieldOrigin,
+	Function, Integer, Kind, Label, Location, Operand, Overflow, PathStep, Place, Program, Range,
+	Statement, Type, UnaryOperator, Value,
 };
 
 use num_integer::Integer as _;
@@ -240,6 +241,35 @@ impl<T> Drop for Metered<'_, T> {
 	}
 }
 
+/// A configuration record may carry a mark for each setting filled in by
+/// the checker. The marks share the record's lifetime and copy on write.
+#[derive(Clone)]
+struct Slots<'run> {
+	values: Vec<Datum<'run>>,
+	defaults: Option<Box<[bool]>>,
+}
+
+impl Slots<'_> {
+	fn is_default(&self, index: usize) -> bool {
+		self.defaults
+			.as_ref()
+			.is_some_and(|defaults| defaults[index])
+	}
+}
+
+impl<'run> Deref for Slots<'run> {
+	type Target = Vec<Datum<'run>>;
+	fn deref(&self) -> &Self::Target {
+		&self.values
+	}
+}
+
+impl DerefMut for Slots<'_> {
+	fn deref_mut(&mut self) -> &mut Self::Target {
+		&mut self.values
+	}
+}
+
 /// The last place a binary64 value entered determines its printed form.
 #[derive(Clone, Copy)]
 enum FloatFormat {
@@ -261,8 +291,8 @@ enum Datum<'run> {
 	Boolean(bool),
 	/// The UTF-16 code units of a string, which may hold a lone surrogate.
 	Text(Rc<Metered<'run, Vec<u16>>>),
-	Record(&'run Type, Rc<Metered<'run, Vec<Datum<'run>>>>),
-	Closure(fa_ir::FunctionId, Rc<Metered<'run, Vec<Datum<'run>>>>),
+	Record(&'run Type, Rc<Metered<'run, Slots<'run>>>),
+	Closure(fa_ir::FunctionId, Rc<Metered<'run, Slots<'run>>>),
 	None,
 }
 
@@ -326,7 +356,7 @@ impl Datum<'_> {
 						&& first
 							.value
 							.iter()
-							.zip(&second.value)
+							.zip(second.value.iter())
 							.all(|(a, b)| a.equal(b, key));
 				}
 				if left.key().is_some() {
@@ -827,11 +857,13 @@ impl<'run> Frame<'run, '_, '_> {
 				}
 				let fields = shape.fields().unwrap();
 				let given = source.fields().unwrap();
-				return self.record(
+				return self.record_fields(
 					shape,
 					fields.iter().enumerate().map(|(index, field)| {
 						let position = field.position_in(given, index).expect("accepted field");
-						self.project(record.value[position].clone(), &field.value_type)
+						let field =
+							self.project(record.value[position].clone(), &field.value_type)?;
+						Ok((field, record.value.is_default(position)))
 					}),
 				);
 			}
@@ -989,7 +1021,7 @@ impl<'run> Frame<'run, '_, '_> {
 	/// Verify the entire path before detaching shared storage.
 	fn positions(&self, place: &Place) -> Result<(&Datum<'run>, Vec<usize>), i32> {
 		let mut positions = Vec::with_capacity(place.path.len());
-		let value = self.value(place, |index| positions.push(index))?;
+		let value = self.value(place, |_, index| positions.push(index))?;
 		Ok((value, positions))
 	}
 
@@ -1005,13 +1037,21 @@ impl<'run> Frame<'run, '_, '_> {
 			let Datum::Record(_, record) = destination else {
 				unreachable!("verified path")
 			};
-			destination = &mut self.run.make_mut(record)?.value[index];
+			let slots = &mut self.run.make_mut(record)?.value;
+			if let Some(defaults) = &mut slots.defaults {
+				defaults[index] = false;
+			}
+			destination = &mut slots[index];
 		}
 		Ok(destination)
 	}
 
 	/// Verify the alternative and bounds at every step, for reads and writes alike.
-	fn value(&self, place: &Place, mut visit: impl FnMut(usize)) -> Result<&Datum<'run>, i32> {
+	fn value(
+		&self,
+		place: &Place,
+		mut visit: impl FnMut(&Slots, usize),
+	) -> Result<&Datum<'run>, i32> {
 		let local = place.local.index();
 		let mut value = self.locals[local].as_ref().expect("assigned before read");
 		let mut value_type = &self.function.locals[local].value_type;
@@ -1026,8 +1066,9 @@ impl<'run> Frame<'run, '_, '_> {
 						return Err(self.outside(value, value_type));
 					}
 					let carrier = value_type.tagged(tag).expect("validated tag");
-					let data = &self.aggregate(value, carrier.value_type)?[0];
-					visit(0);
+					let payload = self.aggregate(value, carrier.value_type)?;
+					visit(payload, 0);
+					let data = &payload[0];
 					let (object, index) = value_type
 						.tagged_field(tag, name)
 						.expect("validated shared field");
@@ -1047,7 +1088,7 @@ impl<'run> Frame<'run, '_, '_> {
 					(record, self.array_index(operand, record.len(), false)?)
 				}
 			};
-			visit(index);
+			visit(record, index);
 			value = &record[index];
 			value_type = selected;
 		}
@@ -1058,7 +1099,7 @@ impl<'run> Frame<'run, '_, '_> {
 		&self,
 		value: &'a Datum<'run>,
 		expected: &Type,
-	) -> Result<&'a [Datum<'run>], i32> {
+	) -> Result<&'a Slots<'run>, i32> {
 		match value {
 			Datum::Record(actual, record) if actual.kind() == expected.kind() => Ok(&record.value),
 			_ => Err(self.outside(value, expected)),
@@ -1104,7 +1145,7 @@ impl<'run> Frame<'run, '_, '_> {
 					string.encode_utf16().collect()
 				});
 			}
-			Operand::Place(place) => self.value(place, |_| {})?.clone(),
+			Operand::Place(place) => self.value(place, |_, _| {})?.clone(),
 		})
 	}
 
@@ -1120,21 +1161,46 @@ impl<'run> Frame<'run, '_, '_> {
 		shape: &'run Type,
 		values: impl ExactSizeIterator<Item = Result<Datum<'run>, i32>>,
 	) -> Result<Datum<'run>, i32> {
+		self.record_fields(shape, values.map(|value| Ok((value?, false))))
+	}
+
+	fn record_fields(
+		&self,
+		shape: &'run Type,
+		values: impl ExactSizeIterator<Item = Result<(Datum<'run>, bool), i32>>,
+	) -> Result<Datum<'run>, i32> {
 		Ok(Datum::Record(shape, self.stored(Some(shape), values)?))
 	}
 
 	fn stored(
 		&self,
 		shape: Option<&Type>,
-		values: impl ExactSizeIterator<Item = Result<Datum<'run>, i32>>,
-	) -> Result<Rc<Metered<'run, Vec<Datum<'run>>>>, i32> {
+		values: impl ExactSizeIterator<Item = Result<(Datum<'run>, bool), i32>>,
+	) -> Result<Rc<Metered<'run, Slots<'run>>>, i32> {
 		let bytes = values
 			.len()
 			.checked_mul(size_of::<Datum>())
 			.ok_or_else(|| self.run.stop("out of memory"))?;
-		let mut fields = self.run.hold(bytes, || Vec::with_capacity(values.len()))?;
-		for value in values {
-			let value = value?;
+		let count = values.len();
+		let mut fields = self.run.hold(bytes, || Slots {
+			values: Vec::with_capacity(count),
+			defaults: None,
+		})?;
+		for (index, value) in values.enumerate() {
+			let (value, defaulted) = value?;
+			if defaulted {
+				if fields.value.defaults.is_none() {
+					if !fields.meter.resize(bytes, bytes + count) {
+						return Err(self.run.stop("out of memory"));
+					}
+					fields.bytes += count;
+				}
+				let marks = fields
+					.value
+					.defaults
+					.get_or_insert_with(|| vec![false; count].into_boxed_slice());
+				marks[index] = true;
+			}
 			if let Some(shape) = shape.filter(|ty| ty.key().is_some())
 				&& let Some(index) = value.key(shape).key_index(shape, &fields.value)
 			{
@@ -1150,6 +1216,23 @@ impl<'run> Frame<'run, '_, '_> {
 
 	fn read_as(&self, operand: &Operand, target: &'run Type) -> Result<Datum<'run>, i32> {
 		self.project(self.read(operand)?, target)
+	}
+
+	fn read_field(
+		&self,
+		operand: &Operand,
+		target: &'run Type,
+		origin: FieldOrigin,
+	) -> Result<(Datum<'run>, bool), i32> {
+		if let (FieldOrigin::Spread, Operand::Place(place)) = (origin, operand) {
+			let mut defaulted = false;
+			let field = self.value(place, |slots, index| defaulted = slots.is_default(index))?;
+			return Ok((self.project(field.clone(), target)?, defaulted));
+		}
+		Ok((
+			self.read_as(operand, target)?,
+			origin == FieldOrigin::Default,
+		))
 	}
 
 	fn to_text(&self, shown: &Datum) -> Result<Datum<'run>, i32> {
@@ -1351,10 +1434,9 @@ impl<'run> Frame<'run, '_, '_> {
 			}
 			Value::Closure(id, captures) => {
 				let parameters = self.program.function(*id).parameters();
-				let captured = captures
-					.iter()
-					.zip(parameters)
-					.map(|(operand, parameter)| self.read_as(operand, &parameter.value_type));
+				let captured = captures.iter().zip(parameters).map(|(operand, parameter)| {
+					Ok((self.read_as(operand, &parameter.value_type)?, false))
+				});
 				Closure(*id, self.stored(Option::None, captured)?)
 			}
 			Value::Slice(operands) => self.slice(target, operands)?,
@@ -1363,12 +1445,19 @@ impl<'run> Frame<'run, '_, '_> {
 			}
 			Value::Array(_) | Value::Record(_) | Value::Tag(..) => {
 				let (shape, operands) = value.constructor(target).expect("validated constructor");
-				self.record(
+				self.record_fields(
 					shape.value_type,
 					operands
 						.iter()
 						.zip(shape.slots(operands.len()))
-						.map(|(operand, (_, target))| self.read_as(operand, target)),
+						.enumerate()
+						.map(|(index, (operand, (_, target)))| {
+							let origin = match value {
+								Value::Record(fields) => fields.origin(index),
+								_ => FieldOrigin::Written,
+							};
+							self.read_field(operand, target, origin)
+						}),
 				)?
 			}
 			Value::Call(_) => unreachable!("a call is stored by `store`"),

@@ -349,7 +349,7 @@ The configuration used to compile a package for a target is built from the field
 
 Objects are merged field by field, at every depth. Any other value, including an array, replaces the previous one: a package that sets `targets = ["native"]` builds only for `native`.
 
-In level 2, export an unannotated object to inherit omitted settings from the workspace. An explicit type such as `PackageConfiguration` or `BuildOptions` can fill in defaults before the merge and override inherited settings.
+The same rule applies to explicitly typed objects. Given `let options: BuildOptions = {}`, a helper can read `options.output` as `"build"`. Exporting `build = options` still inherits the workspace output. Writing `build = { output = "build" }` explicitly selects `"build"`.
 
 ## Configuration at compile time
 
@@ -403,5 +403,5 @@ The `dependencies.fa` file declares the dependencies of a package or a workspace
 ## Implementation details
 
 - The driver currently reads workspace settings and package settings before loading their dependency manifests. Each configuration and its helper files pass through parsing, checking, lowering and IR validation for evaluation. The interpreter evaluates even a literal export. The driver validates the result against the schema.
-- The merge uses the fields present in the evaluated value. Preserving omissions through explicitly typed objects and reading literal exports without evaluation remain pending.
+- The interpreter tracks which fields came from built-in configuration defaults. Spreading a configuration object preserves these omissions. Writing a field overrides it, even when the value equals the default. Reading literal exports without evaluation remains pending.
 :::

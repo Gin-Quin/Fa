@@ -478,3 +478,16 @@ fn a_tag_is_part_of_the_kind_and_its_data_follows_field_acceptance() {
 		"Id.Other(String) | Id.User(Int53)"
 	);
 }
+
+#[test]
+fn record_field_origins_round_trip_and_spreads_require_a_field() {
+	let text = r#"file "settings.fa" entry main function main(): Void {
+		local first: { x: Int8, y: Int8 } = record(default(1), 2)
+		local copy: { x: Int8 } = record(spread(first.x))
+	}"#;
+	let program = parse(text).unwrap();
+	validate(&program).unwrap();
+	assert_eq!(program, parse(&program.to_string()).unwrap());
+	let invalid = parse(&text.replace("spread(first.x)", "spread(1)")).unwrap();
+	check(&invalid, &[Rule::OperandTypes]);
+}

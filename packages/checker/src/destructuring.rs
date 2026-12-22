@@ -6,7 +6,7 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	ExpressionKind, Field, LocalId, ObjectId, ObjectPart, Statement, Type, UnionSource,
+	ExpressionKind, Field, LocalId, ObjectId, ObjectPart, PathStep, Statement, Type, UnionSource,
 };
 use crate::codes;
 use crate::facts::Proof;
@@ -483,7 +483,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Value {
 		let mut remaining = Vec::new();
-		let mut parts = Vec::new();
+		let mut copied = Vec::new();
 		for (position, field) in self.types.fields(id).iter().enumerate() {
 			if field.name.starts_with('#')
 				|| fields
@@ -492,12 +492,17 @@ impl<'tree> Checker<'tree> {
 			{
 				continue;
 			}
-			let value = self.field_at(source.clone(), id, position, span);
-			parts.push(ObjectPart::Value(remaining.len(), value.expression));
+			let path = vec![PathStep::Field(source.value_type(), position)];
+			copied.push((path, remaining.len()));
 			remaining.push(field.clone());
 		}
 		let result = Type::Object(self.types.add_object(remaining));
-		Value::new(ExpressionKind::Object(parts), result, span)
+		let rest = ObjectPart::Spread {
+			source: source.expression,
+			fields: copied,
+			preserve_defaults: self.modules.in_configuration(),
+		};
+		Value::new(ExpressionKind::Object(vec![rest]), result, span)
 	}
 }
 

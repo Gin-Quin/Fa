@@ -917,6 +917,46 @@ impl Float64 {
 	}
 }
 
+/// Configuration evaluation distinguishes an explicit setting from the
+/// same value supplied by its type. A spread copies that distinction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FieldOrigin {
+	#[default]
+	Written,
+	Default,
+	Spread,
+}
+
+/// The operands stay contiguous for validation and code generation. Ordinary
+/// records need no additional allocation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordFields {
+	pub(crate) values: Vec<Operand>,
+	origins: Vec<FieldOrigin>,
+}
+
+impl RecordFields {
+	pub fn origin(&self, index: usize) -> FieldOrigin {
+		self.origins.get(index).copied().unwrap_or_default()
+	}
+}
+
+impl FromIterator<(Operand, FieldOrigin)> for RecordFields {
+	fn from_iter<T: IntoIterator<Item = (Operand, FieldOrigin)>>(fields: T) -> Self {
+		let fields = fields.into_iter();
+		let mut values = Vec::with_capacity(fields.size_hint().0);
+		let mut origins = Vec::new();
+		for (value, origin) in fields {
+			if origin != FieldOrigin::Written {
+				origins.resize(values.len(), FieldOrigin::Written);
+				origins.push(origin);
+			}
+			values.push(value);
+		}
+		Self { values, origins }
+	}
+}
+
 /// One operation: the right side of a declaration or of an assignment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
@@ -928,7 +968,7 @@ pub enum Value {
 	/// Bind a prefix of the function parameters once, in order.
 	Closure(FunctionId, Vec<Operand>),
 	Is(Operand, Type),
-	Record(Vec<Operand>),
+	Record(RecordFields),
 	Array(Vec<Operand>),
 	/// Array or string, inclusive start and exclusive end. Strings count UTF-16 units.
 	Slice(Box<[Operand; 3]>),
@@ -955,7 +995,7 @@ impl Value {
 	pub fn constructor<'a>(&self, target: &'a Type) -> Option<(Record<'a>, &[Operand])> {
 		match self {
 			Value::Array(items) => Some((target.sequence()?.0, items)),
-			Value::Record(fields) => Some((target.record()?, fields)),
+			Value::Record(fields) => Some((target.record()?, &fields.values)),
 			Value::Tag(tag, data) => Some((target.tagged(tag)?, data.as_slice())),
 			_ => None,
 		}

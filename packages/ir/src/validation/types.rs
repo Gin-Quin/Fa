@@ -328,6 +328,20 @@ impl Validator<'_, '_> {
 				Some(Type::Boolean)
 			}
 			Value::Array(_) | Value::Record(_) | Value::Tag(..) => {
+				if let Value::Record(fields) = value {
+					for (index, operand) in fields.values.iter().enumerate() {
+						if fields.origin(index) != FieldOrigin::Spread {
+							continue;
+						}
+						let step = match operand {
+							Operand::Place(place) => place.path.last(),
+							Operand::Constant(_) => None,
+						};
+						if !matches!(step, Some(PathStep::Position(_) | PathStep::Shared { .. })) {
+							self.report(Rule::OperandTypes, "a spread reads a field");
+						}
+					}
+				}
 				if let Some((record, arguments)) =
 					target.as_ref().and_then(|target| value.constructor(target))
 				{
@@ -338,9 +352,8 @@ impl Validator<'_, '_> {
 					}
 					match value {
 						Value::Tag(_, data) => self.check_operands(data.as_slice()),
-						Value::Array(arguments) | Value::Record(arguments) => {
-							self.check_operands(arguments)
-						}
+						Value::Array(arguments) => self.check_operands(arguments),
+						Value::Record(fields) => self.check_operands(&fields.values),
 						_ => unreachable!(),
 					}
 				}

@@ -257,3 +257,131 @@ fn a_workspace_annotation_can_omit_fields_including_the_package_name() {
 	let config = Configuration::load(&root.join("packages/job"), Some(&root)).unwrap();
 	assert_eq!(config.entry, "application/task.fa");
 }
+
+#[test]
+fn typed_configuration_inherits_unwritten_fields_and_preserves_explicit_defaults() {
+	let root = project(
+		"typed-configuration-workspace",
+		&[
+			(
+				"workspace.fa",
+				r#"export = {
+	entry = "application/custom.fa"
+	targets = ["bun"]
+	build = { output = "dist", overflowChecks = false }
+	test = { include = ["library/**/*.test.fa"], timeout = 90 }
+}"#,
+			),
+			(
+				"packages/inherit/settings.fa",
+				r#"let options: BuildOptions = { minify = false, overflowChecks = true }
+export = options"#,
+			),
+			(
+				"packages/inherit/package.fa",
+				r#"let config: PackageConfiguration = {
+	name = "inherit"
+	build = settings
+	test = { include = ["tests/*.test.fa"] }
+}
+export = config"#,
+			),
+			(
+				"packages/explicit/package.fa",
+				r#"let config: PackageConfiguration = {
+	name = "explicit"
+	entry = "application/main.fa"
+	targets = ["web", "bun", "native"]
+	build = { output = "build" }
+	test = { timeout = 5000, include = ["**/*.test.fa"] }
+}
+export = config"#,
+			),
+		],
+	);
+	let inherited = Configuration::load(&root.join("packages/inherit"), Some(&root)).unwrap();
+	assert_eq!(inherited.entry, "application/custom.fa");
+	assert_eq!(inherited.targets, ["bun"]);
+	assert_eq!(inherited.output, "dist");
+	assert_eq!(inherited.overflow_checks, Some(true));
+	assert_eq!(inherited.include, ["tests/*.test.fa"]);
+	assert_eq!(inherited.timeout_ms, 90);
+
+	let explicit = Configuration::load(&root.join("packages/explicit"), Some(&root)).unwrap();
+	assert_eq!(explicit.entry, "application/main.fa");
+	assert_eq!(explicit.targets, ["web", "bun", "native"]);
+	assert_eq!(explicit.output, "build");
+	assert_eq!(explicit.overflow_checks, Some(false));
+	assert_eq!(explicit.include, ["**/*.test.fa"]);
+	assert_eq!(explicit.timeout_ms, 5000);
+}
+
+#[test]
+fn helpers_read_defaults_but_only_export_written_settings() {
+	let root = project(
+		"typed-configuration-helpers",
+		&[
+			(
+				"workspace.fa",
+				r#"export = {
+	entry = "application/other.fa"
+	build = { output = "dist" }
+	test = { include = ["library/*.test.fa"], timeout = 40 }
+	overrides = { bun = { test = { timeout = 60 } } }
+}"#,
+			),
+			(
+				"packages/tool/package.fa",
+				r#"function settings = (base: BuildOptions): BuildOptions => BuildOptions { ...base, minify = false }
+let options: BuildOptions = {}
+let config: PackageConfiguration = {
+	name = options.output
+	build = settings(options)
+	overrides = { bun = { test = { include = ["cli/*.test.fa"] } } }
+}
+export = config"#,
+			),
+			(
+				"packages/rest/package.fa",
+				r#"function rename = (initial: PackageConfiguration): PackageConfiguration => {
+	let { name, ...options } = initial
+	return { name = name, ...options }
+}
+export = rename({ name = "rest" })"#,
+			),
+			(
+				"packages/project/package.fa",
+				r#"function keepOutput = (options: BuildOptions): { output: String } => options
+export = { name = "project", build = keepOutput({}) }"#,
+			),
+			(
+				"packages/edit/package.fa",
+				r#"function edit = (initial: PackageConfiguration): PackageConfiguration => {
+	mutable config = initial
+	config.build.output = initial.build.output
+	config.test.include = ["edited/*.test.fa"]
+	return config
+}
+export = edit({ name = "edit" })"#,
+			),
+		],
+	);
+	let tool = Configuration::load(&root.join("packages/tool"), Some(&root)).unwrap();
+	assert_eq!(tool.name, "build");
+	assert_eq!(tool.output, "dist");
+	assert_eq!(tool.include, ["cli/*.test.fa"]);
+	assert_eq!(tool.timeout_ms, 60);
+
+	let rest = Configuration::load(&root.join("packages/rest"), Some(&root)).unwrap();
+	assert_eq!(rest.entry, "application/other.fa");
+	assert_eq!(rest.output, "dist");
+
+	let projected = Configuration::load(&root.join("packages/project"), Some(&root)).unwrap();
+	assert_eq!(projected.output, "dist");
+
+	let edited = Configuration::load(&root.join("packages/edit"), Some(&root)).unwrap();
+	assert_eq!(edited.entry, "application/other.fa");
+	assert_eq!(edited.output, "build");
+	assert_eq!(edited.include, ["edited/*.test.fa"]);
+	assert_eq!(edited.timeout_ms, 60);
+}

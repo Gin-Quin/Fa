@@ -352,7 +352,9 @@ impl Value {
 
 	pub fn stopped_object(parts: Vec<ObjectPart>, effects: Effects, span: SourceSpan) -> Self {
 		let expressions = parts.into_iter().map(|part| match part {
-			ObjectPart::Value(_, value) | ObjectPart::Spread(value, _) => value,
+			ObjectPart::Value(_, value)
+			| ObjectPart::ConfigurationDefault(_, value)
+			| ObjectPart::Spread { source: value, .. } => value,
 		});
 		Self::stopped_operands(expressions, effects, span)
 	}

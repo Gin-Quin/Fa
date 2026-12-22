@@ -693,7 +693,11 @@ impl<'tree> Checker<'tree> {
 		{
 			let source = source?;
 			literal.give(
-				ObjectPart::Spread(source.expression, Vec::new()),
+				ObjectPart::Spread {
+					source: source.expression,
+					fields: Vec::new(),
+					preserve_defaults: false,
+				},
 				source.effects,
 			);
 			return Some(());
@@ -757,7 +761,11 @@ impl<'tree> Checker<'tree> {
 			fields.push((path, to));
 		}
 		literal.give(
-			ObjectPart::Spread(source.expression, fields),
+			ObjectPart::Spread {
+				source: source.expression,
+				fields,
+				preserve_defaults: self.modules.in_configuration(),
+			},
 			source.effects,
 		);
 		valid.then_some(())
@@ -947,7 +955,12 @@ impl<'tree> Checker<'tree> {
 						self.default_value(body, node, field.value_type, owner)?
 					}
 					FieldDefault::Configuration(default) => {
-						self.configuration_default(default, field.value_type, span)
+						let value = self.configuration_default(default, field.value_type, span);
+						literal.give(
+							ObjectPart::ConfigurationDefault(position, value.expression),
+							value.effects,
+						);
+						continue;
 					}
 				}
 			} else if field.value_type.may_be_none() {
@@ -1513,11 +1526,13 @@ impl Literal<'_> {
 			return;
 		};
 		let gives = |position: usize| match &part {
-			ObjectPart::Value(given, _) => *given == position,
-			ObjectPart::Spread(_, fields) => fields.iter().any(|&(_, to)| to == position),
+			ObjectPart::Value(given, _) | ObjectPart::ConfigurationDefault(given, _) => {
+				*given == position
+			}
+			ObjectPart::Spread { fields, .. } => fields.iter().any(|&(_, to)| to == position),
 		};
 		for earlier in given.iter_mut() {
-			if let ObjectPart::Spread(_, fields) = earlier {
+			if let ObjectPart::Spread { fields, .. } = earlier {
 				fields.retain(|&(_, to)| !gives(to));
 			}
 		}

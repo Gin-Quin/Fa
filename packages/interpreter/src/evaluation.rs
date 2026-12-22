@@ -27,6 +27,7 @@ pub fn evaluate<T: Send>(
 pub struct Evaluated<'a>(&'a Datum<'a>);
 
 impl<'a> Evaluated<'a> {
+	/// Fields supplied by the program, excluding implicit configuration defaults.
 	pub fn fields(self) -> Option<impl Iterator<Item = (&'a str, Self)>> {
 		let Datum::Record(Type::Record(fields), items) = self.0 else {
 			return None;
@@ -34,8 +35,10 @@ impl<'a> Evaluated<'a> {
 		Some(
 			fields
 				.iter()
-				.zip(&items.value)
-				.map(|(field, item)| (field.name.as_str(), Self(item))),
+				.zip(items.value.iter())
+				.enumerate()
+				.filter(|(index, _)| !items.value.is_default(*index))
+				.map(|(_, (field, item))| (field.name.as_str(), Self(item))),
 		)
 	}
 

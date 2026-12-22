@@ -180,7 +180,7 @@ impl Checker<'_> {
 							}
 							_ => Value::new(ExpressionKind::None, Type::None, span),
 						};
-						ObjectPart::Value(index, value.expression)
+						ObjectPart::ConfigurationDefault(index, value.expression)
 					})
 					.collect();
 				Value::new(ExpressionKind::Object(parts), ty, span)

@@ -702,11 +702,28 @@ impl<'text> Parser<'text> {
 	}
 
 	fn arguments(&mut self) -> Parsed<Vec<Operand>> {
+		self.list(Self::operand)
+	}
+
+	fn record_field(&mut self) -> Parsed<(Operand, FieldOrigin)> {
+		let origin = match (self.current().text, self.second()) {
+			("default", "(") => FieldOrigin::Default,
+			("spread", "(") => FieldOrigin::Spread,
+			_ => return Ok((self.operand()?, FieldOrigin::Written)),
+		};
+		self.take();
+		self.require("(")?;
+		let operand = self.operand()?;
+		self.require(")")?;
+		Ok((operand, origin))
+	}
+
+	fn list<T>(&mut self, read: fn(&mut Self) -> Parsed<T>) -> Parsed<Vec<T>> {
 		self.require("(")?;
 		let mut arguments = Vec::new();
 		if !self.consume(")") {
 			loop {
-				arguments.push(self.operand()?);
+				arguments.push(read(self)?);
 				if !self.consume(",") {
 					break;
 				}
@@ -815,9 +832,9 @@ impl<'text> Parser<'text> {
 			self.reject_stop("an array")?;
 			Ok(Value::Array(items))
 		} else if name == "record" {
-			let fields = self.arguments()?;
+			let fields = self.list(Self::record_field)?;
 			self.reject_stop("a record")?;
-			Ok(Value::Record(fields))
+			Ok(Value::Record(fields.into_iter().collect()))
 		} else if let Some(operation) = StringOperation::named(name) {
 			let operands = self.arguments()?;
 			self.reject_stop("a string operation")?;

@@ -1599,16 +1599,24 @@ pub enum ExpressionKind {
 pub enum ObjectPart {
 	/// A value, with the position of its field in the type.
 	Value(usize, Expression),
+	/// A configuration setting filled in by its type.
+	ConfigurationDefault(usize, Expression),
 	/// `...source`: the source, evaluated once, and the fields read from it, each with its path
 	/// in the source and the position of its field in the literal.
-	Spread(Expression, Vec<(FieldPath, usize)>),
+	Spread {
+		source: Expression,
+		fields: Vec<(FieldPath, usize)>,
+		preserve_defaults: bool,
+	},
 }
 
 impl ObjectPart {
 	/// The expression that the part evaluates: the value, or the source.
 	pub fn evaluated(&self) -> &Expression {
 		match self {
-			ObjectPart::Value(_, value) | ObjectPart::Spread(value, _) => value,
+			ObjectPart::Value(_, value)
+			| ObjectPart::ConfigurationDefault(_, value)
+			| ObjectPart::Spread { source: value, .. } => value,
 		}
 	}
 }

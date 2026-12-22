@@ -10,9 +10,9 @@ use fa_checker::checked::{
 };
 use fa_checker::{SourceMap, SourceSpan};
 use fa_ir::{
-	BinaryOperator, Block, Call, Callee, Constant, Field, FloatFunction, Function, FunctionId,
-	Label, Local, LocalId, Location, Operand, Overflow, PathStep, Place, Program, Range, Statement,
-	UnaryOperator, Value,
+	BinaryOperator, Block, Call, Callee, Constant, Field, FieldOrigin, FloatFunction, Function,
+	FunctionId, Label, Local, LocalId, Location, Operand, Overflow, PathStep, Place, Program,
+	Range, Statement, UnaryOperator, Value,
 };
 
 mod order;
@@ -1297,17 +1297,30 @@ impl Builder<'_> {
 		let mut remaining = parts;
 		while let Some((part, rest)) = remaining.split_first() {
 			let operand = self.before(part.evaluated(), rest.iter().map(ObjectPart::evaluated));
-			match (part, operand) {
-				(ObjectPart::Value(position, _), operand) => operands.push((*position, operand)),
-				(ObjectPart::Spread(_, fields), Operand::Place(source)) => {
-					operands.extend(
-						fields.iter().map(|(path, to)| {
-							(*to, Operand::Place(self.path(source.clone(), path)))
-						}),
-					);
+			match part {
+				ObjectPart::Value(position, _) => {
+					operands.push((*position, (operand, FieldOrigin::Written)))
 				}
-				(ObjectPart::Spread(..), Operand::Constant(_)) => {
-					unreachable!("an object is never a constant")
+				ObjectPart::ConfigurationDefault(position, _) => {
+					operands.push((*position, (operand, FieldOrigin::Default)))
+				}
+				ObjectPart::Spread {
+					fields,
+					preserve_defaults,
+					..
+				} => {
+					let Operand::Place(source) = operand else {
+						unreachable!("an object is never a constant")
+					};
+					let origin = if *preserve_defaults {
+						FieldOrigin::Spread
+					} else {
+						FieldOrigin::Written
+					};
+					operands.extend(fields.iter().map(|(path, to)| {
+						let field = Operand::Place(self.path(source.clone(), path));
+						(*to, (field, origin))
+					}));
 				}
 			}
 			remaining = rest;

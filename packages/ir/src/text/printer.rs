@@ -406,7 +406,22 @@ impl Printer<'_> {
 			}
 			Value::Slice(operands) => format!("slice({})", self.arguments(operands.as_ref())),
 			Value::Array(items) => format!("array({})", self.arguments(items)),
-			Value::Record(fields) => format!("record({})", self.arguments(fields)),
+			Value::Record(fields) => {
+				let items = fields
+					.values
+					.iter()
+					.enumerate()
+					.map(|(index, operand)| {
+						let value = self.operand(operand);
+						match fields.origin(index) {
+							FieldOrigin::Written => value,
+							FieldOrigin::Default => format!("default({value})"),
+							FieldOrigin::Spread => format!("spread({value})"),
+						}
+					})
+					.collect::<Vec<_>>();
+				format!("record({})", items.join(", "))
+			}
 			Value::Call(call) => self.call(call),
 			Value::Unary {
 				operator,

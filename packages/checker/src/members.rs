@@ -537,7 +537,7 @@ impl<'tree> Checker<'tree> {
 				None,
 			) => {
 				self.error(
-					codes::BOUND_METHOD,
+					codes::UNKNOWN_MEMBER,
 					format!("Call `{text}` on the instance or wrap the call in a lambda"),
 					span,
 				);

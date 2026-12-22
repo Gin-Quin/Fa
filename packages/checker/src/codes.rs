@@ -12,9 +12,6 @@ pub const GENERIC_CONSTANT: &str = "GN008";
 pub const GENERIC_BOUND: &str = "GN010";
 pub const GENERIC_MISSING: &str = "GN015";
 
-/// Built-in methods used as values require a type qualifier.
-pub const BOUND_METHOD: &str = "FN044";
-
 /// A receiver belongs at the start of a method signature.
 pub const MISPLACED_SELF: &str = "FN040";
 /// A receiver always has its enclosing type.

@@ -33,5 +33,5 @@ let growing: GrowingArray<Byte> = [1]
 let grownBytes = Bytes.from(growing) -- error: E-TYPE-1
 let copied = Array.from(data) -- error: E-TYPE-1
 let total = data.sum() -- error: E-OBJ-5
-let get = data.get -- error: FN044
-let copyArray = data.toArray -- error: FN044
+let get = data.get -- error: E-OBJ-5
+let copyArray = data.toArray -- error: E-OBJ-5

@@ -11,6 +11,7 @@ use crate::codes;
 use crate::scopes::Body;
 use crate::values::Value;
 
+#[derive(Clone, Copy)]
 pub struct IntegerMethod<'name> {
 	name: &'name str,
 	operator: ArithmeticOperator,
@@ -18,6 +19,10 @@ pub struct IntegerMethod<'name> {
 }
 
 impl<'name> IntegerMethod<'name> {
+	pub fn is_power(self) -> bool {
+		self.operator == ArithmeticOperator::Power
+	}
+
 	pub fn named(name: &'name str) -> Option<Self> {
 		let (suffix, overflow) = [
 			("wrapping", Overflow::Wrap),
@@ -50,13 +55,9 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		let IntegerMethod {
-			name,
-			operator,
-			overflow,
-		} = method;
+		let power = method.is_power();
+		let name = method.name;
 		let value_type = receiver.value_type();
-		let power = operator == ArithmeticOperator::Power;
 		let parameter = if power { "exponent" } else { "other" };
 		let parameters = [(parameter, value_type)];
 		let argument = self.single_argument(name, span, arguments, parameter)?;
@@ -66,11 +67,27 @@ impl<'tree> Checker<'tree> {
 			if power { &[] } else { &parameters },
 			None,
 		);
-		let mut other = values?.pop()?;
+		self.integer_operation(body, receiver, method, values?.pop()?, span)
+	}
+
+	pub(crate) fn integer_operation(
+		&mut self,
+		body: &mut Body<'tree>,
+		receiver: Value,
+		method: IntegerMethod<'_>,
+		mut other: Value,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let IntegerMethod {
+			name,
+			operator,
+			overflow,
+		} = method;
+		let value_type = receiver.value_type();
 		if !other.effects.completes {
 			return Some(other.after(receiver).at(span));
 		}
-		if power {
+		if method.is_power() {
 			if !matches!(other.value_type(), Type::Integer(_)) {
 				let given = self.describe(other.value_type());
 				self.error(

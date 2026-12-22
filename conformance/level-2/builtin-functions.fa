@@ -40,3 +40,13 @@ let bound = Integer.clamp
 let limit = Float.clamp
 console.log(bound(7, 0, 4), limit(-3.5, 1.5, 3.0))
 -- prints: 4 1.5
+let add = Int8.checkedAdd
+let wrap = UInt8.wrappingAdd
+let power = Int8.saturatingPow
+console.log(add(127, 1) catch _ => -1, wrap(250, 8), power(4, 4) catch _ => -1)
+-- prints: -1 2 127
+let flip = UInt8.bitNot
+let mask = UInt8.bitAnd
+let shift = UInt8.shiftLeft
+console.log(flip(240), mask(255, 7), shift(2, 1) catch _ => 0, shift(1, 8) catch _ => 0)
+-- prints: 15 7 4 0

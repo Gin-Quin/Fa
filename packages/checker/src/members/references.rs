@@ -6,14 +6,17 @@ use fa_parser::SourceSpan;
 use super::{BuiltinMember, member_of};
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	ComparisonOperator, ExpressionKind, FloatFunction, FunctionType, StringOperation, StringSearch,
-	TemplatePart, Type,
+	BitOperator, ComparisonOperator, ExpressionKind, FloatFunction, FunctionType, StringOperation,
+	StringSearch, TemplatePart, Type,
 };
 use crate::contracts::Contract;
+use crate::integer_methods::IntegerMethod;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::values::Value;
 
-pub(super) enum Method {
+pub(super) enum Method<'name> {
+	Arithmetic(IntegerMethod<'name>),
+	Bits(BitOperator),
 	Parse,
 	Round(FloatFunction),
 	Float(FloatFunction),
@@ -27,8 +30,8 @@ pub(super) enum Method {
 	ToString,
 }
 
-impl Method {
-	pub(super) fn named(ty: Type, name: &str) -> Option<Self> {
+impl<'name> Method<'name> {
+	pub(super) fn named(ty: Type, name: &'name str) -> Option<Self> {
 		if let Some(member) = member_of(ty, true, name) {
 			return match member {
 				BuiltinMember::Parse => Some(Self::Parse),
@@ -49,6 +52,9 @@ impl Method {
 				.map(Self::Transform)
 				.or_else(|| StringSearch::named(name).map(Self::Search)),
 			(ty, "clamp") if ty.is_float() || matches!(ty, Type::Integer(_)) => Some(Self::Clamp),
+			(Type::Integer(_), _) => IntegerMethod::named(name)
+				.map(Self::Arithmetic)
+				.or_else(|| BitOperator::named(name).map(Self::Bits)),
 			_ => None,
 		}
 	}
@@ -62,7 +68,7 @@ impl Checker<'_> {
 	pub(super) fn method_reference(
 		&mut self,
 		target: Type,
-		method: Method,
+		method: Method<'_>,
 		name: &str,
 		span: SourceSpan,
 	) -> Option<Value> {
@@ -80,6 +86,14 @@ impl Checker<'_> {
 						.map(|(_, ty)| ty),
 				);
 			}
+			Method::Arithmetic(method) if method.is_power() => {
+				parameters.push(Type::Integer(self.integer()))
+			}
+			Method::Bits(BitOperator::Not) => {}
+			Method::Bits(BitOperator::ShiftLeft | BitOperator::ShiftRight) => {
+				parameters.push(Type::Integer(self.integer()))
+			}
+			Method::Arithmetic(_) | Method::Bits(_) => parameters.push(target),
 			Method::Search(_) => parameters.push(Type::String),
 			Method::Item => parameters.push(Type::Integer(self.integer())),
 			Method::Clamp => parameters.extend([target, target]),
@@ -94,49 +108,54 @@ impl Checker<'_> {
 			inputs.push(self.local_value(&mut body, slot, span)?);
 		}
 		let input = inputs.remove(0);
-		let output = match method {
-			Method::Parse => self.propagating(&mut body, span, |checker, body| {
-				checker.parse_input(body, target, input, span)
-			})?,
-			Method::Round(operation) => {
-				let Type::Integer(bounds) = target else {
-					return None;
-				};
-				let label = format!("{}.{}", self.type_name(target), name);
-				self.propagating(&mut body, span, |checker, body| {
-					checker.rounded_integer(body, bounds, operation, input, &label, span)
-				})?
-			}
-			Method::Float(operation) => input.float_method(operation, span),
-			Method::Absolute => self.integer_absolute(&mut body, input, span)?,
-			Method::Transform(operation) => {
-				self.string_transformation(input, operation, inputs, span)
-			}
-			Method::Search(operation) => {
-				self.search_string(input, inputs.pop()?, operation, span)?
-			}
-			Method::Item if name == "get" => {
-				self.string_item(&mut body, input, inputs.pop()?, None, span)?
-			}
-			Method::Item => self.propagating(&mut body, span, |checker, body| {
-				checker.string_item(body, input, inputs.pop()?, Some(name), span)
-			})?,
-			Method::Clamp => {
-				let upper = inputs.pop()?;
-				self.clamped(&mut body, input, inputs.pop()?, upper, span)?
-			}
-			Method::Encode => self.encode_utf8(input, span),
-			Method::IsEmpty => {
-				let length = self.length(input, span);
-				let zero = Value::integer(0.into(), Type::Integer(self.integer()), span);
-				self.compared(vec![length, zero], &[ComparisonOperator::Equal], span)?
-			}
-			Method::ToString => Value::new(
-				ExpressionKind::Template(vec![TemplatePart::Expression(input.expression)]),
-				Type::String,
-				span,
-			),
-		};
+		let output = self.wrapper_operation(&mut body, |checker, body| {
+			Some(match method {
+				Method::Parse => checker.parse_input(body, target, input, span)?,
+				Method::Arithmetic(method) => {
+					checker.integer_operation(body, input, method, inputs.pop()?, span)?
+				}
+				Method::Bits(operator) => {
+					checker.bit_operation(body, input, operator, name, inputs.pop(), span)?
+				}
+				Method::Round(operation) => {
+					let Type::Integer(bounds) = target else {
+						return None;
+					};
+					let label = format!("{}.{}", checker.type_name(target), name);
+					checker.rounded_integer(body, bounds, operation, input, &label, span)?
+				}
+				Method::Float(operation) => input.float_method(operation, span),
+				Method::Absolute => checker.integer_absolute(body, input, span)?,
+				Method::Transform(operation) => {
+					checker.string_transformation(input, operation, inputs, span)
+				}
+				Method::Search(operation) => {
+					checker.search_string(input, inputs.pop()?, operation, span)?
+				}
+				Method::Item => checker.string_item(
+					body,
+					input,
+					inputs.pop()?,
+					(name != "get").then_some(name),
+					span,
+				)?,
+				Method::Clamp => {
+					let upper = inputs.pop()?;
+					checker.clamped(body, input, inputs.pop()?, upper, span)?
+				}
+				Method::Encode => checker.encode_utf8(input, span),
+				Method::IsEmpty => {
+					let length = checker.length(input, span);
+					let zero = Value::integer(0.into(), Type::Integer(checker.integer()), span);
+					checker.compared(vec![length, zero], &[ComparisonOperator::Equal], span)?
+				}
+				Method::ToString => Value::new(
+					ExpressionKind::Template(vec![TemplatePart::Expression(input.expression)]),
+					Type::String,
+					span,
+				),
+			})
+		})?;
 		let result = output.value_type();
 		let errors = body.errors;
 		let checked = checked_body(body, output.into_block().block)?;

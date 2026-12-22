@@ -67,8 +67,25 @@ impl<'tree> Checker<'tree> {
 			None
 		};
 		let (values, _) = self.arguments(body, argument.as_slice(), parameter.as_slice(), None);
+		self.bit_operation(body, receiver, operator, name, values?.pop(), span)
+	}
+
+	pub(crate) fn bit_operation(
+		&mut self,
+		body: &mut Body<'tree>,
+		receiver: Value,
+		operator: BitOperator,
+		name: &str,
+		argument: Option<Value>,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let Type::Integer(integer) = receiver.value_type() else {
+			return None;
+		};
+		let base = integer.base;
+		let result = Type::Integer(base.whole(self.target));
 		let mut effects = receiver.effects;
-		let argument = if let Some(mut value) = values?.pop() {
+		let argument = if let Some(mut value) = argument {
 			if !value.effects.completes {
 				return Some(value.after(receiver));
 			}

@@ -178,6 +178,18 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
+	/// A generated built-in wrapper forwards every failure of its operation.
+	/// There is no written try to diagnose when the operation cannot fail.
+	pub fn wrapper_operation(
+		&mut self,
+		body: &mut Body<'tree>,
+		operation: impl FnOnce(&mut Self, &mut Body<'tree>) -> Option<Value>,
+	) -> Option<Value> {
+		let (result, errors, _) = self.covered(body, Cover::Try(Type::Never), operation)?;
+		body.errors = errors;
+		Some(result)
+	}
+
 	/// The errors that a `try` covers leave the body.
 	pub fn propagating<T>(
 		&mut self,

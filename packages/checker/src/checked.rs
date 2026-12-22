@@ -652,13 +652,16 @@ impl Types {
 				if expected.storage != given.storage {
 					return false;
 				}
-				let (expected, given) = (self.item_type(expected), self.item_type(given));
-				if let (Type::Integer(left), Type::Integer(right)) = (expected, given)
-					&& left.base.is_wide() != right.base.is_wide()
-				{
-					return false;
+				self.accepts_item(self.item_type(expected), self.item_type(given))
+			}
+			(Type::Table(expected), Type::Table(given)) if expected.kind == given.kind => {
+				// Changing a key would change lookup and could collapse distinct entries.
+				match (self.map_pair(expected), self.map_pair(given)) {
+					(Some((key, value)), Some((other_key, other_value))) => {
+						key == other_key && self.accepts_item(value, other_value)
+					}
+					_ => false,
 				}
-				self.accepts(expected, given)
 			}
 			(Type::Object(expected), Type::Object(given)) => {
 				let tuple = self.is_tuple(expected);
@@ -679,6 +682,15 @@ impl Types {
 			}
 			_ => false,
 		}
+	}
+
+	fn accepts_item(&self, expected: Type, given: Type) -> bool {
+		if let (Type::Integer(left), Type::Integer(right)) = (expected, given)
+			&& left.base.is_wide() != right.base.is_wide()
+		{
+			return false;
+		}
+		self.accepts(expected, given)
 	}
 
 	pub(crate) fn add_named_union(

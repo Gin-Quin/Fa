@@ -367,9 +367,15 @@ impl<'tree> Checker<'tree> {
 		}
 		let mut sides = target.inputs(&mut body, 1)?;
 		target.contract.assume(&mut body, &sides);
-		let args = (1..=target.parameters.len())
-			.map(|i| self.local_value(&mut body, LocalId(i as u32), span))
-			.collect::<Option<_>>()?;
+		let mut args = Vec::new();
+		for i in 0..target.parameters.len() {
+			let local = self.local_value(&mut body, LocalId(i as u32 + 1), span)?;
+			args.push(if source.prints_arguments {
+				local
+			} else {
+				self.record_store(&mut body, local, source.parameters[i])?
+			});
+		}
 		let function = self.local_value(&mut body, LocalId(0), span)?;
 		let result = self.invoke(&mut body, &source, function, args, Effects::NONE, span)?;
 		if Interval::of_type(target.result).is_some() && result.effects.completes {
@@ -396,7 +402,9 @@ impl<'tree> Checker<'tree> {
 				result: None,
 			}
 		} else {
-			result.into_block().block
+			self.record_store(&mut body, result, target.result)?
+				.into_block()
+				.block
 		};
 		body.errors = target.errors;
 		let adapter = self.generated_function(

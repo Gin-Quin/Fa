@@ -1,18 +1,16 @@
 //! A record in a union of several objects carries its alternative. A store can
-//! introduce or remove that tag, even below an optional, a field or an array.
+//! introduce or remove that tag, even inside another record or collection.
 //! Perform these conversions explicitly while literal field types are available.
 
-use crate::array_methods::Change;
 use crate::check::Checker;
-use crate::checked::{
-	ArrayId, Block, Expression, ExpressionKind, Field, ObjectId, ObjectPart, Type, Types,
-};
+use crate::checked::{Block, Expression, ExpressionKind, Field, ObjectId, ObjectPart, Type, Types};
 use crate::scopes::Body;
 use crate::values::Value;
 
 impl Types {
-	/// The common case is a plain structural store. Only a change of object
-	/// alternative requires rebuilding the containing value.
+	/// A change of object alternative requires rebuilding the containing value.
+	/// A map also needs an explicit copy when its value type changes. The IR
+	/// only accepts maps with exactly matching key and value types.
 	pub(crate) fn changes_records(&self, source: Type, target: Type) -> bool {
 		if source == target {
 			return false;
@@ -39,6 +37,7 @@ impl Types {
 				(Type::Array(from), Type::Array(to)) => {
 					self.changes_records(self.item_type(from), self.item_type(to))
 				}
+				(Type::Table(from), Type::Table(to)) => from != to && self.accepts(dest, item),
 				_ => false,
 			}
 		})
@@ -134,11 +133,14 @@ impl<'tree> Checker<'tree> {
 				};
 				Some(checker.object_alternative(value, target))
 			}
-			Type::Array(_) => {
-				let Type::Array(to) = checker.types.alternative_for(target, source)? else {
-					return None;
-				};
-				checker.project_items(body, value, to)
+			Type::Array(_) | Type::Table(_) => {
+				let to = checker.types.alternative_for(target, source)?;
+				// The collection kind and map keys stay the same, preserving length.
+				let length = value.side();
+				let mut copy = checker.collect_items(body, value, to)?;
+				copy.interval = Some(length.interval);
+				copy.origin = length.origin;
+				Some(copy)
 			}
 			_ => Some(value),
 		})
@@ -167,28 +169,5 @@ impl<'tree> Checker<'tree> {
 				span,
 			))
 		})
-	}
-
-	/// A converted copy has exactly the source length. Each iteration reads
-	/// an initialized item and appends its converted value to a fresh array.
-	fn project_items(
-		&mut self,
-		body: &mut Body<'tree>,
-		value: Value,
-		to: ArrayId,
-	) -> Option<Value> {
-		let span = value.span();
-		let length = value.side();
-		let target = Type::Array(to);
-		let empty = Value::new(ExpressionKind::Array(Vec::new()), target, span);
-		let mut copy =
-			self.fold_collection(body, value, empty, |checker, body, _, result, item, _| {
-				let converted = checker.record_store(body, item, checker.types.item_type(to))?;
-				let push = Change::Push.call(vec![result, converted], Type::Void, span);
-				Some(push.into_block().block)
-			})?;
-		copy.interval = Some(length.interval);
-		copy.origin = length.origin;
-		Some(copy)
 	}
 }

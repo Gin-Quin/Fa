@@ -1,0 +1,36 @@
+type Human = { name: String }
+type Hero = { power: String, ...Human }
+function team = (): Map<Integer, Hero> => {
+	console.log("team")
+	[(2, { name = "Ada", power = "fly" }), (1, { name = "Bob", power = "run" })]
+}
+function show = (people: Map<Integer, Human>) => {
+	for (key, person) in people { console.log(key, person) }
+}
+let heroes = team() -- prints: team
+show(heroes)
+-- prints: 2 { name = "Ada" }
+-- prints: 1 { name = "Bob" }
+mutable people: Map<Integer, Human> = heroes
+console.log(heroes == people) -- prints: true
+people[2] = { name = "Sam" }
+console.log(people.get(2)?.name, heroes.get(2)?.power) -- prints: Sam fly
+let groups: Array<Map<Integer, Hero>> = [heroes]
+let narrowed: Array<Map<Integer, Human>> = groups
+console.log(narrowed[0].get(1)?.name) -- prints: Bob
+type Robot = { id: Integer }
+let mixed: Map<Integer, Hero | Robot> = team() -- prints: team
+console.log(mixed.get(2) is Hero) -- prints: true
+let growing: GrowingMap<Integer, Hero> = [(1, { name = "Ada", power = "fly" })]
+let names: GrowingMap<Integer, Human> = growing
+console.log(names.get(1)?.name) -- prints: Ada
+type Roster = Map<Integer, Human>
+type Team = Map<Integer, Hero>
+let logTeam: (players: Team) => Void = show
+logTeam(heroes)
+-- prints: 2 { name = "Ada" }
+-- prints: 1 { name = "Bob" }
+let roster: () => Roster = team
+console.log(roster().get(2))
+-- prints: team
+-- prints: { name = "Ada" }

@@ -1,6 +1,10 @@
 # Loops
 
-Fa has three loops: `for`, `while` and `loop`. `for` and `while` are statements; `loop` can also be an [expression](#loop-as-an-expression).
+Use `for` to visit elements, `while` to repeat while a condition holds, and `loop` to repeat until an explicit exit. Both `for` and `while` are statements. `loop` can also be an [expression](#loop-as-an-expression).
+
+:::note
+Level 2 supports collection loops, object and tuple patterns, writes through loop variables and eager callback methods. Explicit references, lazy iterators, compile-time loops and parallel loops are planned for later work.
+:::
 
 ## `for`
 
@@ -8,7 +12,7 @@ Fa has three loops: `for`, `while` and `loop`. `for` and `while` are statements;
 for [<pattern> in] <iterable> { <code> }
 ```
 
-The iterable must be a range with a start, a collection, a string, or an [iterator](#element-by-element-with-values). It is evaluated once, before the first iteration.
+The loop evaluates its source once, before the first iteration. It can visit a range with a start, a collection or a string. The planned [iterator](#element-by-element-with-values) interface will also be iterable.
 
 The pattern is a name, a name and an index (`item, index`), or a [destructuring](/operations/destructuring) pattern (`{ name, age }`, `(key, value)`). It is omitted when the elements are not used.
 
@@ -28,110 +32,99 @@ for fruit in fruits {
 }
 ```
 
-[Ranges](/values/ranges) follow the usual rule: `0..10` runs ten times, with `count` going from 0 to 9. Use `0..=10` for eleven. The loop variable of a range is an immutable copy, known to be in the range: `count` is an `Integer<min = 0, max = 9>`. A range without an end, like `0..`, runs until a `break` or a `return` (the program [stops](/values/errors#stops) if the variable would go past the maximum `Integer`); a range without a start, like `..10`, can't be iterated. An inclusive end at the maximum, like `0..=Int8.maxValue` over an `Int8`, ends normally.
+The [range](/values/ranges) `0..10` runs ten times with `count` going from 0 to 9. Use `0..=10` for eleven. A range variable is an immutable copy. The compiler knows its bounds, so `count` fits `Integer<min = 0, max = 9>`.
+
+An open-ended range like `0..` runs until an exit such as `break` or `return`. The program [stops](/values/errors#stops) if the counter would exceed the largest `Integer`. An inclusive range ending at the maximum, such as `0..=Int8.maxValue` over `Int8`, ends normally. A range without a start such as `..10` cannot be iterated.
 
 ### Patterns
 
-A second name receives the index:
+A second name receives the index. The index is an immutable `Integer`, and the compiler knows it is in bounds. See [numbers](/values/numbers).
 
 ```fa
+let fruits = ["apple", "banana", "cherry"]
 for fruit, index in fruits {
-	console.log("{index}: {fruit}")
+	console.log(index, fruit, fruits[index])
 }
 ```
 
-Only the collections with positions have an index: `Array`, `GrowingArray`, `OrderedColumnar` and `String`. The index is an immutable `Integer`, and the compiler knows that it is in bounds: `fruits[index]` can't fail inside the loop (see [numbers](/values/numbers)).
-
-Iterating a collection of tuples, a [map](/collections/maps) for instance, destructures them:
+Arrays, growing arrays, inline arrays, bytes and strings have positions. So will ordered columnars. A string loop visits one [code point](/values/strings#iterating-over-a-string) at a time. Its index is the offset of the first UTF-16 code unit of that point.
 
 ```fa
+for point, index in "a🌱b" {
+	console.log(index, point)
+}
+-- The indices are 0, 1 and 3.
+```
+
+Ranges, maps and sets have no separate index. Each [map](/collections/maps) entry is a tuple. Parentheses bind its key and value.
+
+```fa
+let usersById: Map<Integer, String> = [(1, "Ana"), (2, "Bao")]
 for (id, name) in usersById {
 	console.log("{id} -> {name}")
 }
 ```
 
-Iterating objects can destructure their fields, which is what makes [columnars](/collections/columnars) fast:
+An object pattern can select and rename fields. It can also be combined with an index.
 
 ```fa
-for { name, age } in people {
-	console.log("{name} is {age}")
+let people = [{ name = "Ana", age = 28 }]
+for { name as user, age }, index in people {
+	console.log(index, user, age)
 }
 ```
 
-A `for` pattern can destructure a tuple, but cannot destructure an array (`E-LOOP-2`).
+An array pattern in the loop header gives `E-LOOP-2`. Check the item's length and destructure it inside the body. For planned [columnars](/collections/columnars), selecting fields in the header lets a loop read only the required columns.
 
 ### Loop variables are references
 
-The values extracted by a `for` loop are **references** to the elements of the collection: elements are never copied.
+A collection loop binds each element in place. If the collection is immutable, its elements are read-only. Over a mutable place, writing through a loop variable changes the collection. This works at level 2 without an explicit `use` declaration.
 
-- If the collection is immutable, the references are immutable.
-- If the collection is a mutable place (a `mutable` value, a parameter declared with `mutates`, a `mutable use` alias), the references are mutable: writing through one writes into the collection.
-
-| Iterating | The loop variables are |
+| Source | Loop bindings |
 | --- | --- |
-| an `Array`, a `GrowingArray`, a `Pool`, a `Columnar` | references to the elements, mutable if the collection is |
-| a `Map`, a `GrowingMap`, with `(key, value)` | a read-only reference to the key, and a reference to the value, mutable if the map is |
-| a `Set`, a `GrowingSet` | read-only references: changing an element would change its place in the set |
-| a destructured element, like `{ name, age }` | references to the fields, mutable if the collection is |
-| a range, a `String` (even a `mutable` one) | immutable copies (an `Integer`; a `String` holding one [code point](/values/strings#iterating-over-a-string)) |
-| an iterator | the values the iterator gives |
+| `Array`, `GrowingArray`, `InlineArray`, `Bytes` | Elements, writable when the collection is mutable |
+| `Map`, `GrowingMap` | A read-only key and a value writable when the map is mutable |
+| `Set`, `GrowingSet` | Read-only items, because changing one could change its identity |
+| A destructured element | The corresponding fields or tuple parts with the same write permissions |
+| Range | An immutable integer |
+| `String` | An immutable string containing one code point |
+| Planned `Pool` and `Columnar` | Elements, writable when the collection is mutable |
+| Planned iterator | The values the iterator yields |
 
-Writing through a loop variable is a mutation of the collection: in a function, iterating a parameter and writing to its elements needs the effect `mutates players` (or a precise path like `mutates players[..].score`, see [mutating parameters](/functions/defining-functions#mutating-parameters)).
+A loop binding continues to name the current place even when the body updates the item by index. A `...rest` binding holds a separate value.
 
 ```fa
-mutable players: Array<Player> = [
-	{ name = "John", score = 10 }
-	{ name = "Jane", score = 12 }
-]
-
-for player in players {
-	player.score += 1 -- modifies the element in place
+mutable players = [{ name = "Ana", score = 10 }]
+for { score }, index in players {
+	score += 1
+	players[index].score += 1
+	console.log(score) -- 12
 }
 
 mutable scores = [1, 2, 3]
-
 for score in scores {
 	score += 1
 }
-
 console.log(scores) -- [2, 3, 4]
 ```
 
-However, the structure of a collection cannot be modified while iterating over it: mutating the whole collection or its length or size, adding or removing elements, inside a loop over the same collection is a compile error, since it would invalidate the references of the loop or change what it visits.
-
-The rule applies to every effect of the body: the direct operations, the operations through another alias of the collection, and the effects of the functions it calls, including the effects implied by [relations](/advanced/relations) (deleting an element also writes the relation fields that point at it). A change of a value a [`derived` value](/advanced/reactivity#derived-values) reads is a change of that `derived` value: during a loop over it, it is refused like any other change of the collection (copy the `derived` value with `let` to walk the value it has when the loop starts). Writing to an element, through the loop variable or by its index, is allowed: the element stays in place. See [iteration](/advanced/reference-checking#iteration) for the exact rule.
+Replacing the collection, changing its size or order, or adding or deleting items during iteration is a compile error. For example, a loop over `scores` cannot call `scores.push(0)` or `scores.delete(index)`. Updating an item through the loop binding or by index keeps it in place. Use `deleteWhere` to remove matching items.
 
 ```fa
-for player, index in players {
-	if player.score == 0 {
-		players.delete(index) -- error: cannot remove elements from `players` while iterating over it
-	}
-}
-
-for score in scores {
-	scores.push(0) -- error: cannot add elements to `scores` while iterating over it
-}
-
-function register = (name: String) mutates people.size => {
-	people.add({ name = name })
-}
-
-for person in people {
-	register("{person.name}'s friend") -- error: `register` mutates `people.size` while the loop iterates over `people`
-}
-```
-
-To remove elements, use a dedicated method instead of a loop:
-
-```fa
+mutable players = [{ name = "Ana", score = 0 }, { name = "Bo", score = 4 }]
 players.deleteWhere((player) => player.score == 0)
+console.log(players.length) -- 1
 ```
+
+Under the level 3 reference rules, a mutable place also includes a parameter declared with `mutates` or an alias of a mutable place. Writing through a loop binding into a parameter requires an effect such as `mutates players` or `mutates players[..].score`. See [mutating parameters](/functions/defining-functions#mutating-parameters).
+
+The [iteration rule](/advanced/reference-checking#iteration) covers all effects of the body, including calls and writes through aliases. For instance, a loop over `people` cannot call a function declaring `mutates people.size`. The rule also covers effects implied by [relations](/advanced/relations), since deletion writes the fields that point to the deleted item. During iteration over a [derived value](/advanced/reactivity#derived-values), changing one of its dependencies counts as changing the collection. Bind its current value with `let` before the loop to walk a snapshot.
 
 ### Compile-time `for`
 
-`@for` unrolls a loop at compile time. Its iterable must be a compile-time value, declared with `static` (see [metaprogramming](/advanced/metaprogramming)).
+The planned level 7 `@for` unrolls a loop at compile time. Its iterable must be a compile-time value, declared with `static` (see [metaprogramming](/advanced/metaprogramming)).
 
-```fa
+```fa planned
 static fruits = ["apple", "banana", "cherry"]
 
 @for fruit in fruits {
@@ -139,7 +132,7 @@ static fruits = ["apple", "banana", "cherry"]
 }
 ```
 
-produces exactly the same program as:
+The expanded program contains three calls.
 
 ```fa
 console.log("Fruit: apple")
@@ -148,14 +141,14 @@ console.log("Fruit: cherry")
 ```
 
 :::tip
-`for` is the only loop that can run at compile time.
+The planned compile-time syntax applies only to `for`.
 :::
 
 ### Parallel `for`
 
-`parallel` distributes the iterations across CPU cores. Use `parallel(threads = ...)` to choose the number of threads. What the iterations may share and write is given in [parallel iterations](/advanced/concurrency#1-parallel-iterations).
+The planned level 7 `parallel` loop distributes the iterations across CPU cores. Use `parallel(threads = ...)` to choose the number of threads. What the iterations may share and write is given in [parallel iterations](/advanced/concurrency#1-parallel-iterations).
 
-```fa
+```fa planned
 let numbers = [1, 2, 3, 4]
 mutable results: Array<Integer> = [0, 0, 0, 0]
 
@@ -168,7 +161,7 @@ for parallel(threads = 2) number in numbers {
 }
 ```
 
-A parallel loop may write to its own index of a mutable array: the compiler proves that two iterations never write to the same element. Here, `index` is in bounds of `results` because both arrays have four elements; when the compiler can't prove it, the write is written `try results[index] = ...` (see [errors](/values/errors)).
+A parallel loop may write to its own index of a mutable array when the compiler proves that two iterations never write to the same element. Here, `index` is in bounds of `results` because both arrays have four elements. When the compiler cannot prove the bound, write `try results[index] = ...` (see [errors](/values/errors)).
 
 ## `while`
 
@@ -188,20 +181,16 @@ while remaining > 0 {
 
 ### Looping over an optional value
 
-Use `while let` to run a loop as long as an optional expression is not `none`. The expression is evaluated before each iteration. Its value is copied into a new name (a name only, no destructuring), available in the loop and narrowed to its non-optional type, and the loop stops at the first `none`; as with `let`, a value that can't be copied (a task, a resource) moves into the name. The expression must be optional:
+Use `while let` to repeat while an optional expression has a value. The expression is evaluated before each iteration. A fresh name holds the non-optional value for the duration of the body. The binding requires a single name. As with `let`, ordinary values copy and unique values such as tasks and resources move under the ownership rules.
 
 ```fa
+mutable stack = [1, 2, 3]
 while let value = stack.pop() {
-	console.log("Popped: {value}")
-	console.log("Stack length: {stack.length}")
+	console.log(value, stack.length)
 }
 ```
 
-:::tip
-This is Fa's equivalent of Rust's `while let`.
-:::
-
-Since `T??` is `T?` (see [optionals](/values/optionals)), the loop can't tell an absent value from an element that is `none`: on an `Array<Integer?>`, `while let value = stack.pop()` stops at the first `none` element. Test `stack.length` instead when the elements are optional.
+The first `none` ends the loop. Since `T??` is `T?` (see [optionals](/values/optionals)), popping a stored `none` from `Array<Integer?>` has the same result as popping an empty array. To visit every item of such an array, test `stack.length`.
 
 The condition of a `while` also [narrows](/control-flow/conditionals#narrowing) the values it tests inside the body.
 
@@ -211,11 +200,12 @@ The condition of a `while` also [narrows](/control-flow/conditionals#narrowing) 
 loop { <code> }
 ```
 
-`loop` repeats forever, like `while true`, until a `break`, a `return` or a `throw` leaves it. A `loop` without a `break` never ends normally, like the main loop of a server: its type is `Never`.
+`loop` repeats until a `break`, `return` or `throw` leaves it. A loop without a `break` never ends normally and has type `Never`.
 
 ```fa
+mutable stack = ["second", "first"]
 loop {
-	let line = readLine() -- String?
+	let line = stack.pop()
 	if line is none {
 		break
 	}
@@ -225,30 +215,30 @@ loop {
 
 ### `loop` as an expression
 
-`break` can carry a value, which becomes the value of the loop. The type of a `loop` expression is the union of the types of its `break` values (widened like the branches of an [`if`](/control-flow/conditionals#if-as-an-expression)); a `break` without a value inside a `loop` used as an expression is an error.
+A `break` can supply the result of a `loop`. Its type is the union of the break values, widened like the branches of an [`if`](/control-flow/conditionals#if-as-an-expression). In a loop used as an expression, every `break` must supply a value.
 
 ```fa
+let target = 20
 mutable candidate = 1
-
 let root = loop {
 	if candidate * candidate >= target {
 		break candidate
 	}
 	candidate += 1
 }
+console.log(root) -- 5
 ```
 
-:::tip
-Only `loop` can be used as an expression. `for` and `while` cannot, because they may run zero times and would have no value: `break value` inside them is an error. In a `loop` used as a statement, `break value` is a warning: the value is dropped.
-:::
+A `for` or `while` might run zero times. Both reject `break value`. In a `loop` used as a statement, a break value is discarded and gives a warning.
 
-`break`, `continue`, `return` and `throw` have the type `Never`: they never produce a value, so they can be used wherever a value is expected (`let size = if text is none { break } else { text.length }`).
+`break`, `continue`, `return` and `throw` have type `Never`. They can appear wherever a value is expected, as in `let size = if text is none { break } else { text.length }`.
 
 ## `break` and `continue`
 
-`break` leaves the innermost loop; `continue` skips to its next iteration.
+`break` leaves the innermost loop. `continue` skips to its next iteration.
 
 ```fa
+let numbers = [-1, 2, 101, 3]
 for number in numbers {
 	if number < 0 {
 		continue
@@ -260,12 +250,13 @@ for number in numbers {
 }
 ```
 
-`break` and `continue` act on the innermost loop of the current function, including from a [`do` block](/control-flow/do). They don't cross a function boundary: inside a lambda or a function declared in the loop, they are an error.
-
-Fa has no labeled loops: `break outer` is an error (`E-LOOP-14`), and `break` and `continue` always act on the innermost loop. To leave several nested loops at once, put them in a function and use `return`:
+`break` and `continue` act on the innermost loop of the current function, including from a [`do` block](/control-flow/do). They cannot cross a function boundary, so an inner lambda or function cannot break out of the surrounding loop. Fa has no labeled loops. A label such as `break outer` gives `E-LOOP-14`. To leave several nested loops at once, put them in a function and use `return`.
 
 ```fa
-function findEmptyCell = (rows: Array<Array<Cell?>>): Tuple<Integer, Integer>? => {
+type Cell = String
+function findEmptyCell = (
+	rows: Array<Array<Cell?>>
+): Tuple<Integer, Integer>? => {
 	for row, rowIndex in rows {
 		for cell, columnIndex in row {
 			if cell is none {
@@ -275,65 +266,76 @@ function findEmptyCell = (rows: Array<Array<Cell?>>): Tuple<Integer, Integer>? =
 	}
 	return none
 }
+console.log(findEmptyCell([["one", none]])) -- (0, 1)
 ```
 
 ## Iterating with methods
 
-Collection methods are often clearer than an explicit loop:
+Collection methods can express selection, transformation and accumulation directly. An array callback receives the item and its index. A set supplies its item and a map supplies its key and value. `reduce` passes the accumulator first. A callback can omit trailing arguments. See [callback arguments](/collections/arrays#callback-arguments).
 
 ```fa
+let numbers = [1, 2, 3, 4]
 let evens = numbers.filter((n) => n %% 2 == 0)
 let doubled = numbers.map((n) => n * 2)
 let total = numbers.reduce((sum, n) => sum + n, 0)
+console.log(evens, doubled, total) -- [2, 4] [2, 4, 6, 8] 10
 ```
 
-Each method runs over the whole collection before the next one starts, as with JavaScript arrays. When the callbacks of a chain are [**pure**](/functions/defining-functions#pure-functions) (they modify nothing outside themselves, throw nothing, and do no input or output), the compiler **fuses** the chain into a single pass, so the chain below walks the input once and allocates no intermediate array:
+Each eager method finishes before the next starts. `find`, `some` and `every` stop once their result is known. A thrown error also stops traversal.
 
 ```fa
+let numbers = [1, 2, 3, 4]
 let total = numbers
 	.filter((n) => n %% 2 == 0)
 	.map((n) => n * 2)
 	.reduce((sum, n) => sum + n, 0)
+console.log(total) -- 12
 ```
 
-Fusion is an optimisation, not a change in meaning: it only happens when it can't be seen. A callback with an effect keeps the chain step by step:
+A planned optimization can combine a chain of [pure](/functions/defining-functions#pure-functions) callbacks into one pass without an intermediate array. Such callbacks modify nothing outside themselves, throw nothing and perform no input or output. Fusion must preserve observable behavior. In the example below all three `filter` lines print before the first `map` line.
 
 ```fa
+let numbers = [1, 2, 3]
 let doubled = numbers
 	.filter((n) => {
 		console.log("filter {n}")
 		n %% 2 == 0
 	})
-	.map((n) => n * 2)
--- not fused: every "filter" line is printed before `map` runs, as in JavaScript
+	.map((n) => {
+		console.log("map {n}")
+		n * 2
+	})
+console.log(doubled) -- [4]
 ```
 
 ### Element by element with `values()`
 
-To run a chain element by element, ask for it explicitly with `values()`, as with the iterator helpers of JavaScript. `values()` returns an **iterator** over the collection: each element goes through the whole chain before the next one is read, and nothing is computed until the chain is consumed, by `toArray()`, `reduce`, `find` or a `for` loop.
+At level 2, `values()` on a map or set materializes an array. Map `keys()` does the same for keys. These calls use the eager rules above.
 
-```fa
+The planned iterator interface gives every collection a lazy `values()`. Each element goes through the whole chain before the next one is read. Computation starts when `toArray()`, `reduce`, `find` or a `for` loop consumes the iterator.
+
+```fa planned
+let numbers = [1, 2, 6, 7]
 let firstLarge = numbers
 	.values()
 	.map((n) => n * 1000)
-	.find((n) => n > 5000) -- stops at the first match: the rest of `numbers` is never read
+	.find((n) => n > 5000) -- stops at 6000
 ```
 
-`firstValues(count = 1)` keeps the first `count` elements of an iterator, and stops reading the collection once it has them. As its plural name says, it returns an iterator, never a single element (use `find` for that):
+`firstValues(count = 1)` returns an iterator over at most the first `count` elements. It stops reading once it has enough. Use `find` for a single item.
 
-```fa
+```fa planned
 let firstEvens = numbers
 	.values()
 	.filter((n) => n %% 2 == 0)
 	.firstValues(3)
-	.toArray() -- at most 3 items: the collection is read up to the third even number
+	.toArray() -- stops after the third even number
 ```
 
-The effects of a lazy `filter` or `map` happen when the iterator is read. A callback that clears an array invalidates references to its elements at that point. A reference the callback reads must still be valid then. Check a mutable array’s length inside the callback before indexing it, since the array may change before the callback runs.
+The effects of a lazy `filter` or `map` occur when the iterator is read. A callback that clears an array invalidates element references at that point. References the callback reads must still be valid then. Check a mutable array's length inside the callback before indexing it, since the array may change before the callback runs.
 
-The order of the effects follows the elements:
-
-```fa
+```fa planned
+let numbers = [1, 2, 3]
 let doubled = numbers
 	.values()
 	.filter((n) => {
@@ -345,9 +347,25 @@ let doubled = numbers
 		n * 2
 	})
 	.toArray()
--- prints "filter 1", "filter 2", "map 2", "filter 3"...
+-- prints "filter 1", "filter 2", "map 2", "filter 3"
 ```
 
-Every collection has `values()`. An iterator is used once: the first use that reads a local naming it (a method, a `for` loop, giving it to another local) consumes it, and a second use is refused; call `values()` again, or collect it with `toArray()` to read it twice. An iterator is a reference into its collection: modifying the collection invalidates it, like a reference declared with `use`. While an iterator is used, the collection follows the same rules as during a `for` loop: its structure can't be modified, and its elements can be written in place.
+The first read of a local iterator consumes it, including a method call, a `for` loop or a transfer to another local. A second read is an error. Call `values()` again or collect the results with `toArray()` to use them twice.
 
-An iterator is consumed in the function that makes it, since its callbacks may borrow that function's values: it can't be returned, stored where the function's caller keeps it (a module-level value, a parameter, a local of the code around a local function), nor captured by a closure that escapes (`CL030`). This holds for any value holding one (a task holds what its result holds), and through a generic function: giving an iterator to a parameter its body stores is `CL030` at the call. Collect it first with `toArray()`.
+An iterator refers to its collection. A structural mutation invalidates it like a `use` reference. While it runs, the collection follows the same rules as during a `for` loop. Its structure must stay fixed and writable elements can be updated in place.
+
+An iterator must be consumed inside the function that created it because callbacks may borrow that function's values. Returning it, storing it in a place that outlives the function or capturing it in an escaping closure gives `CL030`. Such places include module bindings, parameters and locals of an enclosing function. This rule also covers values containing iterators, including task results. Passing an iterator to a generic function that stores its parameter gives `CL030` at the call. Collect it first with `toArray()`.
+
+:::implementation
+## Implementation details
+
+### Levels 1 and 2
+
+The [checker](../../packages/checker/src/iteration.rs) evaluates a loop source once. It records the path from a collection to each item binding and prevents structural changes to the collection during iteration. String counters advance by the UTF-16 width of the current code point. [Destructured loops](../../conformance/level-2/destructuring/loops.fa) exercise writes through nested bindings and by index. [Map iteration](../../conformance/level-2/tables/iteration.fa) keeps the key read-only.
+
+[Loop checking](../../packages/checker/src/statements.rs) combines the facts at entry, on later iterations and on each exit. [Lowering](../../packages/lowering/src/ranges.rs) emits the counter test and step for the shared IR. [Callbacks](../../packages/checker/src/callbacks.rs) run eager traversals with early exits for `find`, `some` and `every`. [Error tests](../../conformance/level-2/callback-errors.fa) cover a throwing callback.
+
+### Later work
+
+Ownership analysis must account for mutation through calls and aliases. Lazy iterators require single consumption and delayed callback effects. Parallel loops require independent writes. Compile-time loops and parallel iteration belong to level 7.
+:::

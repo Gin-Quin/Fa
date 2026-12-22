@@ -2,24 +2,21 @@
 
 ## Basic declaration
 
-In Fa, you declare values using a declaration keyword:
+A declaration introduces a name. The keyword determines what the name can designate and whether it can change.
 
-- `let` to declare an immutable value
-- `mutable` to declare a mutable value
-- `use` to give another name to an existing value, without copying it
-- `mutable use` to declare a reference that can later designate another value, with `reuse`
-- `static` to declare a value computed at compile time
-- `function` to declare a function (see [defining functions](/functions/defining-functions))
-- `state` to declare a mutable value that can be observed for changes
-- `derived` to declare a value that is computed from other reactive values
+| Declaration | Meaning | Availability |
+| --- | --- | --- |
+| `let` | Store an immutable value | Available |
+| `mutable` | Store a value you can change | Available |
+| `function` | Declare a [function](/functions/defining-functions) | Available |
+| `use` | Alias a namespace or a member | Level 2 |
+| `use` | Refer to a place inside a value or bind a reference result | Level 3 |
+| `mutable use` | Bind a reference that can be redirected with `reuse` | Level 3 |
+| `state` | Maintain a mutable value whose changes can be observed | Level 6 |
+| `derived` | Compute a value from reactive dependencies | Level 6 |
+| `static` | Compute a value at compile time | Level 7 |
 
-All these statements have the same syntax:
-
-`<declaration> <identifier>[: <type>] = <value>`
-
-The value is mandatory: `let total: Integer` alone is an error. The type annotation is optional if it can be inferred from the value. When it is present, it is a constraint: the value must satisfy the type, and the declared value has the annotated type (see [inferred types](#inferred-types)).
-
-Basic examples:
+The basic declaration form is `<declaration> <identifier>[: <type>] = <value>`. An initializer is required. For example, `let total: Integer` is incomplete. If present, a type annotation constrains the initializer and gives the binding its declared type. See [inferred types](#inferred-types).
 
 ```fa
 -- declaring an immutable integer
@@ -63,87 +60,78 @@ let otherNumber: Optional<Integer> = 24
 
 ## Inferred types
 
-The compiler knows two things about a value: its **type**, and **facts** about its current content.
-
-The type of a value declared without annotation is the **widened** type of its initializer: a literal gives its base type, never a literal type.
+The compiler tracks both the **type** of a value and **facts** about its current contents. Without an annotation the initializer supplies a widened type. A literal gives its base type.
 
 ```fa
-let answer = 42          -- an Integer
-let status = "ready"     -- a String
-let numbers = [1, 2]     -- an Array<Integer>
-let ratio = if fast { 1.5 } else { 2.0 } -- a Float
+let answer = 42 -- Integer
+let status = "ready" -- String
+let numbers = [1, 2] -- Array<Integer>
+function ratio = (fast: Boolean) => if fast { 1.5 } else { 2.0 }
+let another: Type<answer> = 100
+console.log(another, ratio(false)) -- 100 2
 ```
 
-A value that gives no type, like `none` or an empty `[]`, needs an annotation: `mutable best = none` is an error, write `mutable best: Player? = none`.
+An initializer like `none` or an empty `[]` needs a type. For example, write `mutable best: Player? = none`. The compiler rejects `mutable best = none`.
 
-This is the type that `Type<answer>` returns and that generic inference uses. An annotated value has the annotated type: `let small: Int8 = 42` is an `Int8`. A [`static`](#compile-time-values) value is the exception: it keeps its literal type.
+`Type<answer>` and generic inference use the binding's type. An annotation such as `let small: Int8 = 42` gives `small` type `Int8`. A planned [`static`](#compile-time-values) declaration keeps the literal type.
 
-On top of the type, the compiler keeps **flow facts** about each place: its exact literal value, its integer range, the union member it was narrowed to, the length of a collection. Facts make more programs valid, without changing the type:
+**Flow facts** include a known literal, an integer range, the current member of a union or the length of a collection. They can prove an assignment or read safe without changing the declared type.
 
 ```fa
 let five = 5 -- an Integer, known to be 5
 
-let score: Integer<min = 0, max = 10> = five -- valid: `five` is known to be 5
+let score: Integer<min = 0, max = 10> = five -- five is known to be 5
 let items = [10, 20, 30]
-let last = items[2] -- no error possible: `items` is known to have 3 items
+let last = items[2] -- the array has three elements
 ```
 
-Facts are used to check assignments, exhaustiveness, indices, divisors and [reference invalidation](/advanced/owned-references). They last while the observations they depend on stay unchanged. An assignment supplies the facts of the new value. A [contract](/functions/contracts) can supply new facts after a successful call. See [range analysis](/values/numbers#range-analysis) and [narrowing](/control-flow/conditionals#narrowing).
+Facts help check assignments, exhaustiveness, indices and divisors. Level 3 also uses them for [reference invalidation](/advanced/owned-references). They last while the observations they depend on stay unchanged. An assignment supplies the facts of the new value. A [contract](/functions/contracts) can supply new facts after a successful call. See [range analysis](/values/numbers#range-analysis) and [narrowing](/control-flow/conditionals#narrowing).
 
-When an `if` or a `when` has no expected type, its type is the union of the widened types of its branches. A literal branch first adapts to the type of the other branches when it fits: `if valid { level } else { 0 }` with `level: Int8` is an `Int8`. A branch that never finishes, like `return` or `throw`, adds nothing to the type. The union must be a valid type: mixing integer and float literals in the branches without an expected type is an error (`if fast { 1 } else { 2.5 }` needs an annotation, or `1.0`), and so is mixing two integer types whose ranges overlap.
+Without an expected type, `if` and `when` join the widened types of their branches. A literal first adapts to another branch when it fits. With `level: Int8`, the expression `if valid { level } else { 0 }` has type `Int8`. A branch that leaves with `return` or `throw` contributes no value. The union must be valid. Two overlapping integer ranges that remain after union normalization make the union ambiguous and are rejected. Mixing integer and float literals as in `if fast { 1 } else { 2.5 }` requires an annotation or a float literal such as `1.0`.
 
 ## Assignment
 
-There is no way to introduce a name without a keyword. A bare `name = value` assigns a new value to an existing **mutable** value; it never declares one.
+A bare `name = value` assigns to an existing **mutable** binding. A new name requires a declaration keyword. For example, `total = 12` fails if no declaration introduced `total`.
 
 ```fa
 mutable count = 0
-count = 1 -- assignment
-
-total = 12 -- error: `total` is not declared
+count = 1
+console.log(count) -- 1
 ```
 
-An assignment is a statement, not a value: `a = b = c` is an error. The target is evaluated before the value, from left to right, as in JavaScript: in `items[next()] = compute()`, `next` is called before `compute`. Each step of the target is checked when it is evaluated: an index out of bounds fails before the value is computed (`try items[9] = compute()` doesn't call `compute`). Only a new key, added to a map by the last step of the target, waits for the value.
+Assignment is a statement. Chaining assignments as `a = b = c` is an error. The target is evaluated from left to right before the right side. In `items[next()] = compute()`, the index is checked before `compute` runs. An invalid index stops the assignment at that step. A plain assignment can add a missing [map key](/collections/maps#access-and-update) at the final step after evaluating the value.
 
-The target must designate a place. A [conditional value](/functions/defining-functions#mutating-parameters) has no place to assign through, even through a field, an index or a call that returns a reference into it. Assign in each branch, or choose the place with [`mutable use` and `reuse`](#changing-what-a-reference-designates).
+A target must designate a place. A [conditional value](/functions/defining-functions#mutating-parameters) has no assignable place, even through a field, index or call returning a reference into it. Assign in each branch. At level 3 you can also choose a place with [`mutable use` and `reuse`](#changing-what-a-reference-designates).
 
-The steps of the target are held from where they are evaluated to the store: a later step or the value must not invalidate them, nor replace the variable the target starts from. This is the rule of [evaluated before, used after](/advanced/reference-checking#evaluated-before-used-after), the one of a `use` declared at each step. It holds for `=`, the compound assignments (`+=`, …) and `.=`. Compute the value first:
+Each step of the target must remain valid until the store. A later step or the right side cannot invalidate it or replace the variable the target starts from. This [evaluation rule](/advanced/reference-checking#evaluated-before-used-after) applies to `=`, compound assignments such as `+=` and `.=`. The following level 3 example computes the value before selecting the destination.
 
-```fa
+```fa planned
 function grow = (items: Array<Integer>): Integer mutates items => {
 	items.push(4)
 	1
 }
 
 mutable items = [1, 2, 3]
-try items[0] = grow(items) -- error: `grow` invalidates `items[0]`, which is evaluated before it and used after it
-
+-- try items[0] = grow(items) would invalidate the selected item
 let grown = grow(items)
-try items[0] = grown -- valid
+try items[0] = grown
 ```
 
 ## Immutable values
 
-By default, all values declared with `let` are constants with "deep immutability":
-
-- you cannot re-assign the value
-- you cannot change any fields in the object
-- you cannot add or remove items in a collection
+A `let` binding is deeply immutable. You cannot reassign it, modify an object field or add or remove a collection item.
 
 ```fa
--- by default, "let" declares a constant value
-let myValue = 12
-
-myValue += 1 -- error: cannot reassign an immutable value
-
-let myObject = { foo = 12 }
-
-myObject.foo += 1 -- error: cannot change the field of an immutable object
+let value = 12
+let object = { foo = 12 }
+console.log(value, object.foo) -- 12 12
 ```
+
+Both `value += 1` and `object.foo += 1` would be errors here.
 
 ## Mutable values
 
-To create a mutable value, declare it with the `mutable` keyword:
+Use `mutable` to allow changes to the value or to its parts.
 
 ```fa
 mutable myValue = 12
@@ -157,113 +145,107 @@ myObject.foo += 1 -- this works too
 myObject = { foo = 14 } -- and this works as well
 ```
 
-## References with `use`
+## Namespace aliases with `use`
 
-`let` and `mutable` store an owned value. Ordinary values (including strings) keep value semantics; structures move at last use, or require `copy value` when the source stays usable (`MEM004`). Unique values move and cannot be copied (`MEM003`); synchronization handles share state. See [copies and moves](/advanced/memory-management#copies-moves-unique-values-and-shared-handles). `use` gives another name to a place without copying or taking ownership. Reading or writing through it reads or writes the original value.
+At level 2, `use` gives a shorter name to a namespace or one of its members. An alias can appear at the top level or inside a block. It follows the original declaration, including its access rules. See [imports](/operations/destructuring#imports).
 
 ```fa
-mutable people: Array<Person> = [Person { name = "Ana" }, Person { name = "Bao" }]
-
-let copied = people[1]     -- a copy: changing it leaves the array untouched
-use referenced = people[1] -- an alias of the element inside the array
-
-referenced.name = "Cleo"
-console.log(people[1].name) -- "Cleo"
+namespace tools = {
+	function twice = (n: Integer) => n * 2
+}
+use math = tools
+function calculate = (n: Integer): Integer => {
+	use { twice as double } = math
+	double(n)
+}
+console.log(calculate(4)) -- 8
 ```
 
-`use` accepts:
+## References with `use`
 
-- a **place**: a value, a field, an element (`people[1]`), a [slice of a string](/values/strings#slices), which gives an alias of that place,
-- a **call that returns a reference**, which binds that reference: `use ana = people.add(...)`, or `use score = scores.get("ana")`, an optional reference.
+At level 2, `let` and `mutable` store independent values. The level 3 [ownership rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles) distinguish ordinary values, structures, unique values and synchronization handles. Ordinary values including strings keep value semantics. Structures move at last use and otherwise require `copy value` (`MEM004`). Unique values move and cannot be copied (`MEM003`). Synchronization handles share state.
 
-Anything else after `use` is an error: `use count = 5`, `use person = makePerson()` and `use chosen = if ready { a } else { b }` have no single place to designate. Use `let` to keep such a value, or `mutable use` and `reuse` to choose between places.
+The level 3 form of `use` names a place without copying it or taking ownership. Reading or writing through the alias accesses the original value.
+
+```fa planned
+type Person = { name: String }
+mutable people: Array<Person> = [{ name = "Ana" }, { name = "Bao" }]
+let copied = people[1]
+use referenced = people[1]
+referenced.name = "Cleo"
+console.log(copied.name, people[1].name) -- Bao Cleo
+```
+
+A reference can designate a value, a field, an element such as `people[1]` or a [slice of a string](/values/strings#slices). A call returning a reference can also supply it. For example, `use ana = people.add(...)` binds a new pool element and `use score = scores.get("ana")` binds an optional reference.
+
+An ordinary value expression such as `5`, a call returning an owned value like `makePerson()` or a conditional expression like `if ready { a } else { b }` cannot supply a reference. Use `let` to keep a value or `mutable use` and `reuse` to choose between places.
 
 Inside `if box.child != none`, `use child = box.child` still designates the optional field. After a call that clears the field, `child` reads `none`. An explicit `use child: Child = box.child` designates the present child. Replacing the field invalidates that reference.
 
-When the place holds a reference, like a relation field, `use` binds the target of that reference: `use next = node.next` designates the node that `node.next` points at, and a later write to `node.next` doesn't change what `next` designates. See [`use` and `mutable use`](/advanced/reference-checking#use-and-mutable-use).
+When the place holds a reference, like a relation field, `use` binds the target of that reference. For example, `use next = node.next` designates the node that `node.next` points at, and a later write to `node.next` doesn't change what `next` designates. See [`use` and `mutable use`](/advanced/reference-checking#use-and-mutable-use).
 
-An alias can be written through only if the original value is mutable, and it cannot outlive the value it refers to. If the memory it points into is mutated (for example by `people.push(...)`, which may reallocate the array), or if its place is removed (`people.pop()` removes the last element, `people[1]`), the alias is invalidated: using it afterwards is a compile error until it is declared again. See [owned references](/advanced/owned-references#after-invalidation).
+Writing through an alias requires a mutable owner. The alias cannot outlive its target. An operation that may move the underlying storage or remove the target invalidates the alias. For example, `people.push(...)` may reallocate the array and `people.pop()` removes its last element. Declare an invalidated alias again before using it. See [owned references](/advanced/owned-references#after-invalidation).
 
 ### Changing what a reference designates
 
-A reference declared with `use` designates the same place for its whole life: its address never changes. Assigning it writes into the value it designates.
+A `use` reference designates the same place for its lifetime. Assignment writes through it. A `mutable use` reference can change its destination with `reuse`.
 
-To declare a reference that can designate another place later, declare it with `mutable use`, then move it with `reuse`:
-
-```fa
-mutable players: Array<Player> = [Player { name = "Ana", score = 3 }, Player { name = "Bao", score = 7 }]
-
+```fa planned
+type Player = { name: String, score: Integer }
+mutable players: Array<Player> = [
+	{ name = "Ana", score = 3 }
+	{ name = "Bao", score = 7 }
+]
 mutable use best = players[0]
-
 for player in players {
 	if player.score > best.score {
-		reuse best = player -- `best` now designates this player: nothing is copied or written
+		reuse best = player
 	}
 }
-
-best.score += 10 -- writes into the best player of `players`
+best.score += 10 -- updates the best player in the array
 ```
 
-- `reuse` changes the place the reference designates, while `=` writes into the designated value, as with any `use`.
-- `reuse` is not a declaration: it moves the reference where it was declared, even from an inner block.
-- The type of the reference doesn't change: `best` is a `Player in players`, so it can only designate another element of `players`.
-- Only a reference declared with `mutable use` can be moved: `reuse` on a `use` is a compile error.
-- `reuse` takes the same forms as `use` (a place, or a call that returns a reference), and must give the declared type, with the same owner. When the type is optional, `reuse best = none` is allowed: `best` then designates nothing, and can't be written until `if best is not none` proves it designates a place again (see [references that may designate nothing](/advanced/reference-checking#a-reference-that-may-designate-nothing)).
-- A `mutable use` can be declared on an immutable collection: it designates read-only places, and can still be moved with `reuse`.
-- `use other = best` designates the place `best` designates at that moment: a later `reuse best = ...` doesn't move `other`.
+- `reuse` redirects the original binding even from an inner block. It cannot redirect a plain `use`.
+- The destination must be a place or a reference result of the declared type with the same owner. Here `best` is a `Player in players` and can only designate an element of `players`.
+- An optional reference can be cleared with `reuse best = none`. Guard it with `if best is not none` before writing through it again. See [optional references](/advanced/reference-checking#a-reference-that-may-designate-nothing).
+- A `mutable use` into an immutable collection can be redirected and remains read-only.
+- `use other = best` keeps the place selected at that moment. Redirecting `best` later leaves `other` unchanged.
 
-`use` also works with destructuring and imports:
-
-```fa
-use { name, age } = person
-use { Button as UIButton, Card } = ui.components
-```
+Place references also support [destructuring](/operations/destructuring#declaring-values) with `use`, as in `use { name, age } = person`.
 
 ## Compile-time values
 
-`static` declares a value that is computed by the compiler. It is used plainly, like any other value: every use is replaced by its value in the compiled output.
+The planned `static` declaration computes a value at compile time. The compiler replaces each use with its value in the output.
 
-```fa
+```fa planned
 static maximumUsers = 1000
 static version = @readFile("version.txt")
 
 console.log(version) -- compiled to `console.log("1.4.2")`
 ```
 
-A `static` value must be initialized with an expression the compiler can evaluate. Compile-time evaluation is deterministic: it cannot read the clock, the network or random numbers. See [metaprogramming](/advanced/metaprogramming).
+A `static` value must be initialized with an expression the compiler can evaluate. Compile-time evaluation is deterministic and excludes the clock, the network and random numbers. See [metaprogramming](/advanced/metaprogramming).
 
 ## Functions
 
-Functions are declared with the `function` keyword:
+Use `function` for a function declaration. A lambda such as `(x) => x + 1` can appear as an argument, a field or a return value. The compiler rejects a direct lambda declaration like `let add = (a: Integer, b: Integer) => a + b`. You can bind an existing function value with `let`.
 
 ```fa
-function add = (a: Integer, b: Integer): Integer => a + b
-```
-
-A lambda such as `(x) => x + 1` is accepted anywhere a value is expected (an argument, a field, a returned value), except as the value of a declaration. Declaring a function with `let` is an error:
-
-```fa
-let add = (a: Integer, b: Integer) => a + b -- error: use `function` to declare a function
-```
-
-At the top level of a file and inside `type` declarations, functions are hoisted: they can be used before the line that declares them. Inside a block, a function is visible after its declaration. Module-level values are initialized in the order of their dependencies: see [hoisting](/functions/defining-functions#hoisting).
-
-```fa
--- `multiply` can be used even though it is declared below
 let product = multiply(6, 7)
-
 function multiply = (a: Integer, b: Integer): Integer => a * b
+let times = multiply
+console.log(product, times(3, 4)) -- 42 12
 ```
 
-Learn more about [functions](/functions/defining-functions).
+Functions at the top level of a file and inside `type` declarations are [hoisted](/functions/defining-functions#hoisting), so they can be called before the declaration. A local function becomes visible after its declaration. Module-level values initialize in dependency order. Learn more about [functions](/functions/defining-functions).
 
 ## Reactive values
 
-A **state value** is a mutable value that can trigger side effects when it changes. Declare it with `state`.
+At level 6 a **state value** is a mutable value that can trigger side effects when it changes. Declare it with `state`.
 
-`derived` declares a read-only value computed from state values and other derived values. It is always up to date when read: it is recomputed on read when one of its dependencies changed.
+`derived` declares a read-only value computed from state values and other derived values. It is always up to date when read. A read triggers recomputation if a dependency changed.
 
-```fa
+```fa planned
 state x = 12
 
 -- derived from a state value
@@ -281,100 +263,91 @@ Learn more about [reactivity](/advanced/reactivity).
 
 ## Function Parameters
 
-Function parameters are **immutable references**: the function reads the caller's value without copying it, and cannot change it. Resources borrow too; Task-consuming parameters transfer ownership as specified in [unique values](/advanced/memory-management#unique-values).
+Function parameters are read-only by default. To compute a new value at level 2, return it. For example, `input.foo += input.bar` would be an error in the following function.
 
 ```fa
-function increaseFoo = (input: { foo: Integer, bar: Integer }) => {
-	-- compiler error: cannot mutate an immutable parameter
+type Pair = { foo: Integer, bar: Integer }
+function increaseFoo = (input: Pair): Pair => {
+	mutable result = input
+	result.foo += input.bar
+	result
+}
+let pair = Pair { foo = 12, bar = 2 }
+console.log(increaseFoo(pair).foo, pair.foo) -- 14 12
+```
+
+Under the level 3 ownership rules, parameters are **immutable references** by default. A function can read the caller's value without copying it. Resources borrow as well. Task-consuming parameters transfer ownership as described in [unique values](/advanced/memory-management#unique-values).
+
+A function that modifies its caller's value must declare the `mutates` effect. This can describe an entire argument, a field like `mutates input.foo` or an index like `mutates items[index]`. Only a mutable argument is accepted.
+
+```fa planned
+type Pair = { foo: Integer, bar: Integer }
+function increaseFoo = (input: Pair) mutates input.foo => {
 	input.foo += input.bar
 }
+mutable pair = Pair { foo = 12, bar = 2 }
+increaseFoo(pair)
 ```
 
-To change a parameter, a function declares the mutation as an **effect** in its signature, with `mutates`:
+An effect allows changes to fields or collection elements. The parameter itself cannot be replaced. This permits a plain reference on every target, including JavaScript. Primitive parameters such as numbers, booleans and strings therefore cannot be mutated. Return the updated value.
 
 ```fa
-function increaseFoo = (input: { foo: Integer, bar: Integer }) mutates input => {
-	input.foo += input.bar -- this works
-}
-```
-
-The effect can be as precise as a single field (`mutates input.foo`) or a single index (`mutates items[index]`). See [defining functions](/functions/defining-functions).
-
-Calling a mutating function requires a mutable value:
-
-```fa
-let myValue = { foo = 12, bar = 2 }
-
--- compiler error: `increaseFoo` mutates `input`, but `myValue` is immutable
-increaseFoo(myValue)
-
-mutable myMutableValue = { foo = 12, bar = 2 }
-
--- this works
-increaseFoo(myMutableValue)
-```
-
-A function can only change the inside of a parameter: it can update the fields of an object or the elements of a collection, but it cannot replace the parameter itself. This way, a parameter compiles to a plain reference on every target, including JavaScript, where a value can't be replaced through a reference.
-
-```fa
-function increaseFoo = (input: { foo: Integer, bar: Integer }) mutates input => {
-	-- compiler error: cannot reassign a function parameter
-	input = {
-		foo = input.foo + input.bar
-		bar = input.bar
-	}
-
-	-- this works
-	input.foo += input.bar
-}
-```
-
-For the same reason, a parameter of a primitive type (numbers, booleans, strings, ...) cannot be mutated:
-
-```fa
-function increment = (value: Integer) mutates value => { -- error: a primitive parameter cannot be mutated
-	value += 1
-}
-
--- return the new value instead
 function incremented = (value: Integer) => value + 1
+console.log(incremented(12)) -- 13
 ```
+
+See [defining functions](/functions/defining-functions).
 
 ## Module-level values
 
-A value declared at the top of a module (a file of `library/` or `application/`, see [modules](/architecture/modules)), or as a member of a namespace, lives as long as the program. Its place never moves: its address is stable, whether it is modified field by field or replaced as a whole. Unlike a parameter, it can be replaced, even if it is a primitive.
+A value declared at the top of a file or in a namespace lives for the program's lifetime. All functions reading the declaration see the same storage. A `mutable` module value can be replaced as a whole, including a primitive. Its own place stays stable.
+
+At level 2, a standalone program or script can update a mutable binding at the top level. Functions can read the current value. The bindings of a module-level [pattern](/operations/destructuring) share one evaluation of their initializer and can change independently.
 
 ```fa
+function initial = () => ({ name = "Ana", active = true }, 0)
+mutable ({ name, ...details }, count) = initial()
+function describe = () => console.log(name, details.active, count)
+describe() -- Ana true 0
+count += 1
+describe() -- Ana true 1
+```
+
+Files in `library/` and `application/` contain only declarations. [Module values](/architecture/modules#module-level-values-and-initialization) initialize once in dependency order. Handle any error in an initializer with `catch`. An initialization cycle is a compile error.
+
+### Changes from functions
+
+Level 3 adds effects for functions that modify module values. The full path names exactly what can change. In this example `register` can append a name and `reset` can replace the whole array.
+
+```fa planned
+mutable names: GrowingArray<String> = []
+function register = (name: String) mutates names.length => {
+	names.push(name)
+}
+function reset = () mutates names => {
+	names = []
+}
+```
+
+A module can also export a mutable value. In the planned pool example below, the file `people.fa` supplies a stable place. Assigning an empty collection through that place destroys all the old people, as `people.clear()` would.
+
+```fa planned
 export mutable: Pool<Person> = []
 ```
 
-```fa
--- if the value above is in "people.fa", in a function of another file
+```fa planned
+-- In another file
 function restart = () mutates people => {
 	use ana = people.add({ name = "Ana" })
-	people = [] -- this works too: every person is destroyed, as with `people.clear()`
+	people = []
 }
 ```
 
-The files of `library/` and `application/` contain only declarations, so module-level values are changed from functions. They are initialized once, in the order of their dependencies: see [module-level values and initialization](/architecture/modules#module-level-values-and-initialization).
-
-A module-level reference (`use first = numbers[0]`) into a value that can change is read only by the top-level code of its file: a function takes it as a parameter (`first: Integer in numbers`) or gets it itself, since other code may change `numbers` before the function runs. A reference into a `let` value, or an alias of a field, is read by any function: see [module-level references](/advanced/reference-checking#module-level-references).
-
-A function that modifies a module-level value declares it in its effects, with the full path, like a parameter (see [mutating parameters](/functions/defining-functions#mutating-parameters)). The path says exactly what the function may change:
-
-```fa
-function register = (name: String) mutates people.size => {
-	people.add({ name = name }) -- can only add people
-}
-
-function reset = () mutates people => {
-	people = [] -- can change anything
-}
-```
+Only the top-level code of its file can read a module reference into a changing value such as `use first = numbers[0]`. A function must obtain the reference itself or take it as a parameter such as `first: Integer in numbers`. Any function can read a reference into a `let` value or an alias of a field. See [module-level references](/advanced/reference-checking#module-level-references).
 
 ## Shadowing
 
-Declaring a name that already exists in an **enclosing** scope shadows it for the rest of the current scope:
+Declaring a name that already exists in an **enclosing** scope shadows it for the rest of the current scope.
 
 ```fa
 let value = 1
@@ -387,31 +360,26 @@ do {
 console.log(value) -- 1
 ```
 
-The value of a declaration doesn't see the name being declared: in `let value = value + 1`, the `value` on the right is the outer one.
+An initializer cannot see the name being declared. In `let value = value + 1`, the right side reads the outer binding. Two declarations of `value` in the same scope are a compile error.
 
-Declaring the same name twice in the **same** scope is a compile error:
-
-```fa
-let value = 1
-let value = 2 -- error: `value` is already declared in this scope
-```
-
-The only exception is an invalidated reference, which is declared again with `use` (see [owned references](/advanced/owned-references#after-invalidation)). A redeclaration inside an inner block is a new name that ends with that block: after the block, the outer reference is still invalidated. To repair a reference from inside a branch or a loop, declare it with `mutable use` and move it with [`reuse`](#changing-what-a-reference-designates). A `mutable use` is never declared again. See [declaring again](/advanced/reference-checking#declaring-again).
+The only exception is [declaring an invalidated reference again](/advanced/owned-references#after-invalidation) with `use`. An inner redeclaration ends with its block, leaving the outer reference invalid. To repair a reference from inside a branch or loop, declare it with `mutable use` and move it with [`reuse`](#changing-what-a-reference-designates). A `mutable use` is never declared again. See [declaring again](/advanced/reference-checking#declaring-again).
 
 ## Unused values
 
-A local value, a parameter or the error of a `catch` that is never used is a warning. Start its name with `_` to say that it is unused on purpose: `catch _error => 0`.
+The compiler warns about unused locals, parameters and `catch` bindings. Start a name with `_` to mark it intentionally unused, as in `catch _error => 0`.
 
 ## End of scope
 
-Every owned value still held by its declaration is destroyed at the end of that scope; a moved value is destroyed by its new owner: there is no garbage collector. A `use` alias does not own anything, so it simply stops existing at the end of its scope; the value it refers to is destroyed with its own scope. See [memory management](/advanced/memory-management).
+A local binding ends with its scope.
 
 ```fa
 do {
 	let numbers = [1, 2, 3]
 	console.log(numbers.length)
-} -- `numbers` is destroyed here
+}
 ```
+
+Under the level 3 ownership rules, each declaration destroys the values it still owns at scope exit. A moved value is destroyed by its new owner. A `use` binding ends without destroying its target. These rules require no garbage collector. See [memory management](/advanced/memory-management).
 
 :::implementation
 ## Implementation details
@@ -420,5 +388,7 @@ The [checker](../../design/checker.md) resolves each name to its declaration and
 
 [Lowering](../../design/lowering.md) evaluates each step of an assignment target before the right side. It saves the earlier value of an operand when a later expression could change it. An indexed write checks its index before evaluating the value. The interpreter uses copy-on-write aggregates and JavaScript uses the [sharing rule](../../design/javascript-output.md#record-sharing) to preserve independent values.
 
-Level 2 adds module initialization and lookup across files. Level 3 needs owner paths for moves, explicit copies, `use` and `reuse`. See [the target evaluation decision](../../design/decisions.md#evaluate-the-target-before-the-value).
+At level 2, [module lookup](../../packages/checker/src/modules/paths.rs) resolves namespaces and lexical aliases. [Startup](../../packages/checker/src/startup.rs) checks dependencies, diagnoses initialization cycles and supplies the same module storage to functions and the entry point. A [module pattern](../../conformance/level-2/modules/pattern-values.fa) initializes once, then exposes each binding separately. [Shared reads](../../conformance/level-2/modules/live.fa) observe later writes.
+
+Level 3 needs owner paths for moves, explicit copies, place references and `reuse`. See [the target evaluation decision](../../design/decisions.md#evaluate-the-target-before-the-value).
 :::

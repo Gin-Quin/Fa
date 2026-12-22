@@ -659,13 +659,13 @@ impl Types {
 				if expected.storage != given.storage {
 					return false;
 				}
-				self.accepts_item(self.item_type(expected), self.item_type(given))
+				self.accepts_stored(self.item_type(expected), self.item_type(given))
 			}
 			(Type::Table(expected), Type::Table(given)) if expected.kind == given.kind => {
 				// Changing a key would change lookup and could collapse distinct entries.
 				match (self.map_pair(expected), self.map_pair(given)) {
 					(Some((key, value)), Some((other_key, other_value))) => {
-						key == other_key && self.accepts_item(value, other_value)
+						key == other_key && self.accepts_stored(value, other_value)
 					}
 					_ => false,
 				}
@@ -691,7 +691,9 @@ impl Types {
 		}
 	}
 
-	fn accepts_item(&self, expected: Type, given: Type) -> bool {
+	/// A scalar assignment can convert an integer between storage kinds.
+	/// A collection element or a union alternative keeps its own kind.
+	fn accepts_stored(&self, expected: Type, given: Type) -> bool {
 		if let (Type::Integer(left), Type::Integer(right)) = (expected, given)
 			&& left.base.is_wide() != right.base.is_wide()
 		{
@@ -979,12 +981,7 @@ impl Types {
 		let absorbs = |first, second| match (source, first, second) {
 			(UnionSource::Written, Type::Object(_) | Type::Array(_), _) => first == second,
 			(_, Type::Object(a), Type::Object(b)) if self.distinct_origins(a, b) => false,
-			(UnionSource::Written, Type::Integer(a), Type::Integer(b))
-				if a.base.is_wide() != b.base.is_wide() =>
-			{
-				false
-			}
-			_ => self.accepts(first, second),
+			_ => self.accepts_stored(first, second),
 		};
 		let mut alternatives = Vec::new();
 		for value_type in types {

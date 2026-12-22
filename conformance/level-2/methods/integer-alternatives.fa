@@ -1,0 +1,37 @@
+type Small = {
+	kind: "small"
+	value: Integer
+	function read = (self): Integer => self.value
+}
+type Large = {
+	kind: "large"
+	value: Int64
+	function read = (self): Int64 => self.value
+}
+type Named = {
+	kind: "named"
+	value: String
+	function read = (self): String => self.value
+}
+let items: Array<Small | Large | Named> = [
+	{ kind = "small", value = 7 }
+	{ kind = "large", value = 7 }
+	{ kind = "named", value = "Fa" }
+]
+for item in items {
+	let { value } = item
+	let read = item.read()
+	console.log(item.value is Int64, value is Int64, read is Int64)
+}
+-- prints: false false false
+-- prints: true true true
+-- prints: false false false
+
+function wide = (value: Integer | Int64) => value is Int64
+function select = (flag: Boolean, small: Integer, large: Int64) => {
+	let chosen = if flag { small } else { large }
+	let adapted = if flag { 7 } else { large }
+	console.log(wide(chosen), wide(adapted))
+}
+select(true, 7, 7) -- prints: false true
+select(false, 7, 7) -- prints: true true

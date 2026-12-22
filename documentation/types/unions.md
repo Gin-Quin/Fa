@@ -25,6 +25,8 @@ A field or method available on every alternative with compatible types can be us
 
 A common method has the same visible parameter names and types on every alternative, apart from the receiver. The result type is the union of the result types. The effects include those of every alternative. The actual alternative supplies the method body and any default arguments.
 
+A common field declared as `Integer` on one alternative and `Int64` on another reads as `Integer | Int64`. The selected alternative determines which type a test sees, even when both hold the number `7`. The same rule applies to the result of a common method.
+
 ```fa
 type Circle = {
 	radius: Float
@@ -371,7 +373,7 @@ The interpreter stores the tag and payload together. JavaScript uses a numeric t
 
 ### Level 2
 
-The [method checker](../../packages/checker/src/functions/methods.rs) identifies a declaration from the surviving members of a named union. [Common methods](../../conformance/level-2/methods/common.fa) and [written alternatives](../../conformance/level-2/methods/origins.fa) exercise dispatch, default arguments and error propagation. [Literal programs](../../conformance/level-2/literal-types/) cover discriminants. [Pattern programs](../../conformance/level-2/destructuring/) check renamed fields, tuple payloads and remaining fields in shared branches.
+The [method checker](../../packages/checker/src/functions/methods.rs) identifies a declaration from the surviving members of a named union. [Common methods](../../conformance/level-2/methods/common.fa) and [written alternatives](../../conformance/level-2/methods/origins.fa) exercise dispatch, default arguments and error propagation. [Integer alternatives](../../conformance/level-2/methods/integer-alternatives.fa) cover distinct storage kinds through a field, a binding pattern and a call. [Literal programs](../../conformance/level-2/literal-types/) cover discriminants. [Pattern programs](../../conformance/level-2/destructuring/) check renamed fields, tuple payloads and remaining fields in shared branches.
 
 ### Later work
 

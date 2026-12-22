@@ -2,9 +2,9 @@ let values = [1, 2]
 values.reverseInPlace() -- error: EFF007
 values.sortInPlace() -- error: EFF007
 values.reverse(0) -- error: FN025
-values.sort((a, b) => b - a) -- error: E-LEVEL-1
+values.sort((a, b) => b - a)
 mutable numbers = [1, 2]
-numbers.sortInPlace((a, b) => a - b) -- error: E-LEVEL-1
+numbers.sortInPlace((a, b) => a - b)
 for item in numbers {
 	console.log(item)
 	numbers.sortInPlace() -- error: E-LOOP-4

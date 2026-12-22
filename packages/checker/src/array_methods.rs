@@ -1,6 +1,8 @@
 //! Array methods. For a change, the receiver is a place, its indices
 //! are bound before the arguments, and the length changes only on success.
 
+mod order;
+
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
@@ -307,7 +309,13 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		self.argument_count(name, span, arguments, method.parameters().iter().copied())?;
+		let custom_order = method == Change::Sort && !arguments.is_empty();
+		let parameters = if custom_order {
+			&["order"][..]
+		} else {
+			method.parameters()
+		};
+		self.argument_count(name, span, arguments, parameters.iter().copied())?;
 		let Some(local) = place_root(&array.expression).filter(|&local| {
 			body.local(local)
 				.is_some_and(|state| state.kind == LocalKind::Mutable)
@@ -349,7 +357,11 @@ impl<'tree> Checker<'tree> {
 			let Type::Array(id) = value_type else {
 				unreachable!("array operation")
 			};
-			let call = self.array_call(body, array, id, (method, name), arguments, span)?;
+			let call = if custom_order {
+				self.sort_by(body, array, (local, path.clone()), arguments[0], span)?
+			} else {
+				self.array_call(body, array, id, (method, name), arguments, span)?
+			};
 			if !call.effects.completes {
 				statements.push(Statement::Expression(call.expression));
 				return Some(Value::stopped(statements, call.effects, span));

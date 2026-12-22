@@ -731,6 +731,19 @@ impl Types {
 			.all(|&item| matches!(item, Type::Tagged(id) if self.tagged(id).is_error))
 	}
 
+	/// A difference or a narrowed subset can still refer to the original members and methods.
+	pub(crate) fn union_owner(&self, ty: Type) -> Option<Type> {
+		let members = self.members(&ty);
+		let Type::Tagged(first) = *members.first()? else {
+			return None;
+		};
+		let owner = self.tagged(first).union;
+		members
+			.iter()
+			.all(|member| matches!(member, Type::Tagged(id) if self.tagged(*id).union == owner))
+			.then_some(owner)
+	}
+
 	/// A complete named union, including one with a single member.
 	pub(crate) fn union_name(&self, members: &[Type]) -> Option<&str> {
 		let Type::Tagged(first) = *members.first()? else {

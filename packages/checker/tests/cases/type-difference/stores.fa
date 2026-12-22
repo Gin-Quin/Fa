@@ -1,0 +1,11 @@
+type Shape = Union { Point, Other }
+type Remaining = Shape - Shape.Point
+type Digit = Integer<min = 0, max = 9>
+type Ends = Digit - Integer<min = 3, max = 6>
+type NeverAgain = String - String
+type Color = Enum { red, green, blue }
+type Cool = Color - Color.red
+let deleted: Remaining = Shape.Point -- error: E-TYPE-1
+let middle: Ends = 4 -- error: E-NUM-6
+let absent: NeverAgain = "hello" -- error: E-TYPE-1
+let warm: Cool = Color.red -- error: E-TYPE-1

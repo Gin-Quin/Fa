@@ -296,6 +296,8 @@ pub const MISSING_FIELD: &str = "E-OBJ-2";
 pub const TYPE_SPREAD: &str = "TY100";
 /// A type spread would override a field with a different type.
 pub const TYPE_SPREAD_CONFLICT: &str = "TY101";
+pub const UNSPLITTABLE_TYPE: &str = "TY110";
+pub const MISSING_ALTERNATIVE: &str = "TY111";
 /// A private member can only be used by functions of its declaring type.
 pub const PRIVATE_MEMBER: &str = "E-OBJ-4";
 /// A field given twice in an object literal.

@@ -1,0 +1,29 @@
+type Digit = Integer<min = 0, max = 9>
+type Nonzero = Digit - 0
+type Cut = Integer<min = 3, max = 6>
+type Ends = Nonzero - Cut - 9
+type Wide = UInt128 - 340282366920938463463374607431768211455
+type Remaining<T, U> = T - U
+
+function label = (n: Ends): String => when n is {
+	1 | 2 => "low"
+	7 | 8 => "high"
+}
+function smaller = (n: Remaining<Digit, 9>): Digit => n + 1
+function identity = (n: Wide): UInt128 => n
+console.log(label(1), label(2), label(7), label(8), smaller(8))
+let largest: Wide = 340282366920938463463374607431768211454
+console.log(identity(largest))
+-- prints: low low high high 9
+-- prints: 340282366920938463463374607431768211454
+
+type Kinds = Integer | Int64
+type Narrow = Kinds - Int64
+type Segments = (Digit - 5) - Integer<min = 2, max = 8>
+function first = (n: Narrow): Integer => n
+function edges = (n: Segments): Boolean => when n is {
+	0 | 1 => true
+	9 => false
+}
+console.log(first(3), edges(1), edges(9))
+-- prints: 3 true false

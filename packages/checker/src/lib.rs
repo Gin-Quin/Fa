@@ -55,6 +55,7 @@ mod table_methods;
 mod tables;
 mod testing;
 mod tuples;
+mod type_difference;
 mod type_functions;
 mod values;
 mod when;

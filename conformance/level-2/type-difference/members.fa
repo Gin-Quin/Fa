@@ -1,0 +1,31 @@
+type Shape = Union { Circle = { radius: Float }, Point, Label = String }
+type Visible = Shape - Shape.Point
+type Round = Visible - Shape.Label
+type Color = Enum { red = 4, green = 8, blue = 12 }
+type Cool = Color - Color.red
+type Red = Color - Cool
+type NoneLeft = Color - Color
+
+function describe = (shape: Visible) => when shape is {
+	Shape.Circle as circle => "circle {circle.radius}"
+	Shape.Label as label => label
+}
+function name = (color: Cool) => when color is {
+	Color.blue => "blue"
+	Color.green => "green"
+}
+function show = (circle: Round, red: NoneLeft | Red) => {
+	let shape: Shape = circle
+	console.log(shape, describe(circle), describe(Visible.Label("moon")), red)
+}
+show(Shape.Circle { radius = 2.0 }, Color.red)
+console.log(name(Color.green), name(Color.blue))
+-- prints: Shape.Circle { radius = 2 } circle 2 moon red
+-- prints: green blue
+
+type PublicData = { name: String }
+type Data = { name: String, id: Integer } | { tag: String }
+type Tags = Data - PublicData
+let tag: Tags = { tag = "open" }
+console.log(tag.tag, Cool.members)
+-- prints: open [green, blue]

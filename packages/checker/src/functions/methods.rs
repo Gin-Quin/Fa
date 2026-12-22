@@ -126,19 +126,7 @@ impl<'tree> Checker<'tree> {
 		let owner_type = match ty {
 			Type::Object(object) => return self.types.object_owner(object),
 			Type::Enumeration(id) => Type::Enumeration(self.types.whole_enumeration(id)),
-			Type::Union(_) | Type::Tagged(_) => {
-				let members = self.types.members(&ty);
-				let Type::Tagged(first) = *members.first()? else {
-					return None;
-				};
-				let owner = self.types.tagged(first).union;
-				if !members.iter().all(
-					|member| matches!(member, Type::Tagged(id) if self.types.tagged(*id).union == owner),
-				) {
-					return None;
-				}
-				owner
-			}
+			Type::Union(_) | Type::Tagged(_) => self.types.union_owner(ty)?,
 			_ => return None,
 		};
 		self.nominal_owner(owner_type)

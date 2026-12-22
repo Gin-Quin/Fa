@@ -1,0 +1,15 @@
+type Missing = ("a" | "b") - "c" -- error: TY111
+type SomeMissing = ("a" | "b") - ("b" | "c") -- error: TY111
+type NoRange = UInt8 - 256 -- error: TY111
+type NoText = String - "hello" -- error: TY110
+type NoFloat = (Float | String) - 0.5 -- error: TY110
+type PartialObject = ({ x: Integer } | None) - { x: 1 } -- error: TY110
+type AlreadyRemoved = Integer - 1 - 1 -- error: TY111
+type Empty = (String - String) - String -- error: TY111
+type Shape = Union { Point, Other }
+type Location = Union { Point, Other }
+type Wrong = Shape - Location.Point -- error: TY111
+type Color = Enum { red, green, blue }
+type Twice = (Color - Color.red) - (Color.red | Color.green) -- error: TY111
+type Subset = Shape - Shape.Point
+type Removed = Subset.Point -- error: TY084

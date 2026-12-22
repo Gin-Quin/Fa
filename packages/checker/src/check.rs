@@ -679,6 +679,10 @@ impl<'tree> Checker<'tree> {
 			}
 			View::Optional(inner) => return self.written_optional(inner, span),
 			View::Union(operands) => return self.written_union(operands, span),
+			View::Arithmetic {
+				operator: crate::checked::ArithmeticOperator::Subtract,
+				operands,
+			} => return self.type_difference(operands),
 			View::Object(members) => {
 				return self.nested(span, 1, |checker| checker.object_type(members));
 			}

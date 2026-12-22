@@ -1,0 +1,20 @@
+type Words = "hello" | "world" | "you" | "fine?"
+type Remainder = Words - ("hello" | "you")
+type Empty = Words - Words
+type Only = "only" | Words - Words
+type Choice = (true | false) - false
+type Half = (0.5 | -0.5)? - None - -0.5
+
+function greet = (word: Remainder): String => when word is {
+	"world" => "yes"
+	"fine?" => "no"
+}
+function take = (word: Empty | Only, flag: Choice, rate: Half) => {
+	let valid: true = flag
+	let half: 0.5 = rate
+	console.log(word, valid, half)
+}
+console.log(greet("world"), greet("fine?"))
+take("only", true, 0.5)
+-- prints: yes no
+-- prints: only true 0.5

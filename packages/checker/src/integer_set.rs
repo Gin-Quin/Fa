@@ -24,6 +24,10 @@ impl IntegerSet {
 		Self(parts)
 	}
 
+	pub fn into_intervals(self) -> impl Iterator<Item = Interval> {
+		self.0.into_iter()
+	}
+
 	pub fn is_empty(&self) -> bool {
 		self.0.is_empty()
 	}

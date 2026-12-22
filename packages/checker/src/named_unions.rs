@@ -147,10 +147,11 @@ impl Checker<'_> {
 		index: usize,
 		span: SourceSpan,
 	) -> Option<TaggedId> {
-		let items = self.types.members(&union);
-		let (Some(name), View::Name(member)) =
-			(self.types.union_name(items), syntax::view(self.tree, index))
-		else {
+		let owner = self
+			.types
+			.union_owner(union)
+			.and_then(|ty| self.types.union_name(self.types.members(&ty)));
+		let (Some(_), View::Name(member)) = (owner, syntax::view(self.tree, index)) else {
 			let owner = self.type_name(union);
 			self.error(
 				codes::INVALID_MEMBER,
@@ -167,7 +168,7 @@ impl Checker<'_> {
 		}
 		self.error(
 			codes::INVALID_MEMBER,
-			format!("`{name}` has no member `{text}`"),
+			format!("`{}` has no member `{text}`", self.type_name(union)),
 			span,
 		);
 		None

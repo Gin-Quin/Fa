@@ -1,0 +1,7 @@
+use { build as options } = std
+use std = defaults -- warning: W-DECL-1
+namespace defaults = {
+	namespace build = { let target = "local" }
+}
+console.log(options.target, std.build.target)
+-- prints: local local

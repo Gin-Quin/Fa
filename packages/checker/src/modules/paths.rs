@@ -17,17 +17,31 @@ pub(crate) enum Reference {
 	Type(usize),
 }
 
+/// A forward alias can hide a prelude name. Exhaust local declarations
+/// and files before using fallback names or reporting missing declarations.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AliasPass {
+	Declarations,
+	Prelude,
+	Report,
+}
+
 impl Modules<'_> {
+	fn path_root(&self, name: &str) -> Option<Symbol> {
+		self.resolve(name)
+			.or_else(|| (name == "std").then_some(Symbol::Standard))
+	}
+
 	fn namespace(&self, symbol: Symbol) -> bool {
 		match symbol {
-			Symbol::Refused => false,
-			Symbol::Folder(_) => true,
+			Symbol::Refused | Symbol::Later(_) => false,
+			Symbol::Folder(_) | Symbol::Standard => true,
 			Symbol::Declaration(name) => self.namespaces.contains_key(&name),
 		}
 	}
 
 	pub fn names_namespace(&self, text: &str) -> bool {
-		self.resolve(text)
+		self.path_root(text)
 			.is_some_and(|symbol| self.namespace(symbol))
 	}
 
@@ -44,7 +58,18 @@ impl Modules<'_> {
 
 	fn member(&self, symbol: Symbol, name: &str) -> Option<Symbol> {
 		match symbol {
-			Symbol::Refused => None,
+			Symbol::Refused | Symbol::Later(_) => None,
+			Symbol::Standard => {
+				let feature = match name {
+					"package" => "`std.package`",
+					"build" => "`std.build`",
+					"develop" => "`std.develop`",
+					"test" => "`std.test`",
+					"c" => "`std.c`",
+					_ => return None,
+				};
+				Some(Symbol::Later(syntax::later(feature, 7)))
+			}
 			Symbol::Folder(folder) => self.entry_symbol(self.codebase?.member(folder, name)?),
 			Symbol::Declaration(namespace) => {
 				let scope = *self.namespaces.get(&namespace)?;
@@ -92,7 +117,7 @@ impl<'tree> Checker<'tree> {
 		if body.is_some_and(|b| b.lookup(text).is_some()) {
 			return Ok(None);
 		}
-		let Some(mut symbol) = self.modules.resolve(text) else {
+		let Some(mut symbol) = self.modules.path_root(text) else {
 			return Ok(None);
 		};
 		for (index, &operand) in operands.iter().enumerate().skip(1) {
@@ -124,37 +149,20 @@ impl<'tree> Checker<'tree> {
 		self.error(code, message, name.span());
 	}
 
-	/// These members need compile-time inputs or foreign types. A file,
-	/// dependency or local named `std` still wins over the prelude.
 	pub(crate) fn later_namespace(&mut self, body: Option<&Body>, operands: &[usize]) -> bool {
-		let [root, member, ..] = operands else {
+		let Ok(Some((Symbol::Later(feature), len))) = self.path(body, operands) else {
 			return false;
 		};
-		let Some(root) = syntax::identifier(self.tree, *root) else {
-			return false;
-		};
-		if self.text(root) != "std"
-			|| self.modules.has_binding("std")
-			|| body.is_some_and(|body| body.lookup("std").is_some())
-		{
-			return false;
-		}
-		let Some(member) = syntax::identifier(self.tree, *member) else {
-			return false;
-		};
-		let feature = match self.text(member) {
-			"package" => "`std.package`",
-			"build" => "`std.build`",
-			"develop" => "`std.develop`",
-			"test" => "`std.test`",
-			"c" => "`std.c`",
-			_ => return false,
-		};
-		self.later(
-			syntax::later(feature, 7),
-			SourceSpan::new(root.span().start, member.span().end),
-		);
+		self.refuse_path(feature, operands, len);
 		true
+	}
+
+	fn refuse_path(&mut self, feature: syntax::Later, operands: &[usize], len: usize) {
+		let span = SourceSpan::new(
+			self.span(operands[0]).start,
+			self.span(operands[len - 1]).end,
+		);
+		self.later(feature, span);
 	}
 
 	/// The outer option distinguishes a diagnostic from an ordinary local access.
@@ -166,9 +174,6 @@ impl<'tree> Checker<'tree> {
 		let Some(&first) = operands.first() else {
 			return Some(None);
 		};
-		if self.later_namespace(body, operands) {
-			return None;
-		}
 		if let Some(owner) = self.applied_owner(body, first) {
 			let (ty, len) = self.nested_path(owner, operands, 1, false);
 			return Some(Some((Reference::Type(ty), len)));
@@ -201,6 +206,10 @@ impl<'tree> Checker<'tree> {
 		let Some((symbol, len)) = path else {
 			return Some(None);
 		};
+		if let Symbol::Later(feature) = symbol {
+			self.refuse_path(feature, operands, len);
+			return None;
+		}
 		if symbol == Symbol::Refused {
 			return None;
 		}
@@ -266,7 +275,7 @@ impl<'tree> Checker<'tree> {
 	pub fn referenced_path(&self, body: Option<&Body>, operands: &[usize]) -> Option<Option<Name>> {
 		match self.path(body, operands).ok()? {
 			Some((Symbol::Declaration(name), len)) if len == operands.len() => Some(Some(name)),
-			Some((Symbol::Folder(_), _)) => None,
+			Some((Symbol::Folder(_) | Symbol::Standard | Symbol::Later(_), _)) => None,
 			_ => Some(None),
 		}
 	}
@@ -291,22 +300,21 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn aliases_in(&mut self, mut pending: Vec<(usize, usize)>, body: Option<&Body>) {
-		let mut progress = true;
-		while progress && !pending.is_empty() {
-			progress = false;
-			pending.retain(|&(scope, index)| {
-				self.modules.current = scope;
-				if self.bind_alias(index, body, false) {
-					progress = true;
-					false
-				} else {
-					true
+		for pass in [AliasPass::Declarations, AliasPass::Prelude] {
+			while !pending.is_empty() {
+				let before = pending.len();
+				pending.retain(|&(scope, index)| {
+					self.modules.current = scope;
+					!self.bind_alias(index, body, pass)
+				});
+				if before == pending.len() {
+					break;
 				}
-			});
+			}
 		}
 		for (scope, index) in pending {
 			self.modules.current = scope;
-			if !self.bind_alias(index, body, true)
+			if !self.bind_alias(index, body, AliasPass::Report)
 				&& body.is_none()
 				&& (self.modules.scopes[scope].parent.is_some()
 					|| self.modules.role() != crate::entry::Role::Standalone)
@@ -316,7 +324,8 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	fn bind_alias(&mut self, index: usize, body: Option<&Body>, report: bool) -> bool {
+	fn bind_alias(&mut self, index: usize, body: Option<&Body>, pass: AliasPass) -> bool {
+		let report = pass == AliasPass::Report;
 		let Some((alias, right)) = syntax::alias(self.tree, index) else {
 			return false;
 		};
@@ -326,19 +335,20 @@ impl<'tree> Checker<'tree> {
 			View::Name(_) => &single,
 			_ => return false,
 		};
-		if report && self.later_namespace(body, operands) {
-			// A use of the alias must not produce another missing-name diagnostic.
-			let names = match alias {
-				Alias::Name(name) => vec![name],
-				Alias::Pattern(pattern) => syntax::binding_names(self.tree, pattern),
-			};
-			for name in names {
-				self.alias_symbol(name, Symbol::Refused);
-			}
-			self.modules.resolved_aliases.insert(index);
-			return true;
-		}
 		let symbol = match self.path(body, operands) {
+			Ok(Some((Symbol::Standard | Symbol::Later(_), _)))
+				if pass == AliasPass::Declarations =>
+			{
+				return false;
+			}
+			Ok(Some((symbol @ (Symbol::Later(_) | Symbol::Refused), len))) => {
+				if let Symbol::Later(feature) = symbol {
+					self.refuse_path(feature, operands, len);
+				}
+				self.refused_alias(alias);
+				self.modules.resolved_aliases.insert(index);
+				return true;
+			}
 			Ok(None)
 				if report
 					&& body.is_none()
@@ -385,6 +395,17 @@ impl<'tree> Checker<'tree> {
 		true
 	}
 
+	/// Uses of a refused alias should not give further missing-name errors.
+	fn refused_alias(&mut self, alias: Alias) {
+		let names = match alias {
+			Alias::Name(name) => vec![name],
+			Alias::Pattern(pattern) => syntax::binding_names(self.tree, pattern),
+		};
+		for name in names {
+			self.alias_symbol(name, Symbol::Refused);
+		}
+	}
+
 	fn alias_symbol(&mut self, name: Name, symbol: Symbol) {
 		// The alias has its own visibility. The symbol it names keeps
 		// the declaration scope used to check its definition.
@@ -422,7 +443,16 @@ impl<'tree> Checker<'tree> {
 				self.missing_member(field.name);
 				continue;
 			};
-			if let Some(default) = field.default {
+			if matches!(member, Symbol::Later(_) | Symbol::Refused) {
+				if let Symbol::Later(feature) = member {
+					self.later(feature, field.name.span());
+				}
+				let alias = field
+					.nested
+					.map(Alias::Pattern)
+					.unwrap_or_else(|| Alias::Name(field.alias.unwrap_or(field.name)));
+				self.refused_alias(alias);
+			} else if let Some(default) = field.default {
 				self.error(
 					codes::TYPE_MISMATCH,
 					"An alias needs no default",

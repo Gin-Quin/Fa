@@ -1,0 +1,14 @@
+use { package as info } = std -- error: E-LEVEL-1
+use { build { target } } = std -- error: E-LEVEL-1
+use { test as configuration } = tools -- error: E-LEVEL-1
+use tools = std
+type Handle = tools.c.Pointer -- error: E-LEVEL-1
+console.log(info.name, target, configuration.timeout)
+
+namespace names = {
+	use system = std
+}
+function options = () => {
+	use { develop as server } = names.system -- error: E-LEVEL-1
+	console.log(server.port)
+}

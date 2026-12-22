@@ -8,7 +8,7 @@ The crate is `fa-codegen-js` (`packages/codegen-js`). It depends on `fa-ir` only
 
 1. **The output is correct before it is pretty.** The direct translation of section 3 is complete on its own. The presentation of section 4 only rewrites it, and each rewrite says why it keeps the order of evaluation.
 2. **The output reads like handwritten code.** Source names are kept, an expression is written as one expression, a `while` is a `while`.
-3. **Nothing is wrapped.** An integer is a number, a string is a string, a function is a function. A module includes only the helpers it calls.
+3. **Use JavaScript values directly.** An `Int53` is a number, a string is a string, a function is a function. A module includes only the helpers it calls.
 4. **What the generator cannot write correctly, it refuses.** `generate` gives an error that names the construct. It never writes code that may be wrong.
 
 ## 2. Three steps
@@ -19,17 +19,19 @@ The crate is `fa-codegen-js` (`packages/codegen-js`). It depends on `fa-ir` only
 | Present | JavaScript tree | The same program with fewer names and the usual forms |
 | Print | JavaScript tree | Text, with the parentheses the precedence needs |
 
-The JavaScript tree holds only what the output uses: declarations, assignments, `if`, `while`, `break`, `continue`, `return`, calls, operators, literals, templates.
+Both styles start with validated IR and use the same translator, name allocation and printer. The direct style skips presentation. The tree keeps operations such as a copy, a bound function or a module read distinct until the printer chooses their spelling.
 
 ## 3. Translation
 
 ### 3.1 Module
 
-The output is one ECMAScript module: the functions in the order of the IR, then the statements of the entry at the top level, then the helpers the program uses. When the entry holds a `return`, or when a function calls it, its statements go in a function that the module calls: `$entry` for `%entry`.
+The generator writes one ECMAScript module for the whole program, including [imported files](../conformance/level-2/modules/entry.fa). It declares `const $modules = []` if any entry exposes a value, then writes the functions in IR order, the entry statements and the helpers used by the program. The IR already contains the chosen function instances and the order of initialization.
 
-A test module checks the zero-based test index in `process.argv[2]` to invoke one test function. Each invocation uses the same handler for escaping errors as an ordinary entry. An assertion reports its operand values in a template and gives `$stop` status 1 in a test module. Other stops keep status 101.
+An entry with a `return` or an incoming call or function reference stays a function. The module calls `$entry()` for a `Void` result or `process.exit($entry() & 255)` for an [integer status](../conformance/ir/level-2/arguments.ir). Other ordinary entries run at the top level. `arguments()` reads `process.argv.slice(2)`.
 
-**The limits of the engine.** A program that can reach a [limit of the engine](intermediate-representation.md#33-stops) catches it around its entry, and nowhere else:
+A test module checks the zero-based test index in `process.argv[2]` to invoke one test function with its own initializers. The selector belongs to the runner, so `arguments()` gives `[]` throughout a test module. Each invocation uses the same handler for escaping errors as an ordinary entry. An assertion reports its operand values in a template and gives `$stop` status 1 in a test module. Other stops keep status 101.
+
+**The limits of the engine.** When the generator detects a possible [limit of the engine](intermediate-representation.md#33-stops), it installs a handler around the entry.
 
 ```js
 try {
@@ -39,7 +41,7 @@ try {
 }
 ```
 
-`$limit` stops with `stop: stack overflow` or `stop: out of memory` when the error is the `RangeError` of the host for one of them, and throws any other error again. The entry is wrapped only when the IR holds a cycle of calls (the stack), or a loop together with an operation that can grow a string (`concatenate` or `to_text` of a record containing a string). A program without repetition is written as before. A program can still reach a limit by writing its repetition out (thirty-one doublings of a string in a row, a chain of calls as long as the stack of the host). The generator does not look for it: such a program ends with the `RangeError` of the host, uncaught.
+The generator looks for a cycle of calls or function references and treats any indirect call as a possible cycle. A loop and an operation that can grow a string anywhere in the program also suffice. Some operations warrant a handler even on their own, including `filled_bytes`, string repetition and `BigInt` multiplication or exponentiation. The test can miss a repetition written out by hand. Thirty-one successive doublings by concatenation can still end in an uncaught `RangeError`.
 
 `$limit` first checks `error instanceof RangeError`, then matches the entire message. It rethrows the original error for any other class or message.
 
@@ -47,6 +49,8 @@ try {
 | --- | --- | --- |
 | Bun 1.4.5 | `Maximum call stack size exceeded.` | `Out of memory` |
 | Node.js 26.13.1 | `Maximum call stack size exceeded` | `Invalid string length` |
+
+The messages `Maximum BigInt size exceeded` and `Out of memory: BigInt generated from this operation is too big` also report an out-of-memory stop.
 
 Both stops write one line to standard error and exit with status 101. The handler can only report an exception the host throws. A process killed by the system cannot run it.
 
@@ -57,7 +61,7 @@ Both stops write one line to standard error and exit with status 101. The handle
 | `name` | `name` |
 | `name.1` | `name$1` |
 | `%0`, `%entry` | `$0`, `$entry` |
-| A name that JavaScript reserves or refuses as a binding in strict code (`new`, `eval`, `arguments`, …), a global the output uses (`console`, `process`, `BigInt`, `String`, `Number`, `Array`, `RangeError`) or should never hide (`undefined`, `NaN`, `Infinity`), a helper, or a local that has the name of a function of the program | The name followed by `$`, as many times as it takes to be free |
+| A name that JavaScript reserves or refuses as a binding in strict code (`new`, `eval`, `arguments`, …), a global the output uses (`console`, `process`, `BigInt`, `String`, `Number`, `Array`, `RangeError`) or should never hide (`undefined`, `NaN`, `Infinity`), `$modules`, a helper, or a local that has the name of a function of the program | The name followed by `$`, as many times as it takes to be free |
 
 No identifier of Fa contains `$`, so these names and the helpers never meet a source name. A local that has the name of a function is renamed because JavaScript hides the function in the whole block, the initializer of the local included.
 
@@ -68,6 +72,9 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `local x: T = value` | `const x = value;` or `let x = value;` when the function assigns `x` again |
 | `local x: T` | `let x;` |
 | `x = value` | `x = value;` |
+| `expose count as initial`, `module initial()` for function 0 | `$modules[0] = () => (count);`, `$modules[0]()` |
+| `closure step()`, `closure step(n)` | `step`, `step.bind(undefined, n)` |
+| `call @op(x)` | `op(x)` |
 | `record(1, none)` for `{ x: Int53, label: String? }` | `{x: 1, label: undefined}` |
 | `record(inner, name)` for `{ inner: …, name: String }` | `{inner, name}`: see below |
 | `record(1, "one")` for the tuple `(Int53, String)` | `[1, "one"]` |
@@ -79,6 +86,10 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `call array.take(items, index)` | `items.splice(index, 1)[0]` |
 | `call array.pop(items)` | `items.pop()` |
 | `call array.reverse(items)`, `call array.sort(items)` | `items.reverse()`, `items.sort(comparator)` for [numeric values](../packages/codegen-js/tests/programs/array-reordering.js) |
+| `array(pair)` for a map, `array(x)` for a set | `$table([pair], true)`, `$table([x], false)` |
+| `key_index(scores, key)` | `$keyIndex(scores, key)` |
+| `call table.put(scores, pair)` | `$tablePut(scores, pair)` |
+| `call table.take(scores, i)` | `scores.splice(i, 1)[0]` |
 | `to_bytes(items)`, `bytes_to_array(data)` | `Uint8Array.from(items)`, `Array.from(data)` |
 | `filled_bytes(length, value)` | `$filledBytes(length, value)` |
 | `encode_utf8(text)`, `decode_utf8(data)`, `decode_utf8_lossy(data)` | `$encodeUtf8(text)`, `$decodeUtf8(data)`, `$decodeUtf8Lossy(data)` |
@@ -152,6 +163,12 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `console.log`, `console.error` | `console.log(a, b)`, `console.error(a, b)`, or one template: see below |
 | An integer, a Boolean, a string constant | `42`, `-7`, `true`, `"text"` with the escapes of JavaScript. A null character before a digit is `\x00`, because strict code reads `\01` as an octal escape. |
 
+**A [module read](../conformance/ir/level-2/module-values.ir) calls a getter.** `expose` installs it at the initializer's function index. Each invocation reads the entry local again and copies the result according to its declared type. Subsequent assignments are visible to later reads. Earlier results keep their values. Reading never reruns the initializer.
+
+**A [closure](../conformance/ir/level-2/closures.ir) binds the leading parameters.** The generator converts captures to the parameter types and copies aggregates at creation. With no captures the function itself suffices. An indirect call converts arguments according to the local's function type and uses the ordinary [failure handler](#36-failures). A function alternative tests `typeof value === "function"`.
+
+[Common methods](../conformance/level-2/methods/common.fa) use the branches and ordinary calls of the IR. A [guarded call](../conformance/level-2/methods/safe-access.fa) evaluates its arguments only in the branch that calls the method. [Callback loops](../conformance/level-2/array-callbacks.fa) retain the IR order of reads, writes and calls, including the point where a failure ends the loop.
+
 **A named union member carries its tag.** The generator collects full tags from every function result and local type, including parameters and nested types. Sorted distinct names receive integers starting at zero. The [examples above](#33-statements-and-values) assume only the three `Shape` members occur.
 
 The property `$t` cannot collide with a source field. A member with object data has the object's fields beside `$t`. A member without data has only `$t`. Every other data type occupies `value`, including a tuple, a nested member and a union that can hold an object.
@@ -159,6 +176,12 @@ The property `$t` cannot collide with a source field. A member with object data 
 A tagged alternative tests its number. Optional chaining protects the read on `undefined`. A scalar's `$t` is `undefined`, so it never matches a number. When a union contains tagged alternatives, an ordinary object requires an absent tag. A possible scalar or `None` adds a preceding `typeof` test. A possible tuple adds `!Array.isArray(value)`, and the tuple itself uses `Array.isArray(value)`.
 
 **An array has the same kind as a tuple.** All tuple tests above also apply to arrays. A proven index uses brackets directly on either side of an assignment. The presentation counts the index local as a read in both places.
+
+**[Sets and maps](../conformance/ir/level-2/table-update.ir) keep insertion order in arrays.** The `$map` property is `false` for a set of items and `true` for a map of pairs. A [union](../conformance/ir/level-2/table-union.ir) distinguishes these from plain arrays and tuples by the marker, absent on both. The steps `[as:set]`, `[as:map]` and `[as:array]` add nothing to the printed path. A table copy applies the usual array copy to the items and restores the marker with `Object.assign`.
+
+`$table` inserts each item with `$tablePut`. A duplicate leaves a set unchanged or replaces the pair at its existing position in a map. Only a new key returns `true`. [Lookup](../conformance/ir/level-2/table-lookup.ir) searches linearly and returns `-1` for absence. Construction and equality can therefore take quadratic time.
+
+`$tableEqual` compares tables independently of insertion order. It uses SameValueZero recursively for keys, so both zeros agree and `NaN` matches itself. Ordinary map values keep IEEE comparison unless the entire map is part of a key. [Private fields](../conformance/ir/level-2/private-field.ir) retain their `#` prefix in storage and copies. Equality and printing omit them.
 
 **A tuple is an array**, since the IR writes it as a record whose fields are named by their positions (`fa_ir::is_tuple`): the literal lists the items in order, a step is the [path of the IR](intermediate-representation.md#24-operands-and-constants) `pair[0]`, and every rule below on records holds for tuples as it is.
 
@@ -280,7 +303,7 @@ function $float32Text(value) {
 
 ### 3.4 Checks and stops
 
-A `stop` statement calls `$stop` with the reason as written and the place in the source file of the function. Like a `return`, it ends its block. The call can stand at the top level.
+A `stop` statement calls `$stop` with the reason as written and the place in the source file of the function. Like a `return`, it ends its block. The call can stand at the top level. Checks use the same source convention. The printer combines the file of the IR function with the line and column of the operation. Presentation preserves this location when it folds a check into an expression.
 
 ```js
 function $stop(reason, place) {
@@ -427,7 +450,7 @@ Each rewrite works on the JavaScript tree and keeps the order in which the calls
 - The initializer makes no change through a place. A removal must run before even the first plain read in the following statement.
 - The expression that results nests at most 128 deep (`MAXIMUM_EXPRESSION_DEPTH`).
 
-Declarations fold one at a time, from the last one backwards, each judged on the statement as the previous folds left it. So the calls and the checks run in the order of the IR. A local read moves only across folded temporaries, never across an assignment, and no statement of level 0 changes a local of another function.
+Declarations fold one at a time, from the last one backwards, each judged on the statement as the previous folds left it. A local read moves only across folded temporaries, never across an assignment. The local called indirectly and the local named by `expose` both count as reads. Binding a function runs no user code. The order checks still apply to its captures, to indirect calls, module reads and table updates.
 
 **Only a constant can cross another statement.** The count of reads records the position of the reader from the end of its block. For a single-use temporary initialized with a number, string, Boolean or `undefined`, the same fold tries that statement directly in the remaining block. It still has to find the whole local there. The literal reads nothing, calls nothing and cannot fail. An update can therefore write `point.y = 8` after writing `point.x`. A read of `point.x` for a swap must see its old value, and a call can print or fail. Both keep the ordinary order rules.
 
@@ -456,8 +479,10 @@ A different root or prefix, a different absent value or a copy such as `{...user
 | Golden files | An IR program and the JavaScript expected for it, side by side |
 | Runs | Each program of the IR corpus (`conformance/ir/`) is generated, run with Bun, and compared with the output, the exit status and the standard error it announces |
 | Presentation off | The same runs with the direct translation only: both forms behave the same |
-| Limits (`tests/limits.rs`) | The `try` around the entry written only for a program that repeats, the rethrow of other errors by `$limit`, the folds and merges bounded in depth, and console calls of 256 arguments or with every byte of a string |
+| Limits (`tests/limits.rs`) | The conditions for the `try` around the entry, the rethrow of other errors by `$limit`, the folds and merges bounded in depth, and console calls of 256 arguments or with every byte of a string |
 | Refusals (`tests/refusals.rs`) | Native integer ranges and enumeration members outside `Int53`, and exact wide constants |
+
+The [level 2 IR programs](../conformance/ir/level-2/) exercise the operations directly. The driver also runs [Fa programs](../conformance/level-2/) through the interpreter and both JavaScript styles.
 
 ## 6. Decisions
 
@@ -551,8 +576,8 @@ Decided by Fable on 2026-12-20.
 - **Helpers for the checks, not inline tests.** `$add(i, 1, …)` reads better than a test after each operation, and the engines inline a function this small.
 - **Integer operations prevent `-0` where it is made.** Every later use can rely on a single integer zero.
 - **A JavaScript tree between the IR and the text.** Folding needs nested expressions, which the IR does not have by design. The tree is small and private to the generator.
-- **One `try` around the entry for the limits of the engine**, written only for a program that repeats. A handler on the whole process (`uncaughtException`) would act on the host of a library, and a counter in every call would cost what the output must not pay. A straight program keeps its statements at the top level. The rule is syntactic and misses a repetition written out by hand: closing that hole means a `try` in every program.
-- **The helpers are written at the end of the module**, only the ones the program uses. A shared runtime module arrives with the modules of level 2.
+- **One `try` around the entry for the limits of the engine.** A handler on the whole process (`uncaughtException`) would act on the host of a library. A counter in every call would cost time even in programs without recursion. [Section 3.1](#31-module) gives the current conditions for the handler.
+- **The helpers are written at the end of the module**, only the ones the program uses. The same helpers serve all source files compiled together.
 - **One template for a console call that JavaScript could format.** The other way, a helper that escapes `%`, would change the text of every such call and hide the arguments.
 
 ### Unions

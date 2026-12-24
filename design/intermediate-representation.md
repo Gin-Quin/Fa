@@ -650,6 +650,7 @@ The IR grows by addition. These four properties of level 0 never change, because
 | Level | Addition |
 | --- | --- |
 | 3 | **Use of a value**: every operand says whether it copies, moves or borrows. **Destruction**: a `drop` statement on each exit of a scope, written by the ownership analysis; flags for the values moved on some paths only. Parameters say whether they borrow or own. References with their owner. |
+| 4 | [Independent native units](incremental-compilation.md#what-crosses-a-module-boundary) identify imported and exported declarations by stable symbols. Each unit carries the signatures and layouts its calls require. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
 | 6 | The read and the write of an observed place as statements. `watch` and `derived` as closures. |
 

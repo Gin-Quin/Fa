@@ -14,6 +14,6 @@ Add pools, relations, columnar collections, [foreign code](../../documentation/a
 
 ## When the level opens
 
-Separate the work by domain. Record the ownership rules for values crossing a worker or foreign boundary and the inputs available to compile-time evaluation.
+Separate the work by domain. Record the ownership rules for values crossing a worker or foreign boundary and the inputs available to compile-time evaluation. Include [static inputs](../incremental-compilation.md#processing-a-revision) in dependency tracking and test a change to a file read at compile time with all Fa sources unchanged.
 
 Follow the [level rules](../compiler-architecture.md#rules-of-the-rebuild) and [review legacy cases](../../conformance/README.md#admitting-a-legacy-program) before admitting them.

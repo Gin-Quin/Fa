@@ -26,6 +26,8 @@ source ──parse──▶ syntax tree ──check──▶ checked program ─
 
 A stage is a function from its input to its output. It keeps no state between two calls, and it never changes its input.
 
+For [incremental compilation](incremental-compilation.md), the driver will retain results between calls. Each stage supplies its dependencies and the facts that later stages can observe. The same pipeline must also work with an empty cache.
+
 The [contracts design](contracts.md) traces a single proof through the checker and lowering, and shows how proofs cross files and how effects will change them.
 
 ## Crates
@@ -66,12 +68,14 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 | 0 | Integers, booleans, strings and templates, `let`, `mutable`, assignment, functions and calls, `if`, `while`, `loop`, `break`, `continue`, `return`, `console.log` | [Runs on both engines](tasks/Run%20the%20conformance%20programs%20of%20level%200%20on%20every%20engine.md) |
 | 1 | Numbers, ranges, objects, tuples, unions, enumerations, `Fields`, `when`, optionals, errors, contracts, arrays, strings, bytes, `for`, tests | [Runs on both engines](tasks/Implement%20language%20level%201.md) |
 | 2 | Generics, methods, destructuring, maps and sets, function values, modules of several files | [Runs on both engines](tasks/Implement%20language%20level%202.md) |
-| 3 | Ownership, references, destructors, effects | [Ready to start](tasks/Implement%20language%20level%203.md) |
-| 4 | Native engine for levels 1 to 3 | [Backlog](tasks/Implement%20language%20level%204.md) |
+| Before 3 | [Incremental compilation](incremental-compilation.md) · Stable identities, module interfaces and invalidation rules | [Design complete](tasks/Define%20incremental%20compilation%20boundaries.md) |
+| 3 | Ownership, references, destructors and effects across module boundaries | [Ready to start](tasks/Implement%20language%20level%203.md) |
+| 4 | Native engine for levels 1 to 3 with independently generated units | [Backlog](tasks/Implement%20language%20level%204.md) |
+| After 4 | First incremental builds and cache, checked against clean builds | [Requires level 4](tasks/Reuse%20compilation%20results%20across%20edits.md) |
 | 5 | Tasks and cancellation | [Backlog](tasks/Implement%20language%20level%205.md) |
 | 6 | Reactivity and components | [Backlog](tasks/Implement%20language%20level%206.md) |
 | 7 | Pools, relations, columnars, foreign code, workers, compile-time evaluation | [Backlog](tasks/Implement%20language%20level%207.md) |
-| Then | Performance: parallel analysis, incremental analysis, optimizations | After level 7 |
+| After 7 | Parallel compilation, peak memory, throughput and generated code optimizations | Planned |
 
 The [journal](journal.md) records integrated work and dated checks. The [task views](tasks.base) track individual changes and their prerequisites.
 

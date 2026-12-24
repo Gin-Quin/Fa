@@ -4,6 +4,16 @@
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
 
+## 2026-12-24
+
+### Incremental compilation design before level 3
+
+**Compiler baseline** `908206cb0` · Rust formatting and Clippy passed · 880 tests passed · the optional parser stress test passed separately · all six task tests passed
+
+The [design](incremental-compilation.md) separates declaration identity from file revisions and records which callers depend on a contract, a body or a source location. [Level 3](tasks/Implement%20language%20level%203.md) can start with ownership in the IR and borrowed references. [Level 4](tasks/Implement%20language%20level%204.md) adds independent native units. The [first cache](tasks/Reuse%20compilation%20results%20across%20edits.md) follows level 4.
+
+The driver compiled 26 revisions across [seven projects](incremental-compilation.md#clean-build-comparisons) from scratch on both target layouts. The interpreter ran the accepted programs on both layouts. For the JavaScript layout, both styles on Bun, `fa run` and `fa compiler interpret` matched the driver. Tightening a predicate made the same call fail with `E-CONTRACT-1`. Undoing the edit restored the output `3`.
+
 ## 2026-12-22
 
 ### Level 2 complete

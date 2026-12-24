@@ -174,7 +174,7 @@ Requiring both `old` and `new` on changeable observations makes a review mechani
 | [Checked program](../packages/checker/src/checked.rs) | Record what operations need a check, following `Overflow`. Keep calls to executable predicates as ordinary Boolean calls. Erase specification-only expressions. |
 | [Lowering](lowering.md), IR and engines | Lower checked operations once in source order. No predicate expansion at runtime, contract instruction, snapshot, additional argument or new engine dependency. |
 
-A separate package interface will need typed conditions over parameter positions, visible fields, entry and exit observations and the result. Include the definitions of predicates referenced by that interface, transitively. A predicate edit can change the meaning of unchanged clause text. Key later incremental checks on this interface, target and arithmetic policy.
+A separate package interface will need typed conditions over parameter positions, visible fields, entry and exit observations and the result. Include the definitions of predicates referenced by that interface, transitively. A predicate edit can change the meaning of unchanged clause text. Track the interface, target and arithmetic policy at the [stages that use them](incremental-compilation.md#processing-a-revision).
 
 ## Integration and acceptance
 

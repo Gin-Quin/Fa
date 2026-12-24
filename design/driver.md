@@ -72,6 +72,8 @@ pub fn bun() -> Option<PathBuf>;
 
 The codebase parser supplies folder tables, including the contents of parenthesized folders. The parser combines the loaded files into one tree with a source map. The checker resolves names, orders initializers for each entry and supplies a single checked program to lowering. JavaScript generation emits one module per program.
 
+Each compilation starts with a fresh analysis. The [incremental design](incremental-compilation.md#processing-a-revision) describes how a driver session will reuse results across edits and retain this path for comparison.
+
 ### Configuration and dependencies
 
 [Configuration](../packages/driver/src/configuration.rs) compiles the selected configuration and its helper files with overflow checks enabled. The driver validates the IR for evaluation, runs it on the interpreter and checks the exported value against the [configuration schema](../packages/checker/src/configuration.rs). Package configurations can see workspace helpers through `workspace`. The driver applies workspace settings, package settings, then their respective `overrides.bun` settings. It uses the package name, entry, build output, overflow policy, test patterns and test timeout. Target lists determine whether a dependency supports Bun.

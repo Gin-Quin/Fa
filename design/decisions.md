@@ -336,6 +336,14 @@ Choose the renderer by target at build time. Typed primitives have host implemen
 
 ## Compiler and runtime
 
+### Incremental builds must agree with clean builds
+
+Compiler architecture, 2026-12-24.
+
+An unchanged call can become invalid when a predicate in another file changes. Adding a sibling can redirect a name that used to resolve at the root. Record the facts a compilation actually reads, including unsuccessful lookups. Keep declaration identity independent of source offsets and allocation order so that an edit in one file preserves the identities in another.
+
+The driver owns reuse across revisions. Keep the [stages](compiler-architecture.md#pipeline) independent of session state and use a fresh build as the reference for diagnostics and execution. [Module interfaces](incremental-compilation.md#what-crosses-a-module-boundary) include ownership and effects from level 3. Cache implementation follows the native engine.
+
 <a id="local-immutable-collections-on-the-stack-user-decision-2026-11-15"></a>
 
 ### Minimal representations and caller-owned results

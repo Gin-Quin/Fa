@@ -165,13 +165,14 @@ just test
 
 ## Browsing tasks
 
-Start with the [level 3 plan](design/tasks/Implement%20language%20level%203.md). Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
+Start with the [level 3 plan](design/tasks/Implement%20language%20level%203.md). The [incremental compilation design](design/incremental-compilation.md) describes the module boundaries for levels 3 and 4. Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
 
 | Find | Command |
 | --- | --- |
 | Ready work in priority order | `just tasks list --status todo` |
 | Completed integrations and review cases | `just tasks read --tag integration --status done` |
 | Open level 3 work | `just tasks list --tag level-3 --status todo --status blocked --status backlog` |
+| Incremental compilation | `just tasks list --tag incremental` |
 | Every task | `just tasks list` |
 
 In Obsidian, open the repository root as a vault and open [tasks.base](design/tasks.base). **Next** shows ready work. **Level 3** groups open tasks by status. **Blocked** shows prerequisites. **Table** includes completed work. **By tag** groups by the first tag. The optional [Kanban Base](https://community.obsidian.md/plugins/kanban-base) plugin lets you change a task’s status by dragging its card on **Board**.

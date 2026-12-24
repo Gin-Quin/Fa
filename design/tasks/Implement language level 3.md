@@ -6,7 +6,7 @@ area: Compiler
 tags: [compiler, levels, level-3, ownership, references, effects]
 ids: []
 depends-on:
-  - "[[Implement language level 2]]"
+  - "[[Define incremental compilation boundaries]]"
   - "[[Represent ownership and cleanup in the IR]]"
   - "[[Resolve places and borrowed references]]"
   - "[[Lower references with their owners]]"
@@ -23,6 +23,8 @@ depends-on:
 
 Analyze ownership in the [IR](../intermediate-representation.md#6-what-the-later-levels-add). Cover copies, moves, references, destructors and effects.
 
+The [architecture step](Define%20incremental%20compilation%20boundaries.md) is complete. Use the [module interface](../incremental-compilation.md#what-crosses-a-module-boundary) for facts a caller needs. The driver continues to build from scratch through level 4.
+
 ## Work by area
 
 Use `just tasks list --tag level-3 --status todo` for ready work. Each note lists its direct prerequisites.
@@ -37,5 +39,7 @@ Use `just tasks list --tag level-3 --status todo` for ready work. Each note list
 ## Acceptance
 
 Use the [reference rules](../../documentation/advanced/reference-checking.md) to check which facts survive a call. Exercise destruction on return, failure and loop exits.
+
+In a multi-file case, change only an exported effect or returned owner path. Show how the unchanged caller's diagnostics follow that change through an alias or stored function.
 
 Follow the [level rules](../compiler-architecture.md#rules-of-the-rebuild) and [review legacy cases](../../conformance/README.md#admitting-a-legacy-program) before admitting them. Compare the reference interpreter with both JavaScript styles. [Native execution](Implement%20language%20level%204.md) follows at level 4.

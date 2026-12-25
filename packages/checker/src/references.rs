@@ -1055,7 +1055,7 @@ impl<'tree> Checker<'tree> {
 		} else if body.facts.references.0[&local].mutable {
 			"Move it with `reuse`"
 		} else {
-			"Declare it again with `use`"
+			"Use it before the change, or bind its place again with `use`"
 		};
 		self.error(
 			code,

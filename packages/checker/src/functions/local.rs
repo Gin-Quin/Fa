@@ -11,7 +11,6 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::contracts::Contract;
-use crate::iteration::place_root;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax;
 use crate::values::{Effects, Value, Wants};
@@ -117,31 +116,15 @@ impl<'tree> Checker<'tree> {
 				return self.borrowed_argument(body, index, wants);
 			}
 		}
-		let mut value = if functions.iter().any(|id| {
+		if functions.iter().any(|id| {
 			self.functions[id.0 as usize]
 				.signature
 				.as_ref()
 				.is_some_and(|s| s.contract.access.dependent(position).is_some())
 		}) {
-			self.reference_argument(body, index, wants)?
+			self.reference_argument(body, index, wants)
 		} else {
-			self.value(body, index, wants)?
-		};
-		self.snapshot_argument(body, functions, position, &mut value);
-		Some(value)
-	}
-
-	pub(super) fn snapshot_argument(
-		&self,
-		body: &mut Body,
-		functions: &[FunctionId],
-		position: usize,
-		value: &mut Value,
-	) {
-		for id in functions {
-			if let Some(signature) = &self.functions[id.0 as usize].signature {
-				signature.contract.snapshot(self, body, position, value);
-			}
+			self.value(body, index, wants)
 		}
 	}
 
@@ -427,7 +410,7 @@ impl<'tree> Checker<'tree> {
 		{
 			let ty = interface.parameters[position];
 			let borrowed = declaration.borrows(self, body, &function.expression, (position, index));
-			let mut value = self.after_arguments(body, &held, |checker, body| match index {
+			let value = self.after_arguments(body, &held, |checker, body| match index {
 				Some(index) if borrowed => checker.borrowed_argument(body, index, Wants::Type(ty)),
 				Some(index) => checker.value(body, index, Wants::Type(ty)),
 				None => checker.array_literal(body, tail, span, Wants::Type(ty)),
@@ -440,15 +423,12 @@ impl<'tree> Checker<'tree> {
 			if borrowed {
 				self.add_callback_changes(&mut interface, position, &value)?;
 			}
-			if !self.loaded(value.value_type()) && place_root(&value.expression).is_some() {
+			if !self.loaded(value.value_type()) {
 				held.push(value.expression.clone());
 			}
 			self.check_borrowed_input(body, &value);
-			interface
-				.contract
-				.snapshot(self, body, position, &mut value);
-			let borrows = self.lends_place(&names, &value)
-				|| interface.contract.access.borrows(position, &value);
+			let borrows =
+				self.lends_place(&value) || interface.contract.access.borrows(position, &value);
 			slots[position] = Some(if borrows {
 				self.borrow_argument(body, value, &mut statements)?
 			} else {

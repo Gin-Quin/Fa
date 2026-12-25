@@ -1,0 +1,75 @@
+type Handle = {
+	id: Integer
+	function destroy = (self) => console.log("close", self.id)
+}
+type Point = { x: Integer, y: Integer }
+type Line = { start: Point, end: Point }
+type Box = {
+	items: Array<Integer>
+	function count = (self, extra: Integer): Integer => self.items.length + extra
+}
+function grow = (items: Array<Integer>): Integer mutates items => {
+	items.push(9)
+	items.length
+}
+function set = (items: Array<Integer>): Integer mutates items[0] => {
+	if 0 < items.length { items[0] = 8 }
+	0
+}
+function add = (handles: Array<Handle>): Integer mutates handles => {
+	handles.push(Handle { id = 2 })
+	handles.length
+}
+function shift = (line: Line): Integer mutates line.start.x => {
+	line.start.x += 1
+	line.start.x
+}
+function shiftAll = (points: Array<Point>): Integer mutates points[..].x => {
+	for point in points { point.x += 1 }
+	points.length
+}
+function fill = (box: Box): Integer mutates box.items => {
+	box.items.push(9)
+	0
+}
+function show = (items: Array<Integer>, number: Integer) => console.log(items, number)
+function showPoint = (point: Point, number: Integer) => console.log(point, number)
+function showHandles = (handles: Array<Handle>, number: Integer) =>
+	console.log(handles.length, number)
+function main = (): Void throws IndexError => {
+	-- An argument is the place, read by the call: the same as with `use` and `let`.
+	mutable items = [1]
+	show(items, grow(items)) -- prints: [1, 9] 2
+	use held = items
+	let length = grow(items)
+	show(held, length)                 -- prints: [1, 9, 9] 3
+	console.log(items, grow(items))    -- prints: [1, 9, 9, 9] 4
+	console.log(try items[set(items)]) -- prints: 8
+
+	-- A record of numbers has places too.
+	mutable line = Line { start = Point { x = 1, y = 1 }, end = Point { x = 5, y = 5 } }
+	showPoint(line.start, shift(line)) -- prints: { x = 2, y = 1 } 2
+	mutable points = [Point { x = 1, y = 1 }, Point { x = 2, y = 2 }]
+	mutable index = 1
+	showPoint(points[index], do {
+		index = 0
+		shiftAll(points)
+	}) -- prints: { x = 3, y = 2 } 2
+
+	-- The receiver of a method, and a value that cannot be copied.
+	mutable box = Box { items = [1] }
+	console.log(box.count(fill(box))) -- prints: 2
+	mutable handles = [Handle { id = 1 }]
+	console.log(handles.length, add(handles)) -- prints: 1 2
+	showHandles(handles, add(handles))        -- prints: 3 3
+
+	-- A field and an item are stored where they are evaluated, a number and a text too.
+	let other = Line { start = line.start, end = Point { x = shift(line), y = 0 } }
+	console.log(other.start.x, line.start.x)                    -- prints: 2 3
+	console.log([line.start, Point { x = shift(line), y = 0 }]) -- prints: [{ x = 3, y = 1 }, { x = 4, y = 0 }]
+	console.log("{items} {grow(items)}")                        -- prints: [8, 9, 9, 9] 5
+}
+try main()
+-- prints: close 1
+-- prints: close 2
+-- prints: close 2

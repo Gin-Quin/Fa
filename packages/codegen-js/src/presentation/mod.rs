@@ -11,7 +11,7 @@ mod templates;
 
 use std::collections::VecDeque;
 
-use fa_ir::{LocalId, Type};
+use fa_ir::{LocalId, Ownership, Type};
 
 use crate::tree::{Expression, Function, Statement};
 
@@ -132,6 +132,11 @@ impl<'program> Presenter<'program> {
 
 	fn temporary(&self, local: LocalId) -> bool {
 		self.locals[local.index()].name.starts_with('%')
+	}
+
+	/// Whether the local names a place that later operands may change before its operation.
+	fn is_held(&self, local: LocalId) -> bool {
+		self.temporary(local) && self.locals[local.index()].ownership == Ownership::Borrowed
 	}
 
 	/// Whether the local is a temporary that holds one value read in one place.

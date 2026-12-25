@@ -22,8 +22,12 @@ function unsafe = (_weight: Float, item: Item, _other: Integer): Integer
 => item.n
 function later = (initial: Item) => {
 	mutable item = initial
-	unsafe(1.0, item, do { -- error: E-CONTRACT-1
+	unsafe(1.0, item, do {
 		item.n = 2
+		3
+	})
+	unsafe(1.0, item, do { -- error: E-CONTRACT-1
+		item.n = 0
 		3
 	})
 }
@@ -65,9 +69,11 @@ function validate = (item: Item, _extra: Integer)
 function afterStore = (x: Item) => {
 	mutable local = x
 	validate(local, do {
-		local.n = -1
+		local.n = 1
 		0
 	})
+	positive(local)
+	local.n = -1
 	positive(local) -- error: E-CONTRACT-1
 }
 

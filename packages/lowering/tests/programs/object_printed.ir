@@ -6,7 +6,7 @@ function %entry(): Void {
 	local maybe: { x: Int53, y: Int53 }? = none
 	local %0: { label: String, start: { x: Int53, y: Int53 } } = record("edge", point)
 	call console.log(point, maybe, %0)
-	local %1: { x: Int53, y: Int53 } = point
+	borrow %1: { x: Int53, y: Int53 } = point
 	local %2: String = to_text(%1)
 	local %3: String = concatenate("at ", %2)
 	local %4: String = concatenate(%3, ", then ")

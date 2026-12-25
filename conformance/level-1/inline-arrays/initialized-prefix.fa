@@ -10,7 +10,7 @@ for value, index in values {
 }
 let snapshot = values
 console.log(values, values.pop(), values.take(0))
--- prints: [4, 4, 10] 10 4
+-- prints: [4] 10 4
 values.delete(0)
 console.log(values.pop())
 -- prints: none

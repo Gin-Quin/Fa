@@ -691,6 +691,21 @@ impl Expression {
 		}
 	}
 
+	/// The place that the expression itself reads or gives.
+	pub fn place(&self) -> Option<&Place> {
+		match self {
+			Expression::Place(place)
+			| Expression::Slice { place, .. }
+			| Expression::Iterate { place, .. }
+			| Expression::TableKind(place)
+			| Expression::Tag { place, .. }
+			| Expression::Forward(place)
+			| Expression::Loan { place, .. }
+			| Expression::Copy { place, .. } => Some(place),
+			_ => None,
+		}
+	}
+
 	/// Every local the expression reads, each time it appears.
 	pub fn reads(&self, found: &mut Vec<LocalId>) {
 		if let Expression::Call {
@@ -700,15 +715,7 @@ impl Expression {
 		{
 			found.push(*local);
 		}
-		if let Expression::Place(place)
-		| Expression::Slice { place, .. }
-		| Expression::Iterate { place, .. }
-		| Expression::TableKind(place)
-		| Expression::Tag { place, .. }
-		| Expression::Forward(place)
-		| Expression::Loan { place, .. }
-		| Expression::Copy { place, .. } = self
-		{
+		if let Some(place) = self.place() {
 			found.push(place.local);
 			read_indices(place, found);
 		}

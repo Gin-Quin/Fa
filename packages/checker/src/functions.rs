@@ -1222,11 +1222,8 @@ impl<'tree> Checker<'tree> {
 				read(self, body)
 			};
 			match (value, &mut values) {
-				(Some(mut value), Some(values)) => {
+				(Some(value), Some(values)) => {
 					self.check_borrowed_input(body, &value);
-					if let Some(contract) = contract {
-						contract.snapshot(self, body, position, &mut value);
-					}
 					effects = effects.then(value.effects);
 					values.push(value);
 					if !effects.completes {
@@ -1235,6 +1232,9 @@ impl<'tree> Checker<'tree> {
 				}
 				_ => values = None,
 			}
+		}
+		for value in values.iter_mut().flatten() {
+			self.measure(body, value);
 		}
 		(values, effects)
 	}

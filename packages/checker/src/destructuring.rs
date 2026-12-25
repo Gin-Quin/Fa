@@ -299,7 +299,7 @@ impl<'tree> Checker<'tree> {
 					.iter()
 					.all(|member| match *member {
 						Type::Object(id) => !self.types.is_tuple(id),
-						Type::Tagged(id) => self.object_payload(id).is_some(),
+						Type::Tagged(id) => self.types.object_payload(id).is_some(),
 						_ => false,
 					}) {
 					for field in fields {

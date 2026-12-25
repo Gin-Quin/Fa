@@ -39,7 +39,9 @@ pub fn into(
 	let Some(expression) = statement.expression_mut() else {
 		return false;
 	};
-	let Search::Found(read, offset) = search(expression, *local, 0) else {
+	let runs = value.contains(Expression::is_seen_call);
+	let held = |local| runs && presenter.is_held(local);
+	let Search::Found(read, offset) = search(expression, *local, 0, &held) else {
 		return false;
 	};
 	let depth = offset + presenter.depths[local.index()];
@@ -143,7 +145,14 @@ enum Search<'tree> {
 /// Follows the order of JavaScript: operands from left to right, arguments before their call.
 /// The operands that run on some paths only come after those that always run.
 /// A read under a `!` is found with its `!`, which the value it receives may absorb.
-fn search(expression: &mut Expression, local: LocalId, offset: usize) -> Search<'_> {
+/// An operation reads a `held` place after the last call before it, which must not move past
+/// that read. An argument only gives the place to its call.
+fn search<'tree>(
+	expression: &'tree mut Expression,
+	local: LocalId,
+	offset: usize,
+	held: &impl Fn(LocalId) -> bool,
+) -> Search<'tree> {
 	if expression.reads_local(local) {
 		return Search::Found(expression, offset);
 	}
@@ -151,6 +160,9 @@ fn search(expression: &mut Expression, local: LocalId, offset: usize) -> Search<
 		&& read.reads_local(local)
 	{
 		return Search::Found(expression, offset + 1);
+	}
+	if expression.place().is_some_and(|place| held(place.local)) {
+		return Search::Blocked;
 	}
 	let seen_call = expression.is_seen_call();
 	let short_circuit = matches!(
@@ -162,7 +174,12 @@ fn search(expression: &mut Expression, local: LocalId, offset: usize) -> Search<
 			}
 	);
 	for (index, operand) in expression.operands_mut().into_iter().enumerate() {
-		match search(operand, local, offset + 1) {
+		if seen_call
+			&& matches!(operand, Expression::Place(p) if p.path.is_empty() && p.local != local)
+		{
+			continue;
+		}
+		match search(operand, local, offset + 1, held) {
 			Search::NotYet => {}
 			Search::Found(..) if short_circuit && index > 0 => return Search::Blocked,
 			decided => return decided,

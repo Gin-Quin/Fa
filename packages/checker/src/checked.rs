@@ -1007,6 +1007,29 @@ impl Types {
 		&self.tagged[id.0 as usize]
 	}
 
+	pub(crate) fn object_payload(&self, id: TaggedId) -> Option<ObjectId> {
+		match self.tagged(id).data() {
+			Some(Type::Object(object)) if !self.is_tuple(object) => Some(object),
+			_ => None,
+		}
+	}
+
+	/// A value that code can change from the inside: its fields or elements.
+	pub fn has_places(&self, ty: Type) -> bool {
+		match ty {
+			Type::Object(_) | Type::Array(_) | Type::Table(_) | Type::Union(_) => true,
+			Type::Tagged(id) => self.object_payload(id).is_some(),
+			_ => false,
+		}
+	}
+
+	/// Whether a value of the type may have places. Any other value is loaded or never changes.
+	pub fn may_have_places(&self, ty: Type) -> bool {
+		self.members(&ty)
+			.iter()
+			.any(|&member| self.has_places(member))
+	}
+
 	/// Whether every value of the type is an error: a member of an `Errors` type, or a union of
 	/// such members.
 	pub fn is_error(&self, value_type: Type) -> bool {

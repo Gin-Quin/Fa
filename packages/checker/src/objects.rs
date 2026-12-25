@@ -1520,7 +1520,7 @@ impl<'tree> Checker<'tree> {
 			for member in self.types.members(&ty).to_vec() {
 				let object = match member {
 					Type::Object(id) => Some(id),
-					Type::Tagged(id) => self.object_payload(id),
+					Type::Tagged(id) => self.types.object_payload(id),
 					_ => None,
 				};
 				let owner = object.and_then(|id| self.types.object_owner(id));

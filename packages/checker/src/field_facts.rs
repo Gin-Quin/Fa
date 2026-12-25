@@ -4,7 +4,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{Expression, ExpressionKind, LocalId, ObjectPart, PathStep, Type};
+use crate::checked::{Expression, ExpressionKind, Field, LocalId, ObjectPart, PathStep, Type};
 use crate::facts::{Facts, Side};
 use crate::intervals::Interval;
 use crate::iteration::{overlaps, place, unclear};
@@ -104,15 +104,36 @@ impl Body<'_> {
 }
 
 impl<'tree> Checker<'tree> {
-	/// A projected argument still describes the fields of the original place.
-	/// The caller snapshots the fields it needs before checking the next argument.
-	pub(crate) fn field_source(&self, value: &Value) -> Option<(LocalId, Vec<String>)> {
-		if let Some(source) = value.projected_from.as_deref() {
-			return Some(source.clone());
-		}
+	/// The facts of the fields of a place that keep their value in a conversion to `target`.
+	pub(crate) fn known_fields(
+		&self,
+		body: &Body,
+		value: &Value,
+		target: Type,
+	) -> Vec<(Vec<String>, Type, Side)> {
 		let mut path = Vec::new();
-		let root = place(&value.expression, Some(&mut path))?;
-		Some((root, self.field_names(&path)?))
+		let Some(local) = place(&value.expression, Some(&mut path)) else {
+			return Vec::new();
+		};
+		let Some(names) = self.field_names(&path) else {
+			return Vec::new();
+		};
+		let (root, names) = self.observation_path(body, local, names);
+		let known = body
+			.observations
+			.iter()
+			.filter(|known| known.root == root && !matches!(known.declared, Type::Union(_)));
+		known
+			.filter_map(|known| {
+				let fields = known.fields.strip_prefix(names.as_slice())?;
+				let mut ty = target;
+				for name in fields {
+					let Type::Object(id) = ty else { return None };
+					ty = Field::find(self.types.fields(id), name)?.1.value_type;
+				}
+				Some((fields.to_vec(), ty, body.facts.read(known.slot)?))
+			})
+			.collect()
 	}
 
 	/// All names of the same stable field path use the owner's fact slot.

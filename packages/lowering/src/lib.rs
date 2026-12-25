@@ -1034,6 +1034,7 @@ impl Builder<'_> {
 		self.expression(expression, Destination::Operand)
 	}
 
+	/// An operand that its operation reads after evaluating the `later` ones.
 	fn before<'later>(
 		&mut self,
 		first: &Expression,
@@ -1046,11 +1047,35 @@ impl Builder<'_> {
 			return self.before(part, later);
 		}
 		self.preserve(first, |builder, local| {
-			later
-				.clone()
-				.into_iter()
-				.any(|next| builder.writes(next, local))
+			builder.any_writes(later.clone(), local)
 		})
+	}
+
+	/// A part of a literal, which stores the value that the part has before the `later` ones.
+	fn stored<'later>(
+		&mut self,
+		part: &Expression,
+		later: impl IntoIterator<Item = &'later Expression> + Clone,
+	) -> Operand {
+		let written = order::depends_on(part, &|local| {
+			self.any_writes(later.clone(), &self.same_root(local))
+		});
+		self.expression(
+			part,
+			if written {
+				Destination::Temporary
+			} else {
+				Destination::Operand
+			},
+		)
+	}
+
+	fn any_writes<'later>(
+		&self,
+		later: impl IntoIterator<Item = &'later Expression>,
+		local: &dyn Fn(checked::LocalId) -> bool,
+	) -> bool {
+		later.into_iter().any(|next| self.writes(next, local))
 	}
 
 	/// A write through an item can change a read of its array and vice versa.
@@ -1059,29 +1084,22 @@ impl Builder<'_> {
 		move |other| root(local) == root(other)
 	}
 
+	/// A later step can change what `expression` reads. A value with parts is held as a
+	/// `use` would, for its operation to read. Any other value is saved now.
 	fn preserve(
 		&mut self,
 		expression: &Expression,
 		written: impl Fn(&Self, &dyn Fn(checked::LocalId) -> bool) -> bool,
 	) -> Operand {
-		if order::depends_on(expression, &|local| written(self, &self.same_root(local))) {
-			let saved = self.expression(expression, Destination::Temporary);
-			if let Some(Statement::Declare {
-				local,
-				value: Some(Value::Use(input)),
-			}) = self.block.statements.last_mut()
-				&& saved.place().is_some_and(|p| p.local == *local)
-				&& let Operand::Place(place) = input
-				&& self.context.types.ownership(expression.value_type)
-					!= checked::Category::Ordinary
-			{
-				// The later operand writes the source. Save a snapshot at
-				// evaluation, before the next operand gets control.
-				*input = Operand::Copy(place.clone());
-			}
-			return saved;
+		if !order::depends_on(expression, &|local| written(self, &self.same_root(local))) {
+			return self.operand(expression);
 		}
-		self.operand(expression)
+		if !self.context.types.may_have_places(expression.value_type) {
+			return self.expression(expression, Destination::Temporary);
+		}
+		let (place, guard) = self.reference(expression);
+		let held = self.borrow_at(Destination::Temporary, expression.value_type, place, guard);
+		Operand::Place(held.into())
 	}
 
 	/// An empty array has no item to convert. Use the item type of the accepting
@@ -1680,7 +1698,11 @@ impl Builder<'_> {
 		let mut operands = Vec::with_capacity(parts.len());
 		let mut remaining = parts;
 		while let Some((part, rest)) = remaining.split_first() {
-			let operand = self.before(part.evaluated(), rest.iter().map(ObjectPart::evaluated));
+			let later = rest.iter().map(ObjectPart::evaluated);
+			let operand = match part {
+				ObjectPart::Spread { source, .. } => self.before(source, later),
+				_ => self.stored(part.evaluated(), later),
+			};
 			match part {
 				ObjectPart::Value(position, _) => {
 					operands.push((*position, (operand, FieldOrigin::Written)))
@@ -2225,6 +2247,7 @@ impl Builder<'_> {
 		Call { callee, arguments }
 	}
 
+	/// The operands of an operation, or the parts that a collection of `item` stores.
 	fn operands(
 		&mut self,
 		mut remaining: &[Expression],
@@ -2233,14 +2256,15 @@ impl Builder<'_> {
 	) -> Vec<Operand> {
 		let mut arguments = Vec::with_capacity(remaining.len());
 		while let Some((first, rest)) = remaining.split_first() {
-			let operand = if let Some(expected) = item
-				&& self.context.types.needs_item_type(first.value_type)
-			{
-				self.with_item_type(first.value_type, &self.value_type(expected), |builder| {
-					builder.before(first, rest)
-				})
-			} else {
-				self.before(first, rest)
+			let operand = match item {
+				Some(expected) if self.context.types.needs_item_type(first.value_type) => {
+					let expected = self.value_type(expected);
+					self.with_item_type(first.value_type, &expected, |builder| {
+						builder.stored(first, rest)
+					})
+				}
+				Some(_) => self.stored(first, rest),
+				None => self.before(first, rest),
 			};
 			arguments.push(if printed {
 				self.printed(first.value_type, operand)

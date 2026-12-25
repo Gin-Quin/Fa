@@ -3,7 +3,7 @@ entry %entry
 
 function %entry(): Void {
 	local point: { x: Int53, y: Int53 } = record(1, 2)
-	local %0: { x: Int53, y: Int53 } = point
+	borrow %0: { x: Int53, y: Int53 } = point
 	point.x = 5
 	local moved: { x: Int53, y: Int53, z: Int53 } = record(copy(%0.x), copy(%0.y), 3)
 	call console.log(moved, point)

@@ -6,8 +6,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	Block, Category, Expression, ExpressionKind, FloatFunction, Integer, IntegerBase, LocalId,
-	ObjectPart, Statement, Type, Types, UnionId,
+	Block, Category, Expression, ExpressionKind, FloatFunction, Integer, IntegerBase, ObjectPart,
+	Statement, Type, Types, UnionId,
 };
 use crate::facts::{Condition, Facts, Origin, Side};
 use crate::intervals::Interval;
@@ -74,10 +74,8 @@ pub enum CallFact {
 /// A checked expression, with its effects and what the facts need of it.
 #[derive(Clone)]
 pub struct Value {
-	/// A structural conversion preserves the source's public scalar fields and sizes.
-	pub(crate) projected_from: Option<Box<(LocalId, Vec<String>)>>,
-	/// The field observations required by a call, read before its next argument.
-	pub(crate) field_inputs: Vec<(crate::contracts::FieldInput, Side)>,
+	/// What was known of the scalar fields and sizes of a record when it was converted.
+	pub(crate) converted: Vec<(Vec<String>, Type, Side)>,
 	/// Only an unsuffixed literal can adapt to BigInt. A constant such as
 	/// `Int64.maxValue` retains its type even when its value is known.
 	pub integer_literal: bool,
@@ -168,8 +166,7 @@ impl Value {
 	pub fn new(kind: ExpressionKind, value_type: Type, span: SourceSpan) -> Self {
 		Value {
 			integer_literal: false,
-			field_inputs: Vec::new(),
-			projected_from: None,
+			converted: Vec::new(),
 			narrowed_from: None,
 			discriminant: None,
 			integer_payload: None,

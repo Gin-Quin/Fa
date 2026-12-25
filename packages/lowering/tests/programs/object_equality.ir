@@ -20,7 +20,7 @@ function %entry(): Void {
 	local %3: Boolean = not_equal(point, maybe)
 	local %4: Boolean = equal(maybe, none)
 	call console.log(%2, %3, %4)
-	local %5: { x: Int53, y: Int53 } = point
+	borrow %5: { x: Int53, y: Int53 } = point
 	point.x = 5
 	local %6: Boolean = equal(%5, point)
 	call console.log(%6)

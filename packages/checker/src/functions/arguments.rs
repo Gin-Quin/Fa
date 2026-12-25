@@ -360,14 +360,9 @@ impl<'tree> Checker<'tree> {
 		self.complete_call(body, function, span, parameters, supplied)
 	}
 
-	/// Whether this argument names its place in any call with these parameters.
-	pub(super) fn lends_place(&self, parameters: &[(&str, Type)], value: &Value) -> bool {
-		// A later callback can add writes to an earlier parameter.
-		let callback = parameters
-			.iter()
-			.any(|(_, ty)| matches!(ty, Type::Function(_)));
-		if callback
-			&& self.has_places(value.value_type())
+	/// Whether a call holds the place of this argument until it runs.
+	pub(super) fn lends_place(&self, value: &Value) -> bool {
+		if self.types.has_places(value.value_type())
 			&& crate::iteration::place_root(&value.expression).is_some()
 		{
 			return true;
@@ -388,7 +383,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Supplied> {
 		let first = usize::from(receiver.is_some());
 		let borrow = |checker: &Self, position, value: &Value| {
-			checker.lends_place(parameters, value)
+			checker.lends_place(value)
 				|| functions.iter().any(|id| {
 					checker.functions[id.0 as usize]
 						.signature
@@ -401,11 +396,10 @@ impl<'tree> Checker<'tree> {
 		let mut effects = Effects::NONE;
 		let mut valid = true;
 		let mut held = Vec::new();
-		if let Some(mut value) = receiver {
+		if let Some(value) = receiver {
 			if !self.loaded(value.value_type()) {
 				held.push(value.expression.clone());
 			}
-			self.snapshot_argument(body, functions, 0, &mut value);
 			effects = value.effects;
 			locals[0] = Some(if borrow(self, 0, &value) {
 				self.borrow_argument(body, value, &mut statements)?
@@ -427,9 +421,7 @@ impl<'tree> Checker<'tree> {
 				statements.push(Statement::Expression(value.expression));
 				break;
 			}
-			if !self.loaded(value.value_type())
-				&& crate::iteration::optional_place(&value.expression).is_some()
-			{
+			if !self.loaded(value.value_type()) {
 				held.push(value.expression.clone());
 			}
 			self.check_borrowed_input(body, &value);
@@ -711,8 +703,8 @@ impl<'tree> Checker<'tree> {
 			let source = body.expand_paths(&self.types, source, &path);
 			body.access.supplied.insert(local, source);
 		}
-		for (field, side) in &value.field_inputs {
-			let slot = body.observe(local, field.path.clone(), field.ty, value.span())?;
+		for (path, ty, side) in &value.converted {
+			let slot = body.observe(local, path.clone(), *ty, value.span())?;
 			body.facts.assign(slot, *side);
 		}
 		let (declaration, _) = statements::initialize(self, body, local, value, None);

@@ -175,7 +175,7 @@ impl<'tree> Checker<'tree> {
 		to: ObjectId,
 	) -> Option<Value> {
 		let span = value.span();
-		let source = self.field_source(&value);
+		let known = self.known_fields(body, &value, Type::Object(to));
 		let mut projected = self.held(body, value, span, |checker, body, local| {
 			let mut parts = Vec::new();
 			for (position, field) in checker.types.fields(to).to_vec().iter().enumerate() {
@@ -191,7 +191,7 @@ impl<'tree> Checker<'tree> {
 				span,
 			))
 		})?;
-		projected.projected_from = source.map(Box::new);
+		projected.converted = known;
 		Some(projected)
 	}
 }

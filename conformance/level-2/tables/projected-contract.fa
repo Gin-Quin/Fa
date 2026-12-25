@@ -29,6 +29,7 @@ let team: Team = { label = "A", players = [(1, { name = "Ada", power = "fly" })]
 show(team)                    -- prints: 1 1
 wrapped({ team = copy team }) -- prints: 1
 
+-- A map of other items is a new value, made when the argument is evaluated.
 function previous = (roster: Roster, _next: Integer): Integer
 	where roster.players.size > 0
 	ensures result == roster.players.size

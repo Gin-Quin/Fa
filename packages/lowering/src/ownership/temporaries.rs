@@ -1,6 +1,5 @@
 //! A compiler-introduced name can stand for a receiver or a narrowed
-//! operand. Observing that name is not an owned store. Save a snapshot
-//! only when its source can change before the observation.
+//! operand. Observing that name is not an owned store.
 
 use std::collections::HashMap;
 
@@ -9,14 +8,13 @@ use fa_ir::{
 	Block, Constant, Local, LocalId, Operand, Ownership, Place, Program, Statement, Type, Value,
 };
 
-use super::{Flow, Places, has_data, places::overlap, value};
+use super::{Flow, has_data, value};
 
 #[derive(Default, Clone, Copy)]
 struct Use {
 	eligible: bool,
 	stored: bool,
 	copied: bool,
-	snapshot: bool,
 	lookup: bool,
 	/// Its type owns nothing: a store in it only takes the fields that it shows.
 	plain: bool,
@@ -41,8 +39,7 @@ pub(super) fn classify(
 		return;
 	}
 	let flow = Flow::new(program, function);
-	let places = Places::new(function, &flow);
-	collect(&flow, &places, &mut uses);
+	collect(&flow, &mut uses);
 	// A copy of a resource only takes the fields of a narrower type.
 	for (used, &ty) in uses.iter_mut().zip(&notes.locals) {
 		used.copied &= types.ownership(ty) != Category::Unique;
@@ -82,31 +79,15 @@ fn target(statement: &Statement) -> Option<LocalId> {
 	}
 }
 
-fn collect(flow: &Flow<'_>, places: &Places, uses: &mut [Use]) {
-	let mut last = vec![0; uses.len()];
-	let mut writes = vec![Vec::new(); uses.len()];
+fn collect(flow: &Flow<'_>, uses: &mut [Use]) {
 	let mut renamed = Vec::new();
-	for (i, &statement) in flow.steps.iter().enumerate() {
-		for read in places.access(statement).reads {
-			last[read.place.local.index()] = i;
-		}
-		let mut write = |place: &Place| {
-			let place = places.resolve(place);
-			writes[place.local.index()].push((i, place));
-		};
+	for &statement in &flow.steps {
 		if let Statement::Assign { place, .. } = statement {
 			uses[place.local.index()].stored = true;
-			write(place);
 		}
 		if let Some(call) = statement.call() {
-			for argument in &call.arguments {
-				if let Operand::Borrow(place) = argument {
-					write(place);
-				}
-			}
 			if let Some(change) = call.array_change() {
 				uses[change.place.local.index()].stored = true;
-				write(change.place);
 				if let Some(item) = change.value.and_then(Operand::place)
 					&& item.path.is_empty()
 				{
@@ -140,29 +121,6 @@ fn collect(flow: &Flow<'_>, places: &Places, uses: &mut [Use]) {
 	// A second temporary only observes the first one, unless it is stored.
 	for (source, name) in renamed.into_iter().rev() {
 		uses[source].stored |= uses[name].stored;
-	}
-	// A forced receiver can precede an index or slice bound that writes
-	// the source. Mutations before the receiver (such as the previous
-	// rounds of a reduction) or after the read need no snapshot.
-	for (i, statement) in flow.steps.iter().enumerate() {
-		let Statement::Declare {
-			local,
-			value: Some(Value::Use(Operand::Place(place))),
-		} = statement
-		else {
-			continue;
-		};
-		let usage = &mut uses[local.index()];
-		if !usage.eligible || usage.stored {
-			continue;
-		}
-		let source = places.resolve(place);
-		let writes = &writes[source.local.index()];
-		let next = writes.partition_point(|(point, _)| *point <= i);
-		usage.snapshot = writes[next..]
-			.iter()
-			.take_while(|(point, _)| *point < last[local.index()])
-			.any(|(_, p)| overlap(p, &source));
 	}
 }
 
@@ -208,7 +166,7 @@ fn prepare(block: &mut Block, locals: &mut [Local], uses: &[Use], sources: &mut 
 			}
 		}
 		if !usage.stored {
-			observe(statement, target, usage.snapshot, locals, sources);
+			observe(statement, target, locals, sources);
 		}
 	}
 
@@ -237,11 +195,10 @@ fn recover_fields(statement: &mut Statement, locals: &[Local], sources: &[Option
 }
 
 /// A name that is only read needs no storage of its own. Choose between
-/// a snapshot, a borrow and a read-only view of fewer fields.
+/// a borrow and a read-only view of fewer fields.
 fn observe(
 	statement: &mut Statement,
 	target: LocalId,
-	snapshot: bool,
 	locals: &mut [Local],
 	sources: &mut [Option<Place>],
 ) {
@@ -256,13 +213,10 @@ fn observe(
 	let observed = &locals[target.index()].value_type;
 	let Some(source) = place.resolve_from(&locals[place.local.index()].value_type, |_, _| {})
 	else {
-		if snapshot {
-			statement.inputs_mut()[0] = Operand::Copy(place);
-		}
 		return;
 	};
 	let loses_tag = source != observed && matches!(observed, Type::Tagged(_));
-	if snapshot || loses_tag {
+	if loses_tag {
 		statement.inputs_mut()[0] = Operand::Copy(place);
 		return;
 	}

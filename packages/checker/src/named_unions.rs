@@ -224,24 +224,9 @@ impl Checker<'_> {
 		Some(value_type)
 	}
 
-	pub fn object_payload(&self, id: TaggedId) -> Option<ObjectId> {
-		match self.types.tagged(id).data() {
-			Some(Type::Object(object)) if !self.types.is_tuple(object) => Some(object),
-			_ => None,
-		}
-	}
-
-	/// A value that code can change from the inside: its fields or elements.
-	pub(crate) fn has_places(&self, ty: Type) -> bool {
-		match ty {
-			Type::Object(_) | Type::Array(_) | Type::Table(_) | Type::Union(_) => true,
-			Type::Tagged(id) => self.object_payload(id).is_some(),
-			_ => false,
-		}
-	}
-
 	pub fn member_object(&mut self, id: TaggedId, span: SourceSpan) -> Option<ObjectId> {
-		self.object_payload(id)
+		self.types
+			.object_payload(id)
 			.or_else(|| self.wrong_form(id, span))
 	}
 
@@ -271,7 +256,7 @@ impl Checker<'_> {
 			return None;
 		};
 		let value = Value::new(ExpressionKind::Local(local), Type::Tagged(id), span);
-		Some(if self.object_payload(id).is_some() {
+		Some(if self.types.object_payload(id).is_some() {
 			value
 		} else {
 			value.field(0, data)
@@ -316,7 +301,7 @@ impl Checker<'_> {
 	/// A member used as an object selects its data before the ordinary object operation.
 	pub fn object_data(&self, value: Value) -> Value {
 		if let Type::Tagged(id) = value.value_type()
-			&& let Some(object) = self.object_payload(id)
+			&& let Some(object) = self.types.object_payload(id)
 		{
 			return value.field(0, Type::Object(object));
 		}

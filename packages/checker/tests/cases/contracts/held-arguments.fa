@@ -1,0 +1,93 @@
+type Item = {
+	n: Integer
+	function read = (self, _extra: Integer): Integer
+		where self.n > 0
+	=> self.n
+}
+type Box = { items: Array<Integer> }
+function first = (items: Array<Integer>, extra: Integer): Integer
+	where items.length > 0
+=> items[0] + extra
+function sum = (item: Item, extra: Integer, more: Integer): Integer
+	where item.n > 0
+=> item.n + extra + more
+
+-- The contract is about each argument as the call reads it, after the last one has run.
+function filled = () => {
+	mutable items: Array<Integer> = []
+	first(items, do {
+		items.push(1)
+		0
+	})
+	first(
+		items = items
+		extra = do {
+			items.push(1)
+			0
+		}
+	)
+}
+function emptied = () => {
+	mutable items = [1]
+	first(items, do { -- error: E-CONTRACT-1
+		items.clear()
+		0
+	})
+}
+function emptiedByName = () => {
+	mutable items = [1]
+	first( -- error: E-CONTRACT-1
+		items = items
+		extra = do {
+			items.clear()
+			0
+		}
+	)
+}
+function emptiedField = () => {
+	mutable box = Box { items = [1] }
+	first(box.items, do { -- error: E-CONTRACT-1
+		box.items.clear()
+		0
+	})
+}
+function emptiedForLocal = (base: Integer) => {
+	function local = (items: Array<Integer>, extra: Integer): Integer
+		where items.length > 0
+	=> items[0] + extra + base
+	mutable items = [1]
+	local(items, do { -- error: E-CONTRACT-1
+		items.clear()
+		0
+	})
+}
+function receiver = () => {
+	mutable item = Item { n = 4 }
+	item.read(do { -- error: E-CONTRACT-1
+		item.n = 0
+		0
+	})
+}
+function bound = () => {
+	mutable item = Item { n = 4 }
+	let partial = sum with ( -- error: E-CONTRACT-1
+		item = item
+		extra = do {
+			item.n = 0
+			0
+		}
+	)
+	partial(5)
+}
+
+-- A number is loaded when it is evaluated.
+function add = (count: Integer, extra: Integer): Integer
+	where count > 0
+=> count + extra
+function loaded = () => {
+	mutable count = 1
+	add(count, do {
+		count = 0
+		0
+	})
+}

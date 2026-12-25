@@ -64,3 +64,12 @@ function built = (rows: Array<Array<Integer>>) throws IndexError mutates rows =>
 		4
 	}))
 }
+function blocks = (rows: Array<Array<Integer>>, pairs: Array<Pair>) throws IndexError mutates rows, pairs => {
+	show(do { try rows[0] }, clear(rows)) -- error: REF013
+	show(index = clear(rows), row = do { try rows[0] })
+	show(row = do { try rows[0] }, index = clear(rows)) -- error: REF013
+	console.log(do { try pairs[0] }, do {
+		pairs.clear()
+		0
+	})
+}

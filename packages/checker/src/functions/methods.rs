@@ -205,7 +205,7 @@ impl<'tree> Checker<'tree> {
 			});
 		}
 		let Type::Tagged(id) = ty else { return None };
-		let data = Type::Object(self.object_payload(id)?);
+		let data = Type::Object(self.types.object_payload(id)?);
 		Some(Method {
 			target: lookup(data)?,
 			payload: Some(data),

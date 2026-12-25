@@ -5,37 +5,35 @@ function read = (item: Item, _extra: Integer): Integer
 => item.n
 function check = (initial: Item) => {
 	mutable item = initial
-	if item.n >= 0 {
-		console.log(
-			read(item, do {
-				item.n = -1
-				0
-			})
-			item.n
-		)
-	}
-	item.n = 6
+	-- The call reads the item, so its contract is about the item as it is then.
+	let direct = read(item, do {
+		item.n = 5
+		0
+	})
+	assert direct == 5 -- warning: W-BOOL-1
+	console.log(direct, item.n)
+	item.n = -1
 	let stored = read
 	console.log(
 		stored(item, do {
-			item.n = -2
+			item.n = 6
 			0
 		})
 		item.n
 	)
-	item.n = 7
+	item.n = -1
 	console.log(
 		read(
 			item = item
 			_extra = do {
-				item.n = -3
+				item.n = 7
 				0
 			}
 		)
 		item.n
 	)
 }
-check({ n = 5 })
--- prints: 5 -1
--- prints: 6 -2
--- prints: 7 -3
+check({ n = -1 })
+-- prints: 5 5
+-- prints: 6 6
+-- prints: 7 7

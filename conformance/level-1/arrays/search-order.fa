@@ -20,4 +20,4 @@ let index = values.indexOf(do {
 	4
 })
 console.log(found, index, values.isEmpty())
--- prints: true 0 true
+-- prints: false none true

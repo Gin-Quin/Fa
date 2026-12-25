@@ -178,8 +178,13 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			let mut value = self.value(body, index, Wants::Type(source.parameters[position]))?;
-			source.contract.snapshot(self, body, position, &mut value);
+			let value = self.after_arguments(
+				body,
+				values.iter().map(|value| &value.expression),
+				|checker, body| {
+					checker.value(body, index, Wants::Type(source.parameters[position]))
+				},
+			)?;
 			if declared && !literal(&value) {
 				self.error(
 					codes::DYNAMIC_FUNCTION,

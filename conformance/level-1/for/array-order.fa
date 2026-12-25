@@ -23,4 +23,4 @@ for item in values {
 -- prints: select
 -- prints: [[11, 12], [3, 4]]
 -- prints: 1 7
--- prints: [7] [8]
+-- prints: [8] [8]

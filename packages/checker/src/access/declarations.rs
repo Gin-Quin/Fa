@@ -58,7 +58,7 @@ impl<'tree> Checker<'tree> {
 				}
 				if !reference
 					&& matches!(root, Root::Parameter(_) | Root::Requirement(_))
-					&& !self.has_places(ty)
+					&& !self.types.has_places(ty)
 				{
 					self.error(
 						codes::FLAT_PARAMETER,
@@ -203,7 +203,7 @@ impl<'tree> Checker<'tree> {
 					.value_type,
 			),
 			(Type::Tagged(id), Step::Field(_)) => {
-				self.step_type(Type::Object(self.object_payload(id)?), step)
+				self.step_type(Type::Object(self.types.object_payload(id)?), step)
 			}
 			(Type::Array(id), Step::Item(_)) => Some(self.types.item_type(id)),
 			(Type::Table(id), Step::Item(_)) => Some(self.types.map_pair(id)?.1),

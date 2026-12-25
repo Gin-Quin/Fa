@@ -3,11 +3,11 @@ users.push("Cleo")
 users.insert(1, "Dan")
 users.delete(0)
 console.log(users, users.length, users.take(1), users)
--- prints: ["Dan", "Bao", "Cleo"] 3 Bao ["Dan", "Cleo"]
+-- prints: ["Dan", "Cleo"] 3 Bao ["Dan", "Cleo"]
 users.insert(users.length, "Eve")
 users.insert(-1, "Dia")
 console.log(users, users.take(-2), users.pop(), users)
--- prints: ["Dan", "Cleo", "Dia", "Eve"] Dia Eve ["Dan", "Cleo"]
+-- prints: ["Dan", "Cleo"] Dia Eve ["Dan", "Cleo"]
 let snapshot = users
 users.clear()
 console.log(snapshot, users, users.length, users.pop())

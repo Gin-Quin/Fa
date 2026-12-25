@@ -330,12 +330,23 @@ impl<'tree> Checker<'tree> {
 		{
 			return false;
 		}
-		let side = self
-			.length_slot(body, local, &path, array.value_type(), array.span())
-			.and_then(|slot| body.facts.read(slot));
-		array.interval = side.map(|side| side.interval);
-		array.origin = side.and_then(|side| side.origin);
+		self.measure(body, array);
 		true
+	}
+
+	/// The length that a held collection has now, after code that may have changed it.
+	pub(crate) fn measure(&self, body: &mut Body, collection: &mut Value) {
+		let mut path = Vec::new();
+		let ty = collection.value_type();
+		if matches!(ty, Type::Array(_) | Type::Table(_))
+			&& let Some(local) = place(&collection.expression, Some(&mut path))
+		{
+			let side = self
+				.length_slot(body, local, &path, ty, collection.span())
+				.and_then(|slot| body.facts.read(slot));
+			collection.interval = side.map(|side| side.interval);
+			collection.origin = side.and_then(|side| side.origin);
+		}
 	}
 
 	/// Find the item after its index has run, in the array as it is then.

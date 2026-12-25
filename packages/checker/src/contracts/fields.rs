@@ -8,6 +8,7 @@ use crate::check::Checker;
 use crate::checked::{ExpressionKind, Field, LocalId, ObjectPart, Type};
 use crate::facts::{Condition, Origin, Side};
 use crate::intervals::Interval;
+use crate::iteration::place;
 use crate::scopes::{Body, LocalKind};
 use crate::syntax;
 use crate::values::Value;
@@ -60,11 +61,19 @@ impl FieldInput {
 		body.facts.read(slot)
 	}
 
-	/// Read the identity at argument evaluation. A narrower record may
+	/// Read the identity when the call runs. A narrower record may
 	/// present the fields in a different order from the written type.
 	fn read(&self, checker: &Checker, body: &mut Body, value: &Value) -> Option<Side> {
-		if let Some((root, names)) = checker.field_source(value) {
-			let (root, mut names) = checker.observation_path(body, root, names);
+		let mut converted = value.converted.iter();
+		if let Some((_, _, side)) =
+			converted.find(|(path, ty, _)| (path, ty) == (&self.path, &self.ty))
+		{
+			return Some(*side);
+		}
+		let mut path = Vec::new();
+		if let Some(local) = place(&value.expression, Some(&mut path)) {
+			let names = checker.field_names(&path)?;
+			let (root, mut names) = checker.observation_path(body, local, names);
 			names.extend_from_slice(&self.path);
 			if names.is_empty() {
 				return body.parameter_side(root);
@@ -109,17 +118,7 @@ impl FieldInput {
 	}
 
 	pub fn argument(&self, checker: &Checker, body: &mut Body, value: &Value) -> Side {
-		if self.exit {
-			return self
-				.read(checker, body, value)
-				.unwrap_or_else(|| Side::within(self.range()));
-		}
-		value
-			.field_inputs
-			.iter()
-			.find(|(saved, _)| saved == self)
-			.map(|(_, side)| *side)
-			.or_else(|| self.read(checker, body, value))
+		self.read(checker, body, value)
 			.unwrap_or_else(|| Side::within(self.range()))
 	}
 }
@@ -256,21 +255,6 @@ impl Contract {
 			}
 		}
 		true
-	}
-
-	pub(crate) fn snapshot(
-		&self,
-		checker: &Checker,
-		body: &mut Body,
-		parameter: usize,
-		value: &mut Value,
-	) {
-		for field in self.fields.iter().filter(|field| {
-			field.parameter == parameter && !field.exit && !self.access.mutates(parameter)
-		}) {
-			let side = field.argument(checker, body, value);
-			value.field_inputs.push((field.clone(), side));
-		}
 	}
 
 	pub(crate) fn append_fields(

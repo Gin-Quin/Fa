@@ -243,7 +243,7 @@ impl<'tree> Checker<'tree> {
 			.map(|&member| {
 				let object = match member {
 					Type::Object(id) if !self.types.is_tuple(id) => id,
-					Type::Tagged(id) => self.object_payload(id)?,
+					Type::Tagged(id) => self.types.object_payload(id)?,
 					_ => return None,
 				};
 				let (field, _) = Field::find(self.types.fields(object), name)?;

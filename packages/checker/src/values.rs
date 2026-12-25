@@ -363,6 +363,26 @@ impl Value {
 		self
 	}
 
+	/// The source of a `copy`, and whether there is one.
+	pub(crate) fn copy_source(mut self) -> (Self, bool) {
+		match self.expression.kind {
+			ExpressionKind::Copy(source) => {
+				self.expression = *source;
+				(self, true)
+			}
+			_ => (self, false),
+		}
+	}
+
+	/// A part read from the source of a `copy`.
+	pub(crate) fn copied_if(self, copies: bool, types: &Types) -> Self {
+		if copies {
+			self.stored_item(types)
+		} else {
+			self
+		}
+	}
+
 	/// A storage operation that already has permission to copy its input.
 	pub fn copied(mut self) -> Self {
 		self.expression = Expression {
@@ -547,6 +567,8 @@ pub enum Wants {
 	ArraySource(Type),
 	/// A value of this type.
 	Type(Type),
+	/// A value of this type that `copy` duplicates: its source keeps its parts.
+	Copy(Type),
 	/// A value of this type that the function returns: each value that an `if` does not hand
 	/// to its arms proves the guarantees of the function.
 	Result(Type),
@@ -564,7 +586,7 @@ impl Wants {
 	/// What the place wants of a value, besides the guarantees.
 	pub fn value(self) -> Wants {
 		match self {
-			Wants::Result(expected) => Wants::Type(expected),
+			Wants::Result(expected) | Wants::Copy(expected) => Wants::Type(expected),
 			wants => wants,
 		}
 	}

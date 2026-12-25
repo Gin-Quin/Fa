@@ -333,7 +333,10 @@ impl<'tree> Checker<'tree> {
 			Wants::Type(expected) if !is_void => expected,
 			_ => value.value_type(),
 		};
-		self.record_store(body, value, target)
+		let copies = matches!(wants, Wants::Copy(_))
+			&& self.types.changes_records(value.value_type(), target)
+			&& crate::iteration::place_root(&value.expression).is_some();
+		self.record_store(body, if copies { value.copied() } else { value }, target)
 	}
 
 	/// An already checked value. An integer can fit by its interval or compare
@@ -728,11 +731,16 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
-		let mut value = self.value(body, operand, wants.value())?;
+		let wants = wants.value();
+		let operand_wants = match wants {
+			Wants::Type(expected) if self.types.has_places(expected) => Wants::Copy(expected),
+			_ => wants,
+		};
+		let mut value = self.value(body, operand, operand_wants)?;
 		if value.effects.completes {
 			// A copy to a narrower record duplicates only the selected
 			// data. The original owner retains its destructor.
-			let value_type = match (wants.value(), value.value_type()) {
+			let value_type = match (wants, value.value_type()) {
 				(Wants::Type(expected), ty @ Type::Object(_)) => {
 					self.types.alternative_for(expected, ty).unwrap_or(ty)
 				}

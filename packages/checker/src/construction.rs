@@ -317,15 +317,24 @@ impl<'tree> Checker<'tree> {
 		let span = source.span();
 		let target = initial.value_type();
 		let expected = self.types.collection_item(target)?;
-		let source = source.giving_items(&self.types, expected);
+		let (source, copies) = source.copy_source();
+		let source = if copies {
+			source
+		} else {
+			source.giving_items(&self.types, expected)
+		};
 		self.fold_collection(
 			body,
 			source,
 			initial,
 			|checker, body, _, result, item, _| {
-				let converted = checker
-					.typed(body, item, Wants::Type(expected), false)?
-					.copied();
+				let is_rebuilt = checker.types.changes_records(item.value_type(), expected);
+				let converted = checker.typed(body, item, Wants::Copy(expected), false)?;
+				let converted = if is_rebuilt {
+					converted
+				} else {
+					converted.copied()
+				};
 				let insert = match target {
 					Type::Table(_) => crate::table_methods::table_put(result, converted, span),
 					_ => Change::Push.call(vec![result, converted], Type::Void, span),

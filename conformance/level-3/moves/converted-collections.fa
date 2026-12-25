@@ -1,0 +1,30 @@
+-- A collection converts its items one by one, whether it gives them or is copied.
+type Sheet = { rows: Map<String, Array<Integer>> }
+type OpenSheet = { rows: Map<String, Array<Integer?>> }
+let sheets: Array<Sheet> = [{ rows = [("a", [1])] }]
+mutable open: Array<OpenSheet> = copy sheets
+open.push({ rows = [("b", [none])] })
+open[0].rows["c"] = [none, 4]
+console.log(open)
+-- prints: [{ rows = [("a", [1]), ("c", [none, 4])] }, { rows = [("b", [none])] }]
+console.log(sheets) -- prints: [{ rows = [("a", [1])] }]
+
+let tables: Array<Map<String, Array<Integer>>> = [[("a", [1])]]
+let given: Array<Map<String, Array<Integer?>>> = [...tables, [("b", [none])]]
+console.log(given) -- prints: [[("a", [1])], [("b", [none])]]
+
+type Circle = { radius: Integer, marks: Array<Integer> }
+type Square = { side: Integer, marks: Array<Integer> }
+type Shape = Circle | Square
+let rows: Array<Array<Circle>> = [[{ radius = 1, marks = [1] }]]
+mutable groups: Array<Array<Shape>> = copy rows
+groups[0].push(Square { side = 2, marks = [] })
+for group in groups {
+	for shape in group { shape.marks.push(9) }
+}
+console.log(groups) -- prints: [[{ radius = 1, marks = [1, 9] }, { side = 2, marks = [9] }]]
+console.log(rows)   -- prints: [[{ radius = 1, marks = [1] }]]
+
+let named: Map<String, Array<Circle>> = [("one", [{ radius = 3, marks = [3] }])]
+let shapes: Map<String, Array<Shape>> = named
+console.log(shapes) -- prints: [("one", [{ radius = 3, marks = [3] }])]

@@ -85,6 +85,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// A place that a test narrowed still stores its whole union, which needs no conversion.
+	/// Converting a copy copies the parts that the target selects: the source keeps all of them.
 	pub fn record_store(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -104,12 +105,17 @@ impl<'tree> Checker<'tree> {
 		}
 		let span = value.span();
 		let mut path = Vec::new();
+		let read = match &value.expression.kind {
+			ExpressionKind::Copy(source) => source,
+			_ => &value.expression,
+		};
 		if let Type::Union(union) = target
-			&& let Some(local) = place(&value.expression, Some(&mut path))
+			&& let Some(local) = place(read, Some(&mut path))
 			&& body.storage(&self.types, local, &path).is_none()
 			&& self.place_type(body, local, &path) == Some(target)
 		{
-			return Some(value.widened(self, union));
+			let (value, copies) = value.copy_source();
+			return Some(value.widened(self, union).copied_if(copies, &self.types));
 		}
 		if !self.check_object_choice(target, source, span) {
 			return None;
@@ -117,6 +123,7 @@ impl<'tree> Checker<'tree> {
 		self.nested(span, 1, |checker| match source {
 			Type::Union(union) => {
 				let members = checker.types.alternatives(union).to_vec();
+				let (value, copies) = value.copy_source();
 				checker.nested(span, members.len(), |checker| {
 					// Use the original local to unpack a narrowed record. Otherwise,
 					// read the source as it was in its arm before the facts joined.
@@ -129,6 +136,7 @@ impl<'tree> Checker<'tree> {
 							let mut result = None;
 							for &member in members.iter().rev() {
 								let read = Value::new(ExpressionKind::Local(local), member, span);
+								let read = read.copied_if(copies, &checker.types);
 								let item = checker.record_store(body, read, target)?;
 								result = Some(if let Some(other) = result {
 									let test =
@@ -176,12 +184,14 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let span = value.span();
 		let known = self.known_fields(body, &value, Type::Object(to));
+		let (value, copies) = value.copy_source();
 		let mut projected = self.held(body, value, span, |checker, body, local| {
 			let mut parts = Vec::new();
 			for (position, field) in checker.types.fields(to).to_vec().iter().enumerate() {
 				let (index, _) = Field::find(checker.types.fields(from), &field.name)?;
 				let object = Value::new(ExpressionKind::Local(local), Type::Object(from), span);
 				let read = checker.field_at(object, from, index, span);
+				let read = read.copied_if(copies, &checker.types);
 				let value = checker.record_store(body, read, field.value_type)?;
 				parts.push(ObjectPart::Value(position, value.expression));
 			}
